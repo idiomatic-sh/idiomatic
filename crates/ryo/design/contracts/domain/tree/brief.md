@@ -1,0 +1,54 @@
+DRAFT (28 Nov): final when the owner agrees the sheet
+# Work order: domain/tree (bead ryo-fmx3.1.13.23.4.111)
+
+```
+BEAD: <id>            WORKTREE: <the new branch's worktree>
+CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree
+1. MOVE (moves.tsv, 75 rows: 27 path-only, 22 signature, 21 rewritten, 1 restored-main, 4 left behind)
+   2a207464c  language node_table/types.rs NodeTable, NodeTableBuilder      -> tree_read/file_tree/value.rs (FileTree),
+                                                                             tree_write/file_tree_writer/value.rs (FileTreeWriter)   signature
+   2a207464c  language node_table/types.rs KindSet, Implied, FieldCode, EmbeddedRoot, EmbeddedText, EmbeddedSpan;
+              language diagnostics/types.rs DiagnosticCode..DiagnosticMetadata; language elements SyntaxAcceptance;
+              relations Extent, KindBits, Flags, PropertyId, NodeColumn, elements/types.rs 5-62, ChildOrdinal  -> tree_read/types.rs   path-only
+   2a207464c  relations TOKEN, IMPLIED; NO_FIELD (FieldCode), KIND_LIMIT (Count)                     -> tree_read/constants.rs
+   2a207464c  node_table/service.rs: 19 reads -> tree_read/service.rs (impl TreeRead for FileTree); 12 writes -> tree_write/service.rs
+              (impl TreeWrite for FileTreeWriter); builder/structured -> FileTree::writer/structured_writer; finished,
+              classify_written_fields -> FileTreeWriter; kind_codes (&[KindBits]), ordinal_of, field_codes, parent_ids private;
+              is_token -> form_of (ElementForm); decoded_of -> TokenText; property_of -> PropertyText          signature
+   2a207464c  node_table starts/ends + executor finish.rs:1059-1068 (by_start/by_end)   -> starting_at/ending_at, probes inside FileTree   rewritten
+   2a207464c  language facts/service.rs syntax_error_rows (read only)                  -> TreeRead::diagnostics                rewritten
+   2a207464c  node_table/service_test.rs; executor file_version.rs:126-149              -> tree_read/service_test.rs
+   f4ae3bd802 language tests/allocation.rs                                              -> tree_read/file_tree/value_test.rs    restored-main (restated)
+   new        TreeRead/TreeWrite interface.rs, ElementForm/TokenText/PropertyText, tree_write/fixtures.rs, value tests, module files
+   LEFT BEHIND node_table ByteSpan (the table's ByteSpan is the one), relations FieldId (FieldCode is the one), node_table.rs,
+              ElementSets (no line on any listing; recorded for the sheet)
+2. BUILD TO api.txt (168 public lines above # NO LONGER PUBLIC: USE CASES 165, PORTS 3, FACTORIES 0). The built crate's
+   generated listing must equal it. kind_codes, ordinal_of, classify_written_fields are pub(crate).
+3. MAY IMPORT: idiomatic-sh-ryo-table (Position, Offset, ByteSpan, Count, NameText only). Outside: none; dev: dhat (the
+   restated allocation test, as main's). Feature `fixtures` = [] (the recording TreeWrite).
+4. TESTS (tests.tsv, 17 rows): 11 carried (the tree's case rows, the E0603 doctest), 4 restated (the parent probe, main's
+   allocation test, the 42 doc examples, form_of as is_token), 2 new (Send + Sync assertion, the recorder fixture).
+5. PERF TO HOLD: row 33 (the writer's one pass: first half django 1.826 -> 0.703, dagster 3.878 -> 1.560) through TreeWrite's
+   calls unchanged; row 22's tree half (start/end probes once per file version). Every call static, never dyn.
+   Gate cells (gate-nocopy.md G1-G3): instructions in ryo_tree and in total no more than +0.2% against build 139 on fastapi,
+   dagster, hono, ripgrep, root; peak no more than +0.5%; allocator calls no more than +0.5%.
+6. TASTEMAKER: crate-tree, domain-tree, internal-package-allowlist (tree, allowed-packages = ["idiomatic-sh-ryo-table"]);
+   workspace rules no-default-trait-methods (includes tree), static-domain-interfaces, no-cell-copies.
+7. DONE WHEN:
+   cargo public-api -p idiomatic-sh-ryo-tree -sss | diff - <(awk '/^# NO LONGER PUBLIC/{exit} /^(pub|impl|macro)/' $SHEETS/domain/tree/api.txt | sed 's/  \[.*$//' | sort)   prints nothing
+   cargo nextest run -p idiomatic-sh-ryo-tree --features fixtures   passes
+   cargo test --doc -p idiomatic-sh-ryo-tree   passes
+   tail -n +3 $SHEETS/domain/tree/tests.tsv | awk -F'\t' '$3 !~ / / {print $3}' | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-tree || echo "MISSING $n"; done   prints nothing
+   cargo clippy -p idiomatic-sh-ryo-tree --all-targets --features fixtures -- -D warnings   passes
+   cargo tree -p idiomatic-sh-ryo-tree -e normal --depth 1   lists idiomatic-sh-ryo-table only
+   (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-tree
+   git grep -n -E 'NodeTable(Builder)?\b|node_table::' -- crates/ryo   prints nothing
+   price-root-split.py by crate (gate-nocopy.md G1): ryo_tree no more than +0.2%   (run by the integrator)
+8. DO NOT: add a public item or method not on api.txt (ElementSets included); give TreeRead/TreeWrite a default body or a
+   dyn use; add an errors.rs; hand out a raw &[u16]/&[u32] column publicly; reallocate a reused FileTree's columns per file;
+   remove a contract.
+BLOCKED ON OWNER: none (decisions 1-5 made 28 Nov)
+```
+
+`$SHEETS` is `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts`. Paths in moves.tsv are in
+`/workspaces/idiomatic-public-benchmark` at the named revision, read with `git -C .. show "REV:PATH"`.

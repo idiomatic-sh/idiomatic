@@ -1,0 +1,18 @@
+DRAFT (28 Nov): final when the owner agrees the sheet
+source_rev	source_path	test_name	destination_path	fate	what_it_proves
+2a207464c	crates/ryo/crates/language/src/domain/facts/service_test.rs	a_base_text_keeps_its_base_code	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/intern/service.rs	restated	a base text keeps its frozen id in every layer
+2a207464c	crates/ryo/crates/language/src/domain/facts/service_test.rs	a_file_text_is_coded_after_the_base_words_once	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/intern/service.rs	restated	a new text gets one id, at or above base().count(), once
+2a207464c	crates/ryo/crates/language/src/domain/facts/service_test.rs	a_file_word_reads_back_as_its_text	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/lookup/service_test.rs	restated	Lookup::text gives back the interned bytes
+2a207464c	crates/ryo/crates/language/src/domain/facts/service_test.rs	the_last_file_words_are_forgotten	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/intern/dictionary/value_test.rs	restated	clear voids every id at or above base().count()
+2a207464c	crates/ryo/crates/language/src/domain/facts/service_test.rs	word_zero_is_the_empty_text	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/intern/service.rs	restated	id zero is the empty text
+2a207464c	crates/ryo/crates/language/src/domain/facts/service_test.rs	the_base_texts_follow_the_fixed_names	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/intern/service.rs	restated	texts interned before freeze keep their order below the frozen count
+2a207464c	crates/ryo/crates/executor/src/pair_checks.rs	absent_symbol_matches_the_empty_literal_and_keeps_its_identity	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/intern/service.rs	restated	reserve(b"") differs from intern(b"") and reads back the same text
+-	-	numbers_below_the_frozen_count_are_the_same_in_every_layer	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/intern/service.rs	new	two layers over one frozen dictionary agree below its count (row 13; sheet 6 MISSING)
+-	-	a_reserved_word_stays_reserved_across_freeze_and_layer	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/intern/dictionary/value_test.rs	new	the 67fc9724bc bug: reserve survives freeze then layer (sheet 6 MISSING)
+-	-	two_layers_give_one_id_to_different_own_texts	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/intern/service.rs	new	the scope of TextId: an own id is the layer's only (adversarial A1)
+-	-	clear_gives_a_voided_id_to_another_text	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/intern/dictionary/value_test.rs	new	no cache by TextId may sit on a cleared layer (adversarial A3)
+-	-	same_is_shared_for_clones_and_separate_for_equal_freezes	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/lookup/frozen_dictionary/value_test.rs	new	FrozenDictionary::same answers BodyMatch by identity, not content (adversarial A8)
+-	-	text_of_a_foreign_id_panics	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/lookup/service_test.rs	new	#[should_panic]: a wrong dictionary is never hidden behind the empty text
+-	-	find_never_adds	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/lookup/service_test.rs	new	find answers Missing for an unknown text and count is unchanged; Found(id) for a held one
+-	-	frozen_is_send_and_sync_dictionary_is_send	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/lookup/frozen_dictionary/value_test.rs	new	compile-time assertions (sheet 6 MISSING)
+-	-	the_layout_cannot_be_reached	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/lookup/frozen_dictionary/value.rs	new	compile_fail doctest (precedent BaseWords compile_fail,E0603; sheet 6 MISSING)

@@ -1,6 +1,6 @@
 # Gate: hot data stays in the store (NOCOPY 28 Nov, bead ryo-fmx3.1.13.23.4.116)
 
-STATUS: drafted 28 Nov 2026, not reviewed, nothing run. Owner, 28 Nov: hot data is never copied outside the store "bc we're
+STATUS: drafted 28 Nov 2026, not reviewed. G1 and G3 scripts written and self-checked on build 139 (bead ryo-fmx3.1.13.23.4.117, gate-repair.md). Owner, 28 Nov: hot data is never copied outside the store "bc we're
 DIing the store around"; "how can we promise this will actually be implemented like that". The rule is `PATTERN.md` section 8.
 This file is layer 5, the measurement gate. It adds four lines to PLAN.md section 9's one gate, run on the new tree before it
 lands. Every figure is paired: the build under test and build 139 are measured in the same run. Paths are the keys of
@@ -10,7 +10,7 @@ lands. Every figure is paired: the build under test and build 139 are measured i
 
 | # | Line | Bar | Workloads |
 |---|---|---|---|
-| G1 | instructions per crate (Callgrind exclusive Ir), and the whole program's total | no crate, and no total, more than **+0.2%** against build 139 | fastapi, dagster (Python), hono (TypeScript), ripgrep (Rust), root (Tastemaker on this repository) |
+| G1 | instructions per crate (Callgrind exclusive Ir), and the whole program's total | no crate of at least **1%** of build 139's total on that bench (`std` excepted), and no total, more than **+0.2%** against build 139; a smaller crate is judged only inside the total | fastapi, dagster (Python), hono (TypeScript), ripgrep (Rust), root (Tastemaker on this repository) |
 | G2 | peak memory (maximum resident set) | no workload more than **+0.5%** against build 139, median of three passes | the nine benches of `window-nine.sh`; root through `tm-int/scripts/full.py`'s `heap` mode, once its paths move to `gate-paths.conf` (gate-repair.md, Known limits) |
 | G3 | allocator calls per bench, counted by Callgrind | no workload more than build 139's count **+0.5%** | as G1 |
 | G4 | no test-only code in a release image | 0 symbols matching `Crossings`, `CountingStore` or `CountingAllocator` in any image | the four images the gate builds (`tm`, `vec`, `vec_ts`, `vec_rust`) |
@@ -27,25 +27,39 @@ Build 139: `$REFERENCE_IMAGES` (`/workspaces/ryo-reference-images/2a207464c`, re
 `SHA256SUMS` as `short-check.sh` does (gate-repair.md section 5).
 
 **G1, instructions per crate.**
-1. Traces: `PRICE_BASE_IMAGES=$REFERENCE_IMAGES PRICE_COMPARE_TAG=<tag> python3 one-engine/scripts/price-line-run.py REV OUTDIR cg fastapi dagster hono ripgrep root`.
+1. Traces: `PRICE_COMPARE_TAG=<tag> python3 one-engine/scripts/price-line-run.py REV OUTDIR cg fastapi dagster hono ripgrep root`.
    It writes `one-engine/runs/price-line/<tag>/<project>/{old,entry}/trace.cg`: `old` is build 139, `entry` the build under test,
-   one worker each (`RAYON_NUM_THREADS=1`), and findings must equal the reference or the run stops. `PRICE_BASE_IMAGES` must be
-   set. Its default is `$CONTROL_IMAGES` (`5e10c3cbd`), the old engine, which is not this gate's bar.
+   one worker each (`RAYON_NUM_THREADS=1`), and findings must equal the reference or the run stops. The base arm is
+   `PRICE_BASE_IMAGES`, default `$REFERENCE_IMAGES` (build 139, from `gate-paths.conf`). Every bench's request and findings sit in one
+   fixed folder (`<ryo-tm-map>/price-line-request`, the same path in every run and both arms, under a lock): path comparisons
+   inside the image cost with the folder's name, and a random temporary name made two passes of build 139 differ by +0.97% in
+   `std` (PM decision, 28 Nov; gate-repair.md, "gate-nocopy scripts").
+   Every run is pinned to one CPU set, `gate-paths.conf` `PRICE_CPUS` (default `4-9`, the 6 CPUs of the table spike's traces), and records
+   it as `<arm>/cpus`. Build 139 sizes its plan work by the CPUs it may use: 6 against 10 CPUs is +14% instructions. `price-root-split.py`
+   (both modes) and `price-malloc-calls.py` refuse (exit 3) a pair whose recorded sets differ or are not recorded (PM decision, 28 Nov;
+   plant: `ports/gate-plants/plant-7-nocopy.sh` c).
 2. Split: `MECH_PROJECT=<project> OUT_NAME=NOCOPY-SPLIT.md python3 one-engine/scripts/price-root-split.py <tag>`, with
    `one-engine/scripts/crate-map.tsv` (default `PRICE_CRATE_MAP`). It assigns each function of both arms to a row, and build
    139's library names also match their new ones (gate-repair.md section 6).
 3. Per crate: each new crate's exclusive Ir is the sum over functions whose path starts with its library (`ryo_store::`,
-   `ryo_operators::`, ...). Build 139's side is its functions mapped through `crate-map.tsv`. **Not yet a script**: the gate's
-   integrator adds this grouping to `price-root-split.py` as a mode beside its rows (`PRICE_BY_CRATE=1`, reading the same
-   map), with a plant that moves a function between two crates and must see both figures change. Known limit (gate-repair.md):
-   a retired crate (executor, core, ...) that maps to several new crates is compared at the row level of step 2, since its
-   functions cannot be assigned by crate name alone.
+   `ryo_operators::`, ...). Build 139's side is its functions mapped through `crate-map.tsv`. Script:
+   `PRICE_BY_CRATE=1 MECH_PROJECT=<project> python3 one-engine/scripts/price-root-split.py <tag>` (reads the same map; prints
+   `CRATE <name> b139= new= delta=` and `TOTAL ...`, writes `CRATE-SPLIT.md`, exits 1 on a breach). Its plant
+   (`ports/gate-plants/plant-7-nocopy.sh`) moves a function between two crates and sees both figures change.
+   - Floor (PM decision, 28 Nov): the +0.2% bar applies to a crate, or group, that is at least 1% of build 139's total on that
+     bench. A smaller one (rayon_core, crossbeam_*, thin_vec, ...) is listed `below floor` and judged only inside the total.
+     Two passes of build 139 move such crates by up to 11% (thread scheduling).
+   - `std` is judged only inside the total too (PM decision, 28 Nov): it is not our crate, and two passes of build 139 move it
+     ±1.9% (build 139's `Environment::physical` keeps a path map whose comparisons depend on run order); the total bounds it.
+   - Known limit: a retired crate (executor, core, ...) that maps to several new crates joins them into one group, judged as a
+     whole (today every engine crate, 26 names). Its split is the rows of step 2, since its functions cannot be assigned by crate
+     name alone.
 4. Total: the `totals` line of both traces. The bar is the same +0.2%. The table spike's noise between two counts of one
    binary was 0.053% (spike-c.md), well inside it.
 
 **G2, peak memory.**
 - The gate figure: `codex/lane.sh window bash tm-int/scripts/window-nine.sh <tag> "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=OUTDIR@REV" cold`,
-  run inside a quiet window. Both image sets are measured in the same window. Each gets the script's own bar, under
+  run inside a quiet window. Both image sets are measured in the same window. It is also `window-nine.sh`'s default: given one image set, it measures `b139` first and then the set given. Each gets the script's own bar, under
   `<tag>-b139` and `<tag>-new`; records go to `tm-int/runs/op-<tag>-*.json`. `tm-int/scripts/window-table.py <tag>-b139` and
   `<tag>-new` render the peak cells, and the gate compares the two medians. The script's own bar (`5e10c3cbd`) is not this gate's
   bar; build 139 is.
@@ -59,7 +73,7 @@ Build 139: `$REFERENCE_IMAGES` (`/workspaces/ryo-reference-images/2a207464c`, re
   jemalloc: `price-line-run.py` finds `_rjem_mallctl`), and glibc's `malloc`, `calloc` and `realloc` for C code. An edge whose
   caller is itself an entry point is not counted again.
 - Computed with `one-engine/scripts/price-callgraph.py`'s `graph(trace)`, whose `edges[(caller, callee)][0]` is the call count.
-- **Not yet a script**: the integrator adds `one-engine/scripts/price-malloc-calls.py <tag> <project>`. It prints
+- Script: `one-engine/scripts/price-malloc-calls.py <tag> <project>`. It prints
   `MALLOC <project> b139=<n> new=<n> delta=<%>` from the `old` and `entry` traces and exits 1 past +0.5%. Its plant is a
   trace with one extra edge into `_rjem_malloc`, which must move the count by exactly that edge's calls.
 - Why calls and not bytes: a copy of cells out of the store shows as allocations made once per table or per row, which grow

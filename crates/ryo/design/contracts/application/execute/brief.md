@@ -1,0 +1,79 @@
+DRAFT (28 Nov): final when the owner agrees the sheet
+```
+BEAD: <id>            WORKTREE: <the new branch's worktree>
+CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-execute   (package idiomatic-sh-ryo-execute, library ryo_execute)
+1. MOVE (moves.tsv, 113 rows: 7 path-only, 4 signature, 55 rewritten, 8 restored-133, 39 left-behind)
+   2a207464c  executor/src/check_session.rs:864-882, 883-906, 909-949, 1009-1653  -> src/inbound/use_cases/scan/{interface,use_case}.rs  signature/rewritten
+              (`visit` becomes `ScanWorkers::open` once per worker and `ScanUseCase::scan` once per file)
+   f0219b3b3  engine/src/inbound/use_cases/scan/{interface,use_case,errors,acceptance.feature,acceptance,use_case_test}.rs -> scan/ same names  restored-133
+              (names `ScanUseCase`, `ScanUseCaseImpl`, `ScanError`, `ScanCounters`, `ScanScratch` kept; bodies per api.txt)
+   2a207464c  check_session.rs:146-176 (Clock), project.rs:159-182 (slice shape), check_session.rs:1526, 1563 -> scan/types.rs  rewritten/signature
+   2a207464c  finish/session.rs:285-626, frontier.rs:10-185, contribution.rs:321-414, demand.rs:408-540,
+              session/certificate.rs, completeness.rs, answer.rs:59-100,199-231,261-267,293-341,
+              named.rs:61-119, refusal.rs:102-140                     -> src/domain/scanning/service.rs   rewritten
+   2a207464c  refusal.rs:77-100 (ProviderFault), values stored_facts/types.rs:6-8 (PartialCause) -> src/domain/scanning/types.rs  path-only
+   2a207464c  refusal.rs:1-72 (Refusal)                               -> src/domain/scanning/errors.rs (FileRefusal)   rewritten
+   2a207464c  check_session.rs:844-856 (ReaderState, HeldFile)        -> src/domain/scanning/scan_scratch/value.rs   rewritten
+   2a207464c  reader_run/packet.rs:1-595, finish/fact_view.rs:1-175, reader.rs, host_columns.rs:1-11,17-37
+                                                                      -> src/domain/scanning/file_inputs/value.rs    rewritten
+   2a207464c  packet.rs:596-689, fact_view.rs:176-214, refusal_test.rs, answer.rs:342-356, session.rs:627-671 -> the *_test.rs beside them  path-only
+   LEFT BEHIND check_session.rs:56-143, 548-705, 950-991 (Program, bind, merged plan)         domain/programs at load (sheet decision 2)
+               check_session.rs:706-839, 996-1008, host_columns.rs:12-16 (std::fs)           outbound/corpus (FileVersion carries bytes and permission)
+               check_session.rs:907-908, 959-974 (screens.merged, requirement cache)        application/screen prepare_screens
+               worker.rs, report_slots.rs, file_programs.rs, replay/batch.rs, replay.rs      inbound/lint; jobs.rs outbound/scheduler
+               frontier.rs:186-555, project.rs, finish/session.rs:1-284                      application/project
+               finish/{known,frame,emptyprop,fill_len,lazy_view}.rs                          domain/operators (Run::run)
+               finish/answer.rs Words/Row/RestoredRows/decode                                inbound/lint, symbols decision 5, outbound/cache
+2. BUILD TO api.txt (70 public lines: 51 USE CASES, 10 PORTS, 9 FACTORIES; 0 listed private). The built crate's
+   generated listing must equal the three sections of api.txt with the tags removed.
+3. MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, screen, language, corpus (exactly these 10;
+   `plan` only for `StepCount`, `tree` only for the reused `FileTree`). Outside: rustc-hash; cpu-time only under the
+   feature bench-hooks. Dev: idiomatic-sh-ryo-table with features ["fixtures"]. Nothing else: no store, no project, no
+   scheduler, no cache, no ryoql, no rayon, no serde.
+4. TESTS (tests.tsv, 173 rows): 145 restated (101 of main's boundary suite by group through `scan`, 18 of main's
+   execution use case, 10 of core's file analysis, 4 file-pass, 2 fact-lookup, 1 rendering; 3 tests and 6 scenarios of
+   133's scan), 15 carried (5 provider-fault, 4 fill, 3 answer and row-keeping, 2 cell-namespace, and screen's
+   `ScreenFile` contract run against `FileInputs`), 13 new (5 seam tests, 3 NOCOPY, 3 value tests, the
+   `ProjectTables` and `CrossFileSink` contract cases project runs).
+   Not here, by the sheet's split (classified by directory name, not read): main's use-case groups axis*, closure*,
+   cycles, extend, ordered_match, rank, replace, select, text, union, span_join, tree_join, edge_columns,
+   prepared_matching (domain/operators); kinds, binding_schema, schema, traversal_schema, capability (domain/programs);
+   digest (outbound/cache); project_input (application/project); file analysis replay (outbound/cache), manifest
+   (application/project); program/preparation and request_identity (domain/programs); 133's operator-meaning,
+   keyed-fill, tree, field and work-allowance scenarios.
+5. PERF TO HOLD: rows 9, 12, 18, 20, 22, 24, 37, 38, 41, 49, 50, 51, 54 live and 8, 13 at risk (sheet section 7): no
+   binding, merging, interning or lowering in `open` or `scan`; one lend per file; one fill per relation per file;
+   one frame per file; one `FileBuffers`, one dictionary layer, one set of prepared shapes per worker; answers one
+   store table per rule. Gate cells (gate-nocopy.md, against build 139 in the same run):
+   G1 exclusive Ir of `ryo_execute::` no more than +0.2% on fastapi, dagster, hono, ripgrep, root, and the total;
+   G2 peak no more than +0.5% on the nine benches of window-nine.sh; G3 allocator calls no more than +0.5%;
+   G4 0 test-only symbols in tm, vec, vec_ts, vec_rust. Decision 10.3 (made): row 18 on dagster, peak no more than
+   1,510.0 MiB and retained answer bytes no more than 58,324,039. Findings identical on the twelve workloads.
+   The `ryo::node_counters` event keeps its target and its fields `runs`, `nodes` (lint sums `step_runs`, `nodes_made`).
+6. TASTEMAKER: crate-execute, nu-hex-execute, the internal-package-allowlist of execute's Cargo.toml (tm-entries.md
+   section 2); fact-reads-through-lookup (section 3, trunk line 70); env-beside-struct (`ScanEnv` in
+   scan/use_case.rs, 5d); static-domain-interfaces (5c); no-cell-copies, test-only-features (6a); crate-layers
+   (screen < execute < project); use-case-ports 0.2.0 and no-public-options 0.3.0 (section 4); nu-hex 0.4.0 with
+   concept 0.2.1 (`domain/scanning`).
+7. DONE WHEN:
+   diff <(cargo public-api -p idiomatic-sh-ryo-execute -ss | sort) <(awk '/^# USE CASES/,/^# NO LONGER PUBLIC/' /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/application/execute/api.txt | grep -v '^#' | grep . | sed -E 's/  \[[^]]*\].*$//' | sort)   prints nothing
+   cargo tree -p idiomatic-sh-ryo-execute -e normal --depth 1 --prefix none | sort -u   lists exactly the 10 crates of 3 and rustc-hash
+   cargo test -p idiomatic-sh-ryo-execute   passes, no test ignored
+   cargo test -p idiomatic-sh-ryo-execute -- --list > /tmp/execute-tests.txt; tail -n +3 tests.tsv | cut -f3 | grep -v -E '^(Scenario|compile_fail)' | sed 's/.*:://' | sort -u | while read t; do grep -q "$t: test" /tmp/execute-tests.txt || echo "MISSING $t"; done   prints nothing
+   cargo test -p idiomatic-sh-ryo-execute --test allocations --test crossings --test screen_file   passes
+   cargo clippy -p idiomatic-sh-ryo-execute --all-targets --all-features -- -D warnings   exits 0
+   cargo build -p idiomatic-sh-ryo-execute --features bench-hooks   exits 0
+   (cd crates/ryo && tm check crates/application/idiomatic-sh-ryo-execute)   exits 0 with the tree-built tm
+   git grep -n -E 'std::fs|std::thread|rayon|Rc<Table>|Vec<Vec<u64>>|Box<\[u64\]>' -- crates/ryo/crates/application/idiomatic-sh-ryo-execute/src   prints nothing
+   at the gate: PRICE_BY_CRATE=1 MECH_PROJECT=<p> python3 one-engine/scripts/price-root-split.py <tag>   shows ryo_execute:: within +0.2% for each of the five workloads of 5 (gate-nocopy.md G1)
+8. DO NOT: add a public item or change a line of api.txt; take a store, a factory or a dictionary as a method argument;
+   name a concrete store type; put a `dyn` on a domain interface except `&mut dyn TableFill`; copy a cell out of the
+   store; bind, intern or lower anything in `open`; read the disk; spawn a thread; write project state outside
+   `CrossFileSink`; remove a contract; carry the executor's own lint table.
+BLOCKED ON OWNER: 10.1 (scan lends the file through the language's numbered lend; built as picked: `ScanFile` carries identity and bytes, never a lent file)
+BLOCKED ON OWNER: 10.2 (project builds the population and lends each file its slice through `ProjectTables`; built as picked)
+BLOCKED ON OWNER: 10.4 (main's per-step observer is dropped, per-file counts kept in `ScanCounters`; built as picked)
+BLOCKED ON OWNER: 10.5 (same-layer imports when acyclic: this crate imports application/screen; built as picked)
+BLOCKED ON OWNER: 10.6 (one store per worker, lent between `FileBuffers` and the fill; built as picked, needs operators' `FileBuffers::store`/`into_store`)
+BLOCKED ON OWNER: 11.4 (project's request R1: `FileRefusal` has no variant for a withheld cross-file input or an over-budget rule; build api.txt's four variants and add none)
+```

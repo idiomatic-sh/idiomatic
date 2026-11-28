@@ -1,0 +1,58 @@
+DRAFT (28 Nov): final when the owner agrees the sheet
+
+```
+BEAD: <id>            WORKTREE: <the new branch's worktree>
+CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-corpus
+SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
+1. MOVE (moves.tsv, 66 rows: 7 path-only, 13 signature, 24 rewritten, 13 restored-main, 9 left-behind)
+   f4ae3bd802 crates/ryo/crates/core/src/outbound/corpus/interface.rs        -> src/inbound/use_cases/corpus/interface.rs        signature (CorpusUseCase: inventory(listing), read -> FileVersion, stat, observe_entry, observed)
+   f4ae3bd802 crates/ryo/crates/execution/src/outbound/matching/interface.rs -> src/inbound/use_cases/path_globs/interface.rs    rewritten (PathGlobsUseCase: compile, parse, select) + Box forwarding impl
+   2a207464c  .../core/src/outbound/corpus/{corpus.rs, types.rs, errors.rs, adapters/ignore/**} -> src/outbound/corpus/ same names   path-only / signature;
+              adapters/ignore/adapter.rs rewritten (no stat of listed paths, one fstat per read, Missing from the read, memoised observe_entry)
+   f4ae3bd802 .../values/src/domain/files/{types.rs 1-95, service.rs, constants.rs, service_test.rs} -> outbound/corpus/types.rs and the ignore adapter   signature
+   f4ae3bd802 .../core/src/outbound/corpus/{factory.rs, adapters.rs, adapters/memory/**, fixtures.rs, fixtures/fake.rs, fixtures/fake_test.rs} -> same place   restored-main
+   2a207464c  .../executor/src/check_session.rs 707-839, check_session/project.rs 284-337,583-628, replay/stored/request_answers.rs 29-60
+                                                                         -> the ignore adapter and corpus/types.rs (Stamp)     rewritten (the disk part only)
+   2a207464c  .../sdk/src/resources/linter/lint/session/call_cache.rs 13-114,161-215 -> src/outbound/path_globs/adapters/globset/adapter.rs   rewritten (PathFilter and select)
+   2a207464c  .../sdk/src/resources/linter/lint/{types.rs 36-49, schemas.rs 19-27,40-54} -> src/outbound/path_globs/{types.rs, schemas.rs}   signature (Glob, TryFrom<GlobText>)
+   f4ae3bd802 .../execution/src/outbound/matching/{factory, adapters/**, fixtures/**} -> src/outbound/path_globs/ same names   signature / restored-main (PathGlobsFake)
+   2a207464c  crates/ryo/crates/core/benches/performance/corpus/bench.rs (+ main's Memory variant) -> benches/performance/corpus/bench.rs
+   LEFT BEHIND values files types.rs 96-148 (PlatformPath, NativeSeparator private; FileNumber, SourceView, GlobsMatcher, Matching, Hits, MatchCandidate leave);
+               executor Source::seen/is_absent (absence from the read), impl FileProject for Environment (to application/execute, decision 15.1),
+               host_columns::executable (Stamp.executable), the slot grouping of `versions` (execute); ryo_matching's three path methods (folded
+               privately); the SDK's CallCache (inbound/lint); the tip's orphan adapters/memory.rs and memory-less factory
+2. BUILD TO api.txt (71 public lines: 53 USE CASES, 2 PORTS, 16 FACTORIES). The built crate's generated listing must equal it.
+   Use cases at ryo_corpus::inbound::use_cases::{corpus, path_globs}::interface; factories at ryo_corpus::outbound::{corpus, path_globs}::factory;
+   the two adapters are pub(crate) (no public CorpusAdapter); no Option in a public line; contracts and fakes behind `fixtures`.
+3. MAY IMPORT: ryo_language (FilePath, RootPath, SourcePath, EntryObservation, ObservedEntryState, GivenProjectInventory, ByteSlice, Bytes).
+   Outside: ignore, globset, thiserror. Not rayon. Dev: tempfile, divan, the crate itself with `fixtures`.
+4. TESTS (tests.tsv, 31 rows; 30 in this crate: 6 carried, 14 restated (the bench among them), 10 new; plus the SDK's walk_test, carried).
+   The corpus contract (5 main rows, 6 new) runs over ignore, memory and the fake; the path-globs contract (3 main rows, the scan-equality
+   table first) over globset and PathGlobsFake.
+5. PERF TO HOLD: perf rows 50 (versions shared by identity; FileBytes is a shared handle), 51 (a listed inventory makes no syscall;
+   absence from the read), 55 (literal probe and prefix ranges in select), 4 and 10 (one Stamp type; no content key in FileVersion).
+   Gate cells: stat-family syscalls on the Tastemaker check at or below 57,985, one worker and ten; the Tastemaker one-worker CPU cell and
+   the Ruff, Oxlint, Clippy CPU and peak cells no worse than build 139 +0.5%; G1 instructions in ryo_corpus no more than +0.2% (fastapi,
+   dagster, hono, ripgrep, root); G3 allocator calls no more than +0.5%; G4 no CorpusFake, PathGlobsFake or counter symbol in a release image.
+6. TASTEMAKER: crate-corpus, nu-hex-corpus, internal-package-allowlist (allowed-packages = ["idiomatic-sh-ryo-language"]).
+7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
+   cargo public-api -p idiomatic-sh-ryo-corpus --features fixtures -sss | sort | diff - <(sed '/^# NO LONGER PUBLIC/q' C/outbound/corpus/api.txt | grep -E '^(pub|impl) ' | sed 's/  \[.*$//' | sort)
+   cargo test -p idiomatic-sh-ryo-corpus --features fixtures      (the 29 in-crate test rows of tests.tsv pass; none ignored)
+   cargo bench -p idiomatic-sh-ryo-corpus --bench performance --no-run
+   cargo tree -p idiomatic-sh-ryo-corpus --edges normal --depth 1 | grep 'idiomatic-sh-ryo'    prints itself and idiomatic-sh-ryo-language only
+   git grep -n -E 'globset' -- 'crates/ryo/crates/*/*/Cargo.toml' | grep -v idiomatic-sh-ryo-corpus/    prints nothing (one path-glob implementation)
+   git grep -n -E 'std::fs::(read|metadata|File::open)' -- crates/ryo/crates/application crates/ryo/crates/inbound    prints nothing (one place reads the disk)
+   strace -f -c -e trace=%stat,statx,newfstatat,fstat on the tm image over the Tastemaker check (gate window, one worker and ten): stat-family calls at or below 57,985
+   tm check crates/ryo    passes crate-corpus, nu-hex-corpus and the allowlist with no new violation
+   gate-nocopy.md G1, G3, G4 lines for ryo_corpus print PASS
+8. DO NOT: stat a listed path in `inventory`; make a second fstat per read; hash bytes or add a content key; walk with rayon; keep
+   PlatformPath, NativeSeparator, with_separator or separator public; expose an adapter type; put the FileProject bridge here (language
+   may not import corpus); keep the selection memo here (lint's); add a public item or an Option.
+
+BLOCKED ON OWNER: DECISIONS.md 15.1 (corpus imports language: same-layer imports allowed when acyclic)
+BLOCKED ON OWNER: DECISIONS.md 15.2 (one path-glob implementation, the SDK's, with select)
+BLOCKED ON OWNER: DECISIONS.md 15.3 (no content key in FileVersion; the cache hashes)
+BLOCKED ON OWNER: DECISIONS.md 15.4 (restore the memory adapter, the corpus fake and the globs fake)
+BLOCKED ON OWNER: DECISIONS.md 15.5 (one fstat per read)
+BLOCKED ON OWNER: DECISIONS.md 15.6 (one corpus value per root per call; the listing an argument of inventory)
+```

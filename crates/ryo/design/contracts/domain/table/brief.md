@@ -1,0 +1,58 @@
+DRAFT (28 Nov): final when the owner agrees the sheet
+# Work order: domain/table (bead ryo-fmx3.1.13.23.4.111)
+
+```
+BEAD: <id>            WORKTREE: <the new branch's worktree>
+CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
+1. MOVE (moves.tsv, 45 rows: 9 path-only, 3 signature, 15 rewritten, 4 restored-main, 5 from claude/spike-table-port, 9 left behind)
+   d98af47df8 .../executor/src/finish/table_port.rs 25-77 (variant C)   -> src/tables/interface.rs          from-branch: TablePort -> Tables, Column -> Cursor,
+                                                                                                             column_into gone, Writer + TableFill, Packed/pack/lend, TableFill { take, column }
+   d98af47df8 table_port.rs RowNumber, ColumnName, Shape                 -> src/tables/types.rs, src/tables/shape/value.rs
+   2a207464c  relations types.rs CellKind, Offset, Position, Half, Count; terms NameText; language facts CellWord;
+              values rows RowCount                                        -> src/tables/types.rs             path-only
+   2a207464c  relations Span -> ByteSpan; values ColumnIndex -> ColumnNumber; values RowsError -> TableError (private)   signature
+   2a207464c  executor finish.rs:273-278 Table::col                       -> Shape::column_number (private)  rewritten
+   f4ae3bd802 values rows/service_test.rs, operators tests/allocation.rs, operators distinct_rows/service_test.rs
+                                                                          -> shape/value_test.rs, tests/allocations.rs, fixtures/contract.rs   restored-main (restated)
+   98fd2fdee9 executor finish/table_store.rs 13-32 (CROSSED counters)     -> src/tables/fixtures/crossings.rs  from-branch, renamed per sheet 6e
+   new        tables/fixtures.rs (reference store), fixtures/{contract,allocations,store}.rs, store_factory/{interface,types}.rs,
+              ShapeColumn, module files, Cargo.toml, README.md
+   LEFT BEHIND values rows Table/RowIndex/column_in/push_row/rows.rs; executor finish.rs:100-292 (Ty, V, Names, Tys, Table, pools,
+              PoolBudget, take_col), finish::distinct, fact_view.rs:1-175, recycle::rc      the layout and its pool: outbound/store's work order
+2. BUILD TO api.txt (79 public lines above # NO LONGER PUBLIC: USE CASES 10, PORTS 69, FACTORIES 0; the sheet's SURFACE note says 80).
+   The built crate's generated listing must equal it. Shape::column_number, TableError are pub(crate).
+3. MAY IMPORT: no Ryo crate. Outside: none (std only; dev: none beyond std). Feature `fixtures` = [] (test-only).
+4. TESTS (tests.tsv, 19 rows): 6 restated (2 from main's rows, 1 from the tip's fact_view, main's allocation test, main's two
+   distinct rows), 13 new (the six NOCOPY cases of sheet 6e, contract_cases_on_the_fixture_store, gather/append/matching,
+   pack/lend, the layout compile_fail). The store's adapter runs every case of fixtures/contract.rs (last row).
+5. PERF TO HOLD: no code of its own carries a gain; the listing is what rows 18, 22, 25, 30, 32, 37, 39, 42, 43, 54 depend on
+   (sheet 7: Copy readers and cursors, room on write, TableFill by value, distinct per set, Packed for row 18).
+   Gate cells it answers for (gate-nocopy.md G1-G4, PLAN 9): instructions per crate and in total no more than +0.2% against
+   build 139 on fastapi, dagster, hono, ripgrep, root; peak no more than +0.5%; allocator calls no more than +0.5%; 0 test-only
+   symbols in tm, vec, vec_ts, vec_rust. Build-139 cells: fastapi 2.20/2.19 CPU-s, dagster 20.47/19.89, django 9.16/8.89,
+   pandas 10.47/10.93, tm one worker 22.885/22.618, start-up 341.3/317.9 ms, peak 267.8/267.3 MiB (fastapi);
+   row 18: peak no more than 1,510.0 MiB, retained answer rows no more than 58,324,039 bytes.
+6. TASTEMAKER: crate-table, domain-table, internal-package-allowlist (table, allowed-packages = []);
+   workspace rules no-default-trait-methods (includes table), static-domain-interfaces (dyn-allowed ryo_table::TableFill),
+   test-only-features (idiomatic-sh-ryo-table/fixtures). no-cell-copies excludes this crate.
+7. DONE WHEN:
+   cargo public-api -p idiomatic-sh-ryo-table -sss | diff - <(awk '/^# NO LONGER PUBLIC/{exit} /^(pub|impl|macro)/' $SHEETS/domain/table/api.txt | sed 's/  \[.*$//' | sort)   prints nothing
+   cargo nextest run -p idiomatic-sh-ryo-table --features fixtures   passes
+   cargo test --doc -p idiomatic-sh-ryo-table --features fixtures   passes (the compile_fail doctests included)
+   tail -n +3 $SHEETS/domain/table/tests.tsv | awk -F'\t' '$4 ~ /idiomatic-sh-ryo-table/ {print $3}' | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-table || echo "MISSING $n"; done   prints nothing
+   cargo clippy -p idiomatic-sh-ryo-table --all-targets --features fixtures -- -D warnings   passes
+   cargo tree -p idiomatic-sh-ryo-table -e normal --depth 1   lists no dependency
+   (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-table
+   git grep -n -E 'pub struct (RowIndex|FactColumn|ColumnsView)\b|fn column_into' -- crates/ryo/crates   prints nothing
+   nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust} | grep -cE 'Crossings|CountingStore|CountingAllocator'   prints 0 for each image
+   price-root-split.py by crate (gate-nocopy.md G1, PRICE_BY_CRATE=1): ryo_table and every crate no more than +0.2%   (run by the integrator)
+8. DO NOT: add a public item or a method not on api.txt; give an interface method a default body; carry From<Position> or
+   From<ColumnNumber> for usize (not on api.txt); copy a column out of the store anywhere (no column_into, no owned cell list
+   outside the fill); make any trait dyn-callable beyond TableFill; put a pool, a layout or Vec<Vec<..>> in this crate;
+   enable `fixtures` outside [dev-dependencies]; remove a contract.
+BLOCKED ON OWNER: table decision 1 (logical words only, no layout in the interface; DECISIONS.md 1)
+BLOCKED ON OWNER: table decision 2 (table is its own crate in domain; DECISIONS.md 2)
+```
+
+`$SHEETS` is `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts`. Paths in moves.tsv are in
+`/workspaces/idiomatic-public-benchmark` at the named revision, read with `git -C .. show "REV:PATH"`.

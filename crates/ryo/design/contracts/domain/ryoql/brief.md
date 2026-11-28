@@ -1,0 +1,79 @@
+DRAFT (28 Nov): final when the owner agrees the sheet
+
+```
+BEAD: <id>            WORKTREE: <the new branch's worktree>
+CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-ryoql
+SHEET: build/ports/stage2/contracts/domain/ryoql/{sheet.md, api.txt, moves.tsv, tests.tsv}; design-ryoql-lowering.md  (evidence repository; C below)
+1. MOVE (moves.tsv, 243 rows: 70 rewritten, 20 signature, 28 path-only, 123 left-behind; 16 rows are new files)
+   2a207464c  crates/ryo/crates/query_language/src/outbound/syntax/{interface, errors}.rs, adapters/winnow/{adapter, adapter_test,
+              constants}.rs, fixtures/{contract, fake, fake_test}.rs  -> src/syntax/{interface, errors, service, service_test, constants}.rs,
+                                                                          syntax/fixtures.rs, syntax/fixtures/contract.rs   signature / rewritten / path-only
+   2a207464c  .../src/domain/syntax/*                                  -> src/syntax/{types, constants, service, service_test}.rs
+   2a207464c  .../src/domain/{binding, checking, expanding, linking, observation_inputs, remapping, rooting, validation}/*
+                                                                       -> src/check/{service, service_test, types, errors, constants}.rs (private functions of CheckService)
+   2a207464c  .../src/inbound/use_cases/typecheck/{interface 1-9, 25-31; use_case 1-51, 61-119, 130-133, 175-178; service 1-31, 89-113;
+              errors; use_case_test; acceptance.*}                     -> src/check/{interface, service, types, errors, service_test, acceptance.*}
+   2a207464c  .../src/domain/kind_check/location.rs                    -> src/check/service.rs (Check::locate -> Attribution)
+   2a207464c  .../src/domain/plan_lowering/types.rs 137-161            -> src/parse/types.rs (RuleProgram, UnreadQuery)
+   2a207464c  .../src/inbound/use_cases/describe/*                     -> src/describe/*                     path-only / signature
+   2a207464c  crates/ryo/crates/executor/src/lower.rs 26-53, check_session/query.rs 83-97 -> src/parse/service.rs (ParseService::{rules, modules})
+   2a207464c  crates/ryo/crates/values/src/domain/{program, query_syntax, query_tokens, query_bindings, query_requests}, observations/types.rs
+              10-26 and 56-66, descriptions/types.rs 180-202, plan_parts/types.rs 6-7, plan_orders/types.rs
+                                                                       -> syntax/types.rs and its four values, parse/parsed_modules, check/types.rs
+   2a207464c  crates/ryo/crates/sdk/src/domain/query/{types, errors}.rs, resources/query/validate/schemas.rs 31-128, domain/observation/types.rs 1-21
+                                                                       -> syntax/{ryo_ql_query, query_module_catalog, query_module_source}/value.rs,
+                                                                          ryo_ql_query/errors.rs, syntax/types.rs, check/types.rs   rewritten (5h)
+   LEFT BEHIND (design-ryoql-lowering.md: one lowering, plan's) every file of the 18 modules src/domain/{assembling, calling, combining,
+               comparing, idioms, iterating, joining, lowering, planning, refusing, rendering, reshaping, resolving, rewriting, selecting,
+               spanning, substituting, traversing} (64 files; their moved texts are domain/plan's rows: lowering/errors.rs 8-277,
+               typecheck service.rs 32-88, assembling 170-280 and constants, planning's scope_of, comparing::constants::article);
+               values/src/domain/{plans, written_rows, lineage} (10 files); typecheck/types.rs (Checked); use_case.rs 52-60 (computed),
+               120-129 (lower_with_observations, Deferred); cases.rs 145-166 (lowering_builder); typecheck/keeper.rs and use_case.rs
+               134-174 (typecheck, typecheck_kinds -> domain/plan, inbound/validate); outbound/catalog/** (CatalogPort removed, 5p);
+               syntax factory.rs and fixtures/winnow.rs (V67); lower.rs 21-24 (PackTexts); every nu-hex module file.
+               Not here: the rest of plan_lowering/** and kind_check/service.rs are domain/plan's rows.
+2. BUILD TO api.txt (105 listing lines above NO LONGER PUBLIC: 88 USE CASES, 0 PORTS, 17 FACTORIES; counted as the non-comment,
+   non-empty lines before `# NO LONGER PUBLIC`, 96 `pub` and 9 `impl` lines). The built crate's generated listing must equal it.
+   Files exactly as sheet 5t "Files": syntax/ (four values), parse/, check/, describe/; the front's eight modules are private
+   functions of check/service.rs with tests in check/service_test.rs (check/constants.rs, PATTERN.md's optional primitive, holds
+   their constants); no private sibling concept is added. Services: SyntaxService<E: SyntaxEnv> (SyntaxEnv::Operators),
+   CheckService<E: CheckEnv> (CheckEnv::Syntax, CheckEnv::Catalog), ParseService<S: Syntax>, DescribeService<S: Syntax>; no Arc<dyn>.
+3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-relations, idiomatic-sh-ryo-operators. Outside: winnow, thiserror, hashbrown.
+   Not ryo_language (RenderContext goes with rendering), not matching (names_kind is operators' Compare), not values, not plan.
+   Feature `fixtures` (the fixture Syntax and Parse, the contracts), dev-only for callers.
+4. TESTS (tests.tsv, 35 rows): 13 carried (the eight front harnesses, syntax, winnow adapter 24 rows, Syntax contract, describe and
+   its scenario), 4 restated (typecheck's 10 refusal rows and 2 scenarios against check, the fixture Syntax, program's 5 rows on the
+   values), 18 new (DeclaredType rows, unknown parameter type refusal, CheckedQuery source/hosted/parameters, locate rows, no double
+   parse, RefusedQuery bytes, Parse rows and contract with its planted bugs, the four values' rows, the 10 front rows of
+   validate_contract.rs byte-identical, the oracle regenerated with the front's 30,543 answers unchanged, row 45's 22 texts). The
+   older lowering's 20 tests / 85 rows are domain/plan's (restated against judge). No allocation or crossing test: no call is per
+   file, row or cell and no table type crosses (sheet 9).
+5. PERF TO HOLD: perf-gains.tsv rows 40 (parse in process into typed programs, no text plan), 8 (modules once per catalog per round,
+   rules once per load, each module read once: read_fragment, ParsedModules an Arc map), 10 (QueryModuleCatalog::identity and
+   sources lend, never copy), 1 (check stays off the lint path), 45 (grammar and checks unchanged), 13 (parse outputs Send + Sync).
+   Gate cells: G1 instructions in ryo_ryoql and the program total no more than +0.2% against build 139 (fastapi, dagster, hono,
+   ripgrep, root); the start-up cells (Python 296 ms, TypeScript, Rust) no worse than build 139; G2, G3 no worse; G4 holds.
+   price-root-split.py's "lower" bucket split into ryo_ryoql and ryo_plan (sheet 8).
+6. TASTEMAKER (tm-entries.md): crate-ryoql, domain-ryoql, internal-package-allowlist (table, relations, operators),
+   grammar-lists-every-parser (re-point of line 73: parsers = src/syntax/service.rs, grammar = src/syntax/constants.rs),
+   relation-columns-by-name (line 74 includes ryoql), static-domain-interfaces, env-beside-struct (SyntaxEnv, CheckEnv in
+   service.rs), no-cell-copies, crate-layers (ryoql above operators, below plan). The asymptote lock entries keyed
+   crates/query_language/** are re-keyed to the new path (sheet 8).
+7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
+   cargo public-api -p idiomatic-sh-ryo-ryoql -sss | sort | diff - <(sed '/^# NO LONGER PUBLIC/q' C/domain/ryoql/api.txt | grep -E '^(pub|impl) ' | sed 's/  \[.*$//' | sort)    prints nothing
+   cargo test -p idiomatic-sh-ryo-ryoql --features fixtures    (the rows of tests.tsv whose destination is in this crate pass, by name; none ignored)
+   cargo tree -p idiomatic-sh-ryo-ryoql --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u    prints exactly operators, relations, ryoql, table
+   git grep -n -E 'lower_with_observations|LoweringError|Checked::|Deferred|lowering_builder|keeper::|CatalogPort|winnow\(\)' -- crates/ryo    prints nothing
+   git grep -n -E 'ryo_values::domain::(plans|written_rows|lineage|plan_orders)' -- crates/ryo    prints nothing
+   python3 C/../validate-oracle/classify.py on the regenerated oracle    shows no change in the front's 30,543 answers
+   tm check crates/ryo    passes the section 6 entries with no new violation
+   gate-nocopy.md G1 (ryo_ryoql row) prints PASS; start-up within build 139 on the three languages
+8. DO NOT: keep or re-add any part of the older lowering; add a public item that is not in api.txt; parse in a domain crate other than
+   through Syntax; call a factory; import plan, language, matching or values; hold Syntax or Catalog as `dyn`; change a refusal's text.
+
+BLOCKED ON OWNER: DECISIONS.md 6.1 (read_root and the request's parsed modules kept as two calls, check(query) and
+check_parsed(query, &modules), not as an optional field; api.txt lists the current `check` only, so the second call is added
+when the owner says yes)
+Not blocking: ryoql sheet decisions 1 (older lowering deleted), 2 (report and kind check to plan), 3 (Parse its own concept) and 5
+(the request's inputs) are settled; design-ryoql-lowering.md's A and D are plan's (DECISIONS.md 7.4; plan's start-up gate).
+```

@@ -1,0 +1,68 @@
+DRAFT (28 Nov): final when the owner agrees the sheet
+# Work order: domain/relations (bead ryo-fmx3.1.13.23.4.111)
+
+```
+BEAD: <id>            WORKTREE: <the new branch's worktree>
+CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
+1. MOVE (moves.tsv, 462 rows: 206 path-only, 188 signature, 25 rewritten, 3 restored-main, 40 left behind)
+   2a207464c  relations/src/domain/relations/collections/relations/** (80 items x {module, item.rs, item_test.rs, constants.rs})
+                                                   -> src/catalog/collections/relations/**      item.rs path-only; item_test.rs
+                                                                                                 [CellWord; N]; constants.rs pub(crate)
+   2a207464c  collections/relations/interface.rs   -> catalog/collections/relations/interface.rs  signature (Words: CellWord, static
+                                                                                                   columns, TreeColumn, FORM carries extent/size)
+   2a207464c  relations/types.rs, constants.rs, service.rs, catalog/*, terms/*, answers/*, labels/types.rs, the six *_kind types
+                                                   -> catalog/, description/, terms/, cells/, row_writer/ by concept (43 free
+                                                      functions become methods of Catalog 18, Description 10, Terms 8, Cells 7)
+   2a207464c  is_key                               -> Catalog::is_key derived from FORM, never KEYS      rewritten
+   f4ae3bd802 relations service.rs capability_lookups 176-191, is_declaring 199-210, service_test.rs 114-119
+                                                   -> description/service.rs, description/service_test.rs   restored-main (decision 4)
+   2a207464c  values descriptions/types.rs 124-176, values hosted/types.rs, values hosted/service.rs kind_of,
+              sdk host/types.rs HostRelationName   -> catalog/types.rs, Catalog::host_cell_kind   (review B1; HostedRelation folded)
+   2a207464c  language tests/ui/fail_relation_defined_by_a_language.{rs,stderr}  -> tests/ui/        (the seal's test, beside the trait)
+   new        Catalog/Description/Terms/Cells interface.rs, the four unit services, ColumnLookup, RelationLookup, KindColumn,
+              RelationPromise, Expansions, TreeCoverage, TreeColumn, SymbolMeaning, DeclaredTerm, row_writer/fixtures(.rs,/contract.rs),
+              module files
+   LEFT BEHIND to table: Offset, Position, Half, Count, Span, CellKind, NameText; to tree: Extent, KindBits, Flags, FieldId,
+              PropertyId, NodeColumn, ChildOrdinal, TOKEN, NO_FIELD, IMPLIED, KIND_LIMIT, elements/types.rs; to language: Bytes,
+              NameNote, kinds!; gone: Bits (CellWord), Words, FactColumn, ColumnsView, fixtures.rs, the tip's empty capability_lookups,
+              the nu-hex domain/ module files
+2. BUILD TO api.txt (386 public lines above # NO LONGER PUBLIC: USE CASES, PORTS, FACTORIES; the sheet's SURFACE note says
+   385 = 328 + 33 + 24). The built crate's generated listing must equal it. The 53 `SURFACE private` lines are pub(crate),
+   among them the 19 name constants, DIAGNOSTIC_BASE, CROSS_FILE, CROSS_PLACE, five collection macros and the 80 declaration
+   macros. src/lib.rs re-exports flat, and each item module as `<module>`.
+3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree. Outside: strum.
+4. TESTS (tests.tsv, 121 rows): 32 carried (8 relations rows split catalog 6 / description 1 / cells 1, 14 catalog rows, 8 terms
+   rows, 1 answers row, the seal), 83 restated (81 item case rows as [CellWord; N], the main capability round trip, the
+   doctests), 6 new (is_key equals the 13, a KEYS-only column is Plain, columns allocate nothing, every form names its one extra
+   fact, symbol_meaning's four corners, the RowWriter contract cases outbound/language's writer must pass).
+5. PERF TO HOLD: no gain's code lives here; the declarations rows 3, 4, 7, 12, 24, 31, 39, 44 depend on are kept (sheet 7).
+   It must add no run-time cost: every lookup a compile-time match on a unit service held generically; columns(..) a static
+   slice (two allocations per project row today: zero after); symbol_meaning, is_term, to_bits #[inline], allocation-free.
+   Gate cells (gate-nocopy.md G1-G3): instructions in ryo_relations and in total no more than +0.2% against build 139 on
+   fastapi, dagster, hono, ripgrep, root; peak and allocator calls no more than +0.5%.
+6. TASTEMAKER: crate-relations, domain-relations (contracts = ["row_writer"]), internal-package-allowlist (allowed-packages =
+   ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree"]), catalog-lists-every-item (re-point of line 72: collection
+   catalog/collections/relations.rs, catalog catalog/service.rs), grammar-lists-every-parser (relations words at
+   catalog/constants.rs; line 73); workspace rules no-default-trait-methods (includes relations), static-domain-interfaces,
+   no-cell-copies. nu-hex-relations is replaced by domain-relations.
+7. DONE WHEN:
+   cargo public-api -p idiomatic-sh-ryo-relations -sss | diff - <(awk '/^# NO LONGER PUBLIC/{exit} /^(pub|impl|macro)/' $SHEETS/domain/relations/api.txt | sed 's/  \[.*$//' | sort)   prints nothing (the 80-relation family line expanded by the gate's script)
+   cargo nextest run -p idiomatic-sh-ryo-relations --features fixtures   passes (81 item rows, the service rows, tests/ui)
+   cargo test --doc -p idiomatic-sh-ryo-relations   passes
+   tail -n +3 $SHEETS/domain/relations/tests.tsv | cut -f3 | sed 's/^[a-z_]*: //' | grep -v ' (' | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-relations || echo "MISSING $n"; done   prints nothing
+   cargo clippy -p idiomatic-sh-ryo-relations --all-targets --features fixtures -- -D warnings   passes
+   cargo tree -p idiomatic-sh-ryo-relations -e normal --depth 1   lists idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree, strum only
+   (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-relations
+   ls crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations | grep -c '\.rs$'   prints 81 (80 items + interface.rs)
+   git grep -n -E 'pub struct (Bits|FactColumn|ColumnsView|Words)\b|const EXTENT|const SIZE|fn (node_extent|relation_size|term_text|unknown_reason|optional_capability)\b' -- crates/ryo/crates/domain/idiomatic-sh-ryo-relations   prints nothing
+   price-root-split.py by crate (gate-nocopy.md G1): ryo_relations no more than +0.2%   (run by the integrator)
+8. DO NOT: add a public item not on api.txt; read KEYS in is_key; answer Option from any public call; make a catalog call
+   dyn; let any function allocate per call on a row path; drop a [perf] declaration (FORM, NODE_COLUMNS, KEYS, key_columns,
+   declared_terms) for having no caller; keep a public free function (every one is a method); remove a contract.
+BLOCKED ON OWNER: relations decision 1 (the 12 layout words and NameText move down; Symbol, NO_SYMBOL, TextHash, Rows, RowWriter stay; DECISIONS.md 4.1, sheet decision 1)
+BLOCKED ON OWNER: relations decision 2 (form, extent, size, keys stay here; is_key derived from the form, never KEYS; DECISIONS.md 4.2, sheet decision 2)
+BLOCKED ON OWNER: relations decision 3 (restore capability_relation and is_declaring from main with the round-trip row; DECISIONS.md 4.3, sheet decision 4)
+```
+
+`$SHEETS` is `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts`. Paths in moves.tsv are in
+`/workspaces/idiomatic-public-benchmark` at the named revision, read with `git -C .. show "REV:PATH"`.
