@@ -203,8 +203,8 @@ let program = self.batch.prepared_rule(query.clone(), &parameters);  @2a207464c:
   lower and names each one it refuses"); (3) one contract for the concept: the tip's is five places and 42 pub items.
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
-`api.txt` beside this sheet: **31 public items** (1 trait, 1 method, 8 inherent functions, 18 structs, 3 enums) plus 10
-variants and 5 impl lines [ADV: was 29 and 13]. Appendix A 3.7's claim, checked:
+`api.txt` beside this sheet: **33 public items** (1 trait, 1 method, 10 inherent functions, 18 structs, 3 enums) plus 10
+variants and 5 impl lines [ADV: was 29 and 13; OWNER 28 Nov no Option: was 31, `reads` and `input` each split in two]. Appendix A 3.7's claim, checked:
 - `LoadUseCase::load(rules: SelectedRules<'_>, given: LoadGiven<'_>, kinds: &KindVocabulary) -> Result<..>` assumed
   rules arrive as compiled plans (`SelectedRule { plan: &Plan, .. }` at B133). Wrong for the tip: nothing compiles
   before load any more; load must take texts and call parse and lower itself. Corrected: `LoadRequest` of texts.
@@ -324,13 +324,16 @@ impl Programs {
     pub fn accepted(&self) -> &[RuleOrdinal];
     pub fn emit(&self, rule: RuleOrdinal) -> &BoundEmit;                      // node + subject + key columns
     pub fn cut(&self, rule: RuleOrdinal) -> &ryo_plan::RuleCut;               // plan's: file-local, or what crosses
-    pub fn reads(&self, rule: RuleOrdinal, language: Option<LanguageNumber>) -> Result<&RuleReads, &RuleRefusal>; // [ADV] Option
+    pub fn reads(&self, rule: RuleOrdinal, language: LanguageNumber) -> Result<&RuleReads, &RuleRefusal>; // a claimed file
+    pub fn reads_unclaimed(&self, rule: RuleOrdinal) -> Result<&RuleReads, &RuleRefusal>;  // a file no language claims
+    pub fn input(&self, input: RelationInput, language: LanguageNumber) -> InputSource;   // [SYS] a claimed file
+    pub fn input_unclaimed(&self, input: RelationInput) -> InputSource;                    // a file no language claims
     pub fn crossings(&self, rule: RuleOrdinal) -> &[BoundCrossing];          // [ADV] one per Cut.crossing; keys as TextId
     pub fn plan(&self) -> &PhysicalPlan;                                      // one plan, every rule an emit node
     pub fn symbols(&self) -> &FrozenDictionary;                                  // a worker takes layer()
 }
 ```
-[ADV] `emit`, `cut`, `crossings` and `reads` are defined for a rule in `accepted()`; for a refused rule they panic
+[ADV] `emit`, `cut`, `crossings`, `reads` and `reads_unclaimed` are defined for a rule in `accepted()`; for a refused rule they panic
 (a caller bug: the refusal is in `LoadedRules.refused`). Each is an index into a flat array, borrowed, no allocation.
 ```
 pub trait EnginePort: Send + Sync + std::fmt::Debug {  @f0219b3b3:crates/ryo/crates/execution_runtime/src/outbound/engine/interface.rs:33
@@ -353,8 +356,12 @@ fn columns(&self, programs: &Programs) -> Vec<RuleColumns>;  @f0219b3b3:crates/r
   none is request-invariant. That is the one question main's `ProducerPartitions` (ledger row 72, review D) answered
   that `reads` could not: parameters are fixed by the load, relations are the file's, observations come from
   producers of the same load, so only host rows vary between requests of one load.
-- [ADV] `reads` takes `Option<LanguageNumber>`: the tip binds every program with `parser: Option<&L>` and a file no
-  language claims still runs the rules over filesystem relations; execute's `ScanInputs.language` is an `Option` too.
+- [ADV] `reads` covers a file no language claims: the tip binds every program with `parser: Option<&L>` and a file no
+  language claims still runs the rules over filesystem relations. [changed: OWNER 28 Nov no Option: was `reads(rule,
+  Option<LanguageNumber>)`] The two cases are two calls: `reads(rule, language)` for a claimed file, and
+  `reads_unclaimed(rule)` for the tip's `parser: None`, where a declared relation refuses the rule (`UnknownRelation`,
+  `:620`), nothing is expanded (`:647`, `:659`) and filesystem and host relations are still read. Execute's
+  `FileLanguage { Claimed(n), Unclaimed }` picks the call; both answers are made at load.
 ```
 parser: Option<&L>,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:604
 executable: program.base_steps.iter().any(|(_, rel)| *rel == Some(l::Relation::FilesystemExecutable)),  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:683
@@ -391,12 +398,14 @@ let outputs = registry.identify(&projections, cut);  @2a207464c:crates/ryo/crate
 | main | 49 (+4 in `QueryLanguagePort`) | none carried as it is; 2 calls become 1 |
 | tip | 42 (my boundary, listed in 3 and in api.txt) | all stop being public |
 | B133 | `LoadUseCase` and 9 types used here (quoted in 5a, 5d) | trait and `LoadedRules`, `RefusedRule`, `Programs` carried, changed |
-| draft | **31** (+10 variants, +5 impl lines) [ADV: -`ObservedInput`, -`Producer`, -5 refusal variants, +`Plan`, +`crossings`, +`BoundCrossing`, +`BoundKey`, +`CrossingOutput`, +`TreeNeed::Render`] | |
+| draft | **33** (+10 variants, +5 impl lines) [OWNER 28 Nov no Option: +`reads_unclaimed`, +`input_unclaimed`; ADV: -`ObservedInput`, -`Producer`, -5 refusal variants, +`Plan`, +`crossings`, +`BoundCrossing`, +`BoundKey`, +`CrossingOutput`, +`TreeNeed::Render`] | |
 
 ### 5s. System review (SYS 28 Nov)
-- `Programs::input(RelationInput, Option<LanguageNumber>) -> InputSource` with `Filled(Relation)`, `Named(RelationName)`,
+- `Programs::input(RelationInput, LanguageNumber) -> InputSource` with `Filled(Relation)`, `Named(RelationName)`,
   `Project(RelationName)`, `Hosted(HostedNumber)`, `Absent`: resolved at load, per linked language, from plan's
-  `Plan.relations[n]` (plan now promises the numbering). Execute's private `PlanInputs` answers `facts`/`fill` from
+  `Plan.relations[n]` (plan now promises the numbering). [changed: OWNER 28 Nov no Option: was `Option<LanguageNumber>`;
+  a file no language claims is `input_unclaimed(RelationInput)`, which never answers `Named` (no language declares
+  anything for it).] Execute's private `PlanInputs` answers `facts`/`fill` from
   it (execute B5).
 - Faults per rule and demands per rule (V4, V5) read operators' new `PhysicalPlan::refused` and `rule_demands`.
 - `ParameterName` is `ryo_operators::ParameterName` (one definition); `Parameter.name` names it.

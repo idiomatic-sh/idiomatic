@@ -264,7 +264,7 @@ let previous = fs::read(dir.join("session.postcard")).unwrap_or_default();  @2a2
 ```
 
 ## 5. The drafted public interface
-The listing is `api.txt` beside this sheet: 32 public items, 36 lines (ADV: + the `Box` forwarding impl). This part explains each changed or new line.
+The listing is `api.txt` beside this sheet: 34 public items, 40 lines (ADV: + the `Box` forwarding impl; OWNER 28 Nov: + `ScopeLookup` and `RecordTruncated`, no `Option` in any public line). This part explains each changed or new line.
 
 **The claim it starts from** (PLAN.md Appendix A 3.13): `CachePort { keeps, answers(&AnswerKey) -> Option<KeptAnswers>,
 keep(AnswerKey, &KeptAnswers) }` with `AnswerKey { Request(Key), File(Key) }`, keyed "from the corpus's file identity,
@@ -305,12 +305,17 @@ std::fs::File::open(directory)?.sync_all()  @ba657e79b:crates/ryo/crates/sdk/src
   from `Cache`, so it needs one type: `Box<dyn CachePort>`. The port is object safe (three `&self` calls, no generics).
 
 ### 5b. The snapshot
-`Kept` is opaque (K's private `Store { scopes }`); `Kept::scope(&KeptKey)` and `Kept::put(KeptKey, KeptScope)` are the
+`Kept` is opaque (K's private `Store { scopes }`); `Kept::find(&KeptKey)` and `Kept::put(KeptKey, KeptScope)` are the
 two things K does with it (`kept.rs:376-381` find, `:179-180` retain and push). The adapter drops the least recent
 scopes beyond its limit when it keeps (K: 8, `kept.rs:29, 185-186`), so the limit is not in a signature.
 `KeptScope { whole, files }`: `files` is K's `BTreeMap<Key, Answer>` with the answer as a record; `whole` is the
 scope's own record: what K keeps per scope (`not_file_local`, `dependencies`) plus what K does not keep, the answers of
 the rules that read across files as of the last run over these exact file keys (decision 3).
+OWNER 28 Nov (no Option; was `Kept::scope(&KeptKey) -> Option<&KeptScope>`): K's look-up is a search of the
+most-recent list (`kept.rs:376-381`), and its two cases mean different work for lint, so `find` answers
+`ScopeLookup::Found(&KeptScope)` (the last run kept this scope; lint re-observes its project files, then replays) or
+`ScopeLookup::Missing` (a first run, another request, or evicted past the adapter's limit; lint runs the request whole
+and puts the scope it makes).
 
 ### 5b'. A full scope hit replays the cross-file rules (part of the draft; review B6)
 The first draft offered this as decision 3; the review makes it part of the draft, because without it the warm cell
@@ -344,7 +349,10 @@ lint keeps in `whole` (path and stamp to the last digest), with the stamp decidi
 (`digest-not-stamp-alone`); no port line changes. Making the key here is what the programs sheet means by "the
 digest is the cache's" (its NO LONGER PUBLIC lines for `Modules.digest`, `PrepareRequest.digests`, `rule_digest`).
 `RecordWriter { new, number, bytes, record }` and `RecordReader { new, number, bytes }` are K's private `Writer` and
-`Reader` (`kept.rs:479-565`): the one form a record is written in. What lint writes with them (a finding's rule, slot,
+`Reader` (`kept.rs:479-565`): the one form a record is written in. OWNER 28 Nov (no Option; was `-> Option<u64>` and
+`-> Option<&'r [u8]>`): K's reader answers `None` only when the record ends before the field (`split_at_checked`), which
+is a failed read, so `number` and `bytes` return `Result<_, RecordTruncated>`; lint's `?` carries it, and lint reads a
+scope holding such a record as missing, as K's `load` reads a store it cannot decode as empty. What lint writes with them (a finding's rule, slot,
 place and columns: K's `write_answer`/`read_answer`, `kept.rs:568-638`) is lint's, because the finding is lint's type.
 K's `text`, `slot`, `unreadable` and `rule` helpers are lint's; text is `bytes` read as UTF-8.
 
@@ -380,7 +388,7 @@ program is prepared. Crossed once per lint call (read, keep); scope and file loo
 | main `f4ae3bd802`, core `lint_store` | **21** (26 with variants), plus 24 in `values::domain::stores` | 10 gone (`ReadStore` and its 7 methods, `OldRowBatch` and its `read`), `stored` and `postcard` replaced; the rest renamed in |
 | tip `2a207464c`, the four store files | **160** declarations, no trait, plus the SDK's `Cache` (1 + 2 variants) | all 160 |
 | K `ba657e79b`, `kept.rs` | **1** (`files_evaluated`, bench-hooks) plus `Cache::Session` | the variant goes (decision 1) |
-| drafted | **32** (36 lines; ADV: + the `Box` forwarding impl) | — |
+| drafted | **34** (40 lines; ADV: + the `Box` forwarding impl; OWNER 28 Nov: + `ScopeLookup`, `RecordTruncated`) | — |
 
 ## 6. Proof it brings
 **Carried as they are, restated against `CachePort`** (one case table, `fixtures/contract.rs`, run by `file`, `memory`
@@ -407,7 +415,7 @@ replayed answers equal a cold run's. Planted bug: replay `whole` on a partial hi
 
 **Missing, to write** (new port cases): another build's store reads empty; a keep beyond the adapter's limit drops the
 least recent scope; `discard` reads empty after a keep; two field lists differing only at a boundary give two keys
-(`["ab","c"]` against `["a","bc"]`); a record reads back field by field and a truncated record reads `None`; a keep is
+(`["ab","c"]` against `["a","bc"]`); a record reads back field by field and a truncated record reads `RecordTruncated`; a keep is
 atomic (a reader opened before it sees the old snapshot); ADV: keeping the snapshot just read writes nothing (the
 file's modification time and inode stay), and a `Box<dyn CachePort>` over each adapter passes the whole case table.
 Planted bugs and the case that catches each: always write on keep -> the unchanged-keep case (ADV); drop the length
@@ -463,7 +471,7 @@ CROSSED: per request
 - Imports: no Ryo crate (the draft names no domain type: keys and records are the cache's own). Outside: `blake3` (K
   and the tip both use it). `CacheLocation.directory` is a `Box<str>` as on main; reading and writing it is the only I/O.
 - Layout words: none. No `Vec<Vec<u64>>`, table, column, row or plan type in any signature.
-- Crossed: `read` and `keep` once per lint call; `keeps` once per lint call; `Kept::scope` once per request and a map
+- Crossed: `read` and `keep` once per lint call; `keeps` once per lint call; `Kept::find` once per request and a map
   look-up per file, both on an owned value (no port call).
 - Generic or `dyn`: ADV: lint is generic over `Ca`; the SDK fixes `Ca = Box<dyn CachePort>` (forwarding impl), crossed
   once per lint call; not a hot path. `RecordReader`, `RecordWriter` and `KeyWriter::field` are concrete and `#[inline]`
@@ -532,7 +540,10 @@ CROSSED: per request
   bead; no file at the tip was found by `git grep` in `crates/tastemaker/cli/src` or the analysis adapter.
 - The stamp rules from `request_answers.rs` (`older_than`, both timestamps before the run's start) are named here, not
   drafted; the corpus sheet (now written) leaves them to this one as keeping policy. The draft keeps no stamp shortcut
-  (section 5c), so no rule is needed yet; not agreed between the two sheets.
+  (section 5c), so no rule is needed yet; not agreed between the two sheets. If one is drafted, both times exist only
+  for a file read from disk (corpus' `Stamp.origin` is `FileOrigin::Disk { identity, modified, changed }`; a `Given`
+  file has neither and is always hashed; OWNER 28 Nov no Option, reconcile), and a stat answers `PathStat::Found(StampedEntry)`
+  or `Missing`, not a `CorpusEntry`.
 - ADV: the adversarial review added three quotes (`kept.rs:714, 726`; none other) and re-checked them; it did not
   measure anything, and the "observed entries instead of the tree walk" fix (5c) rests on the corpus sheet's
   `observed` line, not on a trace of every existence check the project read makes.

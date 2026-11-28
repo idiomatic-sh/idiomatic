@@ -6,7 +6,7 @@
 # Paths are written with their real modules, NOT flat: the module paths are fixed by the shared Tastemaker spec
 # `idiomatic.arch/cli` (0.13.0 on main, 0.12.3 on the tip) and the `command` spec, whose templates every product's command
 # line follows (the command-line and command-tree contract tests name `ryo_cli::resources::command()`), so the path is
-# part of the contract (sheet decision 3). check-types.py counts only flat names; the 25 type names defined here were
+# part of the contract (sheet decision 3). check-types.py counts only flat names; the 26 type names defined here were
 # checked by grep against every other api.txt on 28 Nov: none is defined elsewhere.
 # The draft follows main's cli spec 0.13.0: the owner removed the `commands` bench there ("owner, option 1", spec
 # CHANGELOG); the tip still carries it under 0.12.3. Sheet section 8.
@@ -20,10 +20,10 @@
 # Adversarial review (28 Nov): `query run` composes `ryo_cache::discard()` (not `memory()`), one `Arc` scheduler shared
 # by lint and project, `Stores::new()` with each job's active workers, ryoql's check for validate only; an `Unrunnable`
 # id is the query's place from 1; `LintError`'s remedy keeps one wildcard arm (sheet decision 6). Lines marked ADV.
-# COUNT: 58 public items (2 traits, 31 functions, 25 structs and enums) and 24 public modules, as on the tip less
-# `linked_connections` and `linked_sdk` and plus `linked`; main had 58 items and 24 modules, the tip 59 and 24 (sheet
-# sections 2 and 3). Tags: 7 [changed] lines (edge_at, resources::run, Edge, query run's run, three Remedy impls), 1 [new]
-# (`linked`), every other line [perf] (identical on main where main has it). Every composition.rs changes privately.
+# COUNT: 59 public items (2 traits, 31 functions, 26 structs and enums) and 24 public modules, as on the tip less
+# `linked_connections` and `linked_sdk` and plus `linked` and `output::progress::ProgressLine` (OWNER 28 Nov no Option); main had 58 items and 24 modules, the tip 59 and 24 (sheet
+# sections 2 and 3). Tags: 8 [changed] lines (edge_at, resources::run, Edge, query run's run, three Remedy impls,
+# progress::layer), 4 [new] (`linked`, `ProgressLine` and its two variants), every other line [perf] (identical on main where main has it). Every composition.rs changes privately.
 
 # ---- the binary's entry and the command tree (spec templates `commands`, `cli-main`) ----
 pub mod ryo_cli::resources  [perf]
@@ -122,7 +122,10 @@ pub fn ryo_cli::output::written<E>(ryo_cli::output::Format, Box<dyn std::io::Wri
 pub struct ryo_cli::output::dry_run::DryRunSwitch  [perf]
 pub const fn ryo_cli::output::dry_run::DryRunSwitch::dry_run(self) -> bool  [perf]
 pub fn ryo_cli::output::dry_run::planned(&dyn std::fmt::Display)  [perf]
-pub fn ryo_cli::output::progress::layer<S>() -> Option<impl tracing_subscriber::Layer<S>>  [perf]
+pub enum ryo_cli::output::progress::ProgressLine<L>  [new: OWNER 28 Nov no Option: the two cases of the progress line, named; `Drawn` holds the layer that draws it, `Silent` holds nothing]
+pub ryo_cli::output::progress::ProgressLine::Drawn(L)  [new: OWNER 28 Nov no Option: stderr is a terminal and `--quiet` was not asked]
+pub ryo_cli::output::progress::ProgressLine::Silent  [new: OWNER 28 Nov no Option: stderr is a file or a pipe, or `--quiet` was asked; the command installs no progress layer]
+pub fn ryo_cli::output::progress::layer<S>() -> ryo_cli::output::progress::ProgressLine<impl tracing_subscriber::Layer<S>>  [changed: OWNER 28 Nov no Option: was `-> Option<impl tracing_subscriber::Layer<S>>` (Some when stderr is a terminal and `--quiet` was not asked, None otherwise; progress.rs:23); `timings::install_with_events` matches the two variants in place of `progress.is_some()` and `.with(Option<..>)` (timings.rs:92-121, private); the shape is written by the cli spec's `output-progress` template (0.13.0 spec.toml:799 and in Tastemaker's and Asymptote's command lines), so it lands with a new `idiomatic.arch/cli` version (sheet decision 3); the Silent case comes from a flag and the terminal, read once per process: input reading, not a contract between crates, since no crate imports ryo_cli]
 pub fn ryo_cli::output::progress::settle()  [perf]
 
 # ---- `--timings` (spec templates `cli-timings`, `timings-phases`) ----

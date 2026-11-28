@@ -203,8 +203,9 @@ text gets a reserved word). (4) Kernels intern computed texts directly, per row,
   (`a_name_reads_as_its_text` and siblings) went with `operators`; they belong to the operators sheet.
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
-`api.txt` beside this sheet: **17 public items** (2 traits, 5 methods, 5 types, 5 inherent functions) plus 5 impl
-lines. **[adv]** (was 15: `Dictionary::base` and `FrozenDictionary::same` added, see "How it is built"). Working names as in the plan's Appendix A §3.2; decision 1 renames them. Corrections to Appendix A and to
+`api.txt` beside this sheet: **18 public items** (2 traits, 5 methods, 6 types, 5 inherent functions) plus 5 impl
+lines and 2 enum variants. **[adv]** (was 15: `Dictionary::base` and `FrozenDictionary::same` added, see "How it is
+built"; OWNER 28 Nov: `TextLookup` added, `find` no longer answers `Option`). Working names as in the plan's Appendix A §3.2; decision 1 renames them. Corrections to Appendix A and to
 the earlier draft of `api.txt` that this pass replaced:
 - `freeze(self) -> FrozenDictionary` on the use case and `FrozenDictionary::worker() -> impl DictionaryUseCase + '_` become a
   concrete pair, `Dictionary::freeze` and `FrozenDictionary::layer`, because the tip already has exactly that pair live
@@ -226,7 +227,7 @@ the earlier draft of `api.txt` that this pass replaced:
 ```
 pub trait DictionaryUseCase: sealed::Sealed {                       @new
     fn count(&self) -> TextCount;
-    fn find(&self, text: TextBytes<'_>) -> Option<TextId>;
+    fn find(&self, text: TextBytes<'_>) -> TextLookup;               // OWNER 28 Nov no Option: was Option<TextId>
     fn text(&self, id: TextId) -> TextBytes<'_>;
 }
 pub trait InternUseCase: DictionaryUseCase {                         @new
@@ -245,7 +246,13 @@ pub trait InternUseCase: DictionaryUseCase {                         @new
   ```
   and `share_words` carries a `bool` per word only to keep that distinction across workers (`67fc9724bc`).
 - `find` is the parked `lookup_word` (`b4210de05c` above): screening and a shared plan ask "is this text a constant
-  of any program" without growing a worker's dictionary.
+  of any program" without growing a worker's dictionary. **OWNER 28 Nov, no Option** ("optional is moronic"): it
+  answered `Option<TextId>`; it now answers `enum TextLookup { Found(TextId), Missing }`. The two cases, read from the
+  parked code: the text is held, under that number (`sym` returns it without adding, `finish.rs:467` at `b4210de05c`);
+  or it is not, so no cell numbered in this dictionary can equal it and nothing is added. One call that names both, not
+  `contains` + a `get` that cannot fail: that pair would hash and probe twice per lookup. The parked caller that
+  expected the text to be there (`reader_run.rs:246`, `.expect("declared vocabulary")`) becomes a match whose `Missing`
+  arm is the caller's own refusal.
 - `text` is `Run::text` (`finish.rs:379`) and `facts::text` (`service.rs:240`). `count` is `run.texts.len()`
   (`reader.rs:34`) and `facts::words_end` (`service.rs:217`).
 
@@ -293,7 +300,8 @@ A holder of ids that crosses layers (answers, carried tables) holds the dictiona
 dictionary did not give panics (the tip's `Run::text`), not the language's empty text, which would hide a wrong
 dictionary. **[adv]**
 `TextBytes<'a>(pub &'a [u8])` is main's `ByteSlice` (section 2) under a word that says what the bytes are.
-`TextCount(pub u32)` is new. No error type: see api.txt "failures".
+`TextCount(pub u32)` is new. `TextLookup { Found(TextId), Missing }` is `find`'s answer (OWNER 28 Nov, no Option).
+No error type: see api.txt "failures".
 
 **What leaves** (all listed by item in api.txt `# NO LONGER PUBLIC`): `lower_symbols`/`lower_symbol` to operators;
 `kind_sym`, `field_sym`, `link_sym`, `links`, `base_word_sym`, `public_word_ids`, `empty`, `absent_word`,
@@ -316,7 +324,7 @@ and the language sheet said (relations sheet section 11).
 | main | 0 run-dictionary items; 5 that serve a cell's text (`Resources::{texts, intern, mint}`, `Texts`, `symbol_text`) | leave or go |
 | tip, executor | 25 | 9 map onto the draft, 16 leave for other crates |
 | tip, language `facts` | 11 | 10 map onto the draft if decision 3 (A) is taken (`base_count` -> `base().count()`, `base_changed` -> `same`) **[adv]**; `fixed` stays in language |
-| draft | **17** (+5 impl lines) **[adv]** | |
+| draft | **18** (+5 impl lines, 2 variants) **[adv]**, OWNER 28 Nov `TextLookup` | |
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
@@ -452,8 +460,8 @@ CROSSED: per cell
   a language's base can change between files (per language). With several languages in one run the frozen dictionary
   must hold every language's fixed names before freezing; whether all are known at load is not checked.
 - Lines without tests for the concept were not counted (its code is scattered inside `finish.rs`, 4,388 lines).
-- No `tm check` was run on a skeleton of the draft; the nominal-type rules (no bare `Option` in interface modules)
-  may object to `find -> Option<TextId>`.
+- No `tm check` was run on a skeleton of the draft. (The nominal-type rules' objection to a bare `Option` no longer
+  arises: `find` answers `TextLookup`, OWNER 28 Nov.)
 - **Cross-sheet, from the rename (decision 1 taken):** checked after this revision: application/execute, project and
   screen, domain/operators and programs already write `TextId`, `TextBytes`, `Dictionary`, `FrozenDictionary`,
   `DictionaryUseCase`, and operators no longer names `ryo_symbols::FixedWords` (review B2). (SYS 28 Nov: the stale note

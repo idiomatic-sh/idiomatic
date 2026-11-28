@@ -70,14 +70,14 @@ pub fn ryo_table::TreeRead::node_count(&self) -> ryo_table::Count  [perf]
 pub fn ryo_table::TreeRead::parent_of(&self, ryo_table::Position) -> ryo_table::Position  [perf]
 pub fn ryo_table::TreeRead::span_of(&self, ryo_table::Position) -> ryo_table::ByteSpan  [perf]
 pub fn ryo_table::TreeRead::subtree_end_of(&self, ryo_table::Position) -> ryo_table::Position  [perf]
-pub fn ryo_table::TreeRead::decoded_of(&self, ryo_table::Position) -> Option<ryo_table::NameText<'_>>  [perf: SYS 28 Nov: `node_table::service::decoded_of` (service.rs:1360); read by the screen (A4) and 11 walker call lines (language review L5)]
+pub fn ryo_table::TreeRead::decoded_of(&self, ryo_table::Position) -> ryo_table::TokenText<'_>  [changed: OWNER 28 Nov no Option: was `-> Option<NameText<'_>>`, `None` meaning the token reads as written (most callers then read the source, `unwrap_or_else(|| written(..))`); SYS 28 Nov: `node_table::service::decoded_of` (service.rs:1360); read by the screen (A4) and 11 walker call lines (language review L5)]
 pub fn ryo_table::TreeRead::embedded_segments(&self) -> impl Iterator<Item = ryo_table::EmbeddedSpan> + '_  [perf: SYS 28 Nov: service.rs:1550; read by the screen; a generic method, so `TreeRead` is used statically only, never `dyn` (as every caller already is)]
 pub fn ryo_table::TreeRead::ending_at(&self, ryo_table::Offset) -> &[ryo_table::Position]  [new: SYS 28 Nov: the tip's `FileVersion.by_end` probe over `ends(table)` (service.rs:1265), an index inside the store's tree, so no raw `&[u32]` column crosses (store decision 4 (j); screen A4)]
 pub fn ryo_table::TreeRead::implied_of(&self, ryo_table::Position) -> ryo_table::Implied  [perf: SYS 28 Nov: service.rs:1413; read by execute (execute review B9)]
 pub fn ryo_table::TreeRead::is_token(&self, ryo_table::Position) -> bool  [perf: SYS 28 Nov: service.rs:1513; 31 walker call lines]
 pub fn ryo_table::TreeRead::kinds_present(&self) -> &ryo_table::KindsPresent  [perf: SYS 28 Nov: service.rs:1285; read by the screen and one walker]
 pub fn ryo_table::TreeRead::own_end(&self) -> ryo_table::Position  [perf: SYS 28 Nov: service.rs:1481; read by execute (B9) and the walkers]
-pub fn ryo_table::TreeRead::property_of(&self, ryo_table::Position, ryo_table::PropertyId) -> Option<ryo_table::NameText<'_>>  [perf: SYS 28 Nov: service.rs:1384; 8 call lines (html, python, typescript)]
+pub fn ryo_table::TreeRead::property_of(&self, ryo_table::Position, ryo_table::PropertyId) -> ryo_table::PropertyText<'_>  [changed: OWNER 28 Nov no Option: was `-> Option<NameText<'_>>`, `None` meaning the parser recorded no such property on the node; SYS 28 Nov: service.rs:1384; 8 call lines (html, python, typescript)]
 pub fn ryo_table::TreeRead::starting_at(&self, ryo_table::Offset) -> &[ryo_table::Position]  [new: SYS 28 Nov: the tip's `FileVersion.by_start` probe over `starts(table)` (service.rs:1245); see `ending_at`]
 pub fn ryo_table::TreeRead::syntax_error_count(&self) -> ryo_table::Count  [perf: SYS 28 Nov: service.rs:1451; the `completeness` answer of seven languages' fillers]
 pub fn ryo_table::TreeRead::diagnostics(&self) -> impl Iterator<Item = ryo_table::Diagnostic<'_>> + '_  [new: SYS 28 Nov: what `syntax_error_rows` reads as `table.0.diagnostics` (language facts/service.rs:323), as data, so the language reads no store field]
@@ -124,10 +124,16 @@ pub struct ryo_table::KindBits(pub u16)  [main]
 pub struct ryo_table::NameText<'a>(pub &'a str)  [new]
 pub struct ryo_table::Offset(pub u32)  [main]
 pub struct ryo_table::Position(pub u32)  [main]
+pub enum ryo_table::PropertyText<'a>  [new: OWNER 28 Nov no Option: what `property_of` answers, in place of `Option<NameText>`]
+pub enum ryo_table::PropertyText::Recorded(ryo_table::NameText<'a>)  [new: OWNER 28 Nov no Option: the parser recorded the property on the node (`node_property`, `node_property_fmt`); its text]
+pub enum ryo_table::PropertyText::Unrecorded  [new: OWNER 28 Nov no Option: no such property on the node (was `None`); html reads it as "", typescript as a flag that is off]
 pub struct ryo_table::PropertyId(pub u16)  [main]
 pub struct ryo_table::RowCount(pub usize)  [main]
 pub struct ryo_table::RowNumber(pub u32)  [changed: ADV 28 Nov: main's `RowIndex(pub usize)` renamed and narrowed to the tip's `u32` row lists (`sel: &[u32]`, `Index.rows: Vec<u32>`), so a selection list is a `Vec<RowNumber>` and no gather widens it (spike F2, store decision 4 (f))]
 pub struct ryo_table::Shape { pub columns: Vec<(ryo_table::ColumnName, ryo_table::CellKind)> }  [new]
+pub enum ryo_table::TokenText<'a>  [new: OWNER 28 Nov no Option: what `decoded_of` answers, in place of `Option<NameText>`]
+pub enum ryo_table::TokenText::Decoded(ryo_table::NameText<'a>)  [new: OWNER 28 Nov no Option: the parser's library decoded the token (`decoded_token`, e.g. an escaped string); the decoded text]
+pub enum ryo_table::TokenText::AsWritten  [new: OWNER 28 Nov no Option: the token's text is its source bytes at `span_of` (was `None`)]
 
 # ---- failures ----
 pub enum ryo_table::TableError  [changed: main's `RowsError`, one variant, renamed and kept]
@@ -142,10 +148,10 @@ pub enum ryo_table::TableError::NoSuchColumn { name: ryo_table::ColumnName }  [c
 # NO LONGER PUBLIC
 # On main (f4ae3bd802), values' `domain::rows` has 10 public items; 7 of them stop being public or move:
 pub struct ryo_values::domain::rows::types::Table { pub kinds, pub cells, pub count }  -- replaced by `TablePort::Table`, opaque; `kinds`/`cells` are layout
-pub fn ryo_values::domain::rows::service::row_in(&Table, RowIndex) -> Option<&[Value]>  -- replaced by `TableRead::cell` and `column_into`; it hands out a row-major slice
+pub fn ryo_values::domain::rows::service::row_in  -- replaced by `TableRead::cell` and `column_into`; it hands out a row-major slice  [was: `pub fn ryo_values::domain::rows::service::row_in(&Table, RowIndex) -> Option<&[Value]>`]
 pub fn ryo_values::domain::rows::service::reset(&mut Table, &[CellKind])  -- replaced by `TablePort::prepare(&Shape)` then `write(&Prepared, RowCount)` (ADV 28 Nov)
 pub fn ryo_values::domain::rows::service::positions(RowCount) -> impl Iterator<Item = RowIndex>  -- a caller counts to `TableRead::rows()`
-pub fn ryo_values::domain::rows::service::column_in<T>(&[T], ColumnIndex) -> Option<&T>  -- a generic slice helper, not a table call
+pub fn ryo_values::domain::rows::service::column_in  -- a generic slice helper, not a table call  [was: `pub fn ryo_values::domain::rows::service::column_in<T>(&[T], ColumnIndex) -> Option<&T>`]
 pub fn ryo_values::domain::rows::service::cell(&[Value], ColumnIndex) -> Result<Value, RowsError>  -- becomes `TableRead::cell`, without the `Result`
 pub enum ryo_relations::domain::relations::types::Value  -- SYS 28 Nov: stays public on the relations listing (relations decision 2); not a table type: a table's reader reads `CellWord` and the column's `CellKind`
 # Also leaving the crate they are in today (plan Appendix A 3.3 says these move down to `table` when it lands):

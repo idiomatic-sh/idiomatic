@@ -5,7 +5,10 @@ the review's `Join` fix) are settled as the review resolved them; `OperatorSumma
 Adversarial review (28 Nov): the operator pair is bounded `Send + Sync`, a reader's text resolves only to an operator
 the catalog lists (never `base`), owners and imports are corrected, and the build waits on operators adding
 `OperatorName::{named, word}` (adversarial-review.md; changed lines say "ADV").
-System review (28 Nov): item 1 is met (`ryo_operators::OperatorName::word`/`named` listed; the words byte-identical), item 3 (`RelationAnswer` fields) stays on the language sheet as open; nothing in this listing changed.
+System review (28 Nov): item 1 is met (`ryo_operators::OperatorName::word` listed, and the lookup, now `find -> OperatorLookup`; the words byte-identical), item 3 (`RelationAnswer` fields) stays on the language sheet as open; nothing in this listing changed.
+Owner, 28 Nov, no Option ("optional is moronic"): a language's absence reason lives only in
+`RelationReadability::DoesNotRead(AbsenceReason)`, a column's words are `ColumnWords::{Closed, AnyText}`, and the
+operator lookup matches text against each listed operator's word instead of `OperatorName::named` (section 5d).
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). Build 133 (f0219b3b3)
 was not needed: the concept is the same on main and the tip, file for file. Every path below is in
@@ -288,8 +291,9 @@ What the stage-1 deletions took from `MetadataUseCase` belongs to the operators,
 
 ## 5. The drafted public interface
 
-The listing is `api.txt` beside this sheet: **34 public items plus 6 enum variants**. 18 lines are `[main]`, 22 are
-`[changed]` (9 of them the 7 types moved from `values`, unchanged inside), none is `[new]`. Nothing here is agreed.
+The listing is `api.txt` beside this sheet: **35 public items plus 8 enum variants**. 18 lines are `[main]`, 22 are
+`[changed]` (9 of them the 7 types moved from `values`), 3 are `[new]` (`ColumnWords` and its two variants, owner 28
+Nov). Nothing here is agreed.
 
 **The claim it starts from.** Appendix A 3.18 (`PLAN.md:1446-1456`) lists the four traits, "plus ryoql's
 `DescribeUseCase` for the grammar", with operator descriptions from `OperatorsItem::describe`. Checked against the
@@ -336,37 +340,51 @@ pub fn new(catalog: C) -> Self                               @new
 ### 5d. The types (7 moved from `values`; the names inside them)
 
 - `RelationSummary`, `RelationDescription`, `LanguageDescription`, `ColumnDescription`, `ColumnKind`,
-  `RelationReadability`, `AbsenceReason` move from `values::descriptions` with their fields unchanged (quoted in section
-  2). Their only users at the tip are this concept's use cases, the SDK and the command line (`git grep -l` per name at
+  `RelationReadability`, `AbsenceReason` move from `values::descriptions` (quoted in section 2), with their fields
+  unchanged except the two below. Their only users at the tip are this concept's use cases, the SDK and the command line (`git grep -l` per name at
   `2a207464c`: core, sdk, cli and values only), so they belong with the concept, not in a shared vocabulary.
 - Inside them, the names other sheets own: `RelationName` and `KindWord` become `ryo_relations::` (as the ryoql, plan,
   programs and validate listings write them; neither is on the relations listing yet: section 11); `Holds` and
   `UnknownName` are the relations listing's; `ColumnName` is the table listing's (that line is UNPROVEN until the
   table spike passes); `LanguageError` is the language listing's; (ADV) `LanguageName` is the relations listing's
   (`ryo_relations::LanguageName`, relations api.txt:190), as api.txt's `LanguageDescription` line already wrote.
+- (OWNER 28 Nov, no Option) **Two fields that were sometimes empty become enums.** At the tip a language that reads a
+  relation still carries a reason, the empty string, and the command line turns it back into an `Option<String>`:
+```
+reason: (!reads).then(|| language.reason.0.to_string()),  @2a207464c:crates/ryo/cli/src/resources/relation/describe/schemas.rs:94
+```
+  So `LanguageDescription.reason` goes and the reason moves into the variant: `RelationReadability::{Reads,
+  DoesNotRead(AbsenceReason)}`, built straight from the language's `Absence::{Reads, Because(reason)}`. Tastemaker
+  already reads it this way (`Reading::Absent(CatalogName(language.reason.0))`, its `ryo/schemas.rs:744`). Likewise
+  `ColumnDescription.words: Vec<KindWord>` was "empty when it holds any text"; it becomes `ColumnWords::{Closed(Vec<
+  KindWord>), AnyText}`, one variant per case of the relations' `Vocabulary::{Closed, Open}` it is built from
+  (`values/.../descriptions/service.rs`, `describe`).
 - `DescribeOperatorReport { operator: ryo_operators::OperatorDescription }`: `OperatorDescription` is on the operators
   listing; `OperatorSummary.summary` is its `Purpose`, which is not on that listing yet.
 - `OperatorSummary.name` is operators' `OperatorName`, the typed written name of an operator (review B, "Join": it keeps
   `Join` as a written name with no kernel, and describe decision 2 is the same fix). Main's type was values'
   `pub struct OperatorName(pub Box<str>);` (quoted in section 2). `DescribeOperatorRequest.name` stays `Box<str>`: a
-  reader's text is not yet an operator; the use case resolves it with `OperatorName::named` and answers
-  `UnknownOperator` when it names none. Decision 2.
-- (ADV) The resolution is `OperatorName::named(text)` kept only when `catalog.operators()` lists it, the same shape as
-  `resolve`'s `known.contains`. `OperatorName` has 35 names (the 34 a query writes plus `Base`, operators api.txt:118)
+  reader's text is not yet an operator; the use case finds the listed operator whose word it is and answers
+  `UnknownOperator` when there is none. Decision 2.
+- (ADV; OWNER 28 Nov, no Option) The resolution looks only among `catalog.operators()`, for the one whose
+  `OperatorName::word` equals the text, then calls `catalog.describe` for that one alone. The earlier draft called
+  `OperatorName::named(&str) -> Option<OperatorName>` and filtered by the list; the owner's no-Option rule drops that
+  call here (operators' lookup is now `OperatorName::find(&str) -> OperatorLookup { Named, Unknown }`, kept for the
+  parser; reconcile 28 Nov: describe calls neither, its own match on `word` among the listed operators stands). `OperatorName` has 35 names (the 34 a query writes plus `Base`, operators api.txt:118)
   and the tip looks only among the 34:
 ```
 pub const OPERATORS: [QueryOperator; 34] = [  @2a207464c:crates/ryo/crates/values/src/domain/query_operators/constants.rs:14
 ```
   so `ryo operator describe base` stays `UnknownOperator` and `CatalogUseCase::describe` is never asked for `Base`.
-- (ADV) **Build precondition.** The written word of an operator is on no listing. Today it is two crate-private
+- (ADV) **Build precondition (met by the system review for `word`; `named` no longer needed here).** The written word of an operator is on no listing. Today it is two crate-private
   functions of query_language, and the tip's describe matches text against text:
 ```
 pub(crate) fn operator_name(operator: QueryOperator) -> &'static str {  @2a207464c:crates/ryo/crates/query_language/src/domain/syntax/constants.rs:25
 pub(crate) fn operator_named(text: &str) -> Option<QueryOperator> {  @2a207464c:crates/ryo/crates/query_language/src/domain/syntax/constants.rs:66
 .find(|description| description.name == request.name)  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/describe_operator/use_case.rs:30
 ```
-  With `OperatorDescription.name` and `OperatorSummary.name` typed, `describe_operator` needs `OperatorName::named` and
-  every edge needs `OperatorName::word` to print `ryo operator list` byte for byte. The operators sheet must add both
+  With `OperatorDescription.name` and `OperatorSummary.name` typed, `describe_operator` and every edge need
+  `OperatorName::word` (to match the reader's text, and to print `ryo operator list` byte for byte). The operators sheet must add both
   (moved from those two functions, so the word exists once); until it does this crate cannot be built.
 - The two `pub(crate)` helpers stay crate-private here: `resolve` (core's `relation_lookup`) and `summarize` /
   `describe` (from `values`, public there today, private here: their one caller each is in this crate).
@@ -394,7 +412,7 @@ full list is api.txt's `# NO LONGER PUBLIC`.
 | `lists_every_operator_in_documentation_order` (pin 34, the documented order) | `core/.../list_operators/use_case_test.rs` | restated only in its constructor (`ListOperatorsUseCaseImpl::new(CatalogUseCaseImpl::new())`); the pin and the order unchanged (decision 4) |
 | `describes_one_operator`, `unknown_operator_is_refused` | `core/.../describe_operator/use_case_test.rs` | as above |
 | (ADV) `base_is_refused`: `base` names an `OperatorName` but no listed operator | new case row in `describe_operator/use_case_test.rs` | new; pins the filter by `operators()` |
-| (ADV) every listed operator describes by its own word (`named(word(n)) == Some(n)` through the use case) | Tastemaker's `outbound/analysis/fixtures/contract.rs:73-81` proves it at the far edge today | a case row here, so the round trip is proved in the crate that relies on it |
+| (ADV) every listed operator describes by its own word (`describe_operator(word(n))` answers `n`) | Tastemaker's `outbound/analysis/fixtures/contract.rs:73-81` proves it at the far edge today | a case row here, so the round trip is proved in the crate that relies on it |
 | the 3 rows of `relation_lookup` | `core/src/domain/relation_lookup/service_test.rs` | carried with `resolve` |
 | the 3 rows of `descriptions` | `values/src/domain/descriptions/service_test.rs` | carried with `summarize` and `describe` |
 | `the_decisions_it_hands_out_know_the_operators` | `core/src/application/metadata/service_test.rs` | restated against `CatalogUseCase` on the operators sheet (it tests the bridge, which goes) |
@@ -439,7 +457,7 @@ CROSSED: per request
   `column_name` and `words_of` answer and whose `.0` the crate reads), `relations` (`all`, `relation_named`,
   `NameRef`, `class_of`, `Class`, `reason_name`, `name`, `summary`, `columns`, `column_name`, `kind`, `kind_name`,
   `vocabulary_of`, `Vocabulary`, `words_of`, `LanguageName`, and the names in 5d), `operators` (`CatalogUseCase`,
-  `OperatorName` with `named` and `word`, `OperatorDescription`, `Purpose`), `language` (`LanguagePort`,
+  `OperatorName` with `word`, `OperatorDescription`, `Purpose`), `language` (`LanguagePort`,
   `RelationList`, `Answers`, `RelationAnswer`, `Absence`, `LanguageError`). All allowed: inbound imports domain and
   outbound, and no other inbound crate. Not `ryoql` (decision 3), not `symbols` (`NameText` is the table's, relations
   api.txt:149; the earlier note that it was symbols' was wrong), not `validate` or `lint`.
@@ -478,18 +496,17 @@ A reader asking `ryo operator describe sort` hands text that names no operator; 
 Why: "one definition per concept": the written name appears in this crate's request and summary, in
 `OperatorDescription.name`, and in the SDK's `ryo::query::OperatorName`.
 What we get: the draft uses `Box<str>` for now, so nothing is defined twice.
-**My pick:** the operators sheet adds the written name to its listing (`OperatorName::named(&str) ->
-Option<OperatorName>` with its inverse), and this crate uses it. Then `describe_operator` looks up by name in one call
+**My pick:** the operators sheet adds the written name to its listing (then `OperatorName::named(&str) ->
+Option<OperatorName>`, now `find(&str) -> OperatorLookup`, with its inverse `word`), and this crate uses `word`. Then `describe_operator` looks up by name in one call
 instead of describing all 34 operators to find one (the tip's loop, harmless at 34). **Settled by the review** (section
 B, "Join"): operators' `OperatorName` is that typed written name and keeps `Join` with no kernel, so validate's report
 stays byte-identical; `OperatorSummary.name` takes it, the request keeps the reader's text. The operators listing
-now carries `OperatorName::Join`; needs operators: `named` (lookup by written text) and the written word on its listing; the written word must print exactly as values' text
+now carries `OperatorName::Join`; needs operators: the written word (`word`) on its listing; the written word must print exactly as values' text
 did (byte identity of `ryo operator list`).
-(ADV) **Not settled for the build until operators lists both calls**: `OperatorName::named(&str) -> Option<OperatorName>`
-and `OperatorName::word(self) -> &'static str`, moved from query_language's crate-private `operator_name` /
-`operator_named` (5d). This is a cross-sheet fix, not an owner question; it is recorded in adversarial-review.md
-"Needs other sheets". The use case filters `named`'s answer by `catalog.operators()` whether or not `named` answers
-`base`.
+(ADV) **Settled: operators lists both calls**: `OperatorName::find(&str) -> OperatorLookup` (was `named` returning an
+`Option`) and `OperatorName::word(self) -> &'static str`, moved from query_language's crate-private `operator_name` /
+`operator_named` (5d). (OWNER 28 Nov, no Option: this crate now uses only `word`; see 5d.) This is a cross-sheet fix, not an owner question; it is recorded in adversarial-review.md
+"Needs other sheets". The use case looks only among `catalog.operators()`, so `base` is never answered.
 
 **3. The grammar stays ryoql's; the edge composes it.**
 Example: the SDK's `query::describe` builds `DescribeUseCaseImpl::new(winnow())` from ryoql (section 3); the command

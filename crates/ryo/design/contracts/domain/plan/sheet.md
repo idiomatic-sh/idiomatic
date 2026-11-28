@@ -217,7 +217,7 @@ kind_check, finish_plans, lower.rs, partition.rs, demand.rs, kinds.rs: **0 tests
   query_language (opened at the tip to export the lowering).
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
-`api.txt` beside this sheet: **63 listing lines** after the adversarial round, 58 after the review round (first draft:
+`api.txt` beside this sheet: **73 listing lines** after the owner's no-Option pass (5c), 63 after the adversarial round, 58 after the review round (first draft:
 26 public items, 8 methods, 20 variants, 2 impl lines; the review round removed `rule_plan` and `SharedSteps` and added
 `RuleCut`, `RuleId`'s maker and error; (ADV) the adversarial round removed `unknown_kind` and `RuleCut::Whole` and added
 the `LowerUseCase` impl line, `LowerRequest`, `DeclaredShape`, `FileSlice`, `NodeDomain`, `RuleCut::{FileLocal,
@@ -302,11 +302,29 @@ type parameter keeps the call static (no `dyn`); every method is crossed once pe
 ```
 pub enum RuleCut { FileLocal, ProjectOnly, Split(Cut) }  @new
 pub struct Cut { pub steps: Vec<StepScope>, pub crossing: Vec<Crossing>, pub emit: StepScope }  @new
-pub struct Crossing { pub step: StepNumber, pub columns: ColumnSet, pub keys: Vec<CrossingKey>, pub domain: Option<NodeDomain>, pub ancestor: Option<StepNumber>, pub reach: Option<NodeDemand> }  @new
-pub struct NodeDomain { pub step: StepNumber, pub nodes: NodeDemand }  @new
+pub struct Crossing { pub step: StepNumber, pub columns: ColumnSet, pub keys: Vec<CrossingKey>, pub rows: CrossingRows, pub subject: SubjectScope }  @new
+pub enum CrossingRows { All, KeyedBy { column: ColumnNumber, nodes: NodeDemand }, Reachable(NodeDemand), BelowAncestorDomain(StepNumber) }  @new
 pub struct CrossingKey { pub column: ColumnNumber, pub text: Box<[u8]> }  @new
 pub struct FileSlice { pub relations: Vec<Relation>, pub steps: Vec<StepScope> }  @new
+pub enum RuleSlice { Sliced(FileSlice), Unsliced }  @new
 ```
+(OWNER 28 Nov, no Option: "optional is moronic".) The draft's five `Option` fields are named choices:
+- `Crossing.rows: CrossingRows` replaces `domain: Option<NodeDomain>`, `ancestor: Option<StepNumber>` and
+  `reach: Option<NodeDemand>`. Each of the tip's three maps holds an input only when every cross-file reader of it is
+  one operator form: selects with a key equality or descendant walks over it (`domains`, `walk_domains`), axes reading
+  it as start rows or domain (`reach_domains`), ancestor axes over it as the edge relation (`ancestor_domains`), so at
+  most one holds per input (argued from demand.rs, not tested); and the readers take `domains` before `reach`
+  (pairs.rs:410, contribution.rs:100-103). `All` is "no bound proved: every row crosses". `KeyedBy.column` corrects
+  the draft's `NodeDomain.step`: the tip's first value is the input column carrying the key (demand.rs:539-540,
+  contribution.rs:102). `NodeDomain` is gone.
+- `Crossing.subject: ryo_operators::SubjectScope` replaces `Option<ColumnNumber>`: `AdmittedBy(column)` when every
+  reachable use keeps that file-subject column (the tip's `Use::File`), `AllRows` otherwise (`Use::Whole`, `Use::Unseen`;
+  subject_scope.rs:8-13). Reconcile (28 Nov): this sheet first drafted its own `CrossingSubject { ByFile, Whole }`
+  beside operators' `SubjectScope { AdmittedBy, AllRows }`, the same fact per crossing that `PhysicalPlan::subject_scope`
+  answers per node; one concept, one type, so the crossing holds operators' (this crate imports operators, never the
+  reverse) and `plan` copies it onto the node unchanged.
+- `PlannedRule.slice: RuleSlice` replaces `Option<FileSlice>`: `Sliced` when the held relations can be read as each
+  file's own rows, `Unsliced` when not (the tip's `layout: None`, batch.rs:182-198).
 (ADV) **`RuleCut` has three cases, not two.** The tip's admission has three outcomes (batch.rs:155-160, 181, 202-204):
 `scope_only` (every base project-held, hosted or `filesystem.file`: `closed`, no cut, the whole rule in the project
 phase) is `ProjectOnly`; `!wide` (`closed == false`, no cut: the rule never enters the cross-file phase, gain 7) is
@@ -318,12 +336,13 @@ Each field against the tip's `Partition`: `steps` is `file_steps` (one value per
 `columns` entry (the columns cross-file readers read: a `Vec<bool>` today, operators' `ColumnSet` here), `keys` its
 `filters` entry (the literal equalities one of which a crossing row must satisfy), and (ADV) the three node maps the
 tip keeps apart and reads apart (`ancestor_domains` at frontier.rs:37, 81, 117; `domains` then `reach` at pairs.rs:410
-and contribution.rs:100-103): `domain` its `domains` entry (its domain step and the nodes it can need), `ancestor` its
-`ancestor_domains` entry, `reach` its `reach` entry, from
+and contribution.rs:100-103), now (OWNER 28 Nov) the one choice `rows`: `KeyedBy` its `domains` entry (the key column
+and the nodes it can need), `BelowAncestorDomain` its `ancestor_domains` entry, `Reachable` its `reach` entry, `All`
+none of them, from
 `let mut domains = super::session::demand::domains(exec, run, &local, &input_set);  @2a207464c:crates/ryo/crates/executor/src/finish/partition.rs:488`.
 `NodeDemand` is demand.rs's `Nodes` (`Column`, `Children`, `Below`, `Above`, `Union`) numbered by plan steps.
 (ADV) `FileSlice` is `with_file_slice`'s answer (batch.rs:182-198): the project-held relations a rule reads as the
-file's own rows and the steps that are then per file. It is `PlannedRule.slice`, so programs can keep `layout` without
+file's own rows and the steps that are then per file. It is `PlannedRule.slice` (`RuleSlice::Sliced`), so programs can keep `layout` without
 the partition functions, which stay private; asking the language whether it can answer that way stays project's.
 (ADV) Keys are bytes in the plan and are interned once at load by programs (the dictionary is symbols'), as the tip's
 `bind` does per worker (`check_session.rs:667-669`); nothing compares them as bytes per row. Each rule's cut is computed
@@ -399,10 +418,11 @@ are operators'. Main's 27 are not restored as they are.
 |---|---|---|
 | main `f4ae3bd802` | 27 (+1 method): compile 5, values::plans 11, kind_check 10, `StepScope` | 1 (`CompileUseCase`); `CompileRulesUseCase` and `QueryLanguagePort` are programs' |
 | tip `2a207464c` | 49 (+2): plan_lowering 15, kind_check 6, finish_plans 8, partition.rs 9, lower.rs 10, kinds.rs 1 | 0 |
-| drafted | 26 (+8 methods, 20 variants) first; 58 listing lines after the review round; (ADV) 63 after the adversarial round (3 methods) | 1 (`LowerUseCase`) |
+| drafted | 26 (+8 methods, 20 variants) first; 58 listing lines after the review round; (ADV) 63 after the adversarial round (3 methods); 73 after the owner's no-Option pass (`CrossingRows`, `CrossingSubject`, `RuleSlice` with their variants; `NodeDomain` gone); 70 after the reconcile (`CrossingSubject` gone: operators' `SubjectScope`) | 1 (`LowerUseCase`) |
 
 ### 5s. System review (SYS 28 Nov)
-- `Crossing.subject: Option<ColumnNumber>`: the file-subject column of each cut input, at load (project P3, row 23).
+- `Crossing.subject: SubjectScope` (operators'; OWNER 28 Nov: was `Option<ColumnNumber>`): the file-subject column of
+  each cut input, at load (project P3, row 23).
 - Numbering promised on `Plan`: `RelationInput(n)` reads `Plan.relations[n]`; step n is operators' `PlanNodeId(n)`.
   Programs resolves each name to its per-language source once at load (`Programs::input`); the screen maps a
   `Crossing.step` to a node by the same identity (screen review item 3).

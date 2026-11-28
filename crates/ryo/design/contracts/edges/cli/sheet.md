@@ -184,7 +184,7 @@ fails at the tip or it is not run there.
 
 ## 5. The drafted public interface
 
-The listing is `edges/cli/api.txt`: 58 public items and 24 public modules. Its paths are the real module paths, because
+The listing is `edges/cli/api.txt`: 59 public items and 24 public modules (58 before the owner's no-Option change below). Its paths are the real module paths, because
 they are fixed by the shared spec (decision 3).
 
 **What stays, and why it is not smaller.** Every public item the tip has except two. The shape (`resources`, `edge`,
@@ -215,11 +215,12 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   `languages` the one list (decision 4); `load` = `ryo_programs::LoadUseCaseImpl::new(ParseUseCaseImpl::new(winnow),
   LowerUseCaseImpl::new(CompareUseCaseImpl::new()), PlanUseCaseImpl::new())`; `screen` = `ryo_screen::Screen::default()`;
   `scan` = `ryo_execute::ScanUseCaseImpl::new(Screen::default(), RunUseCaseImpl::new())`; `cross_file` =
-  `ryo_project::CrossFileUseCaseImpl::new(languages, Arc::clone(&scheduler))`; `corpus` = the closure
-  `move |root, given| match root { Some(root) => ryo_corpus::factory::ignore(root.clone(), given, skipped.clone()),
-  None => ryo_corpus::factory::memory(given, GivenProjectInventory::default()) }` (lint's `Cf` as its adversarial review
-  left it: `Option<&RootPath>`, the listing goes to `CorpusPort::inventory`; `query run` is always walked, so only the
-  `Some` arm runs; the skips are `edge.skipped`, the store directory among them as today);
+  `ryo_project::CrossFileUseCaseImpl::new(languages, Arc::clone(&scheduler))`; `disk_corpus` = the closure
+  `move |root, given| ryo_corpus::factory::ignore(root.clone(), given, skipped.clone())` and `given_corpus` =
+  `move |given| ryo_corpus::factory::memory(given, GivenProjectInventory::default())` (OWNER 28 Nov no Option,
+  reconcile: lint's two named factories in place of one `corpus` closure over `Option<&RootPath>` with two match arms;
+  the listing goes to `CorpusPort::inventory`; `query run` is always walked, so `given_corpus` is never called, but
+  `LintParts` names both; the skips are `edge.skipped`, the store directory among them as today);
   `globs` = `ryo_corpus::factory::globset()`; `cache` = `ryo_cache::discard()`, since `query run` keeps nothing (the
   tip's `Cache::None`; main's SDK maps it so, and the cache sheet says `query run` composes `discard()`):
   ```
@@ -278,6 +279,24 @@ At the tip the operator commands call core's unit structs and validate takes cor
 production implementor, this crate's `RowsSchema`) leaves core and is not lint's (lint sheet, decision 5); here it becomes
 private code, not a port, and the copy in `rendering.rs` goes. `UNLOCATED` and `location` (relations api.txt lines 192
 and 195) still decide how an absent span prints.
+
+**OWNER 28 Nov, no Option.** The one `Option` in the listing was the progress line's layer: present when stderr is a
+terminal and `--quiet` was not asked, absent when stderr is a file or a pipe or `--quiet` was asked:
+```
+pub fn layer<S>() -> Option<impl tracing_subscriber::Layer<S>>  @2a207464c:crates/ryo/cli/src/output/progress.rs:23
+if !targets.is_empty() || progress.is_some() {  @2a207464c:crates/ryo/cli/src/timings.rs:93
+```
+It becomes `layer<S>() -> ProgressLine<impl Layer<S>>`, an enum whose variants name the two cases: `Drawn(layer)` and
+`Silent`. `timings::install_with_events` (private) matches them: `Silent` with no diagnostic events installs nothing,
+as today. The absent case comes from a flag and the terminal, read once per process; it is the shell reading its own
+input, not a contract between crates (no crate imports `ryo_cli`), but it is named all the same. The shape is written
+by the cli spec's `output-progress` template, which Tastemaker's and Asymptote's command lines share, so it lands with
+the new `idiomatic.arch/cli` version of decision 3. Not in this listing but composed here: lint's two corpus factories
+`disk_corpus` and `given_corpus` (inbound/lint api.txt, in place of one `Cf` over an optional root); `query run` only
+ever walks a root, so only `disk_corpus` runs (applied 28 Nov, reconcile). At the build, outside this listing: `relation
+describe`'s output (tip `resources/relation/describe/schemas.rs:90-94`) reads the reason from describe's
+`DoesNotRead(reason)` instead of `(!reads).then(|| reason)`, and the test `outcome/remedy_test.rs:52` writes
+`origin: Attribution::Unlocated` for `origin: None`.
 
 **What stops being public**: `linked_connections` and `linked_sdk` (api.txt, NO LONGER PUBLIC).
 

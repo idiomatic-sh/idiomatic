@@ -20,7 +20,7 @@
 # ---- the calls it offers ----
 pub trait ryo_ryoql::CheckUseCase: Send + Sync  [changed: SYS 28 Nov: `Send + Sync` restored as on the tip (validate B5); the tip's TypecheckUseCase kept with only its `check`; `typecheck` and `typecheck_kinds` leave for domain/plan (decision 2); renamed for what is left]
 pub fn ryo_ryoql::CheckUseCase::check(&self, ryo_ryoql::QueryRequest) -> Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>  [changed: the tip's `check(request) -> Result<Checked, TypecheckError>` now also hands on the program it read, the program it linked and what it reads, which the tip computes and drops (use_case.rs:67)]
-pub fn ryo_ryoql::CheckUseCase::locate(&self, &ryo_ryoql::CheckedQuery, ryo_ryoql::QueryView<'_>) -> Option<ryo_ryoql::QueryOrigin>  [changed: the tip's public free fn `kind_check::location::located(program, word) -> Option<(QuerySpan, Placed)>`, the one part of the kind check that reads the written program]
+pub fn ryo_ryoql::CheckUseCase::locate(&self, &ryo_ryoql::CheckedQuery, ryo_ryoql::QueryView<'_>) -> ryo_ryoql::Attribution  [changed: OWNER 28 Nov no Option: was `-> Option<ryo_ryoql::QueryOrigin>`; answers this crate's own `Attribution`: `Located(origin)` when the word is compared with `kind` in exactly one place and that place is in a module, `Unlocated` when it is written nowhere, more than once, or in the root (the refusal is then placed at the whole query), the three cases the tip's `located(..).and_then(|(_, origin)| origin)` folds into `None` (use_case.rs:150); the tip's public free fn `kind_check::location::located(program, word) -> Option<(QuerySpan, Placed)>`, the one part of the kind check that reads the written program]
 pub trait ryo_ryoql::DescribeUseCase  [main]
 pub fn ryo_ryoql::DescribeUseCase::describe(&self) -> Result<ryo_ryoql::DescribeReport, ryo_ryoql::DescribeError>  [main]
 pub trait ryo_ryoql::ParseUseCase  [new]
@@ -151,7 +151,7 @@ pub struct ryo_query_language::domain::plan_lowering::types::{PackPrograms, Rule
 pub enum ryo_query_language::domain::plan_lowering::types::PlanningStage  -- to domain/plan
 pub fn ryo_query_language::domain::kind_check::service::{asked, unknown_word, unknown_message}  -- to domain/plan: they read the FinishPlan
 pub fn ryo_query_language::domain::kind_check::service::names_kind(Test, &str, &KindVocabularies) -> bool  -- to domain/operators: it is what a comparison means (glob, prefix, suffix, regex), and it is ryoql's only use of ryo_matching
-pub type ryo_query_language::domain::kind_check::location::Placed  -- private: `locate` answers `Option<QueryOrigin>`
+pub type ryo_query_language::domain::kind_check::location::Placed  -- goes: `locate` answers `Attribution` (OWNER 28 Nov no Option)
 pub fn ryo_query_language::domain::kind_check::location::located  -- becomes `CheckUseCase::locate`
 pub fn ryo_query_language::inbound::use_cases::typecheck::interface::TypecheckUseCase::typecheck  -- to domain/plan with keeper.rs: it lowers through the running plan to count steps (use_case.rs:136, :143)
 pub fn ryo_query_language::inbound::use_cases::typecheck::interface::TypecheckUseCase::typecheck_kinds  -- to domain/plan: it lowers through the running plan and runs the kind check (use_case.rs:143, :148)

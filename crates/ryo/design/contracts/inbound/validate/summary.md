@@ -1,0 +1,84 @@
+# validate: one page
+
+**What it does.** Takes one RyoQL query and says whether it is valid against ryo's relations, the host's relations
+and the linked languages' kinds; when it is, it reports what the query uses (relations, operators, plan steps).
+
+**Where that code is today.** In core, `inbound/use_cases/validate/`: 119 lines without tests, one function that hands
+everything to the query language's `typecheck_kinds`. Its tests (3 tests over 24 cases, 5 scenarios) were deleted on
+27 Nov; only the SDK's oracle test (31 recorded answers) is left. The report type sits in `values`. The new crate keeps
+the same call and composes the query language's check and the plan's judgement, lowering nothing itself.
+
+## The public API
+
+Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+```rust
+// What the crate offers. The SDK's `query::validate`, the command line's `query validate` and the
+// SDK's wording of a refused lint rule call it.
+pub trait ValidateUseCase: Send + Sync {
+    /// Once per query: valid, with what it uses, or refused, with why and where.
+    fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError>;
+}
+
+// How an edge builds it, once: the query check (ryoql), the plan's judge (plan) and the language port.
+impl<C: CheckUseCase, L: LowerUseCase, G: LanguagePort> ValidateUseCaseImpl<C, L, G> {
+    pub fn new(check: C, lower: L, language: G) -> Self;
+}
+
+// What goes in.
+pub struct ValidateRequest { observations: Vec<BoundObservationInput>, text: RyoQlQuery, hosted: Vec<HostedRelation> }
+
+// What comes out.
+pub struct ValidateReport { relations: Vec<RelationName>, operators: Vec<OperatorName>, steps: StepCount }
+pub enum ValidateError {
+    Refused { error: RefusedQuery },                              // the text or its types are wrong
+    Uncompilable { error: RefusedQuery },                         // valid text the plan cannot run
+    UnknownKind { reason: String, origin: Attribution },          // a kind no linked language has, and where
+}
+// Where an unknown kind is written (ryoql's type, the one every refusal uses).
+pub enum Attribution { Located(QueryOrigin), Unlocated }
+```
+
+The three type parameters are fixed at build time. The call happens once per query, so this is for uniformity with
+the other crates, not speed.
+
+## The contract: what it promises
+
+1. **One query in, one verdict out.** There is no other entry and no state kept between calls.
+2. **One path.** Validate checks the text with ryoql and asks plan to judge it; it has no rule of its own, so it can
+   never disagree with what the engine runs.
+3. **The step count is the count of the plan that actually runs**, not a separate estimate.
+4. **An unknown kind is refused where it is written:** `Located` when the word is compared in exactly one place in a
+   module, `Unlocated` (shown over the whole text) when it is written nowhere, more than once, or in the root.
+5. **Each refusal has its own variant:** a bad text is `Refused`, a plan that cannot be built is `Uncompilable` (over
+   the whole text), a missing kind is `UnknownKind`.
+6. **The languages are asked for their kinds once per call**; with no language linked, kinds are not checked.
+
+## How it's enforced
+
+| Check | What it catches | When |
+|---|---|---|
+| Rust compiler and `Cargo.toml` | `validate` may depend on exactly 5 crates (`relations`, `operators`, `ryoql`, `plan`, `language`); any other import fails to build. No application crate, no other inbound crate, no table type. `Send`/`Sync` are checked too. | every build |
+| The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
+| Tastemaker rules | `crate-validate` and `nu-hex-validate` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
+| Contract tests in the crate | Main's 3 tests (24 cases) and 2 scenario outlines (5 cases) restated over fakes of the check, the judge and the language; new cases for a plan refusal and for a query with observations whose check stopped early. The SDK's oracle test (31 cases) restated beside the SDK. | `cargo test` |
+| The gate against build 139 | The validate oracle: all 31 recorded answers equal in kind, message, span and origin, row for row, checked by its generator. Same findings on all twelve workloads. | once, at the end of the build |
+
+## Your decisions (my pick in bold)
+
+1. `Uncompilable` is in the type and handled by the SDK and the command line, but nothing builds it today (a plan
+   refusal comes out as `Refused` at byte 0). **Build it again from the plan's refusals**, with the whole text as its
+   place, plus a new oracle case. The other way: delete the variant from three crates and keep today's bytes.
+2. The SDK has its own copy of validate's types and 318 lines translating one into the other. Re-exporting this
+   crate's types changes how 29 of the 31 oracle refusals print (for example `Invalid { span, message }` becomes
+   `Refused { error: RefusedQuery { kind: Invalid, .. } }`). **Re-export, and prove each old answer equal in meaning
+   (kind, message, span, origin) by the oracle's generator**, rather than keep a second family of error types.
+
+Already settled by the reviews: the language port stays; lint's refused rules are worded by the SDK asking validate;
+a written `join` stays a reportable operator name.
+
+## Callers to update
+
+Applied 28 Nov (reconcile). sdk: re-exports `ryo::query::Attribution` (the origin's type). At the build: the cli test `outcome/remedy_test.rs:52` writes `origin: Attribution::Unlocated`; the SDK's `Some`/`None` match (`schemas.rs:251-266`) goes.
+
+**Full detail for a builder:** `sheet.md` (366 lines) and `api.txt` (54 lines). You don't need them to decide.

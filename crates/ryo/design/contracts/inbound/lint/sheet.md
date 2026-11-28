@@ -255,13 +255,17 @@ its corpus and store parts are closures and the corpus factory's return is opaqu
 function and keep `Box<dyn LintUseCase>`: one indirect call per `lint` call (ADV 28 Nov). One call does, in order:
 1. Per request: check what needs no file (root is text, the named source language is linked once, host relations
    unique and well formed, globs compile). Once per distinct (root, given files) of the call: make one corpus value with
-   the `corpus` factory (`Some(root)` for a disk corpus with the given files beside it, `None` for a `Given` corpus; review
-   B7, corpus review C2/C3); per request: `CorpusPort::inventory(listing)` on its value (a listed file gets no syscall,
+   `disk_corpus(root, beside)` for a request with a disk root (the given files beside it) or `given_corpus(files)` for
+   a `Corpus::Given` request (OWNER 28 Nov no Option: was one `corpus` factory taking `Option<&RootPath>`; the tip tells
+   the same two cases apart as `Authority::Disk` and `Authority::Given`, session/entry.rs:479-483; review B7, corpus
+   review C2/C3); per request: `CorpusPort::inventory(listing)` on its value (a listed file gets no syscall,
    row 51; a walked corpus is walked there, today `walk.rs:18` in the SDK). The value and its observation memo live one
    call, shared by every request over that root, as the tip's root id and `Environment` (session/entry.rs:439) (ADV 28 Nov).
 2. Once per call, only when `CachePort::keeps()` says the cache keeps: `CachePort::read()` the snapshot; per request,
    make the scope key with the cache's `KeyWriter` from one `KeptKey` per distinct rule text made once per call (cache
-   review N-b) and look it up (`Kept::scope`). Only for a request whose scope is kept: re-observe the entries recorded in
+   review N-b) and look it up (`Kept::find`, OWNER 28 Nov no Option: `ScopeLookup::Found(scope)` or `Missing`; a record
+   whose `RecordReader::number`/`bytes` answers `RecordTruncated` makes its scope `Missing`). Only for a request whose
+   scope is kept (`Found`): re-observe the entries recorded in
    `KeptScope.whole` (cache review A2) and read its files spread over the workers (`ryo_scheduler::spread`), each read
    once per version and hashed once into a content key; a file whose record hits drops its bytes, a file that misses
    keeps them for its scan, so memory scales with the misses, not the workspace (corpus review, Needs 1). A request
@@ -274,27 +278,38 @@ function and keep `Box<dyn LintUseCase>`: one indirect call per `lint` call (ADV
    `RuleRefusal::Plan(PlanError::Unplanned(PlanLoweringError::NotGiven(..)))` (programs review), otherwise `Unrunnable
    { id, reason }` with programs' sentence. The spanned wording the tip gets by calling the SDK's `validate`
    (entry.rs:200) is made by the SDK edge, which composes validate (validate sheet decision 3) (ADV 28 Nov).
-4. Once per language per call: `ScreenUseCase::prepare` with the language's `ScreenLanguage` (its `number`) (row 19).
+4. Once per language per call: `ScreenUseCase::prepare` with the language's `ScreenLanguage` (its `number`) (row 19);
+   once per call `ScreenUseCase::prepare_unclaimed` for the files no language claims (OWNER 28 Nov no Option: was
+   `prepare` with `number: None`), whose screens go in `ScanInputs.unclaimed`.
 5. Number the call's distinct file versions (`FileId` n, `ScanInputs.paths[n]` its path; execute review) and, for each,
    compute its enabled rules over the requests that list it (their `files`, `include`, `exclude` through corpus'
    `PathGlobsUseCase::select`, their source language), with `EnabledRule.every_row` for `rows`. A rule that reads no host
    relation (`Programs::reads(rule, language).hosted` empty) runs once for every request listing the file; a rule that
    reads one runs once per distinct host-row set, since its answer depends on the request's rows (the tip binds host
    tables per binding, check_session.rs:957). Group a path across requests by corpus value and path; one path seen under
-   two values is grouped by identity with one `stat` per member, as the tip does (check_session.rs:782). Lint keeps the
+   two values is grouped by identity (the `FileIdentity` of its `Stamp.origin`, `FileOrigin::Disk`; a `Given` file is
+   never grouped, OWNER 28 Nov no Option) with one `stat` per member, as the tip does (check_session.rs:782). Lint keeps the
    map from (request, rule) to the load's `RuleOrdinal` and from a file version to the requests that list it (the tip's
    `ReportSlots`, `PairAliases`, which the execute sheet hands to lint). Shard the groups over workers by size times
-   requests, as the tip's `dispatch` does (worker.rs:108-133) (ADV 28 Nov).
+   requests, as the tip's `dispatch` does (worker.rs:108-133) (ADV 28 Nov). Each file's `ScanFile` always carries a
+   `FileLanguage` (`Claimed(number)` or `Unclaimed`), the request's repository view as `observe` (the `FileProject`
+   bridge over its corpus value, which every request has: corpus sheet 5b) and the population as
+   `project_tables` (OWNER 28 Nov no Option: were `language: Option<..>`, `observe: Option<..>`, `project_tables: Option<..>`).
 6. `SchedulerPort::run`, one job per worker share (`min(workers, shards)` jobs): inside the job, `stores(active)` opens the
    job's store on its thread and it is dropped before the job ends (row 54; store review S3, scheduler review A2); make
    each request's host tables once per job in that store; `ScanUseCase::open` once for every language; per file, read
-   through `CorpusPort::read` inside the job (SYS 28 Nov: always; step 2 never keeps bytes: it compares corpus `Stamp`s, hashes only a file whose stamp moved and drops the bytes at once, so memory never scales with the workspace, as the tip reads inside each shard's `visit`, X/check_session.rs:996; corpus review 1, cache N2) and `scan`; decode the file's `FileAnswers` while the store
+   through `CorpusPort::read` inside the job (SYS 28 Nov: always; step 2 never keeps bytes: it compares corpus `Stamp`s, hashes only a file whose stamp moved and drops the bytes at once, so memory never scales with the workspace, as the tip reads inside each shard's `visit`, X/check_session.rs:996; corpus review 1, cache N2) and `scan`, handing it `Handover::file()` (project's `FileHandover`, one file's intake into the job's `Handover`) as its
+   `cross_file: &mut impl CrossFilePort<S>` (OWNER 28 Nov: execute's `scan` no longer returns `Carried`; a file with nothing
+   that crosses calls none of the port's methods); decode the file's `FileAnswers` while the store
    and `ScanScratch::symbols` are live (execute decision 5): one `TablePort::read` per answer table, one
    `TableRead::column` cursor per column, `ColumnRead::at` per cell, generic, no reader built per cell (the table spike's
-   lesson, F8); hand each `Carried` to `CrossFileUseCase::receive` with the job's store (it packs the tables: `TablePort::pack`); `close`. What leaves the job is
+   lesson, F8); then give that `FileHandover` to `CrossFileUseCase::receive` with the job's store and the worker's layer
+   (`ScanScratch::parts`), which packs its tables (`TablePort::pack`); `close`. What leaves the job is
    plain data (findings, counters, unread) and the job's `Handover`, which holds `S::Packed` only, so nothing not `Send` leaves (ADV 28 Nov; SYS 28 Nov: table S3).
 7. Once: `CrossFileUseCase::run` over the workers' hand-overs with the same store opener `stores` (each cross-file job opens its own store; SYS 28 Nov), one `CrossFileRequest` per request with cross-file rules,
-   `project_population` once per (root, authority, inventory), a rule read per file only where
+   its `project` `RequestProject::Read(population)` or `NotRead` (no rule reads a project relation) and each file a
+   `RequestFile::Read { file, version }` or `Unread(file)` (OWNER 28 Nov no Option: were `population: Option<..>` and
+   `Option<&FileVersion>`); `project_population` once per (root, authority, inventory), its `ProjectInputs.observe` always given, a rule read per file only where
    `ProjectPopulation::per_file` holds (project review V1, V5); decode its answers with its frozen dictionary (ADV 28 Nov).
 8. Before returning: write each scanned file's record with the cache's `RecordWriter` under a key over the scope key, the
    path, the executable bit and the version's content key (made once per version, never per scope), `Kept::put` the
@@ -316,8 +331,8 @@ their bytes tie to ryoql decision 1; the command line's 45 frozen answers are th
 
 ### 5c. How it is built
 
-`LintUseCaseImpl::new(LintParts { languages, load, screen, scan, cross_file, corpus, globs, cache, scheduler, workers,
-stores })`. Each part is a generic parameter fixed at compile time: `scan` and the corpus are crossed once per file, the
+`LintUseCaseImpl::new(LintParts { languages, load, screen, scan, cross_file, disk_corpus, given_corpus, globs, cache,
+scheduler, workers, stores })`. Each part is a generic parameter fixed at compile time: `scan` and the corpus are crossed once per file, the
 rest once per call or per worker (the cache and scheduler sheets add forwarding impls for `Box<dyn CachePort>` and
 `Arc<dyn SchedulerPort>`, crossed once per call; an edge that erases the whole use case needs neither). `languages` is
 the language contract's `Languages` (a list of `LanguageConnection`). The parts struct replaces main's 14 positional
@@ -328,12 +343,13 @@ on that job's thread with the workers active in the job; the edge builds the sto
 (row 54: `shards.len()` is `count.min(jobs.len())`, so a call with fewer files than workers keeps the larger share; store
 review S3). The store is not `Send` (its pool is its thread's), so it is made and dropped inside one job (scheduler review
 A2) and lint asks no `Send` of `S`. The store sheet's decision 4 (g) would turn the closure into a table-level trait; lint
-would then name that trait instead. `corpus: Fn(Option<&RootPath>, Vec<CorpusFile>) -> Co` is a factory in the same way
-(review B7): a corpus needs a root and given files, which exist only once a request does, so lint calls it once per
+would then name that trait instead. `disk_corpus: Fn(&RootPath, Vec<CorpusFile>) -> Co` and `given_corpus: Fn(Vec<CorpusFile>) -> Co` are factories in the same way
+(OWNER 28 Nov no Option: they were one `corpus: Fn(Option<&RootPath>, Vec<CorpusFile>) -> Co`)
+(review B7): a corpus needs a root and given files, which exist only once a request does, so lint calls one of them once per
 distinct (root, given files) of a call in step 1 and passes each request's listing to `inventory` (corpus review C2;
-main built the corpus inside the SDK's per-call composition, sdk `composition.rs:103`). The edge's closure calls
+main built the corpus inside the SDK's per-call composition, sdk `composition.rs:103`). The edge's `disk_corpus` calls
 `ryo_corpus::factory::ignore(root, files, skipped)` with the skipped directories it knows, the cache directory beneath
-the root among them (the SDK's `store_skip`), or `factory::memory(files, GivenProjectInventory::default())` for `None`;
+the root among them (the SDK's `store_skip`), and `given_corpus` calls `factory::memory(files, GivenProjectInventory::default())`;
 both return corpus' one `CorpusAdapter` type (corpus review C3); lint knows nothing of them. The struct carries the nine part
 parameters only; the corpus and store types are the closures' outputs, named on the `impl`. The `Debug` impl is main's
 (`finish_non_exhaustive`), with no bound, since closures are not `Debug` (ADV 28 Nov).
@@ -414,8 +430,10 @@ table from the decoded findings.
   `ScanCounters.clocks` (filled under `bench-hooks`). Core's `tests/allocation.rs` (`lint-allocation-test`) is restored
   as this crate's whole-path allocation test (benchmarks A6).
 - **Linked languages (L6).** Lint builds `ryo_programs::LinkedLanguage` and `ryo_screen::ScreenLanguage` from each
-  connection's existing `walk()` calls (`vocabulary`, `absence_of`, `includes_expansions`, `named_declarations`,
-  `source_words`); no new language call.
+  connection's existing `walk()` calls (`vocabulary`, `coverage`, `includes_expansions`, `named_declarations`,
+  `source_words`); no new language call. OWNER 28 Nov no Option (reconcile): `absence_of` is `WalkEngine::coverage`; a
+  relation is `Offered.absent` when it answers `Coverage::Absent(_)` and `available` unless it answers
+  `Absent(NotYetRead)`; `source_words` answers `SourceWords` (`Undeclared` in place of `None`).
 - **Row 18.** Answers are decoded inside the job while the worker's dictionary layer is live (execute decision 5), into
   findings that hold words and positions only, never the 16-byte tagged cell; hand-overs and cross-file answers are
   the store's packed form. Whether the findings are as small as the tip's packed answer rows (58,324,039 bytes
@@ -497,9 +515,9 @@ CROSSED: per request
 - **No layout word.** No `Table`, `cols`, `Batch`, `World`, `Live`, slot or `Rc` in a signature; answer tables stay
   inside the crate (`S::Table` only in private code).
 - **How often.** `lint` and `rows` once per call (one indirect call: the edges hold `Box<dyn LintUseCase>`); inside,
-  lint calls the corpus factory once per distinct (root, given files) and `inventory` once per request, crosses `load`
+  lint calls a corpus factory once per distinct (root, given files) and `inventory` once per request, crosses `load`
   once per call, `prepare` once per language per call, the store opener, `open` and `close` once per job, `scan`,
-  `CorpusPort::read`, the file cache lookup and `receive` once per file (`scan` once more per distinct host-row set only
+  `CorpusPort::read`, the file cache lookup, `Handover::file` and `receive` once per file (`scan` once more per distinct host-row set only
   for a file whose rules read a host relation), `run` once per call, `keep` once per call. Nothing per row crosses a
   contract and nothing is built per cell: decoding takes one reader per answer table and one cursor per column, then
   `at` per cell, all generic over `S` (the table spike's lesson, F8). The parts are generics; the `dyn` left is

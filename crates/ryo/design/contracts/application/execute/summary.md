@@ -17,28 +17,44 @@ pub trait ScanUseCase: Send + Sync {
     /// Once per worker: set up scratch space from the rules prepared once for every worker.
     fn open<'p, S: TablePort>(&self, inputs: ScanInputs<'p>, store: S) -> ScanScratch<'p, S>;
     /// Once per file: screen it, run the rules that survive, return its findings and what it carries cross-file.
-    fn scan<S: TablePort>(&self, file: ScanFile<'_, S>, scratch: &mut ScanScratch<'_, S>,
-                          out: &mut FileAnswers<S>) -> Result<ScanCounters, ScanError>;
+    fn scan<S: TablePort, X: CrossFilePort<S>>(&self, file: ScanFile<'_, S>, scratch: &mut ScanScratch<'_, S>,
+                          findings: &mut FileAnswers<S>, cross_file: &mut X) -> Result<ScanCounters, ScanError>;
     /// Once per worker, at the end: give the worker's memory pool back.
     fn close<S: TablePort>(&self, scratch: ScanScratch<'_, S>) -> S;
 }
 
 // What it must be handed: a file's share of the cross-file data (implemented by `project`).
 pub trait ProjectTablesPort<S: TablePort>: Sync {
-    fn file_tables(&self, file: FileId, notes: &FileNotes, wanted: &[Relation], store: &mut S,
+    /// Once per file, only when one of its rules reads a project relation.
+    /// `notes`: the bytes also sent to `CrossFilePort::notes`, empty when the language writes none.
+    fn file_tables(&self, file: FileId, notes: &Bytes, wanted: &[Relation], store: &mut S,
                    into: &mut Vec<(Relation, S::Table)>) -> Result<Vec<PartialRead>, FileRefusal>;
+}
+
+// What it must be handed: where a file's cross-file contributions go (implemented by `project`).
+// A file with nothing that crosses calls none of these.
+pub trait CrossFilePort<S: TablePort> {
+    fn rows(&mut self, file: FileId, crossing: CrossingOutput, rows: S::Table, partial: &[PartialRead]);
+    fn none(&mut self, file: FileId, crossing: CrossingOutput, partial: &[PartialRead]);   // proved: no rows for it
+    fn notes(&mut self, file: FileId, notes: Bytes);                                         // the language's project notes
+    fn manifest(&mut self, file: FileId, text: ManifestText);                                // Cargo.toml, pyproject.toml, ...
 }
 
 // How an edge builds it, once.
 impl ScanUseCaseImpl<Sc: ScreenUseCase, R: RunUseCase> { pub fn new(screen: Sc, run: R) -> Self; }
 
 // What goes in.
-pub struct ScanInputs<'p> { programs: &'p Programs, languages: &'p [ScanLanguage<'p>], paths: &'p [SourcePath<'p>], .. }
-pub struct ScanFile<'f, S> { file: FileId, path: SourcePath<'f>, read: Result<&'f FileVersion, CorpusError>,
-                             rules: EnabledRules<'f>, hosted: .., .. }
+pub struct ScanInputs<'p> { programs: &'p Programs, languages: &'p [ScanLanguage<'p>],
+                            unclaimed: &'p Screens,   // from screen's `prepare_unclaimed`
+                            paths: &'p [SourcePath<'p>] }
+pub struct ScanFile<'f, S> { file: FileId, path: SourcePath<'f>, language: FileLanguage,
+                             read: Result<&'f FileVersion, &'f CorpusError>, rules: EnabledRules<'f>, hosted: ..,
+                             observe: &'f dyn FileProject,                     // called only by a language that reads the repository
+                             project_tables: &'f dyn ProjectTablesPort<S>, .. }  // called only for project relations
+pub enum FileLanguage { Claimed(LanguageNumber), Unclaimed }   // Unclaimed: only path and host rules run
 
 // What comes out, once per file.
-pub struct FileAnswers<S> { rules: Vec<(RuleOrdinal, RuleAnswer<S>)>, carried: Option<Carried<S>> }
+pub struct FileAnswers<S> { rules: Vec<(RuleOrdinal, RuleAnswer<S>)> }   // the file's own findings only
 pub enum RuleAnswer<S> { Empty { .. }, Rows { table: S::Table, .. }, Refused(FileRefusal) }
 pub struct ScanCounters { skipped, certified, evaluated, productive, empty, .., clocks: ScanClocks }
 pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
@@ -50,13 +66,14 @@ pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
 ## The contract: what it promises
 
 1. **One file in, one answer out.** `scan` reads the file once and returns all its findings in one value. There is
-   no callback per found row.
+   no callback per found row. What the cross-file phase needs goes to `CrossFilePort` during the same read.
 2. **Nothing is prepared per worker.** `open` only reads the shared prepared rules; it never compiles, binds or
    copies them.
 3. **Each fact is filled at most once per file**, and only if a rule or the screen actually reads it.
 4. **Memory stays on its worker.** Tables are made in the pool passed to `open`, and the pool comes back from
    `close`.
-5. **It touches nothing outside.** No disk reads (the caller passes the file's bytes in), no cross-file state, no
+5. **Nothing is optional.** Every input is always handed; a part a file does not need is simply not called.
+6. **It touches nothing outside.** No disk reads (the caller passes the file's bytes in), no cross-file state, no
    kept cache, no threads.
 
 ## How it's enforced
@@ -84,4 +101,8 @@ pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
 6. Running a rule and filling facts both need the worker's memory pool. **One pool, lent back and forth**: two pools
    would split the memory budget.
 
-**Full detail for a builder:** `sheet.md` (730 lines) and `api.txt` (169 lines). You don't need them to decide.
+## Callers to update
+
+Applied 28 Nov (reconcile). project: `ProjectTablesPort::file_tables` takes the file's notes as `&Bytes` (the bytes sent to `CrossFilePort::notes`; was `&FileNotes`), `ProjectInputs.observe` plain; language: `NumberedReader::visit`, `NamedRequest.project` take `&dyn FileProject` (already on its listing); lint step 5: every `ScanFile` gets a `FileLanguage`, `observe` and `project_tables`.
+
+**Full detail for a builder:** `sheet.md` (771 lines) and `api.txt` (177 lines). You don't need them to decide.

@@ -1,0 +1,96 @@
+# corpus: one page
+
+**What it does.** Owns the files a request covers, as the disk or the caller has them: lists them, reads one, says
+whether a path is there, and picks which of them a rule's path globs name.
+
+**Where that code is today.** The designed homes still exist: the corpus port and its disk adapter in `core` (551 lines),
+path-glob matching in `execution` (117) and the file types in `values` (184). But the run goes around them: the executor
+reads, stats and checks the disk itself in seven places, and the SDK has its own, faster path-glob code (`PathFilter`).
+The memory adapter (files given as text) and both fakes were deleted for having no caller. The new crate puts it all back.
+
+## The public API
+
+Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+```rust
+// The files: implemented by the disk adapter and the memory adapter.
+pub trait CorpusPort: Send + Sync {
+    /// Once per request: the files it covers. A listed request makes no disk call at all.
+    fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError>;
+    /// Once per file version, inside the worker that scans it: the bytes, shared, with their stamp.
+    fn read(&self, entry: &CorpusEntry) -> Result<FileVersion, CorpusError>;
+    /// Per path the kept store checks on a warm run, or when one path is seen under two roots.
+    fn stat(&self, path: &FilePath) -> Result<PathStat, CorpusError>;
+    /// Per project lookup by a language (file, directory, nothing?); asks the disk once per path.
+    fn observe_entry(&self, path: SourcePath<'_>) -> ObservedEntryState;
+    /// Once per run, for the kept store: every path `observe_entry` asked the disk about.
+    fn observed(&self, into: &mut Vec<EntryObservation>);
+}
+
+// Path globs: which listed files a rule covers.
+pub trait PathGlobsUseCase: Send + Sync {
+    /// Once per rule: compile its globs.
+    fn compile(&self, globs: &[Glob]) -> Result<PathGlobs, GlobSchemaError>;
+    /// Once per glob a request names: refuse a bad one early.
+    fn parse(&self, glob: &Glob) -> Result<(), GlobSchemaError>;
+    /// Once per distinct (listing, include, exclude): the places of the chosen files in the sorted listing.
+    fn select(&self, listing: &[FilePath], all_of: &[&PathGlobs], none_of: &PathGlobs, into: &mut Vec<ListedNumber>);
+}
+
+// How an edge builds them, once per root per call.
+pub fn factory::ignore(root: RootPath, beside: Vec<CorpusFile>, skipped: SkippedDirectories) -> CorpusAdapter;
+pub fn factory::memory(files: Vec<CorpusFile>, inventory: GivenProjectInventory) -> CorpusAdapter;
+pub fn factory::globset() -> impl PathGlobsUseCase;
+
+// What goes in and comes out.
+pub enum CorpusListing { Walked, Listed(Vec<FilePath>) }
+pub enum CorpusEntry { Listed(FilePath), Stamped(StampedEntry) }   // a listed path nothing looked at, or one with a stamp
+pub struct StampedEntry { path: FilePath, stamp: Stamp }
+pub struct FileVersion { bytes: Arc<[u8]>, stamp: Stamp }
+pub struct Stamp { origin: FileOrigin, size: FileSize, executable: ExecutablePermission }
+pub enum FileOrigin { Disk { identity: FileIdentity, modified, changed }, Given }   // given as text: no inode, no dates
+pub enum PathStat { Found(StampedEntry), Missing }
+pub enum CorpusError { Missing { path, reason }, Unreadable { .. }, Unstable { .. }, TooLarge { .. } }
+pub struct Glob;  pub struct PathGlobs;  pub struct GlobSchemaError { glob, reason }   // Glob made only by TryFrom<&str>
+```
+
+## The contract: what it promises
+
+1. **One place touches source files.** Every read, stat and existence check of a source file goes through `CorpusPort`;
+   nothing else in the run opens one.
+2. **No disk call it does not need.** A listed request is listed with no disk call; a file's absence, executable bit and
+   refusal text all come from its one read (keeps today's drop in stat calls, 119,444 to 57,985).
+3. **Bytes are shared, not copied.** A read hands out `Arc<[u8]>`; one corpus value serves every request over the same
+   root in a call, so a file read once serves them all.
+4. **A file rewritten mid-read is refused** (`Unstable`), with one `fstat`, not two.
+5. **No stamp is made up.** A listed file has none until it is read; a file given as text has no inode and no dates.
+6. **One path-glob implementation**, with the fast literal and prefix search, giving the same files as a plain scan.
+
+## How it's enforced
+
+| Check | What it catches | When |
+|---|---|---|
+| Rust compiler and `Cargo.toml` | `corpus` may depend on exactly 1 crate (`language`, for the file-path words); any other import fails to build. `Send`/`Sync` on both traits is checked too. | every build |
+| The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
+| Tastemaker rules | `crate-corpus` and `nu-hex-corpus` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
+| Contract tests in the crate | Carried: the port contract (5 rows, run by both adapters), the disk adapter (17 rows), the globs contract (3 rows) and its adapter (2 tests). Restored from main: the memory adapter (11 rows), the corpus fake (2 tests, the only test of `Unstable`), the globs fake (1 test). To write: a listed inventory makes no syscall; a file is read once per identity; `observe_entry` asks the disk once per path; `select` equals a plain scan. | `cargo test` |
+| The gate against build 139 | Same findings; stat-family calls on the Tastemaker check at or below 57,985 on one worker and on many; no worse CPU or peak memory on the Ruff, Oxlint and Clippy linter benchmarks and the Tastemaker one-worker cell. | once, at the end of the build |
+
+## Your decisions (my pick in bold)
+
+1. `corpus` uses `language`'s file-path words; both are outbound crates. Allow one outbound crate to import another when
+   there is no loop? **Yes, write it into the plan**; otherwise the words move down to `relations`.
+2. Keep one path-glob implementation, the SDK's fast one, with `select` added? **Yes**, with the scan-equality tests first.
+3. Should every read also compute a content hash? **No**: the corpus gives identity and bytes; the cache hashes only what
+   it keeps (hashing every read measured at +600 M instructions).
+4. Bring back the memory adapter, the corpus fake and the globs fake, deleted for having no caller? **Restore all three**:
+   requests that give files as text then go through the port.
+5. Check a read is stable with one `fstat` rather than one before and one after? **One**: two adds a syscall per file.
+6. One corpus value per root per call, with the listing passed to `inventory`, rather than one per request? **One per
+   root per call**: requests over one root share reads and disk lookups, as today.
+
+## Callers to update
+
+Applied 28 Nov (reconcile). lint step 5: identity from `Stamp.origin`'s `FileOrigin::Disk` (a `Given` file never grouped); cache 11: any stamp rule reads both times under `FileOrigin::Disk` only, a stat answers `PathStat::Found(StampedEntry)`. At the build: the kept store's validity check matches `StampedEntry` (no cache sheet line stats).
+
+**Full detail for a builder:** `sheet.md` (597 lines) and `api.txt` (123 lines). You don't need them to decide.

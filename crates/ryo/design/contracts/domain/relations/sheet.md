@@ -185,7 +185,9 @@ and **320 one generated family** (80 relations, each a unit type, a row struct, 
 listed as four family lines with the 80 module names in a comment, as review.md section C asks. Against 686 on main and
 717 at the tip. Tagged lines before `# NO LONGER PUBLIC`: 218 (159 items, 19 trait members, 40 variant lines); by tag
 141 `[main]`, 28 `[perf]`, 49 `[changed]`, 0 `[new]`; 20 tags say "adv". **[adv]** (was 463 / 143 / 206: the twelve
-tree words are held here, section 5e.) Everything below explains a line that is changed, a `[perf]` line kept, or a
+tree words are held here, section 5e.) **[OWNER 28 Nov no Option]** Now **477 public items, 157 hand surface**; tagged
+lines 230 (161 items, 17 trait members, 52 variant lines); by tag 135 `[main]`, 20 `[perf]`, 58 `[changed]`, 17 `[new]`
+(section 5f). Everything below explains a line that is changed, a `[perf]` line kept, or a
 removal.
 
 **The claim it starts from.** Appendix A 3.3 says "exists, unchanged" and lists `RelationsItem` with `CLASS`,
@@ -224,7 +226,7 @@ trait's shape survives; ten names in and around it change owner. (The first draf
   declarations. **[adv]** The rule, checked against all 80 items at the tip: `Key` iff the item's `FORM` is
   `Filled(Unique(column))` (11 items: bytes_literal, call_argument, comment, function, mention, prose, reference,
   resolves, source_location, static_call, string_literal), or its `FORM` is `NodeTable` with extent `Own` and the
-  column maps to `NodeColumn::Id` (syntax_tree `Id`, syntax_child `Child`); the two `Embedded` node tables are not
+  column maps to `NodeColumn::Id` (syntax_tree `Id`, syntax_child `Child`; under 5f, `FORM` is `NodeTable(Own)`); the two `Embedded` node tables are not
   keys today. That is exactly the 13. `KEYS` is **not** an input: it is "the columns every language that fills it
   promises a fill by key for" (`    const KEYS: &'static [Column];`
   `@2a207464c:crates/ryo/crates/relations/src/domain/relations/collections/relations/interface.rs:60`), and many keyed
@@ -297,7 +299,8 @@ trait's shape survives; ten names in and around it change owner. (The first draf
 ### 5c. `[perf]` lines kept, and why (decision 2)
 `FORM`, `NODE_COLUMNS`, `EXTENT`, `SIZE`, `KEYS`, `FactForm`, `FilledKey`, `NodeColumn`, `NodeExtent`, `RelationSize`,
 `fact_form`, `node_extent`, `effective_extent`, `covers_own_tree_for`, `relation_size`, `key_columns`, the three new
-relations, `declared_terms`. They are what a relation is in logical terms (derived from the tree, or filled by the
+relations, `declared_terms`. **[OWNER 28 Nov no Option]** `EXTENT` and `SIZE` are now carried inside `FORM`, and
+`node_extent` and `relation_size` are answered by `fact_form` (section 5f): the facts are all kept, under fewer names. They are what a relation is in logical terms (derived from the tree, or filled by the
 language; which ids; how many rows per file; which columns are keys), which is catalog knowledge and the input a plan
 needs to pass demand down when rules load (rows-trace causes 4 and 6). Who reads them today:
 - `fact_form`: the executor (check_session.rs:658, :1216; pairs.rs:93; reader_run/packet.rs:205, :299) and the growth
@@ -339,6 +342,42 @@ pub const NO_SYMBOL: Symbol = Symbol(u32::MAX);  @2a207464c:crates/ryo/crates/re
 To the language listing: `Bytes`, `kinds!`, `NameNote`. Held here: the tree words (decision 5) **[adv]**. Every item that leaves is named in api.txt's `# NO LONGER PUBLIC`.
 
 **How it is built.** Nothing: static data and compile-time code. No constructor, no port, no `dyn`.
+
+### 5f. No `Option` (owner, 28 Nov)
+Owner: "every time that you find an optional tease it apart fo more specific methods. optional should not be a
+configuration ocnern like that" / "optional is moronic". The listing had eleven public lines answering or holding an
+`Option`. Each was read at the tip and split into the cases it really has; the replaced lines are api.txt's NO LONGER
+PUBLIC group 6.
+- **`EXTENT`, `SIZE`, `node_extent`, `relation_size`, `effective_extent`.** Every item is one of two forms, and the item
+  macro already pairs each form with its one extra fact: a node table states an extent and no size,
+  `            extent { Some($crate::domain::relations::types::NodeExtent::$extent) },`  `@2a207464c:crates/ryo/crates/relations/src/domain/catalog/types.rs:89`,
+  a filled relation a size and no extent,
+  `            size { Some($crate::domain::relations::types::RelationSize::$size) },`  `@2a207464c:crates/ryo/crates/relations/src/domain/catalog/types.rs:107`.
+  Checked over all 80 items at the tip: 4 node tables, each with an extent; 76 filled, each with a size; none without.
+  Drafted: `FactForm::NodeTable(NodeExtent)` and `FactForm::Filled { key: FilledKey, size: RelationSize }`; the two
+  consts and the two lookups go, `fact_form` answers both. `effective_extent` takes the `NodeExtent` a caller matched out
+  of `NodeTable` and is total. `covers_own_tree_for(Relation, bool) -> bool` is unchanged (false for a filled relation).
+- **`relation_named`, `column_named`** (RyoQL text to a variant): a named answer, `RelationLookup::{Found(Relation),
+  NotARelation}` and `ColumnLookup::{Found(Column), NotAColumn}`.
+- **`kind_column`**: `KindColumn::{Kinded(Column), Unkinded}`. No caller outside the crate at the tip; kept as declared.
+- **`optional_capability`**: every relation is declared `baseline` or `optional`, and the `None` was the baseline case,
+  `        Some(crate::domain::catalog::types::OptionalCapability::$variant)`  `@2a207464c:crates/ryo/crates/relations/src/domain/relations/service.rs:167`.
+  Drafted: `promise_of(Relation) -> RelationPromise::{Baseline, Optional(OptionalCapability)}`; its inverse
+  `capability_relation` (5d) is unchanged.
+- **`term_text`, `unknown_reason`**: two corners of one question, what a `Symbol` cell stands for. Drafted: one
+  `symbol_meaning(Symbol) -> SymbolMeaning::{Name, Word(NameText<'static>), Unknown(UnknownReason), Unassigned}`
+  (`Unassigned`: in the words' range but no declared word). It stays a concrete, allocation-free `#[inline]` free
+  function (adv B5: read per cell): two subtractions and a `match`, as the two calls are today.
+
+Callers at the tip that change (other sheets' code, for the reconcile pass):
+`                        || ryo_relations::domain::catalog::service::node_extent(rel)`  `@2a207464c:crates/ryo/crates/executor/src/check_session.rs:1468`,
+`        let (Some(size), Some(wide), Some(narrow)) = (relation_size(relation), larger.rows, narrow)`  `@2a207464c:crates/ryo/crates/language/src/domain/fillers/fixtures/growth.rs:257`,
+`        let covered = if effective_extent(relation, self.walk.walk.includes_expansions(relation)) == Some(NodeExtent::Own) {`  `@2a207464c:crates/ryo/crates/language/src/inbound/use_cases/walk/numbered.rs:251`,
+`            .filter_map(|relation| optional_capability(*relation))`  `@2a207464c:crates/ryo/crates/language/src/inbound/use_cases/walk/use_case.rs:146`,
+`        ryo_relations::domain::terms::service::term_text(l::Symbol(code))`  `@2a207464c:crates/ryo/crates/executor/src/reader_run/packet.rs:72`;
+and every `relation_named` site (executor 9 files, query_language 4, core 1, the SDK's re-export), `unknown_reason`
+(executor `pair_checks.rs:330`, core `finish/service.rs`, language fixtures) and `column_named` (a language fixture).
+No other listing names a replaced line; plan's `NodeDemand` names `NodeExtent`, which stays.
 
 ## 6. Proof it brings
 | Proof | Source | Fate |

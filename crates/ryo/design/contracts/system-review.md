@@ -59,12 +59,14 @@ store opener `&St` instead of `&mut [S]` and drops every `Send` bound; lint pass
 leaves its thread. Row 18 has a carrier. (table, store, project, lint, sdk)
 
 S4. **Operators' missing accessors.** `PhysicalPlan::call`/`inputs` (screen A4; carrier of row 35), `refused` and
-`rule_demands` (programs V4/V5), `subject` + `PlanInputs::subjects` (row 23), `PlanInputs::phase` with `RunPhase` (the
-tip's `after_last_file`, project V6), `FileBuffers::counts` -> `RunCounts` outside `profile` (execute B4),
-`OperatorName::word`/`named` (describe, ryoql, sdk, Tastemaker). `FileBuffers::store`/`into_store` already existed.
+`rule_demands` (programs V4/V5), `subject_scope` -> `SubjectScope` + `RunPhase::AfterLastFile(AdmittedSubjects)` (row 23; OWNER 28 Nov no Option: were
+`subject` and `PlanInputs::subjects` returning `Option`), `PlanInputs::phase` with `RunPhase` (the tip's
+`after_last_file`, project V6), `FileBuffers::counts` -> `RunCounts` outside `profile` (execute B4),
+`OperatorName::word`/`find` (describe, ryoql, sdk, Tastemaker; `find -> OperatorLookup` was `named -> Option`). `FileBuffers::store`/`into_store` already existed.
 
 S5. **Programs' input -> relation map** (execute B5, operators review). Plan promises `RelationInput(n)` reads
-`Plan.relations[n]` and step n = `PlanNodeId(n)`; programs lists `Programs::input(RelationInput, Option<LanguageNumber>)
+`Plan.relations[n]` and step n = `PlanNodeId(n)`; programs lists `Programs::input(RelationInput, LanguageNumber)` and
+`Programs::input_unclaimed(RelationInput)` (OWNER 28 Nov no Option: was one `input` over `Option<LanguageNumber>`)
 -> InputSource { Filled, Named, Project, Hosted, Absent }`, resolved at load. (plan, programs)
 
 S6. **Renames from the shared vocabulary.** `TableRead::Cursor`, `PlanInputs::Input`, execute `ScanInputs`, lint
@@ -117,7 +119,7 @@ first use `FactSource::fill(.., &Demand, &mut Dictionary, &mut dyn TableFill)` w
 (b) Ruff bench, fastapi, ten workers, cross-file, warm rerun: image -> `sdk::Linter::new` (parts as S7) ->
 `lint(Vec<LintRequest>)` -> load once -> corpus per (root, given files), `inventory(listing)` per request -> cache
 keys by `Stamp` (digest only where moved) -> ten jobs, each `stores(active)` and `open` -> scan per file (read inside
-the job) -> `receive(&mut Handover, FileId, Carried<S>, &mut S, &Dictionary)` packs -> `Handover` (Send) to the
+the job, handed `Handover::file()` as its `CrossFilePort`) -> `receive(FileHandover, &mut S, &Dictionary)` packs -> `Handover` (Send) to the
 coordinator -> `project_population` once per project -> `run(CrossFileRun, Handovers, &St)`: each cross-file job opens
 its own store, inputs `S::Packed` read in place, `phase() = AfterLastFile`, subject restriction -> packed answers ->
 assembly -> `print_measurement` -> cache keep. Warm: full hit answered before preparation from kept records.

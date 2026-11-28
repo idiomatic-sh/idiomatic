@@ -217,7 +217,8 @@ are the walk's (`recognizes(path, explicit)`, `skips`, `capabilities`, `configur
 it). Python's fills now under `inbound/contracts/parse/readers/` move to `inbound/contracts/walk/` unchanged.
 [ADV] The language listing gives `WalkUseCase` no default bodies, so each language writes what it inherits today:
 `named_declarations` (all nine, `&[]`), `uses_project` (eight `false`, python `true`) and `source_words` (go, html, css,
-json, markdown, toml `None`; python, rust, typescript keep theirs). The two copies drift in more than `uses_project`:
+json, markdown, toml `SourceWords::Undeclared`, where they inherit `None` today; python, rust, typescript keep theirs as
+`SourceWords::Declared`; OWNER 28 Nov no Option, reconcile, the language listing's `source_words -> SourceWords`). The two copies drift in more than `uses_project`:
 css, json, markdown and toml's walks read a path named explicitly where their `ParseContract` declines it, and python's
 and rust's `capabilities` lists differ. The engine reads the parse copy only for a non-explicit path and never its
 `capabilities`, and the conformance kit walks with `explicit: true`, so the walk's answers are the ones kept:
@@ -234,7 +235,9 @@ keep their shape, their sink changes); a filler's rows go to `&mut impl Rows<Row
 `FileWords` becomes the run's `Dictionary` layer if the symbols sheet's decision 3 is taken.
 The 47 crate-internal traits stay crate-internal (the ledger's fate: carried).
 - [ADV] **Not generated: 45 hand-written lines change.** Each language implements `Fillers` by hand, through local
-  `written!`/`keyed!`/`absent!` macros in `walk/fillers.rs` (19 lines over the nine), and python has 26 helpers that take
+  `written!`/`keyed!`/`absent!` macros in `walk/fillers.rs` (19 lines over the nine; OWNER 28 Nov no Option, reconcile:
+  each `Fillers::absent -> Option<AbsenceCause>` becomes `coverage -> Coverage`, the explicit manifest and filesystem list
+  answering `Elsewhere`, the `each_absent!` arms `Answers` or `Absent(cause)`), and python has 26 helpers that take
   `&mut dyn Rows<..>` (`domain/binding_facts` 8, `keyed_rows` 6, `lexical_facts` 6, four relation items, two
   `parse/readers`). A trait method declared with `&mut impl Rows<Row>` cannot be implemented with `&mut dyn`, so the
   macros must change; the 26 helpers would still compile (a generic `&mut R` coerces to `&mut dyn`) and keep a `dyn` call
@@ -285,6 +288,20 @@ re-exports and the tree's `ordinal_of`, `own_end`, `kinds_present` (Needs other 
 ```
 pub fn walk_words<W: Walk>(_walk: &W) -> Result<languages::FileWords, languages::FixedNamesError> {  @2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:354
             explicit: false,  @2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:414
+```
+
+[OWNER 28 Nov no Option] ("optional is moronic"). Two `Option`s in the listing are taken apart. (1) Python's
+`configuration::select` answered `Option<ConfiguredFixture>`, `None` when a fixture declares no target version, and the kit then
+kept the linked language. That case is the language's default settings (`PythonTargetVersion::Latest` is `#[default]`, and
+`linked()` is `linked_with_settings(PythonParserSettings::default())`), so `select` now always answers a `ConfiguredFixture`,
+built with the default settings when nothing is declared. The kit's callback answers a language for every text fixture
+(applied 28 Nov on the language listing: `contract::conformance_with`, with `FixtureText` and `FixtureRefusal`, its
+callback answering `Result<ConfiguredFixture, FixtureRefusal>`). (2) `walked_structured` took `Option<&[KindSet]>`, `None` meaning the plain writer; that
+case is `walked`, so `walked_structured` takes `&[KindSet]` and always writes `FileTree::structured_writer`, and `walked`
+writes `FileTree::writer`:
+```
+pub fn select(text: &str) -> Result<Option<ConfiguredFixture>, String> {  @2a207464c:crates/ryo/languages/python/src/fixtures/configuration.rs:60
+    walked_structured(walk, path, bytes, needs, table, scratch, None, visit)  @2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:385
 ```
 
 **5e. What stops being public:** `walk`, `walk_with_settings` (python), `walk` (typescript, rust) from the crate root;

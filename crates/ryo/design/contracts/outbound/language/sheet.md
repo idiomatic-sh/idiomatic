@@ -186,7 +186,8 @@ tests, symbol transport).
   (`.map_err(|_| ParseError::Unsupported)`  `@2a207464c:crates/ryo/crates/language/src/inbound/use_cases/walk/numbered.rs:141`).
 
 ## 5. The drafted public interface
-The listing is `outbound/language/api.txt` beside this sheet: **407 lines** after the adversarial review (360 before;
+The listing is `outbound/language/api.txt` beside this sheet: **414 lines** after the owner's no-Option pass (5o; 407
+after the adversarial review, 360 before;
 one item, trait member or variant each; 15 traits), against 280 public items on main and 392 at the tip (counted
 without members or variants, so the sides are not like for like). 210 lines are the contract, by tag 68 `[main]`, 66
 `[perf]`, 74 `[changed]`, 2 `[new]` (`WalkEngine::fixed_ids`, `FixedIds`); 119 are the author library listed by name
@@ -235,7 +236,8 @@ for lack of callers: every method has a line in api.txt's NO LONGER PUBLIC namin
   and its twins): a designed contract is reported, not dropped. `FileRows.columns: Vec<FactColumn>` is layout; ADV: it
   had no successor (a half-way state). `named` now takes one `NamedRequest` (one `relation`) and a `&mut dyn TableFill`,
   writes that relation's columns into it in `FileRelation.columns` order, and answers `Result<FileRows, WalkError>`
-  (`FileRows` keeps `partial`); the caller calls it once per named relation, a set, and no language declares one.
+  (`FileRows` is `Complete` or `Partial(ToolMessage)`, 5o); the caller calls it once per named relation, a set, and no
+  language declares one.
 
 ### 5b. One linked language (decision 1)
 `LanguageConnection` moves here from core and becomes the only shape: it replaces the SDK's `Language`
@@ -407,9 +409,49 @@ constructor; nothing global.
 - `FileProject: Sync`; `impl Clone` for `Languages` and `LanguageConnection`; `LanguagePort` forwarded through `Arc<L>`
   and `&L` (cli, sdk A8, validate N2).
 - Lint builds `ryo_programs::LinkedLanguage` and `ryo_screen::ScreenLanguage` from the connection's existing calls
-  (`walk().vocabulary()`, `absence_of`, `includes_expansions`, `named_declarations()`, `source_words()`): no new call.
+  (`walk().vocabulary()`, `coverage` (was `absence_of`, 5o), `includes_expansions`, `named_declarations()`,
+  `source_words()`): no new call.
 - Open (decision 6, unchanged): `file_rows`/`project` keep `&mut dyn RowWriter`, a `dyn` call per project row, as the
   tip and main do; no measured gain rests on removing it (relations review asked; not a perf-gains row).
+
+### 5o. No Option (OWNER 28 Nov)
+Owner: "every time that you find an optional tease it apart fo more specific methods. optional should not be a
+configuration ocnern like that". The listing had nine `Option<` on its public lines; each is now named for its cases,
+read from the code at the tip (api.txt 414 lines, 406 before: three enums and their variants, +8; 417 after the
+reconcile's three conformance-kit lines).
+- **`Fillers::absent`, `WalkEngine::absence_of`, `ProjectEngine::absence_of` -> `Option<AbsenceCause>`** become
+  `coverage(Relation) -> Coverage { Answers, Absent(AbsenceCause), Elsewhere }`. The tip's `None` meant two things.
+  In a language's fillers it is "I fill it" from the `each_absent!` arms, or "the project contract's and the host's"
+  from the explicit list all nine write first:
+  ```
+          // The manifest and filesystem relations are the project contract's and the host's: the language does not say they are absent.  @2a207464c:crates/ryo/languages/go/src/inbound/contracts/walk/fillers.rs:252
+  ```
+  In the project engine, `Reads(_) => None` (it reads it) and `$syntax_variant => None` (not its family)
+  (`project/service.rs:45-49` at the tip). Core's adapter asks the project when the walk says `None`
+  (`adapter.rs:156-157`), which is `Elsewhere`; the executor's `available` (`!= Some(NotYetRead)`) and `absent`
+  (`is_some()`, `linked.rs:70-73`) read `Absent(..)`. The combined answer `LanguagePort::supports` keeps `Absence
+  { Reads, Because }`: once both engines are asked nothing is elsewhere.
+- **`WalkUseCase::source_words`, `WalkEngine::source_words` -> `Option<SourceWords>`** become `-> SourceWords`, an enum
+  `Declared { identifier, columns }` (python, rust, typescript, the tip's struct) or `Undeclared` (the six that
+  inherit the default `None`). `Undeclared` is what the executor's `None` gave: `is_identifier: |_| false` and no
+  spelled column (`first.rs:44`, read at `check_session.rs:74`).
+- **`NumberedReader::visit(.., Option<&dyn FileProject>, ..)` and `NamedRequest.project: Option<&dyn FileProject>`**
+  become `&dyn FileProject`, always handed and called only when needed. The tip leaves a source's `environment` empty
+  only for a file whose language does not use the project (`takes_environment`, `source.rs:66`), and such a language
+  never calls it; every request has a repository authority. Application/execute's `ScanFile.observe` already hands
+  the same view to every file. It reaches only `named` (the tip's `Numbered.project`), and no language declares a
+  named relation.
+- **`FileRows { partial: Option<ToolMessage> }`** (all that is left after the rows moved into the sink) becomes
+  `enum FileRows { Complete, Partial(ToolMessage) }`.
+- **`FileProject::roots -> Option<&[String]>`** becomes `search_scope(&self) -> &ProjectSearchScope`, the listing's own
+  `Declared(roots) | Undeclared`, which the tip already builds from the same `Authority::Scoped` (`project.rs:365`;
+  `roots` answers `Some` from it at `project.rs:632`). Nothing calls `roots` at the tip; kept as designed.
+- **`contract::conformance_with`** (reconcile 28 Nov, from the languages sheet): the SDK's kit had it beside
+  `conformance`, with `FixtureText` and `FixtureRefusal`, and it moves here with the kit (api.txt section 4, +3 lines).
+  Its callback answered `Result<Option<ConfiguredFixture>, FixtureRefusal>`, `None` keeping the linked language; it now
+  answers `Result<ConfiguredFixture, FixtureRefusal>`, since python's `select` builds a fixture with the default settings
+  when none is declared. `conformance` runs the linked language itself instead of passing `|_| Ok(None)`.
+Callers on other sheets were applied 28 Nov (reconcile; `summary.md`).
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
@@ -476,7 +518,7 @@ CROSSED: per file
   `FileRows.columns` (`pub columns: Vec<FactColumn>,`  `@2a207464c:crates/ryo/crates/language/src/inbound/use_cases/parse/named.rs:47`),
   the `node_table` readers handing out `&[u16]`. Kept and logical: `Relation`,
   `Column`, `CellWord`, the store's tree as an opaque type.
-- **How often it is crossed.** Per request: the metadata (`recognizes`, `skips`, `vocabulary`, `absence_of`, ...),
+- **How often it is crossed.** Per request: the metadata (`recognizes`, `skips`, `vocabulary`, `coverage`, ...),
   once at load; `fixed_ids` once per language per run (ADV). Per worker: `open`. **Per file: `NumberedReader::visit`,
   one `dyn` call** (and its callback); per relation within a file (a set): `FactSource::fill`, one `dyn` call, and per
   column one `TableFill::column` call plus, once the table sheet adds it, one call for the pooled buffer (ADV). Per

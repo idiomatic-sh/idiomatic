@@ -16,16 +16,16 @@
 # Adversarial review (28 Nov): `Linter`'s field is spelled out with named handles (sheet 5a), `WorkerPool` keeps the tip's
 # `Arc<dyn SchedulerPort>`, the stores follow the per-job share, refusals go through a lint part, the catalog re-exports use
 # their definers' names, `HostedColumn` added; see adversarial-review.md. Lines it changed say "ADV" in their tag.
-# COUNT: 132 public items: 5 defined here (Linter, Cache, WorkerPool, Workers, RunError) with 5 functions on them
-# (Linter::new, Linter::lint, Debug, two From), 7 free functions (query 3, operator 2, relation 2) and 115 re-exports
-# (inbound/lint 48, inbound/describe 18, inbound/validate 3, the domain and outbound concepts 46); plus 7 RunError variants
-# and 2 Cache variants. 8 items are UNPROVEN (they name ryo_table; ADV: + ColumnDescription). Of the 132, 17 are the SDK's own (defined or free
+# COUNT: 134 public items: 5 defined here (Linter, Cache, WorkerPool, Workers, RunError) with 5 functions on them
+# (Linter::new, Linter::lint, Debug, two From), 7 free functions (query 3, operator 2, relation 2) and 117 re-exports
+# (inbound/lint 48, inbound/describe 19, inbound/validate 3, the domain and outbound concepts 47); plus 7 RunError variants
+# and 2 Cache variants. 8 items are UNPROVEN (they name ryo_table; ADV: + ColumnDescription). Of the 134, 17 are the SDK's own (defined or free
 # functions). Main: 675 named items (155 outside `languages`), tip: 739 (147 outside
 # `languages`), counted by the method of sheet section 5g.
 # System review (28 Nov): re-exports added for `CorpusListing`, `SourcePath`, `PrimaryFileRole`, `ObservationBindingName`, `ObservationColumn` (benchmarks A3, lint's `Corpus::Disk`); `Gl` is `Box<dyn PathGlobsUseCase>` through corpus' new forwarding impl; `ParameterName` is operators' (lines say "SYS 28 Nov").
 
 # ---- linter: the two calls (owner, 24 Nov: "i want to extrmeleyu limit the methodd we can call on it") ----
-pub struct ryo::linter::Linter  [changed: the tip's `Linter(LinterLintEngine)` (scheduler, workers, cache, languages, skipped, a session number into a thread-local map) holds instead, privately, the one composed `ryo_lint::LintUseCaseImpl<..>`; ADV: the closures and the `impl Trait` factories cannot be named in a field, so the corpus factory, the store opener and `refuse` are boxed `dyn Fn + Send + Sync`, the cache `Box<dyn CachePort>`, the scheduler `Arc<dyn SchedulerPort>` (sheet 5a), each crossed per call, request or job, never per file; `Send + Sync`]
+pub struct ryo::linter::Linter  [changed: the tip's `Linter(LinterLintEngine)` (scheduler, workers, cache, languages, skipped, a session number into a thread-local map) holds instead, privately, the one composed `ryo_lint::LintUseCaseImpl<..>`; ADV: the closures and the `impl Trait` factories cannot be named in a field, so the corpus factories, the store opener and `refuse` are boxed `dyn Fn + Send + Sync`; OWNER 28 Nov no Option: was one corpus factory over `Option<&RootPath>`, now two, `disk(&RootPath, ..)` and `given(..)`, and `refuse` (withdrawn by SYS) no longer answers `Option<RefusedQuery>` (sheet 5s); the cache `Box<dyn CachePort>`, the scheduler `Arc<dyn SchedulerPort>` (sheet 5a), each crossed per call, request or job, never per file; `Send + Sync`]
 pub fn ryo::linter::Linter::lint(&self, Vec<ryo::linter::LintRequest>) -> Vec<Result<ryo::linter::LintReport, ryo::linter::LintError>>  [perf]
 pub fn ryo::linter::Linter::new(ryo::linter::Languages, ryo::linter::WorkerPool, ryo::linter::Cache) -> Self  [perf]
 impl core::fmt::Debug for ryo::linter::Linter  [perf: ADV: written by hand, a boxed closure is not `Debug`]
@@ -137,6 +137,7 @@ pub ryo::query::RunError::TooLarge { size: u64, budget: u64 }  [perf]
 pub use ryo::query::BoundObservationInput = ryo_ryoql::BoundObservationInput  [changed: moved from the SDK's observation types (ryoql listing)]
 pub use ryo::query::ObservationBindingName = ryo_ryoql::ObservationBindingName  [changed: SYS 28 Nov: a field type of `BoundObservationInput`, now ryoql's one definition (benchmarks A3b)]
 pub use ryo::query::ObservationColumn = ryo_ryoql::ObservationColumn  [changed: SYS 28 Nov: as `ObservationBindingName`]
+pub use ryo::query::Attribution = ryo_ryoql::Attribution  [changed: OWNER 28 Nov no Option: validate's `UnknownKind.origin` and ryoql's `RefusedQuery.origin` are `Attribution::{Located(QueryOrigin), Unlocated}` (was `Option<QueryOrigin>` on `UnknownKind`); re-exported so a user can match it, in place of the tip SDK's `Some`/`None` match (schemas.rs:251-266)]
 pub use ryo::query::CatalogContent = ryo_ryoql::CatalogContent  [changed: moved from the SDK's query types; added to the ryoql listing in the review round (sheet decision 5)]
 pub use ryo::query::DescribeError = ryo_ryoql::DescribeError  [changed: the SDK's own `query::describe::errors::DescribeError` goes; ryoql's (its listing)]
 pub use ryo::query::DescribeReport = ryo_ryoql::DescribeReport  [changed: the SDK's own `query::describe::types::DescribeReport` goes; ryoql's `{ grammar: Grammar }` (its listing)]
@@ -177,18 +178,19 @@ pub use ryo::operator::Purpose = ryo_operators::Purpose  [changed: ADV: the tip 
 pub fn ryo::relation::describe(ryo::linter::Languages, ryo::relation::DescribeRelationRequest) -> Result<ryo::relation::DescribeRelationReport, ryo::relation::DescribeRelationError>  [changed: ADV: the tip's `describe(Languages, DescribeRequest) -> Result<DescribeReport, DescribeError>`, written with inbound/describe's names]
 pub fn ryo::relation::list() -> Result<ryo::relation::ListRelationsReport, ryo::relation::ListRelationsError>  [changed: ADV: the tip's `list() -> Result<ListReport, ListError>`, written with inbound/describe's names]
 pub use ryo::relation::AbsenceReason = ryo_describe::AbsenceReason  [changed: ADV: the tip SDK's `relation::Reason`, which no listing defines]
-pub use ryo::relation::ColumnDescription = ryo_describe::ColumnDescription  [changed: ADV: the tip SDK's; `name` is the table's `ColumnName`; UNPROVEN]
+pub use ryo::relation::ColumnDescription = ryo_describe::ColumnDescription  [changed: ADV: the tip SDK's; `name` is the table's `ColumnName`; OWNER 28 Nov no Option: `words` is describe's `ColumnWords`; UNPROVEN]
 pub use ryo::relation::ColumnKind = ryo_describe::ColumnKind  [changed: ADV: the tip SDK's]
+pub use ryo::relation::ColumnWords = ryo_describe::ColumnWords  [new: OWNER 28 Nov no Option: what `ColumnDescription.words` holds, `AnyText` or `Closed(words)`, in place of a word list that was empty for any text]
 pub use ryo::relation::DescribeRelationError = ryo_describe::DescribeRelationError  [changed: ADV: the tip SDK's `relation::DescribeError`]
 pub use ryo::relation::DescribeRelationReport = ryo_describe::DescribeRelationReport  [changed: ADV: the tip SDK's `relation::DescribeReport`]
 pub use ryo::relation::DescribeRelationRequest = ryo_describe::DescribeRelationRequest  [changed: ADV: the tip SDK's `relation::DescribeRequest`; `name` is the relations' `RelationName`]
 pub use ryo::relation::Holds = ryo_relations::Holds  [changed: ADV: the tip SDK's `Holds(pub Box<str>)`; the relations' `Holds(pub &'static str)`]
 pub use ryo::relation::KindWord = ryo_relations::KindWord  [changed: ADV: the tip SDK's; the relations' (one definition)]
-pub use ryo::relation::LanguageDescription = ryo_describe::LanguageDescription  [changed: ADV: the tip SDK's]
+pub use ryo::relation::LanguageDescription = ryo_describe::LanguageDescription  [changed: ADV: the tip SDK's; OWNER 28 Nov no Option: no `reason` field, the reason is in `RelationReadability::DoesNotRead`]
 pub use ryo::relation::ListRelationsError = ryo_describe::ListRelationsError  [changed: ADV: the tip SDK's `relation::ListError`]
 pub use ryo::relation::ListRelationsReport = ryo_describe::ListRelationsReport  [changed: ADV: the tip SDK's `relation::ListReport`]
 pub use ryo::relation::RelationDescription = ryo_describe::RelationDescription  [changed: ADV: the tip SDK's]
-pub use ryo::relation::RelationReadability = ryo_describe::RelationReadability  [changed: ADV: the tip SDK's `relation::Reading`, which no listing defines]
+pub use ryo::relation::RelationReadability = ryo_describe::RelationReadability  [changed: ADV: the tip SDK's `relation::Reading`, which no listing defines; OWNER 28 Nov no Option: `DoesNotRead(AbsenceReason)` carries the reason, `Reads` none]
 pub use ryo::relation::RelationSummary = ryo_describe::RelationSummary  [changed: ADV: the tip SDK's]
 pub use ryo::relation::UnknownName = ryo_relations::UnknownName  [changed: ADV: the tip SDK's; the relations']
 
@@ -197,10 +199,10 @@ pub use ryo::relation::UnknownName = ryo_relations::UnknownName  [changed: ADV: 
 #   print_measurement and the 42 above}                                                                       inbound/lint (drafted)
 # ryo_validate::{ValidateUseCase, ValidateUseCaseImpl, ValidateRequest, ValidateReport, ValidateError}       inbound/validate (drafted; ADV:
 #   `ValidateUseCaseImpl` is also composed behind lint's `refuse` part, which lint does not list yet: adversarial-review.md)
-# ryo_describe::{the four use cases of Appendix A 3.18 and the 18 types above}                                inbound/describe (drafted; ADV)
+# ryo_describe::{the four use cases of Appendix A 3.18 and the 19 types above}                                inbound/describe (drafted; ADV)
 # ryo_programs::LoadUseCaseImpl (SYS: ParameterName is operators')                                                           domain/programs (drafted)
 # ryo_ryoql::{CheckUseCaseImpl, ParseUseCaseImpl, DescribeUseCaseImpl, syntax::winnow, catalog::language, QuerySpan,
-#   QueryOrigin, RefusedQuery, BoundObservationInput, DescribeReport, DescribeError}                          domain/ryoql (drafted)
+#   QueryOrigin, Attribution, RefusedQuery, BoundObservationInput, DescribeReport, DescribeError}                          domain/ryoql (drafted)
 # ryo_ryoql::{RyoQlQuery (today's QueryBundle), QueryModuleCatalog, QueryModuleSource, CatalogContent, QueryBundleError,
 #   ObservationName}                                                                                          domain/ryoql (drafted; added in the review round: decision 5)
 # ryo_plan::{LowerUseCaseImpl, RuleId, StepCount}; RuleIdSchemaError                                          domain/plan (drafted)

@@ -47,7 +47,8 @@ The computed table is a column table, and it is in the proof-of-concept crate.
 
 ## 5. The drafted public interface
 The listing is `domain/table/api.txt` beside this sheet (**ADV:** 70 `pub` lines above `# NO LONGER PUBLIC`, 62 before
-the adversarial review counted the same way; the earlier "47" counted another way; review.md had dropped `TableFill::row`). This part explains every line of it that is changed or new. Nothing here is
+the adversarial review counted the same way; the earlier "47" counted another way; review.md had dropped `TableFill::row`;
+OWNER 28 Nov no Option added six lines, section 5t). This part explains every line of it that is changed or new. Nothing here is
 agreed, and nothing here is proved: the whole part is UNPROVEN until `domain/table/spike.md` records a pass
 (see decision 3 and Not checked).
 
@@ -411,6 +412,22 @@ pub enum SyntaxAcceptance {  @2a207464c:crates/ryo/crates/language/src/domain/el
   generic or concrete: operators' `PlanInputs::Tree: TreeRead`, execute and the screen over the store's `FileTree`).
   Whether the tree half becomes its own crate is decision 7.
 - **Rename (shared vocabulary B2).** `TableRead::Column<'c>` is `TableRead::Cursor<'c>`.
+
+### 5t. No Option (OWNER 28 Nov)
+Owner: "every time that you find an optional tease it apart fo more specific methods. optional should not be a
+configuration ocnern like that" / "optional is moronic". The listing had two `Option<` in its public lines, both tree
+reads quoted above, each a sorted-records lookup that answers `None` for "nothing recorded". Each now names its two
+cases (api.txt lines tagged `[changed: OWNER 28 Nov no Option: ..]`; six lines added, the two enums and their variants):
+- `decoded_of(&self, Position) -> TokenText<'_>`, `enum TokenText<'a> { Decoded(NameText<'a>), AsWritten }`. `Decoded`
+  is the text the parser's library gave the token (written by `decoded_token`, e.g. an escaped string); `AsWritten`
+  (was `None`) means the token's text is its source bytes at `span_of`. Most callers already treat `None` that way:
+  `node_table::decoded_of(file.table, *token).unwrap_or_else(|| written(file, *token))` (python
+  `literal_expression/composition.rs:56`, `raw_format/composition.rs:40`, `shape_facts/service.rs:246` at 2a207464c).
+- `property_of(&self, Position, PropertyId) -> PropertyText<'_>`, `enum PropertyText<'a> { Recorded(NameText<'a>),
+  Unrecorded }`. `Recorded` is a property the parser wrote with `node_property`/`node_property_fmt`; `Unrecorded` (was
+  `None`) means no such property on the node. Callers read it as `""` (html `file_view/service.rs:37`, `:44`) or as a
+  flag that is off (typescript `bindings/service.rs:149`).
+The store's inherent copies of both calls (outbound/store api.txt) must follow; recorded in summary.md, "Callers to update".
 
 ## 6. Proof it brings
 Short answer: **almost none carries, and the gap is the biggest risk on this sheet.** The concept's own tests

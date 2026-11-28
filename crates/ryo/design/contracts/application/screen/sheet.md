@@ -217,9 +217,28 @@ through the lint images.
   `prepare` (decision 1).
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
-`api.txt` beside this sheet: **30 public items** (2 traits, 11 trait methods, 1 associated type, 7 structs,
-3 enums, 6 inherent functions) plus 9 variant lines and 3 impl lines [ADV: was 29, 10 and 3]. Main: 0 items of the
+`api.txt` beside this sheet: **34 public items** (2 traits, 12 trait methods, 1 associated type, 7 structs,
+6 enums, 6 inherent functions) plus 17 variant lines and 3 impl lines [OWNER 28 Nov no Option: was 30, 9 and 3;
+ADV: was 29, 10 and 3]. Main: 0 items of the
 concept (3 precursor items in `execution_domain`, none read). Tip: 271.
+
+**[OWNER 28 Nov] No `Option` in the interface.** Owner: "optional is moronic". Each of the four, read at TIP:
+- `ScreenLanguage.number: Option<LanguageNumber>` and `words: Option<SourceWords>` were `None` together, for files no
+  language claims (the tip's `parser: None`: no kinds, no fields, no source words, nothing numbered or expanded,
+  every file relation available; `check_session/pairs.rs:28-31`, `:78-97`). Now two calls: `prepare` for a language,
+  with both fields required, and `prepare_unclaimed(&Programs)`; execute already keeps the second as
+  `ScanInputs.unclaimed`. Every linked language returns `Some` source words (the python, rust and typescript walk
+  contracts), so a language's `words` is required.
+- `words() -> Option<&[TextId]>` was the tip's `provider.projects_words.then_some(provider.text.as_slice())`
+  (`check_session.rs:1286`): words are projected for a file only when one of its rules asks. Now
+  `PositionWords { Projected(&[TextId]), NotProjected }`.
+- `rows_known -> Option<bool>` was `packet.has_rows` (`packet.rs:296`): unknown when not requested, not yet filled or
+  read in part. Now `RowsKnown { Rows, NoRows, Unknown }`.
+- `any_word -> Option<bool>` was `packet.any_symbol`: unknown when not filled, read in part or not a Symbol column.
+  Now `WordScan { Matched, NoneMatched, Unknown }`.
+Programs' `reads` and `input` took `Option<LanguageNumber>`; applied 28 Nov (reconcile): `prepare` reads
+`Programs::reads(rule, language.number)`, `prepare_unclaimed` reads `Programs::reads_unclaimed(rule)` (programs'
+second call; `FileLanguage` stays execute's).
 
 **[ADV] Corrections from the adversarial review** (`adversarial-review.md`, A1-A6):
 - `facts(&self, Relation) -> Facts<S::Reader<'_>>` could not be implemented: filling on first use writes the store
@@ -268,6 +287,7 @@ listing's revision also renamed its dictionary types (symbols decision 1): `Froz
 ```
 pub trait ScreenUseCase: Send + Sync {                                                                     @new
     fn prepare(&self, programs: &Programs, language: &ScreenLanguage<'_>) -> Screens;                  // [ADV]
+    fn prepare_unclaimed(&self, programs: &Programs) -> Screens;                                       // [OWNER]
     fn screen<F: ScreenFilePort>(&self, screens: &Screens, programs: &[RuleOrdinal], file: &F,         // [ADV]
                                  words: &mut Dictionary, scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
 }
@@ -277,10 +297,12 @@ pub trait ScreenUseCase: Send + Sync {                                          
   shared by step identity), `cost::arrange` (test order by fixed price), `file_requirements` +
   `BoundSummary::bind` (the content clauses) and `Atoms::bind`. [ADV] Words are bound once, into a layer of
   `Programs::symbols()` that `prepare` freezes and keeps as `Screens::symbols()`, instead of `run.sym` per worker; each
-  rule's reads come from `Programs::reads(rule, language.number)`. It reads each program's emit and cut from
+  rule's reads come from `Programs::reads(rule, language.number)` (in `prepare_unclaimed`, `Programs::reads_unclaimed(rule)`). It reads each program's emit and cut from
   `Programs` and the steps from `Programs::plan()`: `PhysicalPlan::{gate, summary}` for the operator's part and, a need
   on the operators sheet [ADV], each node's call and inputs (`Builder::step` takes the typed step and its inputs'
-  summaries, `pair_summary.rs:1335-1341`). Infallible, as `prepare_plans` is today.
+  summaries, `pair_summary.rs:1335-1341`). Infallible, as `prepare_plans` is today. [OWNER] `prepare_unclaimed` is the
+  same for files no language claims: no kinds, fields or source words, every file relation available, each rule's
+  reads taken for no language.
 - `screen` is, per file: `FileSummary::excludes` for every pair, then `Checks::exclude`, then `exact_roots` /
   `exact_locations`. `programs` names the file's pairs (the tip's `active`, `(binding, slot, excluded)`), and
   `verdicts[i]` answers `programs[i]`. The caller allocates `verdicts` once per worker. [ADV] `words` is the worker's
@@ -294,14 +316,14 @@ pub trait ScreenFilePort {                                                      
     fn tree(&self) -> &Self::Tree;                               // was `tree: &l::NodeTable`
     fn source(&self) -> ByteSlice<'_>;                           // [ADV] was `bytes: &[u8]` (SourceContains)
     fn path(&self) -> SourcePath<'_>;                            // [ADV] was `path: &str` (globs, captured paths)
-    fn words(&self) -> Option<&[TextId]>;                        // [ADV] was `text: Option<&[u32]>`: per position
+    fn words(&self) -> PositionWords<'_>;                        // [OWNER] was `Option<&[TextId]>`; [ADV] per position
     fn complete(&self) -> Completeness;                          // was the `Demand` at check_session.rs:1179-1183
     fn read_in_part(&self) -> &[Relation];                       // [ADV] was `said` / `partials`, recovery, permission
-    fn rows_known(&self, relation: Relation) -> Option<bool>;    // was `packet.has_rows` (row guards)
+    fn rows_known(&self, relation: Relation) -> RowsKnown;       // [OWNER] was `Option<bool>`, `packet.has_rows`
     fn column_into(&self, relation: Relation, column: ColumnNumber, words: &mut Dictionary,
                    out: &mut Vec<CellWord>) -> Facts;            // [ADV] was the `read` closure (`packet.columns`)
     fn any_word(&self, relation: Relation, column: ColumnNumber,
-                test: impl FnMut(TextId) -> bool) -> Option<bool>; // [ADV] was `packet.any_symbol`
+                test: impl FnMut(TextId) -> bool) -> WordScan; // [OWNER] was `Option<bool>`; [ADV] `packet.any_symbol`
 }
 ```
 Execute implements it. `column_into` fills a relation the first time the screen asks (row 12), copies one column
@@ -323,7 +345,7 @@ per cell (the spike's F8) and no borrow of the store outlives a call (F3). The o
 pub enum Verdict { Skip, Run, Absent, Answered }                                                           @new
 ```
 - `Skip`: no row possible; execute answers the pair empty (today `answers.set_empty` or `excluded = true`). [ADV] For
-  a cut rule, every carried input is absent and execute hands each up empty (`CarriedInput.rows: None`).
+  a cut rule, every carried input is absent and execute hands each up empty (`CrossFilePort::none`).
 - `Run`: evaluate it.
 - `Absent`: a cross-file program; `ScreenScratch::absent(rule)` says, per carried input, whether this file has none
   (today `b.absent`, read by `CS/frontier.rs:93`). Every input absent is `Skip`.
@@ -341,7 +363,9 @@ when rules load (today `Source::{kinds, fields, source_words, numbered_projectio
 `Completeness { kinds, fields, words }` is the tip's `pair_skip::Demand` in the meaning the driver gives it at
 `check_session.rs:1179-1183` (which numbered projections the provider certified complete). `Facts` is new [ADV: no
 payload; `Rows` (written, zero rows included) or `Unknown`]. [ADV] `ScreenLanguage` also carries `number:
-Option<LanguageNumber>`, the key of `Programs::reads` (`None` for files no language claims).
+LanguageNumber`, the key of `Programs::reads` [OWNER: was an `Option`; unclaimed files use `prepare_unclaimed`].
+[OWNER] `PositionWords { Projected(&[TextId]), NotProjected }`, `RowsKnown { Rows, NoRows, Unknown }` and
+`WordScan { Matched, NoneMatched, Unknown }` replace the port's three `Option` returns.
 
 **How it is built.** `Screen`, a unit struct with `Default`, implements `ScreenUseCase`; nothing is handed in at
 construction (the operator's part of screening is read from `Programs::plan()` at `prepare`, decision 1 [ADV]).
@@ -361,13 +385,15 @@ On main, the three `presence` items leave `execution_domain` for `domain/operato
 |---|---|---|
 | main `f4ae3bd802` | 0 (3 precursors in `execution_domain`, unread) | precursors to operators |
 | tip `2a207464c` | 271 (19 files, 6,882 lines without tests) | all private |
-| draft | **30** (+9 variants, +3 impls) [ADV: was 29, +10, +3] | |
+| draft | **34** (+17 variants, +3 impls) [OWNER: was 30, +9, +3; ADV: was 29, +10, +3] | |
 
 ### 5s. System review (SYS 28 Nov)
 - Item 1 met: `PhysicalPlan::call(PlanNodeId) -> &OperatorCall` and `inputs(PlanNodeId) -> &[PlanNodeId]` (operators);
   row 35 (pairs asked django 175,831 -> 111,944) has its carrier.
 - Item 3 met: plan promises step n = `PlanNodeId(n)` and `RelationInput(n)` = `Plan.relations[n]`; a crossing's
-  file-local origin steps are `Crossing.domain`/`ancestor`/`reach` (plan listing).
+  file-local origin steps are named by `Crossing.rows: CrossingRows::{KeyedBy { column, nodes }, Reachable(nodes),
+  BelowAncestorDomain(step), All}` (plan listing; OWNER 28 Nov no Option, reconcile: were the optional
+  `Crossing.domain`/`ancestor`/`reach`).
 - Item 4 met: `kinds_present`, `decoded_of`, `embedded_segments`, `starting_at`/`ending_at` on `TreeRead` (table).
 - Item 2 (execute): `ScreenFilePort` is named without `<S>` in the execute listing; `open` layers the worker's
   dictionary from `Screens::symbols()`.

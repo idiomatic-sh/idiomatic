@@ -17,10 +17,14 @@
 # Adversarial review (28 Nov): the operator pair is bounded `Send + Sync`, a reader's text resolves only to an operator
 # the catalog lists (never `base`), owners corrected (`LanguageName` is relations'), and the build waits on operators'
 # `OperatorName::{named, word}` (adversarial-review.md). Lines it changed say "ADV" in their tag.
-# COUNT: 34 public items (4 traits, 4 trait methods, 4 structs and 4 constructors that build the use cases, 18 types and
-# errors) plus 6 enum variants. Main and the tip each have 27 for the concept in core, plus the 7 relation description
-# types and 2 functions in values::descriptions that move in (sheet section 5f). Of the 34: 15 as on main, 7 moved
-# from values unchanged, 12 changed; none new.
+# Owner, 28 Nov, no Option: two fields that were sometimes empty became enums whose variants say each case (a reason
+# only when a language does not read the relation; the words only when a column holds a closed set), and the operator
+# lookup matches the reader's text against each listed operator's word, so it needs no `named -> Option`. Lines say
+# "OWNER 28 Nov no Option".
+# COUNT: 35 public items (4 traits, 4 trait methods, 4 structs and 4 constructors that build the use cases, 19 types and
+# errors) plus 8 enum variants. Main and the tip each have 27 for the concept in core, plus the 7 relation description
+# types and 2 functions in values::descriptions that move in (sheet section 5f). Of the 35: 15 as on main, 4 moved
+# from values unchanged, 15 changed, 1 new (`ColumnWords`).
 
 # ---- the calls it offers ----
 pub trait ryo_describe::DescribeOperatorUseCase: Send + Sync  [main]
@@ -48,17 +52,20 @@ pub struct ryo_describe::ListOperatorsUseCaseImpl<C: ryo_operators::CatalogUseCa
 pub struct ryo_describe::ListRelationsUseCaseImpl<L: ryo_language::LanguagePort>  [changed: main's held `Arc<dyn LanguagePort>`]
 
 # ---- the types in those calls (plain data, public fields, no constructor, no inherent impl) ----
-pub enum ryo_describe::RelationReadability  [changed: moved from values::descriptions, unchanged]
-pub enum ryo_describe::RelationReadability::DoesNotRead  [changed: moved from values::descriptions]
-pub enum ryo_describe::RelationReadability::Reads  [changed: moved from values::descriptions]
-pub struct ryo_describe::AbsenceReason(pub Box<str>)  [changed: moved from values::descriptions, unchanged]
-pub struct ryo_describe::ColumnDescription { pub name: ryo_table::ColumnName, pub kind: ryo_describe::ColumnKind, pub words: Vec<ryo_relations::KindWord> }  [changed: moved from values::descriptions; `ColumnName` is the table listing's and `KindWord` the relations' (values' copies go)]  UNPROVEN
+pub enum ryo_describe::ColumnWords  [new: OWNER 28 Nov no Option: was `ColumnDescription.words: Vec<KindWord>`, "empty when it holds any text"; the relations' `Vocabulary::{Closed, Open}` it is built from already says the two cases]
+pub enum ryo_describe::ColumnWords::AnyText  [new: OWNER 28 Nov no Option: was an empty `words` (`Vocabulary::Open`)]
+pub enum ryo_describe::ColumnWords::Closed(Vec<ryo_relations::KindWord>)  [new: OWNER 28 Nov no Option: was a non-empty `words` (`Vocabulary::Closed`), in order]
+pub enum ryo_describe::RelationReadability  [changed: OWNER 28 Nov no Option: was moved from values::descriptions unchanged, beside `LanguageDescription.reason`]
+pub enum ryo_describe::RelationReadability::DoesNotRead(ryo_describe::AbsenceReason)  [changed: OWNER 28 Nov no Option: was the bare `DoesNotRead` plus `LanguageDescription.reason`, "empty when it reads it"; the reason now exists only here (the tip builds it from `Absence::Because(reason)`, describe_relation/use_case.rs)]
+pub enum ryo_describe::RelationReadability::Reads  [changed: moved from values::descriptions; OWNER 28 Nov no Option: carries no reason]
+pub struct ryo_describe::AbsenceReason(pub Box<str>)  [changed: moved from values::descriptions, unchanged; OWNER 28 Nov no Option: never empty now, held only by `DoesNotRead`]
+pub struct ryo_describe::ColumnDescription { pub name: ryo_table::ColumnName, pub kind: ryo_describe::ColumnKind, pub words: ryo_describe::ColumnWords }  [changed: moved from values::descriptions; `ColumnName` is the table listing's and `KindWord` the relations' (values' copies go); OWNER 28 Nov no Option: was `words: Vec<ryo_relations::KindWord>`, empty for any text]  UNPROVEN
 pub struct ryo_describe::ColumnKind(pub Box<str>)  [changed: moved from values::descriptions, unchanged: the cell kind's written name (`integer`, `string`, `boolean`)]
 pub struct ryo_describe::DescribeOperatorReport { pub operator: ryo_operators::OperatorDescription }  [changed: `OperatorDescription` is the operators listing's (moved there from values)]
-pub struct ryo_describe::DescribeOperatorRequest { pub name: Box<str> }  [changed: main's `name: OperatorName` was values' text newtype `OperatorName(pub Box<str>)`; that word is now the operators listing's typed written name, and a reader's text may name no operator, so the request keeps the text and the use case resolves it with `OperatorName::named` (`None` is `UnknownOperator`; decision 2); ADV: kept only when `CatalogUseCase::operators()` lists it, so `base` stays `UnknownOperator` as at the tip; `named` is not on the operators listing yet (build precondition)]
+pub struct ryo_describe::DescribeOperatorRequest { pub name: Box<str> }  [changed: main's `name: OperatorName` was values' text newtype `OperatorName(pub Box<str>)`; that word is now the operators listing's typed written name, and a reader's text may name no operator, so the request keeps the text (decision 2); ADV: only an operator `CatalogUseCase::operators()` lists can answer, so `base` stays `UnknownOperator` as at the tip; OWNER 28 Nov no Option: was resolved with `OperatorName::named(&str) -> Option<OperatorName>`; now the use case looks for the listed operator whose `OperatorName::word` equals the text (found: describe it; none: `UnknownOperator`), the tip's own loop, and calls `describe` once]
 pub struct ryo_describe::DescribeRelationReport { pub relation: ryo_describe::RelationDescription }  [main]
 pub struct ryo_describe::DescribeRelationRequest { pub name: ryo_relations::RelationName }  [changed: values' `RelationName` becomes the relations' name, as the ryoql, plan, programs and validate listings write it]
-pub struct ryo_describe::LanguageDescription { pub name: ryo_relations::LanguageName, pub reads: ryo_describe::RelationReadability, pub reason: ryo_describe::AbsenceReason, pub unknowns: Vec<ryo_relations::UnknownName> }  [changed: moved from values::descriptions; ADV: `LanguageName` is the relations listing's (relations api.txt:190), not the language listing's]
+pub struct ryo_describe::LanguageDescription { pub name: ryo_relations::LanguageName, pub reads: ryo_describe::RelationReadability, pub unknowns: Vec<ryo_relations::UnknownName> }  [changed: moved from values::descriptions; ADV: `LanguageName` is the relations listing's (relations api.txt:190), not the language listing's; OWNER 28 Nov no Option: was `.., pub reason: ryo_describe::AbsenceReason, ..`, empty when it reads it; the reason moved into `RelationReadability::DoesNotRead`]
 pub struct ryo_describe::ListOperatorsReport { pub operators: Vec<ryo_describe::OperatorSummary> }  [main]
 pub struct ryo_describe::ListRelationsReport { pub relations: Vec<ryo_describe::RelationSummary> }  [main]
 pub struct ryo_describe::OperatorSummary { pub name: ryo_operators::OperatorName, pub summary: ryo_operators::Purpose }  [changed: main's `name: OperatorName, summary: Purpose` from values; both are the operators' now: `OperatorName` the typed written name (review B "Join": it keeps `Join` with no kernel; decision 2), `Purpose` with `OperatorDescription`; every listed operator is a real one, so the summary carries the typed name; ADV: an edge prints it with operators' `OperatorName::word`, not on that listing yet (build precondition)]
@@ -79,9 +86,9 @@ pub enum ryo_describe::ListRelationsError::Language(ryo_language::LanguageError)
 # ryo_language::{LanguagePort, LanguageError, RelationList, Answers,    outbound/language (drafted; ADV: `LanguageName` is not its, and
 #   RelationAnswer, Absence}                                            `RelationAnswer`'s fields are not listed there: adversarial-review.md)
 # ryo_relations::LanguageName                                           domain/relations (ADV: owner corrected)
-# ryo_operators::{CatalogUseCase, OperatorDescription, OperatorName}   domain/operators (drafted; `OperatorName::Join` is listed; ADV: the
-#                                                                       written word both ways, `named(&str) -> Option<Self>` and
-#                                                                       `word(self) -> &'static str`, is not: a build precondition, decision 2)
+# ryo_operators::{CatalogUseCase, OperatorDescription, OperatorName}   domain/operators (drafted; `OperatorName::Join` is listed; the written
+#                                                                       word `word(self) -> &'static str` is listed (SYS); OWNER 28 Nov: this
+#                                                                       crate no longer calls `named`, decision 2)
 # ryo_operators::Purpose                                                domain/operators: added to its listing in the review round, B1 (it lists
 #                                                                       `OperatorDescription` with no fields; Purpose,
 #                                                                       FieldDescription, FieldName, FieldRequirement,

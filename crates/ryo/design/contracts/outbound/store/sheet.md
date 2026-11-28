@@ -380,6 +380,18 @@ by the table listing (ADV 28 Nov: the store's lines are no longer conditional):
   place; its price is variant C's to measure (open). Project's `Handover` holds `PackedTable`s and each cross-file job
   opens its own `Store` (`run` takes the opener, not `&mut [S]`), so no `Store` ever leaves its thread (scheduler A2).
 
+### 5o. Owner 28 Nov: no Option
+Owner: "optional is moronic". The listing had two `Option<` returns, both tree reads that answer `None` for a record
+the tree does not hold (a binary search over sorted records). Each now returns the table listing's named enum, so the
+store defines no new type:
+- `FileTree::decoded_of` -> `TokenText { Decoded(NameText), AsWritten }`. `None` meant "read the source bytes at
+  `span_of`": callers write `decoded_of(..).unwrap_or_else(|| written(file, token))`
+  (`@2a207464c:crates/ryo/languages/python/src/inbound/contracts/parse/readers/raw_format/composition.rs:40`).
+- `FileTree::property_of` -> `PropertyText { Recorded(NameText), Unrecorded }`. `None` meant "the parser recorded no
+  such property": html reads it as `""` (`map_or("", ..)`,
+  `@2a207464c:crates/ryo/languages/html/src/domain/file_view/service.rs:37`), typescript as a flag that is off
+  (`is_some()`).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

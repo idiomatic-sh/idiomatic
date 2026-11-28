@@ -178,7 +178,12 @@ word for word. Kept because it already is the smallest surface: one call, per re
   the same; a caller that did arithmetic with `usize` converts.
 - `ValidateError` keeps main's three variants. `Refused` is filled from ryoql's `CheckError` through ryoql's drafted
   `From<CheckError> for RefusedQuery` (today's free fn `refused`). `UnknownKind { reason, origin }`: `reason` is the
-  Display of plan's `UnknownKind` (today `unknown_message`), `origin` is ryoql's `locate`. `Uncompilable` is filled
+  Display of plan's `UnknownKind` (today `unknown_message`), `origin` is ryoql's `locate`. [OWNER 28 Nov no Option: was
+  `origin: Option<QueryOrigin>`] `origin` is ryoql's `Attribution`, the type `RefusedQuery.origin` already uses, so each
+  case is named: `Located(QueryOrigin)` when the word is compared with `kind` in exactly one place and that place is
+  in a module; `Unlocated` when it is written nowhere, more than once, or in the root (the tip's
+  `located` answers `None` for all three), which the SDK prints over the whole text. ryoql's `locate` answers
+  `Attribution` on its listing (same round), so validate passes it through. `Uncompilable` is filled
   again, from plan's `PlanError::Unplanned` and `MissingEmit` (decision 2). [adv] Its `RefusedQuery` is made by ryoql's
   `From<CheckError>` from `CheckError::Invalid { span: QuerySpan { 0..root text length }, message: <PlanError Display> }`,
   so validate never names `RefusedQuery.span`'s type (relations' `Span`, retired for the UNPROVEN `ryo_table::ByteSpan`).
@@ -191,7 +196,7 @@ whole = request.text.as_ref().len()                                          (ro
 check.check(QueryRequest { text, hosted, observations, modules: default })   -> CheckedQuery | Refused
 observations non-empty and checked.outcome == Deferred(e)                    -> Refused { error: e.into() }  [adv]
 lower.judge(&checked, &language.kind_vocabularies())                         -> StepCount | PlanError
-  PlanError::UnknownKind(u)          -> UnknownKind { reason: u.to_string(), origin: check.locate(&checked, QueryView(&u.word.0)) }
+  PlanError::UnknownKind(u)          -> UnknownKind { reason: u.to_string(), origin: check.locate(&checked, QueryView(&u.word.0)) }  (Located | Unlocated)
   PlanError::Unplanned | MissingEmit -> Uncompilable { error: CheckError::Invalid { span: 0..whole, message: e.to_string() }.into() } [adv]
 Ok(ValidateReport { relations: checked.reads, operators: checked.operators, steps })
 ```

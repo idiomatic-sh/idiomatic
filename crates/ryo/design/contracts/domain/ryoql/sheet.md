@@ -209,7 +209,7 @@ the plan's `PackPrograms` (both are lowering inputs), and today it returns no er
 ```
 pub trait CheckUseCase: Send + Sync {  @new
 fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError>;  @new
-fn locate(&self, query: &CheckedQuery, word: QueryView<'_>) -> Option<QueryOrigin>;  @new
+fn locate(&self, query: &CheckedQuery, word: QueryView<'_>) -> Attribution;  @new [OWNER 28 Nov no Option]
 ```
 The trait is the tip's `TypecheckUseCase` renamed for the one method it keeps.
 - `check` is the tip's `check` (line 30). It returns `CheckedQuery` instead of `Checked` so that plan's validate can
@@ -227,6 +227,13 @@ let steps = if request.observations.is_empty() {  @2a207464c:crates/ryo/crates/q
 - `locate` is `pub fn located(program: &WrittenProgram, word: &str) -> Option<(QuerySpan, Placed)> {  @2a207464c:crates/ryo/crates/query_language/src/domain/kind_check/location.rs:34`:
   where a query writes a word, which only the written program knows. The rest of the kind check reads the plan and
   leaves (decision 2). The word is a `QueryView`, the crate's existing word for a piece of query text.
+  [OWNER 28 Nov no Option] It answers `Attribution` (already this crate's, `RefusedQuery.origin`), not
+  `Option<QueryOrigin>`: `Located(origin)` when exactly one comparison of `kind` with the word exists and its step came
+  from a module; `Unlocated` otherwise. The tip has three "no place" cases (no comparison, more than one, one in the
+  root, whose step has no recorded origin) and its one caller folds all three into the root-wide refusal:
+  `let origin = crate::domain::kind_check::location::located(&program, &word).and_then(|(_, origin)| origin);  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:150`.
+  `Placed` (`pub type Placed = Option<QueryOrigin>;`) goes. Applied 28 Nov (reconcile): inbound/validate's
+  `UnknownKind.origin` is `Attribution`.
 - `CheckError` is main's `TypecheckError` verbatim, seven variants. The tip's eighth, `UnknownKind`, is produced only by
   `typecheck_kinds` and leaves with it.
 - `From<CheckError> for RefusedQuery` replaces the free function `refused` (tip `service.rs:89`, called by core's
@@ -329,7 +336,9 @@ Names other sheets used and no listing defined; each now has its line, all moved
   the SDK import them (benchmarks A3b). IMPORTS gains `table` (`ColumnName`, `CellKind`).
 - `QuerySpan { start: ByteOffset, end: ByteOffset }`, `ByteOffset(pub usize)` (validate B2); `CheckUseCase: Send +
   Sync` (validate B5).
-- The parser names operators through `ryo_operators::OperatorName::named`/`word` (describe adv 4); query_language's
+- The parser names operators through `ryo_operators::OperatorName::find`/`word` (describe adv 4; OWNER 28 Nov no Option,
+  reconcile: `find` answers `OperatorLookup::{Named(name), Unknown}`, the parser's "unknown operator" on `Unknown`, where
+  `named` answered an `Option`); query_language's
   private `operator_name`/`operator_named` go.
 - `PlanParameter.name` is `ryo_operators::ParameterName`.
 

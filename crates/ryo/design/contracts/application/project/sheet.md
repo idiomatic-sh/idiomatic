@@ -2,6 +2,7 @@
 STATUS: drafted (28 Nov; reviewed in review.md, not agreed)
 Revised after review.md (28 Nov): decision 3 now reads "no carried row crosses the cache; on a full scope hit the cross-file phase is not entered" with the warm and one-edit measurement as an owner decision (B6), execute's per-file refusal is `FileRefusal`, the symbols types take their revised names (`FrozenDictionary`, `DictionaryUseCase`), and the aim-3 list and the B10 decision are added.
 Adversarial review (28 Nov): `run` is once per lint call over every request with each request's files, `receive` takes the worker's store, the Send/Sync bounds and the per-request route (`per_file`) are restored, and the gaps only other sheets can close (execute's port, operators' cross-file frame, the store's sendable and joined tables) are listed in adversarial-review.md; changed lines are marked "ADV".
+Owner (28 Nov, "optional is moronic"): no `Option` in a public line (section 5o). `receive` takes this crate's `FileHandover`, which implements execute's `CrossFilePort` (rows, none, notes, manifest) in place of execute's `Carried<S>`; a request's project and files and the project observation are named cases.
 System review (28 Nov): the Send contradiction is settled once on the table sheet (S3): hand-overs and cross-file answers are `S::Packed`, `run` opens one store per job from lint's opener, and no store crosses a thread; row 23's subject restriction has its lines (plan `Crossing.subject`, operators `PhysicalPlan::subject` + `PlanInputs::subjects`); the cross-file frame is `PlanInputs::phase`; `Reuse` (P4) stays open.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). B133 = f0219b3b3, cited
@@ -291,9 +292,9 @@ a spill adapter. Tip: no contract; one 223-line method with 8 parameters besides
 - Cross-file jobs through the scheduler: the tip spreads them with rayon directly (`jobs.rs`), beside `SchedulerPort`.
 
 ## 5. The drafted public interface
-The listing is `application/project/api.txt` (18 public items after the adversarial review, ADV; 1 variant, 1 impl of execute's port). This part explains
+The listing is `application/project/api.txt` (22 public items after the owner's no-Option pass; 5 variants; 2 impls of execute's ports). This part explains
 every line that is changed or new. All of it is UNPROVEN while it names `ryo_table::TablePort`. It names the types the
-execute and programs sheets drafted on 28 Nov (`Carried`, `FileAnswers`, `RuleAnswer`, `ProjectTablesPort`,
+execute and programs sheets drafted on 28 Nov (`CrossFilePort`, `PartialRead`, `RuleAnswer`, `ProjectTablesPort`,
 `Programs`) and defines none of theirs.
 
 ### 5a. The claim it starts from, checked
@@ -341,20 +342,32 @@ let located = self.schedule.locate_closed(root, reader_states, &mut report, &mut
   partials or refusals, or a relation the rule reads has two File columns or Node/Span cells; lint then routes the rule
   to `run` (the tip's `Work::Closed`), not to the visit. It carries `project_test.rs:158`.
 - `ProjectPopulation` and its `impl ProjectTablesPort<S>`: the tip's `Layout { relations, parts, words, visit }` made
-  opaque; `file_tables(file, notes, relations, store, out)` is `Layout::read_file` then `Layout::slice`, once per file,
+  opaque; `file_tables(file, notes, relations, store, out)` is `Layout::read_file` then `Layout::slice`, once per file
+  (`notes` is the `Bytes` execute also sends to the file's `FileHandover::notes`, empty when the language writes none;
+  OWNER 28 Nov no Option, reconcile: was `&FileNotes`),
   writing into the worker's store. It also holds what `run` needs to read the project population after the files
   (the tip's `project::collect`).
 - `ProjectInputs { inventory, observe }`: the tip request's `inventory` and `repository: Option<Authority>`, with the
   SDK-built `Environment`, which implements the language's `FileProject` (`project.rs:629`). Only the trait object
-  reaches this crate; the disk read stays outside (decision 4). Execute's `ScanFile.observe` is the same object. ADV:
+  reaches this crate; the disk read stays outside (decision 4). OWNER 28 Nov no Option: `observe` is always given (was
+  `Option<&dyn FileProject>`). The tip's `layout` and `collect` take `environment: Option<Arc<Environment>>` and fall
+  back to the request's `Authority` without it, and never read a project without an authority (`batch.rs:330`); under
+  decision 4 both are outbound/corpus values that answer `FileProject`, so the caller hands the memo or the bare
+  authority, and this crate has one path. Execute's `ScanFile.observe` is the same object. ADV:
   `&(dyn FileProject + Sync)`, because the population that holds it implements `ProjectTablesPort: Sync` and is lent to
   every worker (the tip's `Environment` is `Sync`: a `Mutex` memo).
-- `CrossFileUseCase::receive(&mut Handover, FileId, Carried, &mut S, &impl DictionaryUseCase)` (ADV: `&mut S`, the
-  worker's store the translated table is written in; `S::Table: Send`, as the handover leaves the job): one call per file; replaces
-  `World::carry` (one per carried table), `World::insert_empty` (`CarriedInput.rows: None`), the `world.unavailable`
-  writes (`CarriedInput.partial`) and `contributions.set` (`Carried.notes`). The file's own visit decided what to carry
-  (application/execute, from `Programs::cut`), so `receive` only holds and translates. `FileId` is a parameter because
-  execute's `Carried` does not hold it.
+- `Handover::file(&mut self) -> FileHandover`, `impl CrossFilePort<S> for FileHandover`, and
+  `CrossFileUseCase::receive(FileHandover, &mut S, &impl DictionaryUseCase)` (OWNER 28 Nov no Option; was
+  `receive(&mut Handover, FileId, Carried, &mut S, &impl DictionaryUseCase)`): per file, lint takes a `FileHandover`
+  from the worker's `Handover`, hands it to execute's `scan` as its `CrossFilePort`, and after `scan` returns gives it
+  to `receive` with `ScanScratch::parts()`. During `scan` execute calls `rows` (the tip's `World::carry`) or `none`
+  (`World::insert_empty`) once per distinct crossing, each with its `PartialRead`s (the `world.unavailable` writes), and
+  `notes` and `manifest` (`contributions.set`); a file with nothing crossing calls none of them. `receive` then packs
+  each kept table (`TablePort::pack`) and translates its symbol cells into the handover's layer. It is a second call,
+  not work inside `rows`, because the worker's store and dictionary are borrowed by `ScanScratch` for the whole of
+  `scan`. The file is named by the port's calls, so `receive` has no `FileId`. The file's visit decided what to carry
+  (application/execute, from `Programs::cut`), so this crate only holds and translates. `FileHandover` is
+  `#[must_use]` and not `Send`: it holds the file's tables unpacked in the worker's store for one file only.
 - `CrossFileUseCase::run(CrossFileRun, Handovers, &mut [S]) -> Result<CrossFileAnswers, CrossFileError>` (ADV: once
   per lint call, answers returned; `S: Send`, `S::Table: Send + Sync`): build 133's `project(..)` with
   three changes: the hand-over comes in whole, not as a `dyn FrontierSource` pulled row by row; answers leave as one
@@ -368,10 +381,12 @@ let located = self.schedule.locate_closed(root, reader_states, &mut report, &mut
 - `CrossFileRun { programs, requests, budget }` (ADV; was `{ programs, tables, hosted, budget }`): `budget` is
   main's per-rule guard restored, may this rule start (decision 5). A struct, because five positional arguments is a
   long list (review criterion 12). `budget` is a `dyn` because it is crossed once per rule, not on a hot path.
-- ADV `CrossFileRequest { population, rules, files, hosted }`: the tip's `Work::Closed { project, binding, files,
-  inventory, .. }`. `population: None` is a request none of whose rules read a project relation (the tip's `project:
-  None`); `files` are the request's files in path order, each with the `FileVersion` lint read (`None`: unread), so a
-  request joins only its own files and its rows are located from the bytes its visit saw; `hosted` the request's host
+- ADV `CrossFileRequest { project, rules, files, hosted }`: the tip's `Work::Closed { project, binding, files,
+  inventory, .. }`. OWNER 28 Nov no Option: `project: RequestProject` is `Read(&ProjectPopulation)` or `NotRead`, a
+  request none of whose rules read a project relation (the tip's `project: None` when `project_bases` is empty,
+  `batch.rs:318`); `files: &[RequestFile]` are the request's files in path order, each `Read { file, version }` with the
+  `FileVersion` lint read or `Unread(file)` (was `Option<&FileVersion>`; the tip's `locate_closed` skips a file with no
+  bytes), so a request joins only its own files and its rows are located from the bytes its visit saw; `hosted` the request's host
   tables, typed as execute's `ScanFile.hosted: &[S::Table]`. `RequestNumber` is a request's place in `requests`.
 - `Handover`, `Handover::new(&Programs)`: the tip's `World` (7 public fields) made opaque; `new` replaces
   `World::default()` + `declare_words`, over the frozen dictionary instead of a copy of every word (the copy
@@ -395,12 +410,12 @@ let located = self.schedule.locate_closed(root, reader_states, &mut report, &mut
   cases have no home in execute's draft yet (R1).
 
 ### 5c. What this draft needs from other sheets (requests, not definitions)
-- **R1 application/execute.** `Carried<S> { inputs, notes }` and `CarriedInput<S> { rule, input, rows, partial }` as
-  drafted serve `receive`; `ProjectTablesPort<S>` as drafted is implemented here. Asked: two cross-file refusals in
+- **R1 application/execute.** `CrossFilePort<S> { rows, none, notes, manifest }` (OWNER 28 Nov, replacing `Carried<S>`
+  and `CarriedInput<S>`) is implemented here by `FileHandover`; `ProjectTablesPort<S>` as drafted is implemented here. Asked: two cross-file refusals in
   `FileRefusal` (named `RuleRefusal` until review B3): an input a file withheld (main `PhaseStop::Frontiers(FrontiersError)`, the tip's
   `closed_workers::Inputs::Withheld`) and over budget (main `CrossFileError::Budget`, decision 5). `FileRefusal::Relation`
   carries `PartialCause` where build 133 had `AbsenceCause`: to be settled there. ADV, also asked:
-  `ProjectTablesPort::file_tables` takes the file's language (`ScanLanguage`, or none) and the worker's `&mut
+  `ProjectTablesPort::file_tables` takes the file's language (execute's `FileLanguage`: `Claimed(n)` or `Unclaimed`) and the worker's `&mut
   Dictionary`, without which it cannot be implemented: `Layout::read_file` asks the file's own reader and interns into
   the file's dictionary, and `slice` interns each project Symbol cell (below); a split borrow of `ScanScratch` (its store
   and its dictionary at once) so lint can call `receive`; `ScanFile.observe` `+ Sync`; `RuleAnswer::Rows` "already
@@ -479,7 +494,19 @@ phase's gains (section 7) are what is held and when it is released, not how it i
 |---|---|---|
 | main | 20 + 5 trait methods (section 2) | all replaced: `CrossFileUseCase`, `Handover`, `CrossFileAnswer`, `CrossFileError` |
 | tip | 183 (section 3) | 0 public; private here, or moved to execute, programs, plan, store, corpus, symbols (api.txt `# NO LONGER PUBLIC`, line by line) |
-| drafted | 18 + 1 variant + 1 impl (ADV: +`CrossFileRequest`, `RequestNumber`, `ProjectPopulation::per_file`) | |
+| drafted | 22 + 5 variants + 2 impls (ADV: +`CrossFileRequest`, `RequestNumber`, `ProjectPopulation::per_file`; OWNER 28 Nov no Option: +`Handover::file`, `FileHandover`, `RequestProject` (2 variants), `RequestFile` (2 variants), +impl `CrossFilePort`) | |
+
+### 5o. No Option (OWNER 28 Nov)
+Owner: "every time that you find an optional tease it apart fo more specific methods" / "optional is moronic". Three
+`Option`s were in the listing's public lines, and `receive` took execute's `Carried<S>`, whose own Options went with it:
+| Was | Two cases at the tip | Now |
+|---|---|---|
+| `receive(.., FileId, Carried<S>, ..)`, `Carried` holding `rows: Option<S::Table>`, `manifest: Option<ManifestText>` | `World::carry` vs `World::insert_empty`; a file with a manifest vs not (`Contribution`, `project.rs:277`) | `FileHandover` implements execute's `CrossFilePort` (`rows`, `none`, `notes`, `manifest`); `receive(FileHandover, &mut S, &dict)` packs after `scan` |
+| `CrossFileRequest.population: Option<&ProjectPopulation>` | `Work::Closed.project: Option<usize>`, `None` when no rule reads a project relation (`batch.rs:318`) | `project: RequestProject { Read(&ProjectPopulation), NotRead }` |
+| `CrossFileRequest.files: &[(FileId, Option<&FileVersion>)]` | a file lint read vs one it could not (`locate_closed` skips a file with no bytes) | `files: &[RequestFile { Read { file, version }, Unread(file) }]` |
+| `ProjectInputs.observe: Option<&dyn FileProject>` | `environment: Option<Arc<Environment>>`, else the bare `Authority` (`project.rs:54-57`) | `observe: &dyn FileProject`, always given: corpus answers `FileProject` with the memo or the bare authority |
+Left as is: `ProjectPopulation::per_file -> bool` is a yes/no about a rule, not a missing value. The tags of
+`project_population` and `per_file` quote the tip's `Option<Layout>` as history only.
 
 ### 5s. System review (SYS 28 Nov)
 - **Send (V2, decision 2; store S4; lint L7).** Settled on the table sheet: `TablePort::Packed: TableRead + Send + Sync`.
@@ -487,10 +514,13 @@ phase's gains (section 7) are what is held and when it is released, not how it i
   into a `CarriedBlock`); `Handover<S>` and `CrossFileAnswers<S>` hold packed tables; `run` takes `&St` (`St:
   Fn(WorkerCount) -> S + Sync`) and each cross-file job opens its own store; joined inputs are read in place through
   `PlanInputs::Input` or lent per job with `lend`. Decision 2 is answered: (R3a) is taken in the packed form.
-- **Row 23's subject restriction (P3).** Plan's `Crossing.subject` (at load) -> operators' `PhysicalPlan::subject`;
-  the phase inputs answer `PlanInputs::subjects()` with the admitted file subjects; `run` restricts the node. The
-  tip's run-time plan walk (`subject_scope.rs`) is not carried.
-- **Cross-file frame (V6).** Operators' `PlanInputs::phase()`; `PhaseInputs` answers `RunPhase::AfterLastFile`.
+- **Row 23's subject restriction (P3).** Plan's `Crossing.subject` (at load, operators' `SubjectScope`) -> operators'
+  `PhysicalPlan::subject_scope -> SubjectScope::{AdmittedBy(column), AllRows}`; the phase inputs answer
+  `PlanInputs::phase()` with `RunPhase::AfterLastFile(AdmittedSubjects(..))`, the admitted file subjects; `run` restricts
+  an `AdmittedBy` node (OWNER 28 Nov no Option, reconcile: were `PhysicalPlan::subject -> Option<ColumnNumber>`,
+  `PlanInputs::subjects() -> Option<&[CellWord]>` and plan's `Crossing.subject: Option<ColumnNumber>`). The tip's
+  run-time plan walk (`subject_scope.rs`) is not carried.
+- **Cross-file frame (V6).** Operators' `PlanInputs::phase()`; `PhaseInputs` answers `RunPhase::AfterLastFile(AdmittedSubjects)`.
 - **V3, V4 (execute).** The split borrow: `ScanScratch` lends `(&mut S, &Dictionary)` through `FileBuffers::store` and
   `Resources::symbols` (operators); `file_tables` gets the language through the `ScanFile` it is called from.
 - **Open:** P4 (`Reuse`, a seeded node result) has no line (no measured row of its own); decision 6 (`roots`) is the
@@ -520,7 +550,7 @@ Rows of `perf-gains.tsv` whose crate column names project, and what in the draft
 | Row | Gain (measured) | What in the draft keeps it |
 |---|---|---|
 | 4 | project environment only for files whose language uses the project (without it: +25% CPU, +70 MiB on a workspace with no Python file) | the decision is the language's, at link (`uses_project`, `walk/interface.rs:80`), and the environment moves to outbound/corpus (decision 4); this crate never builds an environment, and `run` reads project relations once per request only for relations a loaded cross-file rule reads (`Programs`, R2), never per file |
-| 7 | file-local rules leave the cross-file phase; closed inputs released after the last reader (dagster 26.13 -> 22.12 CPU-s, 1,245.4 -> 477.0 MiB) | `receive` takes only what `Carried` holds, and execute carries only the cut inputs of rules `Programs` marks cross-file (R1, R2); `run` keeps a last-reader count per carried table and releases it inside the run, with no caller call (the tip's `World::release` becomes private); ADV: the last reader is counted over every request, which needs `run` once per call (V1), and the unobserved columns carried with no payload need the store's constant column (R3c), or row 7's memory half shrinks |
+| 7 | file-local rules leave the cross-file phase; closed inputs released after the last reader (dagster 26.13 -> 22.12 CPU-s, 1,245.4 -> 477.0 MiB) | `receive` takes only what execute sends through `CrossFilePort`, and execute carries only the cut inputs of rules `Programs` marks cross-file (R1, R2); `run` keeps a last-reader count per carried table and releases it inside the run, with no caller call (the tip's `World::release` becomes private); ADV: the last reader is counted over every request, which needs `run` once per call (V1), and the unobserved columns carried with no payload need the store's constant column (R3c), or row 7's memory half shrinks |
 | 23 | shared project populations; closed capture by subject (peak 9,487.7 -> 1,874.2 MiB; project 29.3 -> 3.6) | the joined input is read by key through `TableRead::matching` and made whole only on demand (R3b); equal producers share one held table across rules (R2's producer identity; main's "held once"); ADV: one population per project shared by every request (`project_population` per project, V1); the joined input is a store table over pieces (R3b), the key read through the carried posting taken only in operators' cross-file frame (R7); "project 29.3 -> 3.6" is the subject restriction (`subject_scope::restrict`), which needs plan's subject column (R9) and operators' node restriction (R7): not inside this crate |
 
 Row 14 (warm store, a full hit answered before preparation) and parked row 53 (findings-only cache) touch this crate
@@ -577,7 +607,7 @@ CROSSED: per file
   in api.txt (a `pub` or `impl` line before its tag) names `usize` or `u64` (grep); the bare `Vec`s are `Handovers(pub Vec<Handover<S>>)`
   (a newtype for that reason) and `CrossFileAnswers.rules: Vec<CrossFileAnswer<S>>`, a public field of answers, not a
   layout.
-- Same-layer import (review B10): this crate imports application/execute (`Carried`, `RuleAnswer`,
+- Same-layer import (review B10): this crate imports application/execute (`CrossFilePort`, `RuleAnswer`,
   `ProjectTablesPort`), an edge PLAN section 4 does not allow and `check-graph.py`'s MAY does. The draft assumes the owner
   ratifies "same-layer imports allowed when acyclic" (decision 7).
 - Crossings (ADV): `project_population` once per project per call; `receive` once per file; `file_tables` (execute's port, implemented
@@ -635,7 +665,7 @@ CROSSED: per file
    cell at build 139 or better; decision 3 above and the cache's decision 3 are unmeasured. What we get: the owner
    agrees this sheet and the cache sheet on figures, not on a claim. **Recommend (the review's): measure both cells on
    ba657e79b plus cache decision 3 before either sheet is agreed.**
-7. **Same-layer imports (review B10).** Example: `CrossFileUseCase::receive(.., ryo_execute::Carried<S>, ..)` and
+7. **Same-layer imports (review B10).** Example: `impl ryo_execute::CrossFilePort<S> for FileHandover` and
    `impl ryo_execute::ProjectTablesPort<S> for ProjectPopulation` import application/execute; PLAN section 4 lets
    application import domain and outbound only, `check-graph.py` lets application import application. Why: one type
    for the hand-over on both sides, one population builder (execute's decision 3). **Recommend (the review's first
@@ -651,7 +681,8 @@ CROSSED: per file
 8. **(SYS) `Reuse`: a node result seeded across requests (P4).** Example: the tip's `exec.run_memo[i] = Some(table)`
    (session.rs:217); operators' `FileBuffers` has no entry for it. Why: no perf-gains row measures it alone, and
    carrying it adds a seeding call to operators that only this would use. What we get: a smaller operators surface;
-   row 23's measured subject restriction is carried (plan `Crossing.subject`, operators `subject`/`subjects`). Pick:
+   row 23's measured subject restriction is carried (plan `Crossing.subject`, operators `subject_scope` and
+   `RunPhase::AfterLastFile(AdmittedSubjects)`). Pick:
    **not carried now; a perf bead measures it after the build** (system-review.md O4).
 
 ## 11. Not checked
@@ -660,8 +691,8 @@ CROSSED: per file
 - Run 28 Nov over the whole folder: `check-quotes.py` 0 failures; `check-types.py` no type of this sheet defined twice;
   `check-graph.py` fails for this sheet only on `scheduler` (no sheet yet). Every quote was also re-checked by hand
   (count in the final report).
-- The execute and programs sheets were changing while this was written (execute's `Carried` gained `inputs`/`notes`,
-  its port lost a layout number, its refusal became `FileRefusal`). Their names here, and the language sheet's
+- The execute and programs sheets were changing while this was written (execute's hand-over gained `inputs`/`notes`,
+  then became the `CrossFilePort` this crate's `FileHandover` implements; its port lost a layout number, its refusal became `FileRefusal`). Their names here, and the language sheet's
   `LanguagePort`, `FileProject`, `FilePath`, `Refused`, are as read on 28 Nov. `ryo_scheduler::SchedulerPort` is on the
   scheduler listing now; with review B5 its `on_owner` goes, and this crate uses only `run`. The store's listing names the
   sendable form of a carried table as "reached through decision 4 (d)" of its sheet: R3a must be reconciled with it.

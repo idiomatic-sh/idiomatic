@@ -1,0 +1,92 @@
+# programs: one page
+
+**What it does.** Takes a lint call's rules as text, prepares them once before the first file (parsed, lowered,
+merged into one plan, bound to kernels), and hands every worker the same frozen, read-only set.
+
+**Where that code is today.** There is no crate. It is spread over five places in the executor and the SDK, about
+1,020 lines and 42 public items: the lowering (`lower.rs`, 249 lines), the per-rule `Program`, the session schedule
+and the per-worker `bind` (`check_session.rs`), the admission (`replay/batch.rs`), plus `query.rs`, `shared.rs` and
+`kinds.rs`. Today every worker binds every rule again on every visit; the new crate does it once.
+
+## The public API
+
+Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+```rust
+// What the crate offers. `lint` calls it once per lint call, never per file.
+pub trait LoadUseCase: Send + Sync {
+    /// Once per call: prepare every rule; a rule that cannot be prepared is listed in `refused`, never an error.
+    fn load(&self, request: LoadRequest<'_>) -> LoadedRules;
+}
+// How an edge builds it, once: ryoql's parse, plan's lowering and operators' planning are handed in.
+impl LoadUseCaseImpl<P: ParseUseCase, L: LowerUseCase, O: PlanUseCase> { pub fn new(parse: P, lower: L, plan: O) -> Self; }
+
+// What goes in: the rules as text, the host's declared relations, and what each linked language supplies.
+pub struct LoadRequest<'a> { packs: &'a [PackSource<'a>], hosted: &'a [HostedRelation], languages: &'a [LinkedLanguage] }
+pub struct RuleSource<'a> { rule: &'a RuleId, role: RuleRole, text: &'a RuleText, parameters: &'a [Parameter], .. }
+pub struct LinkedLanguage { vocabulary: KindVocabulary, supplies: Vec<(Relation, Supply)>, declares: Vec<DeclaredRelation> }
+
+// What comes out, once per call.
+pub struct LoadedRules { programs: Programs, refused: Vec<RefusedRule> }
+pub enum RuleRefusal { Plan(PlanError), Operator(OperatorFault), UnknownRelation { name: RelationName } }
+
+// The frozen set: built only by `load`, shared by every worker. Each read is a borrowed index, no allocation.
+impl Programs {
+    /// Once per worker: the one merged plan, the frozen dictionary, the rules that loaded.
+    pub fn plan(&self) -> &PhysicalPlan;
+    pub fn symbols(&self) -> &FrozenDictionary;
+    pub fn accepted(&self) -> &[RuleOrdinal];
+    /// Per file, per enabled rule: what it reads in a file its language claims, or in a file no language claims.
+    pub fn reads(&self, rule: RuleOrdinal, language: LanguageNumber) -> Result<&RuleReads, &RuleRefusal>;
+    pub fn reads_unclaimed(&self, rule: RuleOrdinal) -> Result<&RuleReads, &RuleRefusal>;
+    /// Per file: where one plan input's rows come from, for a claimed or an unclaimed file.
+    pub fn input(&self, input: RelationInput, language: LanguageNumber) -> InputSource;
+    pub fn input_unclaimed(&self, input: RelationInput) -> InputSource;
+    /// Per file, per enabled rule: its findings node, its file/cross-file cut, what crosses (keys already bound).
+    pub fn emit(&self, rule: RuleOrdinal) -> &BoundEmit;
+    pub fn cut(&self, rule: RuleOrdinal) -> &RuleCut;
+    pub fn crossings(&self, rule: RuleOrdinal) -> &[BoundCrossing];
+}
+pub enum InputSource { Filled(Relation), Named(RelationName), Project(RelationName), Hosted(HostedNumber), Absent }
+```
+
+## The contract: what it promises
+
+1. **One load per call.** Every rule is parsed once, lowered once into one plan and planned once; a rule that
+   observes others names them and never re-parses their text.
+2. **One bad rule refuses only itself.** `load` never fails; each failure is one rule's, in `refused`, with today's
+   refusal sentences kept byte for byte.
+3. **Frozen after load.** `Programs` is `Send + Sync`, holds no lock, no `Rc` and nothing filled later; a clone shares it.
+4. **A worker binds nothing.** What a rule reads per language, its cut and its crossing keys are decided at load.
+5. **It owns only the prepared set.** Parsing is ryoql's, lowering and the cut are plan's, kernels are operators',
+   which rules run on a file is screen's, running them is execute's.
+
+## How it's enforced
+
+| Check | What it catches | When |
+|---|---|---|
+| Rust compiler and `Cargo.toml` | `programs` may depend on exactly 6 crates (`table`, `symbols`, `relations`, `operators`, `ryoql`, `plan`); any other import fails to build. A compile-time assertion holds `Programs: Send + Sync`; a doctest that it cannot be built outside `load`. | every build |
+| The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
+| Tastemaker rules | `crate-programs` and `nu-hex-programs` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
+| Contract tests in the crate | Restated from main: 4 compile rows (a shared pattern compiled once, fragments parsed once, an unknown kind refused before any file, an unknown producer refused by name), 2 blank-rule rows, 3 scenarios; from build 133, 4 load scenarios; the tip's 5 kind tests, carried. New: parses counted (one per text), two loads give equal reads, one bad rule refuses only itself, bound crossings equal today's per-worker ones on the Ruff pack. | `cargo test` |
+| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse. | once, at the end of the build |
+
+## Your decisions (my pick in bold)
+
+1. Prepare once per lint call, per request, or cache across calls? **Once per call; lint may keep the set for an
+   equal next call; no plan cache inside programs.**
+2. Work out what each rule reads per language at load, or per worker per visit as today (1.637 s against 0.351 s
+   on ten workers)? **At load, with the linked languages in the request.**
+3. A rule that observes others names them by rule id, without their text, so each is parsed once (64 ms of Python
+   start-up today)? **Yes.**
+4. Who owns the facts a load needs about a language? **programs owns them as data; the language crate answers them
+   once, when linked, with this value**, so a language is never described twice.
+5. Requests in one call that declare host relations differently? **Merge declarations by name; load separately only
+   when one name has two shapes; measure how often that happens first.**
+6. One plan across module catalogs, so equal steps from two catalogs are one? **Yes: plan lowers every pack into one.**
+
+## Callers to update
+
+Applied 28 Nov (reconcile). execute 5b/5s: `FileLanguage::Claimed(n)` calls `reads(rule, n)`/`input(i, n)`, `Unclaimed` calls `reads_unclaimed`/`input_unclaimed`; screen 5o, 5b and its api.txt comment: `prepare` reads `reads`, `prepare_unclaimed` reads `reads_unclaimed`; system-review S5: `input` plus `input_unclaimed`.
+
+**Full detail for a builder:** `sheet.md` (569 lines) and `api.txt` (163 lines). You don't need them to decide.

@@ -3,6 +3,8 @@
 # The drafted public interface of outbound/corpus, one public item per line, sorted within each group.
 # Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
 # Quotes with @<rev>:<path>:<line> are in the sheet, sections 2 to 5; this listing carries only the tag.
+# Owner 28 Nov, no Option: `CorpusEntry` is an enum (`Listed`, `Stamped(StampedEntry)`), `PathStat::Found` carries `StampedEntry`,
+# and `Stamp`'s optional identity became `FileOrigin { Disk { identity, modified, changed }, Given }`. Lines tagged [.. OWNER 28 Nov no Option ..].
 # Types named from other sheets (never redefined here): ryo_language::{FilePath, RootPath, EntryObservation,
 # ObservedEntryState, GivenProjectInventory} (outbound/language, all [main] there). Corpus imports language exactly as
 # main's `core::outbound::corpus` does; language imports nothing of this crate (sheet section 9, decision 1).
@@ -31,7 +33,9 @@ pub fn ryo_corpus::PathGlobsUseCase::parse(&self, &ryo_corpus::Glob) -> Result<(
 pub fn ryo_corpus::PathGlobsUseCase::select(&self, &[ryo_language::FilePath], &[&ryo_corpus::PathGlobs], &ryo_corpus::PathGlobs, &mut Vec<ryo_corpus::ListedNumber>)  [changed: the tip SDK's `CallCache::files(&mut self, key, request: &PathFilter, include: &PathFilter, exclude: &PathFilter)` without its memo: over a sorted listing, every set of `all_of` and none of `none_of`; literal sets probe the listing, prefixed patterns search ranges of it; ADV: an empty `all_of` set admits every path and an empty `none_of` set none (the tip's `matches(path, empty_matches)`)]
 
 # ---- 3. the types those calls name (data only; no constructor, no inherent impl) ----
-pub struct ryo_corpus::CorpusEntry { pub path: ryo_language::FilePath, pub stamp: Option<ryo_corpus::Stamp> }  [changed: main's `{ executable, path, size, modified }` (values::files); size, date and executable mode folded into `Stamp` with the identity and the change time; ADV: `None` for a listed file nothing has looked at (main's own rule: no fabricated metadata), `Some` from a walk, a `stat` or a given file]
+pub enum ryo_corpus::CorpusEntry  [changed: OWNER 28 Nov no Option: was `pub struct CorpusEntry { pub path: FilePath, pub stamp: Option<Stamp> }` (ADV), itself main's `{ executable, path, size, modified }` (values::files); the two cases are now named: a listed file nothing has looked at, and a file the corpus has a stamp for]
+pub enum ryo_corpus::CorpusEntry::Listed(ryo_language::FilePath)  [new: OWNER 28 Nov no Option: was `stamp: None`; a path of a `Listed` inventory, moved in with no syscall (perf row 51); main's own rule, no fabricated metadata]
+pub enum ryo_corpus::CorpusEntry::Stamped(ryo_corpus::StampedEntry)  [new: OWNER 28 Nov no Option: was `stamp: Some(..)`; from a walk, a `stat` or a given file]
 pub struct ryo_corpus::CorpusAdapter  [new: ADV: opaque; what both factories return (the ignore or the memory adapter inside), so an edge's one closure can make a corpus for a `Given` request and for a disk request; one match per call]
 impl ryo_corpus::CorpusPort for ryo_corpus::CorpusAdapter  [new: ADV]
 pub enum ryo_corpus::CorpusError  [main]
@@ -54,6 +58,9 @@ pub enum ryo_corpus::ExecutablePermission::PosixNotExecutable  [main]
 pub enum ryo_corpus::ExecutablePermission::Unknown  [main]
 pub enum ryo_corpus::ExecutablePermission::Unsupported  [main]
 pub struct ryo_corpus::FileIdentity { pub device: u64, pub inode: u64 }  [changed: the tip's `(meta.dev(), meta.ino(), ..)` key in `versions` and the `device`, `inode` fields of the store's `Stamp`, as one type]
+pub enum ryo_corpus::FileOrigin  [new: OWNER 28 Nov no Option: was `Stamp.identity: Option<FileIdentity>`; where the bytes come from, and what only the disk can say]
+pub enum ryo_corpus::FileOrigin::Disk { identity: ryo_corpus::FileIdentity, modified: ryo_corpus::Nanoseconds, changed: ryo_corpus::Nanoseconds }  [new: OWNER 28 Nov no Option: was `identity: Some(..)` with the two times; the tip store's `device`, `inode`, `modified`, `changed`]
+pub enum ryo_corpus::FileOrigin::Given  [new: OWNER 28 Nov no Option: was `identity: None` and a date hashed from the bytes; the tip's cache hashes a given file's bytes itself and reads no stamp for it (`stored.rs:790`)]
 pub struct ryo_corpus::FileSize(pub u64)  [main]
 pub struct ryo_corpus::FileVersion { pub bytes: std::sync::Arc<[u8]>, pub stamp: ryo_corpus::Stamp }  [new]
 pub struct ryo_corpus::Glob  [changed: main's `values::files::Glob(pub Box<str>)` takes the tip SDK's shape `Glob(pub(super) Box<str>)`: the field is private and a glob is made only through `TryFrom<&str>`, so a bad one is refused where it is made (sdk decision 5)]
@@ -67,10 +74,11 @@ pub struct ryo_corpus::ListedNumber(pub u32)  [new]
 pub struct ryo_corpus::Nanoseconds(pub u64)  [main]
 pub struct ryo_corpus::PathGlobs  [changed: opaque; the tip SDK's `PathFilter { Literals, Patterns { set, prefixes } }` and main's `GlobsMatcher { matches: Arc<dyn Matching> }` as one value]
 pub enum ryo_corpus::PathStat  [main]
-pub enum ryo_corpus::PathStat::Found(ryo_corpus::CorpusEntry)  [main]
+pub enum ryo_corpus::PathStat::Found(ryo_corpus::StampedEntry)  [changed: OWNER 28 Nov no Option: was main's `Found(CorpusEntry)`, which under the draft always carried `Some` stamp; the type now says so]
 pub enum ryo_corpus::PathStat::Missing  [main]
 pub struct ryo_corpus::SkippedDirectories(pub Vec<Box<str>>)  [main]
-pub struct ryo_corpus::Stamp { pub identity: Option<ryo_corpus::FileIdentity>, pub size: ryo_corpus::FileSize, pub modified: ryo_corpus::Nanoseconds, pub changed: ryo_corpus::Nanoseconds, pub executable: ryo_corpus::ExecutablePermission }  [changed: three stamps today as one: main's adapter-private `Stamp { size, written, changed }`, the tip store's `Stamp { device, inode, length, mode, modified, changed }`, and main's `CorpusEntry { size, modified, executable }`; `identity` is `None` for a file given as text; ADV: a given file's stamp is made once, when the corpus value is made (main hashed its bytes on every `inventory` and `stat`)]
+pub struct ryo_corpus::Stamp { pub origin: ryo_corpus::FileOrigin, pub size: ryo_corpus::FileSize, pub executable: ryo_corpus::ExecutablePermission }  [changed: OWNER 28 Nov no Option: was `{ identity: Option<FileIdentity>, size, modified, changed, executable }`; the identity and both times move into `FileOrigin::Disk`, so a file given as text carries neither a `None` identity nor a made-up date. Before: three stamps today as one: main's adapter-private `Stamp { size, written, changed }`, the tip store's `Stamp { device, inode, length, mode, modified, changed }`, and main's `CorpusEntry { size, modified, executable }`; ADV: a given file's stamp is made once, when the corpus value is made (main hashed its bytes into a date on every `inventory` and `stat`)]
+pub struct ryo_corpus::StampedEntry { pub path: ryo_language::FilePath, pub stamp: ryo_corpus::Stamp }  [new: OWNER 28 Nov no Option: what `CorpusEntry::Stamped` and `PathStat::Found` carry]
 
 # ---- 4. how it is built (called only by an edge) ----
 pub fn ryo_corpus::factory::globset() -> impl ryo_corpus::PathGlobsUseCase  [changed: main `execution::outbound::matching::factory::globset() -> impl MatchingPort`]

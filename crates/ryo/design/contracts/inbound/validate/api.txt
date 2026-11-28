@@ -6,7 +6,7 @@
 # Owns: the verdict on one RyoQL query: valid against the linked languages, and what a valid one uses.
 # It composes ryoql's `CheckUseCase` (check, locate) and plan's `LowerUseCase::judge`; it lowers nothing itself.
 # Types named from other sheets (never redefined here): ryo_ryoql::{CheckUseCase, CheckedQuery, RyoQlQuery,
-# BoundObservationInput, RefusedQuery, QueryOrigin} (adv: and, in the body only, Checked, CheckError, QuerySpan,
+# BoundObservationInput, RefusedQuery, Attribution} (adv: and, in the body only, Checked, CheckError, QuerySpan,
 # QueryView); ryo_plan::{LowerUseCase, StepCount, PlanError}; ryo_operators::OperatorName;
 # ryo_language::LanguagePort; ryo_relations::{HostedRelation, RelationName, KindVocabularies} (written as the ryoql,
 # plan and language listings write them; the relations sheet added them in the review round, B1).
@@ -38,7 +38,7 @@ pub struct ryo_validate::ValidateRequest { pub observations: Vec<ryo_ryoql::Boun
 pub enum ryo_validate::ValidateError  [main]
 pub enum ryo_validate::ValidateError::Refused { error: ryo_ryoql::RefusedQuery }  [changed: `RefusedQuery` moves from values to ryoql; filled from ryoql's `CheckError` through ryoql's `From<CheckError> for RefusedQuery`; adv: also a `Deferred` check of a query with observations, as the tip]
 pub enum ryo_validate::ValidateError::Uncompilable { error: ryo_ryoql::RefusedQuery }  [main: built on main, never built on the tip (fd6122c42a); filled again from plan's `PlanError::Unplanned` and `MissingEmit` (decision 2); adv: made by ryoql's `From<CheckError>` from `CheckError::Invalid` over the whole root text, so no table type is named]
-pub enum ryo_validate::ValidateError::UnknownKind { reason: String, origin: Option<ryo_ryoql::QueryOrigin> }  [changed: filled from plan's `PlanError::UnknownKind` (its Display is `reason`) and ryoql's `CheckUseCase::locate` (the `origin`)]
+pub enum ryo_validate::ValidateError::UnknownKind { reason: String, origin: ryo_ryoql::Attribution }  [changed: OWNER 28 Nov no Option: was `origin: Option<QueryOrigin>`; now ryoql's `Attribution`: `Located(QueryOrigin)` when the word is compared with `kind` in exactly one place and that place is in a module, `Unlocated` when it is written nowhere, more than once, or in the root (tip location.rs `located`), which the SDK prints over the whole text; filled from plan's `PlanError::UnknownKind` (its Display is `reason`) and ryoql's `CheckUseCase::locate` (the `origin`, which ryoql's listing now answers as `Attribution`)]
 impl std::error::Error for ryo_validate::ValidateError  [main]
 
 # NO LONGER PUBLIC

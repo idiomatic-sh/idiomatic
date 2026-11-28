@@ -1,0 +1,91 @@
+# languages (the nine language crates): one page
+
+**What it does.** One crate per language (python, typescript, rust, go, html, css, markdown, json, toml). Each one
+recognises its files, parses them with its parser library, writes the tree, fills the catalog's facts, and reads its manifests.
+
+**Where that code is today.** `crates/ryo/languages/<language>`, nine crates: 165,495 lines with tests, 76,531 without
+(python 26,582, rust 14,882, typescript 11,449, the other six 2,400 to 9,700 each). Each implements the language
+contract three times over: the walk, the project reader, and a `ParseContract` (94 to 142 lines) that only wraps the
+walk again and drifts from it. All nine depend on the whole SDK. 30 files hold only a comment.
+
+## The public API
+
+Everything another crate can use, the same in all nine except where marked. Simplified from `api.txt`.
+
+```rust
+// Product surface: what an edge (command line, Tastemaker, a benchmark) links.
+/// Once per run, at start-up: the language, ready to hand to the linter.
+pub fn linked() -> LanguageConnection;
+
+// Python only: the Ruff benchmark picks the Python version it parses.
+/// Once per run, at start-up, instead of `linked()`.
+pub fn linked_with_settings(settings: PythonParserSettings) -> LanguageConnection;
+pub struct PythonParserSettings { .. }  // new(PythonTargetVersion), target_version()
+pub enum PythonTargetVersion { Py37, Py38, .., Py315, Latest }
+
+// Test support, behind the `fixtures` feature, the same in all nine.
+pub mod fixtures {
+    /// Once per conformance test: the hand-written rows the language must produce.
+    pub fn expected() -> Fixtures;
+    /// Once per test or bench: the language's walk on its own, its type fixed at build time.
+    pub fn walk() -> impl WalkUseCase;
+}
+pub mod cases { pub struct Case<I, V, E> { .. } pub fn run<I, V, E>(cases: &[Case<I, V, E>], ..); .. }  // per-module case tables
+
+// Test support for python only.
+/// Once per conformance fixture: the language for the Python version the fixture declares, or the default (Latest).
+pub fn fixtures::configuration::select(text: &str) -> Result<ConfiguredFixture, String>;
+/// Once per test: walk one file into a tree, plain (`walked`) or recording enclosing kinds (`walked_structured`).
+pub fn fixtures::walking::walked<W: WalkUseCase>(walk: &W, fixed: &FixedIds, path: &str, bytes: &[u8], ..) -> Result<(), WalkError>;
+pub fn fixtures::walking::walked_structured<W: WalkUseCase>(.., enclosing: &[KindSet], ..) -> Result<(), WalkError>;
+// .. plus walk_words, walked_rows, walked_keys, grown_source and the five manifest readers (pep621, pip, pipenv, poetry, uv).
+```
+
+**Where the nine differ**
+
+| Language | Parser library | Reads manifests | Conformance fixtures | Extra public items |
+|---|---|---|---|---|
+| python | ruff_python_parser | yes (5 managers) | 53 | settings, `linked_with_settings`, walk and growth fixtures |
+| typescript | oxc_parser | yes | 35 | none |
+| rust | ra_ap_syntax | yes | 26 | `fixtures::contracts::project()` |
+| go | tree-sitter-go | yes | 23 | none |
+| html | swc_html_parser | no | 12 | none |
+| markdown | pulldown-cmark | no | 12 | none |
+| json | jsonc-parser | no | 11 | none |
+| toml | toml_parser | no | 11 | none |
+| css | cssparser | no | 10 | none |
+
+## The contract: what it promises
+
+1. **One way in.** A language is reached only through `linked()` (python also `linked_with_settings`), nothing else.
+2. **One contract, implemented once.** Each language implements the walk and the project reader (the `language` crate's
+   traits); `ParseContract` is gone, so no second copy can give a different answer.
+3. **One dependency.** A language imports the `language` crate alone and never the SDK, the linter or the query engine.
+4. **No per-row indirect call.** Rows and the tree are written through generic and concrete calls (45 lines change).
+5. **What each language fills does not change.** The same facts and the same rows as build 139. The move is mechanical.
+
+## How it's enforced
+
+| Check | What it catches | When |
+|---|---|---|
+| Rust compiler and `Cargo.toml` | Each language may depend on exactly 1 internal crate (`language`); the SDK and python's unused `relations` dependency go. Any other import fails to build. | every build |
+| The listing check | The built crates' generated public API must equal `api.txt` line for line. | every gate |
+| Tastemaker rules | `crate-languages` and `nu-hex-languages`; new versions of the internal-package allowlist (naming `language`), `provider-imports` (allowing `ryo_language::*`), `collection-members` (`FillItem`, `ManifestItem`), and the language spec ("two use cases", the allocation test). | pre-commit and CI |
+| Contract tests in each crate | conformance against hand-written rows (53, 35, 26, 23, 12, 12, 11, 11, 10 fixtures); frozen routes and the numbered visit in all nine; the allocation test restored in all nine; python's growth harness; the case tables kept. | `cargo test` |
+| The gate against build 139 | Same findings on every workload; no speed, memory or start-up figure worse. Django's instruction count must hold, since text now goes into the worker's dictionary. | once, at the end of the build |
+
+## Your decisions (my pick in bold)
+
+1. Move all nine onto the one contract, dropping `ParseContract`? Go builds its walk twice today; python's two copies
+   disagree on "uses the project". **Yes, all nine in the same landing as the language contract.**
+2. Take `walk()` off the product surface (python, typescript and rust have it; its only callers are doctests and a bench
+   nothing builds) and give every language `fixtures::walk()`? **Yes**: one way to link a language.
+3. Bring back what the old-reader removal deleted by mistake: the allocation test and the per-language read bench, in all nine.
+   **Yes, re-pointed at the walk as go's already is**, plus python's and typescript's extra bench workloads.
+4. Delete the 30 comment-only files during the move (two are wrongly named as the home of measured gains)? **Yes.**
+
+## Callers to update
+
+Applied 28 Nov (reconcile). outbound/language section 4 lists `contract::conformance_with` with `FixtureText` and `FixtureRefusal`, its callback answering `Result<ConfiguredFixture, FixtureRefusal>`.
+
+**Full detail for a builder:** `sheet.md` (467 lines) and `api.txt` (183 lines). You don't need them to decide.

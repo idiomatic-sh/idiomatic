@@ -1,0 +1,91 @@
+# cache: one page
+
+**What it does.** Keeps what one run learned (each file's findings, filed under keys) so the next run can replay them
+instead of checking unchanged files again. It reads its store once at the start of a run and writes it once at the end.
+
+**Where that code is today.** On the perf branch it is a whole-session store inside the executor: four files, 2,949
+lines, 160 public declarations, no interface; it grows to 290 MB on Django and 518 MB on dagster. A small findings-only
+store exists on a parked branch: one 762-line SDK file (`kept.rs`), 2.6 MB on Django. The new crate is that small store
+behind an interface; the whole-session store is not carried.
+
+## The public API
+
+Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+```rust
+// What an edge hands `lint`: one interface every store implements.
+pub trait CachePort: Send + Sync {
+    /// Once per lint call, first: does this store keep anything? If not, `lint` makes no key and reads nothing.
+    fn keeps(&self) -> CacheKeeping;                       // Keeps | Discards
+    /// Once per lint call: the whole store as a value. Nothing kept, another build's or a damaged store reads empty.
+    fn read(&self) -> Result<Kept, CacheError>;
+    /// Once per lint call, at the end: write it all, atomically, on disk before it returns; unchanged writes nothing.
+    fn keep(&self, kept: &Kept) -> Result<(), CacheError>;
+}
+impl<C: CachePort + ?Sized> CachePort for Box<C> { .. }   // so the SDK can pick a store at run time
+
+impl Kept {
+    /// Once per request: did the last run keep this request's scope?
+    pub fn find(&self, key: &KeptKey) -> ScopeLookup<'_>;
+    /// Once per request that ran: store its scope as the most recent.
+    pub fn put(&mut self, key: KeptKey, scope: KeptScope);
+}
+pub enum ScopeLookup<'k> { Found(&'k KeptScope), Missing }
+pub struct KeptScope { pub whole: KeptRecord, pub files: BTreeMap<KeptKey, KeptRecord> }
+pub struct KeptKey(pub [u8; 16]);
+pub struct KeptRecord(pub Box<[u8]>);                     // bytes; what they say is lint's
+
+// Keys: the one way a key is made (once per request, once per file).
+impl KeyWriter { pub fn new() -> Self; pub fn field(&mut self, bytes: &[u8]); pub fn key(self) -> KeptKey; }
+
+// Records: the one way a record is written and read (per finding field).
+impl RecordWriter { pub fn new() -> Self; pub fn number(&mut self, n: u64); pub fn bytes(&mut self, b: &[u8]);
+                    pub fn record(self) -> KeptRecord; }
+impl<'r> RecordReader<'r> { pub fn new(record: &'r KeptRecord) -> Self;
+                            pub fn number(&mut self) -> Result<u64, RecordTruncated>;
+                            pub fn bytes(&mut self) -> Result<&'r [u8], RecordTruncated>; }
+
+// How an edge builds one, once.
+pub fn file(at: CacheLocation) -> impl CachePort;         // CacheLocation { directory, build }
+pub fn memory() -> impl CachePort;
+pub fn discard() -> impl CachePort;
+pub enum CacheError { Unreadable { .. }, Unwritable { .. } }
+```
+
+## The contract: what it promises
+
+1. **Read once, kept once.** A lint call touches the store twice: one `read` at the start, one `keep` at the end.
+2. **Nothing kept costs nothing.** With `discard`, `keeps` says so: no key is made and no file is read.
+3. **A bad store is an empty store.** A missing, damaged or other-build store reads as empty, never as old findings.
+4. **A keep is all or nothing**, on disk before it returns, and an unchanged rerun writes nothing at all.
+5. **It knows only bytes under keys.** No rule, file, finding, plan or table type crosses it, so none can be kept.
+
+## How it's enforced
+
+| Check | What it catches | When |
+|---|---|---|
+| Rust compiler and `Cargo.toml` | `cache` depends on no Ryo crate and one outside crate (`blake3`); any other import fails to build. Thread-safety (`Send`/`Sync`) is checked too. | every build |
+| The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
+| Tastemaker rules | `crate-cache` and `nu-hex-cache` (inside: `inbound` → `application` → `domain`/`outbound`, never back); `one-cache-one-engine` and `digest-not-stamp-alone`. | pre-commit and CI |
+| Contract tests in the crate | One case table run against `file`, `memory` and `discard`: 4 carried from main, 1 from the perf branch (a damaged store reads empty), 8 new (another build reads empty, the scope limit drops the oldest, `discard` reads empty, key field boundaries, a truncated record, an atomic keep, an unchanged keep writes nothing, the `Box` form passes all). The SDK's 11 end-to-end cache tests stay. | the crate's tests |
+| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse; the warm and one-edit runs measured. | once, at the end of the build |
+
+## Your decisions (my pick in bold)
+
+1. The perf branch's whole-session store (the 290 MB one): keep it behind a bench switch, or drop it? **Drop it**:
+   one store, 2,949 lines gone. Its 32 ms Django warm run is recovered by decision 3.
+2. Who makes the build identity that stops one build replaying another's findings? **The edge, once, from the
+   binary's build id** (hash the binary only if a host strips the id), handed to `file`.
+3. On an unchanged rerun, also replay the rules that read across files (the small store reruns them every time: 87 ms
+   against 32 ms on Django)? **Yes**, with a test that editing any one file reruns them all.
+4. Records are plain bytes the cache frames, and `lint` decides what they say. **Bytes**, with the test that the store
+   holds findings and nothing else.
+5. Confirm no file's cross-file contribution is kept (keeping them breaks the 2.48 MB size bar; not keeping them leaves
+   one edit on Django at 475 ms against 177 ms). **Confirm**; the one-edit run is later work on the cross-file phase.
+6. **Measure the warm and one-edit runs on the small store plus decision 3 before agreeing** this sheet.
+
+## Callers to update
+
+Applied 28 Nov (reconcile). lint step 2: `Kept::find` -> `ScopeLookup::{Found, Missing}`, a record's `RecordTruncated` makes its scope `Missing`; perf-gains.tsv row 14: `Kept::find`.
+
+**Full detail for a builder:** `sheet.md` (555 lines) and `api.txt` (111 lines). You don't need them to decide.

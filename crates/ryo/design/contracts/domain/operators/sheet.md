@@ -3,6 +3,8 @@ STATUS: drafted (28 Nov 2026; bead ryo-fmx3.1.13.23.4.6; reviewed, not agreed)
 Revised after review.md (28 Nov): defines `StepNumber`, `Purpose` and the description types (B1), drops `FixedWords` and names `TextId` (B2), keeps `OperatorName::Join` as a written name, closes `FileBuffers`' internals behind `run` (C), adds the ledger fates (D), re-checks section 7 row by row against perf-gains.tsv and adds the aim-3 list.
 Adversarial review (28 Nov): six blocking gaps fixed in place (store reachable from `FileBuffers`, fill split from `facts`, every input made before its kernel, input shapes declared to `plan`, the spike's per-cell and per-write costs barred, the screen's summary given main's `RowFailure` and row 21's bound tests), `CompareUseCase` binds once, and decision 6 (`roots`) raised; lines changed are marked "(ADV)" here and "ADV 28 Nov" in api.txt; see adversarial-review.md.
 System review (28 Nov): the accessors other sheets were blocked on are listed (`PhysicalPlan::call`/`inputs` for the screen and row 35, `refused`/`rule_demands` for programs, `subject` + `PlanInputs::subjects` for row 23, `PlanInputs::phase` for the cross-file frame, `FileBuffers::counts` outside `profile`, `OperatorName::word`/`named`), `ParameterName` moved here, `PlanInputs::Rows` renamed `Input`; the PM's question on fix 3 (inputs made before the kernel) is answered in 5s.
+Owner (28 Nov, no Option): the four public `Option`s are teased apart in 5d (`find -> OperatorLookup`,
+`RunPhase::AfterLastFile(AdmittedSubjects)`, `subject_scope -> SubjectScope`, `node_kind -> OperatorName`).
 
 Revisions: MAIN = `f4ae3bd802` (release 0.2.0, live). TIP = `2a207464c` (perf branch, build 139). B133 = `f0219b3b3`.
 Every quote is one line of the repository at that revision, then two spaces and `@rev:path:line`. Read through
@@ -465,6 +467,20 @@ functions are a second collection, `FunctionsItem { NAME, kinds, bind (in plan),
 - `PhysicalPlan` gains five reads: `shape(node)` (the tip's `Exec::schema`, computed once), `gate(node)`,
   `summary(node)` (screening reads the operator's part here, so `application/screen` never matches operator names),
   `demands()` (what the program needs of each relation, so `execute` fills only that) and `node_kind -> OperatorName`.
+- (OWNER 28 Nov, no Option) Every `Option` in a public line is teased apart into named cases, read at TIP:
+  - `OperatorName::named(&str) -> Option<OperatorName>` becomes `OperatorName::find(&str) -> OperatorLookup
+    { Named(OperatorName), Unknown }`. The tip's `operator_named` is a linear find over `OPERATORS`, not a map read;
+    its callers (the parser, validate, describe) each branch on "unknown operator", which now has its own name.
+  - `PlanInputs::subjects() -> Option<&[CellWord]>` goes. It answered `None` exactly when `phase()` answered `File`,
+    so the two calls were one fact told twice. `phase() -> RunPhase<'_>` with `RunPhase::File` and
+    `RunPhase::AfterLastFile(AdmittedSubjects<'a>)`: a file's run has no subjects to give and nothing asks it for them.
+  - `PhysicalPlan::subject(node) -> Option<ColumnNumber>` becomes `subject_scope(node) -> SubjectScope { AllRows,
+    AdmittedBy(ColumnNumber) }`. The tip keeps a `Use` per node (`Unseen`, `Whole`, `File(col)`,
+    `subject_scope.rs:8-13`) and restricts only `File(col)` (`:154`); `Unseen` and `Whole` both keep every row, so
+    they are one case, `AllRows`.
+  - `PhysicalPlan::node_kind(node) -> Option<OperatorName>` answers `OperatorName`. Main's `None` was only a node id
+    out of range (`physical_plan/value.rs:48`); a `PlanNodeId` comes from the program, so like `call`, `gate` and
+    `shape` it always answers.
 - (ADV) `StepSummary { gate, fails, columns, tests }` is the screen sheet's decision 1(c) "Screening" description.
   `Gate` takes main's designed `PresenceMask` meaning (which inputs must have a row; `Always` for the first draft's
   `Never`); `fails: RowFailure` restores the other half of that contract (main
@@ -517,9 +533,10 @@ buffers, fault, expressions}`; no `outbound` (no port: the store and the inputs 
   at `plan` (rows 30, 32, 41); a pushed scalar test (row 16) stays a select source. Open: an early stop inside a kernel
   outside its gate (select_kernel.rs band) is not measured (section 11).
 - **Accessors (SYS 28 Nov).** `PhysicalPlan::call`/`inputs` (screen A4; carrier of row 35); `refused`/`rule_demands`
-  (programs V4/V5); `subject` and `PlanInputs::subjects` (row 23's subject restriction, plan's `Crossing.subject`);
-  `PlanInputs::phase` with `RunPhase` (project V6, the tip's `after_last_file`); `FileBuffers::counts` with
-  `RunCounts` (execute B4); `OperatorName::word`/`named` (describe, ryoql, sdk, Tastemaker). `FileBuffers::store` and
+  (programs V4/V5); `subject_scope` and the admitted subjects (row 23's subject restriction, plan's
+  `Crossing.subject`); `PlanInputs::phase` with `RunPhase` (project V6, the tip's `after_last_file`), whose
+  `AfterLastFile` carries `AdmittedSubjects` (OWNER 28 Nov, replacing `subjects()`); `FileBuffers::counts` with
+  `RunCounts` (execute B4); `OperatorName::word`/`find` (describe, ryoql, sdk, Tastemaker). `FileBuffers::store` and
   `into_store` were already listed (execute B1 is met).
 - **`ParameterName`** is defined here once (`ryo_operators::ParameterName`); programs' copy goes.
 - **Rename.** `PlanInputs::Rows<'a>` is `PlanInputs::Input<'a>` (shared vocabulary B2).

@@ -16,6 +16,8 @@
 # ADVERSARIAL REVIEW 28 Nov (adversarial-review.md): lines whose tag says "adv" were changed by it. `is_key` keeps its
 # meaning (unique, not "promised a fill by key"); `columns` answers a static slice (no allocation per call); the typed
 # cells and the tree words are held here, public, instead of having no home; `const fn` restored where main has it.
+# OWNER 28 Nov (no Option): no public line answers or holds an `Option`. Eleven were teased apart into named answers
+# (lines tagged "OWNER 28 Nov no Option"); the replaced lines are under NO LONGER PUBLIC, group 6.
 
 # ---- the catalog's one item contract: one sealed implementation per relation ----
 pub trait ryo_relations::RelationsItem: sealed::Sealed + 'static  [main]
@@ -23,13 +25,11 @@ pub type ryo_relations::RelationsItem::Column: Copy  [main]
 pub type ryo_relations::RelationsItem::Row  [main]
 pub type ryo_relations::RelationsItem::Words: AsRef<[ryo_table::CellWord]>  [changed: today `AsRef<[Bits]>`; `Bits(pub u64)` and the table's `CellWord(pub u64)` are one concept, the table's word is kept]
 pub const ryo_relations::RelationsItem::CLASS: ryo_relations::Class  [main]
-pub const ryo_relations::RelationsItem::EXTENT: Option<ryo_relations::NodeExtent>  [perf]
-pub const ryo_relations::RelationsItem::FORM: ryo_relations::FactForm  [perf]
+pub const ryo_relations::RelationsItem::FORM: ryo_relations::FactForm  [changed: OWNER 28 Nov no Option: was `FORM` plus `EXTENT: Option<NodeExtent>` (some only for the 4 node tables) and `SIZE: Option<RelationSize>` (some only for the 76 filled relations); the item macro already pairs them, so the extent rides in `FactForm::NodeTable` and the size in `FactForm::Filled`]
 pub const ryo_relations::RelationsItem::KEYS: &'static [ryo_relations::Column]  [perf]
 pub const ryo_relations::RelationsItem::NODE_COLUMNS: &'static [(Self::Column, ryo_relations::NodeColumn)]  [perf]
 pub const ryo_relations::RelationsItem::NOTES: ryo_relations::RelationNotes  [main]
 pub const ryo_relations::RelationsItem::SCOPE: ryo_relations::RowScope  [main]
-pub const ryo_relations::RelationsItem::SIZE: Option<ryo_relations::RelationSize>  [perf]
 pub fn ryo_relations::RelationsItem::columns() -> &'static [Self::Column]  [changed: adv P1: today `Vec<Self::Column>`, a heap allocation per call; a static slice as `kinds()` already is (no caller outside the crate)]
 pub fn ryo_relations::RelationsItem::kind(Self::Column) -> ryo_table::CellKind  [changed: `CellKind` is the table's, moved down out of this crate]
 pub fn ryo_relations::RelationsItem::kinds() -> &'static [ryo_table::CellKind]  [changed: same]
@@ -41,27 +41,25 @@ pub fn ryo_relations::all() -> &'static [ryo_relations::Relation]  [main]
 pub const fn ryo_relations::capability_relation(ryo_relations::OptionalCapability) -> ryo_relations::Relation  [changed: adv B2: `const fn` as on main; restored from main (decision 4)]
 pub fn ryo_relations::class_of(ryo_relations::Relation) -> ryo_relations::Class  [main]
 pub fn ryo_relations::column_name(ryo_relations::Column) -> ryo_relations::NameRef<'static>  [main]
-pub fn ryo_relations::column_named(ryo_relations::Relation, ryo_relations::NameRef<'_>) -> Option<ryo_relations::Column>  [main]
+pub fn ryo_relations::column_named(ryo_relations::Relation, ryo_relations::NameRef<'_>) -> ryo_relations::ColumnLookup  [changed: OWNER 28 Nov no Option: was `-> Option<Column>`; RyoQL text names a column of the relation or names none]
 pub fn ryo_relations::columns(ryo_relations::Relation) -> &'static [ryo_relations::Column]  [changed: adv P1: today `Vec<Column>`, two heap allocations per call (the item's `vec!`, then `collect`), paid per project row by `Collect::rows` and per bound node column per file by the executor; a static slice like `kinds`]
 pub fn ryo_relations::covers_own_tree_for(ryo_relations::Relation, bool) -> bool  [perf]
-pub fn ryo_relations::effective_extent(ryo_relations::Relation, bool) -> Option<ryo_relations::NodeExtent>  [perf]
+pub fn ryo_relations::effective_extent(ryo_relations::NodeExtent, bool) -> ryo_relations::NodeExtent  [changed: OWNER 28 Nov no Option: was `(Relation, bool) -> Option<NodeExtent>`, nothing for a filled relation; now total over the extent a caller took from `FactForm::NodeTable`]
 pub fn ryo_relations::fact_form(ryo_relations::Relation) -> ryo_relations::FactForm  [perf]
 pub fn ryo_relations::folder_of(ryo_relations::Relation) -> ryo_relations::Folder  [main]
 pub fn ryo_relations::is_declaring(ryo_relations::Relation) -> ryo_relations::RelationDeclaring  [main]
-pub fn ryo_relations::is_key(ryo_relations::Column) -> ryo_relations::ColumnKeyness  [changed: adv A1: answered from what each item declares, `Key` iff `FORM` is `Filled(Unique(column))`, or `FORM` is `NodeTable` with `EXTENT` `Own` and `NODE_COLUMNS` maps the column to `NodeColumn::Id`; never from `KEYS` (a promised fill by key, not uniqueness); equal to the hand list of 13 columns in service.rs at the tip]
+pub fn ryo_relations::is_key(ryo_relations::Column) -> ryo_relations::ColumnKeyness  [changed: adv A1: answered from what each item declares, `Key` iff `FORM` is `Filled(Unique(column))`, or `FORM` is `NodeTable(Own)` and `NODE_COLUMNS` maps the column to `NodeColumn::Id`; never from `KEYS` (a promised fill by key, not uniqueness); equal to the hand list of 13 columns in service.rs at the tip]
 pub fn ryo_relations::key_columns(ryo_relations::Relation) -> &'static [ryo_relations::Column]  [perf]
 pub fn ryo_relations::kind(ryo_relations::Column) -> ryo_table::CellKind  [changed: `CellKind` is the table's]
-pub fn ryo_relations::kind_column(ryo_relations::Relation) -> Option<ryo_relations::Column>  [main]
+pub fn ryo_relations::kind_column(ryo_relations::Relation) -> ryo_relations::KindColumn  [changed: OWNER 28 Nov no Option: was `-> Option<Column>`; a relation has a column saying what kind of thing a row is, or has none]
 pub fn ryo_relations::kinds(ryo_relations::Relation) -> &'static [ryo_table::CellKind]  [changed: `CellKind` is the table's]
 pub fn ryo_relations::name(ryo_relations::Relation) -> ryo_relations::NameRef<'static>  [main]
 pub fn ryo_relations::needs_notes(ryo_relations::Relation) -> ryo_relations::RelationNotes  [main]
-pub fn ryo_relations::node_extent(ryo_relations::Relation) -> Option<ryo_relations::NodeExtent>  [perf]
 pub const fn ryo_relations::number_of(ryo_relations::Relation) -> ryo_table::Count  [changed: `Count` is the table's; adv B2: `const fn` as today]
-pub fn ryo_relations::optional_capability(ryo_relations::Relation) -> Option<ryo_relations::OptionalCapability>  [main]
+pub fn ryo_relations::promise_of(ryo_relations::Relation) -> ryo_relations::RelationPromise  [changed: OWNER 28 Nov no Option: was `optional_capability(Relation) -> Option<OptionalCapability>`; every relation is declared `baseline` or `optional`, and an optional one names its capability]
 pub const fn ryo_relations::provenance_of(ryo_relations::Relation) -> ryo_relations::Provenance  [changed: adv B2: `const fn` as on main and the tip]
-pub fn ryo_relations::relation_named(ryo_relations::NameRef<'_>) -> Option<ryo_relations::Relation>  [main]
+pub fn ryo_relations::relation_named(ryo_relations::NameRef<'_>) -> ryo_relations::RelationLookup  [changed: OWNER 28 Nov no Option: was `-> Option<Relation>`; text names one of the 80 relations or names none]
 pub fn ryo_relations::relation_of(ryo_relations::Column) -> ryo_relations::Relation  [main]
-pub fn ryo_relations::relation_size(ryo_relations::Relation) -> Option<ryo_relations::RelationSize>  [perf]
 pub fn ryo_relations::scope_of(ryo_relations::Relation) -> ryo_relations::RowScope  [main]
 pub fn ryo_relations::summary(ryo_relations::Relation) -> ryo_relations::Holds  [main]
 pub fn ryo_relations::vocabulary_of(ryo_relations::Column) -> ryo_relations::Vocabulary  [main]
@@ -101,13 +99,19 @@ pub enum ryo_relations::Column::<Variant>(ryo_relations::<module>::<Variant>Colu
 pub enum ryo_relations::ColumnKeyness  [main]
 pub enum ryo_relations::ColumnKeyness::Key  [main]
 pub enum ryo_relations::ColumnKeyness::Plain  [main]
+pub enum ryo_relations::ColumnLookup  [new: OWNER 28 Nov no Option: what `column_named` answers]
+pub enum ryo_relations::ColumnLookup::Found(ryo_relations::Column)  [new: same]
+pub enum ryo_relations::ColumnLookup::NotAColumn  [new: same]
 pub enum ryo_relations::FactForm  [perf]
-pub enum ryo_relations::FactForm::Filled(ryo_relations::FilledKey)  [perf]
-pub enum ryo_relations::FactForm::NodeTable  [perf]
+pub enum ryo_relations::FactForm::Filled { key: ryo_relations::FilledKey, size: ryo_relations::RelationSize }  [changed: OWNER 28 Nov no Option: was `Filled(FilledKey)` with the size in `SIZE: Option<RelationSize>`]
+pub enum ryo_relations::FactForm::NodeTable(ryo_relations::NodeExtent)  [changed: OWNER 28 Nov no Option: was `NodeTable` with the extent in `EXTENT: Option<NodeExtent>`]
 pub enum ryo_relations::FilledKey  [perf]
 pub enum ryo_relations::FilledKey::Many(ryo_relations::Column)  [perf]
 pub enum ryo_relations::FilledKey::Unique(ryo_relations::Column)  [perf]
 pub enum ryo_relations::FilledKey::Whole  [perf]
+pub enum ryo_relations::KindColumn  [new: OWNER 28 Nov no Option: what `kind_column` answers]
+pub enum ryo_relations::KindColumn::Kinded(ryo_relations::Column)  [new: same]
+pub enum ryo_relations::KindColumn::Unkinded  [new: same]
 pub enum ryo_relations::NodeColumn  [perf]
 pub enum ryo_relations::NodeColumn::{Id, Kind, Parent, Field, Ordinal, Start, End, Span, File, Text}  [perf]
 pub enum ryo_relations::NodeExtent  [perf]
@@ -124,9 +128,15 @@ pub enum ryo_relations::Relation::<Variant>  [changed: 80 variants (77 on main; 
 pub enum ryo_relations::RelationDeclaring  [main]
 pub enum ryo_relations::RelationDeclaring::Declares  [main]
 pub enum ryo_relations::RelationDeclaring::Silent  [main]
+pub enum ryo_relations::RelationLookup  [new: OWNER 28 Nov no Option: what `relation_named` answers]
+pub enum ryo_relations::RelationLookup::Found(ryo_relations::Relation)  [new: same]
+pub enum ryo_relations::RelationLookup::NotARelation  [new: same]
 pub enum ryo_relations::RelationNotes  [main]
 pub enum ryo_relations::RelationNotes::Needed  [main]
 pub enum ryo_relations::RelationNotes::Unneeded  [main]
+pub enum ryo_relations::RelationPromise  [new: OWNER 28 Nov no Option: what `promise_of` answers]
+pub enum ryo_relations::RelationPromise::Baseline  [new: same]
+pub enum ryo_relations::RelationPromise::Optional(ryo_relations::OptionalCapability)  [new: same]
 pub enum ryo_relations::RelationSize  [perf]
 pub enum ryo_relations::RelationSize::PerElement  [perf]
 pub enum ryo_relations::RelationSize::PerFile  [perf]
@@ -139,7 +149,7 @@ pub struct ryo_relations::Holds(pub &'static str)  [main]
 pub struct ryo_relations::NameRef<'a>(pub &'a str)  [main]
 
 # ---- the closed vocabularies a column of the catalog holds (terms, kinds of declaration, value, mapping, ...) ----
-# adv B5: `term_text`, `unknown_reason`, `is_term` (and `to_bits` inside each item's `words`) are read per cell by the
+# adv B5: `symbol_meaning` (was `term_text` and `unknown_reason`), `is_term` (and `to_bits` inside each item's `words`) are read per cell by the
 # executor (reader_run/packet.rs:72, pair_checks.rs:330): they stay concrete, allocation-free free functions, never
 # behind a port, and carry `#[inline]` so the per-cell path folds without relying on the release profile's fat LTO.
 pub trait ryo_relations::Term: Copy  [main]
@@ -147,9 +157,8 @@ pub fn ryo_relations::declared_terms() -> impl Iterator<Item = (ryo_relations::S
 pub fn ryo_relations::is_term(ryo_relations::Symbol) -> ryo_relations::Wordness  [main]
 pub const fn ryo_relations::owner_of(ryo_relations::WordBlock) -> ryo_table::NameText<'static>  [changed: adv B2: `const fn` as on main and the tip]
 pub fn ryo_relations::reason_name(ryo_relations::AbsenceCause) -> ryo_table::NameText<'static>  [main]
+pub fn ryo_relations::symbol_meaning(ryo_relations::Symbol) -> ryo_relations::SymbolMeaning  [changed: OWNER 28 Nov no Option: was two calls, `term_text(Symbol) -> Option<NameText>` and `unknown_reason(Symbol) -> Option<UnknownReason>`, each asking one corner of the same question: what a `Symbol` cell stands for]
 pub fn ryo_relations::term_symbol<T: ryo_relations::Term>(T) -> ryo_relations::Symbol  [main]
-pub fn ryo_relations::term_text(ryo_relations::Symbol) -> Option<ryo_table::NameText<'static>>  [main]
-pub fn ryo_relations::unknown_reason(ryo_relations::Symbol) -> Option<ryo_relations::UnknownReason>  [main]
 pub const fn ryo_relations::unknown_symbol(ryo_relations::UnknownReason) -> ryo_relations::Symbol  [changed: adv B2: `const fn` as on main and the tip]
 pub fn ryo_relations::words_of(ryo_relations::WordBlock) -> Vec<ryo_table::NameText<'static>>  [main]
 pub enum ryo_relations::AbsenceCause  [main]
@@ -159,6 +168,11 @@ pub enum ryo_relations::DependencyOrigin  [main]
 pub enum ryo_relations::MappingKind  [main]
 pub enum ryo_relations::Optionality  [main]
 pub enum ryo_relations::ParameterKind  [main]
+pub enum ryo_relations::SymbolMeaning  [new: OWNER 28 Nov no Option: what `symbol_meaning` answers]
+pub enum ryo_relations::SymbolMeaning::Name  [new: same; a name a file wrote (below the words)]
+pub enum ryo_relations::SymbolMeaning::Unassigned  [new: same; in the words' range but no declared word]
+pub enum ryo_relations::SymbolMeaning::Unknown(ryo_relations::UnknownReason)  [new: same; the value a language writes when it cannot resolve one]
+pub enum ryo_relations::SymbolMeaning::Word(ryo_table::NameText<'static>)  [new: same; a word of a closed set, with its text]
 pub enum ryo_relations::ValueKind  [main]
 pub enum ryo_relations::Vocabulary  [main]
 pub enum ryo_relations::WordBlock  [main]
@@ -288,8 +302,9 @@ pub enum ryo_relations::<module>::<Relation>Column  [main: 80, generated by rela
 macro ryo_relations::<relation>!  [main: 80 declaration macros (doc hidden but exported), one per relation]
 
 # ---- failures ----
-# None. Every lookup is total over `Relation` and `Column`, or answers `Option` (`relation_named`, `column_named`,
-# `kind_column`, `optional_capability`, `node_extent`, `relation_size`). Nothing here reads or writes outside the process.
+# None. Every lookup is total over `Relation`, `Column` and `Symbol`. The answers that were `Option` (owner, 28 Nov: no
+# Option) are named enums: `RelationLookup`, `ColumnLookup`, `KindColumn`, `RelationPromise`, `SymbolMeaning`, and the
+# extent and size ride in `FactForm`. Nothing here reads or writes outside the process.
 
 # ---- how it is built ----
 # Nothing. The catalog is static data and compile-time code: no constructor, no port, no state. A caller names the
@@ -326,3 +341,11 @@ pub struct ryo_relations::domain::relations::types::NameNote(pub u32)  -- a numb
 pub struct ryo_values::domain::descriptions::types::{LanguageName, RelationName, KindWord, FieldWord, FixedName, KindVocabulary, KindVocabularies}  -- `ryo_relations::*` (values goes)
 pub struct ryo_values::domain::hosted::types::{HostedRelation, HostedName, HostedColumn, ColumnLabel, HostName, HostColumn, HostColumnName} / enum HostKind / fn hosted::service::kind_of  -- `HostedRelation`, `HostRelationName`, `HostedColumn`, `HostColumnName`, `HostKind`, `host_cell_kind`; values' `HostRelation` (with rows), `HostRow`, `HostIdentity` are lint's
 pub struct ryo_sdk::domain::{language::types::LanguageName, relation::types::RelationName, host::types::{HostDeclaration, HostRelationName, HostColumn, HostColumnName}} / enum host::types::HostKind / struct resources::relation::describe::types::KindWord  -- the same, one definition each here; the SDK re-exports
+# 6. Owner, 28 Nov (no Option): replaced by a named answer, nothing lost:
+pub const ryo_relations::RelationsItem::EXTENT  -- in `FactForm::NodeTable(NodeExtent)`  [was: `pub const ryo_relations::RelationsItem::EXTENT: Option<ryo_relations::NodeExtent>`]
+pub const ryo_relations::RelationsItem::SIZE  -- in `FactForm::Filled { key, size }`  [was: `pub const ryo_relations::RelationsItem::SIZE: Option<ryo_relations::RelationSize>`]
+pub fn ryo_relations::node_extent  -- `fact_form` answers it: `NodeTable(extent)`  [was: `pub fn ryo_relations::node_extent(ryo_relations::Relation) -> Option<ryo_relations::NodeExtent>`]
+pub fn ryo_relations::relation_size  -- `fact_form` answers it: `Filled { size, .. }`  [was: `pub fn ryo_relations::relation_size(ryo_relations::Relation) -> Option<ryo_relations::RelationSize>`]
+pub fn ryo_relations::optional_capability  -- `promise_of` -> `RelationPromise`  [was: `pub fn ryo_relations::optional_capability(ryo_relations::Relation) -> Option<ryo_relations::OptionalCapability>`]
+pub fn ryo_relations::term_text  -- `symbol_meaning` -> `SymbolMeaning::Word`  [was: `pub fn ryo_relations::term_text(ryo_relations::Symbol) -> Option<ryo_table::NameText<'static>>`]
+pub fn ryo_relations::unknown_reason  -- `symbol_meaning` -> `SymbolMeaning::Unknown`  [was: `pub fn ryo_relations::unknown_reason(ryo_relations::Symbol) -> Option<ryo_relations::UnknownReason>`]

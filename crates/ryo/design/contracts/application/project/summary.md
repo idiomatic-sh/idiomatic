@@ -1,0 +1,100 @@
+# project: one page
+
+**What it does.** Runs the rules that look across files. It holds what each file hands over, reads the project's own
+facts (its manifests and layout) once, and runs the cross-file rules once, after the last file.
+
+**Where that code is today.** Spread through the executor: the hand-over (`frontier.rs`), the project read
+(`project.rs`), the joined input (`finish/population.rs`), the cross-file evaluation (`finish/session.rs` and its
+helpers), the release and repeat bookkeeping (`replay/readers.rs`, `closed_workers.rs`) and one 223-line driver method,
+`finish_projects`: about 4,400 lines and 183 public items, with no contract. It also reads the disk, which leaves.
+
+## The public API
+
+Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+```rust
+// What the crate offers. `lint` calls it.
+pub trait CrossFileUseCase: Send + Sync {
+    /// Once per project per run, before the first file: the project's own facts, lent to each file's visit.
+    fn project_population<'a>(&'a self, programs: &'a Programs, inputs: ProjectInputs<'a>) -> ProjectPopulation<'a>;
+    /// Once per file, after `scan`: pack what the file sent and keep it in the worker's hand-over.
+    fn receive<S: TablePort>(&self, file: FileHandover<'_, S>, store: &mut S, words: &impl DictionaryUseCase);
+    /// Once per run, after the last file: run every request's cross-file rules over all the hand-overs.
+    fn run<S: TablePort, St: Fn(WorkerCount) -> S + Sync>(&self, run: CrossFileRun<'_, S>, handed: Handovers<S>,
+                                                           stores: &St) -> Result<CrossFileAnswers<S>, CrossFileError>;
+}
+
+// The hand-over: one per worker; one intake per file, given to execute's `scan` as its `CrossFilePort`.
+impl<S: TablePort> Handover<S> { pub fn new(programs: &Programs) -> Self; pub fn file(&mut self) -> FileHandover<'_, S>; }
+impl<S: TablePort> ryo_execute::CrossFilePort<S> for FileHandover<'_, S> { /* rows, none, notes, manifest */ }
+pub struct Handovers<S>(pub Vec<Handover<S>>);
+
+// The project's facts: lent to each file through execute's port; may this rule read them per file?
+impl<S: TablePort> ryo_execute::ProjectTablesPort<S> for ProjectPopulation<'_> { /* file_tables */ }
+impl ProjectPopulation<'_> { pub fn per_file(&self, rule: RuleOrdinal) -> bool; }
+
+// How an edge builds it, once: the language (project facts) and the scheduler (cross-file jobs).
+impl CrossFileUseCaseImpl<L: LanguagePort, W: SchedulerPort> { pub fn new(language: L, scheduler: W) -> Self; }
+
+// What goes in.
+pub struct ProjectInputs<'a> { inventory: &'a [FilePath], observe: &'a (dyn FileProject + Sync) }
+pub struct CrossFileRun<'r, S> { programs: &'r Programs, requests: &'r [CrossFileRequest<'r, S>],
+                                 budget: &'r (dyn Fn(RuleOrdinal) -> bool + Sync) }
+pub struct CrossFileRequest<'r, S> { project: RequestProject<'r>, rules: &'r [RuleOrdinal],
+                                     files: &'r [RequestFile<'r>], hosted: &'r [S::Table] }
+pub enum RequestProject<'r> { Read(&'r ProjectPopulation<'r>), NotRead }
+pub enum RequestFile<'r> { Read { file: FileId, version: &'r FileVersion }, Unread(FileId) }
+
+// What comes out, once per run.
+pub struct CrossFileAnswers<S> { rules: Vec<CrossFileAnswer<S>>, words: FrozenDictionary, unread: Box<[Refused]> }
+pub struct CrossFileAnswer<S> { request: RequestNumber, rule: RuleOrdinal, answer: RuleAnswer<S>, skipped, partial_files, unknown }
+pub enum CrossFileError { WorkersFailed }
+```
+
+`S: TablePort` is the worker's memory pool for tables (the `store` crate). What crosses between workers is packed
+(`S::Packed`), so no pool or unpacked table ever leaves its thread.
+
+## The contract: what it promises
+
+1. **The cross-file rules run once per run**, over every request at once, after the last file; never per file.
+2. **A held table is released after its last reader**, in any request, inside `run`; no caller releases anything.
+3. **Answers never depend on worker timing.** Hand-overs are joined in file order, so the same files give the same
+   answers on one worker or ten.
+4. **The project's facts are read once per project**, and each file's visit sees exactly the slice `run` reads.
+5. **One answer type.** A cross-file rule answers with execute's `RuleAnswer`, as a per-file rule does, plus the files
+   it skipped or read in part.
+6. **No disk, no cache.** The disk is seen only through the `FileProject` handed in; no carried row is kept between runs.
+
+## How it's enforced
+
+| Check | What it catches | When |
+|---|---|---|
+| Rust compiler and `Cargo.toml` | `project` may depend on exactly 10 crates (`table`, `symbols`, `relations`, `operators`, `plan`, `programs`, `execute`, `language`, `scheduler`, `corpus`); any other import fails to build. Thread-safety (`Send`/`Sync`) and the packed hand-over are checked too. | every build |
+| The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
+| Tastemaker rules | `crate-project` and `nu-hex-project` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
+| Contract tests in the crate | Restated from main: 35 boundary tests, the hand-over release cases (8 + 3 rows), withheld-input refusals (3 rows), the cross-file service tests (11) and budget tests (3), 8 compile-fail checks. Carried from the tip: 3 tests (release after last reader; a file's slice equals what `run` reads; the per-file route). One acceptance feature (1 test, 2 scenarios). Still to write: a shared contract test with planted bugs, and a peak-memory test. | `cargo test` |
+| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse; the cross-file memory gains (peak 9,488 → 1,874 MiB; dagster 1,245 → 477 MiB) kept. | once, at the end of the build |
+
+## Your decisions (my pick in bold)
+
+1. The language contract already has a `ProjectUseCase` (a language reading its manifests). **Rename this crate
+   `cross_file`**; its trait is already `CrossFileUseCase`.
+2. Carried rows are never kept between runs; on an unchanged rerun the last cross-file answers are replayed and this
+   phase is not entered. **Yes, as reworded**, measured first (decision 5).
+3. The disk lookups for the project (today's `Environment`, `Authority`) **move to the corpus crate**, offered as the
+   language's `FileProject`; this crate and execute see only that.
+4. Main's per-rule memory budget guard has no caller at the tip. **Restore it** as `CrossFileRun.budget`; a refused rule
+   answers "over budget".
+5. **Measure the warm and one-edit runs before agreeing** this sheet and the cache's.
+6. `project` imports `execute`, a crate in the same layer. **Allow same-layer imports when there is no loop**, written
+   into the plan.
+7. Who works out a cross-file finding's line and column? **`run` does**, from the bytes each file was read with, using
+   locate code shared with execute.
+8. The tip's reuse of one rule's intermediate result in another (no measured gain of its own): **not carried now**; a
+   perf bead measures it after the build.
+
+## Callers to update
+
+Applied 28 Nov (reconcile). lint steps 6-7: `Handover::file()` handed to `scan` as its `CrossFilePort`, then `receive(handover, store, words)`; `CrossFileRequest` with `RequestProject`/`RequestFile`; `observe` always given. corpus 5b: the bridge over every request's corpus value is its `FileProject` (no memo-less second one). execute sheet: `CrossFilePort`/`FileHandover` throughout. screen: `CrossFilePort::none` (already).
+
+**Full detail for a builder:** `sheet.md` (720 lines) and `api.txt` (140 lines). You don't need them to decide.

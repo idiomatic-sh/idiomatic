@@ -232,9 +232,10 @@ Self::Memory => Box::new(memory(files.to_vec(), GivenProjectInventory::default()
 ```
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
-[ADV] `api.txt` beside this sheet: **42 public items** (2 traits, 8 methods, 20 types, 5 impls, 3 factories, 4 fixtures;
-15 enum variants on their own lines), against 38 on main and 35 + about 14 on the tip. Of its 57 lines: 25 `[main]`,
-23 `[changed]`, 5 `[new]`, 4 `[perf]` (52 lines and 36 items before the adversarial review: it added `CorpusAdapter` and its impl,
+[ADV, owner 28 Nov] `api.txt` beside this sheet: **44 public items** (2 traits, 8 methods, 22 types, 5 impls, 3 factories, 4 fixtures;
+19 enum variants on their own lines), against 38 on main and 35 + about 14 on the tip. Of its 63 lines: 24 `[main]`,
+24 `[changed]`, 11 `[new]`, 4 `[perf]` (42 items and 57 lines before the owner's no-Option pass, section 5f, which added
+`StampedEntry` and `FileOrigin`; 52 lines and 36 items before the adversarial review: it added `CorpusAdapter` and its impl,
 three `impl` lines of `Glob` and `GlobSchemaError`, and `PathGlobsFake`, and withdrew `CorpusInput::Missing`).
 
 ### 5a. The claim it starts from, checked
@@ -269,7 +270,7 @@ pub trait CorpusPort: Send + Sync {                                        @main
   without a second stat; for a listed file it is the only stamp there is.
 - [ADV] `inventory` takes the listing (main fixed it in the factory). A walked entry carries the walk's `Stamp` (identity,
   size, write and change times, executable bit), which the walk already pays for (`entry.metadata()`). A listed entry is
-  `CorpusEntry { path, stamp: None }`, the caller's paths moved in with no copy and **no syscall**: the tip's run never stats
+  `CorpusEntry::Listed(path)` (5f), the caller's paths moved in with no copy and **no syscall**: the tip's run never stats
   a listed file before reading it (the SDK passes a listed corpus through untouched, `walk.rs:28`; a lone file is read with
   no stat, `check_session.rs:744`; the shard-weight stat only runs with more than one worker, `worker.rs:81`, `:117`), and
   main's `fn listed(` (one parallel stat per named file) would add one stat per listed file per request on the one-worker
@@ -280,7 +281,7 @@ pub trait CorpusPort: Send + Sync {                                        @main
   reopen (`batch.rs:740`) are answered by the read; the inode stat (`check_session.rs:782`) is a `stat` the caller makes only
   to group one path seen under two corpus values, and the shard-weight stat (`worker.rs:117`) a `stat` only when sharding,
   both as on the tip.
-- `stat` is main's verbatim. `PathStat::Found(CorpusEntry)` carries `Some` stamp, so the kept store's validity check
+- `stat` is main's but for its found answer: `PathStat::Found(StampedEntry)` always carries a stamp (5f), so the kept store's validity check
   (`request_answers.rs:220`) asks the corpus instead of the disk.
 - [ADV] **One corpus value per root and given files, per call.** On the tip, every request of a call with the same authority
   and overlay shares one root id and one `Environment` (`entry.rs:439`), its listed paths are added to that root (`:471`),
@@ -307,6 +308,11 @@ pub trait CorpusPort: Send + Sync {                                        @main
   depend on corpus. The bridge, about 20 lines over `CorpusPort::observe_entry` and the request's supplied paths, goes to
   application/execute, which imports both. The project sheet's decision 4 says "Environment and Authority to
   outbound/corpus"; this sheet takes their disk part and their memo, and hands the bridge to execute (decision 1).
+  OWNER 28 Nov no Option (reconcile, for project's `ProjectInputs.observe` and execute's `ScanFile.observe`, both now
+  always given): every request has a corpus value (lint makes one per root and given files, with `disk_corpus` or
+  `given_corpus`), so the bridge over it is the request's `FileProject` in every case. The tip's fallback when no
+  `Environment` was built, the bare `Authority` (`project.rs:54-57`), is that same value: `Given` the memory adapter,
+  `Disk` the ignore adapter; no second, memo-less `FileProject` is offered, and none is `Option`.
 
 ### 5c. Path globs
 ```
@@ -352,12 +358,36 @@ every `inventory` and `stat`). `factory::globset()` is execution's, moved, retur
 generic over `C: CorpusPort` and `P: PathGlobsUseCase`, never `dyn`. Only an edge calls a factory; the SDK and the command
 line hand inbound/lint a closure that makes the corpus.
 
+### 5f. No Option (owner, 28 Nov)
+Owner: "every time that you find an optional tease it apart fo more specific methods. optional should not be a configuration ocnern like that" / "optional is moronic". The draft had two `Option`s in its public lines; each is now a type that names its cases.
+- **`CorpusEntry.stamp: Option<Stamp>`** meant two different entries: a path of a `Listed` inventory that nothing has
+  looked at (`None`; no syscall, row 51), and an entry with a stamp from a walk, a `stat` or a given file (`Some`). It is now
+  `enum CorpusEntry { Listed(FilePath), Stamped(StampedEntry) }` with `StampedEntry { path, stamp }`. `read` checks its
+  one `fstat` against the entry's stamp only for `Stamped` (decision 5), which is now a match, not an `if let`.
+  `PathStat::Found` carries `StampedEntry`, because a `stat` always has a stamp: the type now says what the prose said.
+- **`Stamp.identity: Option<FileIdentity>`** was `None` only for a file given as text, which also had no real write or
+  change time: main's memory adapter made one up by hashing the bytes into a date,
+  `fn written(bytes: &FileBytes) -> Nanoseconds {` (memory/adapter.rs:81), and the tip's cache reads no stamp for a given
+  file at all, it hashes its bytes, `let d = if let Some(v) = &source.provided {` (replay/stored.rs:790). So `Stamp` is
+  now `{ origin: FileOrigin, size, executable }` with `enum FileOrigin { Disk { identity, modified, changed }, Given }`.
+  `Stamp.size` and `Stamp.executable` read as before (the cache's key takes the mode from `Stamp.executable`); the identity
+  that groups one path seen under two corpus values, and the two times the cache's trust rule reads
+  (`pub fn older_than(self, second: i64) -> bool {` (request_answers.rs:51)), exist only under `FileOrigin::Disk`.
+- No other `Option` is in a public line. `PathStat { Found, Missing }` was already a named lookup.
+
+Quoted in this section, one per line:
+```
+fn written(bytes: &FileBytes) -> Nanoseconds {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/adapters/memory/adapter.rs:81
+let d = if let Some(v) = &source.provided {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:790
+pub fn older_than(self, second: i64) -> bool {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs:51
+```
+
 ### 5e. What stops being public, and the counts
 | Side | Public items in the concept | Stop being public / leave |
 |---|---|---|
 | main `f4ae3bd802` | 38 (11 + 6 + 21) | [ADV] 19 named in api.txt's `# NO LONGER PUBLIC` (`FileBytes`, `GlobsMatcher`, `Matching`, `MatchCandidate`, `Hits`, `PlatformPath`, `NativeSeparator`, `with_separator`, `input_path`, `separator`, `FileNumber`, `SourceView`, `MatchingPort`, `answer`, the 3 matching methods with their 3 types, `Scenario`, `CASES`); `MatchingFake` is restored as `PathGlobsFake` |
 | tip `2a207464c` | 35 + about 14 in the executor | the executor's 14 (`versions`, `Version`, `ReadFailed`, `Source::is_absent`, three `SEEN_*`, `Authority` with `disk`/`with_roots`/`observe`, `Environment` with `new`/`observed`/`physical`, the store's `Stamp`, `host_columns::executable`) leave the executor; the SDK's `PathFilter` was never public |
-| drafted | [ADV] 42 (36 before the adversarial review) | |
+| drafted | [owner 28 Nov] 44 (42 before the no-Option pass, 36 before the adversarial review) | |
 
 `FileNumber` is named by nothing outside `values` at the tip (word grep); `SourceView` serves findings' line starts (core's
 `finish`, lint's `coordinates`), not files; both leave this concept.
@@ -538,7 +568,8 @@ corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/co
   filter and the rule's include are both "empty admits all", so the request filter is one more `all_of` set; the call site
   at `entry.rs:630` was still not traced.
 - **`Scoped { roots }`.** That the roots are the language request's search scope and not the corpus's is read from
-  `Environment`'s `FileProject::roots`, not from every caller of `Authority::with_roots`.
+  `Environment`'s `FileProject::roots` (now `FileProject::search_scope() -> &ProjectSearchScope`, the language
+  listing's `Declared(roots) | Undeclared`; OWNER 28 Nov no Option), not from every caller of `Authority::with_roots`.
 - **The epoch.** [ADV] Read, not traced: the counter is bumped once per lint call (`entry.rs:375`) and environments are
   keyed per (authority, overlay, reader) (`entry.rs:439`), so a corpus value per (root, given files) per call matches it
   (decision 6); a walked corpus is still walked once per request (`inventory(Walked)`), as the tip's `walk.rs` does.

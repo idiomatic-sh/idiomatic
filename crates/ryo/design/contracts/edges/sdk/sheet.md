@@ -162,8 +162,9 @@ re-point groups 1 to 6 of them (`105de2243b`), not all; which rows have no succe
 owner did not drop.
 
 ## 5. The drafted public interface
-The listing is `api.txt`: **132 public items** (ADV: +`HostedColumn`), of which 17 are the SDK's own (5 types, 5
-functions on them, 7 free functions) and 115 are re-exports; 8 are UNPROVEN (they name `ryo_table`; ADV: + `ColumnDescription`). Appendix A 3.19
+The listing is `api.txt`: **134 public items** (ADV: +`HostedColumn`; OWNER 28 Nov no Option: +`query::Attribution`,
++`relation::ColumnWords`), of which 17 are the SDK's own (5 types, 5
+functions on them, 7 free functions) and 117 are re-exports; 8 are UNPROVEN (they name `ryo_table`; ADV: + `ColumnDescription`). Appendix A 3.19
 (`PLAN.md:1458-1473`) is the claim; checked against the code it is right on every signature (the seven entries match
 the tip verbatim) and right that the SDK "becomes thin". It did not say what the SDK still defines, what it
 re-exports from whom, or how `Linter` holds the composed use case; this part does.
@@ -177,18 +178,19 @@ or an `impl Trait` return on stable Rust:
   ryoql, plan, operators; `ParseUseCaseImpl::new(Arc::new(syntax::winnow()))`);
 - `Sc` = `Screen`; `Ex` = `ScanUseCaseImpl<Screen, RunUseCaseImpl>`;
 - `Pj` = `CrossFileUseCaseImpl<Languages, Arc<dyn SchedulerPort>>` (a second `Languages`: needs `Clone`, below);
-- `Cf` = `Box<dyn Fn(..) -> CorpusAdapter + Send + Sync>`, `Co` = `ryo_corpus::CorpusAdapter`: one closure over
+- `Cf` = two boxed closures (OWNER 28 Nov no Option, 5s), `Co` = `ryo_corpus::CorpusAdapter`: `disk_corpus` over
   `factory::ignore` (skipping the languages' `skips()` and the cache directory beneath the root, main's `store_skip`)
-  and `factory::memory` (a `Given` corpus); its arguments are lint's to settle (corpus adv: root, given files, whether
+  and `given_corpus` over `factory::memory` (a `Given` corpus); their arguments are lint's to settle (corpus adv: root, given files, whether
   `Given`; the lint listing still writes `(&RootPath, CorpusListing, Vec<CorpusFile>)`, review B7);
 - `Gl` = the matcher `factory::globset()` makes, once corpus names its type (it returns `impl PathGlobsUseCase` today);
 - `Ca` = `Box<dyn CachePort>` (5b); `Sd` = `Arc<dyn SchedulerPort>`, the pool's (5b);
 - `St` = `Box<dyn Fn(WorkerCount) -> Store + Send + Sync>`, `S` = `ryo_store::Store`: `Stores::new()` built once and
   handed as `move |active| stores.worker(active)`, called by lint in each job with the workers active in it (store adv
   S3, perf row 54; the lint listing still writes `St: Fn() -> S` and `S: Send`, which the store refuses by design);
-- `Rf` = `Box<dyn Fn(&RyoQlQuery, &[HostedRelation]) -> Option<RefusedQuery> + Send + Sync>`, a part lint does not
-  list yet: `ValidateUseCaseImpl` over `CheckUseCaseImpl`, `LowerUseCaseImpl<CompareUseCaseImpl>` and a `Languages`,
-  asked only for a rule lint refuses (5d).
+- `Rf`: withdrawn (SYS 28 Nov: no `refuse` part on lint, 5s; OWNER 28 Nov no Option: it was
+  `Box<dyn Fn(&RyoQlQuery, &[HostedRelation]) -> Option<RefusedQuery> + Send + Sync>`). The edge asks the composed
+  `ValidateUseCaseImpl` itself and reads validate's own answer: `Err(Refused { error })` makes `LintError::Rule { id,
+  error }`, an accepted query keeps `Unrunnable`. No "maybe a refusal" value crosses.
 Every handle is crossed once per call, per (root, given files), per scheduler job or per set; none per file, row or
 cell. `Linter` is `Send + Sync` because every part is. `impl Debug for Linter` is written by hand (a boxed closure is
 not `Debug`). `lint` is one call: `self.0.lint(requests)`. So `executor.rs` (`LINKED`, `in_use`,
@@ -266,9 +268,10 @@ inside the session, query in hand:
     match validate(linked, ValidateRequest { query, hosted, observations: Vec::new() }) {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:200
 ```
 So the SDK hands lint the `refuse` part (5a): a closure over the composed `ValidateUseCaseImpl`, borrowing the query
-and declarations, called by lint only for a rule it refuses; `Some(RefusedQuery)` makes `LintError::Rule { id, error }`
-(lint 5d, validate decision 3), `None` (validate accepts, or answers `UnknownKind`, which has no `RefusedQuery`) keeps
-`Unrunnable`. Lint does not list this part yet (adversarial-review.md, Needs other sheets 1); lint still may not
+and declarations, called by lint only for a rule it refuses; a refusal carrying a `RefusedQuery` makes `LintError::Rule { id, error }`
+(lint 5d, validate decision 3), any other answer (validate accepts, or answers `UnknownKind`, which has no `RefusedQuery`) keeps
+`Unrunnable`. (SYS 28 Nov withdrew this part, 5s; OWNER 28 Nov no Option: its `Option<RefusedQuery>` return goes with
+it, the edge reading validate's `Result` directly.) Lint does not list this part yet (adversarial-review.md, Needs other sheets 1); lint still may not
 import inbound/validate, and does not: it sees a closure.
 
 ### 5e. The author surface leaves
@@ -292,7 +295,7 @@ each side's `api.txt` (`cargo public-api` output; `#[doc(hidden)]` items such as
 |---|---|---|---|---|---|---|
 | main | 78 (74 types, `lint`, `lint_with`, `new`, `prepare`) | 43 | 15 | 19 | 520 (495 `pub use`, 7 types, 15 methods, 3 macros) | **675** |
 | tip | 70 (66 types, two paths of `print_measurement`, `new`, `lint`) | 43 | 15 | 19 | 592 (569, 7, 12, 4) | **739** |
-| draft | 84 (ADV: +`HostedColumn`) | 32 (ADV: `OperatorName` to `operator`) | 16 | 17 | 3 | **132** (17 own) |
+| draft | 84 (ADV: +`HostedColumn`) | 33 (ADV: `OperatorName` to `operator`; +`Attribution`) | 16 | 18 (+`ColumnWords`) | 3 | **134** (17 own) |
 
 The `# NO LONGER PUBLIC` section names each item. The ones that matter: the author surface (592 items, to
 outbound/language); the `Drop` impl; the duplicate paths (`lint::session::print_measurement`, `query::{Cell, Slot}`,
@@ -300,7 +303,14 @@ the observation types under `query`); `ryo::cases`.
 
 ### 5s. System review (SYS 28 Nov)
 - **How each part is named (scheduler review A1, store S3, corpus A1, cache N1).** `Ld`, `Sc`, `Ex`, `Pj`: the named
-  `*UseCaseImpl` types; `Cf`: `Box<dyn Fn(Option<&RootPath>, Vec<CorpusFile>) -> CorpusAdapter + Send + Sync>`; `Gl`:
+  `*UseCaseImpl` types; `Cf`: two named factories in place of one over `Option<&RootPath>` (OWNER 28 Nov no Option:
+  was `Box<dyn Fn(Option<&RootPath>, Vec<CorpusFile>) -> CorpusAdapter + Send + Sync>`, where `Some(root)` was a disk
+  corpus and `None` a `Given` one, as the tip's `Corpus::Given(files) => (Authority::Given, ..)` at
+  `session/entry.rs:480`): `disk_corpus: Box<dyn Fn(&RootPath, Vec<CorpusFile>) -> CorpusAdapter + Send + Sync>` over
+  `factory::ignore` (the skipped directories, the cache directory among them, inside) and `given_corpus: Box<dyn
+  Fn(Vec<CorpusFile>) -> CorpusAdapter + Send + Sync>` over `factory::memory`; lint calls the one its request's
+  `Corpus` variant names. Names (reconcile, 28 Nov): lint's `LintParts` field names `disk_corpus`/`given_corpus` are
+  the one spelling (lint owns the struct; this sheet's `disk`/`given` are dropped); `Gl`:
   `Box<dyn PathGlobsUseCase>` (corpus' new `Box<P>` impl); `Ca`: `Box<dyn CachePort>` (cache's forwarding impl); `Sd`:
   `Arc<dyn SchedulerPort>`; `St`: `Box<dyn Fn(WorkerCount) -> Store + Send + Sync>` over one `Stores::new()`, which lint
   also hands to project's `run`. `Linter` holds `Box<dyn LintUseCase>`. No builder choice is left.
@@ -310,6 +320,13 @@ the observation types under `query`); `ryo::cases`.
   {ObservationBindingName, ObservationColumn}` (ryoql's one definition); `ryo::linter::CorpusListing`.
 - **Tastemaker's operator word.** `OperatorSummary.name` is the typed `OperatorName`; the adapter reads
   `name.word()` (operators' new `OperatorName::word`) where it read `operator.name.0` (adapter.rs:200).
+- **No Option, from the crates it re-exports (OWNER 28 Nov, reconcile).** `ryo::query::Attribution` (ryoql's
+  `Located(QueryOrigin)` / `Unlocated`) is re-exported, since validate's `UnknownKind.origin` and `RefusedQuery.origin`
+  hold it; `ryo::relation::ColumnWords` (describe's `AnyText` / `Closed(words)`) is re-exported for
+  `ColumnDescription.words`; `LanguageDescription` has no `reason`, `RelationReadability::DoesNotRead` carries the
+  `AbsenceReason`. At the build: the tip's `Some`/`None` match on the origin (`schemas.rs:251-266`) goes with the
+  re-export, and Tastemaker's ryo adapter (`schemas.rs:737`, `:741-744`) maps `ColumnWords` and reads the reason from
+  `DoesNotRead(reason)`.
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
@@ -363,7 +380,7 @@ CROSSED: per request
   Ryo: rayon (for `From<Arc<rayon::ThreadPool>>`, decision 2) and thiserror (`RunError`); globset, blake3, rustc-hash
   and tracing leave with the code that used them (to corpus, cache, lint and lint). Not `ryo_symbols`, not the
   languages.
-- No layout word in a signature: none of the 132 items names a column store, row slot, `Vec<Vec<u64>>`, `Batch`,
+- No layout word in a signature: none of the 134 items names a column store, row slot, `Vec<Vec<u64>>`, `Batch`,
   `World` or `Live`.
 - Crossed: once per `lint` call into `LintUseCase::lint` (and once per `query`/`operator`/`relation` call), not `dyn`.
   (ADV) The handles the SDK hands down are `dyn` because they cannot be named otherwise (5a): the cache (once per
@@ -462,7 +479,7 @@ CROSSED: per request
   `discard` and `file` cannot be written (two opaque types); the cache is `Box<dyn CachePort>`.
 - How `edges-apart` passes while the command line's `Cargo.toml` names the SDK.
 - The SDK's README and doctests were not read; the `idiomatic.arch/sdk` spec's re-export allowlist (tip line 124) was
-  read only in its first 200 characters and must get a new version listing the draft's 115 re-exports (ADV).
+  read only in its first 200 characters and must get a new version listing the draft's 117 re-exports (ADV; OWNER 28 Nov no Option: +2).
 - Build 133 was not read for this crate (the SDK there did not name the executor, per the plan; not re-verified).
 - Line counts are mechanical (`wc -l` of `git show` output) and the public-item counts follow the method of 5g; a
   different method gives different totals. The draft row's per-resource columns (first draft 84 + 34 + 15 + 17 + 3)

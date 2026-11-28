@@ -1,0 +1,84 @@
+# scheduler: one page
+
+**What it does.** Runs a set of numbered jobs on a fixed number of worker threads. The edge decides how many workers
+once; the caller decides how jobs are cut (by file, by shard); each worker keeps its own state between jobs.
+
+**Where that code is today.** `core/src/outbound/scheduler/`: 200 lines plus 144 of test fakes, one rayon adapter
+(the one-thread adapter was deleted on the perf branch). Nothing calls `run` in production any more: the proof of
+concept spreads its four kinds of jobs with rayon directly (`executor/check_session/jobs.rs`), and the SDK uses only
+a tip-only `on_owner` method to pin its thread-local session to one thread. The new crate puts every job set back
+through the port.
+
+## The public API
+
+Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+```rust
+// The port. An edge builds one; `lint` and `project` are handed it.
+pub trait SchedulerPort: Send + Sync + Debug {
+    /// Once per set of jobs (a phase of a run): each worker closure is called once per job, on one thread.
+    fn run(&self, workers: &mut [Box<dyn FnMut(JobNumber) + Send + '_>], count: JobCount)
+        -> Result<(), SchedulerError>;
+}
+/// Lets the SDK hold one `Arc<dyn SchedulerPort>` and still pass it where a `SchedulerPort` is wanted.
+impl<P: SchedulerPort + ?Sized> SchedulerPort for Arc<P>;
+
+/// Once per set: the ordered collect every caller writes today. Answers come back in job order.
+pub fn spread<J: Send, T: Send>(scheduler: &(impl SchedulerPort + ?Sized), workers: WorkerCount,
+                                jobs: Vec<J>, work: impl Fn(J) -> T + Sync) -> Result<Vec<T>, SchedulerError>;
+
+/// Once per run, at the edge: how many workers to start from what was asked and what the machine has.
+pub fn workers_to_start(asked: WorkersAsked, machine: WorkerCount) -> WorkerCount;
+
+/// Once per run, at the edge: build the scheduler.
+pub fn rayon(workers: WorkerCount) -> impl SchedulerPort;
+pub fn rayon_over<P: AsRef<rayon::ThreadPool> + Send + Sync + 'static>(pool: P) -> impl SchedulerPort;
+pub fn sequential() -> impl SchedulerPort;
+
+// The values in those calls.
+pub struct JobCount(pub u32);  pub struct JobNumber(pub u32);
+pub struct WorkerCount(pub u32);  pub struct WorkersAsked(pub usize);
+pub enum SchedulerError { Unavailable { reason: String }, NoWorkers }
+```
+
+Jobs are boxed closures (`dyn`) so the SDK can keep one scheduler without a type parameter; that costs one indirect
+call per job (per file at most), and routing the proof of concept through the port measured within noise.
+
+## The contract: what it promises
+
+1. **Every job runs exactly once**, and never more jobs at once than there are workers.
+2. **A worker stays on one thread for the whole `run`**, so per-thread memory pools are safe to use inside a job.
+3. **Thread-bound state is made and dropped inside one job**: the caller drops the closures on its own thread after
+   `run` returns, so nothing tied to a worker thread may live in a closure across jobs.
+4. **Calling `run` from inside a job of another `run` finishes**: every job runs once, with no deadlock.
+5. **The port takes no settings.** The worker count goes to the factory once; no call asks or tells it.
+6. **One place spreads jobs.** No other engine crate reaches rayon to run work in parallel.
+
+## How it's enforced
+
+| Check | What it catches | When |
+|---|---|---|
+| Rust compiler and `Cargo.toml` | `scheduler` depends on no Ryo crate; outside crates only `rayon` and `thiserror` (and `dhat` for the test fakes). Any other import fails to build. `Send`/`Sync` on the port and jobs are checked too. Proposed: `rayon` in no other engine crate's manifest, so nothing else can spread jobs. | every build |
+| The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
+| Tastemaker rules | `crate-scheduler` and `nu-hex-scheduler` (both new); `port-takes-no-settings` with its scenario `scheduler-tells-its-worker-count`. | pre-commit and CI |
+| Contract tests in the crate | The contract (every job once, never more at once than workers) against both adapters, plus new rows: a nested `run` at 1, 2 and 10 workers, a worker stays on one thread, and the `Arc` form runs every job once. Adapter and fake tests (7 functions, 9 cases), 2 `spread` tests (job order, empty set), 3 `workers_to_start` cases. | `cargo test` |
+| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse; instructions in this crate no more than 0.2% worse. The core scheduler bench builds again. | once, at the end of the build |
+
+## Your decisions (my pick in bold)
+
+1. The same 20-line "run these jobs, collect answers in order" helper is written three times today. Should it live
+   here, public, as `spread`? **Yes**: one definition, and any change to how jobs are handed out lands in this crate.
+2. Pool sizing (`workers_to_start`) sits in `values`, which is being dissolved, with three types for one worker
+   count. **Move it here and fold the three into `WorkerCount`.**
+3. Keep jobs as boxed closures, or make `run` generic for zero indirect calls? A generic `run` stops the SDK holding
+   one scheduler without a type parameter. **Keep the boxed closures**; the cost measured within noise.
+4. Two other "run these jobs" contracts exist: the benchmark crate's (a thread per task, so waiting tasks can't
+   deadlock) and the Rust language's private one (a language may only import `language`). **Leave both where they
+   are**; they are different contracts, carried by the benchmarks and languages sheets.
+5. The store imports `WorkerCount` from here: one outbound crate importing another, which the plan's import rules
+   don't list. **Allow same-layer imports when there is no loop** (the scheduler imports nothing, so none can
+   form); otherwise `WorkerCount` moves to a shared domain crate.
+6. The SDK must hold a scheduler in a struct field, but the factories return an unnameable `impl SchedulerPort`.
+   **Add the blanket `Arc<P>` impl** (one indirect call per set) rather than making the rayon adapter's type public.
+
+**Full detail for a builder:** `sheet.md` (417 lines) and `api.txt` (73 lines). You don't need them to decide.

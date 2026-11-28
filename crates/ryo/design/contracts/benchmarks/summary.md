@@ -1,0 +1,87 @@
+# benchmarks: one page
+
+**What it does.** Measures Ryo: rule-by-rule parity with Ruff, Oxlint and Clippy, and the speed, memory, start-up and
+warm figures of every cell in the plan's bar table. It is not a crate and owns no product concept.
+
+**Where that code is today.** The shared harness `benchmark` (72,000 lines, 292 tests, plus `profile_tools` and
+`benchmark_contracts`), three linter benches (418 + 70 + 96 rules, 16,888 cases), four whole-run images (`vec`,
+`vec_ts`, `vec_rust` beside the executor, `tm` in Tastemaker), the Asymptote locks, and about twenty gate scripts in the
+evidence repository. Today eight internal Ryo names are reached by benchmarks; after the rebuild, none.
+
+## The public API
+
+There is no listing: the benchmarks offer nothing to Ryo. What must stay fixed is how each one is run.
+
+```sh
+# Parity and in-repo numbers, per linter (Asymptote runs these; the collector is shared with Tastemaker and Asymptote).
+benchmark-collector bench   languages/{python,typescript,rust}/benchmarks/linters/{ruff,oxlint,clippy}
+benchmark-collector profile languages/{lang}/benchmarks/linters/{linter}     # phase clocks, CPU samples, heap sites
+# Build the four images from source at a revision (the one builder).
+images.sh REV OUTDIR [tm vec vec_ts vec_rust]
+# One linter request end to end through the SDK; findings out as JSON lines.
+vec|vec_ts|vec_rust [--retain-findings] PACK REQUEST OUTPUT
+# The Tastemaker check, and replays of captured calls.
+tm check --format sarif
+tm --tm-batch MANIFEST OUT [--workers N]
+# The gate against a reference, in a quiet window.
+short-check.sh REV_OR_TREE [--images DIR]           # findings equal on twelve workloads, tests, identity receipts
+window-nine.sh TAG b139=DIR@REV,new=DIR@REV         # every bar cell: quiet-nine, startup-nine, window-warm, keeper-live
+price.py MODE TAG [project...]                      # findings equality, CPU and peak per project
+three-scores.py TAG                                 # the Ruff, Oxlint and Clippy parity scores
+price-line-run.py REV IMAGES MODE [project...]      # instruction counts (Callgrind), bucketed by crate
+# Smaller benches.
+(Rust bench) --package <crate>                      # micro-benches and each language's provider bench (divan)
+edit_matrix.py SPEC EVIDENCE                        # retention: a retaining run against ordinary evaluation, after edits
+bench.py measure ..                                 # Tastemaker check bench: release against candidate on 294 cases
+```
+
+The images also print fixed stderr lines (`CHECK_SESSION live` with seven phase clocks, `HARNESS_STARTUP`, ...) and one
+tracing event (`ryo::node_counters`); the scripts read them by name, so their names and meaning are part of this list.
+
+## The contract: what each benchmark measures and must keep measuring
+
+1. **Parity:** each rule's findings against its cases and against the pinned reference linter, scored the same way
+   (Ruff from its frozen case file, Oxlint and Clippy from the packs' own cases).
+2. **The bar cells:** CPU and peak memory on one and ten workers, start-up, warm and one-edit, for django, pandas,
+   fastapi, dagster, hono, vite, ripgrep, clap and the Tastemaker check, each through the same process and the same
+   command line as build 139, so every figure stays comparable with it.
+3. **Through the front door only:** every benchmark calls Ryo the way a user does (the SDK, a language's `linked()`),
+   crossing in once per process; none names an engine crate, so moving engine code can never break a measurement.
+4. **Measuring costs no more than at build 139:** clocks are read per file and phase, never per step, and any digest
+   is computed after the timed run.
+5. **The same answers:** the reference findings, pinned images and frozen pack are checked by digest before any
+   comparison, and the gate fails, never warns, on a changed answer or a cell more than 0.5% worse.
+
+## How it's enforced
+
+| Check | What it catches | When |
+|---|---|---|
+| Rust compiler and `Cargo.toml` | Benchmarks may depend only on the SDK and the languages (`sdk`, `python`, `typescript`, `rust`; the `tm` image also the other six languages and Tastemaker); a provider bench also on its own language contract, a micro-bench on its own crate. The executor lines leave four manifests. | every build |
+| Tastemaker rules | `crate-benchmark`, `nu-hex-benchmark`, `crate-benchmark-contracts`, `nu-hex-benchmark-contracts`, `benchmark-collector`, `benchmark-doc-page`, `crate-layers`, `provider-imports`; the harness allowlist loses `values`. | pre-commit and CI |
+| Tests carried and added | Carried: the harness's 292 tests and 256 scenarios, `benchmark_contracts`' 32 and 26, the linter benches' 9 + 4 + 4 tests and 16,888 cases, the 294 Tastemaker cases, `image_sources`. Added: one smoke test that `vec` prints every `CHECK_SESSION live` key as a number; one planted failure per gate step that must turn it red; the lost Ruff bench tests restored where the behaviour still exists. | the crates' tests |
+| Asymptote locks | Keyed by tool and benchmark name, so a move keeps them; the run template is rewritten so `{lang}` still captures `python`. Three operations pointing at deleted tests are re-pointed, never deleted. A new lock holds the Python fill bench's `ns-per-element`, `ns-per-element-4n` and `growth-percent`. | every Asymptote run |
+| The gate against build 139 | Build 139's images (`/workspaces/ryo-reference-images/2a207464c/`) and the new tree's run in one quiet window; digests checked first; same findings on all twelve workloads; no cell more than 0.5% worse. Re-checked 28 Nov: build 139 is byte-equal to the reference findings on four restored Python corpora. | once, at the end of the build |
+
+## Your decisions (my pick in bold)
+
+1. The Tastemaker image replays captured calls through the executor's own driver, not the SDK, and the executor goes
+   away. **Replay each capture as SDK `lint` calls, keeping the `--tm-batch` flags and output; before the executor is
+   deleted, run both paths on build 139 and require byte-equal receipts, any difference shown to you.**
+2. The replay receipts hash the executor's answer format, which the new tree does not have. **Rebuild that byte form
+   from the SDK's findings; if it cannot match, re-take the receipts once, as one recorded change.**
+3. Where the three lint images go once their crate is deleted. **`crates/ryo/benchmarks/lint_images`, its own
+   workspace, beside `retention`**, with the build script reading the path from one place.
+4. The harness reads three strings from `values`, two naming events nothing sends. **The harness holds the three
+   strings itself**, as it already holds its own ten.
+5. The harness's two profiling contracts (`ProfileUseCase`, `ProfileToolsPort`) were removed on the perf branch.
+   **Restore both**, with `profile_tools` as the one Linux adapter.
+6. Three tests fail at build 139 (the harness's `measure_corpus`, the Ruff bench's two `succeeds`). **Fix all three
+   before the build; if one's behaviour is gone on purpose, you rule on it by name and the test changes, never
+   skipped.**
+7. The harness's `EnginePort` (its one door to the SDK). **Carried unchanged** in `tools/benchmark`.
+
+Not a pick: the gate is repaired before the build starts (a landing script that always exits 0, a check by row count
+instead of by findings, a pre-switch image found by name, no build-139 comparison in the window script); no crate is
+judged against the gate until that lands.
+
+**Full detail for a builder:** `sheet.md` (570 lines); there is no `api.txt`. You don't need it to decide.

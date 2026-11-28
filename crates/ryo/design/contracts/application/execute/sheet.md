@@ -278,11 +278,12 @@ narrower lint table"); lines 31-32 (what `executor` may depend on); no `nu-hex-e
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
 
-[ADV] The listing has 44 lines: 29 public items, 14 enum variants and 1 impl line (1 `[133]`, 6 `[perf]`, 26 `[changed]`, 11 `[new]`; 42 before the adversarial review, 43 before the revision moved `StepCount` to plan). Against
+[OWNER 28 Nov] The listing has 53 lines: 36 public items, 16 enum variants and 1 impl line (1 `[133]`, 6 `[perf]`, 26 `[changed]`, 20 `[new]`; 44 before the owner's no-Option change, 42 before the adversarial review, 43 before the revision moved `StepCount` to plan). Against
 29 public items on main (plus 75 re-exports) and about 205 on the tip. Three sheets drafted beside this one were read and
 their names used: domain/programs (`Programs`, `LanguageNumber`, operators' `RuleOrdinal` as the rule's key),
-application/screen (`ScreenUseCase`, `Screens`, `ScreenFilePort`) and application/project (`CrossFileUseCase::receive`
-takes one `ryo_execute::Carried<S>` per file).
+application/screen (`ScreenUseCase`, `Screens`, `ScreenFilePort`) and application/project (which implements this
+crate's `CrossFilePort` and `ProjectTablesPort`; it took one `ryo_execute::Carried<S>` per file before the owner's
+no-Option change, section 5o).
 
 ### 5a. The claim it starts from, checked
 
@@ -317,9 +318,9 @@ fn visit(&mut self, request: super::types::ParseRequest<'_>,  @2a207464c:crates/
   identity and bytes and do the lend itself (decision 1).
 - **Wrong, 2: `programs` per file.** The programs, screens and language are the same for every file of a worker; passing them
   per file is noise and invites per-file set-up. They go into `open`, once per worker (decision 2).
-- **Wrong, 3: `Carried<S>` was not placed.** `application` is ordered `screen < execute < project`, so execute cannot import a
-  type of project. The draft declares `Carried<S>`, `CarriedInput<S>` and `FileNotes` here and project imports them; the
-  project sheet already names `ryo_execute::Carried<S>` as the one value its `receive` takes per file.
+- **Wrong, 3: the cross-file hand-over was not placed.** `application` is ordered `screen < execute < project`, so execute
+  cannot import a type of project. [OWNER 28 Nov] The draft declares the port `CrossFilePort<S>` here and project
+  implements it (the first draft declared a value, `Carried<S>`, that project imported; section 5o).
 - **Missing:** a way for project-level tables to reach a file (the tip's `Layout::slice` inside `visit`), the per-worker
   store's return, the dictionary answers are numbered in, and `notices`: 133's `WorkNotice` has no code on main or the tip,
   so it is not drafted.
@@ -330,7 +331,7 @@ fn visit(&mut self, request: super::types::ParseRequest<'_>,  @2a207464c:crates/
 ```
 pub trait ScanUseCase: Send + Sync {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/scan/interface.rs:24
     fn open<'p, S: TablePort>(&self, prepared: ScanInputs<'p>, store: S) -> ScanScratch<'p, S>;   @new
-    fn scan<S: TablePort>(&self, file: ScanFile<'_, S>, scratch: &mut ScanScratch<'_, S>, out: &mut FileAnswers<S>) -> Result<ScanCounters, ScanError>;   @new
+    fn scan<S: TablePort, X: CrossFilePort<S>>(&self, file: ScanFile<'_, S>, scratch: &mut ScanScratch<'_, S>, out: &mut FileAnswers<S>, cross_file: &mut X) -> Result<ScanCounters, ScanError>;   @new
     fn close<S: TablePort>(&self, scratch: ScanScratch<'_, S>) -> S;   @new
 ```
 - [ADV] `open` is 133's `state_for` given the store it will make tables in. One worker calls it **once**, for every
@@ -343,11 +344,13 @@ pub trait ScanUseCase: Send + Sync {  @f0219b3b3:crates/ryo/crates/engine/src/in
   `:952-990` is domain/programs' `load`, once per language (the programs sheet: "nothing of it runs per worker for a rule
   and a language"). The scratch is not `Send` (each language's `Box<dyn NumberedReader>`, the thread's store): it is
   opened, used and closed on one worker thread.
-- `scan` is one file, start to end: work out what the enabled rules read (`Programs::reads(rule, language)` and the screen's
-  `Screens::asked_first`); ask the language to lend the file once; inside the lend call `ScreenUseCase::screen` with the file
+- `scan` is one file, start to end: work out what the enabled rules read (by `ScanFile.language`: `FileLanguage::Claimed(n)`
+  calls `Programs::reads(rule, n)`, `Unclaimed` calls `Programs::reads_unclaimed(rule)`; OWNER 28 Nov no Option, reconcile:
+  programs' `reads` took an `Option<LanguageNumber>`) and the screen's `Screens::asked_first`; ask the language to lend the file once; inside the lend call `ScreenUseCase::screen` with the file
   (this crate's `ScreenFilePort`); fill on first use; run each surviving rule's emitted root (`Programs::emit(rule).node`)
   through `RunUseCase::run` over one `FileBuffers`; turn an `Answered` verdict's located nodes into rows (the tip's
-  `publish_locations`); read project-layout tables through the port; locate rows while the tree is lent; write `out`. The
+  `publish_locations`); read project-layout tables through the port; locate rows while the tree is lent; write `out`, and
+  send what crosses to `cross_file` during the same lend ([OWNER 28 Nov], section 5o). The
   language's per-file `Symbols` are cleared per file as today (`:1617`).
 - `close` gives the store back, so its tables are released into the pool of the worker that made them (perf row 37).
 
@@ -357,12 +360,14 @@ pub trait ScanUseCase: Send + Sync {  @f0219b3b3:crates/ryo/crates/engine/src/in
   (`Send + Sync`, perf row 13); `languages: &[ScanLanguage { connection, screens }]` holds every linked language in the
   load's order (`languages[n]` is `LanguageNumber` n, what `Programs::reads` is keyed by): its connection, the one shape of
   a linked language the language sheet settles (Appendix A 3.11), and application/screen's frozen screens for it (perf
-  row 19); `unclaimed: &Screens` serves files no language claims (the tip's `reader_id = None`); `paths[f]` is the path of
+  row 19); `unclaimed: &Screens` serves files no language claims (the tip's `reader_id = None`), made by screen's
+  `ScreenUseCase::prepare_unclaimed(&programs)` (OWNER 28 Nov no Option, reconcile: was `prepare` with no language number); `paths[f]` is the path of
   the run's `FileId` f, which a kernel reads for a `File` cell through `Resources::path` (the tip's shared `run.paths`,
   read in `host_columns.rs:28`; `ScanFile.path` names only the file being scanned). They replace `visit`'s parameters
   `parser`, `reader_id`, `programs`, `program_of`, `contracts`, `cut_of` and its `state.screens`.
 - `ScanFile<'f, S> { file, path, language, read, rules, hosted, named_language, observe, project_tables }`, per file, because one worker
-  may scan files of several requests and languages ([ADV] `language: Option<LanguageNumber>`, the tip's `Source.reader`).
+  may scan files of several requests and languages ([ADV] `language`, the tip's `Source.reader`; [OWNER 28 Nov] a
+  `FileLanguage`: `Claimed(LanguageNumber)` or `Unclaimed`, no longer `Option<LanguageNumber>`).
   `file: FileId` and `path: SourcePath` are the run's number and the path a rule reads;
   `read: Result<&FileVersion, &CorpusError>` is the corpus's file version (bytes, content key, stamp, and, a requirement this
   sheet puts on outbound/corpus, the executable permission) or why it could not be read (with "missing" told apart from
@@ -378,13 +383,23 @@ if table.n == 1 || every_row { rows.push(row); } else { keep_finding(&mut seen, 
   `hosted: &[S::Table]` is the request's host tables in the load's declaration
   order, made once per worker and request through `ScanScratch::store` (the programs sheet: rows reach a kernel per file
   through `PlanInputs::hosted(HostedNumber)`; the tip numbers them per shard in the `host` closure, `batch.rs:623-637`).
-  `named_language` is the tip's `reader.explicit(source.reader.is_some())` (`:1620`). `observe: Option<&dyn FileProject>` is
-  the repository observation the language may consult while the file is lent (the tip's `source.environment`).
-  `project_tables` is the request's project population, lent per file (decision 3).
+  `named_language` is the tip's `reader.explicit(source.reader.is_some())` (`:1620`). [OWNER 28 Nov] `observe: &dyn
+  FileProject` is the root's repository view the language may consult while the file is lent (the tip's
+  `source.environment`); always handed, never `Option`: the tip leaves it out only for a file whose language does not
+  `uses_project` (`source.rs:66`), every request is given an authority, and no language reads it at the tip (all nine
+  take it as `_`), so a language that reads no repository state simply never calls it.
+  [OWNER 28 Nov] `project_tables: &dyn ProjectTablesPort<S>` is the request's project population, lent per file
+  (decision 3); always handed (project's `project_population` returns one for every request) and asked only for a rule
+  whose `Programs::input` (or `input_unclaimed`) is `InputSource::Project`, the tip's `has_layout` and `bound.layout` test:
+```
+if has_layout {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1392
+pub fn takes_environment<L: Source>(languages: &[L], reader: Option<&str>, path: &str) -> bool {  @2a207464c:crates/ryo/crates/executor/src/check_session/source.rs:66
+repository: Some(authority.clone()),  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:691
+```
 
 ### 5d. What `scan` hands up
 
-`FileAnswers<S> { rules, carried }`, one per file, reused across files (`clear`):
+`FileAnswers<S> { rules }`, one per file, reused across files (`clear`), and the `CrossFilePort` handed to `scan`:
 - `rules: Vec<(RuleOrdinal, RuleAnswer<S>)>`: per enabled rule, `Rows { table, partial }` (one typed table in the worker's
   store, rows already located), `Empty { partial }` (no table made: most rule runs answer nothing) or `Refused(FileRefusal)`.
   `partial: Vec<PartialRead>` is the tip's per-answer "unknowns" (relations read in part that matter to the rule).
@@ -395,12 +410,15 @@ if table.n == 1 || every_row { rows.push(row); } else { keep_finding(&mut seen, 
 ```
 pub place: (u32, u32),  @2a207464c:crates/ryo/crates/executor/src/finish/answer.rs:104
 ```
-- `carried: Option<Carried<S>>`: what this file hands the cross-file phase, whole, for project's `CrossFileUseCase::receive`:
-  `inputs: Vec<CarriedInput<S>>`, [ADV] one per distinct `CrossingOutput` of the file's cut rules (`Programs::crossings`),
-  so equal crossings of several rules are carried once, as the tip's `registry.identify` does; only the columns the plan's
-  cut says cross (`Programs::cut`), `rows: None` being the tip's `world.insert_empty`; and `notes: Option<FileNotes>`, the
-  provider's project notes and the manifest text (the tip's `project::Contribution`, `project.rs:277`), handed up even when
-  no rule runs on the file.
+- [OWNER 28 Nov] `CrossFilePort<S> { rows, none, notes, manifest }`: what this file hands the cross-file phase, sent
+  during the same lend, implemented by project's per-worker hand-over. `rows(file, crossing, table, partial)`, [ADV] once
+  per distinct `CrossingOutput` of the file's cut rules (`Programs::crossings`), so equal crossings of several rules are
+  sent once, as the tip's `registry.identify` does; only the columns the plan's cut says cross (`Programs::cut`).
+  `none(file, crossing, partial)`: the file is proved to give that crossing no rows (the tip's `world.insert_empty`).
+  `notes(file, bytes)`: the language's project notes, sent even when no rule runs on the file; `manifest(file, text)`:
+  the file is a manifest (both the tip's `project::Contribution`, `project.rs:277`). A file with nothing crossing calls
+  none of them. This replaces the first draft's `carried: Option<Carried<S>>` with `CarriedInput { rows: Option<..> }`
+  and `FileNotes { manifest: Option<..> }` (section 5o).
 ```
 let outputs = registry.identify(&projections, cut);  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:676
 ```
@@ -412,7 +430,9 @@ let outputs = registry.identify(&projections, cut);  @2a207464c:crates/ryo/crate
 ### 5e. The port and the failures
 
 - `ProjectTablesPort<S>::file_tables(file, notes, relations, store, out) -> Result<Vec<PartialRead>, FileRefusal>`: the
-  project relations a file's rules read, restricted to that file, written into the worker's store, named by the catalog's
+  project relations a file's rules read, restricted to that file, read with the file's project notes (`notes: &Bytes`,
+  the bytes the scan also sends to `CrossFilePort::notes`, empty when the language writes none, as the tip's
+  `notes.unwrap_or(&none)`; OWNER 28 Nov no Option, reconcile), written into the worker's store, named by the catalog's
   `Relation`. It is the tip's `Layout::read_file` then `Layout::slice` (`project.rs:196`, `:159`), which `visit` reaches
   directly today (`:1392-1428`). Who implements it is decision 3.
 ```
@@ -458,7 +478,10 @@ Privately, the crate implements three ports for the open file over one per-file 
 `ryo_operators::PlanInputs` (the file's lazy facts, the lent tree, carried and hosted rows), `ryo_operators::Resources` (the
 worker's `Dictionary`, the file's bytes, batch rendering) and `ryo_screen::ScreenFilePort<S>` (decision 4). [ADV] The tip
 fills through a `RefCell` around the language's supplier (`lazy.supplier.borrow_mut().fill_columns(..)`, `packet.rs:251`);
-the screen's `&self` port can be served the same way, once per relation, never per cell. Operators' `run` cannot: it holds
+the screen's `&self` port can be served the same way, once per relation, never per cell. OWNER 28 Nov no Option
+(reconcile): the port's `words`, `rows_known` and `any_word` answer screen's `PositionWords`, `RowsKnown` and `WordScan`
+(were `Option<&[TextId]>`, `Option<bool>`, `Option<bool>`); this crate's private implementation answers the named case
+where the tip's packet answered `None`. Operators' `run` cannot: it holds
 `&mut FileBuffers<S>`, which owns the store, while the fill must write into that store (decision 8).
 
 ### 5g. What stops being public, and the counts
@@ -468,7 +491,7 @@ the screen's `&self` port can be served the same way, once per relation, never p
 | main f4ae3bd802 | 29 (execution 5, execution_runtime 22, core 2) + 75 re-exports | all go; `run_file` -> `scan`, `begin` -> `open` |
 | build 133 f0219b3b3 | `ScanUseCase`, `scan`, `FoundRows` (2 methods), `FoundTarget`, `FoundCells`, `ScanCounters`, `ScanScratch`, `ScanError`, `WorkNotice`, `EnginePort::{state_for, measuring_state_for, ledger, scan}` | 4 names carried (`ScanUseCase`, `ScanScratch`, `ScanCounters`, `ScanError`), all changed |
 | tip 2a207464c | about 205 in 19 files | none public; listed in api.txt `# NO LONGER PUBLIC` |
-| drafted | 29 items + 13 variants | — |
+| drafted | 36 items + 16 variants + 1 impl line (OWNER 28 Nov) | — |
 
 ### 5h. Revised after review.md (28 Nov)
 - **`StepCount` (B3).** One concept, a number of steps, was defined twice: `ryo_plan::StepCount(pub usize)` (plan
@@ -479,15 +502,15 @@ the screen's `&self` port can be served the same way, once per relation, never p
 - **`FileRefusal` (B3).** The first draft's `RuleRefusal` shared its name with programs' load-time `RuleRefusal`
   (programs api.txt:47), a different concept (a rule that cannot load against one that failed in one file). Renamed
   `FileRefusal`; its four variants and `ProviderFault` are unchanged.
-- **`Bytes` (section B).** `FileNotes.notes` names `ryo_language::Bytes`: the relations listing moved `Bytes` to the
+- **`Bytes` (section B).** `CrossFilePort::notes` (was `FileNotes.notes`) names `ryo_language::Bytes`: the relations listing moved `Bytes` to the
   language (relations api.txt:584, language api.txt:132), and `ryo_relations::Bytes` is defined by no listing.
 - **Ledger fates (section D).** `DigestPort` (row 79), `ObserverPort` (row 85) and core's `RunDecisions` (row 126) are
   given fates in api.txt `# NO LONGER PUBLIC`; dropping the observer's per-step counts is decision 7.
 
 ### 5i. [ADV] Revised after the adversarial review (28 Nov; adversarial-review.md)
 - Applied here: `open` per worker for all languages (`ScanInputs.languages`, `ScanFile.language`, `ScanInputs.unclaimed`);
-  `ScanInputs.paths`; `EnabledRule.every_row`; the place columns of `RuleAnswer::Rows`; `CarriedInput.output:
-  CrossingOutput`; `FileRefusal::Relation` by `RelationName`; `ScanError::{NotDelivered, Walk}`; the impl's `Send`; the
+  `ScanInputs.paths`; `EnabledRule.every_row`; the place columns of `RuleAnswer::Rows`; crossings keyed by
+  `CrossingOutput` (now `CrossFilePort::{rows, none}`'s argument); `FileRefusal::Relation` by `RelationName`; `ScanError::{NotDelivered, Walk}`; the impl's `Send`; the
   `TableFill` bound on the store's writer; store in IMPORTS (the language's visit writes into `&mut ryo_store::FileTree`).
 - Not applicable here, blocking on other sheets (adversarial-review.md "Needs other sheets"): operators' `FileBuffers`
   owns the store and lends it to nobody (`store`, `into_store`, and the fill inside `run`: decision 8); operators keeps
@@ -502,8 +525,9 @@ the screen's `&self` port can be served the same way, once per relation, never p
   TableFill`); each column is taken from the store's spare (`TableFill::take`) and adopted by `column`. Nothing in
   execute holds a column between the language and the store.
 - **B1** met: `FileBuffers::store`/`into_store` (operators). **B4** met: `FileBuffers::counts` -> `RunCounts`, read
-  before `ended()`, summed into `step_runs`/`nodes_made`. **B5** met: `Programs::input(RelationInput, language) ->
-  InputSource` (programs). **B9** met: `implied_of`, `own_end` on `TreeRead` (table).
+  before `ended()`, summed into `step_runs`/`nodes_made`. **B5** met: `Programs::input(RelationInput, LanguageNumber) ->
+  InputSource` for a `Claimed` file and `Programs::input_unclaimed(RelationInput)` for an `Unclaimed` one (programs;
+  OWNER 28 Nov no Option, reconcile). **B9** met: `implied_of`, `own_end` on `TreeRead` (table).
 - **One scan per file for every request (lint L5).** `EnabledRule.request: RequestPlace` indexes `ScanFile.hosted:
   &[&[S::Table]]`, so a file listed by several requests with different host rows is scanned once. `observe` and
   `project_tables` stay per file (a file's project is its root's; requests over one root share it). Open: two requests
@@ -514,8 +538,24 @@ the screen's `&self` port can be served the same way, once per relation, never p
   seconds per file, filled only under `bench-hooks`.
 - **Send.** Nothing here crosses a thread: `ScanScratch` and `FileAnswers<S>` live on the job's thread. Lint packs each
   `RuleAnswer::Rows` table with `TablePort::pack` before it leaves the job (row 18); project's `receive` packs the
-  carried inputs. `ProjectTablesPort<S>: Sync` holds because project's population is store-independent plain data (the tip's
+  crossing rows its `FileHandover` (the `CrossFilePort` lint hands `scan`) took. `ProjectTablesPort<S>: Sync` holds because project's population is store-independent plain data (the tip's
   `Layout` parts; `impl<S> ProjectTablesPort<S> for ProjectPopulation`), written into the worker's own store per file.
+
+### 5o. No Option (OWNER 28 Nov)
+Owner: "every time that you find an optional tease it apart fo more specific methods. optional should not be a
+configuration ocnern like that" / "optional is moronic". Every `Option` in the public lines is gone:
+- `FileAnswers.carried: Option<Carried<S>>`, `CarriedInput.rows: Option<S::Table>` and `FileNotes.manifest:
+  Option<ManifestText>` become the port `CrossFilePort<S>` with one method per case (`rows`, `none`, `notes`,
+  `manifest`); `Carried`, `CarriedInput` and `FileNotes` are gone (section 5d).
+- `ScanFile.language: Option<LanguageNumber>` becomes `FileLanguage { Claimed(LanguageNumber), Unclaimed }`.
+- `ScanFile.observe: Option<&dyn FileProject>` and `ScanFile.project_tables: Option<&dyn ProjectTablesPort<S>>` are
+  always handed and called only when needed (section 5c).
+- `ProjectTablesPort::file_tables` takes `notes: &Bytes` in place of `&FileNotes` (the type is gone). Applied 28 Nov
+  (reconcile): the tip reads a project relation in the visit with the file's own notes (`layout.read_file(..,
+  notes.unwrap_or(&none))`, `check_session.rs:1403`); the scan hands the same bytes it sends to `CrossFilePort::notes`,
+  empty when the language writes none, so project's population reads them without an `Option` and without a second
+  path through `FileHandover` (which is `&mut` in the same scan).
+Lines changed carry `[changed: OWNER 28 Nov no Option: was ..]` or `[new: OWNER 28 Nov ..]` in api.txt.
 
 ## 6. Proof it brings
 
@@ -550,7 +590,7 @@ code sits in `visit` though another crate owns them.
 | 47 | old engine stages 1-9 (228.6 -> 32.6) | lost | Its two ideas live on as rows 7 and 19, both kept (below and the screen sheet) |
 | 8 | pack lowered once per request (888 -> 586 M instructions) | live | **At risk.** `scan` takes rule ordinals into one prepared set, never a plan per rule; nothing in `open` or `scan` lowers |
 | 13 | one frozen prepared set for every worker (ten cores fastapi 3.62 -> 1.38 CPU-s; prep 1.637 against 0.351 s) | parked: 89d13a19e | **At risk.** `open(ScanInputs { programs, screens, .. }, store)` builds a worker's scratch from a shared, frozen set (`Programs::plan`, `Programs::symbols`, `Programs::reads`) and binds nothing: `bind`, `BoundRequirements::bind` with `run.sym`, `merged.add` and `Exec::new` (`:952-990`) are programs' `load` and screen's `prepare`; `open` holds no `&mut Programs`, so it cannot rebind. What is left per worker is request data only: the request's host tables made in the worker's store (`ScanFile.hosted`), which the tip also does per shard (`host(binding, &mut run)`, `:957`). [ADV] And one scratch per worker, not per language: one `FileBuffers`, one dictionary layer, one set of prepared shapes per worker; per-language scratches would have multiplied each by the languages a worker reads |
-| 7 | file-local rules leave the cross-file phase; inputs released after the last reader (dagster 26.13 -> 22.12; 1,245 -> 477 MiB) | live | `Carried` holds only what the plan's cut says crosses; file-local rules answer in `RuleAnswer` and carry nothing. [ADV] Keyed by `CrossingOutput`, so equal crossings of several rules are carried once per file, as the tip's `identify` does; the first draft's per-(rule, input) key would have carried them once per rule |
+| 7 | file-local rules leave the cross-file phase; inputs released after the last reader (dagster 26.13 -> 22.12; 1,245 -> 477 MiB) | live | `CrossFilePort::rows` is sent only what the plan's cut says crosses; file-local rules answer in `RuleAnswer` and send nothing. [ADV] Keyed by `CrossingOutput`, so equal crossings of several rules are carried once per file, as the tip's `identify` does; the first draft's per-(rule, input) key would have carried them once per rule |
 | 22 | columns and indexes once per file version (-5.6 s) | live | `scan` is called once per file version (aliases are lint's mapping); one frame per file serves every rule (`frame.get_or_insert_with`, `:1556`) |
 | 24 | one provider call per file (dagster 13.18 -> 12.33) | live | `scan` lends the file once (`reader.visit`, `:1621`); screen, fill and every rule read through that one lend |
 | 37 | pools for columns and tables (-14 to -17%) | live | `open` takes the store by value, `close` returns it: a table is made and released on one worker. [ADV] Holds only once operators' `FileBuffers`, which receives the store, gives it back (`into_store`) and lends it (`store`) |
@@ -597,7 +637,7 @@ CROSSED: per file
 - Directions: `application` may import `domain` and `outbound`, and `screen` before `execute`: table, symbols, relations,
   operators, plan and programs are domain; screen is the lower application crate; language, corpus and store are outbound. From
   `plan` it names only `StepCount` (review B3). It imports no `ryoql` (the programs carry everything), no `project`
-  (project imports this crate: `Carried`, `CarriedInput`, `FileNotes`, `ProjectTablesPort`), no `scheduler` or `cache`
+  (project imports this crate: `CrossFilePort`, `PartialRead`, `RuleAnswer`, `ProjectTablesPort`), no `scheduler` or `cache`
   (lint's). [ADV] It does import `store`, for one concrete type used privately: the language's
   `NumberedReader::visit(.., &mut ryo_store::FileTree, ..)` writes the file's tree into a tree the caller hands in, and
   `NumberedFile.tree` is that `FileTree`; the scratch keeps one and reuses it for every file. Tables stay generic
@@ -639,17 +679,18 @@ CROSSED: per file
 3. **Where cross-file data crosses a file.** Example: `visit` writes into `World` itself (`contribute`, `:1563`;
    `insert_empty`, `:1526`; `world.unavailable`, `:1502-1506`) and calls `Layout::slice` (`:1426`). Why: project is above
    execute, so execute cannot name project's types; and a file must neither write the cross-file state nor reach into it.
-   Going up is settled with the project sheet: `FileAnswers.carried` is the one `ryo_execute::Carried<S>` its `receive` takes
-   per file. Coming down is **in conflict between the two sheets**: the project sheet (its decision 4) gives the tip's
+   Going up is settled with the project sheet: this crate's `CrossFilePort<S>` (`rows`, `none`, `notes`, `manifest`) is
+   implemented by project's `FileHandover`, which its `receive` packs per file (OWNER 28 Nov no Option; was one
+   `FileAnswers.carried: Option<Carried<S>>`). Coming down is **in conflict between the two sheets**: the project sheet (its decision 4) gives the tip's
    `project::Layout` (`project.rs:21`, with `slice`, `read_file`) to this crate, while `Layout` is built from `collect`, the
    project population the project sheet keeps private (`project::layout` calls `collect`, `project.rs:52-120`). Two options:
    (a) this crate owns `Layout` and builds it per request by calling `collect`'s code, so the population is built by two
    crates; (b) whoever builds the population once per request lends each file its slice through `ProjectTablesPort`, declared
    here. **Recommend (b)**, with project implementing the port, so one crate builds one population; the alternative of moving
-   `Carried` and the port down into domain/plan puts run-time tables in a domain crate that has no store.
+   the two ports down into domain/plan puts run-time tables in a domain crate that has no store.
 4. **One per-file fill behind two fact ports.** Example: the tip's content screen fills facts through a closure
    (`contents.excludes(.., |out| ..)`, `:1175`) and the steps through the executor's `Provider` (`packet.rs:471`), sharing one
-   `Lazy` per file (`packet.rs:35`). The screen sheet drafts its own port, `ScreenFilePort<S>` (`facts`, `rows_known`, `words`,
+   `Lazy` per file (`packet.rs:35`). The screen sheet drafts its own port, `ScreenFilePort` (`column_into`, `rows_known`, `words`, `any_word`,
    `complete`, `tree`), and operators draft `PlanInputs`; this crate implements both. Why: fill on first use (row 12) holds
    only if both read through the same per-file cache; two caches would fill a relation twice. What we get: one private
    per-file object implementing `PlanInputs`, `Resources` and `ScreenFilePort`, so the first read by either fills and the
@@ -664,11 +705,11 @@ CROSSED: per file
    bytes on dagster no worse than build 139).
 
 6. **Same-layer imports (review B10).** Example: `ScanUseCaseImpl::new(Sc: ScreenUseCase, R: RunUseCase)` and
-   `ScanInputs.screens: &Screens` name application/screen, and project's `CrossFileUseCase::receive(.., Carried<S>, ..)`
+   `ScanInputs.screens: &Screens` name application/screen, and project's `impl CrossFilePort for FileHandover`
    and its `impl ProjectTablesPort` name this crate; PLAN section 4 lets application import domain and outbound only,
    while `checks/check-graph.py` lets application import application. Why: the screen runs inside the file's lend
    (decision 1), and the cross-file hand-over must have one type on both sides (decision 3); removing the edges means
-   moving `Carried` and the port down into a domain crate that has no store, or a port per edge. What we get: the drafts as
+   moving the two ports down into a domain crate that has no store, or a port per edge. What we get: the drafts as
    written, acyclic (screen < execute < project). **Recommend (the review's first option): ratify "same-layer imports
    allowed when acyclic" and write it into PLAN section 4.**
 7. **Main's observer port: not carried.** Example: `ObserverPort { fed, totals, handed, handovers }`
@@ -715,8 +756,8 @@ CROSSED: per file
   reader) with a fresh `Run` and pool share per shard; the draft opens one scratch per worker over every language, which
   lint's sheet already assumes ("`ScanUseCase::open` once"). Whether one worker scanning files of mixed languages costs
   more than the tip's per-language rounds (a larger `FileBuffers` touched, several readers open) is not measured.
-- **[ADV] `ScanInputs.unclaimed`.** That screen's `prepare` accepts a `ScreenLanguage` with no kinds for files no language
-  claims is assumed from the tip (screens kept per reader, `None` included), not checked on the screen sheet.
+- **[ADV] `ScanInputs.unclaimed`.** Settled 28 Nov (reconcile): the screen sheet drafts `prepare_unclaimed(&Programs)`
+  for files no language claims (the tip's screens kept per reader, `None` included); no `ScreenLanguage` is made for them.
 - **Line and column location** is drafted inside `scan` because the tree is lent; whether `FindingCoordinates` needs more than
   the tree and bytes (`answer.rs:199`) is not checked.
 - **The tip's `Clock` timings** (`prepare`, `read_parse`, `screen`, `evaluate`, ...) are dropped from the contract on the claim
