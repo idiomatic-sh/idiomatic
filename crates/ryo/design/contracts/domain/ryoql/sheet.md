@@ -1,5 +1,6 @@
 # domain/ryoql
-STATUS: drafted (28 Nov 2026; bead ryo-fmx3.1.13.23.4.7; not reviewed, not agreed)
+STATUS: drafted (28 Nov 2026; bead ryo-fmx3.1.13.23.4.7; reviewed, not agreed)
+Revised after review.md (28 Nov): defines the names other sheets used and nobody defined (B1: `ObservationName`, `Production` and its two names, `RyoQlQuery` as `QueryBundle` renamed with the SDK's constructors, `QueryModuleCatalog`, `QueryModuleSource`, `QueryBundleError`, `CatalogContent`), puts decision 1 to the owner as the review asks, ties it to B8, re-checks section 7 against perf-gains.tsv and adds the aim-3 list.
 
 ## 1. Owns
 RyoQL text in, checked query out. One thing: reading RyoQL, whose steps are the syntax, the parse and the typed
@@ -237,7 +238,7 @@ ryoql becomes the home of the RyoQL vocabulary now in `values`: `program` (28 pu
 `descriptions` (`Grammar`, `Production`, `ProductionName`, `ProductionForm`) and `QueryText` from `plan_parts`
 (`pub struct QueryText(pub Box<str>);  @2a207464c:crates/ryo/crates/values/src/domain/plan_parts/types.rs:7`), which
 `query_tokens` imports (`use crate::domain::plan_parts::types::QueryText;  @2a207464c:crates/ryo/crates/values/src/domain/query_tokens/types.rs:3`).
-api.txt names the 13 its own signatures use. Imported, not owned: `Relation`, `RelationName`, `HostedRelation` from
+api.txt names the ones its own signatures use (`QueryBundle` under its new name `RyoQlQuery`, 5h). Imported, not owned: `Relation`, `RelationName`, `HostedRelation` from
 relations; `OperatorName`, the rest of `plan_parts` and `query_operators` from operators (both below ryoql; the
 architecture review's B1 sends `plan_parts` and `query_operators` to operators). `ValidateReport`, `StepCount`,
 `KindVocabularies` leave ryoql's signatures entirely (plan's).
@@ -255,6 +256,29 @@ closes again as on main. Main's four compile items are not restored (decision 1)
 | drafted | 43 (+10), of which 13 are moved vocabulary | 5: Check, Parse, Describe, Syntax, Catalog |
 Counted as `pub fn|struct|enum|trait|type` reachable from the crate root, without `pub mod` lines and without the
 `fixtures` feature (main 24, tip 8). The drafted count rises only by vocabulary that moves in from `values`.
+The review round adds 20 listing lines moved from `values` and the SDK (5h); 89 listing lines in all.
+
+### 5h. Added in the review round (review B1, SDK decision 5)
+Names other sheets used and no listing defined; each now has its line, all moved, none invented:
+- `ObservationName(pub Box<str>)`: `values::observations` (tip `observations/types.rs:10`), named by plan, programs,
+  lint and the SDK; the SDK's second copy (`sdk/domain/observation/types.rs:5`) folds in. Decision 5's recommendation,
+  now in the listing.
+- `Production { name, form, example }`, `ProductionName`, `ProductionForm`: `values::descriptions` (tip
+  `descriptions/types.rs:180-194`), already named by `Grammar`. `example` is `ryo_operators::Example`, the one type for
+  RyoQL example text, which operators' `OperatorDescription` also holds (operators is below ryoql, so this import is
+  the allowed way round).
+- `RyoQlQuery` is values' `QueryBundle` (tip `query_tokens/types.rs:79`, two public fields) renamed to the name users
+  write, with its fields made private as the SDK's newtype kept them (`sdk/domain/query/types.rs:96`). One type
+  instead of two. Its makers move with it from the SDK: `TryFrom<&str>` (refusing a blank text), `with_modules(root_id,
+  root_text, &QueryModuleCatalog)`, and `Display`/`AsRef<str>` for the root text. `TryFrom`'s error is
+  `QueryBundleError` (its `BlankRootText` is exactly that refusal), so the SDK's `RyoQlQuerySchemaError` goes.
+- `QueryModuleSource::try_new(id, text)`, `QueryModuleCatalog::try_new(modules)` and `content() -> CatalogContent`,
+  `QueryBundleError { BlankSourceId, BlankRootText, DuplicateSourceId { id } }`: the SDK's (`sdk/domain/query/types.rs`,
+  `errors.rs:57`, `query/validate/schemas.rs`), called by all three linter benchmarks, the lint images, the command
+  line and Tastemaker (SDK sheet section 8). A query and its modules are made where they are checked; the SDK
+  re-exports. `QueryBundleError` replaces the SDK's translation of values' `ProgramError` (`from_internal`).
+- What this does to the surface: 89 listing lines against 69 before the round; the 20 are user-facing makers the SDK
+  had, so the product's surface does not grow (they leave the SDK's own definitions).
 
 ## 6. Proof it brings
 - **Carried as they are:** syntax 3 tests / 28 rows and the winnow adapter's tests; catalog 3 / 3; describe 1 and its
@@ -273,24 +297,29 @@ Counted as `pub fn|struct|enum|trait|type` reachable from the crate root, withou
   counted. The rest is the plan sheet's question.
 
 ## 7. Perf gains it carries
-perf-gains.tsv does not exist yet; from plan section 10.3:
-- **Row 40** (11-22), Rust lowering replaces the Python chain, 8.0 -> 0.093 s: the parse half is this crate's winnow
-  adapter. Depends on: parsing in process into typed programs, no text plan in between (`SyntaxPort::read`).
-- **Row 8** (11-25), the pack lowered once per request, fastapi lowering 888 -> 586 M instructions: `parsed` runs once
-  over every rule. Depends on: `ParseUseCase::parse` taking the whole pack, crossed once per request, never per rule.
-- **Row 1** (11-27), one lowering, start-up 341.3 -> 317.9 ms: holds only while the lint path calls `parse` and never
-  `check` (the old fused line measured compile at 62% of a one-file run, row 48). The draft keeps `check` off the lint
-  path.
-- **Not in 10.3:** bdd9c5fc54, fragments read once each per pack (`read_fragment`, `ParsedModules` shared by `Arc`);
-  no figure found. Depends on `read_fragment` and on `ParsedModules` staying an `Arc` map.
-- **Room to make (lost or never taken):** Python start-up spends 64 ms re-lowering one rule (RUF100) because the
-  executor re-parses all 410 producer texts it observes (`texts.rules.push((alias.clone(), Some(source.text.to_string())));  @2a207464c:crates/ryo/crates/executor/src/lower.rs:101`,
-  then `let mut programs = parsed(&texts, context);  @2a207464c:crates/ryo/crates/executor/src/lower.rs:110`;
-  build/ports/stage2/trial-1/summary.txt line 3). The parse share of the 64 ms is not measured. Depends on:
-  `RuleProgram::Parsed(Arc<..>)` and `read_root` + `QueryRequest.modules` (decision 4), so a text is parsed once
-  per request.
-- Rows 16, 20, 25 (pushdown, the shared plan, binding from the typed plan) are code in `plan_lowering` and the
-  executor: the plan and programs sheets', not this one's.
+Re-checked against `contracts/perf-gains.tsv` (first written before it existed; review section E names rows 1, 8, 40).
+The TSV has no row whose crate column is `domain/ryoql` alone; these three name it or depend on its parse.
+
+| Row | State | Gain (TSV figure) | Crate column | What in the draft keeps it |
+|---|---|---|---|---|
+| 40 | live | Rust lowering replaces the Python chain (pack preparation 8.0-8.8 -> 0.093-0.095 CPU-s) | plan; ryoql | the parse half is the winnow adapter behind `SyntaxPort::read`: in process, into typed programs, no text plan between parse and lowering, no shipped pack |
+| 8 | live | pack lowered once per request (fastapi lowering and parsing 888 -> 586 M instructions) | programs; plan | `ParseUseCase::parse(&PackTexts)` takes the whole pack, crossed once per request, never per rule; each fragment read once (`read_fragment`, `ParsedModules` an `Arc` map) |
+| 1 | live | lowering moved in, one front end; partition indexes closed readers once (start-up 341.3 -> 317.9 ms) | plan; programs | holds while the lint path calls `parse` and never `check` (the old fused line measured compile at 62.5% of a one-file run, row 48); the draft keeps `check` off the lint path |
+
+Not in the TSV: bdd9c5fc54, fragments read once each per pack (`read_fragment`); no figure found; kept by
+`read_fragment` and `ParsedModules` staying an `Arc` map. Room to make: Python start-up spends 64 ms re-lowering one
+rule (RUF100) because the executor re-parses all 410 producer texts it observes
+(`texts.rules.push((alias.clone(), Some(source.text.to_string())));  @2a207464c:crates/ryo/crates/executor/src/lower.rs:101`,
+then `let mut programs = parsed(&texts, context);  @2a207464c:crates/ryo/crates/executor/src/lower.rs:110`;
+build/ports/stage2/trial-1/summary.txt line 3); the parse share is not measured. Depends on
+`RuleProgram::Parsed(Arc<..>)`, programs' producers by ordinal and `read_root` + `QueryRequest.modules` (decision 4).
+Rows 16, 20, 25 are code in `plan_lowering` and the executor: the plan and programs sheets'.
+
+**Aim 3: which recorded changes would land inside this crate alone under the draft.** Alone: bdd9c5fc54
+(`read_fragment` is `SyntaxPort`'s and its adapter's, both here) and the parse half of row 40 (the winnow adapter).
+Still crossing: row 8 (ryoql's `parse` over the pack, plan's one lowering, programs' one load: three crates by
+nature, one call each); row 1 (plan and programs; ryoql only by staying off the lint path); the RUF100 room (ryoql's
+`Arc`, plan's `RuleRole::Observed`, programs' producer ordinals).
 
 ## 8. Benchmarks that cover it
 - `query_language/benches/performance.rs`: an empty divan main on both sides; it measures nothing. Proposed: a parse
@@ -340,9 +369,18 @@ CROSSED: per request
    has 8 and none carries a span; and `query run`'s headings come from it. Deleting it changes refusal text that
    `lint` users read (via validate) and needs spans and headings added to the plan's lowering first: a rewrite, not a
    move. What we get by keeping: the build stays a move with identical refusals; `values::plans`, `plan_orders`,
-   `written_rows`, `lineage` become private to ryoql. **Recommend: keep it, private, for this build; one later bead
-   gives the plan's lowering spans and headings, proves refusal identity on the validate and typecheck suites, then
-   deletes the 5,625 lines.**
+   `written_rows`, `lineage` become private to ryoql. **The review (section C) calls keeping it "for this build" a
+   half-way state the owner must rule on**, the same objection it makes to plan's two plan shapes (B4), so this is
+   yours. Two consequences found in the review round narrow the choice: (a) B8 makes lint's `rows` answer the finished
+   `query run` table, and the headings of that table are the output columns of the rule's emit, which operators'
+   `PhysicalPlan::shape(emit node)` already gives; so the one production reader of `Checked::Lowered.headings` (the
+   SDK's `query/run/schemas.rs:26`) goes, and the older lowering is left with one job only, the 33 spanned type
+   refusals; (b) deleting it in this build means the plan's lowering gains spans on its 8 `PlanLoweringError` cases and
+   the refusals are proved byte-identical on the validate and typecheck suites before the 5,625 lines go, in the same
+   landing. **Recommend (the draft is written to it): keep it, private, as the source of spanned refusals only, with
+   headings taken from the plan per B8; one bead, tracked under the build, ports the spans and deletes it. If you rule
+   "no half-way state" here as in B4: the spans bead becomes part of this build, `Checked::Lowered` loses `headings`
+   and `steps` (both plan's), and `check` answers `CheckedQuery` or a `CheckError`.**
 2. **Where the validate report and the kind check go.** Example: `typecheck` and `typecheck_kinds` lower through the
    running plan (use case lines 136, 143) and run `unknown_word` over the `FinishPlan` (line 148); `names_kind`
    compares with glob, prefix, suffix and regex through `ryo_matching`. Why: in ryoql they make a cycle with plan;
@@ -368,8 +406,8 @@ CROSSED: per request
    declares (a catalog entry), an observation is written in RyoQL (`observe <step> as <output>`) and read by the plan's
    lowering. Why: `values` is dissolving and "the lowest user" is not a placement rule (architecture review B11).
    What we get: each type with its concept. **Recommend: `HostedRelation` to relations; `BoundObservationInput` and
-   `ObservationName` to ryoql (plan reads them from above); `QueryRequest` and the RyoQL syntax vocabulary to ryoql.
-   Not fully checked: who else names the observation types (section 11).**
+   `ObservationName` to ryoql (plan reads them from above); `QueryRequest` and the RyoQL syntax vocabulary to ryoql.**
+   Applied in the review round: `ObservationName` is on the listing (5h); plan, programs, lint and the SDK name it.
 
 ## 11. Not checked
 - Every reader of the moved vocabulary outside ryoql (program, query_syntax, query_tokens, query_bindings,
@@ -391,3 +429,10 @@ CROSSED: per request
 - Build 133 was read only for line counts and the commit range; its `CompileUseCase` and execution's
   `QueryLanguagePort::written` were not compared.
 - The Tastemaker benchmark project and the per-language benches were not searched for ryoql names.
+
+- Review round (28 Nov), changes other sheets need and this sheet cannot make: inbound/lint and inbound/validate
+  already name `ryo_ryoql::RyoQlQuery` (revised in the same round); needs edges/sdk: drop the "NOT on the ryoql listing" notes on its seven
+  re-exports and `RyoQlQuerySchemaError` (the `TryFrom` error is `QueryBundleError`); needs domain/relations:
+  `HostedRelation`, `RelationName`, `Relation` (named here) on its listing (review B1).
+- Whether `PhysicalPlan::shape(emit node)` gives exactly the headings `Checked::Lowered.headings` gives today (column
+  names and order for every Ruff, Oxlint and Clippy rule) is not checked; decision 1 (a) assumes it.

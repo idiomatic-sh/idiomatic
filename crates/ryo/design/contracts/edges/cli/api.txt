@@ -14,7 +14,9 @@
 # No other crate may import ryo_cli (Tastemaker rule import-directions forbids `ryo_cli::*`); its public items exist for
 # its own binary and its own integration tests.
 # No layout word appears in any signature. No line names a ryo_table type.
-# STATUS: drafted 28 Nov. Not reviewed, not agreed.
+# STATUS: drafted 28 Nov. Not reviewed, not agreed. Revised after review.md (28 Nov): `query run` prints the finished
+# `ryo_lint::RunReport` that `LintUseCase::rows` answers and reads `ryo_lint::RowLimit::DEFAULT` (B8); it asks validate
+# to word an `Unrunnable` rule (review B); `query validate` hands validate the language port (review B).
 # COUNT: 58 public items (2 traits, 31 functions, 25 structs and enums) and 24 public modules, as on the tip less
 # `linked_connections` and `linked_sdk` and plus `linked`; main had 58 items and 24 modules, the tip 59 and 24 (sheet
 # sections 2 and 3). Tags: 7 [changed] lines (edge_at, resources::run, Edge, query run's run, three Remedy impls), 1 [new]
@@ -59,7 +61,7 @@ pub ryo_cli::resources::query::QueryCommand::Run(ryo_cli::resources::query::run:
 pub ryo_cli::resources::query::QueryCommand::Validate(ryo_cli::resources::query::validate::command::ValidateArguments)  [perf]
 pub fn ryo_cli::resources::query::run(ryo_cli::resources::query::QueryCommand, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  [perf]
 pub struct ryo_cli::resources::query::run::command::RunArguments  [perf]
-pub fn ryo_cli::resources::query::run::command::run(ryo_cli::resources::query::run::command::RunArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  [changed: calls inbound/lint's `LintUseCase::rows` over a `LintUseCaseImpl` the command composes (decisions 1 and 2) in place of `ryo_sdk::query::run`; `--limit`'s default is the command's own private `DEFAULT_LIMIT = 20` in place of core's constant; signature unchanged]
+pub fn ryo_cli::resources::query::run::command::run(ryo_cli::resources::query::run::command::RunArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  [changed: calls inbound/lint's `LintUseCase::rows` over a `LintUseCaseImpl` the command composes (decisions 1 and 2) in place of `ryo_sdk::query::run`; the command builds `ryo_lint::RunRequest` from its arguments and prints the `RunReport` it gets back, shaping nothing (review B8); an `Unrunnable` rule is worded by asking inbound/validate, as the SDK does (review B); `--limit`'s default is `ryo_lint::RowLimit::DEFAULT` (20) in place of core's constant; signature unchanged]
 pub struct ryo_cli::resources::query::validate::command::ValidateArguments  [perf]
 pub fn ryo_cli::resources::query::validate::command::run(ryo_cli::resources::query::validate::command::ValidateArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  [perf]
 pub enum ryo_cli::resources::relation::RelationCommand  [perf]
@@ -158,28 +160,29 @@ pub const fn ryo_cli::cases::selects(bool) -> ryo_cli::cases::Selection  [perf]
 
 # ---- named here, owned by another sheet (not defined in this crate; listed so check-types can find the owner) ----
 # ryo_language::{RootPath, Languages, LanguageConnection}                     outbound/language (drafted)
-# ryo_corpus::{SkippedDirectories, factory::ignore, factory::globset}         outbound/corpus (drafted)
-# ryo_scheduler::{WorkerCount, WorkersAsked, workers_to_start, rayon}         outbound/scheduler (api.txt only; no sheet yet)
+# ryo_corpus::{SkippedDirectories, CorpusListing, CorpusFile, factory::ignore, factory::globset}   outbound/corpus (drafted; `ignore` is called in
+#                                                                             the per-request corpus factory handed to `LintParts`, review B7)
+# ryo_scheduler::{WorkerCount, WorkersAsked, workers_to_start, rayon}         outbound/scheduler (drafted)
 # ryo_cache::memory                                                           outbound/cache (drafted)
 # ryo_store::Stores                                                           outbound/store (drafted; UNPROVEN, implements ryo_table::TablePort)
-# ryo_lint::{LintUseCase, LintUseCaseImpl, LintParts, LintRequest, Rule, RowLimit, RowsReport, Slot, Cell, Unread,
+# ryo_lint::{LintUseCase, LintUseCaseImpl, LintParts, RunRequest, RunReport, Heading, Row, RowLimit, Slot, Cell, Unread,
 #            LintError, MemoryBudget, memory::sysinfo}                        inbound/lint (drafted)
 # ryo_validate::{ValidateUseCase, ValidateUseCaseImpl, ValidateRequest, ValidateReport, ValidateError}
 #                                                                             inbound/validate (drafted)
 # ryo_describe::{ListRelationsUseCase, DescribeRelationUseCase, ListOperatorsUseCase, DescribeOperatorUseCase, their
 #               Impls, requests, reports and errors}                         inbound/describe (drafted)
-# ryo_relations::KindVocabularies; ryo_operators::CatalogUseCaseImpl           composed by query validate and the operator commands
+# ryo_language::LanguagePort (implemented by Languages); ryo_operators::CatalogUseCaseImpl   composed by query validate and the operator commands
 # ryo_programs::LoadUseCaseImpl; ryo_ryoql::{CheckUseCaseImpl, ParseUseCaseImpl, syntax::winnow, catalog::language};
 # ryo_plan::{LowerUseCaseImpl, RuleId}; ryo_operators::{PlanUseCaseImpl, RunUseCaseImpl, CompareUseCaseImpl};
 # ryo_screen::Screen; ryo_execute::ScanUseCaseImpl; ryo_project::CrossFileUseCaseImpl   (drafted; composed by query run only)
 # ryo_relations::{location, Locatedness, UNLOCATED}; ryo_table::ByteSpan      domain/relations, domain/table (private use in output)
-# the nine languages' `linked() -> ryo_language::LanguageConnection`          languages sheet (NOT YET WRITTEN; Appendix A 3.21)
+# the nine languages' `linked() -> ryo_language::LanguageConnection`          languages sheet (drafted)
 
 # NO LONGER PUBLIC
 pub fn ryo_cli::linked_connections() -> Vec<ryo_core::outbound::language::factory::LanguageConnection>  -- (main and tip, feature `fixtures`) replaced by `ryo_cli::linked`
 pub fn ryo_cli::linked_sdk() -> ryo_sdk::linter::Languages  -- (tip only, feature `fixtures`) replaced by `ryo_cli::linked`; the command line no longer names the SDK in its library
 # Not public today and staying private, listed because the draft changes them: `languages::{linked, skipped, connections}`
 # (three lists -> one, decision 4); `output::schemas::RowsSchema`, which implements core's `RowSinkPort` at the tip, becomes
-# the command's private writer of a `ryo_lint::RowsReport` (the port leaves core and is not lint's: lint sheet decision 5);
+# the command's private writer of a `ryo_lint::RunReport` (the port leaves core and is not lint's: lint sheet decision 5);
 # `resources::query::run::rendering::write` (the SDK report -> core's `LentCell` copy) goes; every `composition.rs`
 # changes what it builds (sheet section 5).

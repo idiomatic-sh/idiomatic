@@ -1,5 +1,6 @@
 # languages/{python, typescript, rust, go, html, css, markdown, json, toml}
-STATUS: drafted (28 Nov 2026; not reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.23.
+STATUS: drafted (28 Nov 2026; reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.23.
+Revised after review.md (28 Nov): the IMPORTS line holds because decision 4 (a) is taken (the language listing now re-exports every name a language writes, review B10), `KindSet` is the store's and the conformance kit is on the language listing (the two cross-sheet gaps closed), the run's layer is `ryo_symbols::Dictionary`, and the crate-internal traits the review's ledger section D sends here are named.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). B133 = f0219b3b3 (cited for the
 line and test counts the brief asks for, and where something existed only there). Read only through
@@ -212,7 +213,8 @@ it). Python's fills now under `inbound/contracts/parse/readers/` move to `inboun
 (1,456 sites), `ryo::{fills, reads, link}!` -> `ryo_language::{fills, reads, link}!`; the walk writes the store's tree
 through `ryo_table::TreeWrite` where it writes `NodeTableBuilder` today (each language's 1 to 2 crate-internal writer traits
 keep their shape, their sink changes); a filler's rows go to `&mut impl Rows<Row>` instead of `&mut dyn Rows<Row>` (the
-generated code, no hand edits); `FileWords` becomes the run's `SymbolLayer` if the symbols sheet's decision 3 is taken.
+generated code, no hand edits); `FileWords` becomes the run's `Dictionary` layer if the symbols sheet's decision 3 is
+taken.
 The 47 crate-internal traits stay crate-internal (the ledger's fate: carried).
 
 **5d. Test support** (behind `fixtures`, same in all nine, decision 2): `cases` as today; `fixtures::expected() ->
@@ -278,10 +280,13 @@ IMPORTS: language
 CROSSED: per file
 - **Imports.** Today the SDK in all nine (tip line 22), and python `relations` optionally against that rule. Drafted: the
   language contract only (owner: "a language crate imports the language contract, not the SDK", engine/STATE.md:11655;
-  Appendix A 2: languages import `outbound/language`, "and through it the catalog's words"). So `ryo_language` must
-  re-export the names a language writes (the catalog's relation, column and row names, `Count`, `KindBits`, `CellWord`,
-  `SymbolLayer`, `Demand`, the store's tree writer), as the SDK does today with 195 re-export lines; the outbound/language
-  listing does not say so yet (decision 4). The rule at tip line 22 gets a new version naming `idiomatic-sh-ryo-language`;
+  Appendix A 2: languages import `outbound/language`, "and through it the catalog's words"). `ryo_language` re-exports
+  the names a language writes (the catalog's relations, columns, rows and `each_relation!`; `Count`, `KindBits`,
+  `CellWord` and the table's traits; the run's `Dictionary`; `Demand` and the render types; the store's `FileTree`,
+  `FileTreeWriter` and `KindSet`): 37 `pub use` lines in the language listing's section 4b, as the SDK does today with
+  195. This listing writes each name by its defining crate (so `check-types.py` can check it); in the code each is
+  written `ryo_language::<Name>`. That is what makes `IMPORTS: language` true (review B10 found the listing naming
+  `ryo_store`, `ryo_relations`, `ryo_symbols`, `ryo_table` against a line that says `language`). The rule at tip line 22 gets a new version naming `idiomatic-sh-ryo-language`;
   `provider-imports` (185) a new version allowing `ryo_language::*`.
 - **No layout word in a signature.** The product surface names only `LanguageConnection` and python's settings. Python's
   walk fixtures name the tree as the store's opaque type.
@@ -319,7 +324,7 @@ Example: a filler names `languages::Annotates`, `CatalogRelation`, `Count`, `Fil
 through the SDK. Options: (a) the language crates depend on `language` only and it re-exports the catalog, table, symbols,
 operators and store names its signatures use; (b) each language depends on `language`, `relations`, `table`, `symbols`,
 `operators` and `store` directly. Why: (a) is the owner's words and Appendix A; (b) makes five more edges to hold. **My
-pick:** (a); the outbound/language listing gains a re-export section (it is that sheet's change, not this one's).
+pick:** (a). **Taken in this revision:** the outbound/language listing has the re-export section (its 4b and its decision 8).
 
 **5. The 30 comment-only files go with the move.**
 Example: `domain/binding_resolution/service.rs` (8 lines, a doc comment), named by perf rows 31 and 44 as where a gain lives.
@@ -335,9 +340,19 @@ the work order do not carry empty files. **My pick:** yes, listed `left-behind` 
 - Whether the four manifest cases python lost (7dac50ba0e) test behaviour the walk's notes now give.
 - Asymptote locks that may key on the deleted provider benches; the benchmarks sheet's question.
 - Whether python's `settings` dir (43 lines) holds public items (only `settings.rs` was counted).
-- What `ryo_language` must re-export exactly (decision 4): not enumerated name by name.
-- Cross-sheet: `KindSet` (python's `walked_structured`) is defined by no sheet; the conformance kit (`Fixtures`,
-  `ConfiguredFixture`, `conformance`) moves to `ryo_language` by outbound/language 5c but is not in its listing.
+- What `ryo_language` must re-export: enumerated on its listing (37 lines, the 80-relation family as one), from the
+  names this listing and the nine languages' imports use; whether the nine name anything else of the SDK's 195
+  re-exports was not checked line by line.
+- Closed in this revision: `KindSet` is defined on the store listing with the tree it configures (a language-owned
+  `KindSet` would make the store import the language, which imports the store); the conformance kit (`Fixtures`,
+  `ConfiguredFixture`, `conformance`) has its lines on the language listing.
+- Ledger (review.md section D, "named ... to confirm"): these crate-internal traits are this sheet's, not the sheets the
+  ledger names, fate carried: the four syntax adapters' `Output` writers, markdown's `Tree`, python's `Shape`, rust's
+  `Cell`, rust's `JobSchedulingPort` (the scheduler sheet's decision 5 leaves it in rust); rust's fixture `Run` and
+  `CacheKey` are source text the rust language reads in its tests (section 2), fate "fixture". Needs ledger.tsv: the
+  sheet column of those rows.
+- Same-layer imports (review B10): this sheet's only edge is to `language`, which Appendix A 2 allows; the store edge
+  is the language listing's (its decision 7).
 - The language spec's "unwritten scaffolds" exclusion (tip line 184): who is held by which placement was read from the
   comment, not from Tastemaker's own resolution.
 - No `tm check`; no compile of any draft line.

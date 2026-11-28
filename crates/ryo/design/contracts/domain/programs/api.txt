@@ -8,12 +8,12 @@
 # Owns: a request's rules prepared to run, once, frozen, and read by every worker. Parsing is ryoql's, lowering and the
 # file/cross-file cut are plan's, binding steps to kernels is operators', the dictionary is symbols'; programs calls
 # each once per load and keeps what they made. No layout word appears in any signature (no Rc, Vec of rows, column).
-# Names this listing borrows from a sheet NOT YET WRITTEN (domain/plan): ryo_plan::LowerUseCase, ryo_plan::KindVocabulary,
-# ryo_plan::RuleCut. They are the working names of PLAN.md Appendix A 3.6; the plan sheet decides them.
+# Names borrowed from domain/plan: ryo_plan::{LowerUseCase, RuleCut} (both on its listing since the review round). One
+# language's kind vocabulary is ryo_relations::KindVocabulary, beside KindVocabularies (plan sheet 5d; review B1).
 # STATUS: drafted 28 Nov. Not reviewed, not agreed. No line names a table type except through ryo_table::Shape and
 # ryo_table::ColumnNumber (data only), so the table spike does not gate this listing.
 # COUNT: 29 public items (1 trait, 1 trait method, 7 inherent functions, 17 structs, 3 enums) plus 13 enum variants and
-# 5 impl lines. Main has 49 for the concept (plus 4 in the port it was handed), the tip 42 (sheet section 5g).
+# 5 impl lines: 46 listing lines. Main has 49 for the concept (plus 4 in the port it was handed), the tip 42 (sheet 5g).
 
 # ---- the call it offers (once per lint call; never per file) ----
 pub trait ryo_programs::LoadUseCase: Send + Sync  [changed: build 133's `LoadUseCase` (engine) kept; main's two calls `CompileRulesUseCase` and `PrepareUseCase` (execution) are this one call]
@@ -27,7 +27,7 @@ pub struct ryo_programs::LoadUseCaseImpl<P, L, O>  [changed: 133 `LoadUseCaseImp
 # ---- what a caller hands in: the rules, the host's declared relations and the linked languages, as data ----
 pub struct ryo_programs::DeclaredRelation { pub name: ryo_relations::RelationName, pub shape: ryo_table::Shape }  [changed: the tip's `source::FileRelation` a language declares (`Source::declarations`), read per worker in `bind`]
 pub struct ryo_programs::LanguageNumber(pub u32)  [new]
-pub struct ryo_programs::LinkedLanguage { pub vocabulary: ryo_plan::KindVocabulary, pub supplies: Vec<(ryo_relations::Relation, ryo_programs::Supply)>, pub declares: Vec<ryo_programs::DeclaredRelation> }  [new]
+pub struct ryo_programs::LinkedLanguage { pub vocabulary: ryo_relations::KindVocabulary, pub supplies: Vec<(ryo_relations::Relation, ryo_programs::Supply)>, pub declares: Vec<ryo_programs::DeclaredRelation> }  [new: the load's data about one linked language; outbound/language fills it from its connection (decision 5)]
 pub struct ryo_programs::LoadRequest<'a> { pub packs: &'a [ryo_programs::PackSource<'a>], pub hosted: &'a [ryo_relations::HostedRelation], pub languages: &'a [ryo_programs::LinkedLanguage] }  [changed: 133 `LoadSource::Plans(SelectedRules, StatisticsBytes, LoadGiven)` and main `CompileRequest { rules, hosted, vocabularies }`: texts instead of compiled plans, no statistics, the host's relations as declarations (their rows arrive per file through operators' `PlanInputs::hosted`)]
 pub struct ryo_programs::ObservedInput { pub name: ryo_ryoql::ObservationName, pub columns: ryo_table::Shape, pub producers: Vec<ryo_programs::Producer> }  [changed: the tip's `lower::Observation { name, columns, producers }`]
 pub struct ryo_programs::PackSource<'a> { pub fragments: &'a [ryo_ryoql::FragmentText], pub rules: &'a [ryo_programs::RuleSource<'a>] }  [changed: the tip groups queries by `Query.modules` (one module catalog) in `Schedule::prepare_many`; a pack is one catalog and its rules]
@@ -60,14 +60,14 @@ impl core::clone::Clone for ryo_programs::Programs  [new]
 impl core::fmt::Debug for ryo_programs::Programs  [133]
 pub fn ryo_programs::Programs::accepted(&self) -> &[ryo_operators::RuleOrdinal]  [changed: 133 `EnginePort::accepted(&self, programs: &Programs) -> Vec<SelectedRuleOrdinal>` as a borrowed read on the set]
 pub fn ryo_programs::Programs::cut(&self, ryo_operators::RuleOrdinal) -> &ryo_plan::RuleCut  [new]
-pub fn ryo_programs::Programs::emit(&self, ryo_operators::RuleOrdinal) -> &ryo_programs::RuleEmit  [changed: 133 `EnginePort::columns(&self, &Programs) -> Vec<RuleColumns>` and the tip's `Plan.emits`; the columns themselves are `PhysicalPlan::shape(emit.node)`, not a second copy]
+pub fn ryo_programs::Programs::emit(&self, ryo_operators::RuleOrdinal) -> &ryo_programs::BoundEmit  [changed: 133 `EnginePort::columns(&self, &Programs) -> Vec<RuleColumns>` and the tip's `Plan.emits`; the columns themselves are `PhysicalPlan::shape(emit.node)`, not a second copy]
 pub fn ryo_programs::Programs::plan(&self) -> &ryo_operators::PhysicalPlan  [new]
 pub fn ryo_programs::Programs::reads(&self, ryo_operators::RuleOrdinal, ryo_programs::LanguageNumber) -> Result<&ryo_programs::RuleReads, &ryo_programs::RuleRefusal>  [new]
-pub fn ryo_programs::Programs::symbols(&self) -> &ryo_symbols::FrozenSymbols  [new]
+pub fn ryo_programs::Programs::symbols(&self) -> &ryo_symbols::FrozenDictionary  [new]
 pub struct ryo_programs::Programs  [changed: 133 `Programs(pub(crate) ProgramsEngine)` (opaque, per language) and main `PreparedExecutionProgram { parts }` (opaque, Arc); now Send + Sync with no Rc, no lock and nothing filled lazily]
+pub struct ryo_programs::BoundEmit { pub node: ryo_operators::PlanNodeId, pub subject: ryo_table::ColumnNumber, pub key: Box<[ryo_table::ColumnNumber]> }  [changed: one entry of the tip's `emits: Vec<(String, usize, String, Vec<String>)>`, the subject and key named by column number, not by text; named `BoundEmit` (review B3) because plan's `RuleEmit` is the written-or-not emit of the plan, a different concept]
 pub struct ryo_programs::FilledRead { pub relation: ryo_relations::Relation, pub demand: ryo_operators::Demand }  [new]
-pub struct ryo_programs::RuleEmit { pub node: ryo_operators::PlanNodeId, pub subject: ryo_table::ColumnNumber, pub key: Box<[ryo_table::ColumnNumber]> }  [changed: one entry of the tip's `emits: Vec<(String, usize, String, Vec<String>)>`, the subject and key named by column number, not by text]
-pub struct ryo_programs::RuleReads { pub filled: Box<[ryo_programs::FilledRead]>, pub declared: Box<[ryo_relations::RelationName]>, pub tree: Box<[ryo_programs::TreeNeed]> }  [new]
+pub struct ryo_programs::RuleReads { pub filled: Box<[ryo_programs::FilledRead]>, pub declared: Box<[ryo_relations::RelationName]>, pub tree: Box<[ryo_programs::TreeNeed]>, pub hosted: Box<[ryo_operators::HostedNumber]> }  [new: `hosted` lists the host relations the rule reads, its producers' included; a rule reading none is request-invariant, which is what main's `ProducerPartitions` answered (ledger row 72)]
 pub enum ryo_programs::TreeNeed  [new]
 pub enum ryo_programs::TreeNeed::Fields  [changed: the tip's `Bound.reads_fields`]
 pub enum ryo_programs::TreeNeed::Words  [changed: the tip's `Bound.projects_words`]
@@ -118,6 +118,8 @@ pub type ryo_executor::check_session::shared::Aliases = HashMap<String, String> 
 pub fn ryo_executor::check_session::shared::ReaderPlan::{add, append, plan, finish}  -- four methods, same
 pub fn ryo_executor::check_session::kinds::unknown(&FinishPlan, impl FnOnce() -> Vec<(String, Vec<String>)>) -> Option<Refusal>  -- inside load over plan's kind check
 pub type ryo_executor::check_session::refusal::Planned = Result<Program, Refusal>  -- `LoadedRules`
+pub trait ryo_execution_domain::domain::source_partitions::types::ProducerPartitions  -- ledger row 72 (main): per rule, whether a hosted relation, parameter, relation or observation is request-invariant. Replaced by `RuleReads.hosted` (parameters are fixed by the load, relations are the file's, observations are producers of the same load folded into the list) and plan's `RuleCut`
+pub trait ryo_benchmark::outbound::engine::interface::EnginePort  -- ledger rows 27, 187 (main and tip): the benchmark crate's port; its fate is the benchmarks sheet's (review sections C, D), not this one's
 pub struct ryo_executor::check_session::replay::batch::Admission { pub id, pub contract, pub project_bases, pub closed, pub file_cells, pub sliced_host, pub file_inventory, pub layout, pub cut }  -- `cut` and `contract` are `Programs::cut` (plan's `RuleCut`), at load; the host-file fields are execute's
 pub fn ryo_executor::check_session::replay::batch::Admission::prepare(usize, &Program, &[Hosted], &Catalog, &Patterns) -> Result<Admission, Refusal>  -- its per-rule typing (103 ms of Python start-up) is operators' `plan` once per merged node
 pub fn ryo_executor::check_session::replay::batch::Batch::prepare_rules(&mut self, Vec<(Query, Parameters)>)  -- `load`

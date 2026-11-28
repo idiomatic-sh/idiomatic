@@ -4,14 +4,16 @@
 # Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
 # Quotes with @<rev>:<path>:<line> are in the sheet, sections 2, 3 and 5; this listing carries only the tag.
 # Types named from other sheets (never redefined here): ryo_language::{LanguageConnection, WalkUseCase, ProjectUseCase,
-# FileFacts, WalkError, FactAnswer, FixedNamesError} and ryo_language::contract::{Fixtures, ConfiguredFixture} (outbound/language; the kit
-# moves there by its 5c, its listing does not list the kit yet); ryo_relations::{Relation, Column}; ryo_table::{Count,
-# CellKind} and ryo_store::FileTree (UNPROVEN until domain/table/spike.md passes); ryo_symbols::SymbolLayer (symbols
-# decision 3; refused, the lines read today's FileWords). `ryo_language::KindSet` is written where it is today (node_table);
-# no sheet defines it yet (outbound/language sends node_table to table and store, neither lists KindSet): a cross-sheet gap.
+# FileFacts, WalkError, FactAnswer, FixedNamesError} and ryo_language::contract::{Fixtures, ConfiguredFixture}
+# (outbound/language, the kit now on its listing); ryo_relations::{Relation, Column}; ryo_table::{Count, CellKind} and
+# ryo_store::{FileTree, KindSet} (UNPROVEN until domain/table/spike.md passes); ryo_symbols::Dictionary (the run's layer;
+# symbols decision 3, if refused the lines read today's FileWords).
+# Paths name the DEFINING crate so the listings can be checked by machine; a language crate imports `ryo_language` alone
+# and reaches every relations, table, symbols, operators and store name through its re-exports (the language listing's
+# section 4b; sheet decision 4 (a), taken). So IMPORTS is `language` (review B10).
+# STATUS: drafted, revised after review.md (28 Nov). Not agreed by the owner.
 # A language implements ryo_language::WalkUseCase (with Fillers, through ryo_language::fills!) and
 # ryo_language::ProjectUseCase; those impls are not listed here (they are the outbound/language contract).
-# Not agreed by the owner.
 
 # ---- 1. the product surface: what an edge links (15 items) ----
 pub fn ryo_css::linked() -> ryo_language::LanguageConnection  [changed: was `-> ryo::languages::Language` (the SDK's); made by ryo_language::link!(name, walk: .., project: ..), the `parse:` argument gone]
@@ -88,14 +90,14 @@ pub fn ryo_python::fixtures::grown::grown_source(ryo_python::fixtures::grown::Gr
 pub fn ryo_python::fixtures::grown::pieces(ryo_python::fixtures::grown::GrownShape, ryo_table::Count) -> ryo_table::Count  [changed: `Count` is the table's]
 pub fn ryo_python::fixtures::walking::column_kinds(ryo_relations::Relation) -> &'static [ryo_table::CellKind]  [perf]
 pub fn ryo_python::fixtures::walking::declared_keys(ryo_relations::Relation) -> Vec<(ryo_relations::Column, usize, ryo_table::CellKind)>  [perf]
-pub fn ryo_python::fixtures::walking::walk_words<W: ryo_language::WalkUseCase>(&W) -> Result<ryo_symbols::SymbolLayer, ryo_language::FixedNamesError>  [changed: FileWords becomes the run's SymbolLayer]
+pub fn ryo_python::fixtures::walking::walk_words<W: ryo_language::WalkUseCase>(&W) -> Result<ryo_symbols::Dictionary, ryo_language::FixedNamesError>  [changed: FileWords becomes the run's Dictionary layer]
 pub fn ryo_python::fixtures::walking::walked<W: ryo_language::WalkUseCase>(&W, &str, &[u8], &[ryo_relations::Relation], &mut ryo_store::FileTree, &mut W::Scratch, &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  [changed: `&mut NodeTable` becomes the store's tree]
 pub fn ryo_python::fixtures::walking::walked_keys(&ryo_store::FileTree) -> ryo_python::fixtures::walking::Keys  [changed: `&NodeTable` becomes the store's tree]
 pub fn ryo_python::fixtures::walking::walked_own_count(&ryo_store::FileTree) -> usize  [changed: as walked_keys]
 pub fn ryo_python::fixtures::walking::walked_own_keys(&ryo_store::FileTree) -> ryo_python::fixtures::walking::Keys  [changed: as walked_keys]
 pub fn ryo_python::fixtures::walking::walked_placements(&ryo_store::FileTree, &ryo_python::fixtures::walking::Keys) -> Vec<ryo_python::fixtures::walking::Placement>  [changed: as walked_keys]
-pub fn ryo_python::fixtures::walking::walked_rows(&mut ryo_language::FileFacts<'_>, &ryo_python::fixtures::walking::Keys, ryo_relations::Relation, &mut ryo_symbols::SymbolLayer) -> (Vec<Vec<ryo_python::fixtures::walking::Seen>>, ryo_language::FactAnswer)  [changed: FileWords becomes SymbolLayer]
-pub fn ryo_python::fixtures::walking::walked_structured<W: ryo_language::WalkUseCase>(&W, &str, &[u8], &[ryo_relations::Relation], &mut ryo_store::FileTree, &mut W::Scratch, Option<&[ryo_language::KindSet]>, &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  [changed: as walked]
+pub fn ryo_python::fixtures::walking::walked_rows(&mut ryo_language::FileFacts<'_>, &ryo_python::fixtures::walking::Keys, ryo_relations::Relation, &mut ryo_symbols::Dictionary) -> (Vec<Vec<ryo_python::fixtures::walking::Seen>>, ryo_language::FactAnswer)  [changed: FileWords becomes the run's Dictionary layer]
+pub fn ryo_python::fixtures::walking::walked_structured<W: ryo_language::WalkUseCase>(&W, &str, &[u8], &[ryo_relations::Relation], &mut ryo_store::FileTree, &mut W::Scratch, Option<&[ryo_store::KindSet]>, &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  [changed: as walked; `KindSet` moves with the tree to the store (its listing), reached through ryo_language's re-export]
 pub struct ryo_python::fixtures::walking::ElementKey  [perf]
 pub struct ryo_python::fixtures::walking::Keys(pub Vec<ryo_python::fixtures::walking::ElementKey>)  [perf]
 pub struct ryo_python::fixtures::walking::Placement  [perf]

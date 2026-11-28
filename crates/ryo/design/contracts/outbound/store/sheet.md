@@ -1,6 +1,7 @@
 # outbound/store
-STATUS: drafted (28 Nov 2026; not reviewed, not agreed). Every line that names a table type is UNPROVEN until
+STATUS: drafted (28 Nov 2026; reviewed, not agreed). Every line that names a table type is UNPROVEN until
 `domain/table/spike.md` records a pass; that file does not exist yet.
+Revised after review.md (28 Nov): the false "held by Asymptote" claim replaced by the lock to add (B9), the fill sink crosses once per column (the table listing dropped `TableFill::row`), `KindSet` and the structured tree writer added with the tree (B1), the stale `Tree` note and check notes fixed, and the outbound-to-outbound import of `scheduler` recorded for the owner as decision 6 (B10).
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). Read only with
 `git -C /workspaces/idiomatic-public-benchmark show "REV:PATH"`. `X` below is `crates/ryo/crates/executor/src` at TIP.
@@ -210,12 +211,13 @@ languages; the tip has none), so perf row 37 has no gate at the tip. The tip's p
 measured policy (size classes, a total-cell budget per worker) but with no test of its own.
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
-`api.txt` beside this sheet: **7 types and 4 inherent functions a caller names** (`Stores`, `Stores::new`,
+`api.txt` beside this sheet: **8 types and 5 inherent functions a caller names** (`Stores`, `Stores::new`,
 `Stores::worker`, `Store`, `WorkerTable`, `WorkerReader`, `WorkerWriter`, `FileTree`, `FileTree::writer`,
-`FileTreeWriter`, `FileTreeWriter::finished`), plus 9 `impl` lines and 33 method lines that are the table listing's
-traits implemented (53 lines before `# NO LONGER PUBLIC`). On main: 23 public (the facts port) plus 19 crate-internal
-(`kept_room`). On the tip: 160. (The language sheet names the tree `ryo_store::Tree`; it is `FileTree` here, a name
-chosen so that one file's tree is not mistaken for the table listing's `TreeRead`/`TreeWrite` concept.)
+`FileTree::structured_writer`, `FileTreeWriter`, `FileTreeWriter::finished`, `KindSet`), plus 9 `impl` lines and 32
+method lines that are the table listing's traits implemented (54 lines before `# NO LONGER PUBLIC`). On main: 23 public
+(the facts port) plus 19 crate-internal (`kept_room`). On the tip: 160. The tree is `FileTree` here and on the language
+and languages listings (review section B: settled), a name chosen so that one file's tree is not mistaken for the table
+listing's `TreeRead`/`TreeWrite` concept.
 
 **The claim it starts from.** Appendix A 3.12 (`PLAN.md:1349-1359`): `impl TablePort for Store`, TreeRead/TreeWrite
 for its node table, and `pub fn store(budget: MemoryBudget, workers: WorkerCount) -> Store`, "one per worker".
@@ -258,7 +260,8 @@ and replaces its row-shaped words with the table listing's.
   `Rc<Index>` with public fields on 18 lines naming `Index::build`, `table_index` or `fact_list` (two of them the definitions).
 - `WorkerWriter`: `TableWrite` for computed tables, and **`TableFill` for a language's fill**. That replaces the
   language's `FilledColumns(pub Vec<FilledColumn>)`: `FactSource::fill(.., out: &mut FilledColumns)` becomes a fill
-  into the store's writer (the language sheet decides `&mut dyn TableFill` or generic), and `finish()` gives a
+  into the store's writer (the language listing holds it as `&mut dyn TableFill`, crossed once per column: `TableFill`
+  has only `column` since review.md), and `finish()` gives a
   `WorkerTable` that `read` lends in place. This is how perf row 25 ("provider columns lent without a copy") is kept:
   the filled columns are the store's own from the start, so there is nothing to borrow. One copy remains with the
   drafted `TableFill::column(&mut self, &[CellWord])`: the language gathers a column in its own buffer and the store
@@ -270,6 +273,16 @@ and replaces its row-shaped words with the table listing's.
   raw columns (`kind_codes`, `starts`, `ends`, `parent_ids`, `field_codes`, read by `FileVersion` today) and its
   indexes (`FileVersion.by_start`, `by_end`, `by_line`) go inside `FileTree`; the table listing's `TreeRead` does not
   yet answer "the elements starting at an offset" or "on a line", which `FileVersion` serves today (section 11).
+- `KindSet` and `FileTree::structured_writer` (review B1: `KindSet` was named by the languages listing and defined
+  nowhere): the tree writer's other opening, which also records each element's nearest enclosing element whose kind is
+  in a given set, and the set it takes:
+  ```
+  pub struct KindSet(pub [u64; 4]);  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:97
+  pub fn structured<'t>(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:97
+  ```
+  Its one caller is python's walk fixture (`walked_structured`). The review lists `KindSet` under the language
+  listing; it is here instead because it configures the store's own writer, and a language-owned `KindSet` would make
+  the store import the language while the language imports the store (a cycle). The language listing re-exports it.
 
 **The relations sheet's question (typed cells).** Five crates encode a typed cell through `to_bits` / `from_bits`
 (`pub fn to_bits(value: Value) -> Bits {`  `@2a207464c:crates/ryo/crates/relations/src/domain/relations/service.rs:253`,
@@ -279,7 +292,8 @@ typescript and values), and the table listing makes `Value` non-public. **The st
 and gives `CellWord`s; a column's `CellKind` is in the `Shape`. How a node, a file, a span, a number or a flag is
 written as a word is the same for every layout (a row store and a column store write the same word), so it is
 logical, not layout, and belongs beside `CellKind` and `CellWord` in domain/table (as `From`/`TryFrom` conversions),
-which is the relations sheet's own pick. The store's one promise about words is the tip's: it never re-encodes; a
+which is the relations sheet's own lean; review.md (section B) has the owner decide it with the table spike, and
+until then the typed cells stay on the relations listing as a marked group (table decision 4). The store's one promise about words is the tip's: it never re-encodes; a
 packed column decodes to the exact word written (`population.rs:38`, quoted in section 3). Likewise
 `ryo_relations::Words(pub Vec<u64>)` ("values written as numbers so they can leave a file", which the relations
 sheet proposes for this crate) has no caller at the tip (`git grep` finds only its definition); its live concept is
@@ -358,13 +372,15 @@ store, symbols and execute unless decision 5 removes it.
 |---|---|---|
 | the lint images `vec`, `vec_ts`, `vec_rust` (`executor/benches/lint_image`) and `tm`: the Python Ruff, TypeScript Oxlint and Rust Clippy runs and the Tastemaker check, with their case suites and parity | everything here runs on every file (pools, tables, readers, the tree); they name nothing of it: they call the SDK (`idiomatic-sh-ryo-sdk`, feature `bench-hooks`) | unchanged in what they measure; the SDK composes the store (`Stores::new` once; each worker's `Stores::worker()` through lint and execute). They are the measure of "not lost": peak memory (rows 18, 37, 54) and CPU (rows 22, 25, 33, 37) against the kept build-139 images |
 | the `benchmark` crate (`tools/benchmark` after the move) and `benchmark-collector` | no store name (`git grep` for `finish::Table`, `PoolBudget`, `recycle::`, `NodeTable`, `node_table::` finds none) | unchanged |
-| python `fillers` (`crates/ryo/languages/python/benchmarks/provider/performance/fillers/bench.rs`; per relation `ns-per-element`, `growth-percent`, held by Asymptote) | `NodeTable::default()`, `FilledColumns::default()`, `node_table::element_count` through the SDK's `ryo::languages` re-export (bench.rs:13, :54, :57, :79) | `FileTree::default()`, the store's writer as the fill sink, `TreeRead::element_count`: the same measure; the bench takes the store as a dev-dependency (or the SDK re-exports it: the SDK sheet decides) |
+| python `fillers` (`crates/ryo/languages/python/benchmarks/provider/performance/fillers/bench.rs`; per relation `ns-per-element`, `growth-percent`; **no Asymptote lock holds them** and no build target compiles the bench at the tip, benchmarks sheet G11; the lock to add: register it as a `[[bench]]` of the python crate and seed its measures in the `bench` operation's lock, `crates/ryo/.asymptote/operations/`, as benchmarks decision 5 asks before the build) | `NodeTable::default()`, `FilledColumns::default()`, `node_table::element_count` through the SDK's `ryo::languages` re-export (bench.rs:13, :54, :57, :79) | `FileTree::default()`, the store's writer as the fill sink, `TreeRead::element_count`: the same measure; the bench takes the store as a dev-dependency (or the SDK re-exports it: the SDK sheet decides) |
 | operators `kernels`, `graphs` (main only; to be restored by the operators sheet) | build row tables directly (`ryo_values::domain::rows::types::Table`) | build their inputs through `ryo_store::Store` (a dev-dependency of operators; the library's import direction is unchanged), so they time the real layout |
 | the facts bench (main only: `execution_runtime/benches/performance/facts/bench.rs`, `read_keep_and_finish`, 113 lines) | main's store adapters back to back (memory, spill in a directory, spill in the temporary one): two workers fill a few files, keep words, finish | gone at the tip (`861c7de10e`). **Restored** as the store's bench: two workers fill, read, release and pack a few files' tables through `Stores`/`Store`; with a spill adapter (decision 3) it again chooses the fastest by measurement. It times the store alone, which nothing at the tip does |
 
 ## 9. Checks
-IMPORTS: table, scheduler (and symbols only if decision 5 keeps the word translation in the reader)
+IMPORTS: table, scheduler
 CROSSED: per cell
+(and `symbols` only if decision 5 keeps the word translation in the reader. `scheduler` is outbound to outbound:
+decision 6.)
 - **Directions.** outbound imports domain and outbound: `table` (the traits it implements and their types) and
   `scheduler` (`WorkerCount`, `pub struct WorkerCount(pub u32);`
   `@2a207464c:crates/ryo/crates/core/src/outbound/scheduler/types.rs:14`, the scheduler's word for the count; the
@@ -382,7 +398,8 @@ CROSSED: per cell
   caller is generic over the store's type (`S: TablePort`, `impl TreeRead`), so each per-cell call is a static,
   inlinable call across the crate under the release profile (`lto = "fat"`, `codegen-units = 1`), never `dyn`. The
   spike measures exactly this cost; D1 is the fix if it is too high. The language's fill sink is the one place the
-  plan allows `dyn` (`TableFill`), crossed per row or per column of a fill, as `FilledColumns` is pushed today.
+  plan allows `dyn` (`TableFill`), crossed once per column of a fill (its `row` was dropped after review.md, so no
+  `dyn` call per row).
 - **Generics, not `dyn`.** No `dyn` in the listing. Not `Send`: by design (a table is released on its worker).
 - **Review criteria.** 1 (a pool or layout change touches this crate only: today it touches `finish.rs`, `recycle.rs`
   and 35 files reading `.cols`); 2 (one table type, one reader for computed and filled tables, one fill sink instead
@@ -413,8 +430,8 @@ SDK's `query run` (rows.rs:33), checking the process before and after a request.
 Why: Appendix A 3.12 and plan 8.2 list it as store code; the architecture review (B10) and the workshop log (row 11,
 `CRATES-AND-CONTRACTS.md` line 34) place it in the lint use case.
 What we get: the store owns one thing; the memory probe stays a port of the crate that enforces the process budget.
-**My pick:** `MemoryPort` goes to inbound/lint as its own outbound port (with its sysinfo adapter); the lint sheet
-carries it. Nothing of it in this listing.
+**My pick:** `MemoryPort` goes to inbound/lint as its own outbound port (with its sysinfo adapter); the lint listing
+already carries it (review.md section C, lint api.txt:29). Nothing of it in this listing.
 
 **3. Where the pools live, what `release` means, and the spill adapter.**
 Example: the tip keeps them thread-local (`static POOL`, finish.rs:159) and returns columns on `Drop for Table`;
@@ -465,6 +482,15 @@ What we get with symbols decision 3: a filled table is a plain `WorkerTable`, re
 **My pick:** take the symbols sheet's decision 3 and drop the translation from the store; otherwise the table listing
 gains `TablePort::lend(&self, &Self::Table, &Translation) -> Self::Reader<'_>` and this crate imports `symbols`.
 
+**6. Same-layer import: the store imports the scheduler's `WorkerCount`** (review.md B10).
+Example: `Stores::new(ryo_scheduler::WorkerCount)`; `pub struct WorkerCount(pub u32);`
+(`core/src/outbound/scheduler/types.rs:14` at the tip) is the scheduler's word for the count the pool's share divides
+by (perf row 54). Why: PLAN section 4 lets outbound import only domain; Appendix A 2 and `check-graph.py` let outbound
+import outbound. The alternative, a store-owned count, defines the concept twice; a bare `u32` loses the type. What we
+get if ratified: one word for the count, given once by the edge; the edge is acyclic (the scheduler imports no Ryo
+crate). **Review's recommendation, which this draft follows:** the owner ratifies "same-layer imports allowed when
+acyclic" and PLAN 4 says so; otherwise `WorkerCount` moves down to a domain crate both can import, and this edge goes.
+
 ## 11. Not checked
 - The spike: not run (`domain/table/spike.md` absent). Every `impl ryo_table::*` line is UNPROVEN; whether per-cell
   `cell` through the reader costs more than +0.2% instructions is exactly its question.
@@ -488,11 +514,12 @@ gains `TablePort::lend(&self, &Self::Table, &Translation) -> Self::Reader<'_>` a
   sites' files, not read.
 - Main's allocation tests outside operators and language (core, `execution_runtime`, the nine languages): counted, not
   read; whether any of them judged the pool.
-- `cargo` was not run; no `tm check` on a skeleton of this listing. `check-quotes.py` passes on this folder.
-  `check-graph.py` (run 28 Nov) reports `scheduler` as a crate with no sheet, for this sheet as for the project
-  sheet; `check-types.py` reports `Table` and `PoolBudget` as defined here and in domain/table, because both
-  `# NO LONGER PUBLIC` sections list the tip's `finish::Table` and `PoolBudget`: the pool items there (`POOL_CELLS`,
-  `CLASSES`, `take_col`, `PoolBudget`) are this crate's to retire, and the table sheet can drop them.
+- No build was run; no `tm check` on a skeleton of this listing. `check-quotes.py`, `check-graph.py` and
+  `check-types.py` were run over the folder for this revision; `check-types.py` now skips `# NO LONGER PUBLIC`
+  sections, so the tip's `finish::Table` and `PoolBudget` listed there by both this sheet and the table sheet are no
+  longer reported. The pool items (`POOL_CELLS`, `CLASSES`, `take_col`, `PoolBudget`) are this crate's to retire.
+- `structured_writer` was not read beyond its signature and doc; whether the enclosing columns it records are read by
+  any engine code at the tip (only python's fixture opens such a writer) is not checked.
 - Main's facts port: its 9 contract rows were read by name only, its adapters' bodies and the `ColumnsMut` /
   `ColumnsView` it hands out were not read; how the spill adapter decides what to spill was not read; whether
   anything at the tip replaced its `keep`/`finished` other than `World` and `population.rs` was not checked.

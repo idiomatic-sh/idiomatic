@@ -1,5 +1,8 @@
 # edges/cli
 STATUS: drafted (28 Nov; not reviewed, not agreed)
+Revised after review.md (28 Nov): `query run` prints the finished table inbound/lint answers and shapes nothing (B8), it
+asks validate to word an `Unrunnable` rule (review B), `query validate` hands validate the language port, and decision 3
+records the review's recommendation to cut the surface with a new cli spec version.
 
 Folder today `crates/ryo/cli`; package `idiomatic-sh-ryo`; library `ryo_cli`; binary `ryo`. Bead ryo-fmx3.1.13.23.4.22.
 Revisions: MAIN = f4ae3bd802 (release 0.2.0), TIP = 2a207464c (build 139), B133 = f0219b3b3 (not needed on this sheet).
@@ -201,15 +204,20 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   needs it.)
 - `resources::query::run::command::run`: same signature; its body calls inbound/lint instead of the SDK:
   ```
-  let report = lint.rows(request, ryo_lint::RowLimit(limit), &ryo_lint::memory::sysinfo(budget))?;  @new
+  let report = lint.rows(ryo_lint::RunRequest { root, queries, limit }, &ryo_lint::memory::sysinfo(budget))?;  @new
   ```
   where `lint` is a `ryo_lint::LintUseCaseImpl` the command's own `composition.rs` builds from `ryo_lint::LintParts`
   (the factories listed at the end of api.txt: `ryo_programs::LoadUseCaseImpl` over ryoql's parse, plan's lowering and
   operators' plan; `ryo_screen::Screen`; `ryo_execute::ScanUseCaseImpl`; `ryo_project::CrossFileUseCaseImpl`;
-  `ryo_corpus::factory::ignore` and `globset`; `ryo_cache::memory()`, since `query run` keeps nothing; `ryo_scheduler::rayon`
+  a corpus factory closure over `ryo_corpus::factory::ignore` with the build's skipped directories (lint's `LintParts`
+  takes the corpus as a per-request factory, review B7) and `globset`; `ryo_cache::memory()`, since `query run` keeps nothing; `ryo_scheduler::rayon`
   with `workers_to_start(WorkersAsked(0), edge.machine)`; one `ryo_store::Stores` per call with the call's worker count;
-  `ryo_ryoql::CheckUseCaseImpl`). This is main's shape (main composition.rs:23-91) on the new crates. `--limit`'s default
-  becomes the command's own private constant, the value unchanged, as the lint api.txt's NO LONGER PUBLIC list says:
+  `ryo_ryoql::CheckUseCaseImpl`). This is main's shape (main composition.rs:23-91) on the new crates. The command builds
+  nothing of the table: `rows` answers the finished `RunReport` (columns, rows, unread, total, shown; review B8). When
+  `rows` answers `LintError::Unrunnable { id, .. }`, the command asks its composed `ryo_validate::ValidateUseCaseImpl`
+  for the spanned refusal and reports it as `LintError::Rule { id, error }`, as the SDK does (review B: lint answers
+  `Unrunnable`, the edge asks validate; validate decision 3). `--limit`'s default is lint's `RowLimit::DEFAULT`, the
+  value unchanged (20), defined once with the table it limits:
   ```
   pub const DEFAULT_LIMIT: u64 = 20;  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/constants.rs:4
   ```
@@ -220,14 +228,15 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   languages this build links, replacing `linked_connections` and `linked_sdk` (decision 4).
 
 **What the other commands call** (private compositions, against the drafted inbound/validate and inbound/describe
-listings): `query validate` -> `ryo_validate::ValidateUseCaseImpl::new(check, lower, languages.kind_vocabularies())`
+listings): `query validate` -> `ryo_validate::ValidateUseCaseImpl::new(check, lower, languages)` (validate keeps the
+language port, review B)
 with ryoql's `CheckUseCaseImpl` and plan's `LowerUseCaseImpl::new(ryo_operators::CompareUseCaseImpl::new())`;
 `relation list|describe` -> `ryo_describe::{ListRelationsUseCaseImpl, DescribeRelationUseCaseImpl}::new(languages)`,
 `languages` being the one `ryo_language::Languages` (it implements `LanguagePort`); `operator list|describe` ->
 `ryo_describe::{ListOperatorsUseCaseImpl, DescribeOperatorUseCaseImpl}::new(ryo_operators::CatalogUseCaseImpl::new())`.
 At the tip the operator commands call core's unit structs and validate takes core's typecheck and `LanguagePort`.
 
-**Printing `query run`.** The command writes a `ryo_lint::RowsReport` straight to its writer. Core's `RowSinkPort` (one
+**Printing `query run`.** The command writes a `ryo_lint::RunReport` straight to its writer. Core's `RowSinkPort` (one
 production implementor, this crate's `RowsSchema`) leaves core and is not lint's (lint sheet, decision 5); here it becomes
 private code, not a port, and the copy in `rendering.rs` goes. `UNLOCATED` and `location` (relations api.txt lines 192
 and 195) still decide how an absent span prints.
@@ -241,7 +250,7 @@ and 195) still decide how an absent span prints.
   `tests/command_tree.rs` (11) with `surface.txt`, `tests/readme.rs` (1); these are generated or placed by the cli spec.
 - **Restated** (they name a type that moves): `outcome/remedy_test.rs` (8: core's and the SDK's errors become lint's,
   validate's, describe's); `query/run/command_test.rs` (5, with the 45 frozen answers, which must still match byte for
-  byte) and `query/run/schemas_test.rs` (3); `query/validate/*_test.rs` (4); `languages_test.rs` (2: one list).
+  byte; they are now the byte gate of `LintUseCase::rows`'s table, review B8) and `query/run/schemas_test.rs` (3); `query/validate/*_test.rs` (4); `languages_test.rs` (2: one list).
 - **The replay suite** (61 tests): restated only in `base.rs` and `languages.rs`, which call `linked` in place of
   `linked_sdk`. It keeps linting through the SDK's `Linter::new`/`lint` as a dev-dependency, which the allowlist permits
   (decision 5).
@@ -333,14 +342,20 @@ CROSSED: per request
    cross both edges. What we get: one place; both edges only print. My pick: ask the lint sheet to answer the finished
    table from `rows` (columns, rows of `Slot`, total, shown, unread), taking the root and the query texts; this crate
    then prints only. If the owner keeps the SDK draft as it is, this crate carries its own private copy of the shaping
-   (main's split: texts to rules here, as schemas.rs:74-110 did) and nothing in api.txt changes.
+   (main's split: texts to rules here, as schemas.rs:74-110 did) and nothing in api.txt changes. **Settled by review B8:**
+   lint's `rows` takes `RunRequest { root, queries, limit }` and answers the finished `RunReport`; the SDK re-exports it
+   under the names users write; this crate prints.
 3. **Keep the surface the cli spec writes (58 items), or cut it with a new spec version.** Example: `output::present`,
    `timings::install`, `outcome::remedy::Remedy` and the six `command::run` are `pub` because the spec's templates write
    them so, and the generated contract tests name `ryo_cli::resources::command()` (command_line.rs:14). The smallest
    surface the callers need is 3 items (`resources::run`, `resources::command`, `edge_at`) plus test support. Why: the
    spec is shared by Ryo's, Tastemaker's and Asymptote's command lines; changing it is a new version of a shared
    definition for all three. What we get by keeping: no Tastemaker work, and no cost to modularity, since no crate may
-   import `ryo_cli`. My pick: keep it; do not cut a spec version for this build.
+   import `ryo_cli`. My pick was: keep it; do not cut a spec version for this build. **The review recommends the
+   opposite** (section C, cli row: "smallest need is 3 items; the spec templates force the rest: cut with a new spec
+   version"). You decide. The listing stays at 58 items until a new `idiomatic.arch/cli` version exists, because the
+   generated contract tests name the tree by path; with that version it cuts to `resources::run`, `resources::command`,
+   `edge_at` and the test support, and Tastemaker's and Asymptote's command lines take the same version.
 4. **One language list.** Example: `linked()` (languages.rs:25), `linked_connections()` (:40), `linked_sdk()` (:72) and
    `skipped()` (:97), all written by `build.rs`. Why: three lists of one thing, two of them public for tests. What we get:
    one `connections()` building `ryo_language::Languages`, the skips read from each connection's walk engine
@@ -372,5 +387,9 @@ CROSSED: per request
 - The replay suite's 61 tests one by one: counted, and their crate paths counted, not read.
 - Whether `ryo_store::Stores` implements `ryo_table::TablePort` as `LintParts` needs: the store sheet's claim; UNPROVEN
   until the table spike passes.
+- The review's count for this crate is 122 (its `pub`/`impl` lines above `# NO LONGER PUBLIC`, which include the 24
+  modules and enum variants); this sheet counts 58 items and 24 modules. Not reconciled line by line.
+- Whether `LintUseCase::rows`'s table, built from `Programs::emit` rather than the SDK's second heading check, matches
+  the 45 frozen answers byte for byte: not run (lint sheet section 11).
 - Line counts exclude `benches/` and `tests/`; the plan's 3,344 for the tip differs from my 3,319 by method (not
   reconciled).

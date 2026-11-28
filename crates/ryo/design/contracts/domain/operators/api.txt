@@ -14,16 +14,17 @@
 
 # ---- the two calls ----
 pub trait ryo_operators::PlanUseCase: Sync  [main]
-pub fn ryo_operators::PlanUseCase::plan(&self, &ryo_operators::LogicalProgram<'_>, &mut impl ryo_symbols::SymbolsUseCase) -> Result<ryo_operators::PhysicalPlan, ryo_operators::OperatorFault>  [changed: main's `plan(&self, program: &LogicalProgram<'_>)` also takes the run's dictionary, so literals, patterns, globs and constant tests are interned and bound once here (perf rows 21, 22, 30, 32, 41); the fault is renamed]
+pub fn ryo_operators::PlanUseCase::plan(&self, &ryo_operators::LogicalProgram<'_>, &mut impl ryo_symbols::InternUseCase) -> Result<ryo_operators::PhysicalPlan, ryo_operators::OperatorFault>  [changed: main's `plan(&self, program: &LogicalProgram<'_>)` also takes the run's dictionary (its interning port, before it is frozen), so literals, patterns, globs and constant tests are interned and bound once here (perf rows 21, 22, 30, 32, 41); the fault is renamed]
 pub trait ryo_operators::RunUseCase: Sync  [main]
 pub fn ryo_operators::RunUseCase::run<S: ryo_table::TablePort>(&self, &ryo_operators::PhysicalPlan, ryo_operators::PlanNodeId, &mut ryo_operators::FileBuffers<S>, &impl ryo_operators::PlanInputs, &mut impl ryo_operators::Resources) -> Result<(), ryo_operators::OperatorFault>  [changed: main's `&mut FileBuffers, &dyn PlanInputs, &mut dyn Resources` become generic (no `dyn` on the hot path) and the buffers carry the worker's store; it still pulls: it makes only what `node` reads, lazily, and stops at the first empty gate]
 
 # ---- reads beside the two calls (no execution) ----
 pub trait ryo_operators::CatalogUseCase  [changed: the tip's `MetadataUseCase` (execution, 2 methods) moved to the crate that owns what it describes]
 pub fn ryo_operators::CatalogUseCase::describe(&self, ryo_operators::OperatorName) -> ryo_operators::OperatorDescription  [changed: tip `MetadataUseCase::describe(&self, operator: QueryOperator) -> OperatorDescription`]
-pub fn ryo_operators::CatalogUseCase::operators(&self) -> &'static [ryo_operators::OperatorName]  [changed: tip `MetadataUseCase::operators(&self) -> &'static [QueryOperator]`]
+pub fn ryo_operators::CatalogUseCase::operators(&self) -> &'static [ryo_operators::OperatorName]  [changed: tip `MetadataUseCase::operators(&self) -> &'static [QueryOperator]`; the 34 names a query writes (Join among them, Base not)]
+pub fn ryo_operators::CatalogUseCase::shape(&self, &ryo_operators::OperatorCall, &[&ryo_table::Shape]) -> Result<ryo_table::Shape, ryo_operators::OperatorFault>  [new: the output shape of one call from its inputs' shapes, executing nothing; what the plan's cut needs before `plan` (plan sheet decision 1); the tip asks a throwaway run, `exec.schema(run, i)` in partition.rs]
 pub trait ryo_operators::CompareUseCase  [changed: main's public `ComparisonsItem` (one family's `holds`), made the one call ryoql's kind check makes instead of `ryo_matching`'s `compile_regex`/`matches_regex`/`matches_text_glob`]
-pub fn ryo_operators::CompareUseCase::holds(&self, ryo_operators::Function, ryo_symbols::SymbolBytes<'_>, ryo_symbols::SymbolBytes<'_>) -> Result<ryo_operators::PredicateOutcome, ryo_operators::OperatorFault>  [changed: main `ComparisonsItem::holds(&self, test: Test, left: &Datum<'_>, right: &Datum<'_>) -> Result<PredicateOutcome, ComparingError>`]
+pub fn ryo_operators::CompareUseCase::holds(&self, ryo_operators::Function, ryo_symbols::TextBytes<'_>, ryo_symbols::TextBytes<'_>) -> Result<ryo_operators::PredicateOutcome, ryo_operators::OperatorFault>  [changed: main `ComparisonsItem::holds(&self, test: Test, left: &Datum<'_>, right: &Datum<'_>) -> Result<PredicateOutcome, ComparingError>`]
 
 # ---- how it is built: an edge calls these, once ----
 pub struct ryo_operators::CatalogUseCaseImpl  [changed: tip `MetadataUseCaseImpl` in execution]
@@ -108,9 +109,21 @@ pub enum ryo_operators::OperatorCall::SubtreeClass(ryo_operators::SubtreeClassAr
 pub enum ryo_operators::OperatorCall::Union(ryo_operators::UnionArguments)  [perf]
 pub enum ryo_operators::OperatorCall::Words(ryo_operators::WordsArguments)  [changed: main's typed `Operation::Words`; tip `Unlisted`]
 pub enum ryo_operators::OperatorCall::Worklist(ryo_operators::WorklistArguments)  [changed: main's typed `Operation::Worklist`; tip `Unlisted`]
-pub enum ryo_operators::OperatorName  [changed: tip `QueryOperator` (34 variants, one per `OperatorCall` variant); `Base` added, `Join` gone (the `plan` crate lowers a join into `Select` sources, as the tip does)]
-pub fn ryo_operators::OperatorCall::name(&self) -> ryo_operators::OperatorName  [changed: tip `PNode::op(&self) -> &str` through `visit_slots`]
-pub struct ryo_operators::OperatorDescription  [changed: values' `OperatorDescription` moved to its owner]
+pub enum ryo_operators::OperatorName  [changed: tip `QueryOperator` (34 written names); 35 here: one per `OperatorCall` variant (34, `Base` added) plus `Join`]
+pub enum ryo_operators::OperatorName::Join  [changed: kept as a written name with no kernel and no `OperatorCall` variant (review section B): the `plan` crate lowers a join into `Select` sources, as the tip does, and validate's report names `join` byte for byte]
+pub fn ryo_operators::OperatorCall::name(&self) -> ryo_operators::OperatorName  [changed: tip `PNode::op(&self) -> &str` through `visit_slots`; never answers `Join`]
+pub struct ryo_operators::StepNumber(pub usize)  [perf]
+# The description a reader of the catalog gets (inbound/describe reads its fields): values::descriptions' operator
+# half, moved to its owner (review B1: `Purpose` was named by describe and defined nowhere).
+pub enum ryo_operators::FieldRequirement  [changed: moved from values::descriptions]
+pub enum ryo_operators::FieldRequirement::Optional  [perf]
+pub enum ryo_operators::FieldRequirement::Required  [perf]
+pub struct ryo_operators::Example(pub Box<str>)  [changed: moved from values::descriptions; RyoQL text that shows an operator or a grammar production (ryoql's `Production` names it)]
+pub struct ryo_operators::FieldDescription { pub name: ryo_operators::FieldName, pub summary: ryo_operators::Purpose, pub required: ryo_operators::FieldRequirement }  [changed: moved from values::descriptions]
+pub struct ryo_operators::FieldName(pub Box<str>)  [changed: moved from values::descriptions]
+pub struct ryo_operators::OperatorDescription { pub name: ryo_operators::OperatorName, pub summary: ryo_operators::Purpose, pub fields: Vec<ryo_operators::FieldDescription>, pub options: Vec<ryo_operators::OptionLine>, pub example: ryo_operators::Example }  [changed: values' `OperatorDescription` moved to its owner; `name` is the typed `OperatorName`, not values' `OperatorName(Box<str>)`]
+pub struct ryo_operators::OptionLine(pub Box<str>)  [changed: moved from values::descriptions]
+pub struct ryo_operators::Purpose(pub Box<str>)  [changed: moved from values::descriptions; what an operator or a field does, in a sentence]
 # The argument structs: fields carried from `values::finish_plans::arguments` at the tip (37 public types in
 # `arguments/*/types.rs`), moved, not changed, except where tagged; the eight `[new]` ones are the operators the
 # tip passes as `Unlisted` text, drafted from main's typed `Operation` variants where main had them.
@@ -211,14 +224,14 @@ pub struct ryo_operators::WithheldInput(pub u32)  [main]
 
 # ---- what a kernel borrows besides rows ----
 pub trait ryo_operators::Resources  [main]
-pub type ryo_operators::Resources::Symbols: ryo_symbols::SymbolsUseCase + ryo_symbols::FixedWords  [changed: main's `texts`, `intern`, `mint` (three dictionary methods) become the symbols crate's port, handed through]
-pub fn ryo_operators::Resources::path(&self, ryo_table::CellWord) -> ryo_symbols::SymbolBytes<'_>  [changed: main `Texts::paths: &[FilePath]` field; tip `Run::paths`; a File cell's text]
+pub type ryo_operators::Resources::Symbols: ryo_symbols::InternUseCase  [changed: main's `texts`, `intern`, `mint` (three dictionary methods) become the symbols crate's interning port (which is also its `SymbolsUseCase`), handed through; `FixedWords` dropped (review B2: no listing defines it)]
+pub fn ryo_operators::Resources::path(&self, ryo_table::CellWord) -> ryo_symbols::TextBytes<'_>  [changed: main `Texts::paths: &[FilePath]` field; tip `Run::paths`; a File cell's text]
 pub fn ryo_operators::Resources::render(&mut self, ryo_operators::RenderRequests<'_>) -> Result<ryo_operators::RenderOutcomes, ryo_operators::OperatorFault>  [changed: main's batch call kept (one crossing per set, not the tip's per-row `Provider::render`); request and outcome are this crate's types, not language's]
 pub fn ryo_operators::Resources::source(&self) -> ryo_operators::OpenFileBytes<'_>  [main]
 pub fn ryo_operators::Resources::symbols(&mut self) -> &mut Self::Symbols  [changed: see `Resources::Symbols`]
 pub enum ryo_operators::RenderOutcome  [changed: main used language's `RenderOutcome` plus its own `RenderKind`; tip `Result<Option<Vec<u8>>, String>`]
 pub enum ryo_operators::RenderOutcome::NotApplicable  [main]
-pub enum ryo_operators::RenderOutcome::Rendered(ryo_symbols::Symbol)  [changed: the rendered text, interned by the implementor]
+pub enum ryo_operators::RenderOutcome::Rendered(ryo_symbols::TextId)  [changed: the rendered text, interned by the implementor; the run's text number is `TextId` (review B2, symbols decision 1)]
 pub enum ryo_operators::RenderOutcome::Unsupported  [main]
 pub struct ryo_operators::OpenFileBytes<'a>(pub &'a [u8])  [main]
 pub struct ryo_operators::RenderContext(pub Box<str>)  [changed: language's `RenderContext` (an outbound type), restated as the argument of render-syntax]
@@ -245,27 +258,16 @@ pub struct ryo_operators::NodeTotal(pub usize)  [main]
 pub struct ryo_operators::PhysicalPlan  [changed: Send + Sync; holds each node's prepared kernel, bound tests and compiled patterns, so one plan serves every worker (perf row 13's room); main's fields stay private]
 pub struct ryo_operators::StepSummary { pub gate: ryo_operators::Gate, pub columns: Box<[ryo_operators::ColumnOrigin]> }  [new]
 
-# ---- one worker's buffers: the open file's node tables, and the worker's store ----
+# ---- one worker's buffers: opaque; made once per worker, handed to `run`, read for the emitted node's rows ----
+# Review section C: the buffers' internals (counters, per-node feeds, release and retain bookkeeping) are one worker's
+# inside and stay behind `run`; execute makes one per worker, passes it to `run`, reads a node's rows and ends the file.
 pub enum ryo_operators::NodeRows<'b, S: ryo_table::TablePort>  [changed: main `NodeRows<'b> { Materialized(&'b Table), Absent }`]
 pub enum ryo_operators::NodeRows::Absent  [main]
 pub enum ryo_operators::NodeRows::Materialized(S::Reader<'b>)  [changed: same]
-pub fn ryo_operators::FileBuffers::count_nodes(&mut self)  [main]
-pub fn ryo_operators::FileBuffers::empty_as(&mut self, ryo_operators::PlanNodeId, &ryo_table::Shape)  [changed: main `empty_as(node, kinds: &[CellKind])`]
 pub fn ryo_operators::FileBuffers::ended(&mut self)  [main]
-pub fn ryo_operators::FileBuffers::fed(&self, ryo_operators::PlanNodeId) -> ryo_operators::NodeFed  [main]
 pub fn ryo_operators::FileBuffers::new(S) -> Self  [changed: main `Default`; the worker's store moves in, so a table is made and released on one worker (perf row 37)]
-pub fn ryo_operators::FileBuffers::release(&mut self, ryo_operators::PlanNodeId)  [main]
-pub fn ryo_operators::FileBuffers::retain(&mut self, ryo_operators::PlanNodeId, &[ryo_table::RowNumber])  [changed: main `retain(node, keep: impl FnMut(&[Value]) -> PredicateOutcome)` hands out a row slice]
 pub fn ryo_operators::FileBuffers::rows(&self, ryo_operators::PlanNodeId) -> ryo_operators::NodeRows<'_, S>  [changed: see `NodeRows`]
-pub fn ryo_operators::FileBuffers::take_counters(&mut self) -> Option<ryo_operators::NodeCounters>  [main]
-pub fn ryo_operators::FileBuffers::unread(&mut self, &ryo_operators::PhysicalPlan, ryo_operators::PlanNodeId)  [main]
-pub fn ryo_operators::FileBuffers::used(&mut self, &ryo_operators::PhysicalPlan, ryo_operators::PlanNodeId)  [main]
-pub struct ryo_operators::CountedNode { pub node: ryo_operators::PlanNodeId, pub work: ryo_operators::NodeWork }  [main]
-pub struct ryo_operators::FileBuffers<S: ryo_table::TablePort>  [changed: generic over the store; fields private as on main]
-pub struct ryo_operators::Makings(pub u64)  [main]
-pub struct ryo_operators::NodeCounters  [main]
-pub struct ryo_operators::NodeFed(pub [ryo_table::RowCount; 3])  [main]
-pub struct ryo_operators::NodeWork { pub runs: ryo_operators::Makings, pub empty_runs: ryo_operators::Makings, pub rows_in: ryo_table::RowCount, pub rows_out: ryo_table::RowCount, pub time: std::time::Duration, pub empty_time: std::time::Duration }  [main]
+pub struct ryo_operators::FileBuffers<S: ryo_table::TablePort>  [changed: generic over the store; fields private as on main; main's ten public methods and five counter types go behind `run` (NO LONGER PUBLIC)]
 
 # ---- failures ----
 pub enum ryo_operators::OperatorFault  [changed: main `PortableOperatorFault` (20 variants) renamed; `Derived(DerivedFault)` and `Pattern(MatchingError)` go, as they name crates that go; two of `DerivedFault`'s own cases and one pattern case come in; the tip's `Refusal::Other(String)` texts map here]
@@ -296,8 +298,12 @@ pub struct ryo_operators::RenderRefusal(pub u32)  [main]
 # pub(crate) trait OperatorsItem   one directory per operator, src/domain/operators/<name>/: NAME, Arguments,
 #                                  describe, shape, needs, gate, summary, prepare, kernel, cases       [new]
 # pub(crate) trait FunctionsItem   one directory per function, src/domain/functions/<name>/: NAME, kinds,
-#                                  bind (once, in `plan`), apply (answer cached per Symbol), cases     [new]
+#                                  bind (once, in `plan`), apply (answer cached per TextId), cases     [new]
 # pub(crate) trait RewritesItem    plan-time rewrites, as on main                                     [main]
+# pub(crate) FileBuffers' bookkeeping: release after a node's last reader (the plan knows its readers), retain,
+#                                  empty_as, used/unread, fed, and the per-node counters (NodeCounters, NodeWork,
+#                                  CountedNode, Makings, NodeFed); `take_counters` is exported only under the
+#                                  non-default `profile` cargo feature, for the per-operator CPU split (sheet 8)  [main]
 # GONE: pub(crate) KernelsItem (main, cfg(test) only: replaced by OperatorsItem's kernel);
 #       pub(crate) KeptRoom, Poolable (main: the pool is the store's, table sheet 5a).
 
@@ -307,7 +313,7 @@ pub struct ryo_operators::RenderRefusal(pub u32)  [main]
 # not computed). By module: physical_plan 52, table_scratch 17, patterns 11, contract 11, source_matches 10,
 # comparing 10, tree_cells 8, table_texts 8, cycles 7, capture 7, inbound 6, reduction 4, fits_rendered 4,
 # outbound/matching 2, words 2, table_rows 2, replace 2, functions 2, set_rows 1, equality_join 1, distinct_rows 1.
-# The draft has 251 listing lines (82 [main], 62 [perf], 76 [changed], 31 [new]); the [main] lines are main's two use
+# The draft has 249 listing lines (71 [main], 65 [perf], 81 [changed], 32 [new]); the [main] lines are main's two use
 # cases and the types they name. The main items that stop being public, the ones that matter:
 pub enum ryo_operators::domain::contract::types::PortableOperatorFault  -- renamed `OperatorFault`; two variants named other crates
 pub struct ryo_operators::domain::contract::types::RowScratch { pub row: Vec<Value>, .. }  -- per-row `Value` buffers: the store's and the kernels' inside
@@ -335,6 +341,14 @@ pub enum ryo_operators::domain::physical_plan::types::node_counters::value::Node
 pub struct ryo_operators::domain::table_scratch::*  -- 17 items of per-file row scratch: the store's (table sheet)
 pub struct ryo_operators::domain::tree_cells::*  -- 8 items reading `Elements` as rows: replaced by `TreeRead`
 pub mod ryo_operators::domain::{set_rows, equality_join, capture, distinct_rows, ordered_match, replace, select, source_matches, words, reduction, axis, closure, comparing, cycles, fits_rendered, functions, ordered_dfs, patterns, render_batch, table_rows, table_scratch, table_texts, tree_cells}  -- 23 public domain modules: each becomes an operator's or a function's private directory
+pub fn ryo_operators::domain::physical_plan::types::file_buffers::value::FileBuffers::{count_nodes, empty_as, fed, release, retain, take_counters, unread, used}  -- one worker's bookkeeping, behind `run` (review section C); `rows`, `ended`, `new` stay
+pub struct ryo_operators::domain::physical_plan::types::node_counters::value::{NodeCounters, NodeWork, CountedNode, Makings, NodeFed}  -- the per-node counters: crate-internal; exported only under the non-default `profile` feature (sheet section 8)
+pub trait ryo_operators::domain::patterns::types::sealed::Sealed  -- ledger row 102: it sealed `PatternSemantics`, which goes (above); nothing is left to seal
+# Ledger fates this sheet owns (review section D):
+pub trait ryo_execution_domain::domain::operating::types::SemanticLookup  -- ledger row 71 (main, `render_batch`): replaced by `Resources::render` (one batch per set; the request and outcome are this crate's)
+pub trait ryo_execution_runtime::outbound::operators::interface::OperatorsPort  -- ledger row 86: replaced by `PlanUseCase` and `RunUseCase` themselves, handed in as generics (no wrapper port with one adapter)
+pub trait ryo_derived::domain::row_cells::types::{RowCells, ValueTexts, CanonicalTexts}  -- ledger rows 58-60: cells read as rows and texts: replaced by `ryo_table::TableRead` and `Resources::symbols()` (decision 4)
+pub trait ryo_derived::inbound::use_cases::{build::interface::BuildUseCase, prepare_derived::interface::PrepareDerivedUseCase, view::interface::ViewUseCase}  -- ledger rows 61-63: folded into `OperatorsItem::prepare` (reads no rows) and `kernel` (neither acquires nor retains inputs; a view borrows); their three "a complete implementation compiles" doctests carried on `OperatorsItem` (decision 4)
 # Moved in from other crates (public there today, public here only where listed above):
 pub enum ryo_values::domain::query_operators::types::QueryOperator  -- 34 at the tip, 26 on main: becomes `OperatorName`
 pub const ryo_values::domain::query_operators::constants::OPERATORS: [QueryOperator; 34]  -- `CatalogUseCase::operators`

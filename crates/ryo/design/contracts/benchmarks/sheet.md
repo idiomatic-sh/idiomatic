@@ -4,6 +4,9 @@ measuring tool we wrote, on main and on the perf tip, with what it measures, the
 reaches, its home in the agreed tree and how it keeps measuring the same thing through the rebuild. No line names a
 `ryo_table` type, so nothing here waits on the table spike. There is no `api.txt` for this sheet (the brief names only
 this file); part 5 lists what the benchmarks may name after the draft.
+Revised after review.md (28 Nov): the gate repair (decision 5) is a precondition of the build, the three failing tests
+are no longer carried as known (fixed, or the owner rules: decision 6), the lock that must hold `ns-per-element` and
+`growth-percent` is named (G11), and the harness's `EnginePort` is placed here (review D) (all B9).
 
 Revisions: MAIN `f4ae3bd802`, TIP `2a207464c`. Product code is quoted `text  @rev:path:line`. Files in the evidence
 repository (`/workspaces/ryo-poc-evidence/next`) are cited as `path:line` with no `@`, because the quote checker reads
@@ -206,9 +209,10 @@ Removed, and what was lost that should not have been:
   ```
   path = "benchmarks/provider/bench.rs"  @f4ae3bd802:crates/ryo/languages/python/Cargo.toml:54
   autobenches = false  @2a207464c:crates/ryo/languages/python/Cargo.toml:12
-  ``` **No Asymptote lock at either revision holds `ns-per-element` or `growth-percent`**
-  (`grep` over all 62 and 61 lock files): the table, relations, language and store sheets say these measures are
-  "held by Asymptote"; that is not so.
+  ```
+  **No Asymptote lock at either revision holds `ns-per-element` or `growth-percent`** (`grep` over all 62 and 61 lock
+  files): the table, relations, language and store sheets say these measures are "held by Asymptote"; that is not so.
+  Review B9: those four sheets drop the claim and name the lock to add (G11 names it).
 - The micro-benches over the deleted crates: operators `kernels` and `graphs`, execution_runtime `facts`, core
   `lint_store`. Nothing at the TIP benches a kernel, the store or the kept cache alone (table, operators, store, cache
   sheets).
@@ -231,7 +235,7 @@ re-checked here):
 | G8 | the plan | PLAN.md section 7 step 0 and section 9 say instruction counts come from `price.py`; `price.py` measures findings equality, CPU and peak (`wait4`), no instructions; the instructions come from Callgrind in `price-line-run.py` | `build/one-engine/scripts/price.py:91-99`; `build/one-engine/scripts/price-line-run.py:71-73` | correct the plan; the spike's "+0.2% instructions" is measured with `price-line-run.py` |
 | G9 | Tastemaker check bench | its candidate build asks for `--bench vec-readers` of the command line, which has only `commands` and `distribution` at the TIP; the project README names `link-release.py` and `vec-readers`, absent too | quoted below the table | build the candidate from `images.sh tm` (the same binary the gate measures) |
 | G10 | Asymptote | three operations name tests deleted on the branch: `memory-allocation` (`core/tests/allocation.rs`), `test-boundary-contract`, `test-execution-use-case` (`execution/tests/boundary_contract`, `inbound::use_cases::execution`); the last two are `--no-tests=fail` | quoted below the table | point each at the restored test of its new crate (store sheet's allocation test; execute's contract tests), never delete the operation |
-| G11 | python `fillers` | unregistered; no lock holds its measures | section 4 above | register it as `[[bench]]` of the python crate and seed its lock |
+| G11 | python `fillers` | unregistered; no lock holds its measures | section 4 above | register it as `[[bench]]` of the python crate and seed its lock: one Asymptote operation `performance` entry per measure, keyed like the existing perf entries (`{ tool = "performance", benchmark = "<registered bench name>", measure = "ns-per-element", best = .. }` and the same with `measure = "growth-percent"`), in `crates/ryo/.asymptote/operations/`; these two entries are the lock the table, relations, language and store sheets name in place of "held by Asymptote" (review B9). The bench name is fixed when it is registered; the entries are seeded from build 139's run |
 | G12 | the reference images | the build-139 images live in a cargo target folder (`/workspaces/idiomatic-target/ryo-redo-ts/landing-139/`); PLAN.md section 3 calls the folder `landing-13x/`, which does not exist | `ls` on 28 Nov | copy them to `/workspaces/ryo-reference-images/2a207464c/` with `SHA256SUMS`, as `5e10c3cbd` is kept, and check the digest in the gate |
 | G13 | `window-nine.sh` | its bar is the pinned `5e10c3cbd` binaries, not build 139; nothing computes "new tree against build 139, a cell more than 0.5% worse fails" | `build/tm-int/scripts/window-nine.sh:9, 18` | run both image sets in one window (`b139=landing-139@2a207464c,new=DIR@REV`, the script's list form, `:5`) and add the one comparison that fails a cell |
 | G14 | dagster | the goal bench is not in the in-repo suite: `benchmark.toml` lists django, pandas, fastapi; dagster exists only in the evidence scripts | `crates/ryo/languages/python/benchmarks/benchmark.toml` at both revisions | none for the rebuild (the gate is the evidence scripts); recorded so nobody reads the in-repo ratchet as covering the goal |
@@ -298,8 +302,9 @@ crate folder carries its package name):
 Carried as they are: the harness's 292 tests and 256 scenarios, `benchmark_contracts`' 32 and 26, the linter benches'
 9 + 4 + 4 tests and their 13,186 + 1,015 + 2,687 cases, the 294 frozen Tastemaker cases, `image_sources`.
 Restated: none (no benchmark test names an engine type once part 5 (d) is done).
-The three named failures (the harness's `measure_corpus` and the two Ruff `succeeds` below) are carried as known,
-compared by name (PLAN.md section 9):
+The three named failures (the harness's `measure_corpus` and the two Ruff `succeeds` below) are **not** carried as
+known. My first draft carried them "compared by name" (PLAN.md section 9); the review (B9) rules that out (the owner's
+rule: no record-as-known; fix the code): each is fixed before the build, or the owner rules on it (decision 6):
 ```
 fn succeeds() {  @2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/engine_test.rs:223
 fn succeeds() {  @2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/schemas_test.rs:143
@@ -343,7 +348,8 @@ engine move cannot touch a benchmark.
 ## 8. Benchmarks that cover it
 This is the inventory sheet; every other sheet's part 8 points here. Where a sheet's part 8 and this sheet differ:
 - table, relations, language, store sheets: "python `fillers` ... held by Asymptote": the bench is unregistered and no
-  lock holds its measures (G11).
+  lock holds its measures (G11). Needs table, relations, language, store (review B9): drop "held by Asymptote" and name
+  G11's two lock entries as the lock to add.
 - table sheet 8b and others: the images are "`executor/benches/lint_image`": they move (decision 2).
 - programs sheet: the Tastemaker benchmark project's replay reaches the TIP's preparation by name (`capture.rs`); that is
   decision 1 here.
@@ -383,13 +389,37 @@ CROSSED: per request
    without the owner. My pick: restore `ProfileToolsPort` in the harness with `profile_tools` as its one Linux adapter
    (the library stays free of benchmark types); `ProfileUseCase` returns as the collector's `profile` command's use
    case. Otherwise the ledger records both as dropped in your words.
-5. **Repair the gate before the build, as one batch.** Example: `landing-gate.sh` always exits 0 (G4); the build-139
-   images sit in a target folder (G12); the instruction buckets name file basenames (G7). Why: aim 1 is judged by
-   this gate, and today it can pass a broken tree. My pick: retire G1 and G3; fix G2, G4, G5, G6, G7, G10, G11, G13
-   with one planted failure each (part 6); copy the build-139 images to `/workspaces/ryo-reference-images/2a207464c/`;
-   then re-take build 139's cells in a quiet window (G16).
+5. **Repair the gate before the build, as one batch: a precondition, not a pick (review B9).** Example:
+   `landing-gate.sh` always exits 0 (G4); the build-139 images sit in a target folder (G12); the instruction buckets
+   name file basenames (G7); no lock holds `ns-per-element` or `growth-percent` (G11). Why: aims 1 and 2 are judged by
+   this gate, and today it can pass a broken tree. What the build waits on: retire G1 and G3; fix G2, G4, G5, G6, G7,
+   G10, G11, G13 with one planted failure each (part 6); copy the build-139 images to
+   `/workspaces/ryo-reference-images/2a207464c/`; then re-take build 139's cells in a quiet window (G16). No sheet is
+   built against the gate before this lands.
+6. **The three failing tests (review B9; the owner decides).** Example: the harness's `measure_corpus`
+   (`build/ports/stage2/gates.tsv:3`) and the Ruff bench's two `succeeds` (`engine_test.rs:223`, `schemas_test.rs:143`
+   at TIP) fail at build 139; PLAN.md section 9 carries them as known, compared by name. Why: the owner's rule is no
+   record-as-known: a failing test is fixed in the code, never baselined; and a gate that tolerates three named failures
+   cannot tell a fourth from noise in the same test. What we get by fixing: a green suite at build 139 to hold the new
+   tree against. **Review's recommendation, which this draft follows: fix all three before the build; if one cannot be
+   fixed (its behaviour is gone on purpose), you rule on it by name and the test is changed to the new behaviour, not
+   skipped.** Not traced here: why each fails.
+7. **The harness's `EnginePort` is this sheet's (review D, ledger rows 27 and 187).** Example: the harness's port to
+   the SDK engine, the same on both sides, one method:
+   ```
+   pub trait EnginePort {  @f4ae3bd802:crates/ryo/crates/benchmark/src/outbound/engine/interface.rs:17
+   pub trait EnginePort {  @2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/interface.rs:17
+   fn load<'a>(&'a self, request: &'a WorkerRequest) -> Result<LoadedEngineSession<'a>, Error>;  @2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/interface.rs:21
+   ```
+   implemented by the local adapter over the SDK's `Linter` (`adapters/local/adapter.rs:123`), a fake and two test
+   forwarders. The ledger placed it on the programs sheet by name; it is the harness's own contract, not an engine
+   one. **Fate: carried unchanged in `tools/benchmark`** with its implementors and tests; the local adapter keeps
+   calling only the SDK (part 5 (a)).
 
 ## 11. Not checked
+- Needs table, relations, language, store: the "held by Asymptote" claim replaced by G11's lock entries (review B9).
+  Needs programs: the ledger rows 27 and 187 (`EnginePort`) point here, not at programs (decision 7).
+- Why each of the three failing tests fails (decision 6): not traced; the fix is not designed here.
 - Whether the in-repo `bench` and `bench-timing` operations pass at the TIP today, and whether their lock entries were
   seeded on this machine or a CI runner: not run (no Cargo).
 - The 1,073 path-keyed entries in 30 files of PLAN.md section 8.2: not reproduced; counting lines with `path = ` gives

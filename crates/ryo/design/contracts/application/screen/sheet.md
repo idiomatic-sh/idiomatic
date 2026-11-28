@@ -1,5 +1,6 @@
 # application/screen
-STATUS: drafted (28 Nov 2026; not reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.10.
+STATUS: drafted (28 Nov 2026; reviewed in review.md, not agreed). Bead ryo-fmx3.1.13.23.4.10.
+Revised after review.md (28 Nov): the placeholder rule key became operators' `RuleOrdinal`, the file's words symbols' `TextId` (with the symbols sheet's renamed dictionary types), and the aim-3 list and the same-layer import decision (B10) were added.
 
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. Every quote is one line, two spaces,
 `@rev:path:line`; all were re-checked with `git show "REV:PATH" | sed -n 'Np'` (section 11 gives the count).
@@ -224,22 +225,31 @@ items in `execution_domain`, none read). Tip: 271.
   keeps the variant bare and reads the nodes from `ScreenScratch::located`.
 - `prepare(&self, programs, vocabulary: &Vocabulary)`: the tip needs the language's kinds, fields, source words and
   relation availability, and the run's symbols (to bind clause words once). Drafted as
-  `prepare(&Programs, &ScreenLanguage<'_>, &FrozenSymbols)`.
+  `prepare(&Programs, &ScreenLanguage<'_>, &FrozenDictionary)`.
 - Added `Screens::asked_first`: the relations to fill in one provider call before the screen runs (perf row 24,
   one provider call per file), computed once at prepare instead of per file.
+
+**Revised after review.md (section B, "RuleOrdinal"; B2).** The first draft named a program by a placeholder,
+`ryo_programs::SelectedRuleOrdinal`, which no sheet defines. `screen`, `ScreenScratch::absent` and
+`ScreenScratch::located` now take operators' `RuleOrdinal` (`pub struct ryo_operators::RuleOrdinal(pub u32)`,
+operators api.txt:68), the key programs (`Programs::cut`, `Programs::emit`), execute (`EnabledRule.rule`) and project
+already use, so a verdict is keyed as the answer it decides. `ScreenFilePort::words` gives the file's distinct words as
+the run's numbers, which review B2 names `ryo_symbols::TextId` (the per-file `Symbol` stays in relations). The symbols
+listing's revision also renamed its dictionary types (symbols decision 1): `FrozenSymbols` -> `FrozenDictionary`,
+`SymbolsUseCase` -> `DictionaryUseCase`, `SymbolLayer` -> `Dictionary`; this listing follows.
 
 **The calls.**
 ```
 pub trait ScreenUseCase: Send + Sync {                                                                     @new
-    fn prepare(&self, programs: &Programs, language: &ScreenLanguage<'_>, symbols: &FrozenSymbols) -> Screens;
-    fn screen<S: TablePort, F: ScreenFilePort<S>>(&self, screens: &Screens, programs: &[SelectedRuleOrdinal],
+    fn prepare(&self, programs: &Programs, language: &ScreenLanguage<'_>, symbols: &FrozenDictionary) -> Screens;
+    fn screen<S: TablePort, F: ScreenFilePort<S>>(&self, screens: &Screens, programs: &[RuleOrdinal],
                                                   file: &F, scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
 }
 ```
 - `prepare` is, in one call and once per language when rules load: `vocabulary` + `reader_declaration` (the
   language's words), `Checks::from_roots` -> `prepare_plans` (the witness program over every program's plan steps,
   shared by step identity), `cost::arrange` (test order by fixed price), `file_requirements` +
-  `BoundSummary::bind` (the content clauses, words bound to run symbols through `FrozenSymbols` instead of
+  `BoundSummary::bind` (the content clauses, words bound to run symbols through `FrozenDictionary` instead of
   `run.sym` per worker) and `Atoms::bind`. It reads each program's plan and cut from `Programs` (a need on the
   programs sheet: `Programs` must lend a program's plan and its cut). Infallible, as `prepare_plans` is today.
 - `screen` is, per file: `FileSummary::excludes` for every pair, then `Checks::exclude`, then `exact_roots` /
@@ -250,11 +260,11 @@ pub trait ScreenUseCase: Send + Sync {                                          
 ```
 pub trait ScreenFilePort<S: TablePort> {                                                                   @new
     type Tree: TreeRead;
-    type Symbols: SymbolsUseCase;
+    type Symbols: DictionaryUseCase;
     fn tree(&self) -> &Self::Tree;                               // was `tree: &l::NodeTable`
     fn source(&self) -> &[u8];                                   // was `bytes: &[u8]` (SourceContains)
     fn path(&self) -> &str;                                      // was `path: &str` (path globs, captured paths)
-    fn words(&self) -> Option<&[Symbol]>;                        // was `text: Option<&[u32]>` + `FileSymbols`
+    fn words(&self) -> Option<&[TextId]>;                        // was `text: Option<&[u32]>` + `FileSymbols`
     fn symbols(&self) -> &Self::Symbols;                         // was `run.texts`, `run.ids`, `unknown`
     fn complete(&self) -> Completeness;                          // was the `Demand` at check_session.rs:1179-1183
     fn rows_known(&self, relation: Relation) -> Option<bool>;    // was `packet.has_rows` (row guards)
@@ -312,7 +322,7 @@ On main, the three `presence` items leave `execution_domain` for `domain/operato
 |---|---|---|
 | the 4 content-screen tests (`a_missing_shape_leaves_word_projection_unasked`, `incomplete_alternatives_cannot_prove_absence`, `programs_share_a_clause_and_reset_its_answer_for_a_new_version`, `projection_keeps_codes_outside_the_dense_prefix`) | `X/pair_skip.rs:533-597` | **carried** as unit tests inside the crate; the last builds a `NodeTable` and is restated over `TreeWrite` |
 | `a_partial_read_leaves_no_word_or_row_in_the_next_file` | `X/pair_checks.rs:1336` | **carried** (witness tables across files) |
-| `reserved_reason_has_a_spelling_but_does_not_equal_a_literal_with_that_spelling` | `X/pair_checks.rs:1361` | **carried**, restated over `SymbolsUseCase::reserve` |
+| `reserved_reason_has_a_spelling_but_does_not_equal_a_literal_with_that_spelling` | `X/pair_checks.rs:1361` | **carried**, restated over `InternUseCase::reserve` |
 | `absent_symbol_matches_the_empty_literal_and_keeps_its_identity` | `X/pair_checks.rs:1348` | the symbols sheet restates its dictionary half; the witness half is **carried** here |
 | main's `syntax_applicability_skips_only_gated_rules_and_names_the_reason` | `core/.../service_test/gating/test.rs:260` | not this crate's: applicability stays in execute (decision 5) |
 | the screen never changes a finding: for every case of the linter suites, findings with the screen equal findings with every verdict forced to `Run` | none | **MISSING**. Today only the whole-run parity covers it, and there is no switch that turns the screen off (`VEC_PAIR_FULL` only stops omitting test families) |
@@ -328,7 +338,7 @@ Every row of `perf-gains.tsv` whose crate column names `application/screen` (10 
 |---|---|---|---|---|
 | 11 | empty-answer verifier removed from screening | pairs equal to the old binaries; CPU not reported | live | `Verdict` is final: there is no verify call on `ScreenUseCase`, and execute does not re-check a `Skip` after evaluation |
 | 19 | pair screen across the whole session | 22.34 -> 17.04 CPU-s; pairs 557,238 -> 199,111 | live | `prepare` is called once per language per request set and returns `Screens: Send + Sync`; one value read by every worker and every file (stronger than today: the tip prepares per worker shard) |
-| 21 | literal glob compiled once, answer reused per interned subject; visible to the screen | 57.226 -> 36.237 CPU-s | live | `prepare` takes `&FrozenSymbols`, so clause words and literal patterns are bound to `Symbol`s once; `ScreenFilePort::words` gives the file's words as `Symbol`s; `ScreenScratch` keeps the per-`Symbol` pattern answers (today's `SymbolMatches`). The bound predicate itself is operators' (`FunctionsItem`, Appendix A 3.4) |
+| 21 | literal glob compiled once, answer reused per interned subject; visible to the screen | 57.226 -> 36.237 CPU-s | live | `prepare` takes `&FrozenDictionary`, so clause words and literal patterns are bound to `Symbol`s once; `ScreenFilePort::words` gives the file's words as `Symbol`s; `ScreenScratch` keeps the per-`Symbol` pattern answers (today's `SymbolMatches`). The bound predicate itself is operators' (`FunctionsItem`, Appendix A 3.4) |
 | 26 | exact keyed probes; frozen emptiness bit; entry tests cached | probes +4.00% dagster | lost | nothing to keep; the screen keeps deciding from what the producer reports at run time: `rows_known` and `facts` |
 | 28 | pair decisions for TypeScript and Rust | hono 19,716 -> 4,196 pairs; 1.176 -> 1.021 | live | `ScreenLanguage` is data from the language contract; no language-specific path; `first::SYNTAX`/`CHILD` are catalog names read through `ryo_relations` |
 | 29 | first-half tests ordered by cost | Django 9.93 -> 8.91 | live | the order is fixed inside `Screens` at `prepare` (`cost::arrange`, a fixed price per family); `screen` never looks a cost up |
@@ -340,7 +350,20 @@ Every row of `perf-gains.tsv` whose crate column names `application/screen` (10 
 Also carried, though the tsv assigns it elsewhere: row 12 (fill on first use) needs `ScreenFilePort::facts` to fill
 on the first ask, and row 24 (one provider call per file) needs `Screens::asked_first`. Gains to make room for: row
 13 (parked, many workers sharing frozen state) needs `Screens: Send + Sync` and the screen's words bound to
-`FrozenSymbols`, both drafted.
+`FrozenDictionary`, both drafted.
+
+**History against the draft (aim 3).** Would have landed inside this crate alone: row 11 (`909735c97a`, the verifier
+removed: no verify call exists on the trait), row 29 (cost order, fixed inside `prepare`), row 49 (the requirement cache,
+inside `Screens`), row 28 (`37a19687e`, pair decisions for TypeScript and Rust: the languages arrive as `ScreenLanguage`
+data), row 26 (lost; its probes and frozen bit would have been private changes), and the interface-shaping commits
+`dca7507469` (clauses shared across programs), `d6de8581df` (one merged screen per admitted set: what `prepare` builds),
+`3be7fb5185` (one distinct-word scan for both screens: both are private here, the words come from `words`) and
+`aeef47577d`/`cabb17e1ad` (the certificate path, behind `Verdict::Answered`). Would still cross: row 12 (`4b6cf1c93b`,
+fill on first use: execute's per-file cache behind `ScreenFilePort::facts`, operators' `PlanInputs::facts`, the
+language's fill; review section C), row 13 (programs, symbols, operators, screen, store, scheduler), row 21 (operators'
+bound predicate, symbols, screen), row 35 (plan's step shapes, operators' step summary, screen), row 19 in its sharing
+half (one `Screens` per request set needs the caller to call `prepare` once: lint's composition), and `9b9ccf7e3b` (the
+project-layout and permission witnesses: the screen side is here, the rows come from execute's port).
 
 ## 8. Benchmarks that cover it
 - **The lint images** (`vec`, `vec_ts`, `vec_rust`, `tm`; `crates/ryo/crates/executor/benches/lint_image`) run
@@ -365,8 +388,11 @@ IMPORTS: table, symbols, relations, operators, plan, programs, language
 CROSSED: per file
 - Directions: application may import domain and outbound. `table`, `symbols`, `relations`, `operators`, `plan`,
   `programs` are domain; `language` is outbound. It imports neither `execute` nor `project` (screen < execute <
-  project). In the public signatures only `table`, `symbols`, `relations`, `programs` and `language` appear;
-  `operators` and `plan` are used inside (each operator's screening meaning; the plan's step types).
+  project). In the public signatures `table`, `symbols`, `relations`, `operators` (`RuleOrdinal`), `programs` and
+  `language` appear; `plan` is used inside (the plan's step types), as is each operator's screening meaning.
+- Same-layer import (review B10): execute imports this crate, an application -> application edge PLAN section 4 does
+  not allow and `check-graph.py`'s MAY does. The draft assumes the owner ratifies "same-layer imports allowed when
+  acyclic" (decision 6); this crate itself imports no application crate.
 - Layout words: none in a signature. The tip's `&[u64]` masks (`exact_locations`, `selected`), `Rc<Vec<u64>>`
   (`Bits`), `FactColumn` columns and the `NodeTable` type are absent; nodes cross as `NodeSet` and `Position`, cells
   through the store's reader.
@@ -400,7 +426,7 @@ CROSSED: per file
    (`X/check_session.rs:846`) and `Program` holds a `RefCell` (`pair_summary.rs:110`), so it is neither `Send` nor
    shared; clause words are bound by `run.sym` per worker (`X/check_session.rs:966`). Why: parked row 13 (many
    workers) failed on per-worker state; row 35 measured preparation at 0.045 to 0.05 CPU-s per set, paid again per
-   shard. What we get: one `Screens` for the request, words bound to `FrozenSymbols` (symbols sheet, decision 2,
+   shard. What we get: one `Screens` for the request, words bound to `FrozenDictionary` (symbols sheet, decision 2,
    option B). **Recommend yes.**
 4. **One call per file, with fills through the port.** Example: today two screens run with the fill between them
    (`FileSummary::excludes` at `:1175`, the fill at `:1223`, `Checks::exclude` at `:1286`), and a two-step fill was
@@ -413,6 +439,14 @@ CROSSED: per file
    user ("skipped: syntax rejected"), not a proof about rows. What we get: `Verdict` stays about rows; execute keeps
    the gate and its report. **Recommend: execute owns applicability.**
 
+6. **Same-layer imports (review B10).** Example: execute's `ScanUseCaseImpl::new(Sc: ScreenUseCase, ..)` and its
+   `Prepared.screens: &Screens` import this crate, application -> application; PLAN section 4 allows application to
+   import domain and outbound only, while `checks/check-graph.py` allows it. Why: the screen is called from inside the
+   file's lend (execute decision 1), so execute must name it; the alternative is a port execute declares and this crate
+   implements, a trait with one implementation. What we get by ratifying: the drafts stand as written and the graph
+   stays acyclic (screen < execute < project). **Recommend (the review's first option): ratify "same-layer imports
+   allowed when acyclic" and write it into PLAN section 4.**
+
 ## 11. Not checked
 - Quotes: all 61 `@rev:path:line` quotes in this sheet were re-checked by script against `git show "REV:PATH" |
   sed -n 'Np'` (exact line text once the code block's own indentation is removed): 61 match, 0 differ. Prose references written `path:line`
@@ -424,13 +458,13 @@ CROSSED: per file
 - The perf rows are quoted from `perf-gains.tsv`; no measurement was taken. Whether sharing one `Screens` across
   workers keeps the tip's speed (the per-worker `SymbolMatches` cache becomes per worker over shared symbols) is
   not measured.
-- Whether `Programs` (programs sheet, not written yet) will lend a program's plan and cut, and the exact name of a
-  program's identity there (`SelectedRuleOrdinal` here, from Appendix A 3.7), are assumptions; `ryo_programs::*`
-  lines in api.txt are placeholders for that sheet's names. Likewise `ryo_language::SourceWords` for the language
-  sheet and `FunctionsItem` for the operators sheet.
+- Settled since the first draft: the programs sheet lends `Programs::plan()` and `Programs::cut(RuleOrdinal)`, and
+  the key is operators' `RuleOrdinal`; `ryo_language::SourceWords` is on the language listing. `FunctionsItem` for the
+  operators sheet is still a name from Appendix A, not checked against that listing.
 - The binding vs program distinction: the tip keys a screen by (program, target steps, cut domains) per binding
-  (`CS/pairs.rs:448-453`); hosted relations make two bindings of one program. Whether `SelectedRuleOrdinal` is
-  per binding or per program is not settled.
+  (`CS/pairs.rs:448-453`); hosted relations make two bindings of one program. `RuleOrdinal` is one per binding only
+  if one load has one set of host declarations, which the programs sheet assumes and does not prove (execute sheet 11
+  says the same).
 - `reader_run/packet.rs` (689 lines, 4 tests) was placed with execute (it is the file's fact packet; the screen uses
   only `has_rows`, `any_symbol`, `columns`); not read in full.
 - Lines with tests of the main precursors were not counted; whether anything on main reads `PresenceMask` through a

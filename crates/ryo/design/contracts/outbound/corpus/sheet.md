@@ -1,5 +1,6 @@
 # outbound/corpus
-STATUS: drafted (28 Nov 2026; not reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.16. No line names a `ryo_table` type, so nothing here waits on the table spike.
+STATUS: drafted (28 Nov 2026; reviewed in review.md, not agreed). Bead ryo-fmx3.1.13.23.4.16. No line names a `ryo_table` type, so nothing here waits on the table spike.
+Revised after review.md (28 Nov): `GlobSchemaError` is defined here (absorbing the first draft's `GlobError`) with `Glob` made opaque behind `TryFrom<&str>` (B1), and decision 1 now follows the B10 recommendation (corpus imports language).
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). Read only through
 `git -C /workspaces/idiomatic-public-benchmark show|grep|ls-tree|log|diff`. A quote is one line, two spaces, `@rev:path:line`.
@@ -229,8 +230,9 @@ Self::Memory => Box::new(memory(files.to_vec(), GivenProjectInventory::default()
 ```
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
-`api.txt` beside this sheet: **35 public items** (2 traits, 8 methods, 19 types, 3 factories, 3 fixtures; 16 enum variants on
-their own lines), against 38 on main and 35 + about 14 on the tip. Of its 51 lines: 28 `[main]`, 19 `[changed]`, 4 `[new]`.
+`api.txt` beside this sheet: **36 public items** (2 traits, 8 methods, 19 types, 1 impl, 3 factories, 3 fixtures; 16 enum
+variants on their own lines), against 38 on main and 35 + about 14 on the tip. Of its 52 lines: 27 `[main]`, 20 `[changed]`,
+4 `[new]`, 1 `[perf]` (51 lines and 35 items before the revision below).
 
 ### 5a. The claim it starts from, checked
 Appendix A 3.14 drafts `CorpusPort { inventory, read -> FileVersion, stat, observe_entry }`,
@@ -285,8 +287,8 @@ pub trait CorpusPort: Send + Sync {                                        @main
 ### 5c. Path globs
 ```
 pub trait PathGlobsUseCase: Send + Sync {                                  // changed: MatchingPort + 3 matching methods
-    fn compile(&self, globs: &[Glob]) -> Result<PathGlobs, GlobError>;
-    fn parse(&self, glob: &Glob) -> Result<(), GlobError>;
+    fn compile(&self, globs: &[Glob]) -> Result<PathGlobs, GlobSchemaError>;
+    fn parse(&self, glob: &Glob) -> Result<(), GlobSchemaError>;
     fn select(&self, listing: &[FilePath], all_of: &[&PathGlobs], none_of: &PathGlobs, into: &mut Vec<ListedNumber>);
 }
 ```
@@ -298,7 +300,20 @@ pub trait PathGlobsUseCase: Send + Sync {                                  // ch
   probe the listing by binary search (`call_cache.rs:185`); prefixed patterns search ranges of it when that costs fewer
   comparisons than a scan (`call_cache.rs:55`); otherwise it scans. The memo of selections (`selections`, keyed by the four
   interned ids) stays with the caller, inbound/lint, which owns the call cache.
-- `GlobError { glob, reason }` is main's `MatchingError::BadGlob`; `InvalidRegex` cannot come from a path glob.
+- `GlobSchemaError { glob, reason }` is main's `MatchingError::BadGlob`; `InvalidRegex` cannot come from a path glob.
+  **Revised after review.md (B1).** The SDK re-exports `ryo::linter::GlobSchemaError` from this crate (sdk api.txt:87)
+  and no listing defined it. It is the tip SDK's public error of `Glob::try_from`:
+  ```
+  pub struct GlobSchemaError {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/schemas.rs:22
+  impl TryFrom<&str> for Glob {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/schemas.rs:40
+  pub struct Glob(pub(super) Box<str>);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:37
+  ```
+  Its `{ glob, reason }` is the first draft's `GlobError`, both being `MatchingError::BadGlob`, so they are one type:
+  `GlobSchemaError` (the name users already have) is the error of `Glob::try_from` and of `PathGlobsUseCase::{compile,
+  parse}`, with `Box<str>` fields. `Glob` takes the SDK's shape, its field private, so the only way to make one is
+  `TryFrom<&str>`, which refuses a bad glob where it is made (the sdk sheet's decision 5 and its two carried refusal
+  tests). `ExecutablePermission`, which review B1 also lists under corpus, was already defined here (`[main]`); the SDK
+  names it through lint (section 11).
 - `globset` becomes this crate's dependency and leaves the SDK; `ryo_matching` loses its three path methods (the operators
   sheet takes the other eight). One implementation remains.
 
@@ -384,7 +399,8 @@ CROSSED: per file
   `GivenProjectInventory` (main's corpus already imports them from `ryo_language`). outbound/language's drafted
   `IMPORTS: table, symbols, relations, operators, store` does not name corpus, so there is no cycle. This is an
   outbound -> outbound import: Appendix A section 2 and `checks/check-graph.py` allow it; the plan's section 4 and the common
-  brief (8.1) say "outbound and languages import domain" only. The two texts disagree (decision 1).
+  brief (8.1) say "outbound and languages import domain" only. Review B10 asks the owner to ratify "same-layer imports
+  allowed when acyclic" or remove the edge; the draft follows the ratification (decision 1).
 - **No layout word, no I/O type** in a signature (`std::fs::Metadata`, `std::io::Error` stay inside the adapters; errors are
   text). `std::sync::Arc<[u8]>` in `FileVersion` and `CorpusFile` is a sharing decision the whole run already makes, not a
   table layout.
@@ -396,13 +412,15 @@ CROSSED: per file
   Proposed entries: `crate-corpus`, `nu-hex-corpus`.
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
-1. **Where the file words live, and whether outbound may import outbound.** Example: `CorpusPort::stat` takes
-   `&FilePath`, which is `ryo_language`'s (main imports it at `interface.rs` line 5), and the language sheet keeps
+1. **Where the file words live, and whether outbound may import outbound (review B10).** Example: `CorpusPort::stat`
+   takes `&FilePath`, which is `ryo_language`'s (main imports it at `interface.rs` line 5), and the language sheet keeps
    `FilePath`, `RootPath`, `EntryObservation`, `ObservedEntryState` as its own. Why: Appendix A 2 and the graph check let
    outbound import outbound; plan 4 and 8.1 do not. (A) corpus imports language, as main does (drafted; the bridge
    `impl FileProject` goes to execute). (B) the five words move down to domain/relations (which already owns `FileId` and the
    `filesystem_*` relations) and both outbound crates import domain only. What we get: (A) no change to two sheets; (B) the
-   stricter rule holds. **My pick: B**, if the relations sheet takes them; until then the listing is written as A.
+   stricter rule holds. **Recommend (the review's B10 first option): ratify "same-layer imports allowed when acyclic",
+   write it into PLAN section 4, and take A as drafted.** If the owner removes the edge instead, B, which needs the
+   relations sheet to take the five words. (The first draft picked B; it changed to follow B10.)
 2. **One path-glob implementation, with `select`.** Example: the SDK compiles path globs with its own `globset`
    (`PathFilter::compile`, `call_cache.rs:19`) while `MatchingPort::compile` has no caller and makes every path a
    `dyn Matching` call. Why: two implementations of one concept, and the fast one is private to the SDK. What we get: one
@@ -449,14 +467,16 @@ pub struct CorpusFake {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/
   7130 as written; their commits (`2fd0b6d686`, "Prune SDK glob selection with sorted inventory ranges", and the admission
   batch) were not matched figure by figure.
 - **`ryo_matching`'s own tests** (5 tests, 2 scenario outlines): which rows are path globs and come here was not sorted.
-- **Sheets written beside this one, read only for their lines on corpus.** inbound/lint's listing defines its own
-  `ryo_lint::ExecutablePermission` (the SDK's copy, `sdk/src/domain/file/types.rs:46`, beside values' at `types.rs:10`):
-  one concept, two definitions; lint should name `ryo_corpus::ExecutablePermission` (`check-types.py` flags it). Lint also
-  expects `ryo_corpus::GlobsUseCase` (Appendix A's word); this sheet names it `PathGlobsUseCase` (section 5a), so one of the
-  two listings must follow the other. outbound/cache reads `FileVersion { bytes, stamp }` and `Stamp.executable` as drafted
+- **Sheets written beside this one, read only for their lines on corpus.** inbound/lint now names
+  `ryo_corpus::ExecutablePermission` and `ryo_corpus::PathGlobsUseCase` (lint api.txt:66, :168): settled. needs
+  edges/sdk: `ryo::linter::ExecutablePermission = ryo_corpus::ExecutablePermission` (sdk api.txt:41 names
+  `ryo_lint::ExecutablePermission`, which lint does not define; review B1) and `Glob`'s refusal through
+  `ryo_corpus::Glob`'s `TryFrom` (its line 87 note "NOT on the corpus listing" is now stale). needs outbound/language: a
+  top-level `ryo_language::GivenProjectInventory` line (its listing has it only as
+  `project_context::GivenProjectInventory`, so `check-types.py` reports the name as defined by no listing; review B1).
+  outbound/cache reads `FileVersion { bytes, stamp }` and `Stamp.executable` as drafted
   here, and leaves the stamp-trust rules (`older_than`: both times before the run's start) to "the corpus sheet". This sheet
   does not take them: `Stamp` is data, and whether a stamp may vouch for a later run is a keeping policy, the cache's. Not
   agreed between the two sheets.
-- **`check-types.py`** reports `Missing`, `Unreadable`, `Unknown`, `Unsupported`, `TooLarge`, `Listed`, `Walked`,
-  `PosixExecutable`, `PosixNotExecutable` as defined twice: these are enum variants (the script counts a variant line as a
-  type); only `ExecutablePermission` above is a real double.
+- **`check-types.py`** (run after this revision): no type of this listing is defined twice; the one name it reports for
+  this sheet is `ryo_language::GivenProjectInventory` (language's to add, above).

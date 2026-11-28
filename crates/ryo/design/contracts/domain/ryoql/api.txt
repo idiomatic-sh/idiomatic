@@ -8,8 +8,9 @@
 # Owns: RyoQL text in, checked query out. It does NOT lower to the plan, judge the plan, or check kinds against
 # languages: those are domain/plan's (sheet decisions 1 and 2). No layout word appears in any signature.
 # STATUS: drafted 28 Nov. Not reviewed, not agreed. No line here names a table type, so the table spike does not gate it.
-# COUNT: 43 public items plus 10 trait methods (5 traits, 8 builder items, 12 own types, 13 named vocabulary types,
-# 4 errors, 1 conversion); main has 21 plus 8, the tip 41 plus 10 (sheet section 5g).
+# COUNT: 43 public items plus 10 trait methods before the review round; the round adds the user-made query types and the
+# four names other sheets used and nobody defined (sheet section 5h): 89 listing lines in all. Main has 21 plus 8, the
+# tip 41 plus 10 (sheet section 5g).
 
 # ---- the calls it offers ----
 pub trait ryo_ryoql::CheckUseCase  [changed: the tip's TypecheckUseCase kept with only its `check`; `typecheck` and `typecheck_kinds` leave for domain/plan (decision 2); renamed for what is left]
@@ -26,9 +27,9 @@ pub fn ryo_ryoql::CatalogPort::relations(&self) -> Result<ryo_ryoql::Relations, 
 pub trait ryo_ryoql::SyntaxPort  [main]
 pub fn ryo_ryoql::SyntaxPort::grammar(&self) -> ryo_ryoql::Grammar  [main]
 pub fn ryo_ryoql::SyntaxPort::read(&self, ryo_ryoql::QueryView<'_>) -> Result<ryo_ryoql::WrittenProgram, ryo_ryoql::SyntaxError>  [main]
-pub fn ryo_ryoql::SyntaxPort::read_bundle(&self, &ryo_ryoql::QueryBundle) -> Result<ryo_ryoql::ParsedQueryBundle, ryo_ryoql::SyntaxError>  [main]
+pub fn ryo_ryoql::SyntaxPort::read_bundle(&self, &ryo_ryoql::RyoQlQuery) -> Result<ryo_ryoql::ParsedQueryBundle, ryo_ryoql::SyntaxError>  [changed: main's `read_bundle(&self, bundle: &QueryBundle)`, the bundle under its new name]
 pub fn ryo_ryoql::SyntaxPort::read_fragment(&self, &ryo_ryoql::QuerySourceId, ryo_ryoql::QueryView<'_>) -> Result<ryo_ryoql::FragmentProgram, ryo_ryoql::SyntaxError>  [perf]
-pub fn ryo_ryoql::SyntaxPort::read_root(&self, &ryo_ryoql::QueryBundle) -> Result<ryo_ryoql::WrittenProgram, ryo_ryoql::SyntaxError>  [main]
+pub fn ryo_ryoql::SyntaxPort::read_root(&self, &ryo_ryoql::RyoQlQuery) -> Result<ryo_ryoql::WrittenProgram, ryo_ryoql::SyntaxError>  [changed: main's `read_root(&self, bundle: &QueryBundle)`, the bundle under its new name]
 
 # ---- how it is built: what an edge calls ----
 pub fn ryo_ryoql::CheckUseCaseImpl::new(std::sync::Arc<dyn ryo_ryoql::SyntaxPort>, std::sync::Arc<dyn ryo_ryoql::CatalogPort>) -> Self  [changed: the tip's `TypecheckUseCaseImpl::new`, renamed only]
@@ -49,7 +50,7 @@ pub struct ryo_ryoql::DescribeReport { pub grammar: ryo_ryoql::Grammar }  [main]
 pub struct ryo_ryoql::FragmentText { pub id: ryo_ryoql::QuerySourceId, pub text: ryo_ryoql::QueryText }  [new]
 pub struct ryo_ryoql::PackTexts { pub rules: Vec<ryo_ryoql::RuleText>, pub fragments: Vec<ryo_ryoql::FragmentText> }  [changed: the executor's `PackTexts { rules: Vec<(String, Option<String>)>, fragments: Vec<(String, String)> }` with named types and no rule ids: rules are answered in the order given]
 pub struct ryo_ryoql::ParsedPack { pub rules: Vec<ryo_ryoql::RuleProgram>, pub fragments: ryo_ryoql::ParsedModules, pub unread: Vec<ryo_ryoql::UnreadFragment> }  [changed: the tip's `PackPrograms { rules, fragments, context }` without `context` (plan's) and without rule ids]
-pub struct ryo_ryoql::QueryRequest { pub text: ryo_ryoql::QueryBundle, pub hosted: Vec<ryo_relations::HostedRelation>, pub observations: Vec<ryo_ryoql::BoundObservationInput>, pub modules: ryo_ryoql::ParsedModules }  [changed: moved from values::query_requests, fields verbatim; `modules` is read again, as main's compile read it (decision 4)]
+pub struct ryo_ryoql::QueryRequest { pub text: ryo_ryoql::RyoQlQuery, pub hosted: Vec<ryo_relations::HostedRelation>, pub observations: Vec<ryo_ryoql::BoundObservationInput>, pub modules: ryo_ryoql::ParsedModules }  [changed: moved from values::query_requests, fields verbatim but `text` is the bundle under its user-facing name `RyoQlQuery`; `modules` is read again, as main's compile read it (decision 4)]
 pub struct ryo_ryoql::Relations(pub Vec<ryo_relations::Relation>)  [main]
 pub enum ryo_ryoql::RuleProgram  [perf]
 pub enum ryo_ryoql::RuleProgram::Parsed(std::sync::Arc<ryo_ryoql::WrittenProgram>)  [changed: the tip's `Parsed(Box<WrittenProgram>)`; an `Arc` lets one parse serve the pack's lowering and a rule's re-lowering (sheet section 7)]
@@ -65,11 +66,14 @@ pub struct ryo_ryoql::UnreadQuery(pub Box<str>)  [perf]
 # values::query_requests (1, QueryRequest above) and the grammar's four types from values::descriptions.
 # Named here are the ones the signatures above use; the rest are listed by module in the sheet, section 5e.
 pub struct ryo_ryoql::BoundObservationInput  [changed: moved from values::observations (decision 5)]
+pub struct ryo_ryoql::ObservationName(pub Box<str>)  [changed: moved from values::observations (decision 5; review B1: plan, programs, lint and the SDK name it); the SDK's own copy (`sdk/domain/observation/types.rs:5`) folds in]
 pub struct ryo_ryoql::FragmentProgram  [changed: moved from values::program]
 pub struct ryo_ryoql::Grammar(pub Vec<ryo_ryoql::Production>)  [changed: moved from values::descriptions with Production, ProductionName, ProductionForm]
+pub struct ryo_ryoql::Production { pub name: ryo_ryoql::ProductionName, pub form: ryo_ryoql::ProductionForm, pub example: ryo_operators::Example }  [changed: moved from values::descriptions (review B1: named by `Grammar`, defined nowhere); `Example` is operators' (with `OperatorDescription`), one type for RyoQL example text]
+pub struct ryo_ryoql::ProductionForm(pub Box<str>)  [changed: moved from values::descriptions]
+pub struct ryo_ryoql::ProductionName(pub Box<str>)  [changed: moved from values::descriptions]
 pub struct ryo_ryoql::ParsedModules(pub std::sync::Arc<std::collections::BTreeMap<ryo_ryoql::QuerySourceId, ryo_ryoql::FragmentProgram>>)  [changed: moved from values::program]
 pub struct ryo_ryoql::ParsedQueryBundle { pub root: ryo_ryoql::WrittenProgram, pub fragments: std::collections::BTreeMap<ryo_ryoql::QuerySourceId, ryo_ryoql::FragmentProgram> }  [changed: moved from values::program]
-pub struct ryo_ryoql::QueryBundle  [changed: moved from values::query_tokens]
 pub struct ryo_ryoql::QueryOrigin  [changed: moved from values::query_tokens]
 pub struct ryo_ryoql::QuerySourceId(pub std::sync::Arc<str>)  [changed: moved from values::query_tokens]
 pub struct ryo_ryoql::QuerySpan  [changed: moved from values::query_tokens]
@@ -77,6 +81,27 @@ pub struct ryo_ryoql::QueryText(pub Box<str>)  [changed: moved from values::plan
 pub struct ryo_ryoql::QueryView<'a>(pub &'a str)  [changed: moved from values::query_tokens]
 pub struct ryo_ryoql::RefusedQuery  [changed: moved from values::program with RefusedKind and RefusalMessage]
 pub struct ryo_ryoql::WrittenProgram  [changed: moved from values::program]
+
+# ---- RyoQL text a user makes: the query, its modules, and why one is refused (review B1; SDK decision 5) ----
+# values' `QueryBundle` is renamed to the name users write; the SDK's newtype over it, its constructors and its
+# module catalog move here, so a query is made where it is checked and the SDK only re-exports.
+impl core::convert::AsRef<str> for ryo_ryoql::RyoQlQuery  [changed: the SDK's `AsRef<str> for RyoQlQuery` (the root text)]
+impl core::convert::TryFrom<&str> for ryo_ryoql::RyoQlQuery  [changed: the SDK's `TryFrom<&str> for RyoQlQuery` with its own `RyoQlQuerySchemaError`; the error is `QueryBundleError` (`BlankRootText` is that refusal), so the SDK's schema error goes]
+impl core::fmt::Display for ryo_ryoql::RyoQlQuery  [changed: the SDK's `Display for RyoQlQuery` (the root text)]
+pub enum ryo_ryoql::CatalogContent  [changed: moved from the SDK's query types]
+pub enum ryo_ryoql::CatalogContent::Empty  [changed: same]
+pub enum ryo_ryoql::CatalogContent::Modules  [changed: same]
+pub enum ryo_ryoql::QueryBundleError  [changed: moved from the SDK's query errors; it was the SDK's translation of values' `ProgramError`, which it replaces]
+pub enum ryo_ryoql::QueryBundleError::BlankRootText  [changed: same]
+pub enum ryo_ryoql::QueryBundleError::BlankSourceId  [changed: same]
+pub enum ryo_ryoql::QueryBundleError::DuplicateSourceId { id: String }  [changed: same]
+pub fn ryo_ryoql::QueryModuleCatalog::content(&self) -> ryo_ryoql::CatalogContent  [changed: moved from the SDK]
+pub fn ryo_ryoql::QueryModuleCatalog::try_new(impl IntoIterator<Item = ryo_ryoql::QueryModuleSource>) -> Result<Self, ryo_ryoql::QueryBundleError>  [changed: moved from the SDK (`query/validate/schemas.rs`)]
+pub fn ryo_ryoql::QueryModuleSource::try_new(&str, &str) -> Result<Self, ryo_ryoql::QueryBundleError>  [changed: moved from the SDK]
+pub fn ryo_ryoql::RyoQlQuery::with_modules(&str, &str, &ryo_ryoql::QueryModuleCatalog) -> Result<Self, ryo_ryoql::QueryBundleError>  [changed: moved from the SDK]
+pub struct ryo_ryoql::QueryModuleCatalog  [changed: moved from the SDK's query types; private field, made by `try_new`]
+pub struct ryo_ryoql::QueryModuleSource  [changed: moved from the SDK's query types; private fields, made by `try_new`]
+pub struct ryo_ryoql::RyoQlQuery  [changed: values' `QueryBundle { pub root, pub modules }` renamed to the name users write and its fields made private, as the SDK's newtype kept them; made only by `TryFrom<&str>` and `with_modules`]
 
 # ---- failures ----
 impl core::convert::From<ryo_ryoql::CheckError> for ryo_ryoql::RefusedQuery  [changed: the tip's public free fn `typecheck::service::refused(TypecheckError) -> RefusedQuery`, as the conversion it is]

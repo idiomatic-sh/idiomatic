@@ -13,9 +13,10 @@
 # build any of those (the edges compose: "the edge owned by the sdk composes").
 # No layout word appears in any signature: no table, column store, row slot, `Batch`, `World`, `Run` or `Live`.
 # Lines marked UNPROVEN name a type of ryo_table and stand only once domain/table/spike.md records a pass.
-# STATUS: drafted 28 Nov. Not reviewed, not agreed.
-# COUNT: 115 listing lines = 60 public items (2 traits, 4 trait methods, 1 factory fn, 1 constructor, 1 bench-hooks fn,
-# 49 structs and enums, 2 impl lines) plus 55 enum variants; tags: 61 [perf], 43 [changed], 9 [main], 2 [new], 0 [133].
+# STATUS: drafted 28 Nov. Not reviewed, not agreed. Revised after review.md (28 Nov): B7 (the corpus is a factory in
+# `LintParts`), B8 (`rows` takes `query run`'s request and answers its finished table), B5 (no owner-thread call).
+# COUNT: 118 listing lines = 63 public items (2 traits, 4 trait methods, 1 factory fn, 1 constructor, 1 bench-hooks fn,
+# 1 const, 51 structs and enums, 2 impl lines) plus 55 enum variants; tags: 61 [perf], 46 [changed], 9 [main], 2 [new], 0 [133].
 # Main had 41 public items for the concept in core beside the SDK lint module's 37 (sheet section 2), the tip 34 in core
 # beside the SDK lint module's 38 (section 3). At the tip the SDK's `linter` module re-exports 31 items of its lint module
 # and 36 lines of its own `domain` types; those that are not lint's move to the sheets of their concepts (decision 1).
@@ -23,7 +24,7 @@
 # ---- the calls it offers ----
 pub trait ryo_lint::LintUseCase: Send + Sync  [main]
 pub fn ryo_lint::LintUseCase::lint(&self, Vec<ryo_lint::LintRequest>) -> Vec<Result<ryo_lint::LintReport, ryo_lint::LintError>>  [changed: main's (and the tip core's) `lint(&self, request: LintRequest) -> Result<LintReport, LintError>` takes a list and answers one result per request, in order, as the tip SDK's `Linter::lint` does (perf row 17)]
-pub fn ryo_lint::LintUseCase::rows<M: ryo_lint::MemoryPort>(&self, ryo_lint::LintRequest, ryo_lint::RowLimit, &M) -> Result<ryo_lint::RowsReport, ryo_lint::LintError>  [changed: the tip SDK's crate-private `rows::answer(linter, request, limit: usize, memory: MemoryBudget) -> Result<LintReport, LintError>` and main's `LintRequest.answer: AnswerShape::Rows(limit)`: the same run, every row counted and the first `limit` decoded, the memory checked before any file is read and after; for `query run` only (decision 2)]
+pub fn ryo_lint::LintUseCase::rows<M: ryo_lint::MemoryPort>(&self, ryo_lint::RunRequest, &M) -> Result<ryo_lint::RunReport, ryo_lint::LintError>  [changed: the tip SDK's `query::run` body (entry.rs:20-106: each text a rule "1", "2", .., the headings, a walked lint with no cache, the findings back into rows with `rule`, `line`, `column`) over its crate-private `rows::answer(linter, request, limit: usize, memory) -> Result<LintReport, LintError>`, and main's `LintRequest.answer: AnswerShape::Rows(limit)`: every row counted, the first `limit` decoded, the memory checked before any file is read and after; answers the finished table, so both edges only print (review B8; decision 2)]
 
 # ---- what must be handed in: its own outbound port (the memory a rows answer is held against) ----
 pub trait ryo_lint::MemoryPort: Send + Sync  [main]
@@ -32,11 +33,11 @@ pub fn ryo_lint::MemoryPort::resident_bytes(&self) -> Result<ryo_lint::MemoryByt
 pub fn ryo_lint::memory::sysinfo(ryo_lint::MemoryBudget) -> impl ryo_lint::MemoryPort  [changed: main's and the tip's `core::outbound::memory::factory::sysinfo(asked: Budget)`; `Budget` (values::runs) and the SDK's `MemoryBudget` are one type, this crate's]
 
 # ---- how it is built: what an edge calls, once ----
-pub struct ryo_lint::LintParts<Ld, Sc, Ex, Pj, Co, Gl, Ca, Sd, St> { pub languages: ryo_language::Languages, pub load: Ld, pub screen: Sc, pub scan: Ex, pub cross_file: Pj, pub corpus: Co, pub globs: Gl, pub cache: Ca, pub scheduler: Sd, pub workers: ryo_scheduler::WorkerCount, pub stores: St }  [new: what main passed as 14 positional `Arc<dyn ..>` arguments to `LintUseCaseImpl::new` (main use_case.rs:111), as one struct of named parts, each fixed at compile time]
-pub struct ryo_lint::LintUseCaseImpl<Ld, Sc, Ex, Pj, Co, Gl, Ca, Sd, St, S>  [changed: main's `LintUseCaseImpl` (14 `Arc<dyn ..>` fields and an observer); fields private; it also holds, privately, what one call leaves for the next (decision 4)]
-pub fn ryo_lint::LintUseCaseImpl::new(ryo_lint::LintParts<Ld, Sc, Ex, Pj, Co, Gl, Ca, Sd, St>) -> Self  [changed: main's `new(file_analysis, cross_file, corpus, facts, language, matching, query_language, memory, operators, scheduler, workers, rows, digest, store)`; the tip SDK's `composition::build_engine(languages, pool, cache)` plus the executor's session it reaches through `executor::in_use()`]
-impl<..> ryo_lint::LintUseCase for ryo_lint::LintUseCaseImpl<Ld, Sc, Ex, Pj, Co, Gl, Ca, Sd, St, S> where Ld: ryo_programs::LoadUseCase, Sc: ryo_screen::ScreenUseCase, Ex: ryo_execute::ScanUseCase, Pj: ryo_project::CrossFileUseCase, Co: ryo_corpus::CorpusPort, Gl: ryo_corpus::PathGlobsUseCase, Ca: ryo_cache::CachePort, Sd: ryo_scheduler::SchedulerPort, St: Fn() -> S + Sync, S: ryo_table::TablePort + Send  [new; UNPROVEN (names TablePort): `St` opens one store on each worker of a call; the edge hands `move || stores.worker()` over `ryo_store::Stores::new(workers)`, which carries the tip's `finish::PoolBudget::for_workers(shards.len())` (perf row 54); the store sheet's decision 4 (g) would make it a table-level trait]
-impl core::fmt::Debug for ryo_lint::LintUseCaseImpl<Ld, Sc, Ex, Pj, Co, Gl, Ca, Sd, St, S>  [main]
+pub struct ryo_lint::LintParts<Ld, Sc, Ex, Pj, Cf, Gl, Ca, Sd, St> { pub languages: ryo_language::Languages, pub load: Ld, pub screen: Sc, pub scan: Ex, pub cross_file: Pj, pub corpus: Cf, pub globs: Gl, pub cache: Ca, pub scheduler: Sd, pub workers: ryo_scheduler::WorkerCount, pub stores: St }  [new: what main passed as 14 positional `Arc<dyn ..>` arguments to `LintUseCaseImpl::new` (main use_case.rs:111), as one struct of named parts, each fixed at compile time; `corpus` is a factory called once per request, because a corpus needs the request's root, listing and given files (review B7; main built it in the per-call composition, sdk composition.rs:103)]
+pub struct ryo_lint::LintUseCaseImpl<Ld, Sc, Ex, Pj, Cf, Co, Gl, Ca, Sd, St, S>  [changed: main's `LintUseCaseImpl` (14 `Arc<dyn ..>` fields and an observer); fields private; it also holds, privately, what one call leaves for the next (decision 4)]
+pub fn ryo_lint::LintUseCaseImpl::new(ryo_lint::LintParts<Ld, Sc, Ex, Pj, Cf, Gl, Ca, Sd, St>) -> Self  [changed: main's `new(file_analysis, cross_file, corpus, facts, language, matching, query_language, memory, operators, scheduler, workers, rows, digest, store)`; the tip SDK's `composition::build_engine(languages, pool, cache)` plus the executor's session it reaches through `executor::in_use()`]
+impl<..> ryo_lint::LintUseCase for ryo_lint::LintUseCaseImpl<Ld, Sc, Ex, Pj, Cf, Co, Gl, Ca, Sd, St, S> where Ld: ryo_programs::LoadUseCase, Sc: ryo_screen::ScreenUseCase, Ex: ryo_execute::ScanUseCase, Pj: ryo_project::CrossFileUseCase, Cf: Fn(&ryo_language::RootPath, ryo_corpus::CorpusListing, Vec<ryo_corpus::CorpusFile>) -> Co + Sync, Co: ryo_corpus::CorpusPort, Gl: ryo_corpus::PathGlobsUseCase, Ca: ryo_cache::CachePort, Sd: ryo_scheduler::SchedulerPort, St: Fn() -> S + Sync, S: ryo_table::TablePort + Send  [new; UNPROVEN (names TablePort): `Cf` makes one corpus per request (the edge's closure calls `ryo_corpus::factory::ignore` with its skipped directories, the cache directory among them: the sdk's `store_skip`); `St` opens one store on each worker of a call; the edge hands `move || stores.worker()` over `ryo_store::Stores::new(workers)`, which carries the tip's `finish::PoolBudget::for_workers(shards.len())` (perf row 54); the store sheet's decision 4 (g) would make it a table-level trait]
+impl core::fmt::Debug for ryo_lint::LintUseCaseImpl<Ld, Sc, Ex, Pj, Cf, Co, Gl, Ca, Sd, St, S>  [main]
 
 # ---- the request: what a caller states ----
 pub enum ryo_lint::Corpus  [perf]
@@ -61,7 +62,7 @@ pub enum ryo_lint::RuleApplicability  [perf]
 pub enum ryo_lint::RuleApplicability::AcceptedSyntax  [perf]
 pub enum ryo_lint::RuleApplicability::Always  [perf]
 pub enum ryo_lint::SourceLanguage  [perf]
-pub enum ryo_lint::SourceLanguage::Named(ryo_language::LanguageName)  [changed: the SDK's own `LanguageName` is the language contract's (decision 1)]
+pub enum ryo_lint::SourceLanguage::Named(ryo_relations::LanguageName)  [changed: the SDK's own `LanguageName` is the language contract's (decision 1)]
 pub enum ryo_lint::SourceLanguage::Recognized  [perf]
 pub struct ryo_lint::CaseSource { pub executable: ryo_corpus::ExecutablePermission, pub path: ryo_language::FilePath, pub text: ryo_lint::SourceText }  [changed: the SDK's `ExecutablePermission` is corpus' (the same four variants), its `RelativePath` the language's `FilePath` (decision 1)]
 pub struct ryo_lint::HostRelation { pub declaration: ryo_relations::HostedRelation, pub rows: Vec<ryo_lint::HostRow> }  [changed: the tip SDK's `HostRelation { name: HostRelationName, columns: Vec<HostColumn>, rows }`: the name and columns are the declaration programs and ryoql already take (`ryo_relations::HostedRelation`), the rows stay the request's]
@@ -76,8 +77,10 @@ pub struct ryo_lint::ParameterNumber(pub i64)  [perf]
 pub struct ryo_lint::ParameterNumbers(pub Vec<i64>)  [perf]
 pub struct ryo_lint::ParameterTable(pub Vec<ryo_lint::ParameterCell>)  [perf]
 pub struct ryo_lint::ParameterText(pub Box<str>)  [perf]
-pub struct ryo_lint::RowLimit(pub usize)  [changed: the tip's `limit: usize` of `rows::answer`; main's `AnswerShape::Rows(limit)`]
-pub struct ryo_lint::Rule { pub observations: Vec<ryo_lint::ObservationBinding>, pub query: ryo_ryoql::QueryBundle, pub applicability: ryo_lint::RuleApplicability, pub parameters: std::collections::BTreeMap<ryo_programs::ParameterName, ryo_lint::ParameterValue>, pub include: Vec<ryo_corpus::Glob>, pub exclude: Vec<ryo_corpus::Glob> }  [changed: the tip SDK's `Rule`; `query: RyoQlQuery` (the SDK's newtype over values' `QueryBundle`) is ryoql's `QueryBundle`, `ParameterName` is programs', `Glob` corpus' (decision 1)]
+pub struct ryo_lint::RowLimit(pub usize)  [changed: the tip's `limit: usize` of `rows::answer` and the SDK's `query::RowLimit(pub u64)`; main's `AnswerShape::Rows(limit)`]
+pub const ryo_lint::RowLimit::DEFAULT: ryo_lint::RowLimit  [changed: main core's `DEFAULT_LIMIT: u64 = 20` (read by the command line's `--limit`) and the tip SDK's `query::DEFAULT_LIMIT: RowLimit = RowLimit(20)` as one constant on the type it limits, value 20; the SDK and the command line both read `RowLimit::DEFAULT` (review B8)]
+pub struct ryo_lint::Rule { pub observations: Vec<ryo_lint::ObservationBinding>, pub query: ryo_ryoql::RyoQlQuery, pub applicability: ryo_lint::RuleApplicability, pub parameters: std::collections::BTreeMap<ryo_programs::ParameterName, ryo_lint::ParameterValue>, pub include: Vec<ryo_corpus::Glob>, pub exclude: Vec<ryo_corpus::Glob> }  [changed: the tip SDK's `Rule`; `query: RyoQlQuery` (the SDK's newtype over values' `QueryBundle`) is ryoql's `RyoQlQuery`, the bundle under the name users write, `ParameterName` is programs', `Glob` corpus' (decision 1)]
+pub struct ryo_lint::RunRequest { pub root: std::path::PathBuf, pub queries: Vec<ryo_ryoql::RyoQlQuery>, pub limit: ryo_lint::RowLimit }  [changed: the tip SDK's `query::RunRequest { root, queries: Vec<RyoQlQuery>, limit: RowLimit }` moved here with the shaping it feeds; `RyoQlQuery` is ryoql's (as `Rule.query`); the SDK re-exports it under its name (review B8)]
 pub struct ryo_lint::SourceText(pub Box<str>)  [perf]
 
 # ---- what comes back ----
@@ -101,14 +104,15 @@ pub struct ryo_lint::LineColumn(pub u32)  [changed: the SDK's `Column` (a charac
 pub struct ryo_lint::Finding { pub rule: ryo_plan::RuleId, pub subject: ryo_lint::Slot, pub key: ryo_lint::FindingKey, pub place: ryo_lint::Place, pub columns: Vec<ryo_lint::FindingColumn> }  [changed: the tip SDK's `Finding` (non-exhaustive), the rule plan's `RuleId`]
 pub struct ryo_lint::FindingColumn { pub name: ryo_table::ColumnName, pub value: ryo_lint::Slot }  [changed: the SDK relation's `ColumnName` is the table's; UNPROVEN (names ryo_table)]
 pub struct ryo_lint::FindingKey(pub Vec<ryo_lint::Slot>)  [perf]
+pub struct ryo_lint::Heading(pub Box<str>)  [changed: the tip SDK's `query::Heading`, moved here: a column name of `query run`'s table (the rules' emitted columns, each once, then `line` and `column`; `rule` first when there are several queries); the SDK re-exports it (review B8)]
 pub struct ryo_lint::HostNumber(pub i64)  [perf]
 pub struct ryo_lint::HostText(pub Box<str>)  [perf]
 pub struct ryo_lint::Line(pub u32)  [perf]
 pub struct ryo_lint::LintReport { pub findings: Vec<ryo_lint::Finding>, pub unread: Vec<ryo_lint::Unread>, pub unknowns: Vec<ryo_lint::Unknown>, pub skipped: Vec<ryo_lint::Skipped> }  [changed: the tip SDK's `LintReport` without its crate-private `rows_total` (it is `RowsReport::total`); main core's `LintReport { dependencies, unread, unknowns, skipped, features, work, handovers }` goes]
 pub struct ryo_lint::Message(pub Box<str>)  [perf]
 pub struct ryo_lint::ReadFailure(pub Box<str>)  [perf]
-pub struct ryo_lint::RowTotal(pub usize)  [changed: the tip's `LintReport.rows_total: usize` (pub(crate))]
-pub struct ryo_lint::RowsReport { pub report: ryo_lint::LintReport, pub total: ryo_lint::RowTotal }  [changed: the tip answers a rows request as a `LintReport` whose hidden `rows_total` the SDK's `query run` reads; a rows answer is its own type]
+pub struct ryo_lint::Row(pub Vec<ryo_lint::Slot>)  [changed: the tip SDK's `query::Row`, moved here: one row of `query run`'s table, one `Slot` per `Heading` (review B8)]
+pub struct ryo_lint::RunReport { pub columns: Vec<ryo_lint::Heading>, pub rows: Vec<ryo_lint::Row>, pub unread: Vec<ryo_lint::Unread>, pub total: ryo_table::RowCount, pub shown: ryo_table::RowCount }  [changed: the tip SDK's `query::RunReport` (`#[non_exhaustive]`, kept) moved here; the tip answered a rows request as a `LintReport` whose hidden `rows_total` the SDK read, and the SDK shaped the table; `total` is every row counted (the tip's `rows_total`), `shown` the rows kept (at most the limit); `RowCount` is the table's (the SDK's own `RowCount(pub u64)` goes); UNPROVEN (names ryo_table) (review B8)]
 pub struct ryo_lint::Skipped { pub rule: ryo_plan::RuleId, pub path: ryo_language::FilePath, pub reason: ryo_lint::SkipReason }  [changed: the rule is plan's `RuleId`, the path the language's `FilePath`]
 pub struct ryo_lint::Unknown { pub rule: ryo_plan::RuleId, pub path: ryo_language::FilePath, pub message: ryo_lint::Message }  [changed: the rule is plan's `RuleId`, the path the language's `FilePath`]
 pub struct ryo_lint::Unread { pub path: ryo_language::FilePath, pub reason: ryo_lint::Unreadable }  [changed: the path is the language's `FilePath`]
@@ -132,7 +136,7 @@ pub enum ryo_lint::LintError::ObservationBindings { reason: String }  [perf]
 pub enum ryo_lint::LintError::ObservationExecution { reason: String }  [perf]
 pub enum ryo_lint::LintError::PathNotText { path: std::path::PathBuf }  [perf]
 pub enum ryo_lint::LintError::ProjectPath { path: ryo_language::FilePath }  [changed: the path is the language's `FilePath`]
-pub enum ryo_lint::LintError::Provider { provider: ryo_language::LanguageName, code: ryo_execute::ProviderFault }  [changed: the tip's `Provider { provider: ProviderName, code: ProviderCode }`: the SDK's `ProviderCode` is execute's `ProviderFault` (the same four variants), `ProviderName` the language contract's `LanguageName` (decision 1)]
+pub enum ryo_lint::LintError::Provider { provider: ryo_relations::LanguageName, code: ryo_execute::ProviderFault }  [changed: the tip's `Provider { provider: ProviderName, code: ProviderCode }`: the SDK's `ProviderCode` is execute's `ProviderFault` (the same four variants), `ProviderName` the language contract's `LanguageName` (decision 1)]
 pub enum ryo_lint::LintError::Rule { id: ryo_plan::RuleId, error: ryo_ryoql::RefusedQuery }  [changed: the tip's `Rule { id, error: ValidateError }`; lint itself answers a refused rule `Unrunnable`, and the SDK edge, which composes validate, turns it into `Rule` with the `RefusedQuery` validate's `Refused`/`Uncompilable` carry (validate sheet decision 3, confirmed here); lint may not import inbound/validate]
 pub enum ryo_lint::LintError::SourceLanguage { name: String }  [perf]
 pub enum ryo_lint::LintError::TooLarge { size: u64, budget: u64 }  [perf]
@@ -152,23 +156,23 @@ pub enum ryo_lint::Port::Store  [perf]
 pub fn ryo_lint::print_measurement()  [changed: the tip's `ryo::linter::print_measurement` (sdk session/measure.rs); prints what lint itself counts and times (calls, rounds, requests, refusals and their reasons, load, scan, cross-file and decode clocks, the summed `ScanCounters`); the executor's private counters it printed are not reachable (sheet section 8)]
 
 # ---- named here, owned by another sheet (not defined in this crate; listed so check-types can find the owner) ----
-# ryo_table::{TablePort, ColumnName, CellKind, ByteSpan}                    domain/table (drafted; UNPROVEN)
-# ryo_symbols::SymbolsUseCase                                                domain/symbols (drafted; private use: decoding Symbol cells)
-# ryo_relations::{HostedRelation, HostRelationName, HostColumnName, HostKind}   domain/relations (drafted; `HostedRelation` is named by the ryoql,
-#                                                                            programs and validate listings and is NOT on the relations listing yet;
-#                                                                            nor are the three host names, which move there from the SDK's domain)
+# ryo_table::{TablePort, ColumnName, CellKind, ByteSpan, RowCount}          domain/table (drafted; UNPROVEN)
+# ryo_symbols::DictionaryUseCase                                                domain/symbols (drafted; private use: decoding Symbol cells)
+# ryo_relations::{HostedRelation, HostRelationName, HostColumnName, HostKind}   domain/relations (drafted; added to its listing in the review round, B1;
+#                                                                            the host names move there from the SDK)
 # ryo_operators::RuleOrdinal                                                 domain/operators (drafted; private use: the request-and-rule to ordinal map)
-# ryo_ryoql::{QueryBundle, RefusedQuery, ObservationName}                   domain/ryoql (drafted; `ObservationName` is ryoql decision 5, not yet listed)
+# ryo_ryoql::{RyoQlQuery, RefusedQuery, ObservationName}                    domain/ryoql (drafted; `QueryBundle` renamed `RyoQlQuery`, `ObservationName` added, B1)
 # ryo_plan::RuleId                                                           domain/plan (drafted)
 # ryo_programs::{LoadUseCase, ParameterName}                                domain/programs (drafted)
 # ryo_screen::ScreenUseCase                                                  application/screen (drafted)
 # ryo_execute::{ScanUseCase, ProviderFault}                                  application/execute (drafted)
 # ryo_project::CrossFileUseCase                                              application/project (drafted)
-# ryo_language::{Languages, LanguageName, FilePath, ProjectSearchScope}      outbound/language (drafted)
-# ryo_corpus::{CorpusPort, PathGlobsUseCase, Glob, ExecutablePermission}     outbound/corpus (drafted)
+# ryo_language::{Languages, LanguageName, FilePath, ProjectSearchScope, RootPath}   outbound/language (drafted)
+# ryo_corpus::{CorpusPort, PathGlobsUseCase, Glob, ExecutablePermission, CorpusListing, CorpusFile}   outbound/corpus (drafted)
 # ryo_cache::CachePort                                                       outbound/cache (drafted; lint also uses its `Kept`, `KeptKey`, `KeyWriter`,
 #                                                                            `RecordWriter`, `RecordReader` privately: what a record says is lint's)
-# ryo_scheduler::{SchedulerPort, WorkerCount}                                outbound/scheduler (drafted)
+# ryo_scheduler::{SchedulerPort, WorkerCount}                                outbound/scheduler (drafted; lint calls `run`/`spread` only, never an
+#                                                                            owner-thread method: review B5 drops `on_owner`)
 # ryo_store::Stores                                                          outbound/store (drafted; named only by the edges that build the `stores` closure)
 
 # NO LONGER PUBLIC
@@ -178,7 +182,7 @@ pub struct ryo_core::inbound::use_cases::lint::use_case::LintUseCaseImpl (+ new,
 pub struct ryo_core::inbound::use_cases::lint::types::{LintRequest, Rule, RuleParameter, ParameterTable, ParameterCell, LintReport, ProjectDependency, RuleWork, StepFed, FeatureFed}  -- core's family; the SDK's family is the one kept
 pub enum ryo_core::inbound::use_cases::lint::types::{SourceProvider, ParameterValue, ProjectDependencyState, ProviderFault}  -- same
 pub enum ryo_core::inbound::use_cases::lint::errors::LintError  -- 21 variants on main; the tip SDK's 16-variant `LintError` is the one kept
-pub const ryo_core::inbound::use_cases::lint::constants::DEFAULT_LIMIT  -- the command line's default for `--limit` (its one reader): to the command line
+pub const ryo_core::inbound::use_cases::lint::constants::DEFAULT_LIMIT  -- becomes `ryo_lint::RowLimit::DEFAULT`, with the table it limits (review B8); the command line reads it
 pub trait ryo_core::inbound::use_cases::open::interface::OpenUseCase (+ open, OpenRequest, OpenReport, OpenError, OpenUseCaseImpl::new)  -- deleted at the tip; folded into `rows` and the language link (decision 5)
 pub trait ryo_core::outbound::row_sink::interface::RowSinkPort (+ begin, row, end, AnswerCounts, LentCell, KeptRow, Collected, RowSinkError, CollectorConnection, factory::collect)  -- not lint's: the command line's output (decision 5)
 pub fn ryo::linter::lint(Languages, &WorkerPool, MemoryBudget, Cache, LintRequest) -> Result<LintReport, LintError>  -- gone at the tip (owner, 24 Nov: "lint, lint_with, prepare go")
@@ -199,6 +203,8 @@ pub struct ryo::linter::Column / pub enum ryo::linter::ObservationProducer  -- r
 pub struct ryo::linter::RowNumber  -- `HostRowNumber`
 pub struct ryo::linter::{RuleIdSchemaError, GlobSchemaError}  -- with `RuleId::try_from` (plan) and `Glob::try_from` (corpus)
 pub fn ryo::linter::lint::session::print_measurement()  -- the duplicate path of `ryo::linter::print_measurement`; one remains, `ryo_lint::print_measurement`
+pub struct ryo::query::{RunRequest, RunReport, Heading, Row, RowLimit, RowCount} / pub const ryo::query::DEFAULT_LIMIT  -- `query run`'s table moves here (review B8); the SDK re-exports `RunRequest`, `RunReport`, `Heading`, `Row`, `RowLimit` under the same names; `DEFAULT_LIMIT` is `RowLimit::DEFAULT`; its `RowCount(pub u64)` is the table's
+pub trait ryo_executor::check_session::ReportSelection (one implementor, `Vec<usize>`)  -- private code in lint's report split (review D, ledger row 215: a trait with one implementation is no contract)
 # crate-private at the tip, listed because they are what this crate is built from: `session::entry::{execute_round,
 # execute_rows, release_session, Live, CallKey, Pending, RoundRequest}`, `session::call_cache::{CallCache, PathFilter}`
 # (PathFilter to corpus' `PathGlobsUseCase`), `session::sdk_request::{inputs, query}`, `walk::{listed, listed_sized, store_skip, naming_unread}`

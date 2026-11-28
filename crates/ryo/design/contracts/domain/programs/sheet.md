@@ -1,13 +1,15 @@
 # domain/programs
-STATUS: drafted (28 Nov; not reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.9.
+STATUS: drafted (28 Nov; reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.9.
+Revised after review.md (28 Nov): `RuleEmit` renamed `BoundEmit` (B3), plan's names now defined there (`RuleCut`; `KindVocabulary` with relations), `RuleReads.hosted` answers what main's `ProducerPartitions` did (D, row 72), `EnginePort` handed to benchmarks, decision 5 reworded against "two descriptions of a language" (C), and the aim-3 list added.
 
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. "X" below is `crates/ryo/crates/executor/src` at TIP.
 Every quote is one line, two spaces, `@rev:path:line`; section 11 gives how many were re-checked and how.
-Types borrowed from other sheets: `table` (`Shape`, `ColumnNumber`), `symbols` (`FrozenSymbols`), `relations`
+Types borrowed from other sheets: `table` (`Shape`, `ColumnNumber`), `symbols` (`FrozenDictionary`), `relations`
 (`Relation`, `RelationName`, `HostedRelation`), `operators` (`PlanUseCase`, `PhysicalPlan`, `RuleOrdinal`, `PlanNodeId`,
 `Demand`, `PlanConstant`, `OperatorFault`), `ryoql` (`ParseUseCase`, `FragmentText`, `RuleText`, `ObservationName`).
-Three come from `plan`, whose sheet is NOT written yet: `LowerUseCase`, `KindVocabulary`, `RuleCut` (working names
-from PLAN.md Appendix A 3.6); the plan sheet decides them.
+From `plan`: `LowerUseCase`, `RuleCut` (on its listing since the review round). One language's kind vocabulary is
+`ryo_relations::KindVocabulary`, beside `KindVocabularies` (plan sheet 5d: plan, above relations, cannot define the
+element of a relations type; review B1 listed it under plan).
 
 ## 1. Owns
 A request's rules prepared to run: made once before the first file, frozen, and read by every worker.
@@ -211,7 +213,8 @@ kinds: &KindVocabulary,  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cas
   lets through (the tip's per-file `fact_mask` OR).
 - `columns(&self) -> &[RuleColumns]` would duplicate operators' `PhysicalPlan::shape(node)`. Corrected: `emit(rule)`
   gives the node; its shape is operators'.
-- `file_local(rule) -> bool`: kept as plan's `RuleCut` behind `cut(rule)`, since the cut is plan's (Appendix A 3.6).
+- `file_local(rule) -> bool`: kept as plan's `RuleCut` (`Whole` or `Split(Cut)`) behind `cut(rule)`, since the cut is
+  plan's (Appendix A 3.6).
 
 ### 5a. The call
 ```
@@ -293,11 +296,11 @@ fault. `Provider` stays with execute (a per-file fault); `Other(String)` goes (e
 pub struct Programs;                 // Send + Sync; Clone shares (Arc); built only by load      @new (B133's, changed)
 impl Programs {
     pub fn accepted(&self) -> &[RuleOrdinal];
-    pub fn emit(&self, rule: RuleOrdinal) -> &RuleEmit;                       // node + subject + key columns
+    pub fn emit(&self, rule: RuleOrdinal) -> &BoundEmit;                      // node + subject + key columns
     pub fn cut(&self, rule: RuleOrdinal) -> &ryo_plan::RuleCut;               // plan's: file-local, or what crosses
     pub fn reads(&self, rule: RuleOrdinal, language: LanguageNumber) -> Result<&RuleReads, &RuleRefusal>;
     pub fn plan(&self) -> &PhysicalPlan;                                      // one plan, every rule an emit node
-    pub fn symbols(&self) -> &FrozenSymbols;                                  // a worker takes layer()
+    pub fn symbols(&self) -> &FrozenDictionary;                                  // a worker takes layer()
 }
 ```
 ```
@@ -305,7 +308,9 @@ pub trait EnginePort: Send + Sync + std::fmt::Debug {  @f0219b3b3:crates/ryo/cra
 fn accepted(&self, programs: &Programs) -> Vec<SelectedRuleOrdinal>;  @f0219b3b3:crates/ryo/crates/execution_runtime/src/outbound/engine/interface.rs:47
 fn columns(&self, programs: &Programs) -> Vec<RuleColumns>;  @f0219b3b3:crates/ryo/crates/execution_runtime/src/outbound/engine/interface.rs:50
 ```
-- `accepted` is B133's `EnginePort::accepted` (above), as a borrowed read on the set.
+- `accepted` is B133's `EnginePort::accepted` (above), as a borrowed read on the set. (This `EnginePort` is build
+  133's execution_runtime port; the benchmark crate's `EnginePort`, ledger rows 27 and 187, is a different trait and
+  belongs to the benchmarks sheet: review sections C and D.)
 - `emit` replaces `EnginePort::columns` (above) and one entry of the tip's `emits` tuple (`finish.rs:494`, above), whose subject and keys are column NAMES as text, looked up per emit.
 - `plan`: ONE `PhysicalPlan` for the load. The tip lowers the batch as one plan, splits it into per-query subsets
   (`lower.rs:194-203`) and re-merges the bound subsets per visit (`check_session.rs:951-989`). The draft never splits:
@@ -313,10 +318,16 @@ fn columns(&self, programs: &Programs) -> Vec<RuleColumns>;  @f0219b3b3:crates/r
   enabled emits read, so a rule screen skips costs nothing.
 - `reads`: the per-rule, per-language half of the tip's `Bound` (`facts`, `fact_mask`, `named`, `projects_words`,
   `reads_fields`), made at load. The file-and-request half (host tables, layout, slots, worker-bound filter words)
-  stays with execute. `RuleReads { filled: [FilledRead { relation, demand }], declared, tree: [TreeNeed] }`: "what is
-  needed is passed down (which columns, which keys, or only is there a row), decided when rules are loaded".
+  stays with execute. `RuleReads { filled: [FilledRead { relation, demand }], declared, tree: [TreeNeed], hosted }`:
+  "what is needed is passed down (which columns, which keys, or only is there a row), decided when rules are loaded".
+  `hosted` (added in the review round) lists the host relations the rule reads, its producers' folded in: a rule with
+  none is request-invariant. That is the one question main's `ProducerPartitions` (ledger row 72, review D) answered
+  that `reads` could not: parameters are fixed by the load, relations are the file's, observations come from
+  producers of the same load, so only host rows vary between requests of one load.
+- `emit` answers `BoundEmit` (review B3: plan's `RuleEmit` is the plan's written-or-not emit; this is the bound node
+  and its subject and key columns, a different concept, so a different name).
 - `symbols`: the frozen dictionary of the load (symbols sheet decision 2, option B). Constants in `plan()` are
-  `Symbol`s below its count, valid in every worker's layer.
+  `TextId`s below its count (the run's text number, review B2), valid in every worker's layer.
 
 ### 5e. What leaves the concept, and where to
 `accepted_only`/`every_row` and `Bindings`/the file half of `Bound` to execute; `Program.requirements` and
@@ -352,7 +363,7 @@ From `perf-gains.tsv` (54 rows, sources checked by agent H), every row whose cra
 |---|---|---|---|
 | 1 | whole pack lowered in one call; partition indexes closed readers once (start-up 341.3 -> 317.9 ms) | live | `load` takes every pack of the call and calls plan's `lower` once; the cut is computed once inside it and read through `cut(rule)`, never per source or per file |
 | 8 | pack lowered once per request (lowering and parsing 888 -> 586 M instructions) | live | one lowering per load; each rule is an emit node of the one plan, not its own lowered plan; no group-of-two threshold, no observation exclusion (`check_session.rs:317, 327`) |
-| 13 | many workers: plan, constants, patterns, symbol tables frozen once (ten cores fastapi 3.619 -> 1.380 CPU-s, 838 -> 387 MiB) | parked:89d13a19e | `Programs` is `Send + Sync` with no `Rc`, lock or lazy cell; it holds operators' `PhysicalPlan` (prepared kernels, bound tests, patterns) and `FrozenSymbols`; per-language `reads` made at load, so a worker binds nothing (today `check_session.rs:979`, per worker per visit) |
+| 13 | many workers: plan, constants, patterns, symbol tables frozen once (ten cores fastapi 3.619 -> 1.380 CPU-s, 838 -> 387 MiB) | parked:89d13a19e | `Programs` is `Send + Sync` with no `Rc`, lock or lazy cell; it holds operators' `PhysicalPlan` (prepared kernels, bound tests, patterns) and `FrozenDictionary`; per-language `reads` made at load, so a worker binds nothing (today `check_session.rs:979`, per worker per visit) |
 | 25 | executor bound from the typed plan, no JSON plan (start-up django 166.1 -> 77.6 ms) | live | load calls operators' `plan` on the lowered plan in process; no text, JSON or encoded plan between lowering and run; no `LoadSource::Pack` |
 | 32 | filters compiled at plan load (cold-list 2.144 -> 0.137 s) | live | done by operators' `plan` inside load, once per node of the merged plan |
 | 41 | per-node data flat at plan load (django 26.49 -> 18.14) | live | the same: `PhysicalPlan` is built complete in load (the tip fills `args` and `frames` lazily, `finish.rs:486, 491`) |
@@ -364,6 +375,15 @@ Related rows that depend on this interface though their crate column names anoth
 keying and can be skipped), 20 (equal steps shared: one plan), 53 (only file-local programs replayed: `cut(rule)`).
 Room it makes, not yet a gain: the 64 ms RUF100 re-lowering (producers by ordinal) and the 103 ms per-rule typing
 (operators' `plan` types each merged node once, not each program in a throwaway run, `batch.rs:149-203`).
+
+**Aim 3: which recorded changes would land inside this crate alone under the draft.** Few, by nature: programs
+composes ryoql, plan, operators and symbols once per load and owns the result. Alone: row 48's point (compile not
+repeated per file: one load per call), row 41's "built complete, nothing lazy" (the `Programs` it freezes), and the
+start-up order of load's steps. Still crossing: row 13 (programs, symbols, operators, screen, store, scheduler); row 8
+(ryoql's parse, plan's lowering, this load); row 25 (operators' `plan`, the store's lent columns); row 49 (screen
+computes, this set holds); row 6 (lint calls `load` once); row 14 (cache keying skips `load`); the RUF100 room
+(ryoql, plan, here). What the draft buys for these: each crosses through one call per load (`load`, `plan`, `lower`,
+`parse`, `freeze`), never per file.
 
 ## 8. Benchmarks that cover it
 - **Start-up** (Python 74 ms bar, 296 ms today) is measured by the lint images (`vec`, `vec_ts`, `vec_rust`,
@@ -411,7 +431,8 @@ CROSSED: per request
    renumbered per-query plans; `shared.rs:42-54` merges them back per visit. Why: split-then-merge costs start-up and
    per-visit preparation and keeps two plan shapes. What we get: one `PhysicalPlan`, every rule an emit node, equal
    steps one node (rows 8, 20). Risk: a merged node shared by a file-local rule and a cross-file rule must be cut per
-   rule (plan sheet). **Recommend: one merged plan.**
+   rule (plan sheet: `Cut` is per planned rule, its `steps` index the one plan). **Recommend: one merged plan.** The
+   review (B4) settles the plan's side the same way: plan offers no per-rule subset and keeps `SharedSteps` private.
 4. **Observations name producers by ordinal in the same load.** Example: `lower.rs:101` pushes each producer's text
    into the observing rule's own pack, so RUF100 re-parses and re-lowers 410 rules (64 ms of Python start-up). The SDK
    already refuses a producer outside the request (`sdk_request.rs:25-27`). What we get: one parse and one lowering per
@@ -419,9 +440,14 @@ CROSSED: per request
 5. **Who owns `LinkedLanguage`.** Example: the tip asks the reader per visit (`declarations`, `expands`, `available`,
    `numbered_projections`, `kinds`, `check_session.rs:620-652`); B133 took one `KindVocabulary`
    (`values::descriptions`). Why: programs is domain and may not import the language contract; the data must be domain
-   and filled by each language. What we get: one description per language, stated once. **Recommend: programs owns
-   `LinkedLanguage` and `Supply`; its `vocabulary` is plan's `KindVocabulary` (one definition, the kind check reads it);
-   the language sheet adds the one call that fills it.**
+   and filled by each language. The review (section C) objects that this puts `LinkedLanguage` beside language's
+   `LanguageConnection`: two descriptions of a language. They are not the same thing (the connection is the engines a
+   language runs; `LinkedLanguage` is the four facts a load needs, as data), but they must not be stated twice.
+   **Recommend: programs owns `LinkedLanguage` and `Supply` as the load's data; `vocabulary` is relations'
+   `KindVocabulary` (one definition, the kind check reads it); `LanguageConnection` does not restate these facts but
+   answers them once, at link, as this value (`LanguageConnection::linked() -> &ryo_programs::LinkedLanguage`, a call
+   the language sheet adds; outbound imports domain, so the direction holds). The other way, the connection stays
+   the only description and load asks it per rule, is the per-visit asking this sheet removes (decision 2).**
 
 ## 11. Not checked
 - Quotes: all 94 `@rev:path:line` quotes in this sheet were re-checked by script against `git show "REV:PATH"`
@@ -431,11 +457,15 @@ CROSSED: per request
   in prose (no `@`) point at lines quoted in a block or were checked by hand one at a time (`check_session.rs:43, 662-663, 914, 991`,
   `batch.rs:223, 265-273`, `shared.rs:17-33`, `tastemaker.toml:16-17, 31, 76, 105`, `preparation/types.rs:64`,
   `programs/types.rs:14`, `core/src/application/engine/service.rs:47, 87`). `api.txt` carries tags, not quotes.
-- The plan sheet does not exist: `ryo_plan::LowerUseCase`, `KindVocabulary`, `RuleCut` are working names. Whether plan
-  can lower several packs into one plan with shared steps across packs, and cut a node shared by a file-local and a
-  cross-file rule per rule, is not checked.
-- `ryo_relations::RelationName` and `HostedRelation` are named by the ryoql listing and here but are not in the
-  relations listing; `ryo_ryoql::ObservationName` is ryoql's decision 5, not yet in its listing.
+- Whether plan can lower several packs into one plan with shared steps across packs, and cut a node shared by a
+  file-local and a cross-file rule per rule, is not checked (plan's `lower` takes one `PackPrograms`).
+- Review round (28 Nov), changes other sheets need: needs domain/relations: `RelationName`, `HostedRelation`,
+  `KindVocabulary` (beside `KindVocabularies`) on its listing (review B1); needs outbound/language:
+  `LanguageConnection::linked() -> &ryo_programs::LinkedLanguage` (decision 5). `ObservationName` is now on ryoql's
+  listing; screen already names `ryo_operators::RuleOrdinal` (review section B).
+- `RuleReads.hosted` is drafted from main's `ProducerPartitions` methods (`hosted`, `parameter`, `relation`,
+  `observation`); whether the cache (row 10, row 53) needs more than "reads no host relation" to call a rule
+  request-invariant is not checked.
 - Whether operators' `plan` can take the whole load's `LogicalProgram` (thousands of nodes for 413 rules) within the
   start-up bar is not measured; nor whether one merged `FileBuffers` sized to the whole plan costs memory per worker.
 - Hosted relations: one load assumes one set of host declarations per call. Whether the Tastemaker check's requests in

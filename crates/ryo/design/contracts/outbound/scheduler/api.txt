@@ -4,15 +4,16 @@
 # in the form of the SDK's listing, sorted within each group; each line ends with two spaces and one tag.
 # Quotes with @rev:path:line for every [main], [perf] and [changed] line are in sheet.md, section 5.
 # Names no table type, so no line here is UNPROVEN on the table spike's account.
-# STATUS: drafted (28 Nov 2026); not reviewed, not agreed by the owner.
-# Decisions that change this listing: sheet section 10, decisions 1 (on_owner), 2 (spread), 3 (pool sizing), 4 (dyn jobs).
+# STATUS: drafted (28 Nov 2026); not reviewed, not agreed by the owner. Revised after review.md (28 Nov): `on_owner`
+# is dropped in this build (B5); its nested-run rows stay as contract rows of `run`.
+# Decisions that change this listing: sheet section 10, decisions 2 (spread), 3 (pool sizing), 4 (dyn jobs); decision 1
+# (on_owner) is settled by review B5.
 #
-# Public items: 13 (main 9, tip 9), plus 2 behind the `fixtures` feature (main 4, tip 4). Variants and fields are listed
+# Public items: 12 (main 9, tip 9), plus 2 behind the `fixtures` feature (main 4, tip 4). Variants and fields are listed
 # under their type and not counted as items.
 
 # ---- the port: what an edge builds and every caller is handed ----
 pub trait ryo_scheduler::SchedulerPort: core::marker::Send + core::marker::Sync + core::fmt::Debug  [main]
-pub fn ryo_scheduler::SchedulerPort::on_owner(&self, &mut (dyn core::ops::function::FnMut() + core::marker::Send)) -> core::result::Result<(), ryo_scheduler::SchedulerError>  [perf]
 pub fn ryo_scheduler::SchedulerPort::run(&self, &mut [alloc::boxed::Box<dyn core::ops::function::FnMut(ryo_scheduler::JobNumber) + core::marker::Send + '_>], ryo_scheduler::JobCount) -> core::result::Result<(), ryo_scheduler::SchedulerError>  [main]
 
 # ---- the types in those calls ----
@@ -51,7 +52,8 @@ pub ryo_scheduler::fixtures::fake::SchedulerFake::fails: bool  [main]
 #   ryo_core::outbound::scheduler::fixtures::fake::{SchedulerFake, CountingSchedulerFake}  -> ryo_scheduler::fixtures::fake::{..}
 #   ryo_core::outbound::scheduler::fixtures::contract::{CASES, check}  -> crate-private (#[cfg(test)]): only the crate's own
 #     adapter tests call them on both sides; the contract gains four rows (sheet section 6)
-# (2) Goes: the proof of concept's own job runner, which reaches rayon without the port.
+# (2) Goes: the owner-thread method, and the proof of concept's own job runner, which reaches rayon without the port.
+pub fn ryo_core::outbound::scheduler::interface::SchedulerPort::on_owner(&self, &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError>  -- tip only (753bddbb90); its one reason, lint's thread-local session, leaves with the lint draft (no caller in the tree): dropped in this build (review B5); d2502dca4's rows that `run` called from inside a job runs every job once (1, 2, 10 workers) stay as contract rows of `run`
 #   pub fn ryo_executor::check_session::jobs::run<I, T, F>(I, F) -> (Vec<T>, f64)  -- replaced by `ryo_scheduler::spread`
 # (3) Moved and folded from `values` (the crate dissolves):
 #   ryo_values::domain::runs::types::WorkersAsked  -> ryo_scheduler::WorkersAsked

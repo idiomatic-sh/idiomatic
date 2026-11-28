@@ -1,5 +1,7 @@
 # inbound/describe
 STATUS: drafted (28 Nov 2026; bead ryo-fmx3.1.13.23.4.20). Not reviewed, not agreed.
+Revised after review.md (28 Nov): decisions 1 (keep the language port) and 2 (a typed written operator name, which is
+the review's `Join` fix) are settled as the review resolved them; `OperatorSummary.name` takes operators' `OperatorName`.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). Build 133 (f0219b3b3)
 was not needed: the concept is the same on main and the tip, file for file. Every path below is in
@@ -336,10 +338,11 @@ pub fn new(catalog: C) -> Self                               @new
   table spike passes); `LanguageName` and `LanguageError` are the language listing's.
 - `DescribeOperatorReport { operator: ryo_operators::OperatorDescription }`: `OperatorDescription` is on the operators
   listing; `OperatorSummary.summary` is its `Purpose`, which is not on that listing yet.
-- `DescribeOperatorRequest.name` and `OperatorSummary.name` are `Box<str>`: main's type was values'
-  `pub struct OperatorName(pub Box<str>);` (quoted in section 2), but the operators listing has taken the word
-  `OperatorName` for the closed enum of 34 operators (the tip's `QueryOperator`). A reader's text is not yet an operator,
-  so it cannot be the enum. Decision 2.
+- `OperatorSummary.name` is operators' `OperatorName`, the typed written name of an operator (review B, "Join": it keeps
+  `Join` as a written name with no kernel, and describe decision 2 is the same fix). Main's type was values'
+  `pub struct OperatorName(pub Box<str>);` (quoted in section 2). `DescribeOperatorRequest.name` stays `Box<str>`: a
+  reader's text is not yet an operator; the use case resolves it with `OperatorName::named` and answers
+  `UnknownOperator` when it names none. Decision 2.
 - The two `pub(crate)` helpers stay crate-private here: `resolve` (core's `relation_lookup`) and `summarize` /
   `describe` (from `values`, public there today, private here: their one caller each is in this crate).
 
@@ -428,7 +431,8 @@ port's only callers of `relations` and `supports` on the tip: dropping the call 
 with no caller, and would drop the tested failure path (`fails_when_language_port_fails`, the `catalog_down` scenario).
 What we get by keeping: no contract dropped, every test carried, the five SDK calls unchanged. Cost: one empty
 `Languages` at two edges, once per request.
-**My pick:** keep the port, as drafted. Revisit with the relations sheet's decision 3 as one choice, not two.
+**My pick:** keep the port, as drafted. **Settled by the review** (section B, "Language port"): keep the port and its
+tested failure path; relations decision 3 withdraws "drop the wrapper ports"; inbound/validate takes the port again too.
 
 **2. The written name of an operator has no type.**
 Example: main's `DescribeOperatorRequest { name: OperatorName }` used values' `pub struct OperatorName(pub Box<str>);`.
@@ -439,9 +443,13 @@ A reader asking `ryo operator describe sort` hands text that names no operator; 
 Why: "one definition per concept": the written name appears in this crate's request and summary, in
 `OperatorDescription.name`, and in the SDK's `ryo::query::OperatorName`.
 What we get: the draft uses `Box<str>` for now, so nothing is defined twice.
-**My pick:** the operators sheet adds the written name to its listing (a text type, and `OperatorName::named(&str) ->
-Option<OperatorName>` with its inverse), and this crate's two `Box<str>` fields take it. Then `describe_operator` looks up
-by name in one call instead of describing all 34 operators to find one (the tip's loop, harmless at 34).
+**My pick:** the operators sheet adds the written name to its listing (`OperatorName::named(&str) ->
+Option<OperatorName>` with its inverse), and this crate uses it. Then `describe_operator` looks up by name in one call
+instead of describing all 34 operators to find one (the tip's loop, harmless at 34). **Settled by the review** (section
+B, "Join"): operators' `OperatorName` is that typed written name and keeps `Join` with no kernel, so validate's report
+stays byte-identical; `OperatorSummary.name` takes it, the request keeps the reader's text. The operators listing
+now carries `OperatorName::Join`; needs operators: `named` (lookup by written text) and the written word on its listing; the written word must print exactly as values' text
+did (byte identity of `ryo operator list`).
 
 **3. The grammar stays ryoql's; the edge composes it.**
 Example: the SDK's `query::describe` builds `DescribeUseCaseImpl::new(winnow())` from ryoql (section 3); the command
@@ -482,9 +490,12 @@ What we get: this crate builds nothing; a test can hand a fake catalog; each edg
 - **`acceptance.rs` step files** were counted, not read; whether their steps name `core` internals beyond the use case
   is not checked.
 - **`ryo_relations::RelationName` and `ryo_relations::KindWord`** are named by this listing and four others but are on
-  no listing yet; `check-types` cannot find their owner. Same for `ryo_operators::Purpose` (and the other fields of
-  `OperatorDescription`: `FieldDescription`, `FieldName`, `FieldRequirement`, `OptionLine`, `Example`; `Example` is also
-  the field type of ryoql's `Production`).
+  no listing before the review; review B1 had the relations sheet add them, and it did. Same for `ryo_operators::Purpose`,
+  which the operators sheet added (with the other fields of `OperatorDescription`: `FieldDescription`, `FieldName`,
+  `FieldRequirement`, `OptionLine`, `Example`; `Example` is also the field type of ryoql's `Production`).
+- **`RunDecisions`** (ledger row 126, main `core/src/domain/workers/types.rs:301`): this sheet named it only to say it is
+  not this concept (section 4: the bridge left with the old engine). Review D leaves its fate to the execute sheet or to
+  the owner ("dropped"); not decided here.
 - **Whether `ListRelationsError::Language` and `DescribeRelationError::Language` should become one shape** was not
   weighed beyond 5a.
 - **The `symbols` import**: whether reading `reason_name(..).0` without naming `NameText` needs `symbols` in

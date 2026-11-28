@@ -1,5 +1,6 @@
 # application/execute
-STATUS: drafted (28 Nov 2026; not reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.11. Every line naming a `ryo_table` type is UNPROVEN until `domain/table/spike.md` records a pass.
+STATUS: drafted (28 Nov 2026; reviewed in review.md, not agreed). Bead ryo-fmx3.1.13.23.4.11. Every line naming a `ryo_table` type is UNPROVEN until `domain/table/spike.md` records a pass.
+Revised after review.md (28 Nov): `StepCount` is imported from plan, the per-file refusal is renamed `FileRefusal`, `Bytes` is the language's, the symbols types take their revised names (`Dictionary`), main's digest, observer and run-decision traits get fates, and the aim-3 list and the B10 decision are added.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). B133 = f0219b3b3 (cited only where the
 thing existed there and on neither side). Read with `git -C /workspaces/idiomatic-public-benchmark show "REV:PATH"`; no checkout.
@@ -275,7 +276,7 @@ narrower lint table"); lines 31-32 (what `executor` may depend on); no `nu-hex-e
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
 
-The listing has 43 lines: 30 public items and 13 enum variants (1 `[133]`, 6 `[perf]`, 25 `[changed]`, 11 `[new]`). Against
+The listing has 42 lines: 29 public items and 13 enum variants (1 `[133]`, 6 `[perf]`, 25 `[changed]`, 10 `[new]`; 43 and 30 before the revision moved `StepCount` to plan). Against
 29 public items on main (plus 75 re-exports) and about 205 on the tip. Three sheets drafted beside this one were read and
 their names used: domain/programs (`Programs`, `LanguageNumber`, operators' `RuleOrdinal` as the rule's key),
 application/screen (`ScreenUseCase`, `Screens`, `ScreenFilePort`) and application/project (`CrossFileUseCase::receive`
@@ -332,7 +333,7 @@ pub trait ScanUseCase: Send + Sync {  @f0219b3b3:crates/ryo/crates/engine/src/in
 ```
 - `open` is 133's `state_for` given the store it will make tables in. It is what one worker calls once per language before its
   first file of that language: it opens the language's numbered reader (the tip does that lazily per worker, `:1618`), makes
-  the operators' `FileBuffers::new(store)`, a `SymbolLayer` from `Programs::symbols()` (the frozen dictionary) and a screen
+  the operators' `FileBuffers::new(store)`, a `Dictionary` from `Programs::symbols()` (the frozen dictionary) and a screen
   scratch. It does **no** binding, merging or interning: the tip's `:952-990` is domain/programs' `load`, once per language
   (the programs sheet: "nothing of it runs per worker for a rule and a language").
 - `scan` is one file, start to end: work out what the enabled rules read (`Programs::reads(rule, language)` and the screen's
@@ -369,7 +370,7 @@ pub trait ScanUseCase: Send + Sync {  @f0219b3b3:crates/ryo/crates/engine/src/in
 
 `FileAnswers<S> { rules, carried }`, one per file, reused across files (`clear`):
 - `rules: Vec<(RuleOrdinal, RuleAnswer<S>)>`: per enabled rule, `Rows { table, partial }` (one typed table in the worker's
-  store, rows already located), `Empty { partial }` (no table made: most rule runs answer nothing) or `Refused(RuleRefusal)`.
+  store, rows already located), `Empty { partial }` (no table made: most rule runs answer nothing) or `Refused(FileRefusal)`.
   `partial: Vec<PartialRead>` is the tip's per-answer "unknowns" (relations read in part that matter to the rule).
 - `carried: Option<Carried<S>>`: what this file hands the cross-file phase, whole, for project's `CrossFileUseCase::receive`:
   `inputs: Vec<CarriedInput<S>>`, per (rule, cut input), only the columns the plan's cut says cross (`Programs::cut`), `rows:
@@ -381,7 +382,7 @@ pub trait ScanUseCase: Send + Sync {  @f0219b3b3:crates/ryo/crates/engine/src/in
 
 ### 5e. The port and the failures
 
-- `ProjectTablesPort<S>::file_tables(file, notes, relations, store, out) -> Result<Vec<PartialRead>, RuleRefusal>`: the
+- `ProjectTablesPort<S>::file_tables(file, notes, relations, store, out) -> Result<Vec<PartialRead>, FileRefusal>`: the
   project relations a file's rules read, restricted to that file, written into the worker's store, named by the catalog's
   `Relation`. It is the tip's `Layout::read_file` then `Layout::slice` (`project.rs:196`, `:159`), which `visit` reaches
   directly today (`:1392-1428`). Who implements it is decision 3.
@@ -389,19 +390,19 @@ pub trait ScanUseCase: Send + Sync {  @f0219b3b3:crates/ryo/crates/engine/src/in
 pub fn slice(&self, run: &mut finish::Run, aliases: &[(l::Relation, String)], path: &str, file: l::FileId, read: Option<&FileRead>) -> Vec<(String, Rc<Table>)> {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:159
 pub fn read_file<L: super::FileSource>(  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:196
 ```
-- `RuleRefusal { Operator(OperatorFault), Provider { relation, fault }, Relation { relation, cause }, IncompleteFill }`: one
+- `FileRefusal { Operator(OperatorFault), Provider { relation, fault }, Relation { relation, cause }, IncompleteFill }`: one
   rule's failure in one file. The tip's `Refusal` minus `MissingParameter`, `UnknownKind`, `UnknownRelation` (decided when rules
   load: domain/programs) and minus `Other(String)` (typed here, or the operators' `OperatorFault`). `ProviderFault` is the tip's
   four variants verbatim.
-- `ScanError { NotLent { cause }, ProjectTables(RuleRefusal) }`: what stops the whole file; every enabled rule of the file is
+- `ScanError { NotLent { cause }, ProjectTables(FileRefusal) }`: what stops the whole file; every enabled rule of the file is
   then answered with it by the caller, as the tip does (`:1640-1644`, `:1416-1420`). 133's `ScanError` variants were one rule's
-  faults; they are `RuleRefusal` here.
+  faults; they are `FileRefusal` here.
 ```
 pub enum ScanError {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/scan/errors.rs:22
 pub struct PartialCause(pub Box<str>);  @2a207464c:crates/ryo/crates/values/src/domain/stored_facts/types.rs:8
 pub struct ReadInPart {  @2a207464c:crates/ryo/crates/values/src/domain/stored_facts/types.rs:44
 ```
-- `ScanCounters` (8 counts in two newtypes, `RuleCount` and `StepCount`): the tip's per-file `Clock` counts without its
+- `ScanCounters` (8 counts in two newtypes, this crate's `RuleCount` and plan's `StepCount`): the tip's per-file `Clock` counts without its
   timings (the caller times). `step_runs` and `nodes_made` are what lint sums into the `ryo::node_counters` event.
 ```
 pub struct ScanCounters {  @f0219b3b3:crates/ryo/crates/engine/src/domain/findings/types.rs:172
@@ -418,7 +419,7 @@ pub fn new(matcher: Arc<dyn PatternSemantics + Send + Sync>) -> Self {  @f0219b3
 The edge (lint's composition) builds it once; lint's worker job calls `open`, then `scan` per file, then `close`.
 Privately, the crate implements three ports for the open file over one per-file fill-on-first-use cache:
 `ryo_operators::PlanInputs` (the file's lazy facts, the lent tree, carried and hosted rows), `ryo_operators::Resources` (the
-worker's `SymbolLayer`, the file's bytes, batch rendering) and `ryo_screen::ScreenFilePort<S>` (decision 4).
+worker's `Dictionary`, the file's bytes, batch rendering) and `ryo_screen::ScreenFilePort<S>` (decision 4).
 
 ### 5g. What stops being public, and the counts
 
@@ -427,7 +428,21 @@ worker's `SymbolLayer`, the file's bytes, batch rendering) and `ryo_screen::Scre
 | main f4ae3bd802 | 29 (execution 5, execution_runtime 22, core 2) + 75 re-exports | all go; `run_file` -> `scan`, `begin` -> `open` |
 | build 133 f0219b3b3 | `ScanUseCase`, `scan`, `FoundRows` (2 methods), `FoundTarget`, `FoundCells`, `ScanCounters`, `ScanScratch`, `ScanError`, `WorkNotice`, `EnginePort::{state_for, measuring_state_for, ledger, scan}` | 4 names carried (`ScanUseCase`, `ScanScratch`, `ScanCounters`, `ScanError`), all changed |
 | tip 2a207464c | about 205 in 19 files | none public; listed in api.txt `# NO LONGER PUBLIC` |
-| drafted | 30 items + 13 variants | — |
+| drafted | 29 items + 13 variants | — |
+
+### 5h. Revised after review.md (28 Nov)
+- **`StepCount` (B3).** One concept, a number of steps, was defined twice: `ryo_plan::StepCount(pub usize)` (plan
+  api.txt:68) and this crate's `StepCount(pub u64)`. The listing now imports `ryo_plan::StepCount` for
+  `ScanCounters::{step_runs, nodes_made}` and defines none; the review fixes the width at `u64` (this crate's
+  width, which lint sums across files), which plan's listing must take (section 11). So this crate
+  now imports domain/plan (section 9).
+- **`FileRefusal` (B3).** The first draft's `RuleRefusal` shared its name with programs' load-time `RuleRefusal`
+  (programs api.txt:47), a different concept (a rule that cannot load against one that failed in one file). Renamed
+  `FileRefusal`; its four variants and `ProviderFault` are unchanged.
+- **`Bytes` (section B).** `FileNotes.notes` names `ryo_language::Bytes`: the relations listing moved `Bytes` to the
+  language (relations api.txt:584, language api.txt:132), and `ryo_relations::Bytes` is defined by no listing.
+- **Ledger fates (section D).** `DigestPort` (row 79), `ObserverPort` (row 85) and core's `RunDecisions` (row 126) are
+  given fates in api.txt `# NO LONGER PUBLIC`; dropping the observer's per-step counts is decision 7.
 
 ## 6. Proof it brings
 
@@ -470,6 +485,21 @@ code sits in `visit` though another crate owns them.
 | 50, 51 | file versions shared by inode and content; absence known from the read | live | `ScanFile.read` is the corpus's `FileVersion` or `CorpusError`; `versions` and its `std::fs::read` leave this crate |
 | 54 | `PoolBudget::for_workers` | live | the store's constructor (store sheet); `dispatch`'s call at `worker.rs:194` leaves |
 
+Row 20 depends on review B4 (one pack plan; `rule_plan` and `SharedSteps` private or gone on the plan sheet): `open` reads
+the one merged plan through `Programs::plan()` and merges nothing.
+
+**History against the draft (aim 3).** Would have landed inside this crate alone: row 9 (`887a8531e7`, keep switch and
+parse cache removed: nothing of either is in a signature), row 22 (one frame per file version), row 24 (one lend per
+file, inside `scan`), row 12's per-file cache (`4b6cf1c93b`: the cache is private behind `PlanInputs` and
+`ScreenFilePort`, decision 4, once the language's `fill_columns` exists), the reverted two-step fill (`1cfebbdfe3`,
+`d0b8ea76b6`: the order of fill and screen is inside `scan`), and row 7's per-file half (what a file carries, from
+`Programs::cut`). Would still cross: row 12 as a whole (operators' `PlanInputs::facts`, screen's `ScreenFilePort::facts`,
+language's `FactSource::fill`; review section C), row 13 (programs, symbols, operators, screen, store, scheduler), row
+18 (`a28abaab18`: the packed answer is the store's table form, so the packing lands in outbound/store and this crate
+only hands `S::Table` up), row 20 (`5aee5787c1`: plan and programs build the shared plan), row 37 (the store's pools;
+`open`/`close` already carry the store by value, so no signature here changes), row 6 (admission: lint and programs),
+rows 50 and 51 (corpus, plus execute's content grouping for row 50).
+
 ## 8. Benchmarks that cover it
 
 | Benchmark | Where | Reaches for today | After the draft |
@@ -482,13 +512,17 @@ code sits in `visit` though another crate owns them.
 | a per-file bench | — | — | none on either side: nothing measures one `scan` alone. The instruction counts by crate (`price.py`, `price-root-split.py`) are the only per-crate measure the gate has |
 
 ## 9. Checks
-IMPORTS: table, symbols, relations, operators, programs, screen, language, corpus
+IMPORTS: table, symbols, relations, operators, plan, programs, screen, language, corpus
 CROSSED: per file
 
 - Directions: `application` may import `domain` and `outbound`, and `screen` before `execute`: table, symbols, relations,
-  operators and programs are domain; screen is the lower application crate; language and corpus are outbound. It imports no
-  `plan`, `ryoql` (the programs carry everything), no `project` (project imports this crate: `Carried`, `CarriedInput`,
-  `FileNotes`, `ProjectTablesPort`), no `store` (generic over `TablePort`), no `scheduler` or `cache` (lint's).
+  operators, plan and programs are domain; screen is the lower application crate; language and corpus are outbound. From
+  `plan` it names only `StepCount` (review B3). It imports no `ryoql` (the programs carry everything), no `project`
+  (project imports this crate: `Carried`, `CarriedInput`, `FileNotes`, `ProjectTablesPort`), no `store` (generic over
+  `TablePort`), no `scheduler` or `cache` (lint's).
+- Same-layer imports (review B10): this crate imports `screen` and is imported by `project`, both application ->
+  application edges that PLAN section 4 does not allow and `check-graph.py`'s MAY does. The draft assumes the owner
+  ratifies "same-layer imports allowed when acyclic" (decision 6).
 - No layout word in a signature: answers are `S::Table`; no `Vec<u64>`, `Box<[u64]>`, `cols`, `Rc<Table>`; no slot, no
   `World`, no `Run`, no `Batch`.
 - Crossing frequency: `open` and `close` once per worker and language; `scan` once per file version; the port once per file;
@@ -544,17 +578,35 @@ CROSSED: per file
    lint must decode before `close`. **Recommend: store tables**; keep row 18's numbers as the check (peak and retained answer
    bytes on dagster no worse than build 139).
 
+6. **Same-layer imports (review B10).** Example: `ScanUseCaseImpl::new(Sc: ScreenUseCase, R: RunUseCase)` and
+   `Prepared.screens: &Screens` name application/screen, and project's `CrossFileUseCase::receive(.., Carried<S>, ..)`
+   and its `impl ProjectTablesPort` name this crate; PLAN section 4 lets application import domain and outbound only,
+   while `checks/check-graph.py` lets application import application. Why: the screen runs inside the file's lend
+   (decision 1), and the cross-file hand-over must have one type on both sides (decision 3); removing the edges means
+   moving `Carried` and the port down into a domain crate that has no store, or a port per edge. What we get: the drafts as
+   written, acyclic (screen < execute < project). **Recommend (the review's first option): ratify "same-layer imports
+   allowed when acyclic" and write it into PLAN section 4.**
+7. **Main's observer port: not carried.** Example: `ObserverPort { fed, totals, handed, handovers }`
+   (`execution_runtime/src/outbound/observer/interface.rs:25` on main, ledger row 85), set by core's lint use case
+   (`use_case.rs:170`, `counting`) and read by counting tests; the tip has no reader of per-step fed rows or per-file
+   handover counts (its counters are `Clock`, read through `entry.rs:404-405`). Why: the owner's rule that a designed
+   contract is not removed on dead-code evidence without asking. Options: (a) per-file counts come back by value in
+   `ScanCounters` (drafted) and the per-step fed rows go; (b) `ScanCounters` gains a per-rule, per-step count, written
+   only under `bench-hooks`. `DigestPort` (row 79) is not in question: its job, a digest for the kept cache, is
+   `ryo_cache::KeyWriter`. **Recommend (a).**
+
 ## 11. Not checked
 
-- **Sheets this one leans on that do not exist yet.** outbound/language (`LanguageConnection`, `SourcePath`, `FileProject`,
-  `ManifestText`) and outbound/corpus (`FileVersion`, `CorpusError`): the names are Appendix A's or the tip's, assumed, and
-  listed in api.txt as owned elsewhere. `ryo_relations::Bytes` exists at the tip (`relations/src/domain/relations/types.rs:63`)
-  but is not on the relations api.txt. The programs, screen and project sheets were read in their 28 Nov drafts (api.txt
-  only, plus two paragraphs of the programs sheet); a later change to them is not tracked here.
-- **The rule's key differs between drafted sheets.** This sheet and the programs and project sheets use operators'
-  `RuleOrdinal`; the screen sheet's `screen` takes `&[ryo_programs::SelectedRuleOrdinal]`, a placeholder no sheet defines.
-  The tip's binding (rule x host tables) is one ordinal only if one load has one set of host declarations, which the programs
-  sheet assumes and does not prove. How lint maps an ordinal back to (request, rule, slot) is not checked.
+- **Other sheets.** outbound/language and outbound/corpus now exist and define every name this listing takes from them
+  (`check-types.py`, 28 Nov). The programs, screen and project sheets were read in their 28 Nov drafts; the screen sheet's
+  revision takes operators' `RuleOrdinal`, so the rule key is one across the four sheets.
+- **needs domain/plan:** `StepCount(pub usize)` becomes `StepCount(pub u64)` (review B3).
+- **needs the ledger (not a sheet):** row 126 (`RunDecisions`) names inbound/describe; its fate is now on this sheet.
+- **Project's request R1** (two cross-file refusals in `FileRefusal`: a withheld input and over budget) is not applied:
+  the review gives it no resolution.
+- **The binding.** The tip's binding (rule x host tables) is one ordinal only if one load has one set of host
+  declarations, which the programs sheet assumes and does not prove. How lint maps an ordinal back to (request, rule,
+  slot) is not checked.
 - **The 149 boundary-contract tests:** counted, not read one by one; how many can be restated against `scan` is not known.
   Same for the 54 use-case tests. The 22 scenarios of 133 were read by title only.
 - **The middle of `visit`** (`:1130-1374`: provider facts and words, the content screen with `populate`, the lazy fills,
@@ -571,9 +623,8 @@ CROSSED: per file
 - **The tip's `Clock` timings** (`prepare`, `read_parse`, `screen`, `evaluate`, ...) are dropped from the contract on the claim
   that only `node_runs` and `nodes_made` are read outside the executor (found in `entry.rs:404-405` and the two benchmark
   files); other readers of `Clock` under `bench-hooks` were not searched.
-- **No check script has run** over this sheet or api.txt (`contracts/checks/` does not exist). Every `@rev:path:line` quote
-  in this sheet was re-checked by a small loop running `git show "REV:PATH" | sed -n 'LINEp'` and comparing the line with
-  leading spaces stripped. `check-types.py` cannot pass until the two unwritten sheets above exist.
+- **Checks.** `check-quotes.py` and `check-types.py` were run over the folder after this revision (counts in the final
+  report); no type of this listing is defined twice. The revision added no quote.
 - **Tastemaker** entries for the new crate (`crate-execute`, `nu-hex-execute`, a `fact-reads-through-lookup` like main's lines
   73-74) are not drafted here; the stale tip line 71 is reported, not fixed.
 - **133's `WorkNotice` and work allowance**: dropped because no code exists on main or the tip; whether the owner wants it back

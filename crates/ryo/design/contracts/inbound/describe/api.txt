@@ -12,7 +12,8 @@
 # SDK's `query::describe` does today (sheet decision 3). It does NOT own what an operator says of itself
 # (domain/operators' `CatalogUseCase` and `OperatorDescription`) nor the relation catalog (domain/relations).
 # No layout word appears in any signature. The one line that names a ryo_table type is marked UNPROVEN.
-# STATUS: drafted 28 Nov. Not reviewed, not agreed.
+# STATUS: drafted 28 Nov. Not reviewed, not agreed. Revised after review.md (28 Nov): an operator's written name is
+# operators' typed `OperatorName` (which keeps `Join`; review B "Join"), the language port is kept as the review settled.
 # COUNT: 34 public items (4 traits, 4 trait methods, 4 structs and 4 constructors that build the use cases, 18 types and
 # errors) plus 6 enum variants. Main and the tip each have 27 for the concept in core, plus the 7 relation description
 # types and 2 functions in values::descriptions that move in (sheet section 5f). Of the 34: 15 as on main, 7 moved
@@ -51,13 +52,13 @@ pub struct ryo_describe::AbsenceReason(pub Box<str>)  [changed: moved from value
 pub struct ryo_describe::ColumnDescription { pub name: ryo_table::ColumnName, pub kind: ryo_describe::ColumnKind, pub words: Vec<ryo_relations::KindWord> }  [changed: moved from values::descriptions; `ColumnName` is the table listing's and `KindWord` the relations' (values' copies go)]  UNPROVEN
 pub struct ryo_describe::ColumnKind(pub Box<str>)  [changed: moved from values::descriptions, unchanged: the cell kind's written name (`integer`, `string`, `boolean`)]
 pub struct ryo_describe::DescribeOperatorReport { pub operator: ryo_operators::OperatorDescription }  [changed: `OperatorDescription` is the operators listing's (moved there from values)]
-pub struct ryo_describe::DescribeOperatorRequest { pub name: Box<str> }  [changed: main's `name: OperatorName` was values' text newtype `OperatorName(pub Box<str>)`; that word is now the operators listing's closed enum, so the reader's text is plain text until the operators sheet types it (decision 2)]
+pub struct ryo_describe::DescribeOperatorRequest { pub name: Box<str> }  [changed: main's `name: OperatorName` was values' text newtype `OperatorName(pub Box<str>)`; that word is now the operators listing's typed written name, and a reader's text may name no operator, so the request keeps the text and the use case resolves it with `OperatorName::named` (`None` is `UnknownOperator`; decision 2)]
 pub struct ryo_describe::DescribeRelationReport { pub relation: ryo_describe::RelationDescription }  [main]
 pub struct ryo_describe::DescribeRelationRequest { pub name: ryo_relations::RelationName }  [changed: values' `RelationName` becomes the relations' name, as the ryoql, plan, programs and validate listings write it]
-pub struct ryo_describe::LanguageDescription { pub name: ryo_language::LanguageName, pub reads: ryo_describe::RelationReadability, pub reason: ryo_describe::AbsenceReason, pub unknowns: Vec<ryo_relations::UnknownName> }  [changed: moved from values::descriptions; `LanguageName` is the language listing's]
+pub struct ryo_describe::LanguageDescription { pub name: ryo_relations::LanguageName, pub reads: ryo_describe::RelationReadability, pub reason: ryo_describe::AbsenceReason, pub unknowns: Vec<ryo_relations::UnknownName> }  [changed: moved from values::descriptions; `LanguageName` is the language listing's]
 pub struct ryo_describe::ListOperatorsReport { pub operators: Vec<ryo_describe::OperatorSummary> }  [main]
 pub struct ryo_describe::ListRelationsReport { pub relations: Vec<ryo_describe::RelationSummary> }  [main]
-pub struct ryo_describe::OperatorSummary { pub name: Box<str>, pub summary: ryo_operators::Purpose }  [changed: main's `name: OperatorName, summary: Purpose` from values; `Purpose` is the operators' (with `OperatorDescription`); the name as in DescribeOperatorRequest (decision 2)]
+pub struct ryo_describe::OperatorSummary { pub name: ryo_operators::OperatorName, pub summary: ryo_operators::Purpose }  [changed: main's `name: OperatorName, summary: Purpose` from values; both are the operators' now: `OperatorName` the typed written name (review B "Join": it keeps `Join` with no kernel; decision 2), `Purpose` with `OperatorDescription`; every listed operator is a real one, so the summary carries the typed name]
 pub struct ryo_describe::RelationDescription { pub name: ryo_relations::RelationName, pub summary: ryo_relations::Holds, pub columns: Vec<ryo_describe::ColumnDescription>, pub languages: Vec<ryo_describe::LanguageDescription> }  [changed: moved from values::descriptions, fields unchanged]
 pub struct ryo_describe::RelationSummary { pub name: ryo_relations::RelationName, pub summary: ryo_relations::Holds }  [changed: moved from values::descriptions, fields unchanged]
 
@@ -73,14 +74,15 @@ pub enum ryo_describe::ListRelationsError::Language(ryo_language::LanguageError)
 
 # ---- named here, owned by another sheet (not defined in this crate; listed so check-types can find the owner) ----
 # ryo_language::{LanguagePort, LanguageName, LanguageError}            outbound/language (drafted)
-# ryo_operators::{CatalogUseCase, OperatorDescription}                 domain/operators (drafted)
-# ryo_operators::Purpose                                                domain/operators: NOT on its listing yet (it lists
+# ryo_operators::{CatalogUseCase, OperatorDescription, OperatorName}   domain/operators (drafted; `OperatorName::Join` is listed; a lookup by
+#                                                                       written text, `named(&str) -> Option<Self>`, is not: decision 2)
+# ryo_operators::Purpose                                                domain/operators: added to its listing in the review round, B1 (it lists
 #                                                                       `OperatorDescription` with no fields; Purpose,
 #                                                                       FieldDescription, FieldName, FieldRequirement,
 #                                                                       OptionLine, Example are its fields today)
 # ryo_relations::{Holds, UnknownName}                                   domain/relations (drafted)
 # ryo_relations::{RelationName, KindWord}                               named by the ryoql, plan, programs and validate
-#                                                                       listings; NOT on the relations listing yet
+#                                                                       listings; added to the relations listing in the review round (B1)
 # ryo_table::ColumnName                                                 domain/table (drafted; UNPROVEN)
 
 # NO LONGER PUBLIC
@@ -91,7 +93,7 @@ pub fn ryo_values::domain::descriptions::service::summarize(Relation) -> Relatio
 pub fn ryo_values::domain::descriptions::service::describe(Relation) -> RelationDescription  -- private to this crate's domain (its one caller is describe_relation)
 pub struct ryo_values::domain::descriptions::types::{RelationSummary, RelationDescription, LanguageDescription, ColumnDescription, ColumnKind, AbsenceReason}  -- move here (above)
 pub enum ryo_values::domain::descriptions::types::RelationReadability  -- moves here (above)
-pub struct ryo_values::domain::descriptions::types::OperatorName(pub Box<str>)  -- the text newtype goes; the word is the operators listing's enum (decision 2)
+pub struct ryo_values::domain::descriptions::types::OperatorName(pub Box<str>)  -- the text newtype goes; the word is the operators listing's typed written name, `Join` included (decision 2)
 pub struct ryo_values::domain::descriptions::types::RelationName(pub Box<str>)  -- `ryo_relations::RelationName`
 pub struct ryo_values::domain::descriptions::types::{Purpose, OptionLine, Example, FieldName, FieldDescription}  -- to domain/operators with `OperatorDescription` (Example is also read by ryoql's `Production`)
 pub enum ryo_values::domain::descriptions::types::FieldRequirement  -- to domain/operators with `OperatorDescription`

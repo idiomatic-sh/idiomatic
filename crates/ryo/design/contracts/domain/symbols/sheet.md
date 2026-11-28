@@ -1,5 +1,6 @@
 # domain/symbols
-STATUS: drafted (28 Nov; not reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.4. The crate's name is decision 1.
+STATUS: drafted (28 Nov; reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.4.
+Revised after review.md (28 Nov): decision 1 (c) taken as review B2 resolves it (the run's number is `TextId`, the layer `Dictionary`, the frozen form `FrozenDictionary`, the reads `DictionaryUseCase`), section 7 re-checked row by row against perf-gains.tsv with the aim-3 list added, and the cross-file name and `TextHash` stated as not this crate's.
 
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. Parked: b4210de05c, fae1469dd7, 89d13a19ee (24 Nov).
 Every quote is one line, two spaces, `@rev:path:line`; all were re-checked with `git show "REV:PATH" | sed -n 'Np'`
@@ -200,8 +201,8 @@ text gets a reserved word). (4) Kernels intern computed texts directly, per row,
 `api.txt` beside this sheet: **15 public items** (2 traits, 5 methods, 5 types, 3 inherent functions) plus 5 impl
 lines. Working names as in the plan's Appendix A §3.2; decision 1 renames them. Corrections to Appendix A and to
 the earlier draft of `api.txt` that this pass replaced:
-- `freeze(self) -> FrozenSymbols` on the use case and `FrozenSymbols::worker() -> impl SymbolsUseCase + '_` become a
-  concrete pair, `SymbolLayer::freeze` and `FrozenSymbols::layer`, because the tip already has exactly that pair live
+- `freeze(self) -> FrozenDictionary` on the use case and `FrozenDictionary::worker() -> impl DictionaryUseCase + '_` become a
+  concrete pair, `Dictionary::freeze` and `FrozenDictionary::layer`, because the tip already has exactly that pair live
   in the language (`base_words`/`file_words`), owned rather than borrowed (a layer outlives a scoped borrow when it
   is handed to answers).
 - Dropped from the earlier draft: `lowered` (case folding is the `lower` function's cache: operators, by the owner's
@@ -210,18 +211,22 @@ the earlier draft of `api.txt` that this pass replaced:
   empty/absent/unresolved are built by interning and kept by their caller; one call, `reserve`, is what the
   dictionary must add for them).
 - The earlier draft tagged `Symbol(pub u32)` `[main]` and said the language would import `Symbol` from this crate.
-  Wrong: main's `Symbol` is the per-file number. The run number is a new type with a colliding name (decision 1).
+  Wrong: main's `Symbol` is the per-file number. The run number is a new type, now named `TextId` (decision 1 (c),
+  taken by review.md B2), so the two no longer share a word.
+- **Not taken, by review B2:** the per-file `ryo_relations::Symbol` and `NO_SYMBOL` stay in relations (they are what the
+  SDK re-exports to language authors); `NameText` is the table listing's; `TextHash` is not this crate's (see "What
+  leaves" below). The relations listing's section 3 is rewritten to match (it moved all four here before).
 
 **The calls.**
 ```
-pub trait SymbolsUseCase: sealed::Sealed {                       @new
-    fn count(&self) -> SymbolCount;
-    fn find(&self, text: SymbolBytes<'_>) -> Option<Symbol>;
-    fn text(&self, symbol: Symbol) -> SymbolBytes<'_>;
+pub trait DictionaryUseCase: sealed::Sealed {                       @new
+    fn count(&self) -> TextCount;
+    fn find(&self, text: TextBytes<'_>) -> Option<TextId>;
+    fn text(&self, id: TextId) -> TextBytes<'_>;
 }
-pub trait InternUseCase: SymbolsUseCase {                         @new
-    fn intern(&mut self, text: SymbolBytes<'_>) -> Symbol;
-    fn reserve(&mut self, shown: SymbolBytes<'_>) -> Symbol;
+pub trait InternUseCase: DictionaryUseCase {                         @new
+    fn intern(&mut self, text: TextBytes<'_>) -> TextId;
+    fn reserve(&mut self, shown: TextBytes<'_>) -> TextId;
 }
 ```
 - `intern` is the tip's `Run::sym` (`finish.rs:360`) and the language's `facts::intern` (`service.rs:274`); main's
@@ -241,31 +246,41 @@ pub trait InternUseCase: SymbolsUseCase {                         @new
 
 **How it is built.**
 ```
-pub struct FrozenSymbols;          // Send + Sync; Clone shares (an Arc inside), Default is empty      @new
-impl FrozenSymbols { pub fn layer(&self) -> SymbolLayer; }
-pub struct SymbolLayer;            // Send, not Sync: a frozen base plus additions numbered from its count
-impl SymbolLayer { pub fn clear(&mut self); pub fn freeze(self) -> FrozenSymbols; }
+pub struct FrozenDictionary;          // Send + Sync; Clone shares (an Arc inside), Default is empty      @new
+impl FrozenDictionary { pub fn layer(&self) -> Dictionary; }
+pub struct Dictionary;            // Send, not Sync: a frozen base plus additions numbered from its count
+impl Dictionary { pub fn clear(&mut self); pub fn freeze(self) -> FrozenDictionary; }
 ```
 At load (`programs`), the edge interns every program constant, every language's fixed names and the reserved words
-into a layer over `FrozenSymbols::default()` and freezes it. Each worker takes `layer()`: no copy, numbers below the
-frozen count identical in every worker, so a shared prepared plan can hold `Symbol` constants (perf row 13). A
+into a layer over `FrozenDictionary::default()` and freezes it. Each worker takes `layer()`: no copy, numbers below the
+frozen count identical in every worker, so a shared prepared plan can hold `TextId` constants (perf row 13). A
 language's file layer is `layer()` again, `clear()`ed per file (today's `clear_words`). At a worker's end, `freeze`
 turns its layer into a dictionary handed to answers (decision 5). This is the tip's `BaseWords`/`FileWords` pair made
 the run's (decision 2, option B).
 
-**The types.** `Symbol(pub u32)` is the tip's bare run number (`Run::sym -> u32`) given a type, guaranteeing what
+**The types.** `TextId(pub u32)` is the tip's bare run number (`Run::sym -> u32`) given a type, guaranteeing what
 gains 21/22 rely on: dense from zero and never reused in a run (the answer pages index `id / 512`):
 ```
     pub fn answer(&self, id: u32, test: impl FnOnce() -> bool) -> bool {  @2a207464c:crates/ryo/crates/executor/src/finish/symbol_predicate.rs:43
 ```
-`SymbolBytes<'a>(pub &'a [u8])` is main's `ByteSlice` (section 2) under a word that says what the bytes are.
-`SymbolCount(pub u32)` is new. No error type: see api.txt "failures".
+`TextBytes<'a>(pub &'a [u8])` is main's `ByteSlice` (section 2) under a word that says what the bytes are.
+`TextCount(pub u32)` is new. No error type: see api.txt "failures".
 
 **What leaves** (all listed by item in api.txt `# NO LONGER PUBLIC`): `lower_symbols`/`lower_symbol` to operators;
 `kind_sym`, `field_sym`, `link_sym`, `links`, `base_word_sym`, `public_word_ids`, `empty`, `absent_word`,
 `unresolved_words`, `reader::{public_words, symbol}` to application/execute (its run state, built with `intern` and
 `reserve`); `paths` and `answer::Words::path` to whichever crate numbers files; `answer_words`/`answer::Words` replaced
-by a `FrozenSymbols`.
+by a `FrozenDictionary`.
+
+**Not taken here, and why** (review B2 and the cross-file-name conflict of review B). The cross-file name (`Name { hash,
+place }`, `NamePlace`, `PlaceNumber`, `Origin`, `WorkerNumber`, `CROSS_FILE`, `CROSS_PLACE`) and its `TextHash`
+(`pub struct TextHash(pub u64);`  `@2a207464c:crates/ryo/crates/relations/src/domain/relations/types.rs:75`) are main's
+way of carrying a name across files by hash (decision 2, option C), not the run's dictionary: decision 2 recommends B,
+where a name crossing files is a `TextId`. They are a cell of `Value` (`Value::Name`), so they stay with the typed cells
+in relations, decided with the table spike (relations sheet decision 2). The relations sheet withdraws its proposal to
+send them here. The review writes "`TextHash` stays in language"; it cannot while `Value::Name` in relations (domain)
+names it, since domain never imports outbound: it stays where it is today, in relations, which is also what this sheet
+and the language sheet said (relations sheet section 11).
 
 | Side | Public items in the concept | After the draft |
 |---|---|---|
@@ -277,30 +292,38 @@ by a `FrozenSymbols`.
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
-| the 10 case rows of the layered dictionary | `language/src/domain/facts/service_test.rs` (tip; rows at lines 47-101) | **restated** against `SymbolLayer`/`FrozenSymbols` (base code kept, additions after the base once, read back, `clear` forgets, word zero is the empty text); the 4 fixed-word rows stay in language with `fixed` |
+| the 10 case rows of the layered dictionary | `language/src/domain/facts/service_test.rs` (tip; rows at lines 47-101) | **restated** against `Dictionary`/`FrozenDictionary` (base code kept, additions after the base once, read back, `clear` forgets, word zero is the empty text); the 4 fixed-word rows stay in language with `fixed` |
 | `absent_symbol_matches_the_empty_literal_and_keeps_its_identity` | `X/pair_checks.rs:1348` | **restated** as a dictionary case: `reserve(b"") != intern(b"")`, same text |
 | `resolving_published_terms_leaves_room_only_for_file_symbols` | `X/reader_run/packet.rs:600` | goes with `reader` to application/execute; it uses the dictionary only through `intern`/`reserve` |
 | `reserved_cells_are_not_file_dictionary_offsets` | `X/finish/fact_view.rs:181` | the store's/execute's (cell namespace), not this crate's |
 | main's `table_texts` 4 tests | `operators/src/domain/table_texts/**` (main) | operators sheet (`datum`) |
 | main/tip per-file `symbols` tests (13 cases) | `language/src/domain/symbols/service_test*` | stay in language |
 | numbers below a frozen count are the same in every layer; a reserved word stays reserved across `freeze`/`layer` (the `67fc9724bc` bug) | none | **MISSING** on both sides: `share_words`/`install` have no test |
-| `FrozenSymbols: Send + Sync`, `SymbolLayer: Send` | none | **MISSING**: a compile-time assertion |
+| `FrozenDictionary: Send + Sync`, `Dictionary: Send` | none | **MISSING**: a compile-time assertion |
 | a `compile_fail` doctest that the layout cannot be reached | none | **MISSING** (precedent: `BaseWords`'s `compile_fail,E0603`, tip `facts/types.rs:179`) |
 
 ## 7. Perf gains it carries
-From plan §10.3 and `discovery-inputs/perf-history.md` (figures not re-measured here):
-- **Row 13** (parked; ten cores fastapi 3.62 -> 1.38 CPU-s, 838 -> 387 MiB): needs a dictionary that is built once,
-  read by every worker, and numbers below its count identical in every worker. Interface: `FrozenSymbols` (Send +
-  Sync, sharing `Clone`) and `layer()`. The parked code met this by copying; the draft meets it without the copy.
-- **Row 21** (literal glob compiled once, answer reused per interned text; 57.2 -> 36.2) and **row 22** (symbol
-  tests bound once; regex calls 325.3 M -> 8.7 M): the code is operators' (functions), but both key their answer
-  cache by the run number (`symbol_predicate.rs:43`). Interface: `Symbol` dense from zero, stable for the run, one
-  text one number.
-- **Row 39** (text cells to symbol ids through a word cache; Django 16.29 -> 13.93) and its follow-up `fcac638588`
-  (base translated once per shared base): the translation lives in execute today. Interface: a frozen base whose
-  numbers are fixed, so translating it is once per run (or, with decision 3, no translation at all).
-- Lost and to make room for: the shared prepared plan of row 13 (constants as `Symbol`s in an `Arc`ed plan) needs
-  exactly `FrozenSymbols` + `find`.
+Re-checked row by row against `perf-gains.tsv` (this sheet was first written from plan §10.3 and
+`discovery-inputs/perf-history.md`, before the tsv existed). Every row whose crate column names `domain/symbols`: 13,
+21, 22, 39. The figures are the tsv's, not re-measured here.
+
+| Row | State, crates (tsv) | Measured (tsv) | What the tsv says the interface must keep | What in the draft keeps it |
+|---|---|---|---|---|
+| 13 | `parked:89d13a19e`; programs, symbols, scheduler | ten cores fastapi 3.619 -> 1.380 CPU-s, 838 -> 387 MiB; django 12.635 -> 6.866; prep CPU 1.637 against 0.351 s; the port failed (19 of 20 picks conflicted) | "the prepared set (plan, layout, constants, patterns, symbol tables) is built once, frozen (Send + Sync, no Rc) and read by every worker; a worker adds only its own symbols on top" | `FrozenDictionary` (Send + Sync, `Clone` shares) built once at load; each worker's `layer()` adds only its own texts, numbered after the frozen count, so a `TextId` constant in the shared plan means the same text in every worker. The tsv's wording is the draft's shape exactly; the parked code met it by copying (section 4), the draft without the copy. PLAN 10.6's correction (the prototype copied rather than shared) is the same finding |
+| 21 | live; operators, symbols, screen | 57.226 -> 36.237 CPU-s; 133,606,432 prepared glob calls in the control | "its answer reused per interned text (symbol id)" | `TextId` dense from zero, never reused in a run, one text one id: what the answer pages index (`id / 512`, `symbol_predicate.rs:43`). The binding and the cache are operators'; the screen's typed test is screen's |
+| 22 | live; store, operators, symbols | set-ups 557,238 -> 24,973 (paired -5.645 CPU-s); regex calls 325.3 M -> 8.7 M (paired -2.338 CPU-s) | "symbol tests bound once per distinct text" | the same property of `TextId`; the column and index half is the store's (`matching`), the bound test operators' |
+| 39 | live; language, symbols | django 16.29 -> 13.93 CPU-s; native_get 229.2 M -> 12.5 M calls | "a text cell becomes a symbol id through the run's one dictionary" | one dictionary type for the languages and the run (decision 3): a language interns into a `Dictionary` layer over the run's `FrozenDictionary`, so its base words are already run ids and the per-file translation `fcac638588` cached (`base_word_sym`) is not needed; if decision 3 is refused, the frozen base still makes the base's translation once per run |
+
+Lost and to make room for: the shared prepared plan of row 13 (constants as `TextId`s in an `Arc`ed plan) needs
+exactly `FrozenDictionary` + `find`.
+
+**Aim 3: past changes that would have landed inside this crate alone under the draft.** `67fc9724bc` (24 Nov, absent
+and unresolved ordinals kept across the closed workers' seed): `reserve` survives `freeze`/`layer` inside the crate, no
+caller changes. The dictionary half of `90d6196bbe` (22 Nov, the word cache) and of the parked `b4210de05c` (texts as
+one byte buffer with a `HashTable<u32>`): the layout is private, so a change of representation stays here.
+**Would still cross:** row 13 (programs, symbols, operators, screen, store, scheduler, by nature: a frozen prepared set
+is several crates' state); rows 21 and 22 (the binding is operators', the screen's test screen's, the index the
+store's); row 39's translation (`fcac638588`: execute and language) unless decision 3 removes it.
 
 ## 8. Benchmarks that cover it
 - No benchmark names the run dictionary. It is exercised end to end by the lint images (`vec`, `vec_ts`,
@@ -310,7 +333,7 @@ From plan §10.3 and `discovery-inputs/perf-history.md` (figures not re-measured
   ```
           languages::facts::clear_words(&mut words);  @2a207464c:crates/ryo/languages/python/benchmarks/provider/performance/fillers/bench.rs:61
   ```
-  (and `walk_words` from `ryo_python::fixtures::walking`); after the draft it calls `SymbolLayer::clear`, measuring
+  (and `walk_words` from `ryo_python::fixtures::walking`); after the draft it calls `Dictionary::clear`, measuring
   the same thing.
 - Nothing benchmarks `intern`/`text` alone; a micro-bench is not proposed (the images are the measure).
 
@@ -323,14 +346,14 @@ CROSSED: per cell
 - Layout words: none in a signature (no `Vec`, map, `Rc`, `Arc`, offset or `ids`).
 - Crossing: `intern` and `text` are called per cell in kernels today (`finish.rs:2361`). The owner's rule is "once
   per file or per set, never per row or cell, with the type fixed at compile time". The draft keeps the type fixed:
-  `SymbolLayer` and `FrozenSymbols` are concrete, so no call is virtual and each inlines across the crate under the
+  `Dictionary` and `FrozenDictionary` are concrete, so no call is virtual and each inlines across the crate under the
   release profile (`lto = "fat"`, `codegen-units = 1`, per the table sheet 8b). The per-cell count itself is the
   operators' and execute's to cut; this crate cannot.
-- Sealed traits: only this crate implements `SymbolsUseCase`/`InternUseCase`; callers are generic or name the two
+- Sealed traits: only this crate implements `DictionaryUseCase`/`InternUseCase`; callers are generic or name the two
   concrete types.
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
-1. **The name.** Example: `ryo_relations::domain::terms::Symbol` (`relations/src/domain/terms/types.rs:76`) is one
+1. **The name. TAKEN by review.md B2 (28 Nov): option (c) for the types; the crate keeps `symbols`.** Example: `ryo_relations::domain::terms::Symbol` (`relations/src/domain/terms/types.rs:76`) is one
    file's name number, re-exported to language authors (`pub use ryo::languages::Symbol`, tip `sdk/api.txt:411`) and
    used by 9 languages; the run number has no public name today (a bare `u32`). Options:
    (a) keep `symbols`/`Symbol` and rename the per-file side (`Symbols` -> e.g. `FileNames`): an SDK break for every
@@ -339,7 +362,9 @@ CROSSED: per cell
    items; (c) `dictionary`: `TextId`, `Dictionary` (the layer), `FrozenDictionary`, `DictionaryUseCase`,
    `InternUseCase`; the executor already says "dictionary" for this 74 times, and its one `Dictionary` type
    (`X/finish/cold_text.rs:68`) goes with the rewrite. Why: two concepts under one word is the confusion the plan
-   already hit. **Recommend (c).**
+   already hit. **Recommend (c).** Applied in this revision: `TextId`, `TextBytes`, `TextCount`, `Dictionary`,
+   `FrozenDictionary`, `DictionaryUseCase`, `InternUseCase`; the crate name stays `symbols` as the review writes
+   `ryo_symbols::TextId`. Whether the crate itself is renamed `dictionary` is left to the owner (no other sheet asks).
 2. **The frozen shareable form.** Examples: (A) the parked snapshot, copied into every worker
    (`finisher/worker.rs:102-103` at `b4210de05c`); (B) a frozen base read by all plus a layer per worker, as the
    tip's `BaseWords`/`FileWords` already do (`facts/types.rs:193,223`); (C) no run dictionary at all, main's
@@ -359,8 +384,8 @@ CROSSED: per cell
 5. **What the answers hold.** Example: `answer::Words` (`answer.rs:18`) is a lock-guarded map from run number to
    `Arc<str>`, written while workers run so a kept finding can be decoded later. Why: a lock in the hot path of
    emitting, and a third dictionary. What we get: a worker's layer `freeze`s at its end and the answers keep that
-   `FrozenSymbols`; decoding reads `text`. The plan's review already asked for "packed rows and a frozen dictionary"
-   (`discovery-inputs/review-performance.md:68`). **Recommend: answers hold a `FrozenSymbols`.**
+   `FrozenDictionary`; decoding reads `text`. The plan's review already asked for "packed rows and a frozen dictionary"
+   (`discovery-inputs/review-performance.md:68`). **Recommend: answers hold a `FrozenDictionary`.**
 
 ## 11. Not checked
 - Quotes: all 82 `@rev:path:line` quotes in this sheet were re-checked by script against `git show "REV:PATH"`
@@ -382,6 +407,13 @@ CROSSED: per cell
   must hold every language's fixed names before freezing; whether all are known at load is not checked.
 - Lines without tests for the concept were not counted (its code is scattered inside `finish.rs`, 4,388 lines).
 - No `tm check` was run on a skeleton of the draft; the nominal-type rules (no bare `Option` in interface modules)
-  may object to `find -> Option<Symbol>`.
+  may object to `find -> Option<TextId>`.
+- **Cross-sheet, from the rename (decision 1 taken):** checked after this revision: application/execute, project and
+  screen, domain/operators and programs already write `TextId`, `TextBytes`, `Dictionary`, `FrozenDictionary`,
+  `DictionaryUseCase`, and operators no longer names `ryo_symbols::FixedWords` (review B2). Still needs inbound/lint: its
+  comment line names `ryo_symbols::SymbolsUseCase` (now `DictionaryUseCase`).
+- Row 13's "no copy" assumes every language's fixed names are known before the dictionary is frozen. They are known at
+  load in the draft (each `LanguageConnection` is linked at the edge's start and its walk's `vocabulary().fixed` is
+  read when rules load), but the tip's `base_changed` exists because a base can change between files; not traced.
 - B133's engine `TextRowDriver::intern` (`engine/src/domain/stages/types.rs:310` at `f0219b3b3`) interns into
   `FileWords` too; it was read, not traced further.

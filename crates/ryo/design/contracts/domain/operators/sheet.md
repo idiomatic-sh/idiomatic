@@ -1,5 +1,6 @@
 # domain/operators
-STATUS: drafted (28 Nov 2026; bead ryo-fmx3.1.13.23.4.6; not reviewed, not agreed)
+STATUS: drafted (28 Nov 2026; bead ryo-fmx3.1.13.23.4.6; reviewed, not agreed)
+Revised after review.md (28 Nov): defines `StepNumber`, `Purpose` and the description types (B1), drops `FixedWords` and names `TextId` (B2), keeps `OperatorName::Join` as a written name, closes `FileBuffers`' internals behind `run` (C), adds the ledger fates (D), re-checks section 7 row by row against perf-gains.tsv and adds the aim-3 list.
 
 Revisions: MAIN = `f4ae3bd802` (release 0.2.0, live). TIP = `2a207464c` (perf branch, build 139). B133 = `f0219b3b3`.
 Every quote is one line of the repository at that revision, then two spaces and `@rev:path:line`. Read through
@@ -326,10 +327,11 @@ The owner's sentence that settles it: "the new paths were proofs of concept that
 contracts" (27 Nov).
 
 ## 5. The drafted public interface
-The listing is `api.txt` beside this sheet: 251 listing lines (82 `[main]`, 62 `[perf]`, 76 `[changed]`, 31 `[new]`)
+The listing is `api.txt` beside this sheet: 249 listing lines (71 `[main]`, 65 `[perf]`, 81 `[changed]`, 32 `[new]`)
 and the `# NO LONGER PUBLIC` section. Counts: main 168 `pub` item lines; tip about 450 in the executor plus 189 in
-values (method in api.txt); draft 251 listing lines, of which 36 are traits, use-case methods, structs or enums a
-caller names and the rest are variants, fields and argument types. This part explains every changed or new line.
+values (method in api.txt); draft 249 listing lines, of which about 40 are traits, use-case methods, structs or enums a
+caller names and the rest are variants, fields and argument types (review section C: about 115 of them are the
+program vocabulary `plan` writes, needed). This part explains every changed or new line.
 
 ### 5a. The claim it starts from, checked
 Appendix A §3.4 drafts the two calls generic over `S: TablePort`, `PlanInputs<S>` and `Resources` with a
@@ -343,7 +345,7 @@ operator's part (gate and column lineage) moves here; (4) `tree()` belongs in `P
 
 ### 5b. The two calls
 ```
-pub fn ryo_operators::PlanUseCase::plan(&self, &LogicalProgram<'_>, &mut impl SymbolsUseCase) -> Result<PhysicalPlan, OperatorFault>  @new
+pub fn ryo_operators::PlanUseCase::plan(&self, &LogicalProgram<'_>, &mut impl InternUseCase) -> Result<PhysicalPlan, OperatorFault>  @new
 pub fn ryo_operators::RunUseCase::run<S: TablePort>(&self, &PhysicalPlan, PlanNodeId, &mut FileBuffers<S>, &impl PlanInputs, &mut impl Resources) -> Result<(), OperatorFault>  @new
 ```
 - `plan` gains the dictionary because the gains that matter most here are "bound once when rules load": literal
@@ -376,7 +378,7 @@ pub(crate) trait OperatorsItem {                                       @new
     fn needs(arguments: &Self::Arguments, wanted: &Demand) -> Vec<Demand>;   // what it needs of each input
     fn gate(arguments: &Self::Arguments) -> Gate;                       // today frame.rs gate + screening pass-through
     fn summary(arguments: &Self::Arguments, inputs: &[&StepSummary]) -> StepSummary;   // today Builder::step's arm
-    fn prepare(arguments: &Self::Arguments, symbols: &mut impl SymbolsUseCase) -> Result<Self::Prepared, OperatorFault>;
+    fn prepare(arguments: &Self::Arguments, symbols: &mut impl InternUseCase) -> Result<Self::Prepared, OperatorFault>;
     type Prepared: Send + Sync;           // today select_preps / union_preps / antijoin_preps / band shapes
     fn kernel<S: TablePort>(prepared: &Self::Prepared, run: &mut KernelRun<'_, S>) -> Result<(), OperatorFault>;
 }
@@ -391,8 +393,23 @@ functions are a second collection, `FunctionsItem { NAME, kinds, bind (in plan),
   `bindings: NodeBindings` goes: parameters are resolved by `plan` before the call (the tip's lowering resolves them
   into the step). `OperatorCall` takes the tip's typed arguments (37 types in `finish_plans/arguments`), gives the
   nine `Unlisted` operators typed arguments (seven drafted from main's `Operation` fields; `Order` and `SetArguments`
-  new), and drops `Join` (lowered into `Select`, as the tip does). `OperatorName` replaces `QueryOperator`, generated
-  with `OperatorCall`, so the names exist once.
+  new), and has no `Join` variant (lowered into `Select`, as the tip does). `OperatorName` replaces `QueryOperator`,
+  generated with `OperatorCall`, so the names exist once: 35 names, one per `OperatorCall` variant plus `Join`, kept
+  as a written name with no kernel (review section B: validate's report names it byte for byte; describe decision 2
+  is the same fix). `CatalogUseCase::operators` answers the 34 a query writes (Join in, Base out), as the tip's
+  `OPERATORS` does.
+- `StepNumber` (review B1: plan names it, nobody defined it) is the tip's `StepNumber(pub usize)` from
+  `values::finish_plans::arguments`, moved with the argument types that name their inputs by it. It is the place of a
+  step in the `plan` crate's step list; `PlanNodeId` is the node of the program `plan` hands to `PlanUseCase::plan`.
+  Whether `logical` maps them one to one (then one of the two goes) is in section 11.
+- The description types (review B1: describe names `Purpose`, defined nowhere): `OperatorDescription` gets its fields,
+  and `Purpose`, `FieldDescription`, `FieldName`, `FieldRequirement`, `OptionLine`, `Example` move with it from
+  `values::descriptions` (tip `descriptions/types.rs:75-122`); `name` becomes the typed `OperatorName`. `Example` is
+  also what ryoql's `Production` names (ryoql sits above operators, so it imports it; the reverse would be a cycle).
+- `CatalogUseCase::shape(&OperatorCall, &[&Shape]) -> Result<Shape, OperatorFault>` is new: the output shape of one
+  call from its inputs' shapes, a pure read. The plan's cut needs each step's output kinds before `plan` runs (plan
+  sheet decision 1; the tip evaluates `exec.schema(run, i)` in a throwaway run, `partition.rs:191`). It is the same
+  `OperatorsItem::shape` that `plan` calls, so there is still one definition per operator.
 - `PlanInput` gains `Tree(TreeInput)` and `Hosted`; `Relation` carries `RelationInput(u32)`, a number `plan` gives,
   instead of the catalog's `Relation`. `TreeInput` says which columns of the tree a tree relation reads
   (`TreeColumn`, the catalog's `NodeColumn` restated), so select reads the tree in place without asking the catalog
@@ -404,21 +421,28 @@ functions are a second collection, `FunctionsItem { NAME, kinds, bind (in plan),
 - `PlanInputs`: `type Rows<'a>: TableRead` (the implementor's reader for lent facts, carried inputs and host rows),
   `type Tree: TreeRead`; `facts(relation, &Demand)` (main's `facts(relation)` told what is needed, pulled on first
   use, row 12); `tree()` moved here from `Resources`; `frontier`, `observation`, `hosted` return `HeldRows<R>`.
-- `Resources`: `type Symbols: SymbolsUseCase + FixedWords` and `symbols()` replace main's `texts`, `intern`, `mint`
-  (the symbols sheet's `NO LONGER PUBLIC` lists the same three); `path(CellWord)` names what main's `Texts::paths`
-  and the tip's `Run::paths` hold; `render` keeps main's batch (one crossing per set; the tip calls `p.render` once
-  per row, `finish.rs:2359`).
+- `Resources`: `type Symbols: InternUseCase` and `symbols()` replace main's `texts`, `intern`, `mint` (the symbols
+  sheet's `NO LONGER PUBLIC` lists the same three). `InternUseCase` (which extends `DictionaryUseCase`) because kernels
+  intern made texts; the first draft named the read-only port, which cannot intern. `FixedWords` is dropped (review B2:
+  the symbols sheet removed it and no listing defines it); a language's fixed names are interned before freezing by
+  programs' load. The rendered text is a `TextId` (review B2: the run's text number, symbols decision 1; the
+  per-file `Symbol` stays in relations). `path(CellWord)` names what main's `Texts::paths` and the tip's `Run::paths`
+  hold; `render` keeps main's batch (one crossing per set; the tip calls `p.render` once per row, `finish.rs:2359`).
+  It also replaces main's `SemanticLookup::render_batch` (ledger row 71).
 - `PhysicalPlan` gains five reads: `shape(node)` (the tip's `Exec::schema`, computed once), `gate(node)`,
   `summary(node)` (screening reads the operator's part here, so `application/screen` never matches operator names),
   `demands()` (what the program needs of each relation, so `execute` fills only that) and `node_kind -> OperatorName`.
 - `FileBuffers<S>` owns the worker's store (`new(store)`); main already kept a table pool there
-  (`pool: KeptPool<Table>`, `file_buffers/value.rs:45`). `retain` takes row numbers instead of a closure over
-  `&[Value]`; `empty_as` takes a `Shape` instead of `&[CellKind]`.
+  (`pool: KeptPool<Table>`, `file_buffers/value.rs:45`). It is opaque (review section C: "one worker's internals"):
+  public are `new`, `rows(node)` (the emitted node's rows, which execute reads) and `ended()` (the file is done).
+  Main's `fed`, `used`, `unread`, `release`, `retain`, `empty_as`, `count_nodes`, `take_counters` and the five
+  counter types (`NodeCounters`, `NodeWork`, `CountedNode`, `Makings`, `NodeFed`) become crate-internal: `run` releases
+  a node after its last reader (the plan knows the readers), and empty inputs are the `Gate`'s business.
 - `OperatorFault` = main's 20 − `Derived` − `Pattern` + `InvalidPattern { pattern }` + `MissingInput` +
   `DuplicateDfsOrder` (the two `DerivedFault` cases main's variants lacked) = 21. `NoSuchColumn.index` is the table's
   `ColumnNumber`.
-- The two reads beside the calls: `CatalogUseCase { operators, describe }` is the tip's `MetadataUseCase` moved to
-  its owner (inbound/describe calls it); `CompareUseCase::holds(Function, SymbolBytes, SymbolBytes)` is main's
+- The two reads beside the calls: `CatalogUseCase { operators, describe, shape }` is the tip's `MetadataUseCase` moved to
+  its owner (inbound/describe calls it); `CompareUseCase::holds(Function, TextBytes, TextBytes)` is main's
   `ComparisonsItem::holds` made the call ryoql's kind check makes for `matches` and `glob_any` over kind words
   ("the kind check uses the comparison operator's own definition", owner, 27 Nov).
 - Built by an edge: `PlanUseCaseImpl::new()`, `RunUseCaseImpl::new()` (no `MatchingPort` any more),
@@ -426,7 +450,7 @@ functions are a second collection, `FunctionsItem { NAME, kinds, bind (in plan),
 
 ### 5e. What it imports, and from whom
 `ryo_table`: `TablePort`, `TableRead`, `TreeRead`, `Shape`, `ColumnNumber`, `RowNumber`, `RowCount`, `CellWord`,
-`Position`. `ryo_symbols`: `SymbolsUseCase`, `FixedWords`, `Symbol`, `SymbolBytes`. Nothing else in Ryo. Outside:
+`Position`. `ryo_symbols`: `InternUseCase`, `TextId`, `TextBytes`. Nothing else in Ryo. Outside:
 `regex` (or `regex-automata`, as matching used), `globset` is NOT needed (text globs are matching's own interpreter,
 `domain/globbing`, 759 lines with tests at the tip, moving here), `heck` (case makers), `hashbrown`, `rustc-hash`, `num-bigint`,
 `unicode-width`, `thiserror` (main's list minus the Ryo crates).
@@ -442,7 +466,7 @@ buffers, fault, expressions}`; no `outbound` (no port: the store and the inputs 
 | the 2 plan scenarios | main `plan/acceptance.feature:6, 12` | carried as they are |
 | the 2 run scenarios | main `run/acceptance.feature:6, 12` | restated: their inputs build row tables (`fixtures.rs:124 TableInputs`) |
 | 171 run case rows (27 files) | main `inbound/use_cases/run/use_case_test*` | restated generic over `S: TablePort` against a test store; the rows' meaning is unchanged, their literals name `Table { kinds, cells, count }` |
-| 70 comparison rows (7 files) | main `comparing/collections/comparisons/*` | carried into `functions/<name>/cases.rs`; `Datum` becomes `SymbolBytes` |
+| 70 comparison rows (7 files) | main `comparing/collections/comparisons/*` | carried into `functions/<name>/cases.rs`; `Datum` becomes `TextBytes` |
 | 136 physical-plan rows (48 files) | main `physical_plan/{collections, types, service_test}` | restated where the kernel survives as an operator's kernel; the rest (lowering kinds, rewrites the tip does not have) dropped with the reason per file, never silently |
 | ~164 other domain rows (one file per module) | main `domain/*/service_test.rs` | carried with their module into the operator's directory |
 | the allocation test | main `tests/allocation.rs:19` | restated against `FileBuffers<S>` with a test store; it is the gate of row 37 |
@@ -464,33 +488,47 @@ buffers, fault, expressions}`; no `outbound` (no port: the store and the inputs 
 main's state of the same tests is not checked (no baseline file for main exists).
 
 ## 7. Perf gains it carries
-From PLAN 10.3 (perf-gains.tsv does not exist yet); "depends on" is what the draft must allow.
+Re-checked row by row against `contracts/perf-gains.tsv` (this sheet was first written from PLAN 10.3, before the
+TSV existed; review section E). Every live row whose crate column names `domain/operators`, then the rows review E
+named (12, 20, 25, 37, 38) and 47 (lost) for room. Figures are the TSV's.
 
-| Row | Gain (measured) | Code at the tip | Depends on in the interface |
-|---|---|---|---|
-| 16 | scalar test pushed through an inner join into the scan (23.89 → 23.27) | `query_language/.../plan_lowering/pushdown.rs` (160 lines; goes to `plan`), `select_kernel.rs` | `SelectArguments` keeps a condition per source, and `prepare` binds it on the scan |
-| 21 | literal glob compiled once, answer reused per interned text (57.2 → 36.2) | `symbol_predicate.rs` (`PreparedGlob`, `Bound::answer`), `Run::prepared_globs`, `pair_summary/regexes.rs` | `plan(.., symbols)` binds the glob once; `Symbol` stable for the run; the answer cache per worker in `FileBuffers` |
-| 22 | columns and indexes set up once per file version; symbol tests bound once (-5.6 s, -2.3 s) | `symbol_predicate.rs`, `cold_text.rs`, `file_version.rs`, `File::index`, `fact_ix` | lent readers (`PlanInputs::Rows`, `tree()`) shared by every program run on the file; per-file indexes in `FileBuffers`, reset by `ended()` |
-| 30 | equijoin bound at plan load; joins read base views (small) | `view_pair.rs`, `view_probe.rs`, `select_kernel.rs` | `prepare` at `plan`; joins read `PlanInputs` readers in place |
-| 32 | row-id lists borrow the provider's index; filters compiled at plan load (2.14 → 0.137 s) | `cold_word.rs`, `cold_pred.rs`, `cold_test.rs`, `cold_text.rs` | the table sheet's `TableRead::matching` on a lent reader; compile in `prepare` |
-| 34 | typed projection kernel; fused tuple pass | — | lost; nothing to carry |
-| 36 | keyed path deleted: every step made whole (Django 13.02 → 11.98) | `finish.rs` `make_`, `File::memo` | `run` makes a node whole once per file and holds it in `FileBuffers` until `release`/`ended` |
-| 41 | known-empty before the bracket; per-node data flat at plan load (26.49 → 18.14) | `known.rs`, `frame.rs`, `finish.rs:1735-1751` | `Gate` computed in `plan`, checked by `run` before any set-up; flat per-node data in `PhysicalPlan` |
-| 42 | union and antijoin kernels (32.68 → 24.82) | `union_kernel.rs`, `antijoin_kernel.rs` | `Prepared` per node at `plan`; scratch in `FileBuffers` |
-| 43 | two select kernels (17.30 → 16.73) | `select_kernel.rs` | same |
+| Row | State | Gain (TSV figure) | Code at the tip | What in the draft keeps it |
+|---|---|---|---|---|
+| 16 | live | scalar test pushed through an inner join into the scan (23.887 -> 23.267 CPU-s, paired -0.036: flat) | `plan_lowering/pushdown.rs` (to `plan`), `select_kernel.rs` | `SelectArguments` keeps a condition per source; the plan writes it, `prepare` binds it on the scan |
+| 21 | live | literal glob compiled once, answer reused per interned subject (57.226 -> 36.237) | `symbol_predicate.rs` (`PreparedGlob`, `Bound::answer`), `Run::prepared_globs`, `pair_summary/regexes.rs` | `plan(.., &mut impl InternUseCase)` binds the glob once; `TextId` stable for the run; the answer pages per worker in `FileBuffers`; the bound test visible to screen through `PhysicalPlan::summary` |
+| 22 | live | columns and indexes set up once per file version; symbol tests bound once (paired -5.645 and -2.338 CPU-s) | `symbol_predicate.rs`, `cold_text.rs`, `file_version.rs`, `File::index`, `fact_ix` | lent readers (`PlanInputs::Rows`, `tree()`) shared by every rule on the file; per-file indexes inside `FileBuffers`, reset by `ended()` |
+| 30 | live | equijoin bound at plan load; joins read base views (small) | `view_pair.rs`, `view_probe.rs`, `select_kernel.rs` | `prepare` at `plan`; joins read `PlanInputs` readers in place |
+| 32 | live | filters compiled at plan load; row-id lists borrow the provider's index (cold-list 2.144 -> 0.961 s, then on another base 0.419 -> 0.137 s: two passes, not one chain) | `cold_word.rs`, `cold_pred.rs`, `cold_test.rs`, `cold_text.rs` | compile in `prepare`; the borrowed index is the table sheet's `TableRead::matching` on a lent reader |
+| 34 | lost | typed projection kernel; fused tuple pass (no gain on the second half) | - | nothing to carry (TSV: "nothing to keep") |
+| 36 | live | keyed path deleted: every step made whole (django 13.02 -> 11.98) | `finish.rs` `make_`, `File::memo` | `run` makes a node whole once per file and keeps it until its last reader; no keyed or demand-driven evaluation crosses `run`. The narrow keyed read that came back (`finish/keyed.rs`, `Exec::probe`; TSV row 36) stays inside the select kernel |
+| 42 | live | union and antijoin kernels; the step clock stops calling the system (32.68 -> 24.82) | `union_kernel.rs`, `antijoin_kernel.rs` | `Prepared` per node at `plan`; scratch in `FileBuffers`; counters only under the `profile` feature (no system call per step in a product build) |
+| 43 | live | two select kernels (17.30 -> 16.73 s, little) | `select_kernel.rs` | `Prepared` per node at `plan` |
+| 41 | live (crate column: execute, programs) | known-empty before the step bracket; per-node data flat at plan load (26.49 -> 18.14) | `known.rs`, `frame.rs`, `finish.rs:1735-1751` | `Gate` computed in `plan`, checked by `run` before any set-up; flat per-node data in `PhysicalPlan` (built complete, no `OnceLock`) |
+| 12 | live (language, execute) | fill on first use (not measured) | `Provider::fill` | `PlanInputs::facts(relation, &Demand)` is a pull: called the first time a kernel reads the relation in the file, told what is wanted |
+| 20 | live (plan, execute) | one shared plan; step results reused per file version (64.064 -> 52.952) | `check_session/shared.rs`, `File::memo` | with one pack plan (plan sheet, review B4) equal steps are one node, made once per file and read by every rule's emit; constant nodes kept across files in `FileBuffers` (the tip's `Exec::run_memo`) |
+| 25 | live (programs, store) | bound from the typed plan, no JSON plan; provider columns lent (django start-up 166.1 -> 77.6 ms) | `plan_load.rs` `from_typed` | `plan` takes the typed `LogicalProgram` in process (no codec in any signature); lent columns through `PlanInputs::Rows` |
+| 37 | live (store, sdk, cli) | pools for columns, tables, per-file buffers; allocator in the binary (-14 to -17%) | `finish.rs:155-275` pools | the store moves into `FileBuffers` and its tables are released on that worker; the allocator is the binary's. At risk: the table sheet's `write(&Shape)` drops the row hint row 37 pools on (review C, table spike) |
+| 38 | live (execute, screen) | empty-run propagation (django 16.28 -> 14.34) | `known.rs`, `frame.rs` | `Gate` per node, propagated by `run` over the plan per file; a node known empty is not entered |
+| 47 | lost | old engine stages: release after last reader, per-file guards | - | room: `run` releases a node after its last reader (the plan knows the readers) and checks the `Gate` per file |
 
-Also carried because their code sits here: 12 (fill on first use: `facts()` is a pull), 20 (step results reused:
-constant nodes kept across files in `FileBuffers`, the tip's `Exec::run_memo`), 37 (pools: the store moves into
-`FileBuffers`, released on its worker), 38 (empty-run propagation: `Gate`). Made room for: 13 (parked; plan, constants,
-patterns and symbol tables frozen once and shared: `PhysicalPlan: Send + Sync`, `plan` takes the dictionary before it
-is frozen).
+Made room for: 13 (parked: plan, constants, patterns and symbol tables frozen once and shared: `PhysicalPlan: Send +
+Sync`, `plan` interns before the dictionary is frozen).
+
+**Aim 3: which recorded changes would land inside this crate alone under the draft.** Alone: 30, 34, 36, 42, 43 (each
+is one operator's `prepare` and `kernel`), 38 and the second half of 41 (the `Gate` and flat per-node data are
+`PhysicalPlan`'s), 32's compile half. Still crossing: 16 (plan writes the pushed condition, the select kernel takes
+it); 12 (`PlanInputs::facts` here, execute, screen's `ScreenFilePort::facts`, language's fill); 21 (here, symbols'
+`TextId`, screen reads the bound test); 22 (store's indexes, table's `matching`, here, symbols); 32's borrowed index
+(table, store); 13 (programs, symbols, here, screen, store, scheduler); 35 (plan's step identity, `StepSummary` here,
+screen); 3 and 45 (languages, relations, `Demand` here). Of these, 12, 21 and 22 cross because the work is truly
+split (a fill is the language's, a dictionary is symbols'); 16 crosses only through a field of `SelectArguments`.
 
 ## 8. Benchmarks that cover it
 | Benchmark | Names today | After the draft |
 |---|---|---|
 | operators `kernels`, `graphs` (main only: `operators/benches/performance/{kernels,graphs}/bench.rs`) | `ryo_values::domain::rows::types::{RowCount, Table}`, `PlanUseCaseImpl`, `RunUseCaseImpl` | restored; build inputs through a test store; call `plan` and `run` only. Today nothing at the tip benches a kernel (table sheet 8a) |
 | the lint images `vec`, `vec_ts`, `vec_rust` (`executor/benches/lint_image`) and the `tm` check | the SDK only | unchanged; the measure of "not lost" (the whole bar table against the kept build-139 images) |
-| per-operator CPU split (STEP-COSTS: select 64.8%, antijoin 13.0, union 7.9) | `pub use ryo_values::profile as operators;` and `profile::leave(start, kind: &str, ..)`, keyed by the text name | `FileBuffers::count_nodes` / `take_counters` (main's `NodeCounters`) keyed by `OperatorName` |
+| per-operator CPU split (STEP-COSTS: select 64.8%, antijoin 13.0, union 7.9) | `pub use ryo_values::profile as operators;` and `profile::leave(start, kind: &str, ..)`, keyed by the text name | main's `NodeCounters` keyed by `OperatorName`, crate-internal (review C); exported only under the non-default `profile` cargo feature (`FileBuffers::take_counters`), so the split tool keeps working and no product build carries a clock per step (row 42) |
 | Ruff, Clippy, Oxlint case suites and parity | the SDK | unchanged |
 ```
 pub use ryo_values::profile as operators;  @2a207464c:crates/ryo/crates/executor/src/finish.rs:15
@@ -510,11 +548,11 @@ CROSSED: per step
 - Crossing: `plan` per request; `run` per step asked per file (per emitted node; producers are pulled inside);
   `PlanInputs::facts` per relation per file (first use); `Resources::render` per set; `symbols()` per kernel run
   (hot interning stays per row inside the kernel, as on the tip; the call is static dispatch).
-- Generics, not `dyn`: `S: TablePort`, `impl PlanInputs`, `impl Resources`, `impl SymbolsUseCase`.
+- Generics, not `dyn`: `S: TablePort`, `impl PlanInputs`, `impl Resources`, `impl InternUseCase`.
 - Review criteria: 2 (one path: the three `VEC_OLD_*` paths and the text switch go), 3 (kernels private, sealed by
   visibility, `compile_fail` carried), 4 (seam tests by the two calls), 6 (one list of operators, one of functions),
-  11 (no per-row crossing), 19 (the draft adds `CompareUseCase` and five `PhysicalPlan` reads; each has a named
-  caller: ryoql, screen, execute).
+  11 (no per-row crossing), 19 (the draft adds `CompareUseCase`, `CatalogUseCase::shape` and five `PhysicalPlan` reads; each has a named
+  caller: ryoql, plan, screen, execute).
 
 ## 10. Decisions for the owner
 1. **`run` generic over the store, with the store inside the worker's buffers.** Example: main's
@@ -528,7 +566,7 @@ CROSSED: per step
    (`pair_summary.rs:1335`), each a second switch. Why: "i thought we had a simple contract?". What we get: one
    operator definition; `screen` and `execute` read `PhysicalPlan::{summary, gate, shape, demands}` decided once at
    load. The language-aware part of screening stays in `screen`. Pick: this, plus `CatalogUseCase` (moved, 2
-   methods) and `CompareUseCase` (1 method, for ryoql's kind check) as reads that execute nothing.
+   methods, plus `shape` for the plan's cut) and `CompareUseCase` (1 method, for ryoql's kind check) as reads that execute nothing.
 3. **The name of the first call beside a crate called `plan`.** Example: `PlanUseCase::plan` (`plan/interface.rs:39`)
    makes a `PhysicalPlan` out of what the `plan` crate made. Why: two "plans" for two things. What we get: no
    ambiguity in imports and logs. Pick: rename to `PrepareUseCase::prepare` (and `PhysicalPlan` to
@@ -538,8 +576,15 @@ CROSSED: per step
    `Refusal::Other(String)` texts ("operator {other} not in the step set", "regex {p}: {e}"). Why: a fault that names
    another crate drags it into every caller. What we get: `OperatorFault`, 21 variants, typed. `derived` (6 traits on
    main: `RowCells`, `ValueTexts`, `CanonicalTexts`, `BuildUseCase`, `PrepareDerivedUseCase`, `ViewUseCase`) serves
-   ordered-match's ordering and the derived views; pick: fold into the operators that use it (ordered-match,
-   closure, cycles), not restored as a crate, its two missing fault cases added here.
+   ordered-match's ordering and the derived views. `derived` is a designed contract (its three use cases are held
+   by "preparation never reads rows", "a build neither acquires inputs nor retains them", "a view borrows", each a
+   doctest at main `derived/src/inbound/use_cases/{prepare_derived,build,view}/interface.rs`), so it is not dropped
+   for having few callers. Pick: fold it into the operators that use it (ordered-match, closure, cycles), not restored
+   as a crate: the three properties become `OperatorsItem::prepare` (runs in `plan`, reads no rows) and `kernel`
+   (borrows its inputs through `KernelRun`, keeps nothing past the call), with the three doctests carried on
+   `OperatorsItem`; `RowCells`, `ValueTexts`, `CanonicalTexts` are `TableRead` and `Resources::symbols()` (ledger rows
+   58-63, api.txt `# NO LONGER PUBLIC`); its two missing fault cases are added here. If you want `derived` kept as its
+   own contract instead, it sits beside operators in domain and the three operators call it.
 5. **Operators do not import `relations`.** Example: main's `PlanInputs::facts(relation: Relation)` and main deciding
    "is this the tree?" from the catalog; the tip's `Native::{Tree, Child, Location, Token, Fact}` (`finish.rs:540`).
    Why: "why do operators depend on rewlations idgi". What we get: `plan` numbers relations (`RelationInput`) and says
@@ -570,3 +615,14 @@ CROSSED: per step
 - Tastemaker: no new entries drafted; `operator-meaning-once` would need new params naming `OperatorCall`.
 - The `CaseName(` counts include each file's struct-literal lines only approximately (a file's own `CaseName` type
   definition or helper may add one); exact rows per file not taken.
+- Review round (28 Nov), cross-sheet items this sheet now relies on and cannot change itself:
+  domain/symbols took option (c) in the same round (`TextId`, `TextBytes`, `InternUseCase` over `DictionaryUseCase`),
+  which this listing names; needs inbound/describe: read `OperatorDescription`'s fields (now listed) and
+  `ryo_operators::Purpose` (now defined); needs domain/table: the spike decides whether `write(&Shape)` keeps the row hint row 37 pools on.
+- `StepNumber` against `PlanNodeId`: whether the plan's `logical` gives one program node per plan step (then one
+  number is enough and `StepNumber` should be `PlanNodeId`, or the reverse) is not checked; the cut may add nodes.
+- `CatalogUseCase::shape` (added in this round for the plan's cut) has no caller yet but plan's draft; whether every
+  operator's shape is computable from its inputs' shapes alone (the tip's `Exec::schema` reads `run` for host and
+  observation schemas) is not checked arm by arm.
+- The `profile` feature exports `take_counters`; whether the STEP-COSTS tool can be pointed at it without a second
+  clock path is not checked.

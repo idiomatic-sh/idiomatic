@@ -1,6 +1,9 @@
 # inbound/lint
 STATUS: drafted (28 Nov 2026; not reviewed, not agreed). Lines naming a `ryo_table` type are UNPROVEN until
 `domain/table/spike.md` records a pass.
+Revised after review.md (28 Nov): the corpus is a per-request factory in `LintParts` (B7), `rows` takes `query run`'s
+request and answers its finished table (B8), nested scheduler jobs become a test and no owner-thread call is used (B5),
+the warm cell's dependence on cache decision 3 and row 10's measurement are done-when lines (B6, C).
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). B133 = f0219b3b3 (not
 needed here: main already has the designed lint use case). Read only with `git -C /workspaces/idiomatic-public-benchmark
@@ -212,7 +215,7 @@ names `crates/core/tests/allocation.rs`, absent at the tip (stale); the call-cou
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
 
-The listing has 115 lines: 60 public items and 55 enum variants (61 `[perf]`, 43 `[changed]`, 9 `[main]`, 2 `[new]`).
+The listing has 118 lines: 63 public items and 55 enum variants (61 `[perf]`, 46 `[changed]`, 9 `[main]`, 2 `[new]`).
 Against 41 + 37 on main and 34 + 38 at the tip.
 
 ### 5a. The claim it starts from, checked
@@ -237,12 +240,13 @@ MemoryPort>)`, its own ports `MemoryPort` and `RowSinkPort`, and the SDK's one f
 ```
 pub trait LintUseCase: Send + Sync {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/interface.rs:7
     fn lint(&self, requests: Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>;   @new
-    fn rows<M: MemoryPort>(&self, request: LintRequest, limit: RowLimit, memory: &M) -> Result<RowsReport, LintError>;   @new
+    fn rows<M: MemoryPort>(&self, request: RunRequest, memory: &M) -> Result<RunReport, LintError>;   @new
 }
 ```
 `lint` is the tip SDK's `Linter::lint` signature on core's trait. One call does, in order:
 1. Per request: check what needs no file (root is text, the named source language is linked once, host relations
-   unique and well formed, globs compile), and list a walked corpus through `CorpusPort` (today `walk.rs:18`, in the SDK).
+   unique and well formed, globs compile); make the request's corpus with the `corpus` factory (its root, listing and
+   given files; review B7) and list a walked corpus through `CorpusPort` (today `walk.rs:18`, in the SDK).
 2. Once per call, only when `CachePort::keeps()` says the cache keeps: `CachePort::read()` the snapshot; per request,
    make the scope key with the cache's `KeyWriter` and look it up (`Kept::scope`); the records under it are lint's to
    read (a file's findings, the rules that may be replayed: cache sheet section 1 and decision 4). A request whose
@@ -269,15 +273,21 @@ pub trait LintUseCase: Send + Sync {  @f4ae3bd802:crates/ryo/crates/core/src/inb
 9. Emit the `ryo::node_counters` event from the summed `ScanCounters::{step_runs, nodes_made}` (same target, name and
    fields as entry.rs:405); split the reports per request, in request order; name unread files.
 
-`rows` is the same run for one request with every row counted and the first `limit` decoded, held against `memory`
-before any file is read and after (today `rows.rs:29-67`; `TooLarge`, `MemoryBudgetExceeded`). It is the one place the
-memory port is crossed, and the port is handed to the call, not to the constructor, because only `query run` has a
-budget (decision 2).
+`rows` is `query run` whole (review B8). It takes `RunRequest { root, queries, limit }` and answers `RunReport { columns,
+rows, unread, total, shown }`, the finished table both edges print. Inside: each query becomes a rule with id "1", "2", ..
+over a walked corpus at `root` with no cache, as the tip SDK's `query::run` does (`entry.rs:20-106`); the same run as
+`lint` for that one request, every row counted (`total`) and the first `limit` decoded (`shown`), held against `memory`
+before any file is read and after (today `rows.rs:29-67`; `TooLarge`, `MemoryBudgetExceeded`); then the table: `rule`
+first when there are several queries, every rule's emitted columns each once in query order (from `Programs::emit`, not
+from a second lowering), then `line` and `column` from the finding's place, a missing cell `Slot::Nothing`. It is the one
+place the memory port is crossed, and the port is handed to the call, not to the constructor, because only `query run`
+has a budget (decision 2). The headings today come from the older lowering (`schemas::headings`, ryoql sheet.md:340), so
+their bytes tie to ryoql decision 1; the command line's 45 frozen answers are the gate that they did not change.
 
 ### 5c. How it is built
 
 `LintUseCaseImpl::new(LintParts { languages, load, screen, scan, cross_file, corpus, globs, cache, scheduler, workers,
-stores })`. Each part is a generic parameter fixed at compile time: `scan` and `corpus` are crossed once per file, the
+stores })`. Each part is a generic parameter fixed at compile time: `scan` and the corpus are crossed once per file, the
 rest once per call or per worker (the cache sheet allows `Arc<dyn CachePort>`, crossed once per call; generic costs
 nothing more). `languages` is the language contract's `Languages` (a list of `LanguageConnection`). The parts struct
 replaces main's 14 positional `Arc<dyn>` arguments (review criterion 12: no long positional lists). `stores: Fn() -> S`
@@ -285,7 +295,12 @@ opens a worker's store on that worker's thread; the edge builds the store sheet'
 `move || stores.worker()`, which carries the tip's
 `let _budget = finish::PoolBudget::for_workers(shards.len());  @2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:194`
 (row 54). The store sheet's decision 4 (g) would turn the closure into a table-level trait; lint would then name that
-trait instead. The `Debug` impl is main's (`finish_non_exhaustive`).
+trait instead. `corpus: Fn(&RootPath, CorpusListing, Vec<CorpusFile>) -> Co` is a factory in the same way (review B7):
+a corpus needs the request's root, its listing and its given files, which exist only once a request does, so lint calls
+it once per request in step 1 (main built the corpus inside the SDK's per-call composition, sdk `composition.rs:103`).
+The edge's closure calls `ryo_corpus::factory::ignore(root, listing, files, skipped)` with the skipped directories it
+knows, the cache directory beneath the root among them (the SDK's `store_skip`); lint knows nothing of them. The
+`Debug` impl is main's (`finish_non_exhaustive`).
 
 The edges build it: the SDK's `Linter::new(languages, pool, cache)` composes one over the pool's scheduler, the walker,
 the cache adapter `cache` chooses, the store and the domain use cases, and `Linter::lint` forwards to `lint` (the owner's
@@ -298,14 +313,21 @@ surface unchanged); the SDK's `query::run` and the command line's `query run` co
   `HostRelation`, `HostRow`, `ObservationBinding`, `ObservationBindingName`, `ObservationColumn`, `ProducerSelection`,
   `ParameterValue` and its five data types, `FlagState`): the tip SDK's, field for field. Changed only where the same
   concept is already defined by another sheet: `RuleId` is plan's, `Glob` and `ExecutablePermission` corpus',
-  `ParameterName` programs', `QueryBundle` (the rule's text; the SDK's `RyoQlQuery` wraps it) and `ObservationName`
+  `ParameterName` programs', `RyoQlQuery` (the rule's text; values' `QueryBundle` under the name users write) and `ObservationName`
   ryoql's, `HostedRelation` and the host names the relations', `ColumnName`, `CellKind` and `ByteSpan` the table's,
   `LanguageName`, `ProjectSearchScope` and `FilePath` (the SDK's `RelativePath`) the language contract's. Two names are
   taken: the SDK's `RowNumber` (a host row) becomes `HostRowNumber` (the table's word), its `ObservationProducer`
   becomes `ProducerSelection` (plan's word for the resolved producer). Decision 1.
 - **Report** (`LintReport`, `Finding`, `FindingColumn`, `FindingKey`, `Slot`, `Cell`, `HostText`, `HostNumber`,
   `Place`, `Line`, `LineColumn`, `Unknown`, `Message`, `Skipped`, `SkipReason`, `Unread`, `Unreadable`, `ReadFailure`):
-  the tip SDK's; its `Column` (a character of a line) is `LineColumn`, since relations defines `Column`. `LintReport` loses its hidden `rows_total`; a rows answer is `RowsReport { report, total: RowTotal }`.
+  the tip SDK's; its `Column` (a character of a line) is `LineColumn`, since relations defines `Column`. `LintReport` loses its hidden `rows_total`.
+- **`query run`'s table** (`RunRequest`, `RunReport`, `Heading`, `Row`, `RowLimit` with `RowLimit::DEFAULT`): the tip
+  SDK's `query` types, moved here with the shaping (review B8), kept under the names users write, so the SDK
+  re-exports them as they are. Changed only where the concept has an owner: `queries` are ryoql's `RyoQlQuery` (the
+  SDK's newtype, now ryoql's one type), `total` and `shown` the table's `RowCount` (the SDK's own `RowCount(pub u64)` goes),
+  `RowLimit(pub usize)` (the SDK's was `u64`; the tip converted it with `usize::try_from(..).unwrap_or(usize::MAX)`,
+  `query/run/entry.rs:70`). `RowLimit::DEFAULT` (20) is main core's `DEFAULT_LIMIT` and the SDK's `DEFAULT_LIMIT` as
+  one constant.
 - **Failures.** `LintError`: the tip SDK's 16 variants. `Rule` carries ryoql's `RefusedQuery` (what validate's
   `Refused` and `Uncompilable` carry) instead of the SDK's `ValidateError`, because inbound crates may not import each
   other; lint never builds it, the SDK edge does after asking validate about an `Unrunnable` rule. `Provider` carries
@@ -320,9 +342,11 @@ surface unchanged); the SDK's `query::run` and the command line's `query run` co
 ### 5e. What stays private (and is the crate's body)
 
 The request-to-ordinal map and the per-file-version request lists; the decoding of answer tables into findings
-(subject and key columns from `Programs::emit`, Symbol cells through `SymbolsUseCase::text`); the parameter conversion
+(subject and key columns from `Programs::emit`, Symbol cells through `DictionaryUseCase::text`); the parameter conversion
 to programs' `PlanConstant` (today `entry.rs:206`); the host-relation checks; the unread naming; the call-to-call state
-of decision 4; the clocks `print_measurement` prints.
+of decision 4; the clocks `print_measurement` prints; the tip executor's `ReportSelection` (one implementor,
+`Vec<usize>`), which becomes plain code in the report split (review D, ledger row 215); the shaping of `query run`'s
+table from the decoded findings.
 
 ### 5f. What stops being public, and the counts
 
@@ -332,7 +356,7 @@ of decision 4; the clocks `print_measurement` prints.
 | main SDK lint module | 37 | its request and report types carried; `lint`, `lint_with`, `prepare` gone already at the tip |
 | tip core: lint 20, memory 3, row_sink 11 | 34 | the dead family gone; `FindingCoordinates` to execute; row sink to the command line |
 | tip SDK lint module | 38 | 26 types stay here or move to their concepts; 5 `pub mod`, `Linter`, the SDK's composition types stay in the SDK |
-| drafted | 60 items + 55 variants | — |
+| drafted | 63 items + 55 variants | — |
 
 ## 6. Proof it brings
 
@@ -349,6 +373,8 @@ of decision 4; the clocks `print_measurement` prints.
 | memory: 2 adapter tests, 3 fake tests | main core; the fake deleted at the tip | adapter tests carried; **fake and its tests restored from main** |
 | row sink 4, coordinates 1 | both | move with their code (command line; execute) |
 | **missing** | — | seam tests that one call loads once for N requests sharing rules (row 6: count `load` calls); that screens are prepared once per language per call (row 19); that a full cache hit calls neither `load` nor `scan` (row 14); that `rows` reads memory before the first `scan` |
+| **missing (review B5)** | the tip's nested rayon jobs (the reason `on_owner` was added, 753bddbb90) | a seam test, not an open note: `lint` called from inside a job of the edge's own scheduler (`SchedulerPort::run` with one job that calls `lint`) at 1, 2 and 10 workers answers every request once and does not deadlock, over the real `rayon_over` adapter; it pairs with the scheduler contract rows d2502dca4 wrote (`run` from inside a job), which the scheduler sheet keeps |
+| `query run`'s 45 frozen answers | tip `cli/src/resources/query/run/command_test/frozen/` | **carried** at the command line; they now prove `LintUseCase::rows`'s table byte for byte (headings, `rule`, `line`, `column`, `total`, `shown`) |
 
 Planted bugs the restated tests must catch: answers out of request order (row 17 test); a second `load` per request
 (row 6 test); `keep` after return (`lint_cache.rs:109`); a refused rule answered as empty (`refusals`); a walked corpus
@@ -362,9 +388,9 @@ crate owns them.
 | Row | Gain (measured) | State | What in the draft keeps it |
 |---|---|---|---|
 | 6 | three drivers joined (LOSS: fastapi 0.941 -> 1.702 CPU-s, start-up 73.6 -> 295.5 ms) | live, regression open | Lint makes ONE `LoadRequest` from every request of the call and calls `load` once; execute takes ordinals into that one set and admits nothing. The double admission (SDK `admit`, entry.rs:477, then `Batch::admit` through `register_query`) has no place to live: lint has no admission of its own and no `Batch` |
-| 10 | per-request blake3 hashing and a whole-call cache (+600 M instructions; 205 whole calls reused cold) | live, unjustified | Keys are made only when `CachePort::keeps()` says the cache keeps, with the cache's one `KeyWriter`: one field per distinct rule text per call (not per request), a file's key from the scope, name, mode and the corpus' content (cache sheet row 10); no per-request rehash of the rule text (`call_cache.rs:216` today). The whole-call memo (`completed_calls`, entry.rs:103, 529, 549) is not carried (decision 3) |
+| 10 | per-request blake3 hashing and a whole-call cache (+600 M instructions; 205 whole calls reused cold) | live, unjustified | Keys are made only when `CachePort::keeps()` says the cache keeps, with the cache's one `KeyWriter`: one field per distinct rule text per call (not per request), a file's key from the scope, name, mode and the corpus' content (cache sheet row 10); no per-request rehash of the rule text (`call_cache.rs:216` today). The whole-call memo (`completed_calls`, entry.rs:103, 529, 549) is not carried (decision 3). **Done when** (review C): the Tastemaker check is measured on build 139 and on the draft in one quiet window, CPU and wall, one and ten workers, and no cell is worse than build 139 by more than the gate's 0.5%; if one is, the memo comes back inside lint (private) before the owner agrees the sheet |
 | 17 | the Tastemaker check submits its calls in rounds (Ryo part 29.013 -> 25.541 CPU-s) | live | `lint(Vec<LintRequest>) -> Vec<Result<..>>`, one result per request in order; one load, one screen preparation and one spread over workers per call |
-| 14 | warm store: a full hit answered before preparation (rerun Django 62.0 -> 32.1 ms) | live | Step 2 of 5b reads the cache's snapshot once and looks each request's scope up before `load`; a request whose files all hit and whose rules are replayable calls neither `load` nor `scan` (with the cache sheet's decision 3 for cross-file rules) |
+| 14 | warm store: a full hit answered before preparation (rerun Django 62.0 -> 32.1 ms) | live, **at risk (review B6)** | Step 2 of 5b reads the cache's snapshot once and looks each request's scope up before `load`; a request whose files all hit and whose rules are replayable calls neither `load` nor `scan`. For a request with cross-file rules this holds only with cache decision 3 (replay cross-file answers on a full scope hit), which review B6 makes part of the draft, not optional: on a full scope hit lint does not enter the cross-file phase. Unmeasured: K's findings-only store gives 87 ms against the bar's 32 ms (cache sheet.md:441). **Done when**: the warm and one-edit cells are measured on ba657e79b plus cache decision 3, each at build 139 or better, before the owner agrees this sheet (decision 6) |
 | 19 | pair screen across the whole session (22.34 -> 17.04 CPU-s) | live | `ScreenUseCase::prepare` once per language per call over the call's one `Programs`, shared by every request; across calls, decision 4 |
 | 13 | one frozen prepared set for every worker (ten cores fastapi 3.62 -> 1.38) | parked | Lint hands every worker the same `&Programs` and `&Screens` through `ScanUseCase::open`; it never binds per worker |
 | 50, 51 | file versions shared by inode and content; absence known from the read | live | Lint reads each distinct file version once per call through `CorpusPort::read` and passes the `FileVersion` (or its `CorpusError`) to `scan` |
@@ -374,7 +400,9 @@ crate owns them.
 
 **Aim 3, perf changes from the history that would have landed inside lint alone under this draft:** row 17's engine side
 (take a batch, answer in order), row 10's whole-call memo (and its removal), row 14's ordering (ask the cache before
-loading), and the admission half of row 6 (stop re-shaping each request; build one load). **Still crossing:** row 10's
+loading), the admission half of row 6 (stop re-shaping each request; build one load), and the 26 Nov move of `query run`
+onto the executor (7360de99c4, 2bde413a94, no figure of its own), which crossed the command line and the SDK and would
+land in `rows` alone (review B8). **Still crossing:** row 10's
 keys (cache and corpus), row 6's one load (programs), row 53 (cache, and the plan's proof of file-local rules), row 2
 (cache and the edges), row 17's Tastemaker half (its caller).
 
@@ -386,7 +414,7 @@ keys (cache and corpus), row 6's one load (programs), row 53 (cache, and the pla
 | the lint images `vec`, `vec_ts`, `vec_rust` (the bar table) | `let engine = sdk::Linter::new(  @2a207464c:crates/ryo/crates/executor/benches/lint_image/main.rs:144`, `.lint(vec![request])  @2a207464c:crates/ryo/crates/executor/benches/lint_image/main.rs:154`, `sdk::print_measurement();  @2a207464c:crates/ryo/crates/executor/benches/lint_image/main.rs:157` | `Linter`, and `print_measurement` under `bench-hooks` | the same three calls; `print_measurement` prints lint's own lines. The `CHECK_SESSION` line's executor-internal fields (`bound_proofs`, `literal_positions`, `distinct_pairs`, `requirement_programs`, `requirement_bindings`, `visit_projects`) are not reachable from lint; no gate script reads them (`short-check.sh`, `window-nine.sh`, `price.py` grep clean), only older experiment scripts under `build/redo-lowering/` |
 | the Tastemaker check (`tm` image) | `Ok(ryo::linter::Linter::new(  @2a207464c:crates/tastemaker/crates/core/src/outbound/analysis/adapters/ryo/adapter.rs:73`, `let mut linted = linter.lint(sent).into_iter();  @2a207464c:crates/tastemaker/crates/core/src/outbound/analysis/adapters/ryo/adapter.rs:150`, `ryo_sdk::linter::print_measurement();  @2a207464c:crates/tastemaker/benchmarks/project/live/tm_main.rs:72` | `Linter` in rounds (row 17) | unchanged |
 | the Tastemaker benchmark project's capture | `use ryo_executor::check_session::replay;  @2a207464c:crates/tastemaker/benchmarks/project/live/capture.rs:4` | the executor directly, not lint | breaks with the executor; it must call the SDK's `Linter` (programs sheet says the same) |
-| `query run` cases | `let report = sdk::lint::rows::answer(&linter, lint, usize::try_from(request.limit.0).unwrap_or(usize::MAX), memory)  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:70` | `rows::answer` | `LintUseCase::rows`; what it answers is unchanged |
+| `query run` cases | `let report = sdk::lint::rows::answer(&linter, lint, usize::try_from(request.limit.0).unwrap_or(usize::MAX), memory)  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:70` | `rows::answer`, then the SDK's shaping | `LintUseCase::rows`, which answers the finished `RunReport`; the bytes the command line prints are unchanged (the 45 frozen answers) |
 | the twelve workloads and the bar table | evidence `build/ports/short-check.sh`, `build/tm-int/scripts/window-nine.sh` | the built binaries | unchanged |
 | a bench of lint alone | — | none on either side | none proposed: lint's own cost is per call (admission, decoding); the images measure it |
 
@@ -401,10 +429,10 @@ CROSSED: per request
   between inbound crates; validate sheet decision 3). No
   `store`: lint is generic over `S: TablePort` and the store is made by the closure the edge hands in. Outside crates:
   `sysinfo` (the memory adapter), `tracing` (the event); `rayon`, `blake3` and `ignore` leave lint (scheduler, cache,
-  corpus). `ryoql` is imported for data only (`QueryBundle`, `RefusedQuery`, `ObservationName`).
+  corpus). `ryoql` is imported for data only (`RyoQlQuery`, `RefusedQuery`, `ObservationName`).
 - **No layout word.** No `Table`, `cols`, `Batch`, `World`, `Live`, slot or `Rc` in a signature; answer tables stay
   inside the crate (`S::Table` only in private code).
-- **How often.** `lint` and `rows` once per call; inside, lint crosses `load` once per call, `prepare` once per language
+- **How often.** `lint` and `rows` once per call; inside, lint calls the corpus factory once per request, crosses `load` once per call, `prepare` once per language
   per call, `open`/`close` once per worker, `scan`, `CorpusPort::read`, the file cache lookup and `receive` once per
   file, `run` once per call, `keep` once per call. Nothing per row crosses a contract: decoding reads a whole answer
   table of one rule in one file through the store's reader (per set). The parts are generics, never `dyn`; the only
@@ -431,19 +459,25 @@ CROSSED: per request
    get: lint owns only lint's words (request, rule, report, finding, place, unread, its error); the SDK re-exports them
    and the domain ones. Cost: the SDK's surface changes names it re-exports (the owner allowed breaking changes); plan's
    `RuleId` must gain the SDK's non-blank check (`RuleId::try_from`, a private field). **Recommend: yes, as drafted.**
-2. **`query run`'s rows answer.** Example: `rows::answer(linter, request, limit, memory)` (rows.rs:29) is crate-private
-   to the SDK by an earlier decision ("no hidden Linter method, no hidden LintReport field", `2bde413a94`), but the
-   command line's `query run` needs the same answer and an edge cannot import the other. Why: without a lint call for it
-   the command line keeps a second path or keeps depending on the SDK. What we get: `LintUseCase::rows(request, limit,
-   &memory)` returning `RowsReport`; the SDK's `Linter` does not expose it, so the owner's `new` + `lint` surface stands.
-   Alternatives: main's `answer: AnswerShape` field on `LintRequest` (visible to every SDK user), or `query run` as its own
-   inbound crate (a fourth inbound crate the tree does not have). **Recommend: the `rows` method, memory handed to the
-   call.**
+2. **`query run`'s rows answer, and where its table is shaped.** Example: `rows::answer(linter, request, limit, memory)`
+   (rows.rs:29) is crate-private to the SDK by an earlier decision ("no hidden Linter method, no hidden LintReport
+   field", `2bde413a94`), the SDK's `query::run` then shapes the table (entry.rs:20-106, about 85 lines), and the command
+   line's `query run` needs the same answer while an edge cannot import the other. Why: without a lint call for it the
+   command line keeps a second path or keeps depending on the SDK; with the shaping left at the SDK, the command line
+   (which composes `query run` itself, cli decision 1) would write those 85 lines a second time (review B8). What we get:
+   `LintUseCase::rows(RunRequest, &memory) -> RunReport`, the finished table; the SDK re-exports `RunRequest`,
+   `RunReport`, `Heading`, `Row`, `RowLimit` under the names users write today and the command line prints; the SDK's
+   `Linter` does not expose `rows`, so the owner's `new` + `lint` surface stands. Alternatives: main's `answer:
+   AnswerShape` field on `LintRequest` (visible to every SDK user), or `query run` as its own inbound crate (a fourth
+   inbound crate the tree does not have). **Recommend: the `rows` method answering the finished table, memory handed to
+   the call (review B8).**
 3. **The whole-call memo.** Example: `completed_calls` keeps up to 128 small reports per pool and answers an identical
    later call from memory (entry.rs:103, 529-556); row 10 measured +600 M instructions of hashing for 205 reused calls out
    of 46,831. Why: it is a second cache beside the kept store, keyed by its own `CallKey`. What we get by dropping it: one
    cache (`CachePort`), keys computed once per rule text. Risk: the Tastemaker check or the case suites may have leaned on
-   it; the check's bar (5 s) is the measure. **Recommend: drop it, measure the Tastemaker check before and after.**
+   it; the check's bar (5 s) is the measure. **Recommend: drop it. Done when: the Tastemaker check is measured on build
+   139 and on the draft in one quiet window (CPU and wall, one and ten workers) and no cell is worse by more than 0.5%;
+   otherwise the memo returns inside lint, private (review C; section 7 row 10).**
 4. **What one call leaves for the next.** Example: the tip keeps a `Live` session per linter in a thread-local map
    (entry.rs:4) with the `Batch`, the prepared programs, the file versions, the glob filters and the memo, and runs the
    whole call on the pool's owner thread to reach it. Why: the SDK promises that "every lint over it shares its session
@@ -451,18 +485,27 @@ CROSSED: per request
    lint/entry.rs:15-16), and the Tastemaker rounds reuse plans. What we
    get: the kept answers live in the cache, file versions in the corpus adapter; lint itself keeps, privately, the last
    `Programs` and `Screens` for an equal deduplicated rule set (programs decision 1: `Programs` is `Clone`) and its compiled
-   glob matchers; no thread-local and no owner-thread requirement. Note for the scheduler sheet: it keeps `on_owner`
-   because the lint session is thread-local (its decision 1); under this draft lint does not call it. **Recommend: as
-   drafted; nothing of it public.**
+   glob matchers; no thread-local and no owner-thread requirement. The scheduler drops `on_owner` in this build (review
+   B5): lint never calls it, and the case it was added for (nested rayon jobs) is a seam test here (section 6).
+   **Recommend: as drafted; nothing of it public.**
 5. **Fates of main's contracts lint no longer calls.** Examples: `OpenUseCase` (main open/interface.rs:7; deleted at
    `35b6eaf0cf` on "nothing calls it"), `RowSinkPort` (main row_sink/interface.rs:10; at the tip implemented and called
    only by the command line), core's second type family (read only by the command line's `remedy.rs:71` and test
    fixtures), `FindingCoordinates` (read by the executor), `DEFAULT_LIMIT` (read by the command line's `--limit`). Why: a
    designed contract is not dropped for lack of a caller; each needs a home. What we get: `OpenUseCase` folded into lint
    (its catalog check where languages are linked, its budget check in `rows`), its 3 tests and 2 examples restated there;
-   `RowSinkPort` and `DEFAULT_LIMIT` to the command line, the one edge that writes rows; `FindingCoordinates` to execute;
+   `RowSinkPort` to the command line, the one edge that writes rows; `DEFAULT_LIMIT` here as `RowLimit::DEFAULT`, with the
+   table it limits (review B8); `FindingCoordinates` to execute;
    core's second family deleted with `core`. **Recommend: as listed; `OpenUseCase` needs your yes because it is a designed
    use case being folded, not moved.**
+6. **The warm-rerun cell (review B6; the owner decides on the measurement).** Example: build 139 answers a Django warm
+   rerun in 32 ms because the whole session is kept (row 14); the cache draft drops that store, and K's findings-only
+   store gives 87 ms (cache sheet.md:429, 441). Lint's step 2 answers a full hit before `load`, but for a request with
+   cross-file rules only if the cache replays their answers on a full scope hit (cache decision 3). Why: aim 1, every
+   cell at build 139 or better. What we get: the review makes cache decision 3 part of the draft, and lint is written to
+   it (on a full scope hit, the cross-file phase is not entered; section 7 row 14). **Review's recommendation, which this
+   draft follows: measure the warm and one-edit cells on ba657e79b plus cache decision 3 before you agree this sheet or
+   the cache and project sheets; if a cell is worse than build 139, the sheets change, not the bar.**
 
 ## 11. Not checked
 
@@ -474,8 +517,9 @@ CROSSED: per request
   inbound/validate landed during this run; the draft was aligned to their names (`Languages`, `LanguageName`,
   `FilePath`, `ProjectSearchScope`, `PathGlobsUseCase`, `Glob`, `ExecutablePermission`, `CachePort` with `Kept` and
   `KeyWriter`, `Stores::worker`, `WorkerCount`, validate's decision 3) and `check-types.py` reports no type of this
-  listing defined twice; `check-graph.py` passes. Their bodies were read only where they name lint. The relations listing
-  does not yet hold `HostedRelation` or the three host names; ryoql's does not yet hold `ObservationName`.
+  listing defined twice; `check-graph.py` passes. Their bodies were read only where they name lint. After this revision
+  `check-types.py`'s "defined nowhere" pass finds every type this listing names (the relations and ryoql sheets added
+  the host names and `ObservationName` in the same round, review B1; ryoql renamed `QueryBundle` to `RyoQlQuery`).
 - **Byte identity of refusals.** `LintError::Rule` carrying ryoql's `RefusedQuery` in place of the SDK's `ValidateError`,
   and `Provider` carrying execute's `ProviderFault` in place of `ProviderCode`: whether their `Display` texts are
   identical was not compared. The tip reports a memory failure on the rows path as `Io { what: Port::Corpus, reason:
@@ -492,8 +536,12 @@ CROSSED: per request
   after the epoch in parallel chunks of 128 or more (entry.rs:733-755): not measured.
 - **Hosted schemas per request.** One load per call assumes the requests of one call declare compatible host relations
   (programs sheet, section 11); if not, lint loads once per distinct set. Not checked against the Tastemaker check.
-- **`on_owner`.** The draft drops the owner-thread run; whether the rayon adapter needs the call to start on its own pool
-  for nested jobs (the reason `on_owner` was added) is not checked.
+- **`on_owner`.** Settled by review B5: the scheduler drops it and the nested-jobs case is a seam test (section 6), not
+  an open note. The test itself is not written or run here.
+- **`query run`'s headings from `Programs::emit`.** That the emitted column names of a loaded rule equal what the tip's
+  `schemas::headings` derives from the older lowering, for all 45 frozen answers, was not traced (ryoql decision 1).
+- **Needs edges/sdk and edges/cli** (both in this revision): the SDK re-exports `RunRequest`, `RunReport`, `Heading`,
+  `Row`, `RowLimit` and passes a corpus factory; the command line prints `RunReport` and reads `RowLimit::DEFAULT`.
 - **No `tm check`** was run on a skeleton of the draft: `Vec`, `String` and `usize` in public fields and the tuple-free
   but long generic list of `LintParts` may fail the nominal-type rules.
 - **Line counts** are by `wc -l` per file, tests excluded by file name; public-item counts are by the regex in section 2

@@ -5,7 +5,9 @@
 # A quoted-from-code line carries @<rev>:<path>:<line> in the sheet, section 5; this listing carries only the tag.
 # No layout word appears in any signature: `cols`, `cells`, `Vec<Vec<u64>>` and `Vec<Value>` are absent on purpose
 # (sheet section 9, "Layout words in signatures"; sheet decision 1).
-# STATUS: UNPROVEN until domain/table/spike.md records a pass (<= +0.2% instructions). Not agreed by the owner.
+# STATUS: UNPROVEN until domain/table/spike.md records a pass (<= +0.2% instructions). Revised after review.md (28 Nov).
+# Not agreed by the owner. Typed cells (`Value`, `to_bits`, `from_bits`, `NodeId`, `FileId`) are NOT here until the spike
+# decides (sheet decision 4); they stay on the relations listing as a marked group with no home.
 
 # ---- the store's contract: what another crate hands in ----
 pub trait ryo_table::TablePort  [new]
@@ -33,10 +35,10 @@ pub fn ryo_table::TableWrite::gather(&mut self, &impl ryo_table::TableRead, &[ry
 pub fn ryo_table::TableWrite::append(&mut self, &impl ryo_table::TableRead)  [new]
 pub fn ryo_table::TableWrite::finish(self) -> Self::Table  [changed: the tip's `Table::retained(names: Names, tys: Tys, rows: usize) -> Self` / `with_rows` constructors become `TablePort::write(&Shape)` then `finish`]
 
-# ---- the object-safe sink, for the one place that cannot be generic ----
+# ---- the object-safe sink, for the one place that cannot be generic: one call per column, never per row ----
 pub trait ryo_table::TableFill  [new]
-pub fn ryo_table::TableFill::row(&mut self, &[ryo_table::CellWord])  [new]
 pub fn ryo_table::TableFill::column(&mut self, &[ryo_table::CellWord])  [new]
+# (`TableFill::row` dropped after review.md: held as `&mut dyn TableFill`, it was a `dyn` call per row; sheet 5c.)
 
 # ---- the tree every file has: the second table of this crate ----
 pub trait ryo_table::TreeRead  [new]
@@ -103,6 +105,7 @@ pub enum ryo_relations::domain::relations::types::Value  -- the 16-byte tagged c
 pub struct ryo_relations::domain::relations::types::FactColumn(pub Vec<u64>)  -- layout; `Vec<u64>` is the store's business
 pub struct ryo_relations::domain::relations::types::ColumnsView<'a> { pub kinds, pub columns }  -- replaced by `TablePort::Reader<'t>`
 pub trait ryo_relations::domain::relations::types::Rows<Row>  -- the typed per-relation row writer stays in `relations` (it names the catalog's row types); it is NOT this crate's
+pub(crate) trait ryo_execution_domain::domain::table_model::collections::representations::interface::RepresentationsItem  -- main's crate-internal cell/row/bulk reads of a table model: replaced-by `ryo_table::TableRead` (review.md section D)
 # On the perf tip (2a207464c), the executor's table concept has 26 public items in `finish.rs` lines 90-300;
 # 17 of them stop being public (they are the store's inside):
 pub struct ryo_executor::finish::Table { pub names, pub tys, pub cols, pub n }  -- `cols: Vec<Vec<u64>>` is the layout word the contract must not expose

@@ -1,5 +1,7 @@
 # outbound/scheduler
 STATUS: drafted (28 Nov 2026; not reviewed, not agreed). No line names a table type, so nothing here waits on the table spike.
+Revised after review.md (28 Nov): `on_owner` is dropped in this build (B5), its nested-run rows kept as contract rows of
+`run`; the same-layer import store -> scheduler is recorded for the owner (B10).
 
 Bead: ryo-fmx3.1.13.23.4.17. Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, parked port branch = d2502dca4 (one commit
 off the tip, `claude/wayback-u1-scheduler-port`). All reads are `git -C /workspaces/idiomatic-public-benchmark show`.
@@ -182,12 +184,12 @@ pairs against landing-139 on the Tastemaker check: one worker 21.79 -> 21.71 s C
 | every production `run` call gone | core's `file_analysis`, `storing`, `cross_file` deleted in stages 1 and 2 | the proof of concept replaced them and calls rayon itself | the port's one-place guarantee ("no other crate spreads jobs") is gone; the edge's pool is reached only by the implicit current-pool rule |
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
-The listing is `outbound/scheduler/api.txt`: 13 public items, plus 2 behind `fixtures`. On main 9 (+4), on the tip 9
+The listing is `outbound/scheduler/api.txt`: 12 public items, plus 2 behind `fixtures`. On main 9 (+4), on the tip 9
 (+4). Lines tagged `[main]` are main's verbatim at a new path; this part explains the rest.
 
 **The claim it starts from.** Appendix A 3.15 (`PLAN.md:1404-1413`), "[exists, unchanged]", with `run` and
 `on_owner`, and the executor's `jobs::run` going behind it as on d2502dca4. Checked: `run` is unchanged since main;
-`on_owner` is the tip's (not main's); the claim misses that the sequential adapter is gone on the tip, that the
+`on_owner` is the tip's (not main's) and goes (below); the claim misses that the sequential adapter is gone on the tip, that the
 `jobs::run` callers need an ordered collect (written three times: main's `storing::spread`, the tip's `jobs::run`,
 d2502dca4's `jobs::run`), that pool sizing sits in `values` with no home, and that two other scheduling contracts
 exist. Corrected below.
@@ -198,11 +200,13 @@ exist. Corrected below.
   thread.** Both adapters already do this (a rayon worker is one `scope.spawn` that loops; sequential is the caller's
   thread). The store needs it: its pools are thread-local and a store is made on the worker's thread
   (outbound/store sheet, section 5 and decision 3).
-- `SchedulerPort::on_owner`: the tip verbatim, `[perf]` (decision 1). Kept because the lint session is thread-local
-  today; the contract gains a row that two `on_owner` calls land on the same thread, and d2502dca4's three rows
-  (`run` from inside `on_owner` at 1, 2 and 10 workers) move from the rayon test into the contract so every adapter
-  runs them. The rayon override's `expect("session owner")` becomes a `SchedulerError::Unavailable` (a library does
-  not panic on a poisoned lock).
+- `SchedulerPort::on_owner`: **dropped in this build** (review B5; decision 1). Its one reason is the tip's
+  thread-local lint session, which the lint draft removes (lint sheet decision 4); no crate of the tree calls it, and a
+  method kept with no caller "until later" is the half-way state the owner ruled out. What it protected stays as
+  contract rows of `run`: d2502dca4's three rows (a `run` called from inside a job of another `run` runs every job once
+  and returns, at 1, 2 and 10 workers) move from the rayon test into the contract, so every adapter runs them, and lint
+  carries the matching seam test (lint called from inside a scheduler job; lint sheet section 6). The rayon override and
+  its `expect("session owner")` go with the method.
 - `sequential()`: restored from main with its adapter and its 2 test functions; the core bench workload needs it and
   it is the designed one-thread adapter (owner, 27 Nov: a designed contract is never dropped because nothing calls it).
 - `spread`: `[changed]`, decision 2. One `run` call for a set of owned jobs, answers in job order, at most
@@ -233,15 +237,14 @@ exist. Corrected below.
 | sequential `succeeds`, `refuses` (2 rows) | main `adapters/sequential/adapter_test.rs` | carried (restored-main) |
 | fake `succeeds`, `refuses`, `fails` (4 rows) | main and tip `fixtures/fake_test.rs` | carried |
 | contract (2 rows, peak <= workers) against rayon and sequential | main `fixtures/contract.rs` | carried |
-| `run_from_inside_on_owner_runs_every_job_once_over_{one,two,ten}_workers` | d2502dca4 rayon test | restated as contract rows |
+| `run_from_inside_on_owner_runs_every_job_once_over_{one,two,ten}_workers` | d2502dca4 rayon test | restated as contract rows of `run` (a `run` from inside a job of another `run`), since `on_owner` goes (review B5) |
 | `a_set_of_jobs_is_one_port_call_and_answers_in_admission_order`, `an_empty_set_is_one_call_with_no_jobs` | d2502dca4 `jobs.rs` | restated as `spread` tests |
 | a worker stays on one thread for the whole run | none | **missing**: new contract row |
-| two `on_owner` calls land on one thread | none | **missing**: new contract row |
 | no crate but this one names `rayon::` to spread jobs | none | **missing**: a check (section 9) |
 
 Planted bugs the rows catch: a job run twice or skipped (every_job_runs_once); more jobs at once than workers (peak);
-a worker moved between threads mid-run (new row); `on_owner` on a different thread on the second call (new row);
-a deadlock when `run` is called from inside `on_owner` (d2502dca4 rows); `spread` answers out of order (restated).
+a worker moved between threads mid-run (new row); a deadlock when `run` is called from inside a job (d2502dca4 rows,
+restated); `spread` answers out of order (restated).
 
 ## 7. Perf gains it carries
 Rows of `perf-gains.tsv` whose crate column names the scheduler:
@@ -260,8 +263,8 @@ the port has no cost to defend; the scheduler's own cost at ten workers was neve
 the port) reduces to callers calling `spread`, and any later change to how a set is handed out (the two mutexes per
 job, a chunked queue, slot layout) is inside `spread` or an adapter. 753bddbb90's first half (stop spawning threads
 per shard; use the edge's pool) would have been unnecessary: callers already spread on the edge's pool.
-**Would still have crossed:** 753bddbb90's second half (the session pinned to a thread) crosses into lint while the
-session is thread-local (decision 1); row 54 touches the store and the edge (the scheduler only supplies the type);
+**Would still have crossed:** none of 753bddbb90's second half (the session pinned to a thread) survives: under the
+lint draft the session is not thread-local, so nothing needs pinning (review B5); row 54 touches the store and the edge (the scheduler only supplies the type);
 row 13 crosses programs, symbols and screen (frozen shared state), not the scheduler. The ten-worker wall bar is
 decided before the first file is read (PLAN 10.5): programs', not this crate's.
 
@@ -270,7 +273,7 @@ decided before the first file is read (PLAN 10.5): programs', not this crate's.
 |---|---|---|
 | core `performance` bench, scheduler workload: builds a pool and runs 64 jobs on `rayon`, `rayon_over`, `sequential` | imports the three factories (quoted below the table) — **does not build on the tip** (`sequential` gone; also found by bead ryo-fmx3.1.13.23.1) | moves with the crate (`benches/performance/scheduler/bench.rs`, path only), imports `ryo_scheduler::{rayon, rayon_over, sequential}`; builds again because `sequential` is restored |
 | Ruff, Clippy, Oxlint linter benchmarks (`languages/*/benchmarks/linters/*/composition/measure.rs`) | build the engine through `benchmark`'s `EngineLocalAdapter::pool()`, a rayon pool sized by `RAYON_NUM_THREADS`, handed to `WorkerPool::from(Arc<rayon::ThreadPool>)`, which calls `rayon_over`; their verification shards run on the benchmark crate's own port (`benchmark::outbound::scheduler::factory::threads()`) | unchanged: the SDK's composition calls `ryo_scheduler::rayon_over`; ten-worker figures still come from the pool the benchmark builds. The benchmark's own port is the benchmarks sheet's (decision 5) |
-| Tastemaker check, one and ten workers (the bar row; `gates.tsv` ten-worker columns) | the session on thread 0 by `on_owner`; shards by `jobs::run` over rayon; `worker_cpu` printed from `jobs::run`'s `f64` | `on_owner` kept; shards by `spread`; `worker_cpu` kept by the caller's `work` closure timing itself (non-owner threads only), as `jobs::run` does now. d2502dca4 is the measured proof this route holds the bar cells |
+| Tastemaker check, one and ten workers (the bar row; `gates.tsv` ten-worker columns) | the session on thread 0 by `on_owner`; shards by `jobs::run` over rayon; `worker_cpu` printed from `jobs::run`'s `f64` | no `on_owner` (the lint call runs on the caller's thread); shards by `spread`; `worker_cpu` kept by the caller's `work` closure timing itself (threads other than the caller's), as `jobs::run` does now. d2502dca4 is the measured proof that the port route holds the bar cells; the route without `on_owner` is not measured (section 11) |
 
 The workload's import, the same line on both sides:
 ```
@@ -284,9 +287,11 @@ No benchmark names `JobCount`, `JobNumber` or `SchedulerError` outside the core 
 ## 9. Checks
 IMPORTS: none
 CROSSED: per file
-- **Directions.** Imports no Ryo crate (outbound may import domain and outbound; it needs neither). Outside crates:
+- **Directions.** Imports no Ryo crate (outbound may import domain; it needs none). Outside crates:
   `rayon` (adapter), `thiserror` (error); `dhat` only behind `fixtures` (`CountingSchedulerFake`). Imported by:
   outbound/store (`WorkerCount`), application/project (`SchedulerPort`), inbound/lint, the SDK and the command line.
+  The store edge is outbound importing outbound, which PLAN section 4 does not allow and check-graph.py's MAY does
+  (review B10; decision 6).
 - **How often.** `run` (and `spread`) once per set of jobs: per request phase. The job closure is called once per job:
   per file on main (one job per file), per shard on the tip; never per row or cell. That one indirect call per job is
   the only `dyn` crossing (decision 4).
@@ -300,13 +305,13 @@ CROSSED: per file
 - **Tastemaker.** New: `crate-scheduler`, `nu-hex-scheduler` entries (per Appendix A section 2, point 5).
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
-1. **Keep `on_owner`?** Example: `SESSIONS` is a `thread_local!` (`session/entry.rs:4`) holding a `Batch` with `Rc`s,
-   and three SDK calls run every round through `on_owner` (`entry.rs:62`, `:86`, `rows.rs:62`). Why: without it a
-   round could land on a thread that does not hold the session. Main had no such method; it ran single jobs through
-   `run(.., JobCount(1))` (`project/service.rs:235`) with no thread promise. What we get by keeping: the live
-   behaviour, now tested for every adapter. What we get by dropping: one method less, if lint's session becomes an
-   owned `Send` value (a lint-sheet question). **My pick: keep it in the first build; drop it when the lint session no
-   longer lives in a thread-local.**
+1. **`on_owner`: settled by review B5, dropped in this build.** Example: `SESSIONS` is a `thread_local!`
+   (`session/entry.rs:4`) holding a `Batch` with `Rc`s, and three SDK calls run every round through `on_owner`
+   (`entry.rs:62`, `:86`, `rows.rs:62`). Main had no such method; it ran single jobs through `run(.., JobCount(1))`
+   (`project/service.rs:235`) with no thread promise. The lint draft removes the thread-local and never calls it (lint
+   sheet decision 4), so keeping it would be a method with no caller "until later". What we get: one method less; the
+   nested-run case it covered stays tested as contract rows of `run` and as a lint seam test. (My first pick was to
+   keep it for the first build; the review's resolution replaces it.)
 2. **`spread` in the scheduler, public?** Example: the same 20-line ordered collect exists as main's
    `storing::spread` (`service.rs:81`), the tip's `jobs::run` and d2502dca4's `jobs::run`, called from four places
    (file shards, cross-file shards, admission chunks, report chunks). Why: one definition per concept, and a change
@@ -333,7 +338,18 @@ CROSSED: per file
    `outbound/language`, so it cannot name this crate. **My pick: leave both where they are; the benchmarks sheet and
    the languages sheet carry them; the ledger records them as not this sheet's.**
 
+6. **Same-layer imports (review B10; the owner decides).** Example: outbound/store names `ryo_scheduler::WorkerCount`
+   (`Stores::new(WorkerCount)`, perf row 54): outbound importing outbound, which PLAN section 4 does not list and
+   check-graph.py's MAY allows. Why: the store sizes its pools by the worker count the edge decided; the alternative is
+   the store taking a bare number, or `WorkerCount` living in a domain crate. What we get by ratifying: the store keeps
+   the scheduler's one count type; the scheduler imports nothing, so no cycle is possible. **The review leaves this to
+   you: ratify "same-layer imports allowed when acyclic" in PLAN 4, or remove each edge. This draft is written as if
+   ratified; if not, `WorkerCount` moves to a domain crate both may import (needs store: the import line).**
+
 ## 11. Not checked
+- The Tastemaker check without `on_owner` (lint called on the caller's thread, shards through `spread`): d2502dca4
+  measured the port route with `on_owner` still in it; the route without it is not measured. The lint sheet's done-when
+  for row 10 measures the check on the draft, which covers it.
 - Nothing was compiled or run. `spread`'s signature (`&(impl SchedulerPort + ?Sized)`, `Vec<J>`) is not type-checked,
   and `tm check` was not run on a scratch skeleton for the nominal-type rule.
 - The thread-per-worker property for the rayon adapter is read from the code (one `scope.spawn` per worker that loops),

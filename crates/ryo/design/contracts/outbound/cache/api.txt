@@ -10,7 +10,8 @@
 # file, a finding, a plan or a table, so no plan and no cross-file column can cross it as a typed value (sheet decision 4).
 # What a record says, which rules may be replayed and which file a key names are inbound/lint's; reading the corpus's
 # files and stamps is outbound/corpus's. The cache reads and writes its own directory and nothing else.
-# STATUS: drafted 28 Nov. Not reviewed, not agreed. No line names a table type, so the table spike does not gate it.
+# STATUS: drafted 28 Nov; reviewed in review.md, not agreed. Revised after review.md (28 Nov): the full-scope-hit replay
+# of the cross-file rules (`KeptScope.whole`, sheet 5b') is part of the draft (B6); no line changed shape. No line names a table type, so the table spike does not gate it.
 # IMPORTS: no Ryo crate. Outside: blake3.
 # COUNT: 31 public items (1 trait and its 3 methods, 10 structs, 2 enums, 12 inherent functions, 3 factory functions) plus
 # 4 enum variants = 35 listing lines; tags: 5 [main], 0 [perf], 0 [133], 25 [changed], 5 [new].
@@ -29,7 +30,7 @@ pub fn ryo_cache::Kept::scope(&self, &ryo_cache::KeptKey) -> Option<&ryo_cache::
 pub struct ryo_cache::Kept  [changed: K's private `Store { scopes: Vec<(Key, Scope)> }`, opaque; Clone, Debug, Default]
 pub struct ryo_cache::KeptKey(pub [u8; 16])  [changed: K `type Key = [u8; 16]`; the tip's `pub type Key = [u8; 32]`]
 pub struct ryo_cache::KeptRecord(pub Box<[u8]>)  [new: one record as the caller wrote it; K's `Answer` and `Scope` fields are written by the caller through `RecordWriter`]
-pub struct ryo_cache::KeptScope { pub whole: ryo_cache::KeptRecord, pub files: std::collections::BTreeMap<ryo_cache::KeptKey, ryo_cache::KeptRecord> }  [changed: K `Scope { not_file_local, dependencies, files: BTreeMap<Key, Answer> }`: `whole` is the scope's own record (K's `not_file_local` and `dependencies`, plus the answers of the rules that read across files, sheet decision 3), `files` one record per file key]
+pub struct ryo_cache::KeptScope { pub whole: ryo_cache::KeptRecord, pub files: std::collections::BTreeMap<ryo_cache::KeptKey, ryo_cache::KeptRecord> }  [changed: K `Scope { not_file_local, dependencies, files: BTreeMap<Key, Answer> }`: `whole` is the scope's own record (K's `not_file_local` and `dependencies`, plus the answers of the rules that read across files, replayed on a full scope hit: sheet 5b', part of the draft since review B6), `files` one record per file key]
 
 # ---- keys: the one way a kept key is made ----
 pub fn ryo_cache::KeyWriter::field(&mut self, &[u8])  [changed: K `fn field(hasher: &mut blake3::Hasher, bytes: &[u8])` (length, then bytes); the tip's `Digest` hasher fed through `impl Hash`]

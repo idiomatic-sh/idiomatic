@@ -13,9 +13,10 @@
 # No layout word appears in any signature: `Table`, `cols`, `Rc<Table>`, `Vec<u64>`, `Box<[u64]>`, slot numbers,
 # `World`, `Batch` and `Run` are absent on purpose (sheet section 9).
 # Every line that names a type of ryo_table is UNPROVEN until domain/table/spike.md records a pass.
-# STATUS: drafted 28 Nov. Not reviewed, not agreed.
-# COUNT: 43 listing lines = 30 public items (1 use case trait and its 3 methods, 1 port trait and its 1 method, 2 builder
-# items, 20 own types, 2 inherent methods) plus 13 enum variants; tags: 1 [133], 6 [perf], 25 [changed], 11 [new], 0 [main].
+# STATUS: drafted 28 Nov; reviewed in review.md, not agreed. Revised after review.md (28 Nov): `StepCount` is plan's
+# (B3, width u64), the per-file refusal is `FileRefusal` (B3), `Bytes` is the language's (section B).
+# COUNT: 42 listing lines = 29 public items (1 use case trait and its 3 methods, 1 port trait and its 1 method, 2 builder
+# items, 19 own types, 2 inherent methods) plus 13 enum variants; tags: 1 [133], 6 [perf], 25 [changed], 10 [new], 0 [main].
 # Main has 29 public items for the concept (plus 75 re-exports), the tip about 205 (sheet section 5g).
 
 # ---- the calls it offers ----
@@ -26,7 +27,7 @@ pub fn ryo_execute::ScanUseCase::scan<S: ryo_table::TablePort>(&self, ryo_execut
 
 # ---- what must be handed in: its port, per file (implemented by whoever holds the project population; decision 3) ----
 pub trait ryo_execute::ProjectTablesPort<S: ryo_table::TablePort>: Sync  [new: the tip's `project::Layout::{reads_in_visit, read_file, slice}` reached directly from `visit` (check_session.rs:1392-1428); project sits above execute, so the port is declared here]
-pub fn ryo_execute::ProjectTablesPort::file_tables(&self, ryo_relations::FileId, &ryo_execute::FileNotes, &[ryo_relations::Relation], &mut S, &mut Vec<(ryo_relations::Relation, S::Table)>) -> Result<Vec<ryo_execute::PartialRead>, ryo_execute::RuleRefusal>  [changed: tip `Layout::read_file(..)` then `Layout::slice(&self, run, aliases, path, file, read) -> Vec<(String, Rc<Table>)>`: one call per file; tables named by the catalog's relation, not by text alias, and made in the worker's store]
+pub fn ryo_execute::ProjectTablesPort::file_tables(&self, ryo_relations::FileId, &ryo_execute::FileNotes, &[ryo_relations::Relation], &mut S, &mut Vec<(ryo_relations::Relation, S::Table)>) -> Result<Vec<ryo_execute::PartialRead>, ryo_execute::FileRefusal>  [changed: tip `Layout::read_file(..)` then `Layout::slice(&self, run, aliases, path, file, read) -> Vec<(String, Rc<Table>)>`: one call per file; tables named by the catalog's relation, not by text alias, and made in the worker's store]
 
 # ---- how it is built: an edge calls this, once ----
 pub fn ryo_execute::ScanUseCaseImpl::new(Sc, R) -> Self where Sc: ryo_screen::ScreenUseCase, R: ryo_operators::RunUseCase  [changed: 133 `ScanUseCaseImpl::new(matcher: Arc<dyn PatternSemantics + Send + Sync>)`: the pattern port goes (operators own their regexes); the screen and the operators' run are handed in, generic, never `dyn`]
@@ -43,26 +44,25 @@ pub struct ryo_execute::ScanFile<'f, S: ryo_table::TablePort> { pub file: ryo_re
 
 # ---- the worker's state between files ----
 pub fn ryo_execute::ScanScratch::store(&mut self) -> &mut S  [new: the caller makes the request's host tables, and reads and releases the answer tables of the file just scanned, through the worker's own store]
-pub fn ryo_execute::ScanScratch::symbols(&self) -> &ryo_symbols::SymbolLayer  [new: the dictionary an answer's or a carried table's Symbol cells are numbered in, valid until `close`; replaces the tip's shared `Arc<RwLock<answer::Words>>` (answer.rs:18)]
+pub fn ryo_execute::ScanScratch::symbols(&self) -> &ryo_symbols::Dictionary  [new: the dictionary an answer's or a carried table's Symbol cells are numbered in, valid until `close`; replaces the tip's shared `Arc<RwLock<answer::Words>>` (answer.rs:18)]
 pub struct ryo_execute::ScanScratch<'p, S: ryo_table::TablePort>  [changed: 133 `ScanScratch(pub(crate) ScratchEngine)`; tip `ReaderState { run, screens, bytes }` (check_session.rs:844) plus `visit`'s locals (`HeldFile`, `Packet`, `Exec`, `WitnessTables`, the opened numbered reader); fields private]
 
 # ---- what `scan` hands up: one file's answers, once ----
 pub enum ryo_execute::RuleAnswer<S: ryo_table::TablePort>  [changed: tip `Answer = Result<Reported>` set per (request, file) slot (check_session.rs:47)]
 pub enum ryo_execute::RuleAnswer::Empty { partial: Vec<ryo_execute::PartialRead> }  [changed: tip `Ok(Reported::default())` and the `EMPTY` slot marker (report_slots.rs:7): no table is made for the 70% of runs that answer nothing]
-pub enum ryo_execute::RuleAnswer::Refused(ryo_execute::RuleRefusal)  [changed: tip `Err(Refusal)` per slot]
+pub enum ryo_execute::RuleAnswer::Refused(ryo_execute::FileRefusal)  [changed: tip `Err(Refusal)` per slot]
 pub enum ryo_execute::RuleAnswer::Rows { table: S::Table, partial: Vec<ryo_execute::PartialRead> }  [changed: tip `Ok(Reported { rows: Vec<answer::Row>, issues })`; the rows are one typed table per rule in the worker's store, already located (line and column computed while the tree is lent)]
 pub fn ryo_execute::FileAnswers::clear(&mut self)  [new: reused for every file of a worker, so a file allocates no answer list]
 pub struct ryo_execute::Carried<S: ryo_table::TablePort> { pub inputs: Vec<ryo_execute::CarriedInput<S>>, pub notes: Option<ryo_execute::FileNotes> }  [new: what one file hands the cross-file phase, received whole by project's `CrossFileUseCase::receive` (project sheet); today `visit` writes into `World` itself: `shared.contribute(..)` (check_session.rs:1563), `world.insert_empty` (:1526), `world.unavailable` (:1503), `contributions.set` (:1123)]
 pub struct ryo_execute::CarriedInput<S: ryo_table::TablePort> { pub rule: ryo_operators::RuleOrdinal, pub input: ryo_operators::InputNumber, pub rows: Option<S::Table>, pub partial: Vec<ryo_execute::PartialRead> }  [new: the tip's `FileFrontier` per (slot, cut input); only the columns the plan's cut says cross (perf row 7); `rows: None` is `world.insert_empty`]
 pub struct ryo_execute::FileAnswers<S: ryo_table::TablePort> { pub rules: Vec<(ryo_operators::RuleOrdinal, ryo_execute::RuleAnswer<S>)>, pub carried: Option<ryo_execute::Carried<S>> }  [new: replaces the tip's per-slot writes `answers.set`, `aliases.set` and `contributions.set` (check_session.rs:1123, 1602) and 133's `FoundRows::found` per row]
-pub struct ryo_execute::FileNotes { pub notes: ryo_relations::Bytes, pub manifest: Option<ryo_language::ManifestText> }  [changed: tip `project::Contribution { reader, notes, manifest }` (project.rs:277); `reader` goes, the caller knows which language lent the file]
+pub struct ryo_execute::FileNotes { pub notes: ryo_language::Bytes, pub manifest: Option<ryo_language::ManifestText> }  [changed: tip `project::Contribution { reader, notes, manifest }` (project.rs:277); `reader` goes, the caller knows which language lent the file]
 pub struct ryo_execute::PartialRead { pub relation: ryo_relations::Relation, pub cause: ryo_execute::PartialCause, pub lacking: ryo_relations::Missing }  [changed: tip `values::stored_facts::ReadInPart { relation, cause, lacking, at }` minus `at` (it is this file); main `execution_domain::coverage::Partial`]
 pub struct ryo_execute::PartialCause(pub Box<str>)  [perf]
 
 # ---- counts of one file (no timings: the caller times) ----
 pub struct ryo_execute::RuleCount(pub u64)  [new]
-pub struct ryo_execute::ScanCounters { pub skipped: ryo_execute::RuleCount, pub certified: ryo_execute::RuleCount, pub evaluated: ryo_execute::RuleCount, pub productive: ryo_execute::RuleCount, pub empty: ryo_execute::RuleCount, pub refused: ryo_execute::RuleCount, pub step_runs: ryo_execute::StepCount, pub nodes_made: ryo_execute::StepCount }  [changed: 133 `ScanCounters { steps, candidates, made_rows, fill_rows, visited }`; the tip's per-file counts of `Clock` (check_session.rs:146); `step_runs` and `nodes_made` are what lint emits as the `ryo::node_counters` event the benchmark crate reads]
-pub struct ryo_execute::StepCount(pub u64)  [new]
+pub struct ryo_execute::ScanCounters { pub skipped: ryo_execute::RuleCount, pub certified: ryo_execute::RuleCount, pub evaluated: ryo_execute::RuleCount, pub productive: ryo_execute::RuleCount, pub empty: ryo_execute::RuleCount, pub refused: ryo_execute::RuleCount, pub step_runs: ryo_plan::StepCount, pub nodes_made: ryo_plan::StepCount }  [changed: 133 `ScanCounters { steps, candidates, made_rows, fill_rows, visited }`; the tip's per-file counts of `Clock` (check_session.rs:146); `step_runs` and `nodes_made` are what lint emits as the `ryo::node_counters` event the benchmark crate reads]
 
 # ---- failures ----
 pub enum ryo_execute::ProviderFault  [perf]
@@ -70,24 +70,26 @@ pub enum ryo_execute::ProviderFault::FileNotVisited  [perf]
 pub enum ryo_execute::ProviderFault::NodeOfAnotherFile  [perf]
 pub enum ryo_execute::ProviderFault::NodeOutsideTable  [perf]
 pub enum ryo_execute::ProviderFault::SpanOutsideFile  [perf]
-pub enum ryo_execute::RuleRefusal  [changed: tip `Refusal` (refusal.rs:7) minus the variants decided when rules load (`MissingParameter`, `UnknownKind`, `UnknownRelation`: domain/programs' `RuleRefusal`); `Other(String)` replaced by typed causes]
-pub enum ryo_execute::RuleRefusal::IncompleteFill  [changed: tip text "a relation filled on first use was not a complete answer" (check_session.rs:1607)]
-pub enum ryo_execute::RuleRefusal::Operator(ryo_operators::OperatorFault)  [changed: tip `Refusal::Other(String)` from the evaluator's `R<_>`]
-pub enum ryo_execute::RuleRefusal::Provider { relation: ryo_relations::Relation, fault: ryo_execute::ProviderFault }  [changed: tip `Refusal::Provider { provider: String, fault, relation: String }`: the language's name is the caller's, the relation is the catalog's]
-pub enum ryo_execute::RuleRefusal::Relation { relation: ryo_relations::Relation, cause: ryo_execute::PartialCause }  [changed: tip `named_errors` (a named relation the language refused for the file) answered as `Refusal::Other`]
-pub enum ryo_execute::ScanError  [changed: 133 `ScanError { Refused, Partial }` were one rule's faults (now `RuleRefusal`); here only what stops the whole file]
+pub enum ryo_execute::FileRefusal  [changed: named `RuleRefusal` in the first draft, renamed by review B3 (programs' `RuleRefusal` is the load-time refusal, this is one rule's failure in one file); tip `Refusal` (refusal.rs:7) minus the variants decided when rules load (`MissingParameter`, `UnknownKind`, `UnknownRelation`: domain/programs' `RuleRefusal`); `Other(String)` replaced by typed causes]
+pub enum ryo_execute::FileRefusal::IncompleteFill  [changed: tip text "a relation filled on first use was not a complete answer" (check_session.rs:1607)]
+pub enum ryo_execute::FileRefusal::Operator(ryo_operators::OperatorFault)  [changed: tip `Refusal::Other(String)` from the evaluator's `R<_>`]
+pub enum ryo_execute::FileRefusal::Provider { relation: ryo_relations::Relation, fault: ryo_execute::ProviderFault }  [changed: tip `Refusal::Provider { provider: String, fault, relation: String }`: the language's name is the caller's, the relation is the catalog's]
+pub enum ryo_execute::FileRefusal::Relation { relation: ryo_relations::Relation, cause: ryo_execute::PartialCause }  [changed: tip `named_errors` (a named relation the language refused for the file) answered as `Refusal::Other`]
+pub enum ryo_execute::ScanError  [changed: 133 `ScanError { Refused, Partial }` were one rule's faults (now `FileRefusal`); here only what stops the whole file]
 pub enum ryo_execute::ScanError::NotLent { cause: ryo_execute::PartialCause }  [changed: tip "provider did not deliver exactly one numbered file" or the language's error, written to every slot of the file (check_session.rs:1640-1644)]
-pub enum ryo_execute::ScanError::ProjectTables(ryo_execute::RuleRefusal)  [changed: tip `layout.read_file` failing answers every slot of the file (check_session.rs:1416-1420)]
+pub enum ryo_execute::ScanError::ProjectTables(ryo_execute::FileRefusal)  [changed: tip `layout.read_file` failing answers every slot of the file (check_session.rs:1416-1420)]
 
 # ---- named here, owned by another sheet (not defined in this crate; listed so check-types can find the owner) ----
 # ryo_table::TablePort                                                domain/table (drafted)
-# ryo_symbols::SymbolLayer                                            domain/symbols (drafted)
-# ryo_relations::{FileId, Relation, Missing, Bytes}                   domain/relations (drafted; `Bytes` is NOT on its api.txt today: see sheet 11)
+# ryo_symbols::Dictionary                                            domain/symbols (drafted)
+# ryo_relations::{FileId, Relation, Missing}                          domain/relations (drafted)
+# ryo_language::Bytes                                                 outbound/language (drafted; moved there from relations, review section B)
+# ryo_plan::StepCount                                                 domain/plan (drafted as `usize`; review B3 makes it `u64`: needs domain/plan)
 # ryo_operators::{RunUseCase, RuleOrdinal, InputNumber, OperatorFault, PlanInputs, Resources}   domain/operators (drafted)
 # ryo_programs::{Programs, LanguageNumber}                            domain/programs (drafted)
 # ryo_screen::{ScreenUseCase, Screens, ScreenFilePort}                application/screen (drafted)
-# ryo_language::{LanguageConnection, SourcePath, FileProject, ManifestText}   outbound/language (NOT YET WRITTEN; Appendix A 3.11)
-# ryo_corpus::{FileVersion, CorpusError}                              outbound/corpus (NOT YET WRITTEN; Appendix A 3.14)
+# ryo_language::{LanguageConnection, SourcePath, FileProject, ManifestText}   outbound/language (drafted)
+# ryo_corpus::{FileVersion, CorpusError}                              outbound/corpus (drafted)
 # This crate IMPLEMENTS, privately, for the open file: `ryo_operators::PlanInputs`, `ryo_operators::Resources` and
 # `ryo_screen::ScreenFilePort<S>`, all three over ONE per-file fill-on-first-use cache (decision 4). No public type.
 
@@ -108,10 +110,15 @@ pub fn ryo_execution_runtime::application::file_dag::program::request_execution:
 pub struct ryo_execution_runtime::...::file_session::types::{FileRunInput, CaptureContext}  -- `ScanFile`; the arena is the store's
 pub enum ryo_execution_runtime::...::file_session::types::{SourceLanguage, SemanticSupport, KindSupport, Partiality}  -- decided when rules load or by the language
 pub struct ryo_execution_runtime::...::file_session::types::{FileRules, RanRule, FrontierCaptures}  -- `FileAnswers`, `RuleAnswer`, `Carried`
-pub enum ryo_execution_runtime::...::file_session::types::{FileEnd, FileStop, RuleAfter, EmittedRoot, FinishedReadiness}  -- `ScanError`, `RuleRefusal`, `RuleAnswer`
+pub enum ryo_execution_runtime::...::file_session::types::{FileEnd, FileStop, RuleAfter, EmittedRoot, FinishedReadiness}  -- `ScanError`, `FileRefusal`, `RuleAnswer`
 pub struct ryo_core::application::file_analysis::service::FileAnalysis  -- its per-file visit is `scan`; its parse, gating and replay parts go to the language, screen and cache
 pub fn ryo_core::application::file_analysis::service::FileAnalysis::new(Arc<dyn CorpusPort>, Arc<dyn LanguagePort>, Arc<dyn DigestPort>, Arc<dyn MemoryPort>) -> Self  -- the edge builds `ScanUseCaseImpl` instead
 pub trait ryo_execution_runtime::outbound::facts::interface::FactsWorker  -- the worker's rows: the store (`TablePort`) and the cross-file keep (application/project)
+# The two outbound ports of main's per-file route that the review asks a fate for (ledger rows 79, 85; sheet decision 7):
+pub trait ryo_execution_runtime::outbound::digest::interface::DigestPort (+ digest, digest_words, combine)  -- replaced-by `ryo_cache::KeyWriter` (outbound/cache): a file's or a rule's digest is made only for the kept cache, by lint, never by `scan`
+pub trait ryo_execution_runtime::outbound::observer::interface::ObserverPort (+ fed, totals, handed, handovers)  -- replaced-by the value `scan` returns (`ScanCounters`, summed by the caller); per-step fed rows and per-file handover counts have no reader at the tip and are not carried unless the owner says (decision 7)
+# Core's per-run decisions over rules (ledger row 126; describe says it is not its concept):
+pub(crate) trait ryo_core::domain::workers::types::RunDecisions (+ rule_id, place, governs, governed, partial_of, matters, unknown_message, blocked)  -- replaced-by: placement (`place`) is inbound/lint's selection over corpus' `PathGlobsUseCase::select`; `governs` is `EnabledRules`; `partial_of`, `matters`, `blocked` are private to `scan` and end in `PartialRead`; `unknown_message` is inbound/lint's wording
 # At build 133 (f0219b3b3), cited because they existed on neither side:
 pub trait ryo_engine::domain::findings::types::FoundRows  -- one call per found row: replaced by `FileAnswers`, once per file
 pub enum ryo_engine::domain::findings::types::FoundTarget / pub struct FoundCells<'a>  -- same
@@ -132,7 +139,7 @@ pub trait ryo_executor::check_session::worker::Slots<T>  -- answer slots are inb
 pub struct ryo_executor::check_session::worker::PairAliases  -- inbound/lint
 pub struct ryo_executor::check_session::report_slots::ReportSlots  -- inbound/lint
 pub struct ryo_executor::check_session::file_programs::FilePrograms  -- `EnabledRules`
-pub enum ryo_executor::check_session::refusal::Refusal  -- split: load-time variants to domain/programs, the rest `RuleRefusal`
+pub enum ryo_executor::check_session::refusal::Refusal  -- split: load-time variants to domain/programs (its `RuleRefusal`), the rest `FileRefusal`
 pub fn ryo_executor::finish::session::{frame, pair, covered_empty, reachable_partials, publish_locations, publish_table, proven_empty, restrict_uncertain, evaluate_covered}  -- private to `scan`
 pub struct ryo_executor::finish::answer::{Words, Layout, Row, RestoredRows}  -- `RuleAnswer::Rows` in the store; decoding is inbound/lint's
 pub struct ryo_executor::finish::answer::report::Reported  -- `RuleAnswer`

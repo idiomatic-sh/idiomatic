@@ -1,5 +1,6 @@
 # outbound/cache
-STATUS: drafted (28 Nov; not reviewed, not agreed)
+STATUS: drafted (28 Nov; reviewed in review.md, not agreed)
+Revised after review.md (28 Nov): the full-scope-hit replay of the cross-file rules (decision 3) is part of the draft, not optional, and the warm and one-edit measurement before agreement is a new owner decision (B6).
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). K = ba657e79b (branch
 `claude/kept-cache-findings-only`, the third side the brief names: the small kept store, parked; merge base with the
@@ -298,6 +299,18 @@ scopes beyond its limit when it keeps (K: 8, `kept.rs:29, 185-186`), so the limi
 scope's own record: what K keeps per scope (`not_file_local`, `dependencies`) plus what K does not keep, the answers of
 the rules that read across files as of the last run over these exact file keys (decision 3).
 
+### 5b'. A full scope hit replays the cross-file rules (part of the draft; review B6)
+The first draft offered this as decision 3; the review makes it part of the draft, because without it the warm cell
+regresses: dropping the whole-session store (decision 1) loses Django's 32 ms warm run at build 139, and K's
+findings-only store gives 87 ms (section 3), since K runs the rules that are not file-local on every rerun
+(`kept.rs:122`). What the draft holds: `KeptScope.whole` carries, besides K's `not_file_local` and `dependencies`, the
+last answers of the cross-file rules over exactly this scope's file keys. Lint replays them, and does not enter the
+cross-file phase at all, only when every file key of the scope hits and every observed project file is as it was
+(application/project's decision 3: "no carried row crosses the cache; on a full scope hit the cross-file phase is not
+entered"). Any miss runs the cross-file rules over every file, as K does. No port line changes: it is one record more
+per scope, written and read by lint. Done when: a K-style test that an unchanged rerun evaluates no cross-file rule and a
+rerun after an edit of any one file runs them all again, and the warm cell measured (decision 6).
+
 ### 5c. Keys and records
 `KeyWriter { new, field, key }` is the one way a `KeptKey` is made: K's `field` (length then bytes, `kept.rs:422-425`)
 over blake3, cut to 16 bytes (`kept.rs:374`). Lint feeds it the scope's fields and, for a file, the scope key, the name,
@@ -363,6 +376,10 @@ and `discard`):
 | the 2 command-line replay tests on the cache | main and tip `filesystem.rs` | stay at the edge |
 | Tastemaker `the_lint_store_holds_every_file_read_and_one_edit_keeps_the_rest` | main only | restore, against the findings store |
 
+**Missing, to write at lint** (review B6): an unchanged rerun replays the cross-file rules' answers from `whole` and
+evaluates none of them; after an edit of any one file, or of an observed project file, they all run again; their
+replayed answers equal a cold run's. Planted bug: replay `whole` on a partial hit -> the one-edit case.
+
 **Missing, to write** (new port cases): another build's store reads empty; a keep beyond the adapter's limit drops the
 least recent scope; `discard` reads empty after a keep; two field lists differing only at a boundary give two keys
 (`["ab","c"]` against `["a","bc"]`); a record reads back field by field and a truncated record reads `None`; a keep is
@@ -379,7 +396,7 @@ From `perf-gains.tsv`, every row whose crate column names cache:
 |---|---|---|---|
 | 2 (bench composition in the product; the kept store holds the whole session) | live; defect | Django store 690 KB -> 290 MB, fastapi 53 MB, dagster 518 MB | The composition half is the SDK edge's (row 52) and untouched. The store half is the defect, and the draft removes it: no call takes a plan, a table or a frontier block, so the store holds findings per file and per scope (K: 0.84 to 3.7 MB on Python). Depends on: records only, decided by lint; the edge picks the mode (`Cache::None`/`At`) |
 | 10 (per-request hashing and a whole-call cache, `b640148be`) | live, unjustified | +600 M instructions; 205 of 46,831 calls reused | Keys are made only when `keeps()` is `Keeps`; one `KeyWriter` field per rule text (K hashes the text, not its debug form: warm 0.6 -> 0.02 s on fastapi, `ba657e79b9`). The whole-call memo is not kept between runs, so it is not here; inbound/lint keeps or drops it on its own measurement |
-| 14 (warm store: findings by file version, full hit before preparation) | live | unchanged rerun Django 62.0 -> 32.1 ms, dagster 104.5 -> 49.6 | `read` once, then scope and file look-ups before any program is prepared. A full hit prepares nothing only if the cross-file rules' answers are kept too: K runs them every rerun (Django 87 ms); `KeptScope.whole` holds them, replayed when every file key hits and the observed project files are current (decision 3). **Not measured** |
+| 14 (warm store: findings by file version, full hit before preparation) | live | unchanged rerun Django 62.0 -> 32.1 ms, dagster 104.5 -> 49.6 | `read` once, then scope and file look-ups before any program is prepared. A full hit prepares nothing only if the cross-file rules' answers are kept too: K runs them every rerun (Django 87 ms); `KeptScope.whole` holds them, replayed when every file key hits and the observed project files are current (section 5b', part of the draft since review B6). **Not measured**: decision 6 |
 | 48 (fused engine: compiled program cached, kept copies) | lost | compile 62.5% of a one-file run | nothing here: programs are never kept between runs (programs sheet decision 1 drops main's plan cache) |
 | 53 (findings-only kept cache, K) | parked: ba657e79b | fastapi 840 KB, 23 ms, 301 ms; Django 2.6 MB, 87 ms, 475 ms | this draft is K behind a port: the file key is scope, name, mode and content digest; only file-local programs are replayed (lint reads it from `Programs`); 8 scopes |
 
@@ -438,7 +455,8 @@ CROSSED: per request
    spirit though its query would not see it). Why: a wrong identity replays another build's findings. What we get: one
    definition, made once. **My pick: the edge makes it once, the tip's way (build id, else blake3 of the executable),
    and hands it to `file`.**
-3. **An unchanged rerun replays the cross-file rules too.** Example: K runs the non-file-local rules on every rerun
+3. **An unchanged rerun replays the cross-file rules too. Taken into the draft by review B6 (section 5b'), no longer
+   optional; kept here so the project sheet's references hold.** Example: K runs the non-file-local rules on every rerun
    (`kept.rs:122`), so Django's warm run is 87 ms against the 32 ms bar. If every file key of a scope hits and the
    observed project files are current, those rules' inputs are unchanged, so their last answers can be replayed from
    `KeptScope.whole`. Why: it is row 14's "a full hit prepares nothing". What we get: no port change (one record more per
@@ -456,9 +474,16 @@ CROSSED: per request
    the size bar holds and the port stays small; the one-edit cell becomes the cross-file phase's stage 3 work. **My
    pick: confirm.**
 
+6. **Measure before agreeing (review B6).** Example: the warm and one-edit cells of the bar table, run on ba657e79b (K)
+   plus section 5b', against build 139 (Django warm 32 ms; one edit, bar 177 ms, K 475 ms). Why: aim 1, every cell at
+   build 139 or better, and 5b' is unmeasured; the project sheet's decision 3 depends on the same figure. What we get:
+   this sheet and the project sheet agreed on figures. **Recommend (the review's): measure the warm and one-edit cells
+   on ba657e79b plus 5b' before either sheet is agreed.** The one-edit cell is expected to stay above its bar (decision
+   5); the measurement says by how much.
+
 ## 11. Not checked
 - No figure here was re-measured; all come from bead ryo-fmx3.1.11.14 and `engine/STATE.md:8610-8613, 8865, 10975`.
-  Decision 3's warm figure is a claim, not a measurement.
+  Section 5b''s warm figure is a claim, not a measurement (decision 6).
 - K's 762 lines were read in parts (`1-260, 320-480, 636-730`); lines 260-320 (`replay`'s merge) and 480-636 (the
   encoders) were not read line by line. The split in 5e ("about 220" and "about 400" lines) is an estimate by function.
 - That the old image's `retained.rs` had no file-local guard rests on a grep of that file for `local`, `cross`, `guard`
@@ -472,8 +497,9 @@ CROSSED: per request
   `sdk/src/resources/query/run/composition.rs:101`) is not checked.
 - How the tip's `retained` Tastemaker mode is switched (`TM_CHECK_SESSION`, `--tm-batch-retained`) was taken from the
   bead; no file at the tip was found by `git grep` in `crates/tastemaker/cli/src` or the analysis adapter.
-- The stamp rules the corpus would take over from `request_answers.rs` (`older_than`, both timestamps before the run's
-  start) are named here, not drafted; they belong to the corpus sheet, not written yet.
+- The stamp rules from `request_answers.rs` (`older_than`, both timestamps before the run's start) are named here, not
+  drafted; the corpus sheet (now written) leaves them to this one as keeping policy. The draft keeps no stamp shortcut
+  (section 5c), so no rule is needed yet; not agreed between the two sheets.
 - `check-quotes.py` over this folder: 110 quotes, 0 failures. `check-graph.py`: no failure from this sheet (four from
   other sheets naming crates with no sheet yet). `check-types.py`: this listing's only clash is the variant
   `CacheError::Unreadable` against variants of ryoql and corpus (the script counts enum variants as types). `check-ledger.py`
