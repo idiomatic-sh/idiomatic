@@ -6,7 +6,7 @@ System review (28 Nov, bead ryo-fmx3.1.13.23.4.76): [system-review.md](system-re
 
 Checks (all four over every sheet): quotes 1,510 / 0 failures; import graph 21 sheets / 0 failures; types 552 / 0 owned twice, 0 named-but-undefined; ledger 305 trait declarations (161 main, 144 tip) / 0 without a sheet and fate (17 rows still marked "named, to confirm").
 
-Supporting: [PLAN.md](PLAN.md) · [perf-gains.tsv](perf-gains.tsv) (57 changes; SYS 28 Nov) · [ledger.tsv](ledger.tsv) · [shared-vocabulary.md](shared-vocabulary.md) · [review.md](review.md) · [domain/table/spike.md](domain/table/spike.md) (the table spike)
+Supporting: [PLAN.md](PLAN.md) · [perf-gains.tsv](perf-gains.tsv) (57 changes; SYS 28 Nov) · [ledger.tsv](ledger.tsv) · [shared-vocabulary.md](shared-vocabulary.md) · [review.md](review.md) · [domain/table/spike.md](domain/table/spike.md) (the table spike) · [gate-nocopy.md](gate-nocopy.md) (hot data stays in the store: the gate; NOCOPY 28 Nov, bead ryo-fmx3.1.13.23.4.116)
 
 | Sheet | Bead | Owns | Listing lines | Decisions | Unproven | Status |
 |---|---|---|---|---|---|---|

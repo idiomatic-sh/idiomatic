@@ -415,3 +415,32 @@ checked against every summary and are unchanged, and its opening now names the t
   name. A sheet owner may still make a kept value call private, or show that a private one is needed. The stub proves only
   that no listed line reaches a private item.
 - **table's USE CASES** holds only values that other crates' use cases name: table offers no use case of its own.
+
+## Round 4 (NOCOPY, 28 Nov): hot data stays in the store (bead ryo-fmx3.1.13.23.4.116)
+
+Owner, 28 Nov: hot data is never copied outside the store "bc we're DIing the store around"; "how can we promise this will
+actually be implemented like that". Layer 1 of PATTERN.md section 8 checks the shapes the compiler holds. The listings checked
+were table, tree, store, language, execute, project and operators, plus screen, whose port copied columns (below).
+
+| Shape | Held by | Result |
+|---|---|---|
+| a reader borrows the table | `Tables::read<'t>(&self, &'t Self::Table) -> Self::Reader<'t> where Self: 't` (table); `Store::read` the same (store) | held |
+| a reader is `Copy` | `Tables::Reader<'t>: TableRead + Copy`; `impl Copy for WorkerReader<'_>` | held. **Changed**: `PlanInputs::Input<'a>: TableRead + Copy`, was `TableRead` alone (operators). A kernel's input is a reader, so it is held like one |
+| a cursor is `Copy` | `ColumnRead: Copy`; `impl Copy for WorkerColumn<'_>` | held |
+| a table handle shares | `Tables::Table: Clone`, tagged as a handle; `impl Clone for WorkerTable` | the compiler cannot see depth; held by the contract case `a_cloned_table_shares_its_cells` (table 6e) |
+| no method outside table and store returns an owned list of cells | every public line of the seven listings | held for returns. **Changed**: `TableRead::column_into(&self, ColumnNumber, &mut Vec<CellWord>)` is removed from the table contract, with `WorkerReader::column_into` in store. It wrote a column into a buffer the caller owns. The table spike C counted it at the antijoin's keyed read: 119,471 calls and 2,007,200 copied cells on dagster. **Changed**: `ScreenFile::column_into(.., &mut Vec<CellWord>) -> Facts` (screen) is `facts(&self, Relation) -> Facts<Self::Reader<'_>>`, with `type Reader<'r>: TableRead + Copy`; F3, its reason for copying, was removed by A5 (screen sheet 5n) |
+
+Left as they are, and why. These are not owned cell lists, or they are the store's own.
+- `TableFill::take -> Vec<CellWord>` and `TableFill::column(Vec<CellWord>)`: the store's spare, lent and handed back.
+- `TableWrite::row(&[CellWord])` and `TableWrite::column(&[CellWord])`: cells the caller makes, written into the store.
+- `TableRead::matching(.., &mut Vec<RowNumber>)`: row numbers, not cells.
+- `AdmittedSubjects<'a>(pub &'a [CellWord])`: borrowed.
+- tree's `-> &[Position]`: borrowed.
+- `Tables::Packed`: the store's sendable form.
+- language's `Bytes(pub Vec<u8>)`: source bytes.
+
+Every changed line is tagged `[changed: NOCOPY 28 Nov: ..]` with its old text. `checks/stub-workspace.py` was re-run (30 crates,
+885 definitions, 123 impls). The cold type-check used a new, empty target directory
+(`/workspaces/idiomatic-check-target/ryo-contract-stubs-nocopy`, deleted afterwards) with the command of section 1:
+**0 errors, 0 warnings**, 95 crates checked. The other layers are in tm-entries.md section 6 (Tastemaker), table 6e, store 6,
+execute 6n, project 6n and screen 6 (contract tests), and gate-nocopy.md (the gate).

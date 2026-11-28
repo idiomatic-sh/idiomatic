@@ -66,7 +66,7 @@ pub enum OperatorFault { Unbound, InvalidPattern { .. }, NoSuchColumn { .. }, ..
 
 ```rust
 pub trait PlanInputs {   // implemented by execute (a file) and project (after the last file)
-    type Input<'a>: TableRead where Self: 'a;  type Tree: TreeRead;
+    type Input<'a>: TableRead + Copy where Self: 'a;  type Tree: TreeRead;   // NOCOPY 28 Nov: + Copy
     fn fill(&mut self, relation: RelationInput, demand: &Demand);  // once per relation per file; the implementer holds the layer
     fn facts(&self, relation: RelationInput) -> FactRows<Self::Input<'_>>;                     // once per input per step
     fn tree(&self) -> &Self::Tree;  fn phase(&self) -> RunPhase<'_>;   // File, or AfterLastFile(AdmittedSubjects)

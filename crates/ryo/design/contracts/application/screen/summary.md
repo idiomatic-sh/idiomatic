@@ -52,13 +52,13 @@ pub trait ScreenFile {
     fn complete(&self) -> Completeness;            // which projections the language says are complete
     fn read_in_part(&self) -> &[Relation];         // relations only partly read; never fills
     fn rows_known(&self, relation: Relation) -> RowsKnown;                         // never fills
-    fn column_into(&self, relation: Relation, column: ColumnNumber,
-                   out: &mut Vec<CellWord>) -> Facts;   // fills on first ask, into the worker's layer the file holds
+    type Reader<'r>: TableRead + Copy where Self: 'r;  // NOCOPY 28 Nov: the filled relation, lent in place
+    fn facts(&self, relation: Relation) -> Facts<Self::Reader<'_>>;  // fills on first ask; was `column_into` (a copy)
     fn any_word(&self, relation: Relation, column: ColumnNumber,
                 test: impl FnMut(TextId) -> WordMatch) -> WordScan;                     // never fills
 }
 // What the port answers.
-pub enum PositionWords<'a> { Projected(&'a [TextId]), NotProjected }    pub enum Facts { Rows, Unknown }
+pub enum PositionWords<'a> { Projected(&'a [TextId]), NotProjected }    pub enum Facts<R> { Rows(R), Unknown }
 pub enum RowsKnown { Rows, NoRows, Unknown }    pub enum WordScan { Matched, NoneMatched, Unknown }
 ```
 

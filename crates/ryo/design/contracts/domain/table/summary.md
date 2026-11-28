@@ -50,7 +50,7 @@ pub trait TableRead {    // per set, except `cell` and a cursor's `at`, which ar
     fn column(&self, column: ColumnNumber) -> Self::Cursor<'_>;   // a cursor: once per column per set
     fn kind(&self, column: ColumnNumber) -> CellKind;  fn rows(&self) -> RowCount;
     fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord;
-    fn column_into(&self, column: ColumnNumber, into: &mut Vec<CellWord>);
+    // NOCOPY 28 Nov: no `column_into`: a column is read in place by `column` and `at`, never copied out of the store
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>);
 }
 pub trait ColumnRead: Copy { fn at(&self, row: RowNumber) -> CellWord; }

@@ -608,6 +608,37 @@ Owner, 28 Nov: dependency injection "makes testing so much easier"; the store mu
 | an allocation test of the phase | none | **MISSING**: peak must not grow with files times cross-file rules (the 9,488 -> 1,874 MiB gain has no gate but the images) |
 | main's `Observed` fixture trait (ledger row 127, `boundary_fixture/fixtures.rs:241`: a finished file's observed readiness, which a capturing control requires) | main `execution/tests/boundary_contract` | **restated** with the 35 boundary tests above, as a private helper of this crate's restated suite; no public trait |
 
+
+### 6n. Hot data stays in the store: zero allocations per cell in the cross-file run (NOCOPY 28 Nov, bead ryo-fmx3.1.13.23.4.116)
+
+Owner, 28 Nov: hot data is never copied outside the store "bc we're DIing the store around"; "how can we promise this will
+actually be implemented like that". PATTERN.md section 8 gives the five layers. These are layer 4 for `receive` and
+`cross_file`. They are new; the "allocation test of the phase" row above is the peak half of the same gap.
+
+**The fixture** (`tests/allocations.rs` and `tests/crossings.rs`, two test binaries, one `#[test]` each). It is built as
+PATTERN.md section 7's testing line says. `CrossFileUseCaseImpl::new(language, scheduler, stores)` takes these collaborators:
+- a fixture `LanguagePort`;
+- `ryo_scheduler`'s fixture scheduler, which runs one worker on the test's thread;
+- the table fixtures' `CountingStore` as the `StoreFactory`.
+`ReceiveUseCaseImpl` gets the same store. Four files each hand over one relation of N rows. `receive` packs each relation once.
+One cross-file rule joins the four on a key column and keeps the rows whose subject is admitted. The table fixtures'
+`CountingAllocator` is the binary's `#[global_allocator]`.
+
+| Test | What it asserts | Why |
+|---|---|---|
+| `cross_file_allocates_nothing_per_cell` | one warm-up run at N = 100,000 per file; then the allocations of `receive` for the four files, and of `cross_file`, are equal at N = 1,000 and at N = 100,000 per file. The answer equals a plain expected table | a hand-over is packed by the store and lent back by the store; neither the phase nor its kernels copy a cell into anything project owns |
+| `cross_file_crossings_equal_the_cells_read` | per run: `owned_cell == 0`; `fact_cell + fact_at == 4 * N` (the key column of each lent table, each cell read once); `pack == 4` at receive and `lend == 4` per job; `read`, `write`, `distinct` and the cursors are equal at both N | the table spike C's counters (spike-c.md): a lent table is read in place, and set calls never scale with rows |
+
+`PlanInputs::Input<'a>` is `TableRead + Copy` (operators listing, NOCOPY 28 Nov). Project's inputs therefore give the reader of a
+lent or hosted table, never a table or a buffer of their own; the compiler holds it. Never in a release build: the fixtures sit
+under `ryo_table`'s `fixtures` feature, a `[dev-dependencies]` entry (tm-entries.md 6c).
+
+Tests a work order copies into `tests.tsv`:
+```
+-	-	cross_file_allocates_nothing_per_cell	crates/application/idiomatic-sh-ryo-project/tests/allocations.rs	new
+-	-	cross_file_crossings_equal_the_cells_read	crates/application/idiomatic-sh-ryo-project/tests/crossings.rs	new
+```
+
 ## 7. Perf gains it carries
 Rows of `perf-gains.tsv` whose crate column names project, and what in the draft keeps each:
 

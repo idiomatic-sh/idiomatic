@@ -1083,7 +1083,7 @@ pub trait TableRead {
     fn shape(&self) -> &Shape;                     // column names and kinds
     fn rows(&self) -> RowCount;
     fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord;
-    fn column_into(&self, column: ColumnNumber, into: &mut Vec<CellWord>);                  // a whole column, one call
+    // NOCOPY 28 Nov (bead ryo-fmx3.1.13.23.4.116): `column_into` removed; a whole column is read by `column`, in place
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>);     // the rows with this key
 }
 pub trait TableWrite {
@@ -1115,7 +1115,7 @@ pub trait TreeWrite {
 Types: `CellKind { Node, Symbol, File, Span, Number, Flag }` and `CellWord(u64)` (today in `relations` and
 `language`), `Shape`, `RowNumber`, `ColumnNumber`, `RowCount`, `RelationId`.
 Rules that keep it free: the store's type is fixed at compile time (callers are generic over `S: TablePort`, no
-`dyn`); hot work crosses once per set (`gather`, `append`, `column`, `column_into`, `matching`), never once per cell.
+`dyn`); hot work crosses once per set (`gather`, `append`, `column`, `matching`), never once per cell (NOCOPY 28 Nov: `column_into` removed).
 What stands in its place today: `Table { names, tys, cols: Vec<Vec<u64>>, n }` with public fields
 (`executor/src/finish.rs:148`); kernels touch `.cols` on 179 lines in 25 files; lent language columns are read a
 cell at a time (`fact_view.rs:30`).

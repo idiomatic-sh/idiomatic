@@ -3,7 +3,7 @@ STATUS: drafted (28 Nov 2026; reviewed in review.md, not agreed). Bead ryo-fmx3.
 Revised after review.md (28 Nov): the placeholder rule key became operators' `RuleOrdinal`, the file's words symbols' `TextId` (with the symbols sheet's renamed dictionary types), and the aim-3 list and the same-layer import decision (B10) were added.
 Adversarial review (28 Nov): the file port could not lend store readers while filling on first use, could not see
 partial reads without filling, and the screen could not bind its own words through a frozen dictionary, so the port now
-copies out per column (`column_into`, `any_word`, `read_in_part`), `screen` threads the worker's `Dictionary`, and
+copies out per column (`column_into` [NOCOPY 28 Nov: now `facts`, a lent reader; section 5n], `any_word`, `read_in_part`), `screen` threads the worker's `Dictionary`, and
 `prepare` freezes its words into `Screens::symbols()`; `located` takes `&Screens`; `words()` is per position;
 decision 1 follows the operators listing. Findings and the needs on other sheets: `adversarial-review.md`. Lines it
 changed are marked [ADV].
@@ -320,13 +320,15 @@ pub trait ScreenFile {                                                          
     fn complete(&self) -> Completeness;                          // was the `Demand` at check_session.rs:1179-1183
     fn read_in_part(&self) -> &[Relation];                       // [ADV] was `said` / `partials`, recovery, permission
     fn rows_known(&self, relation: Relation) -> RowsKnown;       // [OWNER] was `Option<bool>`, `packet.has_rows`
-    fn column_into(&self, relation: Relation, column: ColumnNumber, words: &mut Dictionary,
-                   out: &mut Vec<CellWord>) -> Facts;            // [ADV] was the `read` closure (`packet.columns`)
+    type Reader<'r>: TableRead + Copy where Self: 'r;            // [NOCOPY 28 Nov] the filled relation, lent in place
+    fn facts(&self, relation: Relation) -> Facts<Self::Reader<'_>>; // [NOCOPY 28 Nov] was `column_into(.., &mut Vec<CellWord>)`;
+                                                                 // [ADV] was the `read` closure (`packet.columns`)
     fn any_word(&self, relation: Relation, column: ColumnNumber,
                 test: impl FnMut(TextId) -> bool) -> WordScan; // [OWNER] was `Option<bool>`; [ADV] `packet.any_symbol`
 }
 ```
-Execute implements it. `column_into` fills a relation the first time the screen asks (row 12), copies one column
+Execute implements it. [NOCOPY 28 Nov: `facts` fills a relation the first time the screen asks (row 12) and lends it as a `Copy`
+reader; no column is copied out of the store (section 5n). The ADV text that follows is what `column_into` did.] `column_into` fills a relation the first time the screen asks (row 12), copies one column
 into the screen's own buffer (the tip copies into `WitnessTables` through `packet.columns`, `CS/pairs.rs:294`), and
 answers the host's rows and a project layout's rows itself, so the screen no longer knows `host_columns`, `Layout` or
 `supplied_permission`. [ADV] Node cells arrive as this file's `Position` and Symbol cells as `TextId`s of `words` (the
@@ -455,9 +457,25 @@ Owner, 28 Nov: dependency injection "makes testing so much easier"; the store mu
   Under rule 3 that layer is per-worker state in the worker's scratch: execute's per-file view, which implements
   `ScreenFile` over the scratch and already fills on first use behind `&self`, holds it and interns into it. Both
   arguments go; the copy-out per column (`column_into` into the screen's own buffer) stays, so no reader is lent while a
-  fill writes (spike F3).
+  fill writes (spike F3). [NOCOPY 28 Nov: superseded; the copy-out is gone and the relation is lent (section 5n).]
 
 **Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 80 before, 66 after (28 USE CASES, 32 PORTS, 6 FACTORIES). 14 lines are listed private, each with its reason. USE CASES: the two use cases and their types; `Screens::asked_first` stays (execute calls it). PORTS: `ScreenFile`, which execute's per-file view implements, with what it names. Private: `NodeSet` (and `iter`, `occupancy`), `Occupancy`, `LocatedNodes`, `LocationColumn`, `ScreenScratch::absent`/`located` and `Screens::symbols`, which no use case reaches.
+
+### 5n. Hot data stays in the store (NOCOPY 28 Nov, bead ryo-fmx3.1.13.23.4.116; PATTERN.md section 8)
+Owner, 28 Nov: hot data is never copied outside the store "bc we're DIing the store around"; "how can we promise this will actually
+be implemented like that". `ScreenFile::column_into(.., &mut Vec<CellWord>) -> Facts` copied each column of a filled relation into the
+screen's own `Vec`. It is now `facts(&self, Relation) -> Facts<Self::Reader<'_>>` with `type Reader<'r>: TableRead + Copy`: the screen
+reads the filled relation in place, by cursor (`TableRead::column`, `ColumnRead::at`), as every other caller of a table does.
+- Why the copy existed, and why it can go: the ADV review found `facts` unimplementable because a lent reader borrowed the store while
+  the next fill wrote it (spike F3). The table contract's A5 removed that: `Tables::read<'t>(&self, &'t Table) -> Reader<'t>` borrows
+  the table, not the store, and the table spike C compiled the real store with a reader alive across `write` (spike-c.md, A5 holds).
+  Execute's per-file view keeps each filled table in a slot that never moves once filled (one slot per relation, set once), so a reader
+  of an earlier relation stays valid while a later fill writes the store.
+- What the screen now decodes itself: a Node cell is the file's raw cell (a foreign node still makes the relation `Facts::Unknown`, decided
+  at fill); a Symbol cell is a `TextId` of the worker's layer, which layers on `Screens::symbols()`, so no re-intern is needed (inferred).
+- Enforced by: the shape (`Reader<'r>: TableRead + Copy`), the api.txt gate, Tastemaker `no-cell-copies` (tm-entries.md section 6:
+  no `Vec<CellWord>` here), and the contract case `a_screened_relation_is_read_in_place` (section 6). UNPROVEN until built: the
+  witness evaluator reading in place against the tip's copied `WitnessTables` is not measured; the gate (gate-nocopy.md) decides.
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
@@ -469,6 +487,7 @@ Owner, 28 Nov: dependency injection "makes testing so much easier"; the store mu
 | main's `syntax_applicability_skips_only_gated_rules_and_names_the_reason` | `core/.../service_test/gating/test.rs:260` | not this crate's: applicability stays in execute (decision 5) |
 | the screen never changes a finding: for every case of the linter suites, findings with the screen equal findings with every verdict forced to `Run` | none | **MISSING**. Today only the whole-run parity covers it, and there is no switch that turns the screen off (`VEC_PAIR_FULL` only stops omitting test families) |
 | a `Verdict::Answered` case table: the certified rows equal the evaluated rows | none | **MISSING** (the certificate has no test on the tip) |
+| [NOCOPY 28 Nov] `a_screened_relation_is_read_in_place`: over a fixture `ScreenFile` whose relation has N cells, `screen` makes no allocation that grows with N (a counting global allocator, as execute's 6n) and the fixture's `facts` is called at most once per relation per file | none | **new**, this crate's `tests/allocations.rs` |
 | a `ScreenFile` contract test: `Facts::Unknown` never yields `Skip`; [ADV] a rule reading a relation in `read_in_part` is never `Skip` and a file with any is never `Answered`; `rows_known`, `read_in_part` and `any_word` never fill | none | **MISSING**; the tip's partial-read guards are untested |
 | [ADV] the screen's words: a clause word that is no plan literal (a last segment, a kind name) and the same word in a file get one `TextId` (`Screens::symbols()` is the workers' base) | none | **MISSING** |
 | `Screens: Send + Sync`, built once, read by many workers | none | **MISSING**: a compile-time assertion plus a two-worker case |
@@ -490,7 +509,7 @@ Every row of `perf-gains.tsv` whose crate column names `application/screen` (10 
 | 46 | engine in `crates/engine`: needs, skip terms | Django 36.0 -> 19.9 | lost | B133's scan contract promised "every program whose anchor occurs in the file runs"; that promise is this crate's `screen` |
 | 49 | requirement cache per prepared program and reader | requirement programs 5,110 -> 552 | live | the content clauses are computed inside `prepare`, once per program and language, and live in `Screens`; no `Mutex` on the program |
 
-Also carried, though the tsv assigns it elsewhere: row 12 (fill on first use) needs `ScreenFile::column_into` to
+Also carried, though the tsv assigns it elsewhere: row 12 (fill on first use) needs `ScreenFile::facts` (NOCOPY 28 Nov: was `column_into`) to
 fill on the first ask and `rows_known`, `read_in_part` and `any_word` never to fill [ADV: before the fix, partials
 could only be learned by fetching, which fills]; row 24 (one provider call per file) needs `Screens::asked_first`.
 Gains to make room for: row 13 (parked, many workers sharing frozen state) needs `Screens: Send + Sync` and the
@@ -504,7 +523,7 @@ data), row 26 (lost; its probes and frozen bit would have been private changes),
 `dca7507469` (clauses shared across programs), `d6de8581df` (one merged screen per admitted set: what `prepare` builds),
 `3be7fb5185` (one distinct-word scan for both screens: both are private here, the words come from `words`) and
 `aeef47577d`/`cabb17e1ad` (the certificate path, behind `Verdict::Answered`). Would still cross: row 12 (`4b6cf1c93b`,
-fill on first use: execute's per-file cache behind `ScreenFile::column_into` [ADV], operators' `PlanInputs::facts`, the
+fill on first use: execute's per-file cache behind `ScreenFile::facts` [NOCOPY 28 Nov; ADV: `column_into`], operators' `PlanInputs::facts`, the
 language's fill; review section C), row 13 (programs, symbols, operators, screen, store, scheduler), row 21 (operators'
 bound predicate, symbols, screen), row 35 (plan's step shapes, operators' step summary, screen), row 19 in its sharing
 half (one `Screens` per request set needs the caller to call `prepare` once: lint's composition), and `9b9ccf7e3b` (the
@@ -544,8 +563,9 @@ CROSSED: per file
 - Crossing: `prepare` per language per request set; `screen` per file (all pairs of the file in one call); the port
   per relation per file. The tree is read through `TreeRead`: set calls (`ids_of_kind`, `ids_of_field`) dominate,
   but the witness walks call `parent_of` / `children_of` per node, as every tree kernel does; the type is fixed at
-  compile time (`F: ScreenFile` [ADV: no `S`]), so no call is virtual. [ADV] Fact cells cross one column per
-  call into the screen's `Vec` (`column_into`), or are scanned in place by `any_word`; no reader is lent.
+  compile time (`F: ScreenFile` [ADV: no `S`]), so no call is virtual. [NOCOPY 28 Nov] Fact cells are read in place through the
+  reader `facts` lends (one call per relation per file, a cursor per column), or scanned in place by `any_word`; no column is
+  copied into the screen (was [ADV]: one column per call into the screen's `Vec`, `column_into`).
 - `TreeRead` (now `domain/tree`'s, Made 28 Nov) carries the four reads the screen makes today: `kinds_present` (one set
   of the kinds in the file, `pair_skip.rs:390`), `decoded_of`, `embedded_segments`, and `starting_at`/`ending_at` for
   `starts`/`ends` (`first.rs:49`). Met (item 4).
@@ -585,7 +605,7 @@ CROSSED: per file
    (`FileSummary::excludes` at `:1175`, the fill at `:1223`, `Checks::exclude` at `:1286`), and a two-step fill was
    tried and reverted (`1cfebbdfe3`, `d0b8ea76b6`). Why: two calls would make execute own the order of the screen's
    own steps. What we get: execute fills `Screens::asked_first` in one provider call, then calls `screen` once; any
-   other relation is filled when the screen first asks for it through `column_into` [ADV]. **Recommend one call.**
+   other relation is filled when the screen first asks for it through `facts` [NOCOPY 28 Nov; ADV: `column_into`]. **Recommend one call.**
 5. **Rule applicability stays out.** Example: the tip skips accepted-syntax rules on a rejected file in the driver
    (`X/check_session.rs:1161-1171`) and reports them as skipped with a reason; main did it in `core`
    (`gate_rules`, `gating/service.rs:90`). Why: it is a property of the rule and the file's parse, reported to the

@@ -651,6 +651,43 @@ impl<E: ScanEnv> ScanUseCaseImpl<E> { pub fn new(screen: E::Screen, run: E::Run,
 | twelve workloads, identical findings | evidence repository `build/ports/short-check.sh` | the regroup's gate; not a seam test |
 | **missing** | — | a seam test that `scan` crosses the language once per file (row 24); one that a relation is filled at most once per file and only when read (row 12); one that `open` binds nothing (row 13: count `intern` calls on a frozen `Programs`); one that `FileAnswers` is the only output (no write to project state); none exists on either side |
 
+
+### 6n. Hot data stays in the store: zero allocations per cell, crossings equal to the cells read (NOCOPY 28 Nov, bead ryo-fmx3.1.13.23.4.116)
+
+Owner, 28 Nov: hot data is never copied outside the store "bc we're DIing the store around"; "how can we promise this will
+actually be implemented like that". PATTERN.md section 8 gives the five layers. These are layer 4 for `scan`. They are new,
+since neither side has such a test.
+
+**The fixture** (`tests/allocations.rs`, `tests/crossings.rs` and `tests/screen_file.rs`: three test binaries, one `#[test]` each,
+so no other test's allocations are counted). It is built as
+PATTERN.md section 7's testing line says: `ScanUseCaseImpl::<TestEnv>::new(..)`, where `TestEnv` names these collaborators:
+- the table fixtures' `CountingStore` as `Stores` (a `StoreFactory`);
+- the real `ryo_operators::RunService`, so the kernels run for real;
+- a screen fake that answers `Run` for every pair.
+A fixture language fills one relation of N rows through `&mut dyn TableFill`, by `take`, `push` and `column`. One prepared
+program holds two rules:
+- (1) a `select` whose predicate reads two columns of that relation in place, its output gathered by the store;
+- (2) an antijoin of that relation with a computed table on a key column. This is the table spike C's keyed read, where
+  `column_into` copied 2,007,200 cells on dagster; now it reads by cursor.
+The scheduler fixture runs one worker on the test's thread. The table fixtures' `CountingAllocator` is the binary's
+`#[global_allocator]`.
+
+| Test | What it asserts | Why |
+|---|---|---|
+| `scan_allocates_nothing_per_cell` | one warm-up `scan` of a file at N = 100,000; then the allocations of `scan` for a file at N = 1,000 equal those for a file at N = 100,000 (`AllocationCount::during`). The findings equal a plain expected table | allocations independent of N: no cell of the file is copied into anything `scan` owns |
+| `scan_crossings_equal_the_cells_read` | on the same two files, per file: `owned_cell == 0`; `fact_cell + fact_at == 3 * N` (the select's two predicate columns plus the key column, each cell read once; the gathered output is the store's `gathered_cells`, not a read); `cell == fact_cell`; and `read`, `write`, `prepare`, `distinct`, `column` (the cursors) and `fact_read` are equal at N = 1,000 and N = 100,000 | the table spike C's counters (spike-c.md H10: `owned_cell` 0, `fact_cell` = `cell`): every per-cell crossing is an in-place read of a filled table, and set calls never scale with rows |
+| `screen_file_lends_filled_relations` | execute's per-file view as `ScreenFile`: `facts(a)` then `facts(b)` (which fills `b`) leaves `a`'s reader readable. A second `facts(a)` fills nothing. Neither call allocates per cell | the screen's in-place read (screen sheet 5n): earlier readers survive a later fill (A5) |
+
+Never in a release build: `CountingStore`, `Crossings` and `CountingAllocator` exist only under `ryo_table`'s `fixtures`
+feature, a `[dev-dependencies]` entry (tm-entries.md 6c).
+
+Tests a work order copies into `tests.tsv`:
+```
+-	-	scan_allocates_nothing_per_cell	crates/application/idiomatic-sh-ryo-execute/tests/allocations.rs	new
+-	-	scan_crossings_equal_the_cells_read	crates/application/idiomatic-sh-ryo-execute/tests/crossings.rs	new
+-	-	screen_file_lends_filled_relations	crates/application/idiomatic-sh-ryo-execute/tests/screen_file.rs	new
+```
+
 ## 7. Perf gains it carries
 
 From `perf-gains.tsv` (57 rows since the perf-gains review, SYS 28 Nov; read at 54). Rows whose crate column names execute, then the three the brief marks at risk, then rows whose

@@ -79,7 +79,7 @@ pub trait Tables {
 pub trait TableRead { type Cursor<'c>: ColumnRead where Self: 'c;
     fn column(&self, column: ColumnNumber) -> Self::Cursor<'_>; fn kind(&self, column: ColumnNumber) -> CellKind;
     fn rows(&self) -> RowCount; fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord;
-    fn column_into(&self, column: ColumnNumber, into: &mut Vec<CellWord>);
+    // NOCOPY 28 Nov: `column_into` removed: no column is copied out of the store
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>); }
 pub trait ColumnRead: Copy { fn at(&self, row: RowNumber) -> CellWord; }
 pub trait TableWrite { type Table; fn row(&mut self, cells: &[CellWord]); fn column(&mut self, cells: &[CellWord]);
@@ -386,7 +386,7 @@ pub trait Run: Sync {
 }
 // Handles of `Run` (bounds of its method), implemented by application/execute for a file and application/project
 // after the last file; members exactly as listed today:
-pub trait PlanInputs { type Input<'a>: TableRead where Self: 'a; type Tree: TreeRead;
+pub trait PlanInputs { type Input<'a>: TableRead + Copy where Self: 'a; type Tree: TreeRead;
     fn facts(&self, relation: RelationInput) -> FactRows<Self::Input<'_>>;
     fn fill(&mut self, relation: RelationInput, demand: &Demand, dictionary: &mut Dictionary);
     fn frontier(&self, place: FrontierPlace) -> HeldRows<Self::Input<'_>>;

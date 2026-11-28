@@ -398,6 +398,33 @@ Owner, 28 Nov: dependency injection "makes testing so much easier"; the store mu
 | `Stores` is `Send + Sync`; `Store`, `WorkerTable`, readers and writers are not `Send` | none | **MISSING**: a `compile_fail` doctest (precedent: `NodeTable`'s `compile_fail,E0603` at node_table/types.rs:16) |
 | the layout cannot be reached | none | **MISSING**: a `compile_fail` doctest on a private field of `WorkerTable` |
 
+**Hot data stays in the store (NOCOPY 28 Nov, bead ryo-fmx3.1.13.23.4.116; PATTERN.md section 8).** `column_into` left the table
+contract (table api.txt). The lent column's one-pass translation (`extend_into`, `translated`, `ColumnCache`) is the store's own
+code, read through `WorkerColumn::at`. The store proves the rule two ways:
+- **The table's NOCOPY contract cases** (table sheet 6e), run over `Stores` in `tests/allocations.rs`. That binary declares the
+  table fixtures' `CountingAllocator` and holds one `#[test]`. It covers the cases where a read allocates nothing, a clone
+  shares, a fill reuses its spare, and set calls allocate per set.
+  `tests/translation.rs` and `tests/crossings.rs` are binaries of their own, one `#[test]` each, so no test counts another's allocations.
+- **The `crossings` feature.** It is off by default and never in a release build (tm-entries.md 6c `test-only-features`; the
+  gate's symbol check, gate-nocopy.md G4). It is declared as `crossings = ["idiomatic-sh-ryo-table/fixtures"]`, and with it
+  `Store`, `WorkerReader`, `WorkerColumn` and `WorkerWriter` count every crossing into the table fixtures' `Crossings`, the
+  table spike C's counter set (spike-c.md), held per worker in the store. No public item is added, so this listing is
+  unchanged. The store's own `tests/crossings.rs` reads the counts. No other crate enables it: execute and project count over
+  the fixture store (their sections 6n), and the gate measures the composition (gate-nocopy.md).
+
+| Case | What it asserts | Fate |
+|---|---|---|
+| `store_runs_the_nocopy_contract_cases` | the six cases of table 6e over `Stores` and a filled and a computed `WorkerTable` | **new** |
+| `crossings_on_the_real_store_match_the_fixture` | the same scripted sequence as table 6e `crossings_count_each_call_once`, on `Store` with `crossings`: equal counts | **new** |
+| `a_lent_column_is_translated_once_inside_the_store` | `column` then `at` on every row of a lent column, twice: the translation runs at most once per column, and the reads allocate nothing after it | **new** (gain 39's mechanism, now behind the cursor) |
+
+Tests a work order copies into `tests.tsv`:
+```
+-	-	store_runs_the_nocopy_contract_cases	crates/outbound/idiomatic-sh-ryo-store/tests/allocations.rs	new
+-	-	crossings_on_the_real_store_match_the_fixture	crates/outbound/idiomatic-sh-ryo-store/tests/crossings.rs	new
+-	-	a_lent_column_is_translated_once_inside_the_store	crates/outbound/idiomatic-sh-ryo-store/tests/translation.rs	new
+```
+
 ## 7. Perf gains it carries
 Every row of `perf-gains.tsv` whose crate column names `outbound/store` (5 rows, all live; row 33, the tree writer, is
 `domain/tree`'s since 28 Nov):

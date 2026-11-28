@@ -4,6 +4,7 @@ STATUS: drafted 28 Nov 2026, bead ryo-fmx3.1.13.23.4.107 phase A; not reviewed. 
 everywhere"; "file names are design primitives"; "sitting the logic behind an interface (trait) IS a good idea".
 Applied per crate in `domain-interfaces.md`; the spec that enforces it is drafted in `tm-entries.md` section 5.
 DI 28 Nov (bead ryo-fmx3.1.13.23.4.114): rule 3 is the injection rule (section 7), taken from di-prototype.md section 6.
+NOCOPY 28 Nov (bead ryo-fmx3.1.13.23.4.116): section 8, hot data stays in the store, and the five layers that enforce it.
 
 ## 1. The rule in four lines
 1. Logic is a **concept**: a directory holding one interface (`interface.rs`) and its implementation (`service.rs`).
@@ -118,3 +119,34 @@ execute, project, screen, lint and the operators' run inputs.
 - **Testing.** A test builds the service with fixtures of the same interfaces (`ScanUseCaseImpl::<TestEnv>::new(fake_screen,
   fake_run, RecordingStores)`), opens a worker, runs the call, and reads what the fixture recorded: seven lines in the
   prototype, the same for A and B.
+
+## 8. Hot data stays in the store (NOCOPY 28 Nov, bead ryo-fmx3.1.13.23.4.116)
+Owner, 28 Nov: hot data is never copied outside the store "bc we're DIing the store around"; "how can we promise this will
+actually be implemented like that". **The rule:** outside `table` and `store`, a cell is read in place and never copied into
+anything else.
+- A reader borrows the table and is `Copy`, and a cursor is `Copy`.
+- A table handle shares its cells: `Clone` is a handle, not a deep copy.
+- No method outside `table` and `store` returns, takes or keeps an owned list of cells.
+- The one owned cell list is the fill's: the store's own spare, lent by `TableFill::take` and handed back by `TableFill::column`.
+- `column_into` and the screen's copy-out are gone (`ScreenFile::facts` lends a reader).
+
+The five layers that hold it, cheapest first:
+1. **Shapes the compiler holds.** `Tables::Reader<'t>: TableRead + Copy` comes from `read<'t>(&self, &'t Table)`.
+   `ColumnRead: Copy`, `PlanInputs::Input<'a>: TableRead + Copy` and `ScreenFile::Reader<'r>: TableRead + Copy`. No `dyn`
+   on a domain interface (section 6; `static-domain-interfaces`). The stub check type-checks these (stub-compile.md), and
+   clippy's `clone_on_copy` refuses a cloned reader.
+2. **The api.txt gate.** Each built crate's generated listing equals its `api.txt` (PLAN.md section 9), so the shapes of 1
+   are the shapes that ship.
+3. **Tastemaker.** `no-cell-copies` covers four things outside table and store. No owned cell list may sit in a type. A
+   local cell list holds only cells it makes, and it ends in the store. Nothing lent may be cloned, turned into a vector or
+   collected. No reader may be collected by iteration. `test-only-features` keeps the counters and the fixtures out of
+   release (tm-entries.md section 6).
+4. **Contract tests.** A counting global allocator proves that allocations are independent of the cell count N. It runs
+   in execute's `scan`, project's cross-file run, the screen and every store's contract cases. Crossing counters (the table
+   spike C's, under the test-only `fixtures` and `crossings` features) prove two things per file: `owned_cell` is 0, and
+   `fact_cell + fact_at` equals the cells read. See table 6e, store 6, execute 6n, project 6n and screen 6.
+5. **The gate.** Against build 139 (`gate-nocopy.md`):
+   - instructions per crate no more than +0.2%;
+   - peak memory no more than +0.5%;
+   - Callgrind allocator calls per bench no more than +0.5%;
+   - no counter or fixture symbol in a release image.

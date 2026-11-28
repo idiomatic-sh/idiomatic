@@ -354,3 +354,96 @@ New versions it needs (never edits):
 Scenarios: (1) `src/load/service.rs` with `pub struct LoadService<E>`, `pub trait LoadEnv: Send + Sync { type Parse: Parse; .. }`
 and `impl<E: LoadEnv> Load for LoadService<E>`: passes. (2) The same trait in `src/load/types.rs`: refused (a). (3) Two `*Env`
 traits in one `use_case.rs`: refused (b). (4) `LoadEnv` with a method: refused (c). (5) `LoadService<E, X>`: refused (d).
+
+## 6. Hot data stays in the store (NOCOPY 28 Nov, bead ryo-fmx3.1.13.23.4.116; drafted, not reviewed)
+
+Owner, 28 Nov: hot data is never copied outside the store "bc we're DIing the store around"; "how can we promise this will
+actually be implemented like that". The rule is `PATTERN.md` section 8. Five layers hold it. This section drafts layer 3, the
+Tastemaker rules. Layer 1 is the shapes the compiler holds (table api.txt header, NOCOPY 28 Nov). Layer 2 is the api.txt gate
+(PLAN.md section 9: every crate's generated listing equals its `api.txt`). Layer 4 is the contract tests (table 6e, store 6,
+execute 6n, project 6n, screen 6). Layer 5 is the measurement gate (`gate-nocopy.md`).
+
+Cheapest enforcement first (rust, then standard tools, then Tastemaker):
+- **The compiler** holds four shapes. `Tables::Reader<'t>: TableRead + Copy` borrows the table. `ColumnRead: Copy`.
+  `PlanInputs::Input<'a>: TableRead + Copy` (operators, NOCOPY 28 Nov). `ScreenFile::Reader<'r>: TableRead + Copy`. A reader
+  or cursor with a buffer, a cache or drop glue fails E0204. No method outside table and store hands out `Vec<CellWord>`: the
+  stub check (stub-compile.md) type-checks the listings, and the api.txt gate holds the built crates to them.
+- **Clippy**, already denied by the workspace's `-D warnings`: `clone_on_copy` refuses `.clone()` on a reader or a cursor,
+  since both are `Copy`. `redundant_clone` refuses a clone whose value is never used apart from the original.
+- **`idiomatic.arch/static-domain-interfaces`** (section 5c, unchanged) refuses `dyn TableRead`, `dyn ColumnRead` and
+  `dyn Tables`. A boxed reader would be one allocation per reader, and a `dyn` read costs +0.28% (fastapi) and +0.67%
+  (dagster) in the table spike. Only `&mut dyn TableFill` is admitted (once per filled column).
+- **Two new rules**, below. They cover what the compiler cannot see: a function that copies read cells into a container of
+  its own, and a test-only feature that leaks into a release build.
+
+### 6a. Two workspace rules (lines of `crates/ryo/tastemaker.toml`, beside `static-domain-interfaces`)
+
+```toml
+{ rule = "idiomatic.arch/no-cell-copies", include = ["crates/**/src/**/*.rs"], exclude = ["crates/domain/idiomatic-sh-ryo-table/**", "crates/outbound/idiomatic-sh-ryo-store/**", "**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "**/tests/**"], params = { cell-types = ["ryo_table::CellWord"], lent-calls = ["ryo_table::Tables::read", "ryo_table::TableRead::column", "ryo_table::TableRead::cell", "ryo_table::ColumnRead::at", "ryo_operators::PlanInputs::facts", "ryo_operators::PlanInputs::frontier", "ryo_operators::PlanInputs::hosted", "ryo_operators::PlanInputs::observation", "ryo_operators::FileBuffers::rows", "ryo_screen::ScreenFile::facts"], lent-types = ["ryo_operators::AdmittedSubjects"], store-sinks = ["ryo_table::TableFill::column", "ryo_table::TableWrite::row", "ryo_table::TableWrite::column"], fill-source = ["ryo_table::TableFill::take"] }, description = "Outside the table and the store, no cell read from a table is copied into a container. No type, field, signature, static or alias holds an owned list of cells. A local cell list holds only cells the function makes, and it ends in the store. Nothing lent by a table is cloned, turned into a vector or collected. The store is injected and swapped (PATTERN.md section 7), so a copy outside it would bypass the layout the store chose, and its pool and budget too." },
+{ rule = "idiomatic.arch/test-only-features", include = ["crates/**/Cargo.toml"], params = { features = ["idiomatic-sh-ryo-store/crossings", "idiomatic-sh-ryo-table/fixtures"] }, description = "A crate enables the store's crossing counters and the table's fixtures only under `[dev-dependencies]`; no `[features]` table lists either in `default` or in a feature of a normal dependency, except the store's own `crossings = [\"idiomatic-sh-ryo-table/fixtures\"]`. So a release build of any binary carries neither." },
+```
+
+Include globs for the new tree: every crate's `src/` (`crates/{domain,application,outbound,inbound,edges,languages}/*/src/**`
+matches `crates/**/src/**/*.rs`). Excluded: the two crates that own cells (`crates/domain/idiomatic-sh-ryo-table`,
+`crates/outbound/idiomatic-sh-ryo-store`); tests, which assert on cell lists; and fixtures, which are compiled only under the
+test-only `fixtures` feature. Placement: workspace rules, like `static-domain-interfaces`. They are not part of a crate spec,
+because the cell type is the product's (`params`), not the pattern's.
+
+### 6b. `tastemaker/rules/no-cell-copies/0.1.0/rule.toml`, as RyoQL facts over the Rust provider
+
+Syntactic. The Rust provider has no type inference yet (semantic analysis is supported later), so every finding is read off
+paths, bindings and calls. Layer 4's counting allocator and crossing counters catch what syntax cannot.
+- (a) **No owned cell list in a type.** A finding for every type expression in a parameter, a return type, a struct or enum
+  field, a `static`, a `const` or a `type` alias that is `Vec<C>`, `VecDeque<C>`, `Box<[C]>`, `Rc<[C]>`, `Arc<[C]>`,
+  `SmallVec<[C; _]>` or `[C; _]`, with C a path ending in a `cell-types` entry (`CellWord`, imported under any alias). A
+  turbofish (`collect::<Vec<CellWord>>()`) counts as a type expression too.
+- (b) **A local cell list holds only cells the function makes, and ends in the store.** For every `let` whose annotation or
+  initializer names such a type (`Vec::<CellWord>::with_capacity(..)`, `let v: Vec<CellWord>`), or whose initializer calls a
+  `fill-source` (`fill.take()`):
+  - (b1) a finding when an expression pushed, extended, inserted or assigned into it contains a call to a `lent-calls`
+    method (`cursor.at(r)`, `reader.cell(r, c)`). Moving read cells into a container is the copy.
+  - (b2) a finding when the binding is not consumed by a `store-sinks` call in the same function (`fill.column(v)`,
+    `writer.row(&v)`, `writer.column(&v)`). A cell list that never reaches the store is a copy kept outside it.
+  - (b3) a finding when the binding is returned, or stored into a field.
+- (c) **Nothing lent is copied.** A finding for a call to `clone`, `to_vec`, `to_owned`, `into_boxed_slice`, `copied`,
+  `cloned` or `collect` whose receiver chain starts at one of these:
+  - a binding initialized by a `lent-calls` call (`let r = store.read(&t);` then `r.clone()`);
+  - a field access of a `lent-types` value (`subjects.0.to_vec()`);
+  - a direct `lent-calls` call (`reader.column(c).clone()`).
+  A `Tables::Table` handle is not lent. Its `clone` shares, and the table contract case `a_cloned_table_shares_its_cells`
+  proves that.
+- (d) **No cell list from a reader by iteration.** A finding for a closure passed to `map`, `filter_map`, `flat_map` or
+  `for_each` that calls a `lent-calls` method, when the chain ends in `collect`, `extend` or `push`. This is
+  `(0..n).map(|r| cur.at(r)).collect::<Vec<_>>()` written without a type.
+
+Admitted: `Vec<RowNumber>` selection lists (`TableRead::matching`, gather's rows) hold row numbers, not cells. A single
+`CellWord` in a binding or a `Demand::Key`. `&[CellWord]` passed to a store sink. The fill path, `take()` then `push` then
+`column(v)`, which is (b) satisfied: the language fills the store's own spare and hands it back (table api.txt `TableFill::take`).
+
+Scenarios:
+1. A kernel reading a key column with `let c = r.column(k); for i in rows { probe(c.at(*i)) }` passes.
+2. The same with `let mut keys = Vec::<CellWord>::with_capacity(n); keys.push(c.at(i));` is refused (b1).
+3. A filler with `let mut col = fill.take(); col.push(CellWord(7)); fill.column(col);` passes.
+4. That filler without `fill.column(col)` is refused (b2).
+5. `struct Scratch { keys: Vec<CellWord> }` in operators is refused (a).
+6. `fn words(&self) -> Box<[CellWord]>` in screen is refused (a).
+7. `let r = store.read(&t); let s = r.clone();` is refused (c). Clippy's `clone_on_copy` refuses it too.
+8. `subjects.0.to_vec()` in project is refused (c).
+9. `(0..n).map(|i| cur.at(RowNumber(i))).collect::<Vec<_>>()` is refused (d).
+10. Any of 2, 5 and 9 inside `crates/outbound/idiomatic-sh-ryo-store/src` passes, because the store owns its cells.
+
+### 6c. `tastemaker/rules/test-only-features/0.1.0/rule.toml`, as facts over the TOML provider
+
+- (a) A finding for a dependency entry under `[dependencies]` or `[target.*.dependencies]` whose package is the part of a
+  `features` entry before the slash and whose `features` array names the part after it.
+- (b) A finding for a `[features]` key (including `default`) that lists a `features` entry, except in the package that
+  entry names (`idiomatic-sh-ryo-store`'s own `crossings`), and except where that package's own feature lists
+  another entry of the same set (`crossings = ["idiomatic-sh-ryo-table/fixtures"]`).
+- Scenarios:
+  1. `[dev-dependencies] idiomatic-sh-ryo-store = { workspace = true, features = ["crossings"] }` in the SDK passes.
+  2. The same under `[dependencies]` is refused (a).
+  3. `default = ["crossings"]` in the store is refused (b).
+  4. `crossings = ["idiomatic-sh-ryo-table/fixtures"]` in the store passes.
+
+New definitions this needs (never edits): `idiomatic.arch/no-cell-copies` 0.1.0 and `idiomatic.arch/test-only-features`
+0.1.0, each with its scenarios. No existing version changes. `static-domain-interfaces` 0.1.0 (section 5c) is reused unchanged.

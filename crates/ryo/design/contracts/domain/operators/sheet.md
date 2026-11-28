@@ -404,7 +404,7 @@ pub(crate) trait OperatorsItem {                                       @new
 writer and the store's prepared shape of the node (`S::Prepared`). It is generic over all three: `PlanInputs` has a generic
 associated type and cannot be `dyn`, and a `dyn` reader would cost about +0.7% on dagster (spike, planted bug). The
 table spike's lesson binds every kernel: no `TableRead::cell` inside a row loop or a sort comparator (a column cursor,
-spike D1, `TableRead::column`, or `column_into` once per run; dedup is the store's `distinct`), no reader built per
+spike D1, `TableRead::column`, once per run; NOCOPY 28 Nov: `column_into` is gone, so no kernel copies a column out of the store; dedup is the store's `distinct`), no reader built per
 cell (F8), no shape copied per output table (D2: `Tables::prepare` per node, once per worker, kept in
 `FileBuffers`; `write(&S::Prepared, RowCount)`). The table listing took D1, D2 and F8 in its own adversarial revision.
 and the directory holds the kernel's file(s) and its `cases.rs`. `plan` calls `shape`, `needs`, `gate`, `summary`,
