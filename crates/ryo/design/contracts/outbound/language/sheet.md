@@ -2,6 +2,7 @@
 STATUS: drafted (28 Nov 2026; reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.13.
 Revised after review.md (28 Nov): the names other sheets use are defined (`Symbols`, `GivenProjectInventory` at the root; `KindSet` placed with the store's tree), `LanguageName` and `KindVocabularies` are named from relations, the run's layer is `ryo_symbols::Dictionary`, `Demand` and the render types stay operators', the author library is sized from the nine languages' real imports (143 -> 118), `file: usize` is a `FileId`, a re-export section serves the nine languages, and the open owner points (the project path's per-row `dyn`, the same-layer import of the store) are recorded as decisions 6 to 8.
 Adversarial review (28 Nov): the fill keeps today's zero-copy, zero-allocation columns only if the table's sink lends pooled columns, the language stops owning a cleared dictionary (fixed names become run ids, `FixedIds`), the demand reaches every fill body, the nine languages' missing names (`syntax_error_rows`, `fixed`, `Noted`, 41 re-exports) are listed, named rows get a sink, and the tree calls the walkers make with no tree line are sent to the store and table sheets (adversarial-review.md; changed passages are marked ADV).
+System review (28 Nov): the tree calls of L5 are listed (table's tree half and inherent on the store's `FileTree`), the store no longer imports this crate (the 11 tree words moved to the table listing), the fill takes each column with `TableFill::take` (L1 settled on the table sheet), row 3's doc line is on `FactSource::fill`, `FileProject: Sync`, `Clone` and `Arc`/`&` forwarding added; project rows keep `&mut dyn RowWriter` (decision 6, as the tip; open).
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). Read only through
 `git -C /workspaces/idiomatic-public-benchmark show|grep|ls-tree|log|diff`. A quote is one line, two spaces, `@rev:path:line`.
@@ -392,6 +393,23 @@ implements at the tip; the fill contract answers them), `SemanticSession` (batch
 **How it is built.** `link!` in each language builds a `LanguageConnection` from its `WalkUseCase` (wrapped once in
 `NumberedWalk`) and its `ProjectUseCase`; an edge collects them into `Languages` and hands them in. No other
 constructor; nothing global.
+
+### 5s. System review (SYS 28 Nov)
+- L1 settled on the table sheet (S1): `TableFill::take` lends the next pooled column; `fill` and `named` take, push,
+  and hand back with `column`. Execute's sink is the store's writer, so no column is copied after the fill.
+- L5 settled (S2): every call the walkers make is listed, on `TreeRead`/`TreeWrite` (table) or inherent on the store's
+  `FileTree`/`FileTreeWriter`. The tree words this crate defined (`Implied`, `KindsPresent`, `EmbeddedSpan`,
+  `EmbeddedText`, `EmbeddedRoot`, `SyntaxAcceptance`, `DiagnosticCode`, `DiagnosticMetadata`, `DiagnosticPhase`,
+  `TreeImpact`) are the table listing's now; this crate re-exports them for the nine as it re-exports `TableFill`.
+  The store imports table and relations only, so the language -> store import is one way.
+- Row 3: the doc line on `FactSource::fill` says a filler may leave an undemanded field at its default and never takes
+  an undemanded column.
+- `FileProject: Sync`; `impl Clone` for `Languages` and `LanguageConnection`; `LanguagePort` forwarded through `Arc<L>`
+  and `&L` (cli, sdk A8, validate N2).
+- Lint builds `ryo_programs::LinkedLanguage` and `ryo_screen::ScreenLanguage` from the connection's existing calls
+  (`walk().vocabulary()`, `absence_of`, `includes_expansions`, `named_declarations()`, `source_words()`): no new call.
+- Open (decision 6, unchanged): `file_rows`/`project` keep `&mut dyn RowWriter`, a `dyn` call per project row, as the
+  tip and main do; no measured gain rests on removing it (relations review asked; not a perf-gains row).
 
 ## 6. Proof it brings
 | Proof | Source | Fate |

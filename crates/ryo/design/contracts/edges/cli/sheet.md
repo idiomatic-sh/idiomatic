@@ -6,6 +6,7 @@ records the review's recommendation to cut the surface with a new cli spec versi
 Adversarial review (28 Nov): `query run` composes `ryo_cache::discard()` not `memory()`, one shared scheduler, the
 store's `Stores::new()` with per-job worker counts, validate (not lint) takes ryoql's check, an `Unrunnable` id is
 the query's place from 1, and `LintError`'s `#[non_exhaustive]` keeps one wildcard arm (decision 6); lines marked ADV.
+System review (28 Nov): no change of its own: it composes exactly as the SDK now does (one `Stores::new()` opener for scan and cross-file jobs, `Box<dyn PathGlobsUseCase>`, `ryo_cache::discard()` for `query run`), and `rows` relies on lint's promise that rule ids are query places from 1.
 
 Folder today `crates/ryo/cli`; package `idiomatic-sh-ryo`; library `ryo_cli`; binary `ryo`. Bead ryo-fmx3.1.13.23.4.22.
 Revisions: MAIN = f4ae3bd802 (release 0.2.0), TIP = 2a207464c (build 139), B133 = f0219b3b3 (not needed on this sheet).

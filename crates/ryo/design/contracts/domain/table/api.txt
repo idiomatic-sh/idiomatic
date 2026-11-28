@@ -11,6 +11,7 @@
 # takes the room; lines changed by it say "ADV" in their tag (adversarial-review.md). Variant C must prove them.
 # Not agreed by the owner. Typed cells (`Value`, `to_bits`, `from_bits`, `NodeId`, `FileId`) are NOT here until the spike
 # decides (sheet decision 4); they stay on the relations listing as a marked group with no home.
+# System review (28 Nov): `TableFill::take` (pooled column), `TablePort::Packed` + `pack` + `lend` (sendable form), the tree calls of language L5 / languages A1 / execute B9 / screen A4 and the tree's words moved from the language (the cycle), `TableRead::Cursor`; lines say "SYS 28 Nov" (system-review.md).
 
 # ---- the store's contract: what another crate hands in ----
 pub trait ryo_table::TablePort  [new]
@@ -18,16 +19,19 @@ pub type ryo_table::TablePort::Table: Clone  [changed: ADV 28 Nov: a shared hand
 pub type ryo_table::TablePort::Reader<'t>: ryo_table::TableRead + Copy where Self: 't  [changed: ADV 28 Nov: `+ Copy`, so no reader can hold state or drop glue (the spike's `OnceCell<Shape>` cost about 28 Ir per cell built); the tip's `fact_view::Fact` is already `Copy`]
 pub type ryo_table::TablePort::Prepared  [new: ADV 28 Nov: the spike's D2 (`type Shape`), renamed so `Shape` names one concept; the store's form of a step's shape, made once per step]
 pub type ryo_table::TablePort::Writer: ryo_table::TableWrite<Table = Self::Table>  [new]
+pub type ryo_table::TablePort::Packed: ryo_table::TableRead + Send + Sync + 'static  [new: SYS 28 Nov: read in place on any thread with no store (lint's assembly on the coordinator, project's cross-file kernels through `PlanInputs::Input`); the one sendable form of a table (system review S3; table decision 5, store decision 4 (d)): the tip's packed `population::Words` / `StoredWords` (finish/population.rs), the form a hand-over and a cross-file answer leave a worker in; perf row 18 (retained answer rows 329 -> 58 MB) and row 23 rest on it; UNPROVEN until variant C prices `lend`]
 pub fn ryo_table::TablePort::prepare(&mut self, &ryo_table::Shape) -> Self::Prepared  [new: ADV 28 Nov: the spike's D2, once per step at prep; the tip's `Names`/`Tys` shared with the step's schema, never copied per table]
 pub fn ryo_table::TablePort::read<'t>(&self, &'t Self::Table) -> Self::Reader<'t> where Self: 't  [changed: ADV 28 Nov: the reader borrows the table, not the store, so a reader stays alive across `write` and `distinct` (spike finding F3)]
 pub fn ryo_table::TablePort::write(&mut self, &Self::Prepared, ryo_table::RowCount) -> Self::Writer  [changed: ADV 28 Nov: the tip's `Exec::empty_rows(.., n)` / `Table::with_rows(.., n)`: a prepared shape (D2) and the room the caller expects (0: unknown), columns taken here; the spike's writer guessed its room at the first gather (+0.16 B on dagster)]
 pub fn ryo_table::TablePort::distinct(&mut self, Self::Table) -> Self::Table  [changed: ADV 28 Nov: main's `distinct_rows::kept_once(table: &mut Table)`, the tip's `finish::distinct(t: Table) -> Table` and ksel_one's inline sort: the first of equal rows kept, in order, the same table back when none repeats; one call per set, the loop over the layout in the store (the spike's dedup by `cell` cost +0.17 B); decision 6]
 pub fn ryo_table::TablePort::release(&mut self, Self::Table)  [changed: the tip's `Table::release(&mut self)` and `Drop for Table`, which return a table's columns to the worker's thread-local pool, become one call on the port; the pool stays in the store]
+pub fn ryo_table::TablePort::pack(&mut self, &Self::Table) -> Self::Packed  [new: SYS 28 Nov: once per table that leaves its worker (a file's hand-over, a rule's cross-file answer); the tip packs once at `World::receive` / answer assembly, never per row]
+pub fn ryo_table::TablePort::lend(&mut self, &Self::Packed) -> Self::Table  [new: SYS 28 Nov: the receiving worker's handle on a packed table, made once per job per packed table; reads in place where the layout allows (the tip's `Piece`/`SharedBlock` blocks are read without unpacking), else one copy per column (the tip's `CarriedBlock`, frontier.rs:449-480); which is the store's choice and variant C's measurement]
 
 # ---- reading a table: per set; per cell only through `cell` and a column cursor, statically ----
 pub trait ryo_table::TableRead  [new]
-pub type ryo_table::TableRead::Column<'c>: ryo_table::ColumnRead where Self: 'c  [new: ADV 28 Nov: the spike's D1]
-pub fn ryo_table::TableRead::column(&self, ryo_table::ColumnNumber) -> Self::Column<'_>  [changed: ADV 28 Nov: the spike's D1; the tip's `fact_view::Columns::get(self, column: usize) -> Column<'a>`, the representation matched once per column; taken once per column per set, never per cell]
+pub type ryo_table::TableRead::Cursor<'c>: ryo_table::ColumnRead where Self: 'c  [new: ADV 28 Nov: the spike's D1; SYS 28 Nov: renamed from `Column` (shared vocabulary B2), so `Column` stays the catalog's word]
+pub fn ryo_table::TableRead::column(&self, ryo_table::ColumnNumber) -> Self::Cursor<'_>  [changed: ADV 28 Nov: the spike's D1; the tip's `fact_view::Columns::get(self, column: usize) -> Column<'a>`, the representation matched once per column; taken once per column per set, never per cell]
 pub fn ryo_table::TableRead::kind(&self, ryo_table::ColumnNumber) -> ryo_table::CellKind  [changed: ADV 28 Nov: replaces `shape(&self) -> &Shape`; the tip's `fact_view::Fact::ty(self, column: usize) -> Ty` and `Table.tys`; a column's names come from the step's shape, never from a reader (a lent fact has none, spike F1)]
 pub fn ryo_table::TableRead::rows(&self) -> ryo_table::RowCount  [changed: the tip's `pub n: usize` public field; `RowCount` is main's newtype]
 pub fn ryo_table::TableRead::cell(&self, ryo_table::RowNumber, ryo_table::ColumnNumber) -> ryo_table::CellWord  [changed: main's `cell(row: &[Value], index: ColumnIndex) -> Result<Value, RowsError>` loses its `Result`: a column number is checked once, by name, at prep (`column_number`), not per cell]
@@ -48,6 +52,7 @@ pub fn ryo_table::TableWrite::finish(self) -> Self::Table  [changed: the tip's `
 # ---- the object-safe sink, for the one place that cannot be generic: one call per column, never per row ----
 pub trait ryo_table::TableFill  [new]
 pub fn ryo_table::TableFill::column(&mut self, Vec<ryo_table::CellWord>)  [new: ADV 28 Nov: the column by value, adopted without a copy, as the tip's `FilledColumn(pub Vec<CellWord>)` is handed over whole (perf row 25); was `&[CellWord]`, a copy per filled column]
+pub fn ryo_table::TableFill::take(&mut self) -> Vec<ryo_table::CellWord>  [new: SYS 28 Nov: lends the next column of this fill's shape from the store's spare, cleared, its room kept (the tip's `Packet::spare` per relation, packet.rs:157, :231); the filler pushes into it and hands it back by `column`; object safe; one call per column, never per row; without it every filled column of every file is a new allocation (language review L1, store review S5; perf rows 24, 25, 37)]
 # (`TableFill::row` dropped after review.md: held as `&mut dyn TableFill`, it was a `dyn` call per row; sheet 5c.)
 
 # ---- a column's number, from the logical shape: the one refusal ----
@@ -65,12 +70,30 @@ pub fn ryo_table::TreeRead::node_count(&self) -> ryo_table::Count  [perf]
 pub fn ryo_table::TreeRead::parent_of(&self, ryo_table::Position) -> ryo_table::Position  [perf]
 pub fn ryo_table::TreeRead::span_of(&self, ryo_table::Position) -> ryo_table::ByteSpan  [perf]
 pub fn ryo_table::TreeRead::subtree_end_of(&self, ryo_table::Position) -> ryo_table::Position  [perf]
+pub fn ryo_table::TreeRead::decoded_of(&self, ryo_table::Position) -> Option<ryo_table::NameText<'_>>  [perf: SYS 28 Nov: `node_table::service::decoded_of` (service.rs:1360); read by the screen (A4) and 11 walker call lines (language review L5)]
+pub fn ryo_table::TreeRead::embedded_segments(&self) -> impl Iterator<Item = ryo_table::EmbeddedSpan> + '_  [perf: SYS 28 Nov: service.rs:1550; read by the screen; a generic method, so `TreeRead` is used statically only, never `dyn` (as every caller already is)]
+pub fn ryo_table::TreeRead::ending_at(&self, ryo_table::Offset) -> &[ryo_table::Position]  [new: SYS 28 Nov: the tip's `FileVersion.by_end` probe over `ends(table)` (service.rs:1265), an index inside the store's tree, so no raw `&[u32]` column crosses (store decision 4 (j); screen A4)]
+pub fn ryo_table::TreeRead::implied_of(&self, ryo_table::Position) -> ryo_table::Implied  [perf: SYS 28 Nov: service.rs:1413; read by execute (execute review B9)]
+pub fn ryo_table::TreeRead::is_token(&self, ryo_table::Position) -> bool  [perf: SYS 28 Nov: service.rs:1513; 31 walker call lines]
+pub fn ryo_table::TreeRead::kinds_present(&self) -> &ryo_table::KindsPresent  [perf: SYS 28 Nov: service.rs:1285; read by the screen and one walker]
+pub fn ryo_table::TreeRead::own_end(&self) -> ryo_table::Position  [perf: SYS 28 Nov: service.rs:1481; read by execute (B9) and the walkers]
+pub fn ryo_table::TreeRead::property_of(&self, ryo_table::Position, ryo_table::PropertyId) -> Option<ryo_table::NameText<'_>>  [perf: SYS 28 Nov: service.rs:1384; 8 call lines (html, python, typescript)]
+pub fn ryo_table::TreeRead::starting_at(&self, ryo_table::Offset) -> &[ryo_table::Position]  [new: SYS 28 Nov: the tip's `FileVersion.by_start` probe over `starts(table)` (service.rs:1245); see `ending_at`]
+pub fn ryo_table::TreeRead::syntax_error_count(&self) -> ryo_table::Count  [perf: SYS 28 Nov: service.rs:1451; the `completeness` answer of seven languages' fillers]
+pub fn ryo_table::TreeRead::diagnostics(&self) -> impl Iterator<Item = ryo_table::Diagnostic<'_>> + '_  [new: SYS 28 Nov: what `syntax_error_rows` reads as `table.0.diagnostics` (language facts/service.rs:323), as data, so the language reads no store field]
 pub trait ryo_table::TreeWrite  [new]
 pub fn ryo_table::TreeWrite::diagnose(&mut self, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>)  [perf]
 pub fn ryo_table::TreeWrite::enter_node(&mut self, ryo_table::KindBits, ryo_table::FieldCode, ryo_table::Offset)  [perf]
 pub fn ryo_table::TreeWrite::leave_node(&mut self, ryo_table::Offset)  [perf]
 pub fn ryo_table::TreeWrite::node_property(&mut self, ryo_table::PropertyId, ryo_table::NameText<'_>)  [perf]
 pub fn ryo_table::TreeWrite::token(&mut self, ryo_table::KindBits, ryo_table::FieldCode, ryo_table::Offset, ryo_table::Offset)  [perf]
+pub fn ryo_table::TreeWrite::decoded_token(&mut self, ryo_table::KindBits, ryo_table::FieldCode, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>)  [perf: SYS 28 Nov: service.rs:523]
+pub fn ryo_table::TreeWrite::diagnose_with_metadata(&mut self, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>, ryo_table::DiagnosticMetadata)  [perf: SYS 28 Nov: service.rs:743; python walk.rs:32, :53 (row 33's walker)]
+pub fn ryo_table::TreeWrite::embed(&mut self, ryo_table::Position, ryo_table::EmbeddedText<'_>) -> ryo_table::EmbeddedRoot  [perf: SYS 28 Nov: service.rs:828; python embedded.rs:121]
+pub fn ryo_table::TreeWrite::enter_unlocated_node(&mut self, ryo_table::KindBits, ryo_table::FieldCode)  [perf: SYS 28 Nov: service.rs:353; html output.rs:39]
+pub fn ryo_table::TreeWrite::node_property_fmt(&mut self, ryo_table::PropertyId, std::fmt::Arguments<'_>) -> std::fmt::Result  [perf: SYS 28 Nov: service.rs:653]
+pub fn ryo_table::TreeWrite::set_syntax_acceptance(&mut self, ryo_table::SyntaxAcceptance)  [perf: SYS 28 Nov: service.rs:774; python walk.rs:114]
+# SYS 28 Nov: `classify_written_fields(impl Fn(&NodeTable, Position) -> FieldCode)` (service.rs:914, go contract.rs:80) `kind_codes` (service.rs:1183, a raw `&[u16]`) and `ordinal_of` (service.rs:1045, answers relations' `ChildOrdinal`, which this crate cannot name) stay inherent on the store's `FileTreeWriter`/`FileTree`: their one caller names the concrete tree.
 
 # ---- the types that cross the contract (data only; no constructor, no inherent impl) ----
 pub struct ryo_table::ByteSpan { pub start: ryo_table::Offset, pub end: ryo_table::Offset }  [changed: main's `Span { start: Offset, end: Offset }` renamed so `Span` the cell kind and `ByteSpan` the tree's stretch are not one word]
@@ -82,6 +105,17 @@ pub enum ryo_table::CellKind::Span  [main]
 pub enum ryo_table::CellKind::Number  [main]
 pub enum ryo_table::CellKind::Flag  [main]
 pub struct ryo_table::CellWord(pub u64)  [perf]
+pub struct ryo_table::Diagnostic<'a> { pub start: ryo_table::Offset, pub end: ryo_table::Offset, pub message: ryo_table::NameText<'a>, pub metadata: ryo_table::DiagnosticMetadata }  [new: SYS 28 Nov: one recorded diagnostic of a tree, read by `TreeRead::diagnostics`]
+pub struct ryo_table::DiagnosticCode(pub &'static str)  [perf: SYS 28 Nov: moved from the language (diagnostics/types.rs:31) with the tree, so the store imports no language type]
+pub struct ryo_table::DiagnosticMetadata  [perf: SYS 28 Nov: moved from the language (diagnostics/types.rs:58); fields as the tip's]
+pub enum ryo_table::DiagnosticPhase  [perf: SYS 28 Nov: moved from the language (diagnostics/types.rs:35)]
+pub struct ryo_table::EmbeddedRoot(pub ryo_table::Position)  [perf: SYS 28 Nov: moved from the language (node_table/types.rs:246)]
+pub struct ryo_table::EmbeddedSpan  [perf: SYS 28 Nov: moved from the language (node_table/types.rs:384); fields as the tip's]
+pub struct ryo_table::EmbeddedText<'a>  [perf: SYS 28 Nov: moved from the language (node_table/types.rs:262); fields as the tip's]
+pub enum ryo_table::Implied  [perf: SYS 28 Nov: moved from the language (node_table/types.rs:192)]
+pub struct ryo_table::KindsPresent  [perf: SYS 28 Nov: the language's `KindsPresent(pub Vec<PresenceWord>)` (node_table/types.rs:221), its field private here (a layout word)]
+pub enum ryo_table::SyntaxAcceptance  [perf: SYS 28 Nov: moved from the language (elements/types.rs:100)]
+pub enum ryo_table::TreeImpact  [perf: SYS 28 Nov: moved from the language (diagnostics/types.rs:44)]
 pub struct ryo_table::ColumnName(pub Box<str>)  [changed: today the tip carries a table's column names as `pub type Names = Rc<Vec<String>>`, a shared list of bare `String`; the name becomes a type]
 pub struct ryo_table::ColumnNumber(pub u32)  [changed: main's `ColumnIndex(pub u32)`, moved out of `values::plan_parts` and renamed]
 pub struct ryo_table::Count(pub usize)  [main]
@@ -113,7 +147,7 @@ pub fn ryo_values::domain::rows::service::reset(&mut Table, &[CellKind])  -- rep
 pub fn ryo_values::domain::rows::service::positions(RowCount) -> impl Iterator<Item = RowIndex>  -- a caller counts to `TableRead::rows()`
 pub fn ryo_values::domain::rows::service::column_in<T>(&[T], ColumnIndex) -> Option<&T>  -- a generic slice helper, not a table call
 pub fn ryo_values::domain::rows::service::cell(&[Value], ColumnIndex) -> Result<Value, RowsError>  -- becomes `TableRead::cell`, without the `Result`
-pub enum ryo_relations::domain::relations::types::Value  -- the 16-byte tagged cell: a caller reads `CellWord` and the column's `CellKind`
+pub enum ryo_relations::domain::relations::types::Value  -- SYS 28 Nov: stays public on the relations listing (relations decision 2); not a table type: a table's reader reads `CellWord` and the column's `CellKind`
 # Also leaving the crate they are in today (plan Appendix A 3.3 says these move down to `table` when it lands):
 pub struct ryo_relations::domain::relations::types::FactColumn(pub Vec<u64>)  -- layout; `Vec<u64>` is the store's business
 pub struct ryo_relations::domain::relations::types::ColumnsView<'a> { pub kinds, pub columns }  -- replaced by `TablePort::Reader<'t>`

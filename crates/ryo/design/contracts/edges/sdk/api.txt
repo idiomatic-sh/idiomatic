@@ -22,6 +22,7 @@
 # and 2 Cache variants. 8 items are UNPROVEN (they name ryo_table; ADV: + ColumnDescription). Of the 132, 17 are the SDK's own (defined or free
 # functions). Main: 675 named items (155 outside `languages`), tip: 739 (147 outside
 # `languages`), counted by the method of sheet section 5g.
+# System review (28 Nov): re-exports added for `CorpusListing`, `SourcePath`, `PrimaryFileRole`, `ObservationBindingName`, `ObservationColumn` (benchmarks A3, lint's `Corpus::Disk`); `Gl` is `Box<dyn PathGlobsUseCase>` through corpus' new forwarding impl; `ParameterName` is operators' (lines say "SYS 28 Nov").
 
 # ---- linter: the two calls (owner, 24 Nov: "i want to extrmeleyu limit the methodd we can call on it") ----
 pub struct ryo::linter::Linter  [changed: the tip's `Linter(LinterLintEngine)` (scheduler, workers, cache, languages, skipped, a session number into a thread-local map) holds instead, privately, the one composed `ryo_lint::LintUseCaseImpl<..>`; ADV: the closures and the `impl Trait` factories cannot be named in a field, so the corpus factory, the store opener and `refuse` are boxed `dyn Fn + Send + Sync`, the cache `Box<dyn CachePort>`, the scheduler `Arc<dyn SchedulerPort>` (sheet 5a), each crossed per call, request or job, never per file; `Send + Sync`]
@@ -42,6 +43,7 @@ pub struct ryo::linter::Workers(pub core::num::NonZeroUsize)  [main]
 pub use ryo::linter::CaseSource = ryo_lint::CaseSource  [perf]
 pub use ryo::linter::Cell = ryo_lint::Cell  [changed: `Cell::Span` carries the table's `ByteSpan` (lint listing); UNPROVEN]
 pub use ryo::linter::Corpus = ryo_lint::Corpus  [perf]
+pub use ryo::linter::CorpusListing = ryo_corpus::CorpusListing  [new: SYS 28 Nov: `Corpus::Disk(CorpusListing::{Listed, Walked})` (lint, shared vocabulary B2), so a caller writes the tip's `Listed`/`Walked` through one definition]
 pub use ryo::linter::Finding = ryo_lint::Finding  [changed: `rule` is plan's `RuleId` (lint listing)]
 pub use ryo::linter::FindingColumn = ryo_lint::FindingColumn  [changed: `name` is the table's `ColumnName`; UNPROVEN]
 pub use ryo::linter::FindingKey = ryo_lint::FindingKey  [perf]
@@ -59,8 +61,8 @@ pub use ryo::linter::LintRequest = ryo_lint::LintRequest  [perf]
 pub use ryo::linter::MemoryBudget = ryo_lint::MemoryBudget  [perf]
 pub use ryo::linter::Message = ryo_lint::Message  [perf]
 pub use ryo::linter::ObservationBinding = ryo_lint::ObservationBinding  [perf]
-pub use ryo::linter::ObservationBindingName = ryo_lint::ObservationBindingName  [perf]
-pub use ryo::linter::ObservationColumn = ryo_lint::ObservationColumn  [changed: `{ name: ColumnName, kind: CellKind }`, the table's words; UNPROVEN]
+pub use ryo::linter::ObservationBindingName = ryo_ryoql::ObservationBindingName  [perf]
+pub use ryo::linter::ObservationColumn = ryo_ryoql::ObservationColumn  [changed: `{ name: ColumnName, kind: CellKind }`, the table's words; UNPROVEN]
 pub use ryo::linter::ParameterCell = ryo_lint::ParameterCell  [perf]
 pub use ryo::linter::ParameterNumber = ryo_lint::ParameterNumber  [perf]
 pub use ryo::linter::ParameterNumbers = ryo_lint::ParameterNumbers  [perf]
@@ -96,7 +98,7 @@ pub use ryo::linter::HostedColumn = ryo_relations::HostedColumn  [changed: ADV: 
 pub use ryo::linter::HostedRelation = ryo_relations::HostedRelation  [changed: replaces the SDK's `HostDeclaration { name, columns }` (ADV: its `HostColumn` is `HostedColumn`, above); added to the relations listing in the review round (B1)]
 pub use ryo::linter::Languages = ryo_language::Languages  [changed: the SDK's `Languages(pub Vec<Language>)` moved to outbound/language (its listing)]
 pub use ryo::linter::ObservationName = ryo_ryoql::ObservationName  [changed: moved from the SDK's observation types (lint listing); added to the ryoql listing in the review round (B1)]
-pub use ryo::linter::ParameterName = ryo_programs::ParameterName  [changed: moved from the SDK's parameter types (programs listing)]
+pub use ryo::linter::ParameterName = ryo_operators::ParameterName  [changed: moved from the SDK's parameter types (programs listing)]
 pub use ryo::linter::ProjectSearchScope = ryo_language::ProjectSearchScope  [changed: the SDK's own copy goes; one definition, the language's (its listing)]
 pub use ryo::linter::ProviderFault = ryo_execute::ProviderFault  [changed: replaces the SDK's `ProviderCode` (the same four variants; lint listing)]
 pub use ryo::linter::RuleId = ryo_plan::RuleId  [changed: moved from the SDK's lint types; its `TryFrom<&str>` refusing blank text moves with it (sheet decision 5)]
@@ -109,6 +111,8 @@ pub use ryo::linter::print_measurement = ryo_lint::print_measurement  [changed: 
 pub use ryo::languages::LanguageConnection = ryo_language::LanguageConnection  [changed: replaces the SDK's `Language` (a language's `linked()` returns it; outbound/language listing)]
 pub use ryo::languages::LanguageName = ryo_relations::LanguageName  [changed: ADV: the SDK's `LanguageName`, one definition on the relations listing (relations api.txt:190), not outbound/language's]
 pub use ryo::languages::Recognition = ryo_language::Recognition  [main]
+pub use ryo::languages::PrimaryFileRole = ryo_language::PrimaryFileRole  [main: SYS 28 Nov: the benchmarks' images name it (benchmarks A3a)]
+pub use ryo::languages::SourcePath = ryo_language::SourcePath  [main: SYS 28 Nov: the benchmarks' images name it (benchmarks A3a)]
 
 # ---- query: the three calls ----
 pub fn ryo::query::describe() -> Result<ryo::query::DescribeReport, ryo::query::DescribeError>  [perf]
@@ -131,6 +135,8 @@ pub ryo::query::RunError::TooLarge { size: u64, budget: u64 }  [perf]
 
 # ---- query: re-exported from the crate that defines each ----
 pub use ryo::query::BoundObservationInput = ryo_ryoql::BoundObservationInput  [changed: moved from the SDK's observation types (ryoql listing)]
+pub use ryo::query::ObservationBindingName = ryo_ryoql::ObservationBindingName  [changed: SYS 28 Nov: a field type of `BoundObservationInput`, now ryoql's one definition (benchmarks A3b)]
+pub use ryo::query::ObservationColumn = ryo_ryoql::ObservationColumn  [changed: SYS 28 Nov: as `ObservationBindingName`]
 pub use ryo::query::CatalogContent = ryo_ryoql::CatalogContent  [changed: moved from the SDK's query types; added to the ryoql listing in the review round (sheet decision 5)]
 pub use ryo::query::DescribeError = ryo_ryoql::DescribeError  [changed: the SDK's own `query::describe::errors::DescribeError` goes; ryoql's (its listing)]
 pub use ryo::query::DescribeReport = ryo_ryoql::DescribeReport  [changed: the SDK's own `query::describe::types::DescribeReport` goes; ryoql's `{ grammar: Grammar }` (its listing)]
@@ -192,7 +198,7 @@ pub use ryo::relation::UnknownName = ryo_relations::UnknownName  [changed: ADV: 
 # ryo_validate::{ValidateUseCase, ValidateUseCaseImpl, ValidateRequest, ValidateReport, ValidateError}       inbound/validate (drafted; ADV:
 #   `ValidateUseCaseImpl` is also composed behind lint's `refuse` part, which lint does not list yet: adversarial-review.md)
 # ryo_describe::{the four use cases of Appendix A 3.18 and the 18 types above}                                inbound/describe (drafted; ADV)
-# ryo_programs::{LoadUseCaseImpl, ParameterName}                                                             domain/programs (drafted)
+# ryo_programs::LoadUseCaseImpl (SYS: ParameterName is operators')                                                           domain/programs (drafted)
 # ryo_ryoql::{CheckUseCaseImpl, ParseUseCaseImpl, DescribeUseCaseImpl, syntax::winnow, catalog::language, QuerySpan,
 #   QueryOrigin, RefusedQuery, BoundObservationInput, DescribeReport, DescribeError}                          domain/ryoql (drafted)
 # ryo_ryoql::{RyoQlQuery (today's QueryBundle), QueryModuleCatalog, QueryModuleSource, CatalogContent, QueryBundleError,
@@ -233,7 +239,7 @@ pub struct ryo::languages::Language (+ build, configuration_identity, name, pars
 pub macro ryo::{fills!, link!, reads!, selects!}  -- to outbound/language: a language imports the language contract, not the SDK
 pub use ryo::languages::*  -- 569 re-exports of `ryo_language` and `ryo_relations` (the author surface, 757 lines of today's api.txt), and `ryo::languages::contract::{conformance, conformance_with, project, routes_frozen}`: to outbound/language
 pub struct ryo::query::{ByteOffset, QueryTraceSite}  -- reachable through `QuerySpan` and `QueryOrigin` fields, ryoql's
-pub struct ryo::query::{ObservationColumnName, ObservationBindingName, ObservationColumn} / pub enum ryo::query::{ObservationKind, ObservationScope}  -- second paths of linter types, or folded into `CellKind`; `ObservationScope` has no reader outside the SDK at the tip (not checked further)
+pub struct ryo::query::ObservationColumnName / pub enum ryo::query::{ObservationKind, ObservationScope}  -- SYS 28 Nov: `ObservationBindingName` and `ObservationColumn` stay public (ryoql's, re-exported above); these are folded into `ColumnName`, `CellKind` and operators' `StepScope` (`BoundObservationInput.scope`), which the benchmarks' images read (benchmarks A3b corrects "no reader outside") the SDK at the tip (not checked further)
 pub use ryo::query::{Cell, Slot}  -- second paths; `ryo::linter::{Cell, Slot}` is the one
 pub struct ryo::query::{Production, ProductionName, Form}  -- inside ryoql's `Grammar` (named `ProductionForm` there)
 pub struct ryo::query::RyoQlQuerySchemaError  -- `QueryBundleError` covers a blank text (ADV: `BlankRootText`, ryoql api.txt:100)

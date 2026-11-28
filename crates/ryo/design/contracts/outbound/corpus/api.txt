@@ -13,6 +13,7 @@
 # corpus value serves a call's requests over one root, both factories return one `CorpusAdapter`, `observe_entry` is borrowed in
 # and `Copy` out, `Missing` keeps the host's text, `Glob` reads back; see adversarial-review.md. Lines changed by it carry
 # "ADV" in their tag.
+# System review (28 Nov): `Box<P>` forwards `PathGlobsUseCase` so an edge can name `Gl` (sdk A1); the hashing split stands as decision 3 and the cache sheet now agrees.
 
 # ---- 1. the port: the files a request covers, as the disk or the caller has them ----
 pub trait ryo_corpus::CorpusPort: Send + Sync  [main]
@@ -24,6 +25,7 @@ pub fn ryo_corpus::CorpusPort::stat(&self, &ryo_language::FilePath) -> Result<ry
 
 # ---- 2. path globs: which listed files a rule covers ----
 pub trait ryo_corpus::PathGlobsUseCase: Send + Sync  [changed: execution's `MatchingPort` (2 methods) and matching's three path-glob methods (`compile_globs`, `parse_glob`, `match_globs`) as one trait; the SDK's private `PathFilter` is its implementation]
+impl<P: ryo_corpus::PathGlobsUseCase + ?Sized> ryo_corpus::PathGlobsUseCase for std::boxed::Box<P>  [new: SYS 28 Nov: an edge names lint's `Gl` as `Box<dyn PathGlobsUseCase>` over the opaque `factory::globset()` (sdk A1), as the scheduler's and cache's forwarding impls]
 pub fn ryo_corpus::PathGlobsUseCase::compile(&self, &[ryo_corpus::Glob]) -> Result<ryo_corpus::PathGlobs, ryo_corpus::GlobSchemaError>  [changed: main `MatchingPort::compile(&self, globs: &[Glob]) -> Result<GlobsMatcher, MatchingError>`; the answer is a concrete value, not `Arc<dyn Matching>`]
 pub fn ryo_corpus::PathGlobsUseCase::parse(&self, &ryo_corpus::Glob) -> Result<(), ryo_corpus::GlobSchemaError>  [changed: main `MatchingPort::parse(&self, glob: &Glob) -> Result<(), MatchingError>`; the error is the path glob's own]
 pub fn ryo_corpus::PathGlobsUseCase::select(&self, &[ryo_language::FilePath], &[&ryo_corpus::PathGlobs], &ryo_corpus::PathGlobs, &mut Vec<ryo_corpus::ListedNumber>)  [changed: the tip SDK's `CallCache::files(&mut self, key, request: &PathFilter, include: &PathFilter, exclude: &PathFilter)` without its memo: over a sorted listing, every set of `all_of` and none of `none_of`; literal sets probe the listing, prefixed patterns search ranges of it; ADV: an empty `all_of` set admits every path and an empty `none_of` set none (the tip's `matches(path, empty_matches)`)]

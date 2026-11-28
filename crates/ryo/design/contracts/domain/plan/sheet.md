@@ -2,6 +2,7 @@
 STATUS: drafted (28 Nov; reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.8.
 Revised after review.md (28 Nov): one pack plan with `rule_plan` and `SharedSteps` private (B4), `StepCount` widened to `u64` for execute (B3), `RuleCut`, `RuleIdSchemaError` and a private-field `RuleId` added (B1), `KindVocabulary` placed with relations, and the aim-3 list added.
 Adversarial review (28 Nov): `logical` made buildable (continuation form), `lower` takes every pack, the declared bases and the kinds in one `LowerRequest`, `RuleCut` split into `FileLocal`/`ProjectOnly`/`Split` (gain 7), `Crossing` keeps the tip's three node maps, rules keyed by `RuleOrdinal`, `Plan.relations` and `PlannedRule.slice` added; operators must still expose step inputs (adversarial-review.md). Paragraphs changed by it start with (ADV).
+System review (28 Nov): `Crossing.subject` carries row 23's subject column at load, `Plan` promises the input and step numbering programs and the screen read, and `ParameterName` is operators' (not moved here: ryoql, below plan, names it).
 
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c. Every quote is one line, two spaces, `@rev:path:line`, re-checked with
 `git show "REV:PATH" | sed -n 'Np'` (count in section 11). "X" below is `crates/ryo/crates/executor/src` at TIP; "QL" is
@@ -400,6 +401,14 @@ are operators'. Main's 27 are not restored as they are.
 | tip `2a207464c` | 49 (+2): plan_lowering 15, kind_check 6, finish_plans 8, partition.rs 9, lower.rs 10, kinds.rs 1 | 0 |
 | drafted | 26 (+8 methods, 20 variants) first; 58 listing lines after the review round; (ADV) 63 after the adversarial round (3 methods) | 1 (`LowerUseCase`) |
 
+### 5s. System review (SYS 28 Nov)
+- `Crossing.subject: Option<ColumnNumber>`: the file-subject column of each cut input, at load (project P3, row 23).
+- Numbering promised on `Plan`: `RelationInput(n)` reads `Plan.relations[n]`; step n is operators' `PlanNodeId(n)`.
+  Programs resolves each name to its per-language source once at load (`Programs::input`); the screen maps a
+  `Crossing.step` to a node by the same identity (screen review item 3).
+- `ParameterName`: the plan review asked to move it down to plan; ryoql (below plan) names it in `PlanParameter`, so it
+  goes one lower, to operators (`ryo_operators::ParameterName`), and `RuleContext.parameters` keys by it.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
@@ -416,7 +425,7 @@ are operators'. Main's 27 are not restored as they are.
 | `RuleRole::Observed` gives the same marks as today's retain | none | **MISSING**: one case per pass with a producer |
 
 ## 7. Perf gains it carries
-From `contracts/perf-gains.tsv` (54 rows); the rows whose crate column names `domain/plan`. Figures are the TSV's.
+From `contracts/perf-gains.tsv` (57 rows since the perf-gains review, SYS 28 Nov; read at 54); the rows whose crate column names `domain/plan`. Figures are the TSV's.
 
 | Row | Gain (measured) | What in the draft keeps it |
 |---|---|---|

@@ -5,6 +5,7 @@ Adversarial review (28 Nov): `TextId` is scoped to the dictionary that gave it (
 no longer merges the type before direct interning is measured (and names the `fixed` break), `base`/`same` keep
 `base_count`/`base_changed`, and answers keep only the texts they name (decision 5); lines changed by it are marked
 **[adv]** (findings in `adversarial-review.md`).
+System review (28 Nov): consistent with the system: the language's `fixed` is `WalkEngine::fixed_ids` (a per-language `[TextId]` table built at link), the stale lint note is dropped; decision 3 (per-worker layer) stays the owner's.
 
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. Parked: b4210de05c, fae1469dd7, 89d13a19ee (24 Nov).
 Every quote is one line, two spaces, `@rev:path:line`; all were re-checked with `git show "REV:PATH" | sed -n 'Np'`
@@ -455,8 +456,8 @@ CROSSED: per cell
   may object to `find -> Option<TextId>`.
 - **Cross-sheet, from the rename (decision 1 taken):** checked after this revision: application/execute, project and
   screen, domain/operators and programs already write `TextId`, `TextBytes`, `Dictionary`, `FrozenDictionary`,
-  `DictionaryUseCase`, and operators no longer names `ryo_symbols::FixedWords` (review B2). Still needs inbound/lint: its
-  comment line names `ryo_symbols::SymbolsUseCase` (now `DictionaryUseCase`).
+  `DictionaryUseCase`, and operators no longer names `ryo_symbols::FixedWords` (review B2). (SYS 28 Nov: the stale note
+  about lint naming `SymbolsUseCase` is dropped; lint names `DictionaryUseCase`, shared vocabulary N4.)
 - Row 13's "no copy" assumes every language's fixed names are known before the dictionary is frozen. They are known at
   load in the draft (each `LanguageConnection` is linked at the edge's start and its walk's `vocabulary().fixed` is
   read when rules load), but the tip's `base_changed` exists because a base can change between files; not traced.

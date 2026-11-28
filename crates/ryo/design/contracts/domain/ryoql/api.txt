@@ -15,9 +15,10 @@
 # `modules` and `rules` as the code does it (B2); `PackTexts` and `ParsedPack` gone; `CheckedQuery` carries the
 # parameters' kinds and the observations plan's `judge` needs (B3); the catalog reachable from a query (B1);
 # `RefusedQuery`'s fields listed (B4). 99 listing lines above NO LONGER PUBLIC; 11 trait methods.
+# System review (28 Nov): `ObservationBindingName`/`ObservationColumn` moved here from lint (one definition), `BoundObservationInput` and `QuerySpan` list their fields, `ByteOffset` listed, `CheckUseCase: Send + Sync`; the parser names operators through `OperatorName::named`/`word`; `ParameterName` is operators' (lines say "SYS 28 Nov").
 
 # ---- the calls it offers ----
-pub trait ryo_ryoql::CheckUseCase  [changed: the tip's TypecheckUseCase kept with only its `check`; `typecheck` and `typecheck_kinds` leave for domain/plan (decision 2); renamed for what is left]
+pub trait ryo_ryoql::CheckUseCase: Send + Sync  [changed: SYS 28 Nov: `Send + Sync` restored as on the tip (validate B5); the tip's TypecheckUseCase kept with only its `check`; `typecheck` and `typecheck_kinds` leave for domain/plan (decision 2); renamed for what is left]
 pub fn ryo_ryoql::CheckUseCase::check(&self, ryo_ryoql::QueryRequest) -> Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>  [changed: the tip's `check(request) -> Result<Checked, TypecheckError>` now also hands on the program it read, the program it linked and what it reads, which the tip computes and drops (use_case.rs:67)]
 pub fn ryo_ryoql::CheckUseCase::locate(&self, &ryo_ryoql::CheckedQuery, ryo_ryoql::QueryView<'_>) -> Option<ryo_ryoql::QueryOrigin>  [changed: the tip's public free fn `kind_check::location::located(program, word) -> Option<(QuerySpan, Placed)>`, the one part of the kind check that reads the written program]
 pub trait ryo_ryoql::DescribeUseCase  [main]
@@ -71,7 +72,9 @@ pub struct ryo_ryoql::UnreadQuery(pub Box<str>)  [perf]
 pub enum ryo_ryoql::Attribution  [changed: adv B4: moved from values::query_tokens; `RefusedQuery.origin`]
 pub enum ryo_ryoql::Attribution::Located(ryo_ryoql::QueryOrigin)  [changed: adv B4: same]
 pub enum ryo_ryoql::Attribution::Unlocated  [changed: adv B4: same]
-pub struct ryo_ryoql::BoundObservationInput  [changed: moved from values::observations (decision 5)]
+pub struct ryo_ryoql::BoundObservationInput { pub name: ryo_ryoql::ObservationBindingName, pub columns: Vec<ryo_ryoql::ObservationColumn>, pub scope: ryo_operators::StepScope }  [changed: moved from values::observations (decision 5); SYS 28 Nov: fields listed as values' (observations/types.rs:56-62), which the benchmarks' `vec` images and Tastemaker build (benchmarks A3b)]
+pub struct ryo_ryoql::ObservationBindingName(pub Box<str>)  [perf; SYS 28 Nov: moved from inbound/lint so one definition serves ryoql's `BoundObservationInput`, lint and the SDK (benchmarks A3b)]
+pub struct ryo_ryoql::ObservationColumn { pub name: ryo_table::ColumnName, pub kind: ryo_table::CellKind }  [changed: the SDK's `ObservationColumnName` and `ObservationKind` (six variants, one for each `CellKind`) are the table's; UNPROVEN (names ryo_table); SYS 28 Nov: moved from inbound/lint so one definition serves ryoql's `BoundObservationInput`, lint and the SDK (benchmarks A3b)]
 pub struct ryo_ryoql::ObservationName(pub Box<str>)  [changed: moved from values::observations (decision 5; review B1: plan, programs, lint and the SDK name it); the SDK's own copy (`sdk/domain/observation/types.rs:5`) folds in]
 pub struct ryo_ryoql::FragmentProgram  [changed: moved from values::program]
 pub struct ryo_ryoql::Grammar(pub Vec<ryo_ryoql::Production>)  [changed: moved from values::descriptions with Production, ProductionName, ProductionForm]
@@ -84,7 +87,8 @@ pub enum ryo_ryoql::ParameterType  [changed: adv B3: moved from values::query_bi
 pub struct ryo_ryoql::PlanParameter  [changed: adv B3: moved from values::query_bindings, fields verbatim `{ pub name, pub kind: ParameterType }`; `name` is values::plan_parts' `ParameterName`, which goes to operators (review B1) and is on no listing yet (needs operators)]
 pub struct ryo_ryoql::QueryOrigin  [changed: moved from values::query_tokens]
 pub struct ryo_ryoql::QuerySourceId(pub std::sync::Arc<str>)  [changed: moved from values::query_tokens]
-pub struct ryo_ryoql::QuerySpan  [changed: moved from values::query_tokens]
+pub struct ryo_ryoql::QuerySpan { pub start: ryo_ryoql::ByteOffset, pub end: ryo_ryoql::ByteOffset }  [changed: moved from values::query_tokens; SYS 28 Nov: fields listed, validate builds `RefusedQuery` from them (validate B2)]
+pub struct ryo_ryoql::ByteOffset(pub usize)  [changed: SYS 28 Nov: moved from values::query_tokens with `QuerySpan` (validate B2)]
 pub struct ryo_ryoql::QueryText(pub Box<str>)  [changed: moved from values::plan_parts; query_tokens is its one reader in this crate's vocabulary]
 pub struct ryo_ryoql::QueryView<'a>(pub &'a str)  [changed: moved from values::query_tokens]
 pub enum ryo_ryoql::RefusedKind  [changed: adv B4: moved from values::program (Syntax, UnknownRelation, Type, Invalid, Catalog); inbound/validate builds `Uncompilable` with it]

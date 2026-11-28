@@ -5,6 +5,7 @@ written operator name, the SDK re-exports this crate's types instead of a second
 Adversarial review (28 Nov): five blocking gaps fixed (a `Deferred` check with observations had no route out,
 `Uncompilable`'s refusal could not be built without the table crate, the oracle and the benchmarks were wrongly called
 unchanged under the re-export, the impl lacked `Send + Sync` on `C`); lines changed by it end in [adv]; decision 6 added.
+System review (28 Nov): plan's `judge` states the `Deferred` precondition, ryoql lists `QuerySpan { start, end }` and `ByteOffset` and restores `CheckUseCase: Send + Sync`, and the language forwards `LanguagePort` through `&L` (N2); nothing in this listing changed.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). Read only through
 `git -C /workspaces/idiomatic-public-benchmark show|grep|ls-tree|log`. Every quote is one line, two spaces,
@@ -244,7 +245,7 @@ plan), and what validate called that its neighbours' sheets retire (`typecheck_k
   [adv] a row for a query with observations whose check is `Deferred` (B1 of adversarial-review.md).
 
 ## 7. Perf gains it carries
-`perf-gains.tsv` (54 rows): **no row names inbound/validate** in its crate column. Row by row, the ones that touch
+`perf-gains.tsv` (57 rows, SYS 28 Nov; rows 55-57 do not name it either): **no row names inbound/validate** in its crate column. Row by row, the ones that touch
 what validate composes:
 - **1, 8, 40** (the lowering moved in process, once per pack, in Rust; crates plan, programs, ryoql): validate runs
   plan's `judge` once per request over a one-rule pack, so it neither needs nor blocks "once per pack"; the gains live

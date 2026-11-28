@@ -2,6 +2,7 @@
 STATUS: drafted (28 Nov 2026; reviewed, not agreed). Every line that names a table type is UNPROVEN until
 `domain/table/spike.md` records a pass; variant B failed (+0.494% dagster against +0.200%) and variant C has not run.
 Adversarial review (28 Nov): the store's impl restated against the table listing as revised after the spike (prepare, read on the table, write with room, distinct, a shared `Clone` table, `Copy` readers with the cache and index moved into the table), the pool's share taken per job from its active workers, the not-`Send` store's conflict with lint and project named, the fill's lost spare and the tree's precondition recorded (adversarial-review.md; changed lines say "ADV").
+System review (28 Nov): decision 1's precondition is met (the tree's 11 words moved to the table listing's tree half, so the store imports no language type and the tree lines are unconditional), decision 4 (d) packed `Send` table, (i) `take` and (j) start/end probes are taken as the table listing's S1-S3, and `FileTree` is declared Send + Sync (section 5s; system-review.md).
 Revised after review.md (28 Nov): the false "held by Asymptote" claim replaced by the lock to add (B9), the fill sink crosses once per column (the table listing dropped `TableFill::row`), `KindSet` and the structured tree writer added with the tree (B1), the stale `Tree` note and check notes fixed, and the outbound-to-outbound import of `scheduler` recorded for the owner as decision 6 (B10).
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). Read only with
@@ -361,6 +362,24 @@ by the table listing (ADV 28 Nov: the store's lines are no longer conditional):
   columns for its shape (decision 4 (i)). Being `Rc`, it is per worker; the parked many-workers prototype (row 13)
   would share it across workers (`Arc`, no per-cell cost): decided with row 13.
 
+### 5s. System review (SYS 28 Nov)
+- **The tree is unconditional (decision 1 taken, S2).** The 11 types that made the store import the language moved to
+  the table listing's tree half (`DiagnosticMetadata`, `DiagnosticPhase`, `DiagnosticCode`, `TreeImpact`,
+  `SyntaxAcceptance`, `Implied`, `KindsPresent`, `EmbeddedSpan`, `EmbeddedText`, `EmbeddedRoot`, and `Diagnostic` for
+  the read); `Diagnostics`, `DecodedProperty` and `OpenNode` become private layout of `FileTree`. Relations' words
+  (`ChildOrdinal`, `EmbeddedMapping`, `NO_FIELD`) come from relations: IMPORTS is `table, relations, scheduler`. The
+  language imports the store (outbound to outbound, one direction). Every call the nine walkers, execute and the screen
+  make is listed: on `TreeRead`/`TreeWrite` and inherent here, or inherent only (`classify_written_fields`,
+  `kind_codes`, `ordinal_of`). `starting_at`/`ending_at` are execute's `by_start`/`by_end` probes, now built inside the
+  tree once per file version (row 22 holds; `by_line` stays with execute).
+- **`FileTree: Send + Sync`.** Plain columns reused across files, no `Rc`; the language's `Fillers::File<'f>: Send`
+  (a view holding `&FileTree`) and project's `FileProject: Sync` need it (languages A2, project V2).
+- **`take` (decision 4 (i) taken, S1).** One spare list per `PreparedShape`, kept across a worker's files, as
+  `Packet::spare`. An undemanded column is never taken and stays empty (row 3).
+- **`PackedTable`, `pack`, `lend` (decision 4 (d) taken, S3).** The carrier of row 18. `lend` reads shared blocks in
+  place; its price is variant C's to measure (open). Project's `Handover` holds `PackedTable`s and each cross-file job
+  opens its own `Store` (`run` takes the opener, not `&mut [S]`), so no `Store` ever leaves its thread (scheduler A2).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
@@ -393,7 +412,7 @@ Every row of `perf-gains.tsv` whose crate column names `outbound/store` (6 rows,
 | 25 | provider columns borrowed: start-up django 166.1 -> 77.6 ms; fastapi 0.97 -> 0.86 CPU-s | the filled columns read in place | the language fills the store's `WorkerWriter` (`TableFill`); `finish()` gives a `WorkerTable` read by `WorkerReader` with no copy. ADV 28 Nov: no copy since the column is handed by value; no allocation per column per file only with decision 4 (i) (`take` from the shape's spare, the tip's `Packet::spare`). The typed-plan binding half is programs' |
 | 33 | child ids placed by parent: first half django 1.826 -> 0.703, dagster 3.878 -> 1.560 | the tree writer's one-pass placement (`node_table/service.rs`) | `FileTreeWriter` keeps `enter_node`/`leave_node`/`token` in one pass (decision 1). The deferred model and fact columns are python's |
 | 37 | pools for columns, tables and per-file buffers: jemalloc -14 to -17%, second-half allocations -67 to -73% | the column pool by size class, its 32 MB total and 1/16 cap, the column-list and answer pools, the index buffers, the fill's spare columns | `release` (and drop) return to the worker's pools; `Store` is per worker and its tables are not `Send`, so a table goes back to the worker that made it; the pool's policy is private (decision 3). ADV 28 Nov: `write` takes the columns with the caller's room (the spike's guessed room cost +0.16 B on dagster); the shared `Clone` table keeps `recycle::rc`'s pool; the fill's spare needs decision 4 (i). The allocator stays the binaries' choice (`#[global_allocator]` in the command line, the benchmark crate, Tastemaker's command line and the lint images); per-file buffers are operators' `FileBuffers` |
-| 54 | per-worker budget `PoolBudget::for_workers`: dagster peak 1,257.5 -> 480.1 MiB (joined with row 7) | the share of the pool per active worker | ADV 28 Nov: `Stores::worker(WorkerCount)`, given by lint in each job the workers active in it (`count.min(jobs.len())`, as the tip's `shards.len()`); the first draft's once-per-run count lost the larger share of small requests |
+| 54 | per-worker budget `PoolBudget::for_workers`: ten workers, peak down 7 to 10% (fastapi 997 -> 933 MiB, dagster 3,140 -> 2,829; SYS 28 Nov: the one-worker 1,257.5 -> 480.1 MiB is row 7's) | the share of the pool per active worker | ADV 28 Nov: `Stores::worker(WorkerCount)`, given by lint in each job the workers active in it (`count.min(jobs.len())`, as the tip's `shards.len()`); the first draft's once-per-run count lost the larger share of small requests |
 
 Room it must keep for gains not yet had: the many-workers prototype (row 13, parked) froze plan, constants and symbol
 tables once; nothing of the store was shared there (pools stay per worker), so the draft needs nothing more for it.
@@ -417,7 +436,7 @@ store, symbols and execute unless decision 5 removes it.
 | the facts bench (main only: `execution_runtime/benches/performance/facts/bench.rs`, `read_keep_and_finish`, 113 lines) | main's store adapters back to back (memory, spill in a directory, spill in the temporary one): two workers fill a few files, keep words, finish | gone at the tip (`861c7de10e`). **Restored** as the store's bench: two workers fill, read, release and pack a few files' tables through `Stores`/`Store`; with a spill adapter (decision 3) it again chooses the fastest by measurement. It times the store alone, which nothing at the tip does |
 
 ## 9. Checks
-IMPORTS: table, scheduler
+IMPORTS: table, relations, scheduler
 CROSSED: per cell
 (and `symbols` only if decision 5 keeps the word translation in the reader. `scheduler` is outbound to outbound:
 decision 6.)

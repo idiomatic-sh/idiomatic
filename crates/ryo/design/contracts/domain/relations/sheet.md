@@ -6,6 +6,7 @@ non-unique columns unique), `columns` answers a static slice instead of allocati
 the typed cells and the twelve tree words are held here, public, instead of having no home, and `const fn` is restored
 where main has it. **[adv]** (findings in `adversarial-review.md`; changed lines carry **[adv]** here and "adv" in
 api.txt's tags.)
+System review (28 Nov): `Value` stays here (the table listing's NO LONGER PUBLIC line now points at decision 2); the held tree words `ChildOrdinal`, `EmbeddedMapping`, `NO_FIELD` stay here and the store imports them (the store's IMPORTS gains relations), the language-owned tree words moved to the table listing; row 56 is carried by catalog relations kept unchanged.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). Read only through
 `git -C /workspaces/idiomatic-public-benchmark show|grep|ls-tree|log|diff`. A quote is one line, two spaces, `@rev:path:line`.

@@ -2,6 +2,7 @@
 STATUS: drafted (28 Nov 2026; bead ryo-fmx3.1.13.23.4.6; reviewed, not agreed)
 Revised after review.md (28 Nov): defines `StepNumber`, `Purpose` and the description types (B1), drops `FixedWords` and names `TextId` (B2), keeps `OperatorName::Join` as a written name, closes `FileBuffers`' internals behind `run` (C), adds the ledger fates (D), re-checks section 7 row by row against perf-gains.tsv and adds the aim-3 list.
 Adversarial review (28 Nov): six blocking gaps fixed in place (store reachable from `FileBuffers`, fill split from `facts`, every input made before its kernel, input shapes declared to `plan`, the spike's per-cell and per-write costs barred, the screen's summary given main's `RowFailure` and row 21's bound tests), `CompareUseCase` binds once, and decision 6 (`roots`) raised; lines changed are marked "(ADV)" here and "ADV 28 Nov" in api.txt; see adversarial-review.md.
+System review (28 Nov): the accessors other sheets were blocked on are listed (`PhysicalPlan::call`/`inputs` for the screen and row 35, `refused`/`rule_demands` for programs, `subject` + `PlanInputs::subjects` for row 23, `PlanInputs::phase` for the cross-file frame, `FileBuffers::counts` outside `profile`, `OperatorName::word`/`named`), `ParameterName` moved here, `PlanInputs::Rows` renamed `Input`; the PM's question on fix 3 (inputs made before the kernel) is answered in 5s.
 
 Revisions: MAIN = `f4ae3bd802` (release 0.2.0, live). TIP = `2a207464c` (perf branch, build 139). B133 = `f0219b3b3`.
 Every quote is one line of the repository at that revision, then two spaces and `@rev:path:line`. Read through
@@ -506,6 +507,24 @@ functions are a second collection, `FunctionsItem { NAME, kinds, bind (in plan),
 `src/inbound/use_cases/{plan, run, catalog, compare}` (interface, use_case, acceptance); `src/domain/operators/<one
 directory per operator, 34>`, `src/domain/functions/<one per function, 14>`, `src/domain/{program, physical_plan,
 buffers, fault, expressions}`; no `outbound` (no port: the store and the inputs come in as generics of `run`).
+
+### 5s. System review (SYS 28 Nov)
+- **Inputs made before the kernel (fix 3) against rows 16, 20, 30, 32, 36, 41.** No measured gain is lost. Row 36
+  is itself "keyed path deleted: every step made whole" (django 13.02 -> 11.98); the driving-keys figure (5.58 M ->
+  0.96 M, c400195ba, CPU neutral) is the choice of the smaller side as driver INSIDE an equijoin kernel whose two
+  inputs are already made; the 263,799 selects that answer nothing stop at the gate, which `run` makes first and
+  re-checks after each producer; views are read in place, never made whole (row 30); filters and equijoins are bound
+  at `plan` (rows 30, 32, 41); a pushed scalar test (row 16) stays a select source. Open: an early stop inside a kernel
+  outside its gate (select_kernel.rs band) is not measured (section 11).
+- **Accessors (SYS 28 Nov).** `PhysicalPlan::call`/`inputs` (screen A4; carrier of row 35); `refused`/`rule_demands`
+  (programs V4/V5); `subject` and `PlanInputs::subjects` (row 23's subject restriction, plan's `Crossing.subject`);
+  `PlanInputs::phase` with `RunPhase` (project V6, the tip's `after_last_file`); `FileBuffers::counts` with
+  `RunCounts` (execute B4); `OperatorName::word`/`named` (describe, ryoql, sdk, Tastemaker). `FileBuffers::store` and
+  `into_store` were already listed (execute B1 is met).
+- **`ParameterName`** is defined here once (`ryo_operators::ParameterName`); programs' copy goes.
+- **Rename.** `PlanInputs::Rows<'a>` is `PlanInputs::Input<'a>` (shared vocabulary B2).
+- Not taken: project P4 (`Reuse`, a seeded node result): the tip's `exec.run_memo[i] = Some(table)` (session.rs:217) has
+  no measured row of its own; recorded open in system-review.md.
 
 ## 6. Proof it brings
 | Proof | Source | Fate |

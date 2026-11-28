@@ -23,6 +23,7 @@
 # Main had 41 public items for the concept in core beside the SDK lint module's 37 (sheet section 2), the tip 34 in core
 # beside the SDK lint module's 38 (section 3). At the tip the SDK's `linter` module re-exports 31 items of its lint module
 # and 36 lines of its own `domain` types; those that are not lint's move to the sheets of their concepts (decision 1).
+# System review (28 Nov): `Corpus` is `Given | Disk(CorpusListing)` (one `Listed`/`Walked`); `print_measurement` keeps the `CHECK_SESSION live` keys the benchmarks read; ids of rules are query places from 1 (a promise); no bytes held across steps; hand-overs leave jobs packed (lines say "SYS 28 Nov").
 
 # ---- the calls it offers ----
 pub trait ryo_lint::LintUseCase: Send + Sync  [main]
@@ -45,8 +46,7 @@ impl core::fmt::Debug for ryo_lint::LintUseCaseImpl<Ld, Sc, Ex, Pj, Cf, Gl, Ca, 
 # ---- the request: what a caller states ----
 pub enum ryo_lint::Corpus  [perf]
 pub enum ryo_lint::Corpus::Given(Vec<ryo_lint::CaseSource>)  [perf]
-pub enum ryo_lint::Corpus::Listed(Vec<ryo_language::FilePath>)  [changed: the SDK's `RelativePath` is the language's `FilePath`, which the corpus already takes (decision 1)]
-pub enum ryo_lint::Corpus::Walked  [perf]
+pub enum ryo_lint::Corpus::Disk(ryo_corpus::CorpusListing)  [changed: SYS 28 Nov: the tip's `Listed(Vec<RelativePath>)` and `Walked` become corpus' `CorpusListing::{Listed, Walked}` (shared vocabulary B2: one definition of `Listed`/`Walked`); the SDK's `RelativePath` is the language's `FilePath` (decision 1)]
 pub enum ryo_lint::FlagState  [perf]
 pub enum ryo_lint::FlagState::Off  [perf]
 pub enum ryo_lint::FlagState::On  [perf]
@@ -72,9 +72,7 @@ pub struct ryo_lint::HostRelation { pub declaration: ryo_relations::HostedRelati
 pub struct ryo_lint::HostRow(pub Vec<ryo_lint::Cell>)  [perf]
 pub struct ryo_lint::HostRowNumber(pub usize)  [changed: the tip SDK's `RowNumber(pub usize)`, renamed: `RowNumber` is the table's word for a row's place]
 pub struct ryo_lint::LintRequest { pub source_language: ryo_lint::SourceLanguage, pub root: std::path::PathBuf, pub project_search_scope: ryo_language::ProjectSearchScope, pub rules: std::collections::BTreeMap<ryo_plan::RuleId, ryo_lint::Rule>, pub files: Vec<ryo_corpus::Glob>, pub hosted: Vec<ryo_lint::HostRelation>, pub corpus: ryo_lint::Corpus, pub beside: Vec<ryo_lint::CaseSource> }  [changed: the tip SDK's `LintRequest`, field for field; `RuleId`, `Glob` and `ProjectSearchScope` are their concepts' (decision 1); core's second `LintRequest { source_language, session, files, rules, hosted, answer }` goes]
-pub struct ryo_lint::ObservationBinding { pub name: ryo_lint::ObservationBindingName, pub columns: Vec<ryo_lint::ObservationColumn>, pub producers: Vec<ryo_lint::ProducerSelection> }  [changed: `ProducerSelection`]
-pub struct ryo_lint::ObservationBindingName(pub Box<str>)  [perf]
-pub struct ryo_lint::ObservationColumn { pub name: ryo_table::ColumnName, pub kind: ryo_table::CellKind }  [changed: the SDK's `ObservationColumnName` and `ObservationKind` (six variants, one for each `CellKind`) are the table's; UNPROVEN (names ryo_table)]
+pub struct ryo_lint::ObservationBinding { pub name: ryo_ryoql::ObservationBindingName, pub columns: Vec<ryo_ryoql::ObservationColumn>, pub producers: Vec<ryo_lint::ProducerSelection> }  [changed: `ProducerSelection`]
 pub struct ryo_lint::ParameterCell { pub key: ryo_lint::ParameterText, pub value: ryo_lint::ParameterText }  [perf]
 pub struct ryo_lint::ParameterNumber(pub i64)  [perf]
 pub struct ryo_lint::ParameterNumbers(pub Vec<i64>)  [perf]
@@ -82,13 +80,13 @@ pub struct ryo_lint::ParameterTable(pub Vec<ryo_lint::ParameterCell>)  [perf]
 pub struct ryo_lint::ParameterText(pub Box<str>)  [perf]
 pub struct ryo_lint::RowLimit(pub usize)  [changed: the tip's `limit: usize` of `rows::answer` and the SDK's `query::RowLimit(pub u64)`; main's `AnswerShape::Rows(limit)`]
 pub const ryo_lint::RowLimit::DEFAULT: ryo_lint::RowLimit  [changed: main core's `DEFAULT_LIMIT: u64 = 20` (read by the command line's `--limit`) and the tip SDK's `query::DEFAULT_LIMIT: RowLimit = RowLimit(20)` as one constant on the type it limits, value 20; the SDK and the command line both read `RowLimit::DEFAULT` (review B8)]
-pub struct ryo_lint::Rule { pub observations: Vec<ryo_lint::ObservationBinding>, pub query: ryo_ryoql::RyoQlQuery, pub applicability: ryo_lint::RuleApplicability, pub parameters: std::collections::BTreeMap<ryo_programs::ParameterName, ryo_lint::ParameterValue>, pub include: Vec<ryo_corpus::Glob>, pub exclude: Vec<ryo_corpus::Glob> }  [changed: the tip SDK's `Rule`; `query: RyoQlQuery` (the SDK's newtype over values' `QueryBundle`) is ryoql's `RyoQlQuery`, the bundle under the name users write, `ParameterName` is programs', `Glob` corpus' (decision 1)]
+pub struct ryo_lint::Rule { pub observations: Vec<ryo_lint::ObservationBinding>, pub query: ryo_ryoql::RyoQlQuery, pub applicability: ryo_lint::RuleApplicability, pub parameters: std::collections::BTreeMap<ryo_operators::ParameterName, ryo_lint::ParameterValue>, pub include: Vec<ryo_corpus::Glob>, pub exclude: Vec<ryo_corpus::Glob> }  [changed: the tip SDK's `Rule`; `query: RyoQlQuery` (the SDK's newtype over values' `QueryBundle`) is ryoql's `RyoQlQuery`, the bundle under the name users write, `ParameterName` is programs', `Glob` corpus' (decision 1)]
 pub struct ryo_lint::RunRequest { pub root: std::path::PathBuf, pub queries: Vec<ryo_ryoql::RyoQlQuery>, pub limit: ryo_lint::RowLimit }  [changed: the tip SDK's `query::RunRequest { root, queries: Vec<RyoQlQuery>, limit: RowLimit }` moved here with the shaping it feeds; `RyoQlQuery` is ryoql's (as `Rule.query`); the SDK re-exports it under its name (review B8)]
 pub struct ryo_lint::SourceText(pub Box<str>)  [perf]
 
 # ---- what comes back ----
 pub enum ryo_lint::Cell  [perf]
-pub enum ryo_lint::Cell::File(ryo_language::FilePath)  [changed: as `Corpus::Listed`]
+pub enum ryo_lint::Cell::File(ryo_language::FilePath)  [changed: as `CorpusListing::Listed` (SYS 28 Nov)]
 pub enum ryo_lint::Cell::Number(ryo_lint::HostNumber)  [perf]
 pub enum ryo_lint::Cell::Span(ryo_table::ByteSpan)  [changed: the relations `Span` the SDK names is the table's `ByteSpan` (table sheet); UNPROVEN (names ryo_table)]
 pub enum ryo_lint::Cell::Text(ryo_lint::HostText)  [perf]
@@ -156,7 +154,7 @@ pub enum ryo_lint::Port::Scheduler  [perf]
 pub enum ryo_lint::Port::Store  [perf]
 
 # ---- measurement for the benchmark images (feature `bench-hooks` only) ----
-pub fn ryo_lint::print_measurement()  [changed: the tip's `ryo::linter::print_measurement` (sdk session/measure.rs); prints what lint itself counts and times (calls, rounds, requests, refusals and their reasons, load, scan, cross-file and decode clocks, the summed `ScanCounters`); the executor's private counters it printed are not reachable (sheet section 8)]
+pub fn ryo_lint::print_measurement()  [changed: SYS 28 Nov: keeps the tip's `CHECK_SESSION live` line and its keys, which `full.py`, the profile ratchet and the Tastemaker bench read by name: `calls requests failed_calls prep admission read_parse first second project assembly` (prep = load; read_parse, first, second = the summed `ScanCounters.clocks` of execute; project = the cross-file run; assembly = decode and delivery; admission = worker CPU less the rest) (benchmarks A1); the tip's `ryo::linter::print_measurement` (sdk session/measure.rs); prints what lint itself counts and times (calls, rounds, requests, refusals and their reasons, load, scan, cross-file and decode clocks, the summed `ScanCounters`); the executor's private counters it printed are not reachable (sheet section 8)]
 
 # ---- named here, owned by another sheet (not defined in this crate; listed so check-types can find the owner) ----
 # ryo_table::{TablePort, ColumnName, CellKind, ByteSpan, RowCount}          domain/table (drafted; UNPROVEN)
@@ -166,7 +164,7 @@ pub fn ryo_lint::print_measurement()  [changed: the tip's `ryo::linter::print_me
 # ryo_operators::RuleOrdinal                                                 domain/operators (drafted; private use: the request-and-rule to ordinal map)
 # ryo_ryoql::{RyoQlQuery, RefusedQuery, ObservationName}                    domain/ryoql (drafted; `QueryBundle` renamed `RyoQlQuery`, `ObservationName` added, B1)
 # ryo_plan::RuleId                                                           domain/plan (drafted)
-# ryo_programs::{LoadUseCase, ParameterName}                                domain/programs (drafted)
+# ryo_programs::LoadUseCase (SYS: ParameterName is operators')                              domain/programs (drafted)
 # ryo_screen::ScreenUseCase                                                  application/screen (drafted)
 # ryo_execute::{ScanUseCase, ProviderFault}                                  application/execute (drafted)
 # ryo_project::CrossFileUseCase                                              application/project (drafted)

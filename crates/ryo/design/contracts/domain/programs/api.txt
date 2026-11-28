@@ -17,6 +17,7 @@
 # by it carry "ADV" in their tag.
 # COUNT: 31 public items (1 trait, 1 trait method, 8 inherent functions, 18 structs, 3 enums) plus 10 enum variants and
 # 5 impl lines: 46 listing lines. Main has 49 for the concept (plus 4 in the port it was handed), the tip 42 (sheet 5g).
+# System review (28 Nov): `Programs::input` and `InputSource` (the input -> relation map execute was blocked on), `ParameterName` moved to operators (lines say "SYS 28 Nov").
 
 # ---- the call it offers (once per lint call; never per file) ----
 pub trait ryo_programs::LoadUseCase: Send + Sync  [changed: build 133's `LoadUseCase` (engine) kept; main's two calls `CompileRulesUseCase` and `PrepareUseCase` (execution) are this one call]
@@ -33,8 +34,8 @@ pub struct ryo_programs::LanguageNumber(pub u32)  [new]
 pub struct ryo_programs::LinkedLanguage { pub vocabulary: ryo_relations::KindVocabulary, pub supplies: Vec<(ryo_relations::Relation, ryo_programs::Supply)>, pub declares: Vec<ryo_programs::DeclaredRelation> }  [new: the load's data about one linked language; outbound/language fills it from its connection (decision 5)]
 pub struct ryo_programs::LoadRequest<'a> { pub packs: &'a [ryo_programs::PackSource<'a>], pub hosted: &'a [ryo_relations::HostedRelation], pub languages: &'a [ryo_programs::LinkedLanguage] }  [changed: 133 `LoadSource::Plans(SelectedRules, StatisticsBytes, LoadGiven)` and main `CompileRequest { rules, hosted, vocabularies }`: texts instead of compiled plans, no statistics, the host's relations as declarations (their rows arrive per file through operators' `PlanInputs::hosted`; `HostedNumber` n is `hosted[n]`); ADV: every pack is lowered into ONE plan, which needs plan's `lower` to take all packs (adversarial-review.md, needs other sheets)]
 pub struct ryo_programs::PackSource<'a> { pub fragments: &'a [ryo_ryoql::FragmentText], pub rules: &'a [ryo_programs::RuleSource<'a>] }  [changed: the tip groups queries by `Query.modules` (one module catalog) in `Schedule::prepare_many`; a pack is one catalog and its rules; `RuleOrdinal` n is the n-th rule over all packs in order]
-pub struct ryo_programs::Parameter { pub name: ryo_programs::ParameterName, pub value: ryo_operators::PlanConstant }  [changed: one entry of the tip's `Parameters = BTreeMap<Box<str>, PlanConstant>`]
-pub struct ryo_programs::ParameterName(pub Box<str>)  [new]
+pub struct ryo_programs::Parameter { pub name: ryo_operators::ParameterName, pub value: ryo_operators::PlanConstant }  [changed: one entry of the tip's `Parameters = BTreeMap<Box<str>, PlanConstant>`]
+# SYS 28 Nov: `ParameterName` moved to operators (`ryo_operators::ParameterName`), one definition for ryoql, plan, programs, lint and the SDK.
 pub struct ryo_programs::RuleSource<'a> { pub rule: &'a ryo_plan::RuleId, pub role: ryo_plan::RuleRole, pub text: &'a ryo_ryoql::RuleText, pub parameters: &'a [ryo_programs::Parameter], pub observes: &'a [ryo_plan::ContextObservation] }  [changed: the tip's `Query { text, digest, modules, observations, accepted_only, every_row }` plus its `Parameters`; the digest is the cache's, `accepted_only` and `every_row` are how execute treats a rule, not what it is; ADV: + `rule` and `role` (plan's `PackRule`, `ObservationProducer` and parameters are keyed by `RuleId`, and a producer loaded only to be observed is `RuleRole::Observed`); `observes` is plan's `ContextObservation` (producers by `RuleId` of the same load, no text: the tip's `lower::Producer { rule, text, output }` loses `text`), not a second type]
 pub enum ryo_programs::Supply  [new]
 pub enum ryo_programs::Supply::Embedded  [new]
@@ -59,8 +60,9 @@ pub fn ryo_programs::Programs::accepted(&self) -> &[ryo_operators::RuleOrdinal] 
 pub fn ryo_programs::Programs::crossings(&self, ryo_operators::RuleOrdinal) -> &[ryo_programs::BoundCrossing]  [changed: ADV: the program half of the tip's `Bound.filters` (crossing keys interned per worker, `run.sym(w)`), `Bound.projections` and `Bound.outputs` (`Registry::identify`, per worker per visit); one entry per `Cut.crossing` of `cut(rule)`, in order, empty for `RuleCut::Whole`]
 pub fn ryo_programs::Programs::cut(&self, ryo_operators::RuleOrdinal) -> &ryo_plan::RuleCut  [new]
 pub fn ryo_programs::Programs::emit(&self, ryo_operators::RuleOrdinal) -> &ryo_programs::BoundEmit  [changed: 133 `EnginePort::columns(&self, &Programs) -> Vec<RuleColumns>` and the tip's `Plan.emits`; the columns themselves are `PhysicalPlan::shape(emit.node)`, not a second copy]
+pub fn ryo_programs::Programs::input(&self, ryo_operators::RelationInput, Option<ryo_programs::LanguageNumber>) -> ryo_programs::InputSource  [new: SYS 28 Nov: the input -> relation map execute's `PlanInputs` answers from (execute B5, operators review): resolved once at load from `Plan.relations[n]`, per linked language]
 pub fn ryo_programs::Programs::plan(&self) -> &ryo_operators::PhysicalPlan  [new]
-pub fn ryo_programs::Programs::reads(&self, ryo_operators::RuleOrdinal, Option<ryo_programs::LanguageNumber>) -> Result<&ryo_programs::RuleReads, &ryo_programs::RuleRefusal>  [new; ADV: `Option`, as the tip binds with `parser: Option<&L>` and execute's `Prepared.language` is an `Option`: `None` is a file no language claims]
+pub fn ryo_programs::Programs::reads(&self, ryo_operators::RuleOrdinal, Option<ryo_programs::LanguageNumber>) -> Result<&ryo_programs::RuleReads, &ryo_programs::RuleRefusal>  [new; ADV: `Option`, as the tip binds with `parser: Option<&L>` and execute's `ScanInputs.language` is an `Option`: `None` is a file no language claims]
 pub fn ryo_programs::Programs::symbols(&self) -> &ryo_symbols::FrozenDictionary  [new]
 pub struct ryo_programs::Programs  [changed: 133 `Programs(pub(crate) ProgramsEngine)` (opaque, per language) and main `PreparedExecutionProgram { parts }` (opaque, Arc); now Send + Sync with no Rc, no lock and nothing filled lazily]
 pub struct ryo_programs::BoundCrossing { pub output: ryo_programs::CrossingOutput, pub keys: Box<[ryo_programs::BoundKey]> }  [new: ADV: one crossing of a rule's cut, bound when rules load]
@@ -69,6 +71,12 @@ pub struct ryo_programs::BoundKey { pub column: ryo_table::ColumnNumber, pub wor
 pub struct ryo_programs::CrossingOutput(pub u32)  [changed: ADV: the tip's `Registry::identify` number: crossings of different rules that carry equal rows share it, so a file hands one copy up (project api.txt:104 sends `identify` here)]
 pub struct ryo_programs::FilledRead { pub relation: ryo_relations::Relation, pub demand: ryo_operators::Demand }  [new]
 pub struct ryo_programs::RuleReads { pub filled: Box<[ryo_programs::FilledRead]>, pub declared: Box<[ryo_relations::RelationName]>, pub tree: Box<[ryo_programs::TreeNeed]>, pub hosted: Box<[ryo_operators::HostedNumber]> }  [new: `hosted` lists the host relations the rule reads, its producers' included; a rule reading none is request-invariant, which is what main's `ProducerPartitions` answered (ledger row 72); ADV: the tip's `executable` and `lines` are `filled` entries for `FilesystemExecutable` and `FilesystemLineCount`]
+pub enum ryo_programs::InputSource  [new: SYS 28 Nov: where one plan input's rows come from in one language]
+pub enum ryo_programs::InputSource::Filled(ryo_relations::Relation)  [new: a catalog relation the language fills on first use (`FactSource::fill`)]
+pub enum ryo_programs::InputSource::Named(ryo_relations::RelationName)  [new: a relation the language declares and fills by name (`FactSource::named`)]
+pub enum ryo_programs::InputSource::Project(ryo_relations::RelationName)  [new: a project relation, lent per file by project's `ProjectTablesPort::file_tables`]
+pub enum ryo_programs::InputSource::Hosted(ryo_operators::HostedNumber)  [new: a host relation of the request]
+pub enum ryo_programs::InputSource::Absent  [new: the language supplies nothing for it: the input is empty]
 pub enum ryo_programs::TreeNeed  [new]
 pub enum ryo_programs::TreeNeed::Fields  [changed: the tip's `Bound.reads_fields`]
 pub enum ryo_programs::TreeNeed::Render  [changed: ADV: the tip's `Program.renders` (a `RenderSyntax` or `FitsRendered` step), which execute ORs into the file's native need; it had no home in the first draft]

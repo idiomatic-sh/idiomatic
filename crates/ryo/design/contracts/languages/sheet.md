@@ -2,6 +2,7 @@
 STATUS: drafted (28 Nov 2026; reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.23.
 Revised after review.md (28 Nov): the IMPORTS line holds because decision 4 (a) is taken (the language listing now re-exports every name a language writes, review B10), `KindSet` is the store's and the conformance kit is on the language listing (the two cross-sheet gaps closed), the run's layer is `ryo_symbols::Dictionary`, and the crate-internal traits the review's ledger section D sends here are named.
 Adversarial review (28 Nov): the walkers and fills cannot be written until the store lists 14 tree calls and makes `FileTree` `Sync`, the hand-written `Fillers` macros and 26 python helpers must become generic for "no per-row `dyn`" to hold, python's walk fixtures now take the language's `FixedIds`, and the test kit, three re-exports and those tree calls are named as needs on other sheets (`adversarial-review.md`). Lines it changed are marked [ADV].
+System review (28 Nov): A1's 14 tree calls are listed (table's tree half or inherent on the store's `FileTree`), A2 holds (`FileTree: Send + Sync` on the store listing), and the store no longer imports the language, so `ryo_store::FileTree` in these signatures is unconditional (section 5s; system-review.md).
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). B133 = f0219b3b3 (cited for the
 line and test counts the brief asks for, and where something existed only there). Read only through
@@ -292,6 +293,19 @@ pub fn walk_words<W: Walk>(_walk: &W) -> Result<languages::FileWords, languages:
 **How it is built.** An edge calls `ryo_<language>::linked()` and collects the nine into the list the lint crate takes
 ([ADV] `LintParts.languages: ryo_language::Languages`, inbound/lint api.txt; the SDK re-exports it as
 `ryo::linter::Languages`, edges/sdk api.txt). No other constructor.
+
+### 5s. System review (SYS 28 Nov)
+- A1 settled: all 14 calls are listed. `syntax_error_count`, `property_of`, `is_token`, `decoded_of`, `own_end`,
+  `kinds_present`, `diagnostics` (read) and `diagnose_with_metadata`, `set_syntax_acceptance`, `embed`,
+  `decoded_token`, `node_property_fmt`, `enter_unlocated_node` (write) are on `TreeRead`/`TreeWrite` (table listing)
+  and inherent on `FileTree`/`FileTreeWriter`; `ordinal_of`, `classify_written_fields` and `kind_codes` are inherent
+  only. Row 33's walker (python walk.rs:32, :53, :114, embedded.rs:121) is writable.
+- A2 settled: the store declares `FileTree: Send + Sync`, so `Fillers::File<'f>: Send` holds for a view holding
+  `&FileTree`.
+- The store lines are no longer conditional (S6 cycle gone: the tree's words are the table listing's).
+- Row 56 carrier (perf-gains review): rule text over catalog relations every language already fills
+  (`token_link`, `annotation_evaluation`); this sheet keeps those fills' columns unchanged, `domain/relations` keeps
+  the relations; nothing here forces a whole-file form.
 
 ## 6. Proof it brings
 | Proof | Source | Fate |

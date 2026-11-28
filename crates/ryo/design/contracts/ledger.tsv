@@ -82,7 +82,7 @@ f4ae3bd802	execution_runtime	crates/ryo/crates/execution_runtime/src/outbound/fa
 f4ae3bd802	execution_runtime	crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs	74	FactsFinish	pub			outbound/store	carried-or-changed (see sheet)
 f4ae3bd802	execution_runtime	crates/ryo/crates/execution_runtime/src/outbound/facts/types/fact_sources/value.rs	21	FactSource	pub			outbound/language	carried-or-changed (see sheet)
 f4ae3bd802	execution_runtime	crates/ryo/crates/execution_runtime/src/outbound/facts/types/fact_sources/value.rs	56	TreeSource	pub			outbound/language	replaced-by:ryo_language::FileFacts.tree / ryo_operators::PlanInputs::tree
-f4ae3bd802	execution_runtime	crates/ryo/crates/execution_runtime/src/outbound/observer/interface.rs	25	ObserverPort	pub			application/execute	named on sheet; fate to confirm in review
+f4ae3bd802	execution_runtime	crates/ryo/crates/execution_runtime/src/outbound/observer/interface.rs	25	ObserverPort	pub			application/execute	replaced-by the ScanCounters value scan returns, summed by lint (execute decision 7, for the owner; SYS 28 Nov)
 f4ae3bd802	execution_runtime	crates/ryo/crates/execution_runtime/src/outbound/operators/interface.rs	19	OperatorsPort	pub			domain/operators	replaced-by:ryo_operators::RunUseCase
 f4ae3bd802	language	crates/ryo/crates/language/src/domain/answers/types.rs	27	Syntax	pub			outbound/language	carried-or-changed (see sheet)
 f4ae3bd802	language	crates/ryo/crates/language/src/domain/answers/types.rs	30	Manifest	pub			outbound/language	carried-or-changed (see sheet)
@@ -126,8 +126,8 @@ f4ae3bd802	benchmark	crates/ryo/crates/benchmark/src/outbound/engine/types/loade
 f4ae3bd802	core	crates/ryo/crates/core/src/domain/workers/types.rs	301	RunDecisions	restricted			inbound/describe	named on sheet; fate to confirm in review
 f4ae3bd802	execution	crates/ryo/crates/execution/tests/boundary_contract/boundary_fixture/fixtures.rs	241	Observed	restricted			domain/plan	named on sheet; fate to confirm in review
 f4ae3bd802	execution_domain	crates/ryo/crates/execution_domain/src/domain/table_model/collections/representations/interface.rs	10	RepresentationsItem	restricted			domain/table	replaced-by:ryo_table::TableRead
-f4ae3bd802	operators	crates/ryo/crates/operators/src/domain/kept_room/types.rs	14	KeptRoom	restricted			domain/operators	named on sheet; fate to confirm in review
-f4ae3bd802	operators	crates/ryo/crates/operators/src/domain/kept_room/types.rs	79	Poolable	restricted			domain/operators	named on sheet; fate to confirm in review
+f4ae3bd802	operators	crates/ryo/crates/operators/src/domain/kept_room/types.rs	14	KeptRoom	restricted			outbound/store	restated crate-internal in outbound/store (store api.txt, crate-internal contracts; SYS 28 Nov)
+f4ae3bd802	operators	crates/ryo/crates/operators/src/domain/kept_room/types.rs	79	Poolable	restricted			outbound/store	restated crate-internal in outbound/store over the size-class pool (store api.txt; SYS 28 Nov)
 f4ae3bd802	operators	crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/interface.rs	6	KernelsItem	restricted			domain/operators	named on sheet; fate to confirm in review
 f4ae3bd802	operators	crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/interface.rs	7	RewritesItem	restricted			domain/operators	named on sheet; fate to confirm in review
 f4ae3bd802	lang:css	crates/ryo/languages/css/src/outbound/syntax/interface.rs	8	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet)

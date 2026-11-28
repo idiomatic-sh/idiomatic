@@ -2,6 +2,7 @@
 STATUS: drafted (28 Nov 2026; reviewed in review.md, not agreed). Bead ryo-fmx3.1.13.23.4.11. Every line naming a `ryo_table` type is UNPROVEN until `domain/table/spike.md` records a pass.
 Revised after review.md (28 Nov): `StepCount` is imported from plan, the per-file refusal is renamed `FileRefusal`, `Bytes` is the language's, the symbols types take their revised names (`Dictionary`), main's digest, observer and run-decision traits get fates, and the aim-3 list and the B10 decision are added.
 Adversarial review (28 Nov): `open` becomes once per worker for every language, rules carry `every_row`, answers carry their place, carried inputs are keyed by programs' `CrossingOutput`, paths and typed failures come in, and the store held inside operators' `FileBuffers`, the per-file run counts and the input-to-relation map are listed as blocking on other sheets (adversarial-review.md; changed lines carry [ADV]).
+System review (28 Nov): `Prepared` is renamed `ScanInputs`; one scan serves every request listing a file (`EnabledRule.request`, per-request `hosted`); the phase clocks the benchmarks read are `ScanCounters.clocks` under `bench-hooks`; the fill sink is the store's writer, so the per-cell copy is gone; B1/B4/B5/B9 are met by operators (`FileBuffers::store`, `counts`), programs (`Programs::input`) and table (`implied_of`, `own_end`) lines.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). B133 = f0219b3b3 (cited only where the
 thing existed there and on neither side). Read with `git -C /workspaces/idiomatic-public-benchmark show "REV:PATH"`; no checkout.
@@ -328,7 +329,7 @@ fn visit(&mut self, request: super::types::ParseRequest<'_>,  @2a207464c:crates/
 133's trait name and bounds are kept; the three methods are drafted:
 ```
 pub trait ScanUseCase: Send + Sync {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/scan/interface.rs:24
-    fn open<'p, S: TablePort>(&self, prepared: Prepared<'p>, store: S) -> ScanScratch<'p, S>;   @new
+    fn open<'p, S: TablePort>(&self, prepared: ScanInputs<'p>, store: S) -> ScanScratch<'p, S>;   @new
     fn scan<S: TablePort>(&self, file: ScanFile<'_, S>, scratch: &mut ScanScratch<'_, S>, out: &mut FileAnswers<S>) -> Result<ScanCounters, ScanError>;   @new
     fn close<S: TablePort>(&self, scratch: ScanScratch<'_, S>) -> S;   @new
 ```
@@ -352,7 +353,7 @@ pub trait ScanUseCase: Send + Sync {  @f0219b3b3:crates/ryo/crates/engine/src/in
 
 ### 5c. What `open` and `scan` take
 
-- [ADV] `Prepared<'p> { programs, languages, unclaimed, paths }`. `programs: &Programs` is domain/programs' frozen set
+- [ADV] `ScanInputs<'p> { programs, languages, unclaimed, paths }`. `programs: &Programs` is domain/programs' frozen set
   (`Send + Sync`, perf row 13); `languages: &[ScanLanguage { connection, screens }]` holds every linked language in the
   load's order (`languages[n]` is `LanguageNumber` n, what `Programs::reads` is keyed by): its connection, the one shape of
   a linked language the language sheet settles (Appendix A 3.11), and application/screen's frozen screens for it (perf
@@ -484,8 +485,8 @@ the screen's `&self` port can be served the same way, once per relation, never p
   given fates in api.txt `# NO LONGER PUBLIC`; dropping the observer's per-step counts is decision 7.
 
 ### 5i. [ADV] Revised after the adversarial review (28 Nov; adversarial-review.md)
-- Applied here: `open` per worker for all languages (`Prepared.languages`, `ScanFile.language`, `Prepared.unclaimed`);
-  `Prepared.paths`; `EnabledRule.every_row`; the place columns of `RuleAnswer::Rows`; `CarriedInput.output:
+- Applied here: `open` per worker for all languages (`ScanInputs.languages`, `ScanFile.language`, `ScanInputs.unclaimed`);
+  `ScanInputs.paths`; `EnabledRule.every_row`; the place columns of `RuleAnswer::Rows`; `CarriedInput.output:
   CrossingOutput`; `FileRefusal::Relation` by `RelationName`; `ScanError::{NotDelivered, Walk}`; the impl's `Send`; the
   `TableFill` bound on the store's writer; store in IMPORTS (the language's visit writes into `&mut ryo_store::FileTree`).
 - Not applicable here, blocking on other sheets (adversarial-review.md "Needs other sheets"): operators' `FileBuffers`
@@ -494,6 +495,27 @@ the screen's `&self` port can be served the same way, once per relation, never p
   programs exposes no map from operators' `RelationInput` to the language's relation, the named relation or the project
   relation, nor the project relations a rule reads (the tip's `Bound.layout`); the tree read `implied_of`/`own_end` that
   locating uses is on neither `TreeRead` nor the store's `FileTree`.
+
+### 5s. System review (SYS 28 Nov)
+- **Rename.** `Prepared<'p>` is `ScanInputs<'p>` (shared vocabulary B2); `Prepared` names only the table's prepared shape.
+- **No copy after a fill (PM note, N7).** The sink `fill` writes into is the store's `WorkerWriter` (`S::Writer:
+  TableFill`); each column is taken from the store's spare (`TableFill::take`) and adopted by `column`. Nothing in
+  execute holds a column between the language and the store.
+- **B1** met: `FileBuffers::store`/`into_store` (operators). **B4** met: `FileBuffers::counts` -> `RunCounts`, read
+  before `ended()`, summed into `step_runs`/`nodes_made`. **B5** met: `Programs::input(RelationInput, language) ->
+  InputSource` (programs). **B9** met: `implied_of`, `own_end` on `TreeRead` (table).
+- **One scan per file for every request (lint L5).** `EnabledRule.request: RequestPlace` indexes `ScanFile.hosted:
+  &[&[S::Table]]`, so a file listed by several requests with different host rows is scanned once. `observe` and
+  `project_tables` stay per file (a file's project is its root's; requests over one root share it). Open: two requests
+  over different roots that list the same file scan it twice, as today.
+- **Split borrow (project V3, found again tracing the ten-worker path).** `ScanScratch::parts(&mut self) -> (&mut S,
+  &Dictionary)`: decoding answers and `receive` need the store and the worker's layer at once.
+- **Phase clocks (benchmarks A1).** `ScanCounters.clocks: ScanClocks { read_parse, screen, evaluate }`, thread CPU
+  seconds per file, filled only under `bench-hooks`.
+- **Send.** Nothing here crosses a thread: `ScanScratch` and `FileAnswers<S>` live on the job's thread. Lint packs each
+  `RuleAnswer::Rows` table with `TablePort::pack` before it leaves the job (row 18); project's `receive` packs the
+  carried inputs. `ProjectTablesPort<S>: Sync` holds because project's population is store-independent plain data (the tip's
+  `Layout` parts; `impl<S> ProjectTablesPort<S> for ProjectPopulation`), written into the worker's own store per file.
 
 ## 6. Proof it brings
 
@@ -512,7 +534,7 @@ the screen's `&self` port can be served the same way, once per relation, never p
 
 ## 7. Perf gains it carries
 
-From `perf-gains.tsv` (54 rows). Rows whose crate column names execute, then the three the brief marks at risk, then rows whose
+From `perf-gains.tsv` (57 rows since the perf-gains review, SYS 28 Nov; read at 54). Rows whose crate column names execute, then the three the brief marks at risk, then rows whose
 code sits in `visit` though another crate owns them.
 
 | Row | Gain (measured) | State | What in the draft keeps it |
@@ -527,7 +549,7 @@ code sits in `visit` though another crate owns them.
 | 41 | known-empty before the step; per-node data flat at plan load (26.49 -> 18.14) | live | Same: the flat per-node data is `PhysicalPlan`'s (operators), built once; the known-empty test is in `run`; `scan` adds no per-step crossing |
 | 47 | old engine stages 1-9 (228.6 -> 32.6) | lost | Its two ideas live on as rows 7 and 19, both kept (below and the screen sheet) |
 | 8 | pack lowered once per request (888 -> 586 M instructions) | live | **At risk.** `scan` takes rule ordinals into one prepared set, never a plan per rule; nothing in `open` or `scan` lowers |
-| 13 | one frozen prepared set for every worker (ten cores fastapi 3.62 -> 1.38 CPU-s; prep 1.637 against 0.351 s) | parked: 89d13a19e | **At risk.** `open(Prepared { programs, screens, .. }, store)` builds a worker's scratch from a shared, frozen set (`Programs::plan`, `Programs::symbols`, `Programs::reads`) and binds nothing: `bind`, `BoundRequirements::bind` with `run.sym`, `merged.add` and `Exec::new` (`:952-990`) are programs' `load` and screen's `prepare`; `open` holds no `&mut Programs`, so it cannot rebind. What is left per worker is request data only: the request's host tables made in the worker's store (`ScanFile.hosted`), which the tip also does per shard (`host(binding, &mut run)`, `:957`). [ADV] And one scratch per worker, not per language: one `FileBuffers`, one dictionary layer, one set of prepared shapes per worker; per-language scratches would have multiplied each by the languages a worker reads |
+| 13 | one frozen prepared set for every worker (ten cores fastapi 3.62 -> 1.38 CPU-s; prep 1.637 against 0.351 s) | parked: 89d13a19e | **At risk.** `open(ScanInputs { programs, screens, .. }, store)` builds a worker's scratch from a shared, frozen set (`Programs::plan`, `Programs::symbols`, `Programs::reads`) and binds nothing: `bind`, `BoundRequirements::bind` with `run.sym`, `merged.add` and `Exec::new` (`:952-990`) are programs' `load` and screen's `prepare`; `open` holds no `&mut Programs`, so it cannot rebind. What is left per worker is request data only: the request's host tables made in the worker's store (`ScanFile.hosted`), which the tip also does per shard (`host(binding, &mut run)`, `:957`). [ADV] And one scratch per worker, not per language: one `FileBuffers`, one dictionary layer, one set of prepared shapes per worker; per-language scratches would have multiplied each by the languages a worker reads |
 | 7 | file-local rules leave the cross-file phase; inputs released after the last reader (dagster 26.13 -> 22.12; 1,245 -> 477 MiB) | live | `Carried` holds only what the plan's cut says crosses; file-local rules answer in `RuleAnswer` and carry nothing. [ADV] Keyed by `CrossingOutput`, so equal crossings of several rules are carried once per file, as the tip's `identify` does; the first draft's per-(rule, input) key would have carried them once per rule |
 | 22 | columns and indexes once per file version (-5.6 s) | live | `scan` is called once per file version (aliases are lint's mapping); one frame per file serves every rule (`frame.get_or_insert_with`, `:1556`) |
 | 24 | one provider call per file (dagster 13.18 -> 12.33) | live | `scan` lends the file once (`reader.visit`, `:1621`); screen, fill and every rule read through that one lend |
@@ -642,7 +664,7 @@ CROSSED: per file
    bytes on dagster no worse than build 139).
 
 6. **Same-layer imports (review B10).** Example: `ScanUseCaseImpl::new(Sc: ScreenUseCase, R: RunUseCase)` and
-   `Prepared.screens: &Screens` name application/screen, and project's `CrossFileUseCase::receive(.., Carried<S>, ..)`
+   `ScanInputs.screens: &Screens` name application/screen, and project's `CrossFileUseCase::receive(.., Carried<S>, ..)`
    and its `impl ProjectTablesPort` name this crate; PLAN section 4 lets application import domain and outbound only,
    while `checks/check-graph.py` lets application import application. Why: the screen runs inside the file's lend
    (decision 1), and the cross-file hand-over must have one type on both sides (decision 3); removing the edges means
@@ -693,7 +715,7 @@ CROSSED: per file
   reader) with a fresh `Run` and pool share per shard; the draft opens one scratch per worker over every language, which
   lint's sheet already assumes ("`ScanUseCase::open` once"). Whether one worker scanning files of mixed languages costs
   more than the tip's per-language rounds (a larger `FileBuffers` touched, several readers open) is not measured.
-- **[ADV] `Prepared.unclaimed`.** That screen's `prepare` accepts a `ScreenLanguage` with no kinds for files no language
+- **[ADV] `ScanInputs.unclaimed`.** That screen's `prepare` accepts a `ScreenLanguage` with no kinds for files no language
   claims is assumed from the tip (screens kept per reader, `None` included), not checked on the screen sheet.
 - **Line and column location** is drafted inside `scan` because the tree is lent; whether `FindingCoordinates` needs more than
   the tree and bytes (`answer.rs:199`) is not checked.

@@ -7,6 +7,7 @@ copies out per column (`column_into`, `any_word`, `read_in_part`), `screen` thre
 `prepare` freezes its words into `Screens::symbols()`; `located` takes `&Screens`; `words()` is per position;
 decision 1 follows the operators listing. Findings and the needs on other sheets: `adversarial-review.md`. Lines it
 changed are marked [ADV].
+System review (28 Nov): every item it needed from other sheets is now listed (operators `PhysicalPlan::call`/`inputs`, so row 35 has its carrier; plan's step = node numbering; the four tree reads on `TreeRead`; execute's `ScreenFilePort` not generic), so `prepare` has typed steps; this listing is unchanged.
 
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. Every quote is one line, two spaces,
 `@rev:path:line`; all were re-checked with `git show "REV:PATH" | sed -n 'Np'` (section 11 gives the count).
@@ -362,6 +363,17 @@ On main, the three `presence` items leave `execution_domain` for `domain/operato
 | tip `2a207464c` | 271 (19 files, 6,882 lines without tests) | all private |
 | draft | **30** (+9 variants, +3 impls) [ADV: was 29, +10, +3] | |
 
+### 5s. System review (SYS 28 Nov)
+- Item 1 met: `PhysicalPlan::call(PlanNodeId) -> &OperatorCall` and `inputs(PlanNodeId) -> &[PlanNodeId]` (operators);
+  row 35 (pairs asked django 175,831 -> 111,944) has its carrier.
+- Item 3 met: plan promises step n = `PlanNodeId(n)` and `RelationInput(n)` = `Plan.relations[n]`; a crossing's
+  file-local origin steps are `Crossing.domain`/`ancestor`/`reach` (plan listing).
+- Item 4 met: `kinds_present`, `decoded_of`, `embedded_segments`, `starting_at`/`ending_at` on `TreeRead` (table).
+- Item 2 (execute): `ScreenFilePort` is named without `<S>` in the execute listing; `open` layers the worker's
+  dictionary from `Screens::symbols()`.
+- Programs' review asked whether `prepare` needs `&FrozenDictionary` beside `&Programs`: it does not take one
+  (`prepare(&Programs, &ScreenLanguage)`); the programs' frozen dictionary is read through `Programs::symbols()`.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
@@ -495,7 +507,7 @@ CROSSED: per file
    the gate and its report. **Recommend: execute owns applicability.**
 
 6. **Same-layer imports (review B10).** Example: execute's `ScanUseCaseImpl::new(Sc: ScreenUseCase, ..)` and its
-   `Prepared.screens: &Screens` import this crate, application -> application; PLAN section 4 allows application to
+   `ScanInputs.screens: &Screens` import this crate, application -> application; PLAN section 4 allows application to
    import domain and outbound only, while `checks/check-graph.py` allows it. Why: the screen is called from inside the
    file's lend (execute decision 1), so execute must name it; the alternative is a port execute declares and this crate
    implements, a trait with one implementation. What we get by ratifying: the drafts stand as written and the graph

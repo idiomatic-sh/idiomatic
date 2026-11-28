@@ -2,6 +2,7 @@
 STATUS: drafted (28 Nov; reviewed in review.md, not agreed)
 Revised after review.md (28 Nov): decision 3 now reads "no carried row crosses the cache; on a full scope hit the cross-file phase is not entered" with the warm and one-edit measurement as an owner decision (B6), execute's per-file refusal is `FileRefusal`, the symbols types take their revised names (`FrozenDictionary`, `DictionaryUseCase`), and the aim-3 list and the B10 decision are added.
 Adversarial review (28 Nov): `run` is once per lint call over every request with each request's files, `receive` takes the worker's store, the Send/Sync bounds and the per-request route (`per_file`) are restored, and the gaps only other sheets can close (execute's port, operators' cross-file frame, the store's sendable and joined tables) are listed in adversarial-review.md; changed lines are marked "ADV".
+System review (28 Nov): the Send contradiction is settled once on the table sheet (S3): hand-overs and cross-file answers are `S::Packed`, `run` opens one store per job from lint's opener, and no store crosses a thread; row 23's subject restriction has its lines (plan `Crossing.subject`, operators `PhysicalPlan::subject` + `PlanInputs::subjects`); the cross-file frame is `PlanInputs::phase`; `Reuse` (P4) stays open.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). B133 = f0219b3b3, cited
 only for the designed `engine` contract that existed on neither side. All reads through `git -C
@@ -480,6 +481,21 @@ phase's gains (section 7) are what is held and when it is released, not how it i
 | tip | 183 (section 3) | 0 public; private here, or moved to execute, programs, plan, store, corpus, symbols (api.txt `# NO LONGER PUBLIC`, line by line) |
 | drafted | 18 + 1 variant + 1 impl (ADV: +`CrossFileRequest`, `RequestNumber`, `ProjectPopulation::per_file`) | |
 
+### 5s. System review (SYS 28 Nov)
+- **Send (V2, decision 2; store S4; lint L7).** Settled on the table sheet: `TablePort::Packed: TableRead + Send + Sync`.
+  `receive` packs each carried table on the worker (`pack`, once per table, as the tip's `World::carry` copies it once
+  into a `CarriedBlock`); `Handover<S>` and `CrossFileAnswers<S>` hold packed tables; `run` takes `&St` (`St:
+  Fn(WorkerCount) -> S + Sync`) and each cross-file job opens its own store; joined inputs are read in place through
+  `PlanInputs::Input` or lent per job with `lend`. Decision 2 is answered: (R3a) is taken in the packed form.
+- **Row 23's subject restriction (P3).** Plan's `Crossing.subject` (at load) -> operators' `PhysicalPlan::subject`;
+  the phase inputs answer `PlanInputs::subjects()` with the admitted file subjects; `run` restricts the node. The
+  tip's run-time plan walk (`subject_scope.rs`) is not carried.
+- **Cross-file frame (V6).** Operators' `PlanInputs::phase()`; `PhaseInputs` answers `RunPhase::AfterLastFile`.
+- **V3, V4 (execute).** The split borrow: `ScanScratch` lends `(&mut S, &Dictionary)` through `FileBuffers::store` and
+  `Resources::symbols` (operators); `file_tables` gets the language through the `ScanFile` it is called from.
+- **Open:** P4 (`Reuse`, a seeded node result) has no line (no measured row of its own); decision 6 (`roots`) is the
+  operators sheet's.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
@@ -547,7 +563,7 @@ replay::batch_mode_with_workers(&readers(linked), manifest, output, None, worker
 No divan bench measures the phase on either side.
 
 ## 9. Checks
-IMPORTS: table, symbols, relations, operators, programs, execute, language, scheduler, corpus
+IMPORTS: table, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus
 CROSSED: per file
 
 - Directions: domain (`table`, `symbols`, `relations`, `operators`, `programs`), outbound (`language`, `scheduler`),
@@ -631,6 +647,12 @@ CROSSED: per file
    call (today private to execute); (B) cross-file rows leave unlocated and lint locates them, so `RuleAnswer::Rows` means
    two things. Why it matters: one meaning of a rule's answer; no file opened twice. **My pick: A**, the shared locate
    code placed where the owner names (it reads only bytes and a span).
+
+8. **(SYS) `Reuse`: a node result seeded across requests (P4).** Example: the tip's `exec.run_memo[i] = Some(table)`
+   (session.rs:217); operators' `FileBuffers` has no entry for it. Why: no perf-gains row measures it alone, and
+   carrying it adds a seeding call to operators that only this would use. What we get: a smaller operators surface;
+   row 23's measured subject restriction is carried (plan `Crossing.subject`, operators `subject`/`subjects`). Pick:
+   **not carried now; a perf bead measures it after the build** (system-review.md O4).
 
 ## 11. Not checked
 - Nothing was compiled or run. The draft's signatures are not type-checked: `ProjectPopulation<'a>` borrowing both

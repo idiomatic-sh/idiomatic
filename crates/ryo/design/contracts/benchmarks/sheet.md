@@ -12,6 +12,7 @@ and four items other sheets must add (the phase clocks the gate reads, `SourcePa
 observation input's fields through the SDK, core's allocation test); decision 1 now carries a byte-equality probe,
 G10-G12 are corrected, and the restored references were re-checked equal (adversarial-review.md). Lines changed by it
 carry (ADV).
+System review (28 Nov): A1 is met (execute's `ScanCounters.clocks` under `bench-hooks`; lint's `print_measurement` keeps the `CHECK_SESSION live` keys), A3 met (SDK re-exports `SourcePath`, `PrimaryFileRole`, `ObservationBindingName`, `ObservationColumn`; ryoql lists `BoundObservationInput`'s fields), A6 met (lint restores the whole-path allocation test), rows 55-57 have tool rows; A2 (replay receipts hash the executor's row format) stays open.
 
 Revisions: MAIN `f4ae3bd802`, TIP `2a207464c`. Product code is quoted `text  @rev:path:line`. Files in the evidence
 repository (`/workspaces/ryo-poc-evidence/next`) are cited as `path:line` with no `@`, because the quote checker reads
@@ -399,14 +400,14 @@ What it owes aim 1 is the measurement of every live row. Each live row of `perf-
 
 | Bar cell | Tool, after the draft unchanged | Live rows it holds |
 |---|---|---|
-| Python CPU and peak, one worker | `quiet-nine.py` with `vec` (django, pandas, fastapi, dagster) | 3, 6, 7, 24, 29, 31, 32, 33, 35, 36, 37, 38, 39, 41, 42, 43, 44, 45, 54 |
+| Python CPU and peak, one worker | `quiet-nine.py` with `vec` (django, pandas, fastapi, dagster) | 3, 6, 7, 24, 29, 31, 32, 33, 35, 36, 37, 38, 39, 41, 42, 43, 44, 45, 54, 56 (SYS 28 Nov) |
 | TypeScript and Rust CPU and peak | `quiet-nine.py` with `vec_ts`, `vec_rust` | 5 (hono), 11, 28 |
 | the Tastemaker check CPU and peak | `quiet-nine.py`/`landing-pairs.sh` with `tm check` | 1, 4, 5 (Go check), 9, 16, 17, 18, 19, 20, 21, 22, 23, 51, 52 |
 | ten workers | `quiet-nine.py` ten-core part | 54; parked 13 |
 | start-up | `startup-nine.py` (zero-file request; `tm --tm-batch` empty manifest) | 1, 6, 25, 40 |
 | warm, one edit, store size | `window-warm.py` (`vec --retain-findings`, `tm check` warm and edited) | 2, 14, 52; parked 53 |
-| counters only (no CPU cell) | `CHECK_SESSION` via `print_measurement` | 11, 12, 19, 20, 22, 49, 50 |
-| instructions | Callgrind, `price-line-run.py` | 8, 10, 30 |
+| counters only (no CPU cell) | `CHECK_SESSION` via `print_measurement` | 11, 12, 19, 20, 22, 49, 50, 55 (SYS 28 Nov: the Tastemaker check's admission counter) |
+| instructions | Callgrind, `price-line-run.py` | 8, 10, 30, 57 (SYS 28 Nov) |
 Every row's measurement goes through an image that names only the SDK after part 5 (d). Row 51's stat-family syscall
 count has no script I could find (its CPU share is the check's row).
 (ADV) What measurement may cost on the timed path: the images are built with `bench-hooks`, so whatever the hooks do is
@@ -442,6 +443,17 @@ This is the inventory sheet; every other sheet's part 8 points here. Where a she
   pub trait SchedulerPort: Send + Sync {  @2a207464c:crates/ryo/crates/benchmark/src/outbound/scheduler/interface.rs:4
   Arc::new(benchmark::outbound::scheduler::factory::threads()),  @2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/measure.rs:168
   ```
+
+### System review (SYS 28 Nov)
+- A1: `ScanCounters.clocks { read_parse, screen, evaluate }` (execute, filled under `bench-hooks`) and lint's
+  `print_measurement` keys `calls requests failed_calls prep admission read_parse first second project assembly`.
+- A3: `ryo::languages::{SourcePath, PrimaryFileRole}`, `ryo::query::{ObservationBindingName, ObservationColumn}`
+  (ryoql's one definition), `BoundObservationInput { name, columns, scope }` listed. A6: lint restores core's
+  `tests/allocation.rs` as its own. Derives: `Languages: Clone` and `LanguageConnection: Clone` are listed.
+- Rows 55-57 have tool rows (counters, Python CPU, Callgrind).
+- Open, A2: the tm replay receipts hash the executor's answer-row format; under the draft answers leave a job as lint's
+  findings and hand-overs as the store's `PackedTable`, so a receipt hashed over the old row format changes once. The
+  receipts are re-seeded at the build (one change, recorded), not kept byte-identical.
 
 ## 9. Checks
 IMPORTS: sdk, python, typescript, rust (the linter benches and the images; the `tm` image also the other six languages and Tastemaker); `tools/` sits outside the tree's directions; (ADV) a language's provider benches also language (its own contract), and the micro-benches their own crate

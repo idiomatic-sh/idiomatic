@@ -9,7 +9,10 @@
 # RelationsItem, Rows, RowWriter, FileId, AbsenceCause, Missing, OptionalCapability, UnknownName, Symbol,
 # KindVocabularies, LanguageName}; ryo_operators::{Demand, RenderRequests, RenderOutcomes} (they stay operators': review
 # section B, sheet decision 4); ryo_store::{FileTree, FileTreeWriter, KindSet} (outbound/store; sheet decision 2; a
-# same-layer import, sheet decision 7).
+# same-layer import, sheet decision 7). SYS 28 Nov: the import is one way only (the store no longer imports the language:
+# the tree's words `Implied`, `KindsPresent`, `EmbeddedSpan`, `EmbeddedText`, `EmbeddedRoot`, `SyntaxAcceptance`, `Diagnostic*`,
+# `TreeImpact` are now the table listing's); every tree call the nine make is on `TreeRead`/`TreeWrite` or inherent on
+# `FileTree`/`FileTreeWriter` (language review L5, languages A1); `FileTree` is Send + Sync (store listing).
 # The per-file names, settled by review B2: `Symbols` and `ByteSlice` here, `Symbol` and `NO_SYMBOL` in relations,
 # `NameText` the table's, `TextHash` in relations beside the cross-file name.
 # No layout word in any signature: NodeTable, NodeTableBuilder, FilledColumns, FactColumn are absent on purpose.
@@ -19,6 +22,7 @@
 # (Needs other sheets); the demand reaches every fill body; the language no longer owns a dictionary (`NumberedFile`
 # lends none), and its fixed names are a table of run ids (`FixedIds`); `syntax_error_rows`, `fixed`, `Noted` and the
 # names the nine languages write through this crate (section 4b) are listed; a named relation's rows go through a sink.
+# System review (28 Nov): the fill takes pooled columns (`TableFill::take`) and the row-3 rule is a doc line; `FileProject: Sync`; `Clone` for `Languages`/`LanguageConnection`; `Arc<L>`/`&L` forward `LanguagePort`; the store import is one way (lines say "SYS 28 Nov").
 
 # ---- 1. what a language implements: two traits, generic, never a trait object ----
 pub trait ryo_language::WalkUseCase: ryo_language::Fillers  [changed: absorbs ParseUseCase (11 methods) and FileRelations (4); no default bodies (Tastemaker rule, tip line 42)]
@@ -35,7 +39,7 @@ pub fn ryo_language::WalkUseCase::unknown_reasons(&self) -> &'static [ryo_relati
 pub fn ryo_language::WalkUseCase::uses_project(&self) -> bool  [changed: no default body; the one statement (FileRelations::uses_project goes)]
 pub fn ryo_language::WalkUseCase::walk(&self, ryo_language::WalkRequest<'_>, ryo_language::RelationNeeds<'_>, &mut ryo_store::FileTreeWriter<'_>, &mut Self::Scratch, &mut dyn ryo_language::FileVisit) -> Result<(), ryo_language::WalkError>  [changed: `builder: &mut NodeTableBuilder<'_>` becomes the store's writer of the tree (the same type moved, written through ryo_table::TreeWrite), handed in; the walk lends `finished()`]
 pub trait ryo_language::Fillers: Send + Sync + 'static  [changed: rows generic, words the run's Dictionary layer, demand the plan's; no default body]
-pub type ryo_language::Fillers::File<'f>: Send where Self: 'f  [perf]
+pub type ryo_language::Fillers::File<'f>: Send where Self: 'f  [perf: SYS 28 Nov: holds, since the store declares `FileTree: Send + Sync` (languages A2)]
 pub fn ryo_language::Fillers::<relation>(&mut Self::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<Row>) -> ryo_language::Fill  [changed: one per `Filled` relation, generated from the catalog; `&mut dyn Rows<Row>` becomes generic (no per-row dyn); `FileWords` becomes the run's Dictionary; `Wanted` becomes Demand]
 pub fn ryo_language::Fillers::absent(ryo_relations::Relation) -> Option<ryo_relations::AbsenceCause>  [perf]
 pub fn ryo_language::Fillers::completeness(&Self::File<'_>) -> ryo_language::FileCompleteness  [perf]
@@ -89,6 +93,10 @@ pub fn ryo_language::LanguageConnection::project(&self) -> &dyn ryo_language::Pr
 pub fn ryo_language::LanguageConnection::walk(&self) -> &dyn ryo_language::WalkEngine  [changed: the SDK's crate-private `walk_use_case()` / core's public field]
 pub struct ryo_language::LanguageBuild(pub Box<str>)  [changed: the SDK's (main), moved here; core's copy goes]
 pub struct ryo_language::Languages(pub Vec<ryo_language::LanguageConnection>)  [changed: the SDK's `Languages(pub Vec<Language>)`; implements LanguagePort in place of core's `LanguageUseCaseAdapter`]
+impl core::clone::Clone for ryo_language::Languages  [changed: SYS 28 Nov: the tip's SDK `Languages` derives it; each connection holds `Arc`s, so a clone shares (sdk review A8, benchmarks)]
+impl core::clone::Clone for ryo_language::LanguageConnection  [changed: SYS 28 Nov: as `Languages`]
+impl<L: ryo_language::LanguagePort + ?Sized> ryo_language::LanguagePort for std::sync::Arc<L>  [new: SYS 28 Nov: one list serves lint, project, validate and describe in one composition (cli review), as the scheduler listing's blanket impl]
+impl<L: ryo_language::LanguagePort + ?Sized> ryo_language::LanguagePort for &L  [new: SYS 28 Nov: an edge lends its `Languages` per call instead of cloning it (validate review N2)]
 pub trait ryo_language::WalkEngine: Send + Sync  [changed: the erased twin of WalkUseCase; absorbs ParseEngine (10 methods), NumberedVisit (3), FileRelations::{declarations, uses_project}]
 pub fn ryo_language::WalkEngine::absence_of(&self, ryo_relations::Relation) -> Option<ryo_relations::AbsenceCause>  [perf]
 pub fn ryo_language::WalkEngine::capabilities(&self) -> Vec<ryo_relations::OptionalCapability>  [perf]
@@ -111,7 +119,7 @@ pub fn ryo_language::NumberedReader::visit(&mut self, ryo_language::WalkRequest<
 pub struct ryo_language::NumberedFile<'a> { pub tree: &'a ryo_store::FileTree, pub words: &'a [ryo_relations::Symbol], pub fields: &'a ryo_language::FieldNames, pub completeness: ryo_language::FileCompleteness, pub notes: &'a ryo_language::Bytes, pub facts: &'a mut dyn ryo_language::FactSource }  [changed: `tree: &NodeTable` becomes the store's tree; `syntax` and `lexical` become one FileCompleteness; `facts: &mut dyn NumberedFacts` becomes FactSource; ADV 28 Nov: `fact_words` goes: the reader cleared it per file (`clear_words`, numbered.rs:128), so its ids meant nothing after the file and the run translated them (row 39's cache); the caller's own layer is passed to `fill`, `named` and `render`]
 pub trait ryo_language::FactSource  [changed: no default body]
 pub fn ryo_language::FactSource::completeness(&self) -> ryo_language::FileCompleteness  [perf]
-pub fn ryo_language::FactSource::fill(&mut self, ryo_relations::Relation, &ryo_operators::Demand, &mut ryo_symbols::Dictionary, &mut dyn ryo_table::TableFill) -> ryo_language::FactAnswer  [changed: `wanted: Wanted` becomes the plan's Demand; `words: &mut FileWords` becomes Dictionary; `out: &mut FilledColumns` (a column layout) becomes the table's object-safe sink; ADV 28 Nov: called at most once per relation per file (operators `PlanInputs::fill`), so nothing appends to an earlier fill; one `column` call per catalog column in catalog order, each column by value (an undemanded column handed empty, so a `ColumnNumber` is the same in every demand); each column's buffer comes from the sink's pool, never a fresh allocation (today's `spare` buffers, packet.rs:231; Needs other sheets: domain/table)]
+pub fn ryo_language::FactSource::fill(&mut self, ryo_relations::Relation, &ryo_operators::Demand, &mut ryo_symbols::Dictionary, &mut dyn ryo_table::TableFill) -> ryo_language::FactAnswer  [changed: SYS 28 Nov: each column is taken from the sink with `TableFill::take` (the store's pooled spare, room kept) and handed back by `column`, so no fill allocates per file per column (rows 24, 25, 37); a filler handed a `Demand` leaves an undemanded field at its default and never takes an undemanded column, which stays empty (row 3); `wanted: Wanted` becomes the plan's Demand; `words: &mut FileWords` becomes Dictionary; `out: &mut FilledColumns` (a column layout) becomes the table's object-safe sink; ADV 28 Nov: called at most once per relation per file (operators `PlanInputs::fill`), so nothing appends to an earlier fill; one `column` call per catalog column in catalog order, each column by value (an undemanded column handed empty, so a `ColumnNumber` is the same in every demand); each column's buffer comes from the sink's pool, never a fresh allocation (today's `spare` buffers, packet.rs:231; Needs other sheets: domain/table)]
 pub fn ryo_language::FactSource::fills_are_complete(&mut self) -> bool  [perf]
 pub fn ryo_language::FactSource::named(&mut self, ryo_language::NamedRequest<'_, '_>, &mut dyn ryo_table::TableFill) -> Result<ryo_language::FileRows, ryo_language::WalkError>  [changed: ParseError becomes WalkError; ADV 28 Nov: one named relation per call, rows into the sink (see `Fillers::named`)]
 pub fn ryo_language::FactSource::notes(&mut self, &ryo_store::FileTree, ryo_language::ByteSlice<'_>, &mut ryo_language::Bytes)  [changed: `&NodeTable` becomes the store's tree]
@@ -177,7 +185,7 @@ pub enum ryo_language::Recognition::Declines  [main]
 pub enum ryo_language::Recognition::Reads  [main]
 pub enum ryo_language::Spelling  [perf]
 pub enum ryo_language::SyntaxCompleteness  [main]
-pub trait ryo_language::FileProject  [perf]
+pub trait ryo_language::FileProject: Sync  [perf; SYS 28 Nov: `Sync`, so execute's `ScanFile.observe` and project's population can lend one `&dyn FileProject` to every worker (project V2); the tip's implementors hold no `Cell`]
 pub fn ryo_language::FileProject::entry(&self, &std::path::Path) -> ryo_language::ObservedEntryState  [perf]
 pub fn ryo_language::FileProject::roots(&self) -> Option<&[String]>  [perf]
 pub const ryo_language::UNAVAILABLE_CAPABILITY: &str  [perf]

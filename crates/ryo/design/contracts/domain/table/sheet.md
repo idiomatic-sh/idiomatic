@@ -2,6 +2,7 @@
 STATUS: drafted (28 Nov 2026; reviewed, not agreed). UNPROVEN until `domain/table/spike.md` records a pass.
 Revised after review.md (28 Nov): template headings and a CROSSED line, `TableFill::row` dropped (one `column` call per column, no per-row `dyn`), section 7 re-checked row by row against perf-gains.tsv with the aim-3 list, the false Asymptote claim replaced by the lock to add, the typed-cells question recorded for the spike, and the stale "no checks" notes rewritten.
 Adversarial review (28 Nov): the listing was the spike's variant A (+2.213% on dagster), so it now takes B's cursor and prepared shape and removes the three costs B left (a reader built per cell, the dedup read by cell, the writer's guessed room) with `Copy` readers that carry no shape, `TablePort::distinct` and a room on `write`; variant C must prove it (adversarial-review.md; changed passages are marked **ADV**).
+System review (28 Nov): this sheet now owns three things other sheets waited on: `TableFill::take` (the pooled column, settled once; rows 24, 25, 37), `TablePort::Packed` with `pack`/`lend` (the one sendable form of a table; rows 18, 23), and every tree call a reader or walker makes with the tree's own words moved down from the language, which breaks the language<->store cycle; `TableRead::Column` is renamed `Cursor` (section 5s; system-review.md).
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139).
 Read-only: `git show <rev>:<path>`. No checkout. Quotes are `@rev:path:line`.
@@ -133,8 +134,8 @@ columns and tables, -14 to -17%) kept behind one call — see section 7.
 
 ```
 pub trait TableRead {                                                  @new
-    type Column<'c>: ColumnRead where Self: 'c;                 // ADV: the spike's D1
-    fn column(&self, column: ColumnNumber) -> Self::Column<'_>; // ADV: once per column per set
+    type Cursor<'c>: ColumnRead where Self: 'c;                 // ADV: the spike's D1; SYS 28 Nov: renamed
+    fn column(&self, column: ColumnNumber) -> Self::Cursor<'_>; // ADV: once per column per set (SYS 28 Nov: `Cursor`, was `Column`)
     fn kind(&self, column: ColumnNumber) -> CellKind;           // ADV: replaces shape()
     fn rows(&self) -> RowCount;
     fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord;
@@ -355,6 +356,62 @@ fate `replaced-by: ryo_table::TableRead`.
 listing as a marked group with no home; this listing reads and writes `CellWord`s and a column's `CellKind` only.
 Decision 4 records the question and the review's recommendation.
 
+### 5s. System review (SYS 28 Nov)
+Settled here once for every sheet (system-review.md S1-S3; lines tagged "SYS 28 Nov" in api.txt):
+- **S1, the pooled column.** `TableFill::take(&mut self) -> Vec<CellWord>` lends the next spare column of the fill's
+  shape (cleared, room kept); the filler pushes into it and hands it back with `column(Vec<CellWord>)` by value. The
+  tip's spare is per relation and per worker (`Packet::spare`, packet.rs:157, :231); the store keeps it per
+  `Prepared`. Both calls are object safe, one per column: the `&mut dyn TableFill` crossing stays per column, never per
+  row, and no fill allocates per file per column (rows 24, 25, 37). The language, the store and execute follow this
+  line; execute's fill sink is the store's writer itself, so the copy of every column the adversarial review found
+  (execute N7) is gone.
+- **S3, the sendable form.** `TablePort::Packed: TableRead + Send + Sync + 'static` (read in place on any thread, no store needed), `pack(&mut self, &Table) -> Packed` once per
+  table that leaves a worker, `lend(&mut self, &Packed) -> Table` once per job per packed table. A worker's `Table`
+  stays not `Send` (the store's pools are thread-local); only `Packed` crosses the scheduler. Project's `Handover`
+  holds packed tables and its `run` opens one store per job; lint's `S` is not `Send` (store review S4, lint L7,
+  project V2). This is the carrier of row 18 (retained answer rows 329,091,157 -> 58,324,039 bytes; the tip's
+  `population::Words`, finding F7) and of row 23's shared population. UNPROVEN until variant C prices `lend`.
+- **S2, the tree.** One owner for the tree's contract: this listing (`TreeRead`, `TreeWrite` and their words); the
+  store owns the layout (`FileTree`, `FileTreeWriter`, concrete, implementing both, with every call also inherent).
+  Calls added, quoted from the tip:
+pub fn decoded_of(table: &NodeTable, id: Position) -> Option<NameText<'_>> {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1360
+pub fn embedded_segments(table: &NodeTable) -> impl Iterator<Item = EmbeddedSpan> + '_ {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1550
+pub fn implied_of(table: &NodeTable, id: Position) -> Implied {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1413
+pub fn is_token(table: &NodeTable, id: Position) -> bool {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1513
+pub fn kinds_present(table: &NodeTable) -> &KindsPresent {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1285
+pub fn own_end(table: &NodeTable) -> Position {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1481
+pub fn property_of(table: &NodeTable, id: Position, property: PropertyId) -> Option<NameText<'_>> {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1384
+pub fn starts(table: &NodeTable) -> &[u32] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1245
+pub fn ends(table: &NodeTable) -> &[u32] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1265
+pub fn syntax_error_count(table: &NodeTable) -> Count {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1451
+pub fn decoded_token(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:523
+pub fn diagnose_with_metadata(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:743
+pub fn embed(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:828
+pub fn enter_unlocated_node(builder: &mut NodeTableBuilder<'_>, kind: KindBits, field: FieldCode) {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:353
+pub fn node_property_fmt(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:653
+pub fn set_syntax_acceptance(builder: &mut NodeTableBuilder<'_>, acceptance: SyntaxAcceptance) {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:774
+  `starts`/`ends` become `starting_at`/`ending_at(Offset) -> &[Position]` (the probes execute's file version builds,
+  `by_start`/`by_end`, now inside the store's tree), so no raw column crosses. `classify_written_fields` (a closure
+  over the concrete tree, go only), `kind_codes` (a raw `&[u16]`) and `ordinal_of` (answers relations' `ChildOrdinal`)
+  stay inherent on the store's tree: their callers name the concrete `ryo_store::FileTree`. The words moved down
+  from the language with the tree, so the store imports no language type and the cycle (store S6, store decision 1)
+  is gone:
+pub enum Implied {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:192
+pub struct KindsPresent(pub Vec<PresenceWord>);  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:221
+pub struct EmbeddedRoot(pub Position);  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:246
+pub struct EmbeddedText<'a> {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:262
+pub struct EmbeddedSpan {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:384
+pub struct DiagnosticCode(pub &'static str);  @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/types.rs:31
+pub enum DiagnosticPhase {  @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/types.rs:35
+pub enum TreeImpact {  @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/types.rs:44
+pub struct DiagnosticMetadata {  @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/types.rs:58
+pub enum SyntaxAcceptance {  @2a207464c:crates/ryo/crates/language/src/domain/elements/types.rs:100
+  `Diagnostic<'a>` is new: what `syntax_error_rows` read from the store's private `diagnostics` field. `TreeRead` has
+  generic methods now (`embedded_segments`, `diagnostics`), so it is used statically only (every caller is already
+  generic or concrete: operators' `PlanInputs::Tree: TreeRead`, execute and the screen over the store's `FileTree`).
+  Whether the tree half becomes its own crate is decision 7.
+- **Rename (shared vocabulary B2).** `TableRead::Column<'c>` is `TableRead::Cursor<'c>`.
+
 ## 6. Proof it brings
 Short answer: **almost none carries, and the gap is the biggest risk on this sheet.** The concept's own tests
 are 2 case rows on main and 0 at the tip; everything that really exercises a table is a test of another
@@ -460,7 +517,7 @@ or programs. What each row needs from this listing (the tsv's `depends_on_in_the
 | 33 | live; languages/python, store | first half django 1.826 -> 0.703, dagster 3.878 -> 1.560 | "the tree writer takes nodes in one pass (child ids by parent)" | `TreeWrite` (`enter_node`, `token`, `leave_node`) is the one-pass writer, the tip's calls unchanged; implemented by the store's `FileTreeWriter` |
 | 37 | live; store, sdk, cli | jemalloc -14 to -17%; second-half allocations -67 to -73% | "tables released on the worker that made them (per-worker pools)" | `TablePort::release`; the pool and its size classes are the store's. **ADV:** `write(&Prepared, RowCount)` carries the room each site passes today (`empty_rows(.., n)`), columns taken at `write`; the spike's guessed room cost +0.16 B. `Table: Clone` keeps the table pool (`recycle::rc`) inside the store. Variant C measures it |
 | 39 | live; language, symbols | django 16.29 -> 13.93 CPU-s; native_get 229.2 M -> 12.5 M calls | "a language's reads cross as whole columns, one call per column" | `column_into` (read) and `TableFill::column` (fill), one call per column; no per-row `dyn` now that `TableFill::row` is gone |
-| 54 | live; store, scheduler | not isolated: dagster peak 1,257.5 -> 480.1 MiB (with build 78) | "the store's pool budget is divided among the active workers" | nothing here: the share is the store's (`Stores::worker`), the count the scheduler's. Recorded so the row has a line on every sheet it touches |
+| 54 | live; store, scheduler | ten workers, peak down 7 to 10% (fastapi 997 -> 933 MiB, dagster 3,140 -> 2,829; SYS 28 Nov: the one-worker 1,257.5 -> 480.1 MiB is row 7's, perf-gains review) | "the store's pool budget is divided among the active workers" | nothing here: the share is the store's (`Stores::worker`), the count the scheduler's. Recorded so the row has a line on every sheet it touches |
 | 42 (**ADV**) | live; operators | django 32.68 -> 24.82 CPU-s | "a kernel prepared once per step (n-ary union, antijoin)" | the antijoin's `knock` is generic over `R: TableRead` with cursors (spike B: antijoin_kernel 0.74 -> 0.69 B against the control); its output is one `gather` into a writer of the step's `Prepared` shape with the kept count as room, or the left shared (`Table: Clone`). Union is `append` plus `distinct`, not exercised by any spike ([union] NOT TESTED, 0.98% of dagster) |
 | 43 (**ADV**) | live; operators | django select 17.30 -> 16.73 s | "select prepared once per plan node" | `filter` reads a computed table by cursor (spike B: select_kernel 2.454 B, equal to the control); ksel_one projects with one `gather` and dedups with one `distinct` (the spike's dedup by `cell` cost +0.17 B); the step's `Prepared` shape and width are made at prep |
 
@@ -577,6 +634,15 @@ one `dyn` is `TableFill`, crossed once per column of a fill. `check-graph.py` co
    every compared row through `cell` (the spike: +0.17 B on dagster); in the store it is today's loop over the layout.
    What we get: one definition of the concept and no per-cell crossing; operators still decide when a step is a set.
    **Recommendation:** take it (applied on the listing), confirmed by variant C.
+
+7. **(SYS) Is the tree a second crate, `domain/tree`?** Example: this listing now carries two concepts, the table
+   (`TablePort`, `TableRead`, `TableWrite`, `TableFill`) and the tree of one file (`TreeRead`, `TreeWrite` with 27
+   calls and 11 words moved from the language, section 5s). Nothing in one reads the other: no tree call names a
+   table type and no table call names a tree word except `Position`, `Offset`, `Count`. Why: aim 3 (a perf change to
+   the tree's indexes should not reopen the table contract variant C is proving) and "one thing" per sheet. What we
+   get: `ryo_tree` beside `ryo_table` in `domain`, imported by store, language, operators, screen and execute; the
+   move is a prefix change on these lines, no signature changes. Pick: **yes, split**, at the build, after variant C
+   decides the table half.
 
 ## 11. Not checked
 Carried from the first draft, plus what this pass added. Nothing below is a claim; each line is a thing a

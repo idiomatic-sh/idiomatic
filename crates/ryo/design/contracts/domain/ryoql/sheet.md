@@ -2,6 +2,7 @@
 STATUS: drafted (28 Nov 2026; bead ryo-fmx3.1.13.23.4.7; reviewed, not agreed)
 Revised after review.md (28 Nov): defines the names other sheets used and nobody defined (B1: `ObservationName`, `Production` and its two names, `RyoQlQuery` as `QueryBundle` renamed with the SDK's constructors, `QueryModuleCatalog`, `QueryModuleSource`, `QueryBundleError`, `CatalogContent`), puts decision 1 to the owner as the review asks, ties it to B8, re-checks section 7 against perf-gains.tsv and adds the aim-3 list.
 Adversarial review (28 Nov): four blocking gaps fixed (the lint path could not reach a query's module catalog; `parse` was drawn from dead code and is split into `modules` and `rules` as the code does it; `CheckedQuery` lacked the parameter kinds and observations plan's `judge` needs; `RefusedQuery`'s fields were unlisted), row 45 added, and five changes other sheets need are listed in adversarial-review.md. Lines changed by it end in [adv].
+System review (28 Nov): it now defines `ObservationBindingName` and `ObservationColumn` (moved from lint), lists `BoundObservationInput`'s and `QuerySpan`'s fields and `ByteOffset`, restores `CheckUseCase: Send + Sync`, reads operator words through `ryo_operators::OperatorName::named`/`word` (no private copy) and `ParameterName` from operators.
 
 ## 1. Owns
 RyoQL text in, checked query out. One thing: reading RyoQL, whose steps are the syntax, the parse and the typed
@@ -322,6 +323,16 @@ Names other sheets used and no listing defined; each now has its line, all moved
   (row 8), digests a catalog once (row 10, `call_cache.rs:230-233`) and hands the catalog to `ParseUseCase::modules`.
   All three exist today as the SDK's crate-private `into_bundle`, `ModuleSources::identity` and `::sources`.
 
+### 5s. System review (SYS 28 Nov)
+- `ObservationBindingName(pub Box<str>)` and `ObservationColumn { name: ColumnName, kind: CellKind }` are defined here
+  (moved from inbound/lint), so `BoundObservationInput { name, columns, scope: StepScope }` lists its fields; lint and
+  the SDK import them (benchmarks A3b). IMPORTS gains `table` (`ColumnName`, `CellKind`).
+- `QuerySpan { start: ByteOffset, end: ByteOffset }`, `ByteOffset(pub usize)` (validate B2); `CheckUseCase: Send +
+  Sync` (validate B5).
+- The parser names operators through `ryo_operators::OperatorName::named`/`word` (describe adv 4); query_language's
+  private `operator_name`/`operator_named` go.
+- `PlanParameter.name` is `ryo_operators::ParameterName`.
+
 ## 6. Proof it brings
 - **Carried as they are:** syntax 3 tests / 28 rows and the winnow adapter's tests; catalog 3 / 3; describe 1 and its
   scenario; the front's harnesses (binding, checking 2, expanding 2, linking 2, remapping 2, rooting, validation 2,
@@ -386,7 +397,7 @@ it) [adv]; row 1 (plan and programs; ryoql only by staying off the lint path); t
   follows `plan_lowering` to the plan.
 
 ## 9. Checks
-IMPORTS: relations, operators
+IMPORTS: table, relations, operators
 CROSSED: per request
 - Directions: relations and operators are below ryoql in the agreed order. Today's wrong-way edges and their fix:
   ryoql -> plan through `kind_check/service.rs` (FinishPlan), `typecheck/keeper.rs` and `typecheck/use_case.rs`

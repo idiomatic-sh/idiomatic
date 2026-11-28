@@ -5,6 +5,7 @@ Adversarial review (28 Nov): load could not be built from plan's and operators' 
 per-rule refusals, relation numbering, several packs), so rule identity, observations and load-time refusals now use
 plan's types, `reads` covers an unclaimed file, the cut's keys and shared outputs are bound at load (`crossings`), and
 the calls load needs from plan and operators are listed in `adversarial-review.md`. Lines it changed are marked [ADV].
+System review (28 Nov): the input -> relation map is listed (`Programs::input` -> `InputSource`, resolved once at load from `Plan.relations[n]`), `ParameterName` is operators' one definition, and plan's per-rule faults and demands come from operators' `PhysicalPlan::refused`/`rule_demands`.
 
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. "X" below is `crates/ryo/crates/executor/src` at TIP.
 Every quote is one line, two spaces, `@rev:path:line`; section 11 gives how many were re-checked and how.
@@ -353,7 +354,7 @@ fn columns(&self, programs: &Programs) -> Vec<RuleColumns>;  @f0219b3b3:crates/r
   that `reads` could not: parameters are fixed by the load, relations are the file's, observations come from
   producers of the same load, so only host rows vary between requests of one load.
 - [ADV] `reads` takes `Option<LanguageNumber>`: the tip binds every program with `parser: Option<&L>` and a file no
-  language claims still runs the rules over filesystem relations; execute's `Prepared.language` is an `Option` too.
+  language claims still runs the rules over filesystem relations; execute's `ScanInputs.language` is an `Option` too.
 ```
 parser: Option<&L>,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:604
 executable: program.base_steps.iter().any(|(_, rel)| *rel == Some(l::Relation::FilesystemExecutable)),  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:683
@@ -392,6 +393,14 @@ let outputs = registry.identify(&projections, cut);  @2a207464c:crates/ryo/crate
 | B133 | `LoadUseCase` and 9 types used here (quoted in 5a, 5d) | trait and `LoadedRules`, `RefusedRule`, `Programs` carried, changed |
 | draft | **31** (+10 variants, +5 impl lines) [ADV: -`ObservedInput`, -`Producer`, -5 refusal variants, +`Plan`, +`crossings`, +`BoundCrossing`, +`BoundKey`, +`CrossingOutput`, +`TreeNeed::Render`] | |
 
+### 5s. System review (SYS 28 Nov)
+- `Programs::input(RelationInput, Option<LanguageNumber>) -> InputSource` with `Filled(Relation)`, `Named(RelationName)`,
+  `Project(RelationName)`, `Hosted(HostedNumber)`, `Absent`: resolved at load, per linked language, from plan's
+  `Plan.relations[n]` (plan now promises the numbering). Execute's private `PlanInputs` answers `facts`/`fill` from
+  it (execute B5).
+- Faults per rule and demands per rule (V4, V5) read operators' new `PhysicalPlan::refused` and `rule_demands`.
+- `ParameterName` is `ryo_operators::ParameterName` (one definition); `Parameter.name` names it.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
@@ -409,7 +418,7 @@ let outputs = registry.identify(&projections, cut);  @2a207464c:crates/ryo/crate
 | [ADV] `crossings` equal to the tip's per-worker `filters`/`identify` for every cut rule of the Ruff pack; nothing interned after `freeze` | none | **MISSING** |
 
 ## 7. Perf gains it carries
-From `perf-gains.tsv` (54 rows, sources checked by agent H), every row whose crate column names programs:
+From `perf-gains.tsv` (57 rows since the perf-gains review, SYS 28 Nov; read at 54, sources checked by agent H), every row whose crate column names programs:
 | Row | Gain (measured) | State | What in the draft keeps it |
 |---|---|---|---|
 | 1 | whole pack lowered in one call; partition indexes closed readers once (start-up 341.3 -> 317.9 ms) | live | `load` takes every pack of the call and calls plan's `lower` once; the cut is computed once inside it and read through `cut(rule)`, never per source or per file |

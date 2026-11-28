@@ -9,6 +9,7 @@ takes the job's active worker count over a non-`Send` store, the corpus is made 
 read inside the worker jobs, files are keyed by a content key made once per version, and the gaps lint cannot close
 alone (host tables per request in one scan, the language data for a load and a screen) are listed in
 `adversarial-review.md`. Changed paragraphs end in "(ADV 28 Nov)".
+System review (28 Nov): the store opener reaches project's `run` too (no store crosses a thread; hand-overs are packed, table S3), step 6 reads every file inside its job and step 2 keeps no bytes (corpus review 1), `Corpus` is `Given | Disk(CorpusListing)`, rule ids are query places from 1 as a promise, `print_measurement` keeps the seven-plus `CHECK_SESSION live` keys, and an `Unrunnable` rule's spanned refusal is composed at the SDK edge.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). B133 = f0219b3b3 (not
 needed here: main already has the designed lint use case). Read only with `git -C /workspaces/idiomatic-public-benchmark
@@ -274,7 +275,7 @@ function and keep `Box<dyn LintUseCase>`: one indirect call per `lint` call (ADV
    { id, reason }` with programs' sentence. The spanned wording the tip gets by calling the SDK's `validate`
    (entry.rs:200) is made by the SDK edge, which composes validate (validate sheet decision 3) (ADV 28 Nov).
 4. Once per language per call: `ScreenUseCase::prepare` with the language's `ScreenLanguage` (its `number`) (row 19).
-5. Number the call's distinct file versions (`FileId` n, `Prepared.paths[n]` its path; execute review) and, for each,
+5. Number the call's distinct file versions (`FileId` n, `ScanInputs.paths[n]` its path; execute review) and, for each,
    compute its enabled rules over the requests that list it (their `files`, `include`, `exclude` through corpus'
    `PathGlobsUseCase::select`, their source language), with `EnabledRule.every_row` for `rows`. A rule that reads no host
    relation (`Programs::reads(rule, language).hosted` empty) runs once for every request listing the file; a rule that
@@ -287,12 +288,12 @@ function and keep `Box<dyn LintUseCase>`: one indirect call per `lint` call (ADV
 6. `SchedulerPort::run`, one job per worker share (`min(workers, shards)` jobs): inside the job, `stores(active)` opens the
    job's store on its thread and it is dropped before the job ends (row 54; store review S3, scheduler review A2); make
    each request's host tables once per job in that store; `ScanUseCase::open` once for every language; per file, read
-   through `CorpusPort::read` (unless step 2 kept the bytes) and `scan`; decode the file's `FileAnswers` while the store
+   through `CorpusPort::read` inside the job (SYS 28 Nov: always; step 2 never keeps bytes: it compares corpus `Stamp`s, hashes only a file whose stamp moved and drops the bytes at once, so memory never scales with the workspace, as the tip reads inside each shard's `visit`, X/check_session.rs:996; corpus review 1, cache N2) and `scan`; decode the file's `FileAnswers` while the store
    and `ScanScratch::symbols` are live (execute decision 5): one `TablePort::read` per answer table, one
    `TableRead::column` cursor per column, `ColumnRead::at` per cell, generic, no reader built per cell (the table spike's
-   lesson, F8); hand each `Carried` to `CrossFileUseCase::receive` with the job's store; `close`. What leaves the job is
-   plain data (findings, counters, unread) and the job's `Handover` (ADV 28 Nov).
-7. Once: `CrossFileUseCase::run` over the workers' hand-overs, one `CrossFileRequest` per request with cross-file rules,
+   lesson, F8); hand each `Carried` to `CrossFileUseCase::receive` with the job's store (it packs the tables: `TablePort::pack`); `close`. What leaves the job is
+   plain data (findings, counters, unread) and the job's `Handover`, which holds `S::Packed` only, so nothing not `Send` leaves (ADV 28 Nov; SYS 28 Nov: table S3).
+7. Once: `CrossFileUseCase::run` over the workers' hand-overs with the same store opener `stores` (each cross-file job opens its own store; SYS 28 Nov), one `CrossFileRequest` per request with cross-file rules,
    `project_population` once per (root, authority, inventory), a rule read per file only where
    `ProjectPopulation::per_file` holds (project review V1, V5); decode its answers with its frozen dictionary (ADV 28 Nov).
 8. Before returning: write each scanned file's record with the cache's `RecordWriter` under a key over the scope key, the
@@ -393,6 +394,32 @@ table from the decoded findings.
 | tip core: lint 20, memory 3, row_sink 11 | 34 | the dead family gone; `FindingCoordinates` to execute; row sink to the command line |
 | tip SDK lint module | 38 | 26 types stay here or move to their concepts; 5 `pub mod`, `Linter`, the SDK's composition types stay in the SDK |
 | drafted | 63 items + 55 variants | — |
+
+### 5s. System review (SYS 28 Nov)
+- **Rule ids are a promise.** In `rows` and in every request, rules are numbered by their query place from 1 ("1", "2",
+  ..); an `Unrunnable { id, .. }` carries that id, so an edge finds the refused text (cli review, sdk A3). The spanned
+  refusal (`LintError::Rule { id, error }`) is made by the edge: it calls validate on the text of each `Unrunnable`
+  rule (compose at the edge; validate decision 3); lint gains no `refuse` part.
+- **`Corpus`** is `Given(Vec<CaseSource>) | Disk(ryo_corpus::CorpusListing)` (shared vocabulary B2); the SDK's re-export
+  follows.
+- **Bytes.** Step 2 never keeps a file's bytes; step 6 reads each file inside its job (corpus review 1). The cache's
+  digest is the cache's (corpus decision 3; cache sheet 5e corrected): corpus hands only `Stamp`.
+- **Send.** `S` is not `Send`; `St: Fn(WorkerCount) -> S + Sync` is called inside each scan job and handed to project's
+  `run`, which calls it inside each cross-file job. What crosses back to the coordinator is plain data and `Handover`s
+  of `S::Packed` tables (table S3). This settles L7 and store S4 once.
+- **Hosts per request (L5).** `EnabledRule.request` and `ScanFile.hosted: &[&[S::Table]]` (execute): one scan per file
+  serves every request listing it; step 5's "runs once per distinct host-row set" is that index.
+- **Measurement (benchmarks A1).** `print_measurement` prints the `CHECK_SESSION live` line with `calls requests
+  failed_calls prep admission read_parse first second project assembly`; `read_parse`, `first`, `second` are the summed
+  `ScanCounters.clocks` (filled under `bench-hooks`). Core's `tests/allocation.rs` (`lint-allocation-test`) is restored
+  as this crate's whole-path allocation test (benchmarks A6).
+- **Linked languages (L6).** Lint builds `ryo_programs::LinkedLanguage` and `ryo_screen::ScreenLanguage` from each
+  connection's existing `walk()` calls (`vocabulary`, `absence_of`, `includes_expansions`, `named_declarations`,
+  `source_words`); no new language call.
+- **Row 18.** Answers are decoded inside the job while the worker's dictionary layer is live (execute decision 5), into
+  findings that hold words and positions only, never the 16-byte tagged cell; hand-overs and cross-file answers are
+  the store's packed form. Whether the findings are as small as the tip's packed answer rows (58,324,039 bytes
+  retained on the measured run) is measured at the build (open).
 
 ## 6. Proof it brings
 

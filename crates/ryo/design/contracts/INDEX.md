@@ -2,9 +2,11 @@
 
 Generated 28 Nov from the sheets. Read in this order (dependency order). "Listing lines" counts `pub` lines above `# NO LONGER PUBLIC` in api.txt (trait members and enum variants count as lines). "Unproven": the sheet names a type of the table contract, which the table spike decides.
 
+System review (28 Nov, bead ryo-fmx3.1.13.23.4.76): [system-review.md](system-review.md) settles the cross-sheet contradictions once each (table S1-S3, programs' input map, operators' accessors, the renames); after it: quotes 1,645 / 0, types 597 / 0, graph 21 / 0, ledger 305 / 0. The table below predates it.
+
 Checks (all four over every sheet): quotes 1,510 / 0 failures; import graph 21 sheets / 0 failures; types 552 / 0 owned twice, 0 named-but-undefined; ledger 305 trait declarations (161 main, 144 tip) / 0 without a sheet and fate (17 rows still marked "named, to confirm").
 
-Supporting: [PLAN.md](PLAN.md) · [perf-gains.tsv](perf-gains.tsv) (54 changes) · [ledger.tsv](ledger.tsv) · [shared-vocabulary.md](shared-vocabulary.md) · [review.md](review.md) · [domain/table/spike.md](domain/table/spike.md) (the table spike)
+Supporting: [PLAN.md](PLAN.md) · [perf-gains.tsv](perf-gains.tsv) (57 changes; SYS 28 Nov) · [ledger.tsv](ledger.tsv) · [shared-vocabulary.md](shared-vocabulary.md) · [review.md](review.md) · [domain/table/spike.md](domain/table/spike.md) (the table spike)
 
 | Sheet | Bead | Owns | Listing lines | Decisions | Unproven | Status |
 |---|---|---|---|---|---|---|

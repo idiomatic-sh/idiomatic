@@ -21,6 +21,30 @@ crates they compose", but the SDK re-exports 35 domain, application and outbound
 `ryo_execute::ProviderFault`, `ryo_table::{CellKind, ColumnName, RowCount}`, twelve ryoql types). check-graph.py allows
 it. The owner needs to settle that row (see the review, N1).
 
+## System review (28 Nov, bead ryo-fmx3.1.13.23.4.76): owners settled and renames applied
+
+Applied in every listing that names them (lines tagged "SYS 28 Nov"); `check-types.py` passes (597 types, none defined
+twice, none named without a definition).
+
+| Name | Owner now | Was | Why |
+|---|---|---|---|
+| `TableRead::Cursor<'c>` | domain/table | `TableRead::Column<'c>` | B2: `Column` stays the catalog's word |
+| `PlanInputs::Input<'a>` | domain/operators | `PlanInputs::Rows<'a>` | B2: `Rows` stays the relations trait |
+| `ScanInputs<'p>` | application/execute | `Prepared<'p>` | B2: `Prepared` names only the table's prepared shape |
+| `Corpus::Disk(CorpusListing)` | inbound/lint (enum), outbound/corpus (`CorpusListing`) | `Corpus::{Listed, Walked}` | B2: one `Listed`/`Walked` |
+| `ParameterName` | domain/operators | domain/programs | ryoql (below plan and programs) names it; one definition |
+| `ObservationBindingName`, `ObservationColumn` | domain/ryoql | inbound/lint | `BoundObservationInput`'s fields; lint and the SDK import |
+| `QuerySpan { start, end }`, `ByteOffset` | domain/ryoql | listed without fields | validate builds `RefusedQuery` from them |
+| `TablePort::Packed`, `pack`, `lend` | domain/table (store: `PackedTable`) | no line | the one `Send` form of a table (store S4, lint L7, project V2; perf row 18) |
+| `TableFill::take` | domain/table | pending on the store | the pooled column (rows 24, 25, 37) |
+| `Implied`, `KindsPresent`, `EmbeddedSpan`, `EmbeddedText`, `EmbeddedRoot`, `SyntaxAcceptance`, `DiagnosticCode`, `DiagnosticMetadata`, `DiagnosticPhase`, `TreeImpact`, `Diagnostic` | domain/table (tree half) | the language, unlisted | the store's tree needed them: the language<->store cycle |
+| `InputSource`, `Programs::input` | domain/programs | no line | the input -> relation map execute reads |
+| `RunPhase`, `RunCounts` | domain/operators | no line | the cross-file frame; counts outside `profile` |
+| `ScanClocks`, `ThreadSeconds`, `RequestPlace` | application/execute | no line | phase clocks for the benchmarks; per-request host tables |
+
+`ChildOrdinal`, `EmbeddedMapping`, `NO_FIELD` stay relations'; the store now imports relations. The edges row (N1) is an
+owner decision on the SDK sheet (decision 7).
+
 ## Owned once, already
 
 Every type here is named by 3 or more other listings, plus the types the adversarial round added or renamed. "Every

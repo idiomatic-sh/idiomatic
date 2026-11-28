@@ -2,6 +2,7 @@
 STATUS: drafted (28 Nov; reviewed in review.md, not agreed)
 Revised after review.md (28 Nov): the full-scope-hit replay of the cross-file rules (decision 3) is part of the draft, not optional, and the warm and one-edit measurement before agreement is a new owner decision (B6).
 Adversarial review (28 Nov): the edge could not compose the port with lint's generic `Ca` (fixed by a `Box` forwarding impl), the scope key named a tree walk no port offers (replaced by the corpus's observed entries), and an unchanged rerun must write nothing (K's checksum skip, now in the contract); see adversarial-review.md. Changed lines start "ADV:".
+System review (28 Nov): the corpus-vs-cache contradiction is settled as corpus decision 3 says: corpus hands only `Stamp`, the content digest is this crate's (made only for a file whose stamp moved), and the whole-session store's stamp and observation types stay here (5e corrected); the SDK passes `Box<dyn CachePort>` to lint's generic `Ca`.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). K = ba657e79b (branch
 `claude/kept-cache-findings-only`, the third side the brief names: the small kept store, parked; merge base with the
@@ -361,7 +362,7 @@ call, so `dyn` costs nothing measurable here. `query run` keeps nothing: it comp
 |---|---|
 | K `load`, `publish`, `Writer`, `Reader`, `field`, the file form, `SCOPES` (about 220 lines) | here |
 | K `plan`, `remember`, `replay`, `execute`'s job split (about 400 lines) | inbound/lint |
-| K `dependencies_current` (file reads), the stamp and content digest | outbound/corpus, called by lint |
+| K `dependencies_current` (file reads), the stamp and content digest | SYS 28 Nov: the stamp is outbound/corpus's (`Stamp`); the content digest is this crate's (`KeyWriter`), hashed only for a file whose stamp moved, the bytes dropped at once (corpus decision 3); `SavedStamp`, `FileObservation`, `Observations`, `InputScope`, `RequestInputs` stay here |
 | K `tree` (a walk of the whole tree into the scope key) | ADV: dropped; lint records the corpus's `observed` entries in `whole` and re-observes them (5c) |
 | K `build_identity`; the tip's build-id read (`stored.rs:446-458`) | the edge (decision 2) |
 | K `take_not_file_local` (the session reports it) | domain/programs (`Programs::cut`: a rule with no cut is file-local) |

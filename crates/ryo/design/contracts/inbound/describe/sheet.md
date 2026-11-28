@@ -5,6 +5,7 @@ the review's `Join` fix) are settled as the review resolved them; `OperatorSumma
 Adversarial review (28 Nov): the operator pair is bounded `Send + Sync`, a reader's text resolves only to an operator
 the catalog lists (never `base`), owners and imports are corrected, and the build waits on operators adding
 `OperatorName::{named, word}` (adversarial-review.md; changed lines say "ADV").
+System review (28 Nov): item 1 is met (`ryo_operators::OperatorName::word`/`named` listed; the words byte-identical), item 3 (`RelationAnswer` fields) stays on the language sheet as open; nothing in this listing changed.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). Build 133 (f0219b3b3)
 was not needed: the concept is the same on main and the tip, file for file. Every path below is in
@@ -405,7 +406,7 @@ separately today). One check would do it; it belongs to the edges' sheets, raise
 
 ## 7. Perf gains it carries
 
-**None.** `perf-gains.tsv` has 54 rows; no row's `crate` column names `inbound/describe`, and no row's
+**None.** `perf-gains.tsv` has 57 rows (SYS 28 Nov); no row's `crate` column names `inbound/describe`, and no row's
 `files_on_the_tip` names any file of this concept (`grep` for `metadata`, `descriptions`, `use_cases/list`,
 `use_cases/describe`, `relation_lookup`, `resources/relation`, `resources/operator`, `query/describe`: no hit). Row by
 row that is the whole check.

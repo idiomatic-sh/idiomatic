@@ -358,6 +358,7 @@ Spike mode: planted bugs are computed or held by the compiler and greps, not bui
 | no guessed room | `write` ignoring `room`, or ksel_one passing `n` | greps `RowCount(0)` (select) and `RowCount(keep.len())` (antijoin); MECH writer and alloc |
 | the reader borrows only the table | `read(&'t self, ..)` back, needing blocks | the compiler (the code has no blocks and would not compile against a store borrow); grep: no bare `{` added in the three caller files, no `finding F3` |
 | no widening of row lists | `row_numbers` back, or `RowNumber(usize)` | greps `row_numbers` absent and `pub struct RowNumber(pub u32);` present |
+| the measured program is C | a stale build: img-c is the control's program | the three-sha assertion in the acceptance (scope review S6) |
 | static dispatch | `&dyn TableRead` | grep `dyn +Table(Port\|Read\|Write)\|ColumnRead`; the GAT also makes `TableRead` not object-safe |
 | findings unchanged | a gather dropping a row; `distinct` keeping too few | price.py gate on five workloads; each counted run's own output (fastapi equal to the archive, dagster to the adjudicated reference) |
 | nothing past the seam | `.cols` in antijoin_kernel.rs | grep |
@@ -416,7 +417,7 @@ PACK: TIP_TREE=/workspaces/idiomatic-target/ryo-redo-empty/tm-int/tip-2a207464c 
    `spc139b $L dagster` (parallel; about 20 min); BUILD `ctl 2a207464cebad3f30235abc5c9276de4bc6a1e9e` (`$T` was
    removed after round 1, so the target is cold: 10-20 min).
 2. **Commit 1, B's counters off:** `git revert --no-edit 787ebee244`. Proof: `git diff 03bc6b2660 HEAD` is empty.
-3. **Commit 2, variant C:** 2.3 and 2.6, exactly. Proof: it compiles in step 4's build (round 1's package-scoped
+3. **Commit 2, variant C:** 2.3 and 2.6, exactly. Commit 2 is made only after step 1's ctl BUILD has printed IMAGES-DONE (scope review S6: a commit older than the ctl build's units would let cargo keep the control's program). Proof: it compiles in step 4's build (round 1's package-scoped
    compile check of the executor first is allowed). No Tastemaker asset (commit 0 is empty and skipped).
 4. After the control build: BUILD `c <commit 2>` (about 2 min warm; round 1: 1 min 38 s to 2 min 06 s), GATE `c`. Then,
    in parallel: COUNT `spc-ctl $T/img-ctl` and `spc-c $T/img-c`, each on fastapi and dagster (about 20 min).
@@ -625,6 +626,7 @@ ksha, krev = one(rf'^COUNTER: {T}/img-cnt/vec sha256 ([0-9a-f]{{64}}) rev ([0-9a
 assert srev == C
 for d, s, rev in (("img-ctl", csha, "2a207464cebad3f30235abc5c9276de4bc6a1e9e"), ("img-c", ssha, C), ("img-cnt", ksha, krev)):
     assert sha(f"{T}/{d}/vec") == s and Path(T, d, "revision").read_text().strip() == rev, (d, "sha256 or revision differs")
+assert len({csha, ssha, ksha}) == 3, "img-ctl, img-c and img-cnt must be three different programs"  # scope review S6 (PM, 28 Nov)
 # the inputs: repointed at build/corpora, the restored checkouts pristine, build 139 equal to the archived references
 for c in ("fastapi", "django", "pandas", "dagster"):
     root = one(rf'^INPUTS {c} root=(\S+)$')
@@ -758,3 +760,57 @@ END ACCEPTANCE
   restored); build 139's dagster findings equal the adjudicated reference, which is the check the acceptance uses.
 - `finish::distinct`'s share: 0 by symbol on B's fastapi trace (inlined into its callers), a lower bound.
 - The `.cols` census at C (expected 188 in 34 outside the store; spike-c.md reports it).
+
+## Scope review
+
+Round 1 (bead ryo-fmx3.1.13.23.4.78). Checked against `briefs/table-spike-c-scope.md`, sheet.md, api.txt,
+adversarial-review.md "What the third spike variant (C) must prove", spike.md, scope-table-spike.md and its review JSON,
+and the branch `claude/spike-table-port` at 787ebee244 (read only). Recomputed with the acceptance's own parser on the
+first spike's kept traces: B against its control, dagster / fastapi, cell +0.567/+0.173, dedup -0.000/-0.026, writer
++0.103/+0.085, callers +0.020/+0.036, fact_view +0.009/+0.003, alloc +0.045/+0.083, paths -0.016/+0.106, routed
++0.690/+0.268, total +0.570/+0.447. All match section 1 and H1-H9 exactly. Rows sum to `summary:`, and `summary:`
+falls in the first 8192 bytes. About 10 s per pair of traces, so the 600 s limit holds.
+
+- S1 PASS: The gain is named against api.txt:8 (the listing is UNPROVEN) and the adversarial list. B's +0.465%/+0.494% are cited (spike.md:1). The cost is about 75 min. The inputs blocker is closed and verified: the four `.root` and `.files` under `build/corpora`, the three checkouts with porcelain 0, and fmx77-restore-{django,pandas,fastapi} with equal and archived_equal true.
+- S2 PASS: The Structure tree, Interfaces block and Logical flow (with primitives) are present and match the code at 2a207464c, 03bc6b2660 and 787ebee244. The copy sweep covers every concept C changes. B names RowNumber, row_numbers and the port only in the five files listed.
+- S3 PASS: The public surface is given as signatures. Fields are private, Store is a ZST, and `rows_of` is the only free function. The design compiles in principle against this table_store.rs and its callers. `Fact` and `fact_view::Column` are already `#[derive(Clone, Copy)]` (fact_view.rs:20, :149). `Table` derives Clone (finish.rs:147). `RowCount(pub usize)`. The executor sets `unsafe_code = "warn"` and `unfulfilled_lint_expectations = "deny"`, so `#[expect(unsafe_code)]` is fulfilled. A GAT reader from `read(&self, &'t Table)` does not hold the store, so the three F3 blocks can go. `Table::with(..)` is `with_rows(..,0)` (finish.rs:223-224) and `Exec::empty` is `with_rows(schema names, tys, 0)` (finish.rs:1947-1955), so the pinned bodies match the tip. `tm check` does not apply; the scope says why.
+- S4 PASS: It states what moves, what is deleted and what stays. `finish::distinct` stays as a copy that already exists (NOT TESTED [distinct_interp]), not a second path added.
+- S5 PASS: The replace list is table_store.rs only and the add list is union_kernel.rs only. The census was re-verified: 196 `.cols` lines in 35 files at 03bc6b2660, 8 of them in table_store.rs.
+- S6 FAIL: The acceptance can PASS a wrong result when img-c is the control's program. images.sh extracts `git archive REV` (each file's mtime is the commit time) into the shared `$T/out/src` and `$T/target`. Step 1 starts the cold ctl build "at once" while steps 2-3 make commit 2. If commit 2's time is earlier than the start of the ctl build's workspace units, cargo's mtime freshness check keeps them, and BUILD c copies the control's vec with `revision` = C. The acceptance never compares the three sha256 values. So COUNT C equals the control, every MECH line is IN, CROSSED (from the later cnt build) is right, and RESULT is PASS. Fix, in three places: (1) In the acceptance's python, after the sha/revision loop, add `assert len({csha, ssha, ksha}) == 3, "img-ctl, img-c and img-cnt must be three different programs"`. (2) In section 3, step 3, add "commit 2 is made only after step 1's ctl BUILD has printed IMAGES-DONE". (3) In 2.9, add the row "the measured program is not C (a stale build) | the three-sha assertion".
+- S7 PASS: The cheapest holds come first: the compiler (`Copy`, E0204, generics, private fields), then the acceptance greps. The two reviewer-only boundaries are argued. No Tastemaker asset.
+- S8 PASS: The criteria are met or argued by number.
+- S9 PASS: The commands exist as cited. price-line-run.py writes `cg.unequal-findings` (the raw findings) only when the run differs from its oracle. That oracle is the g59latest63 archive, so fastapi is "no file" and dagster's file is byte-compared to the adjudicated findings. price.py gate writes `runs/<tag>-<w>-gate.json` with equal, archived_equal, returncode and diagnostics. The greps do not fail falsely on the tip: `sort_unstable_by` appears only at select_kernel.rs:1147, there is no `unsafe` in the caller files, and `git grep -E -- PAT REV -- PATH` works. Hard rules hold: commits only on the local spike branch, no push (the acceptance checks remote and upstream), no deletes by the builder (the PM deletes by exact path), and writes only to evidence, runs and `$T`.
+- S10 PASS: Spot-checked and holding: `empty_rows` at finish.rs:1952, `rc` at recycle.rs:104, `return l.clone();` at antijoin_kernel.rs:217, table_store.rs@03bc6b2660:22/:83/:195, select_kernel.rs@03bc6b2660:1180/:1185, select_kernel.rs@2a207464c:1110/:1114/:1138/:1147/:1172, finish.rs:2058/:3002/:3720, spike.md CROSSED dagster (write 755,324, owned_cell 76,843,511, fact_cell 30,296,803), and no spk139b dagster trace. The mechanism table was reproduced exactly.
+
+Notes for the builder (they do not change the verdict):
+1. NOISE does not prove two runs: a copied spc139a trace passes as spc139b. Add `assert` that the `pid:` lines of the two build 139 traces differ, for each bench.
+2. The gate JSONs record no image. django, pandas and cases equality for img-c and img-cnt rests on running GATE with `ONE_PATH_IMAGES=$T/img-ARM` exactly as written. fastapi and dagster are bound through the Callgrind `cmd:` line.
+3. 2.8's claim that the groups are robust to inlining does not hold across groups. The tip's ksel_one gather loop counts in `dedup`; C's `<Writer as TableWrite>::gather` counts in `writer` unless it is inlined. If dedup and writer move by opposite amounts, attribute that to inlining and read `routed`.
+4. The acceptance checks `.root` only. All four `.files` point under `build/corpora` today (checked).
+5. With `Bufs::seen` gone, `use rustc_hash::FxHashSet;` in select_kernel.rs is unused (a warning): delete it.
+6. The bare-`{` grep fails falsely if a caller function gains a `where` clause. Keep bounds inline, as B does.
+
+VERDICT: FAIL
+
+## Scope review (round 2)
+
+Round 2 (bead ryo-fmx3.1.13.23.4.78). Re-graded S6 and checked that the PM's three edits broke nothing else. The
+acceptance between `ACCEPTANCE:` and `END ACCEPTANCE` passes `bash -n`, and its embedded python (174 lines) byte-compiles.
+Neither was run. `csha`, `ssha` and `ksha` are bound before the new assertion (lines 623-625). `IMAGES-DONE` is echoed
+by images.sh at 2a207464c and 787ebee244 (line 44), so step 3's wait can be followed. Rows other than S6 carry forward
+from round 1 unchanged; the edits touch only S6's content.
+
+- S1 PASS: carried from round 1 (gain against api.txt:8 and the adversarial list, cost about 75 min, inputs verified).
+- S2 PASS: carried from round 1 (Structure, Interfaces and Logical flow present and match the cited code; copy sweep complete).
+- S3 PASS: carried from round 1 (surface as signatures, private fields, Copy readers, pinned bodies match the tip).
+- S4 PASS: carried from round 1 (moves, deletes and stays stated; `finish::distinct` is an existing copy, not a new path).
+- S5 PASS: carried from round 1 (replace list table_store.rs, add list union_kernel.rs; census re-verified).
+- S6 PASS: The stale-build false PASS is closed in all three places. (1) The acceptance asserts `len({csha, ssha, ksha}) == 3` right after the sha/revision loop, so a control vec copied as img-c fails. (2) Section 3 step 3 makes commit 2 only after the ctl BUILD prints IMAGES-DONE, so the archived sources are newer than the ctl units and cargo rebuilds. (3) 2.9 has the row "the measured program is C | a stale build | the three-sha assertion". The other mutation rows and the BDD block are unchanged from round 1.
+- S7 PASS: carried from round 1 (compiler first, then acceptance greps; reviewer-only boundaries argued; no Tastemaker asset).
+- S8 PASS: carried from round 1 (criteria met or argued by number).
+- S9 PASS: carried from round 1. The edits keep the acceptance parseable (bash -n and python compile both clean). Step 3's wait adds no conflict, because step 4 already followed the control build.
+- S10 PASS: carried from round 1 (spot-checks hold).
+
+Notes for the builder: round 1's notes 1-6 still apply.
+
+VERDICT: PASS
