@@ -338,6 +338,17 @@ Settled here once for every sheet (system-review.md S1-S3; lines tagged "SYS 28 
 The listing's two `Option<` returns were tree reads (`decoded_of`, `property_of`); their named answers `TokenText` and
 `PropertyText` moved with them to `domain/tree` (its sheet 5e). The table listing has no `Option` in a public line.
 
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+No bare primitive, `Option` or `Arc` is left in a public line (owner: "no public contracts have plain types").
+
+- `Shape.columns: Vec<ShapeColumn>` with `ShapeColumn { name, kind }` in place of `Vec<(ColumnName, CellKind)>` (`no-bare-tuples`, V10); same order; a caller writes `ShapeColumn { name, kind }` where it wrote `(name, kind)`.
+- Rows V55 (`TablePort` has no adapter in its own crate) and V60 (its four handle traits beside it) of tm-violations.md are PENDING: logic-crate pattern; the listing keeps its shape for them.
+
+**Files (TM 28 Nov).** Pending: owner, 28 Nov, "for the logic only crates we need to have a tiny set of design primitives";
+this crate is one of the eight logic-only crates, whose file layout and the rows that depend on it (use-case, port, interface and
+import-direction rules, placement of types) a separate pass decides. Nothing here is placed in nu-hex folders.
+
 ## 6. Proof it brings
 Short answer: **almost none carries, and the gap is the biggest risk on this sheet.** The concept's own tests
 are 2 case rows on main and 0 at the tip; everything that really exercises a table is a test of another

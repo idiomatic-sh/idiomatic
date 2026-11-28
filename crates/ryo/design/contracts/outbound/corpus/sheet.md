@@ -410,6 +410,37 @@ let read = std::io::Read::take(&file, before.size.0.saturating_add(1))  @f4ae3bd
 for group in by_path.values() {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:996
 ```
 
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+Every line obeys the rules of tm-rules.md that reach this crate (`crate-corpus`, `nu-hex-corpus`, `idiomatic-rust`; tm-entries.md):
+rows V13, V26, V41, V63, V64, V67 (corpus' part) and V75 FIXED.
+
+- **Path globs are a port** (V26, V41, V64): `PathGlobsPort` (`compile`, `parse`, `select`, unchanged) with one adapter,
+  `PathGlobsGlobsetAdapter` in `src/outbound/path_globs/adapters/globset/adapter.rs`, built by `ryo_corpus::outbound::path_globs::factory::globset()`; its contract
+  sits beside the port (`ryo_corpus::outbound::path_globs::fixtures::contract::check`, was `ryo_corpus::fixtures::globs::check`). A port may offer several calls;
+  lint holds it as `Arc<dyn PathGlobsPort>`.
+- **Two corpus adapters** (V63): `CorpusIgnoreAdapter` and `CorpusMemoryAdapter`, pub(crate); `ryo_corpus::outbound::corpus::factory::ignore(..)` and
+  `ryo_corpus::outbound::corpus::factory::memory(..)` return `impl CorpusPort`; the public `CorpusAdapter` goes. No flat factory (`factory-calls`, V67).
+- **`PathGlobsError`** in the port's `errors.rs` (one enum, `PathGlobsError::Refused { glob: GlobText, reason: GlobRefusal }`), since a
+  `<Name>SchemaError` name is written only in a `schemas.rs` (`schema-confined`) and the port's calls return it.
+- **`TryFrom<GlobText> for Glob`** in `src/outbound/path_globs/schemas.rs` (`validation-at-edges`, V75); `AsRef<str>` goes.
+- **No bare text, integer or `Arc`** (V13; errors too, owner): `CorpusError` names the `FilePath` and an `InputReadFailure`;
+  `FileIdentity { device: DeviceNumber, inode: InodeNumber }`; `CorpusFile.bytes` and `FileVersion.bytes` are `FileBytes`, which keeps the
+  tip's sharing behind a private field (perf row 50) and lends `bytes() -> ByteSlice`.
+
+**Files (TM 28 Nov).**
+- `src/lib.rs`: `pub mod outbound;` and the flat re-exports of the two ports, the types and the errors.
+- `src/outbound/corpus.rs`, `corpus/interface.rs` (`CorpusPort`), `corpus/types.rs` (`CorpusEntry`, `CorpusFile`, `CorpusInput`, `CorpusInventory`,
+  `CorpusListing`, `ExecutablePermission`, `FileIdentity`, `DeviceNumber`, `InodeNumber`, `FileOrigin`, `FileSize`, `FileVersion`, `InputReadFailure`,
+  `ListedNumber`, `Nanoseconds`, `PathStat`, `SkippedDirectories`, `Stamp`, `StampedEntry`), behaviour value `corpus/types/file_bytes.rs` +
+  `file_bytes/value.rs` + `file_bytes/value_test.rs` (`FileBytes`), `corpus/errors.rs` (`CorpusError`), `corpus/factory.rs` (`ignore`, `memory`),
+  `corpus/adapters.rs`, `corpus/adapters/{ignore,memory}/adapter.rs` + `adapter_test.rs`, `corpus/fixtures/fake.rs` (`CorpusFake`),
+  `corpus/fixtures/contract.rs` (`check`).
+- `src/outbound/path_globs.rs`, `path_globs/interface.rs` (`PathGlobsPort`), `path_globs/types.rs` (`Glob`, `GlobText`, `GlobRefusal`, `PathGlobs`),
+  `path_globs/errors.rs` (`PathGlobsError`), `path_globs/schemas.rs` + `schemas_test.rs` (`TryFrom<GlobText> for Glob`), `path_globs/factory.rs`
+  (`globset`), `path_globs/adapters.rs`, `path_globs/adapters/globset/adapter.rs` + `adapter_test.rs`, `path_globs/fixtures/fake.rs` (`PathGlobsFake`),
+  `path_globs/fixtures/contract.rs` (`check`).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

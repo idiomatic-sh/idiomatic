@@ -326,6 +326,17 @@ and the language sheet said (relations sheet section 11).
 | tip, language `facts` | 11 | 10 map onto the draft (decision 3 (A), Made 28 Nov) (`base_count` -> `base().count()`, `base_changed` -> `same`) **[adv]**; `fixed` stays in language |
 | draft | **18** (+5 impl lines, 2 variants) **[adv]**, OWNER 28 Nov `TextLookup` | |
 
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+No bare primitive, `Option` or `Arc` is left in a public line.
+
+- `FrozenDictionary::same -> BodyMatch { Shared, Separate }` in place of `bool` (`no-bare-bool`, V9).
+- Rows V22, V28, V39, V40, V53, V54, V83 (the use-case traits implemented by data types, their root re-export and the inherent calls) of tm-violations.md are PENDING: logic-crate pattern; the listing keeps its shape for them.
+
+**Files (TM 28 Nov).** Pending: owner, 28 Nov, "for the logic only crates we need to have a tiny set of design primitives";
+this crate is one of the eight logic-only crates, whose file layout and the rows that depend on it (use-case, port, interface and
+import-direction rules, placement of types) a separate pass decides. Nothing here is placed in nu-hex folders.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

@@ -5,8 +5,8 @@
 # Quotes with @<rev>:<path>:<line> are in the sheet, sections 2, 3 and 5; this listing carries only the tag.
 # Types named from other sheets (never redefined here): ryo_language::{LanguageConnection, WalkUseCase, ProjectUseCase,
 # FileFacts, WalkError, FactAnswer, FixedNamesError} and ryo_language::contract::{Fixtures, ConfiguredFixture}
-# (outbound/language, the kit now on its listing); ryo_relations::{Relation, Column}; ryo_table::{Count, CellKind} and
-# ryo_tree::{FileTree, KindSet} (domain/tree, Made 28 Nov); ryo_symbols::Dictionary (the run's layer;
+# (outbound/language, the kit now on its listing); ryo_language::{Relation, Column}; ryo_language::{Count, CellKind} and
+# ryo_language::{FileTree, KindSet} (domain/tree, Made 28 Nov); ryo_language::Dictionary (the run's layer;
 # symbols decision 3, Made 28 Nov: one dictionary; no `FileWords`).
 # Paths name the DEFINING crate so the listings can be checked by machine; a language crate imports `ryo_language` alone
 # and reaches every relations, table, symbols, operators and store name through its re-exports (the language listing's
@@ -14,11 +14,12 @@
 # STATUS: drafted, revised after review.md (28 Nov). Not agreed by the owner.
 # Adversarial review (28 Nov, adversarial-review.md): python's walk fixtures take the language's FixedIds (a walk
 # request cannot be made without them) and `walk_words` answers them; lines changed by it say "ADV" in their tag. The
-# fixtures and the restored benches also need ryo_language to re-export ryo_symbols::FrozenDictionary,
-# ryo_operators::ColumnSet and ryo_table::ColumnNumber, and the store to list the tree calls `ordinal_of`, `own_end`,
+# fixtures and the restored benches also need ryo_language to re-export ryo_language::FrozenDictionary,
+# ryo_operators::ColumnSet and ryo_language::ColumnNumber, and the store to list the tree calls `ordinal_of`, `own_end`,
 # `kinds_present` (Needs other sheets). Also named: ryo_language::FixedIds (outbound/language).
-# A language implements ryo_language::WalkUseCase (with Fillers, through ryo_language::fills!) and
-# ryo_language::ProjectUseCase; those impls are not listed here (they are the outbound/language contract).
+# A language implements ryo_language::inbound::use_cases::walk::interface::WalkUseCase (with Fillers, through ryo_language::fills!) and
+# ryo_language::inbound::use_cases::project::interface::ProjectUseCase; those impls are not listed here (they are the outbound/language contract).
+# TM 28 Nov (bead .104): the two contracts are named by their full paths (`ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`); every fixture line names its words through `ryo_language::` (a language depends on the language crate alone: V89), and no fixture keeps a bare primitive or tuple (owner: no exemption for fixtures): `FixtureText`/`FixtureRefusal`, `GrownSource`, `DeclaredKey`, `WalkWords`, `WalkedRows`, `SourcePath`/`ByteSlice`, `Count`, and rust's `Matched` an enum. Files: sheet section 5t.
 
 # ---- 1. the product surface: what an edge links (15 items) ----
 pub fn ryo_css::linked() -> ryo_language::LanguageConnection  [changed: was `-> ryo::languages::Language` (the SDK's); made by ryo_language::link!(name, walk: .., project: ..), the `parse:` argument gone]
@@ -50,40 +51,40 @@ pub fn ryo_typescript::linked() -> ryo_language::LanguageConnection  [changed: a
 # ---- 2. test support, behind the `fixtures` feature: the same three calls in all nine ----
 pub mod ryo_css::fixtures  [main]
 pub fn ryo_css::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_css::fixtures::walk() -> impl ryo_language::WalkUseCase  [new]
+pub fn ryo_css::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [new]
 pub mod ryo_go::fixtures  [main]
 pub fn ryo_go::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_go::fixtures::walk() -> impl ryo_language::WalkUseCase  [changed: was `fixtures::contracts::parse() -> impl languages::Parse`]
+pub fn ryo_go::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was `fixtures::contracts::parse() -> impl languages::Parse`]
 pub mod ryo_html::fixtures  [main]
 pub fn ryo_html::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_html::fixtures::walk() -> impl ryo_language::WalkUseCase  [new]
+pub fn ryo_html::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [new]
 pub mod ryo_json::fixtures  [main]
 pub fn ryo_json::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_json::fixtures::walk() -> impl ryo_language::WalkUseCase  [new]
+pub fn ryo_json::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [new]
 pub mod ryo_markdown::fixtures  [main]
 pub fn ryo_markdown::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_markdown::fixtures::walk() -> impl ryo_language::WalkUseCase  [new]
+pub fn ryo_markdown::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [new]
 pub mod ryo_python::fixtures  [main]
 pub fn ryo_python::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_python::fixtures::walk() -> impl ryo_language::WalkUseCase  [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]
-pub fn ryo_python::fixtures::walk_with_settings(ryo_python::settings::PythonParserSettings) -> impl ryo_language::WalkUseCase  [changed: was the crate-root `walk_with_settings`]
+pub fn ryo_python::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]
+pub fn ryo_python::fixtures::walk_with_settings(ryo_python::settings::PythonParserSettings) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was the crate-root `walk_with_settings`]
 pub mod ryo_rust::fixtures  [main]
 pub fn ryo_rust::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_rust::fixtures::walk() -> impl ryo_language::WalkUseCase  [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]
+pub fn ryo_rust::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]
 pub mod ryo_toml::fixtures  [main]
 pub fn ryo_toml::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_toml::fixtures::walk() -> impl ryo_language::WalkUseCase  [new]
+pub fn ryo_toml::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [new]
 pub mod ryo_typescript::fixtures  [main]
 pub fn ryo_typescript::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_typescript::fixtures::walk() -> impl ryo_language::WalkUseCase  [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]
+pub fn ryo_typescript::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]
 
 # ---- 3. test support of one language: python (its conformance, manifest and fillers workloads) and rust ----
-pub fn ryo_python::fixtures::configuration::select(&str) -> Result<ryo_language::contract::ConfiguredFixture, String>  [changed: OWNER 28 Nov no Option: was `-> Result<Option<ConfiguredFixture>, String>`, `None` when the fixture declares no target-version; that case is the language's default settings (`Latest`, what `linked()` builds), so it answers `linked_with_settings(PythonParserSettings::default())` and every fixture gets a language; ConfiguredFixture is the conformance kit's, moved from the SDK]
-pub fn ryo_python::fixtures::contracts::pep621() -> impl ryo_language::ProjectUseCase  [changed: `impl languages::Project` is the language contract's trait, named directly]
-pub fn ryo_python::fixtures::contracts::pip() -> impl ryo_language::ProjectUseCase  [changed: as pep621]
-pub fn ryo_python::fixtures::contracts::pipenv() -> impl ryo_language::ProjectUseCase  [changed: as pep621]
-pub fn ryo_python::fixtures::contracts::poetry() -> impl ryo_language::ProjectUseCase  [changed: as pep621]
-pub fn ryo_python::fixtures::contracts::uv() -> impl ryo_language::ProjectUseCase  [changed: as pep621]
+pub fn ryo_python::fixtures::configuration::select(ryo_language::contract::FixtureText<'_>) -> Result<ryo_language::contract::ConfiguredFixture, ryo_language::contract::FixtureRefusal>  [changed: TM 28 Nov no-bare-text (fixtures: owner, no exemption): was `select(&str) -> Result<_, String>`; changed: OWNER 28 Nov no Option: was `-> Result<Option<ConfiguredFixture>, String>`, `None` when the fixture declares no target-version; that case is the language's default settings (`Latest`, what `linked()` builds), so it answers `linked_with_settings(PythonParserSettings::default())` and every fixture gets a language; ConfiguredFixture is the conformance kit's, moved from the SDK]
+pub fn ryo_python::fixtures::contracts::pep621() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: `impl languages::Project` is the language contract's trait, named directly]
+pub fn ryo_python::fixtures::contracts::pip() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: as pep621]
+pub fn ryo_python::fixtures::contracts::pipenv() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: as pep621]
+pub fn ryo_python::fixtures::contracts::poetry() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: as pep621]
+pub fn ryo_python::fixtures::contracts::uv() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: as pep621]
 pub const ryo_python::fixtures::grown::SHAPES: [ryo_python::fixtures::grown::GrownShape; 5]  [perf]
 pub enum ryo_python::fixtures::grown::GrownShape  [perf]
     Statements
@@ -91,23 +92,27 @@ pub enum ryo_python::fixtures::grown::GrownShape  [perf]
     Expression
     Names
     Errors
-pub fn ryo_python::fixtures::grown::grown_source(ryo_python::fixtures::grown::GrownShape, ryo_table::Count) -> String  [changed: `Count` is the table's]
-pub fn ryo_python::fixtures::grown::pieces(ryo_python::fixtures::grown::GrownShape, ryo_table::Count) -> ryo_table::Count  [changed: `Count` is the table's]
-pub fn ryo_python::fixtures::walking::column_kinds(ryo_relations::Relation) -> &'static [ryo_table::CellKind]  [perf]
-pub fn ryo_python::fixtures::walking::declared_keys(ryo_relations::Relation) -> Vec<(ryo_relations::Column, usize, ryo_table::CellKind)>  [perf]
-pub fn ryo_python::fixtures::walking::walk_words<W: ryo_language::WalkUseCase>(&W) -> Result<(ryo_symbols::Dictionary, ryo_language::FixedIds), ryo_language::FixedNamesError>  [changed: FileWords becomes the run's Dictionary layer; ADV 28 Nov: also answers the language's FixedIds, its checked fixed names reserved in order in a fresh layer (`FrozenDictionary::default().layer()`), as today's `base_words` places them first]
-pub fn ryo_python::fixtures::walking::walked<W: ryo_language::WalkUseCase>(&W, &ryo_language::FixedIds, &str, &[u8], &[ryo_relations::Relation], &mut ryo_tree::FileTree, &mut W::Scratch, &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  [changed: `&mut NodeTable` becomes the tree (`ryo_tree::FileTree`); ADV 28 Nov: `&FixedIds` for `WalkRequest.fixed`, without which no request can be made; the writer is `FileTree::writer(W::KIND_COUNT)`]
-pub fn ryo_python::fixtures::walking::walked_keys(&ryo_tree::FileTree) -> ryo_python::fixtures::walking::Keys  [changed: `&NodeTable` becomes the tree (`ryo_tree::FileTree`)]
-pub fn ryo_python::fixtures::walking::walked_own_count(&ryo_tree::FileTree) -> usize  [changed: as walked_keys]
-pub fn ryo_python::fixtures::walking::walked_own_keys(&ryo_tree::FileTree) -> ryo_python::fixtures::walking::Keys  [changed: as walked_keys]
-pub fn ryo_python::fixtures::walking::walked_placements(&ryo_tree::FileTree, &ryo_python::fixtures::walking::Keys) -> Vec<ryo_python::fixtures::walking::Placement>  [changed: as walked_keys]
-pub fn ryo_python::fixtures::walking::walked_rows(&mut ryo_language::FileFacts<'_>, &ryo_python::fixtures::walking::Keys, ryo_relations::Relation, &mut ryo_symbols::Dictionary) -> (Vec<Vec<ryo_python::fixtures::walking::Seen>>, ryo_language::FactAnswer)  [changed: FileWords becomes the run's Dictionary layer; ADV 28 Nov: asks `fill` with `Demand::Columns` of every catalog column (Demand has no `Whole`) into its own collecting `TableFill` (the tip's `FilledColumns::default()`); a symbol cell's text read as bytes through `DictionaryUseCase::text`]
-pub fn ryo_python::fixtures::walking::walked_structured<W: ryo_language::WalkUseCase>(&W, &ryo_language::FixedIds, &str, &[u8], &[ryo_relations::Relation], &mut ryo_tree::FileTree, &mut W::Scratch, &[ryo_tree::KindSet], &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  [changed: OWNER 28 Nov no Option: was `Option<&[KindSet]>`, `None` writing the plain tree; `walked` is that case (`FileTree::writer`), so this call always takes the enclosing kind sets and writes `FileTree::structured_writer`; its only caller passing `None` was `walked`; as walked; `KindSet` moves with the tree to the store (its listing), reached through ryo_language's re-export; ADV 28 Nov: `&FixedIds` as walked; the writer is `FileTree::structured_writer`]
+pub fn ryo_python::fixtures::grown::grown_source(ryo_python::fixtures::grown::GrownShape, ryo_language::Count) -> ryo_python::fixtures::grown::GrownSource  [changed: TM 28 Nov no-bare-text: was `-> String`; changed: `Count` is the table's]
+pub fn ryo_python::fixtures::grown::pieces(ryo_python::fixtures::grown::GrownShape, ryo_language::Count) -> ryo_language::Count  [changed: `Count` is the table's]
+pub struct ryo_python::fixtures::grown::GrownSource(pub String)  [new: TM 28 Nov no-bare-text: a grown Python source of one shape, what `grown_source` answers]
+pub fn ryo_python::fixtures::walking::column_kinds(ryo_language::Relation) -> &'static [ryo_language::CellKind]  [perf]
+pub fn ryo_python::fixtures::walking::declared_keys(ryo_language::Relation) -> Vec<ryo_python::fixtures::walking::DeclaredKey>  [changed: TM 28 Nov no-bare-tuples, no-bare-integers: was `Vec<(Column, usize, CellKind)>`; perf]
+pub fn ryo_python::fixtures::walking::walk_words<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W) -> Result<ryo_python::fixtures::walking::WalkWords, ryo_language::FixedNamesError>  [changed: TM 28 Nov no-bare-tuples: was `Result<(Dictionary, FixedIds), _>`; changed: FileWords becomes the run's Dictionary layer; ADV 28 Nov: also answers the language's FixedIds, its checked fixed names reserved in order in a fresh layer (`FrozenDictionary::default().layer()`), as today's `base_words` places them first]
+pub fn ryo_python::fixtures::walking::walked<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W, &ryo_language::FixedIds, ryo_language::SourcePath<'_>, ryo_language::ByteSlice<'_>, &[ryo_language::Relation], &mut ryo_language::FileTree, &mut W::Scratch, &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  [changed: TM 28 Nov no-bare-text, no-bare-integers: was `&ryo_language::FixedIds, &str, &[u8],`; changed: `&mut NodeTable` becomes the tree (`ryo_language::FileTree`); ADV 28 Nov: `&FixedIds` for `WalkRequest.fixed`, without which no request can be made; the writer is `FileTree::writer(W::KIND_COUNT)`]
+pub fn ryo_python::fixtures::walking::walked_keys(&ryo_language::FileTree) -> ryo_python::fixtures::walking::Keys  [changed: `&NodeTable` becomes the tree (`ryo_language::FileTree`)]
+pub fn ryo_python::fixtures::walking::walked_own_count(&ryo_language::FileTree) -> ryo_language::Count  [changed: TM 28 Nov no-bare-integers: was `-> usize`; changed: as walked_keys]
+pub fn ryo_python::fixtures::walking::walked_own_keys(&ryo_language::FileTree) -> ryo_python::fixtures::walking::Keys  [changed: as walked_keys]
+pub fn ryo_python::fixtures::walking::walked_placements(&ryo_language::FileTree, &ryo_python::fixtures::walking::Keys) -> Vec<ryo_python::fixtures::walking::Placement>  [changed: as walked_keys]
+pub fn ryo_python::fixtures::walking::walked_rows(&mut ryo_language::FileFacts<'_>, &ryo_python::fixtures::walking::Keys, ryo_language::Relation, &mut ryo_language::Dictionary) -> ryo_python::fixtures::walking::WalkedRows  [changed: TM 28 Nov no-bare-tuples: was `-> (Vec<Vec<ryo_python::fixtures::walking::Seen>>, ryo_language::FactAnswer)`; changed: FileWords becomes the run's Dictionary layer; ADV 28 Nov: asks `fill` with `Demand::Columns` of every catalog column (Demand has no `Whole`) into its own collecting `TableFill` (the tip's `FilledColumns::default()`); a symbol cell's text read as bytes through `DictionaryUseCase::text`]
+pub fn ryo_python::fixtures::walking::walked_structured<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W, &ryo_language::FixedIds, ryo_language::SourcePath<'_>, ryo_language::ByteSlice<'_>, &[ryo_language::Relation], &mut ryo_language::FileTree, &mut W::Scratch, &[ryo_language::KindSet], &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  [changed: TM 28 Nov no-bare-text, no-bare-integers: was `&ryo_language::FixedIds, &str, &[u8],`; changed: OWNER 28 Nov no Option: was `Option<&[KindSet]>`, `None` writing the plain tree; `walked` is that case (`FileTree::writer`), so this call always takes the enclosing kind sets and writes `FileTree::structured_writer`; its only caller passing `None` was `walked`; as walked; `KindSet` moves with the tree to the store (its listing), reached through ryo_language's re-export; ADV 28 Nov: `&FixedIds` as walked; the writer is `FileTree::structured_writer`]
 pub struct ryo_python::fixtures::walking::ElementKey  [perf]
 pub struct ryo_python::fixtures::walking::Keys(pub Vec<ryo_python::fixtures::walking::ElementKey>)  [perf]
 pub struct ryo_python::fixtures::walking::Placement  [perf]
 pub enum ryo_python::fixtures::walking::Seen  [perf]
-pub fn ryo_rust::fixtures::contracts::project() -> impl ryo_language::ProjectUseCase  [changed: `impl languages::Project` named directly]
+pub struct ryo_python::fixtures::walking::DeclaredKey { pub column: ryo_language::Column, pub place: ryo_language::Count, pub kind: ryo_language::CellKind }  [new: TM 28 Nov no-bare-tuples: one declared key column and its place among the relation's columns, was `(Column, usize, CellKind)`]
+pub struct ryo_python::fixtures::walking::WalkWords { pub words: ryo_language::Dictionary, pub fixed: ryo_language::FixedIds }  [new: TM 28 Nov no-bare-tuples: was `(Dictionary, FixedIds)`]
+pub struct ryo_python::fixtures::walking::WalkedRows { pub rows: Vec<Vec<ryo_python::fixtures::walking::Seen>>, pub answer: ryo_language::FactAnswer }  [new: TM 28 Nov no-bare-tuples: was `(Vec<Vec<Seen>>, FactAnswer)`]
+pub fn ryo_rust::fixtures::contracts::project() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: `impl languages::Project` named directly]
 
 # ---- 4. the case-table harness, behind `fixtures` (one per crate, as on main; unchanged) ----
 pub mod ryo_css::cases  [main]
@@ -152,7 +157,9 @@ pub fn ryo_python::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Res
 pub mod ryo_rust::cases  [main]
 pub enum ryo_rust::cases::Word  [main]
 pub enum ryo_rust::cases::Selection  [main]
-pub struct ryo_rust::cases::Matched(pub bool)  [main]
+pub enum ryo_rust::cases::Matched  [changed: TM 28 Nov no-bare-bool: was `Matched(pub bool)`; main]
+pub enum ryo_rust::cases::Matched::Matches  [new: TM 28 Nov no-bare-bool: was `Matched(true)`]
+pub enum ryo_rust::cases::Matched::Misses  [new: TM 28 Nov no-bare-bool: was `Matched(false)`]
 pub enum ryo_rust::cases::Expect<V, E>  [main]
 pub struct ryo_rust::cases::CaseName(pub &'static str)  [main]
 pub struct ryo_rust::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  [main]

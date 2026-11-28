@@ -326,6 +326,30 @@ pub fn select(text: &str) -> Result<Option<ConfiguredFixture>, String> {  @2a207
   (`token_link`, `annotation_evaluation`); this sheet keeps those fills' columns unchanged, `domain/relations` keeps
   the relations; nothing here forces a whole-file form.
 
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+Every line obeys the rules of tm-rules.md that reach the nine crates (one `crate-<lang>` and the ryo `language` spec per crate,
+`provider-imports`, `idiomatic-rust`; the new lines are in tm-entries.md): rows V89-V92 FIXED in tm-entries.md and here.
+
+- **One dependency** (V89): every fixture line names its words through `ryo_language::` (the language crate's re-exports of
+  `Relation`, `Column`, `CellKind`, `Count`, `Dictionary`, `FileTree`, `KindSet`, ..), so a language names no other Ryo crate; the
+  allowlist entry and a new version of `language-depends-on-ryo-only` name `idiomatic-sh-ryo-language` (tm-entries.md).
+- **The contracts by their full paths**: `ryo_language::inbound::use_cases::walk::interface::WalkUseCase` and
+  `...::project::interface::ProjectUseCase` (the language crate's root no longer re-exports them).
+- **No bare primitive in a fixture** (owner: no exemption): `select(FixtureText) -> Result<ConfiguredFixture, FixtureRefusal>`;
+  `grown_source -> GrownSource`; `declared_keys -> Vec<DeclaredKey>`; `walk_words -> Result<WalkWords, _>`; `walked`/`walked_structured`
+  take `SourcePath` and `ByteSlice`; `walked_own_count -> Count`; `walked_rows -> WalkedRows`; rust's `cases::Matched { Matches, Misses }`.
+- **Identifier tests** (language V71): python, rust and typescript implement `ryo_language::IdentifierTest` on a unit type in their walk
+  adapter, over the same library calls as today; the other six declare no source words.
+
+**Files (TM 28 Nov), per language crate (`crates/languages/<lang>`; the new `language`/`contract` spec versions place them):**
+- `src/lib.rs`: `pub fn linked()` (and python's `linked_with_settings`, `settings`), `#[cfg(feature = "fixtures")] pub mod fixtures;`, `pub mod cases;`.
+- `src/inbound/use_cases/walk.rs`, `walk/use_case.rs`: the language's `WalkUseCase` impl (with its `Fillers` and the `IdentifierTest` unit type);
+  `walk/fixtures/contract.rs` runs `ryo_language`'s walk contract; `src/inbound/use_cases/project.rs`, `project/use_case.rs` for the four languages with manifests.
+- `src/domain/relations/collections/<relation>/item.rs`, `src/domain/manifests/collections/<manifest>/item.rs`: the `FillItem`/`ManifestItem` items.
+- `src/outbound/syntax/adapters/<parser>/adapter.rs` (+ `factory.rs`): the parser library behind the walk (`client-at-adapter`).
+- `src/fixtures.rs`, `src/fixtures/*.rs` (feature `fixtures`): the test support above; `src/cases.rs`: the case-table harness.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

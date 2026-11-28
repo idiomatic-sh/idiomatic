@@ -21,7 +21,6 @@ pub trait SchedulerPort: Send + Sync + Debug {
         -> Result<(), SchedulerError>;
 }
 /// Lets the SDK hold one `Arc<dyn SchedulerPort>` and still pass it where a `SchedulerPort` is wanted.
-impl<P: SchedulerPort + ?Sized> SchedulerPort for Arc<P>;
 
 /// Once per set: the ordered collect every caller writes today. Answers come back in job order.
 pub fn spread<J: Send, T: Send>(scheduler: &(impl SchedulerPort + ?Sized), workers: WorkerCount,
@@ -31,6 +30,7 @@ pub fn spread<J: Send, T: Send>(scheduler: &(impl SchedulerPort + ?Sized), worke
 pub fn workers_to_start(asked: WorkersAsked, machine: WorkerCount) -> WorkerCount;
 
 /// Once per run, at the edge: build the scheduler.
+// The factories, at ryo_scheduler::outbound::scheduler::factory, one per adapter directory (TM 28 Nov).
 pub fn rayon(workers: WorkerCount) -> impl SchedulerPort;
 pub fn rayon_over<P: AsRef<rayon::ThreadPool> + Send + Sync + 'static>(pool: P) -> impl SchedulerPort;
 pub fn sequential() -> impl SchedulerPort;
@@ -38,7 +38,7 @@ pub fn sequential() -> impl SchedulerPort;
 // The values in those calls.
 pub struct JobCount(pub u32);  pub struct JobNumber(pub u32);
 pub struct WorkerCount(pub u32);  pub struct WorkersAsked(pub usize);
-pub enum SchedulerError { Unavailable { reason: String }, NoWorkers }
+pub enum SchedulerError { Unavailable { reason: SchedulerFailure }, NoWorkers }
 ```
 
 Jobs are boxed closures (`dyn`) so the SDK can keep one scheduler without a type parameter; that costs one indirect
@@ -79,6 +79,7 @@ call per job (per file at most), and routing the proof of concept through the po
    don't list. **Allow same-layer imports when there is no loop** (the scheduler imports nothing, so none can
    form); otherwise `WorkerCount` moves to a shared domain crate.
 6. The SDK must hold a scheduler in a struct field, but the factories return an unnameable `impl SchedulerPort`.
-   **Add the blanket `Arc<P>` impl** (one indirect call per set) rather than making the rayon adapter's type public.
+   **Hold it as `Arc<dyn SchedulerPort>`** (one indirect call per set) rather than making the rayon adapter's type public;
+   TM 28 Nov: the blanket `Arc<P>` impl goes (`no-sync-in-public-api`), a holder passes `&*pool` (`spread` takes `?Sized`).
 
 **Full detail for a builder:** `sheet.md` (417 lines) and `api.txt` (73 lines). You don't need them to decide.

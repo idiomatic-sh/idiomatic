@@ -390,6 +390,29 @@ program is prepared. Crossed once per lint call (read, keep); scope and file loo
 | K `ba657e79b`, `kept.rs` | **1** (`files_evaluated`, bench-hooks) plus `Cache::Session` | the variant goes (decision 1) |
 | drafted | **34** (40 lines; ADV: + the `Box` forwarding impl; OWNER 28 Nov: + `ScopeLookup`, `RecordTruncated`) | — |
 
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+Every line obeys the rules of tm-rules.md that reach this crate (`crate-cache`, `nu-hex-cache`, `idiomatic-rust`; tm-entries.md):
+rows V12, V67 (cache's part) and V85 FIXED.
+
+- **No bare integer, bytes or text** (V12; errors too, owner): `KeyWriter::field(KeyField)`, `RecordReader::bytes -> RecordBytes`,
+  `RecordWriter::bytes(RecordBytes)`, `number` in and out as `RecordNumber`; `CacheError`'s `directory` is the `CacheDirectory` the edge
+  gave and its `reason` a `CacheFailure`. Same encoding, same bytes on disk.
+- **No flat factory** (`factory-calls`, V67): `ryo_cache::outbound::cache::factory::discard`, `ryo_cache::outbound::cache::factory::file`, `ryo_cache::outbound::cache::factory::memory`; only an edge's composition names them.
+- **Behaviour values** (V85): `Kept` (`find`, `put`), `KeyWriter`, `RecordReader`, `RecordWriter`.
+- `CachePort::keeps -> CacheKeeping` passes `no-persist-toggles-in-ports` as placed (its `toggles` are `Keeping`, `ImageKeeping`, `Writing`);
+  the call stays because lint skips every key computation when the edge composed `discard` (perf row 10: per-request hashing cost
+  +600 M instructions).
+
+**Files (TM 28 Nov).**
+- `src/lib.rs`: `pub mod outbound; pub mod domain;` and the flat re-exports of the port, types and errors.
+- `src/outbound/cache.rs`, `cache/interface.rs` (`CachePort`), `cache/types.rs` (`CacheKeeping`, `CacheLocation`, `CacheDirectory`, `BuildIdentity`),
+  `cache/errors.rs` (`CacheError`, with `CacheFailure` in `cache/types.rs`), `cache/factory.rs` (`discard`, `file`, `memory`), `cache/adapters.rs`,
+  `cache/adapters/{discard,file,memory}/adapter.rs` (`CacheDiscardAdapter`, `CacheFileAdapter`, `CacheMemoryAdapter`, pub(crate)) + `adapter_test.rs`,
+  `cache/adapters/file/schemas.rs` (+ `schemas_test.rs`: the on-disk form), `cache/fixtures/fake.rs`, `cache/fixtures/contract.rs`.
+- `src/domain/records.rs`, `records/types.rs` (`KeptKey`, `KeptRecord`, `KeptScope`, `ScopeLookup`, `RecordTruncated`, `KeyField`, `RecordBytes`, `RecordNumber`);
+  behaviour values `records/types/{kept,key_writer,record_reader,record_writer}.rs` + `<name>/value.rs` + `<name>/value_test.rs`.
+
 ## 6. Proof it brings
 **Carried as they are, restated against `CachePort`** (one case table, `fixtures/contract.rs`, run by `file`, `memory`
 and `discard`):

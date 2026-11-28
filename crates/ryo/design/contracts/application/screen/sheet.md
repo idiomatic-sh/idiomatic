@@ -7,7 +7,7 @@ copies out per column (`column_into`, `any_word`, `read_in_part`), `screen` thre
 `prepare` freezes its words into `Screens::symbols()`; `located` takes `&Screens`; `words()` is per position;
 decision 1 follows the operators listing. Findings and the needs on other sheets: `adversarial-review.md`. Lines it
 changed are marked [ADV].
-System review (28 Nov): every item it needed from other sheets is now listed (operators `PreparedProgram::call`/`inputs`, so row 35 has its carrier; plan's step = node numbering; the four tree reads on `TreeRead`; execute's `ScreenFilePort` not generic), so `prepare` has typed steps; this listing is unchanged.
+System review (28 Nov): every item it needed from other sheets is now listed (operators `PreparedProgram::call`/`inputs`, so row 35 has its carrier; plan's step = node numbering; the four tree reads on `TreeRead`; execute's `ScreenFile` not generic), so `prepare` has typed steps; this listing is unchanged.
 
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. Every quote is one line, two spaces,
 `@rev:path:line`; all were re-checked with `git show "REV:PATH" | sed -n 'Np'` (section 11 gives the count).
@@ -262,7 +262,7 @@ second call; `FileLanguage` stays execute's).
   (`pub struct FileFacts<'f> {`  `@2a207464c:crates/ryo/crates/language/src/domain/facts/types.rs:35`), namely
   which reads were partial, the host's own rows (executable permission), a project layout's rows, the completeness
   of the numbered projections, a "has rows" probe that does not fill, and the file's distinct words as run symbols.
-  The draft replaces `FileFacts` with a port the caller implements, `ScreenFilePort`, crossed per relation, not per
+  The draft replaces `FileFacts` with a port the caller implements, `ScreenFile`, crossed per relation, not per
   cell. `FileFacts` also carries `&mut dyn FactSource`, a `dyn` the owner's rule excludes from the hot path.
 - `Verdict { Skip, Run, Answered(Located) }` lacks the cross-file case: for a program whose output crosses files the
   tip records which carried inputs this file cannot contribute (`CS/pairs.rs:335-346`). Added: `Verdict::Absent`.
@@ -278,7 +278,7 @@ second call; `FileLanguage` stays execute's).
 `ryo_programs::SelectedRuleOrdinal`, which no sheet defines. `screen`, `ScreenScratch::absent` and
 `ScreenScratch::located` now take operators' `RuleOrdinal` (`pub struct ryo_operators::RuleOrdinal(pub u32)`,
 operators api.txt:68), the key programs (`Programs::cut`, `Programs::emit`), execute (`EnabledRule.rule`) and project
-already use, so a verdict is keyed as the answer it decides. `ScreenFilePort::words` gives the file's distinct words as
+already use, so a verdict is keyed as the answer it decides. `ScreenFile::words` gives the file's distinct words as
 the run's numbers, which review B2 names `ryo_symbols::TextId` (the per-file `Symbol` stays in relations). The symbols
 listing's revision also renamed its dictionary types (symbols decision 1): `FrozenSymbols` -> `FrozenDictionary`,
 `SymbolsUseCase` -> `DictionaryUseCase`, `SymbolLayer` -> `Dictionary`; this listing follows.
@@ -288,7 +288,7 @@ listing's revision also renamed its dictionary types (symbols decision 1): `Froz
 pub trait ScreenUseCase: Send + Sync {                                                                     @new
     fn prepare(&self, programs: &Programs, language: &ScreenLanguage<'_>) -> Screens;                  // [ADV]
     fn prepare_unclaimed(&self, programs: &Programs) -> Screens;                                       // [OWNER]
-    fn screen<F: ScreenFilePort>(&self, screens: &Screens, programs: &[RuleOrdinal], file: &F,         // [ADV]
+    fn screen<F: ScreenFile>(&self, screens: &Screens, programs: &[RuleOrdinal], file: &F,         // [ADV]
                                  words: &mut Dictionary, scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
 }
 ```
@@ -311,7 +311,7 @@ pub trait ScreenUseCase: Send + Sync {                                          
 
 **What must be handed in: the file, per file.**
 ```
-pub trait ScreenFilePort {                                                          // [ADV] no `S`   @new
+pub trait ScreenFile {                                                          // [ADV] no `S`   @new
     type Tree: TreeRead;
     fn tree(&self) -> &Self::Tree;                               // was `tree: &l::NodeTable`
     fn source(&self) -> ByteSlice<'_>;                           // [ADV] was `bytes: &[u8]` (SourceContains)
@@ -345,7 +345,7 @@ per cell (the spike's F8) and no borrow of the store outlives a call (F3). The o
 pub enum Verdict { Skip, Run, Absent, Answered }                                                           @new
 ```
 - `Skip`: no row possible; execute answers the pair empty (today `answers.set_empty` or `excluded = true`). [ADV] For
-  a cut rule, every carried input is absent and execute hands each up empty (`CrossFilePort::none`).
+  a cut rule, every carried input is absent and execute hands each up empty (`CrossFileSink::none`).
 - `Run`: evaluate it.
 - `Absent`: a cross-file program; `ScreenScratch::absent(rule)` says, per carried input, whether this file has none
   (today `b.absent`, read by `CS/frontier.rs:93`). Every input absent is `Skip`.
@@ -395,10 +395,45 @@ On main, the three `presence` items leave `execution_domain` for `domain/operato
   BelowAncestorDomain(step), All}` (plan listing; OWNER 28 Nov no Option, reconcile: were the optional
   `Crossing.domain`/`ancestor`/`reach`).
 - Item 4 met: `kinds_present`, `decoded_of`, `embedded_segments`, `starting_at`/`ending_at` on `TreeRead` (`domain/tree`).
-- Item 2 (execute): `ScreenFilePort` is named without `<S>` in the execute listing; `open` layers the worker's
+- Item 2 (execute): `ScreenFile` is named without `<S>` in the execute listing; `open` layers the worker's
   dictionary from `Screens::symbols()`.
 - Programs' review asked whether `prepare` needs `&FrozenDictionary` beside `&Programs`: it does not take one
   (`prepare(&Programs, &ScreenLanguage)`); the programs' frozen dictionary is read through `Programs::symbols()`.
+
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+Every line obeys the rules of tm-rules.md that reach this crate (`crate-screen`, `nu-hex-screen`, `idiomatic-rust`; tm-entries.md):
+rows V3, V17, V33, V52, V58, V79 of tm-violations.md.
+
+- **Two use cases, one method each** (`use-case-methods`, V33). `prepare` and `prepare_unclaimed` are one use case,
+  `PrepareScreensUseCase::prepare_screens(&self, &Programs, ScreenTarget<'_>) -> Screens`, where `ScreenTarget::Claimed(&ScreenLanguage)`
+  is the old `prepare` and `ScreenTarget::Unclaimed` the old `prepare_unclaimed` (both built once per language per request set, as
+  before). `screen` is `ScreenUseCase::screen`, unchanged in signature and still generic over the file `F: ScreenFile`.
+- **Full paths** (`import-directions`, entry `directions-root`, V17): the traits are `ryo_screen::inbound::use_cases::<dir>::interface::*`, the structs
+  `ryo_screen::inbound::use_cases::<dir>::use_case::*`; the crate root re-exports types only.
+- **Implemented by use-case structs** (`use-case-declares`, V52): the data type `Screen` goes; `PrepareScreensUseCaseImpl` and
+  `ScreenUseCaseImpl` hold nothing (no port: the plan, the language data and the file come in the call), built with `new()`.
+- **`ScreenFile`** (was `ScreenFilePort`, V58): execute implements it per file, so it cannot be a port of this crate (its adapter would
+  have to live here); it is a value trait in the screen use case's `types.rs`, named for what it is.
+- **No bare bool or tuple** (V3): `any_word`'s test answers `WordMatch { Matches, Misses }`; `NodeSet::occupancy -> Occupancy { Empty, Occupied }`
+  (was `is_empty -> bool`); `ScreenScratch::absent -> &[Presence]`; `located` yields `LocatedNodes { columns, nodes }`; `Completeness`'s three
+  fields are `ProjectionCoverage { Complete, Partial }`; `Offered` is `Numbering`, `ryo_relations::Expansions` (the catalog's word for the tip's
+  `expands`), `Availability`, `Presence`; `ScreenLanguage.relations: &[RelationOffer]`.
+- **Behaviour values** (V79): `NodeSet`, `ScreenScratch`, `Screens` keep their inherent calls in `types/<name>/value.rs`.
+
+**Files (TM 28 Nov).**
+- `src/lib.rs`: `pub mod inbound; pub mod domain;` and the flat re-exports of the types (no use case).
+- `src/inbound/use_cases.rs`: `pub mod prepare_screens; pub mod screen;`.
+- `src/inbound/use_cases/prepare_screens.rs`, `prepare_screens/interface.rs` (`PrepareScreensUseCase`), `prepare_screens/use_case.rs`
+  (`PrepareScreensUseCaseImpl`), `prepare_screens/types.rs` (`ScreenTarget`, `ScreenLanguage`, `RelationOffer`, `Offered`, `Numbering`, `Availability`),
+  `prepare_screens/use_case_test.rs`.
+- `src/inbound/use_cases/screen.rs`, `screen/interface.rs` (`ScreenUseCase`), `screen/use_case.rs` (`ScreenUseCaseImpl`), `screen/types.rs`
+  (`ScreenFile`, the value trait execute implements; `Verdict`, `Completeness`, `ProjectionCoverage`, `Facts`, `PositionWords`, `RowsKnown`, `WordScan`, `WordMatch`),
+  `screen/use_case_test.rs`, `screen/fixtures/fake.rs` (a small `ScreenFile` for the tests).
+- `src/domain/screening.rs`, `screening/types.rs` (`LocationColumn`, `LocatedNodes`, `Occupancy`, `Presence`); behaviour values
+  `screening/types/node_set.rs` + `node_set/value.rs` + `node_set/value_test.rs` (`NodeSet`), the same for `screen_scratch` (`ScreenScratch`)
+  and `screens` (`Screens`); `screening/service.rs` (+ `service_test.rs`): the private pair decisions both use cases call.
+- No error type: neither use case can fail (no `errors.rs`).
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
@@ -410,7 +445,7 @@ On main, the three `presence` items leave `execution_domain` for `domain/operato
 | main's `syntax_applicability_skips_only_gated_rules_and_names_the_reason` | `core/.../service_test/gating/test.rs:260` | not this crate's: applicability stays in execute (decision 5) |
 | the screen never changes a finding: for every case of the linter suites, findings with the screen equal findings with every verdict forced to `Run` | none | **MISSING**. Today only the whole-run parity covers it, and there is no switch that turns the screen off (`VEC_PAIR_FULL` only stops omitting test families) |
 | a `Verdict::Answered` case table: the certified rows equal the evaluated rows | none | **MISSING** (the certificate has no test on the tip) |
-| a `ScreenFilePort` contract test: `Facts::Unknown` never yields `Skip`; [ADV] a rule reading a relation in `read_in_part` is never `Skip` and a file with any is never `Answered`; `rows_known`, `read_in_part` and `any_word` never fill | none | **MISSING**; the tip's partial-read guards are untested |
+| a `ScreenFile` contract test: `Facts::Unknown` never yields `Skip`; [ADV] a rule reading a relation in `read_in_part` is never `Skip` and a file with any is never `Answered`; `rows_known`, `read_in_part` and `any_word` never fill | none | **MISSING**; the tip's partial-read guards are untested |
 | [ADV] the screen's words: a clause word that is no plan literal (a last segment, a kind name) and the same word in a file get one `TextId` (`Screens::symbols()` is the workers' base) | none | **MISSING** |
 | `Screens: Send + Sync`, built once, read by many workers | none | **MISSING**: a compile-time assertion plus a two-worker case |
 | the witness compiler (`pair_summary.rs` and its sub-modules, 4,168 lines: `prepare_plans`, `Builder::step`, `exact::prepare`) | none | **MISSING** on both sides: no test at all today |
@@ -422,7 +457,7 @@ Every row of `perf-gains.tsv` whose crate column names `application/screen` (10 
 |---|---|---|---|---|
 | 11 | empty-answer verifier removed from screening | pairs equal to the old binaries; CPU not reported | live | `Verdict` is final: there is no verify call on `ScreenUseCase`, and execute does not re-check a `Skip` after evaluation |
 | 19 | pair screen across the whole session | 22.34 -> 17.04 CPU-s; pairs 557,238 -> 199,111 | live | `prepare` is called once per language per request set and returns `Screens: Send + Sync`; one value read by every worker and every file (stronger than today: the tip prepares per worker shard) |
-| 21 | literal glob compiled once, answer reused per interned subject; visible to the screen | 57.226 -> 36.237 CPU-s | live | [ADV] `prepare` binds clause words and literal patterns to `TextId`s once, into `Screens::symbols()`; `ScreenFilePort::words` and Symbol cells arrive as `TextId`s; `ScreenScratch` keeps the per-`TextId` pattern answers (today's `SymbolMatches`); `any_word` keeps the tip's early-exit scan of a symbol column with no copy, and with `TextId` cells drops its per-cell `run.ids.get` lookup. The glob is read from the node's call, a need on the operators sheet (adversarial-review A4) |
+| 21 | literal glob compiled once, answer reused per interned subject; visible to the screen | 57.226 -> 36.237 CPU-s | live | [ADV] `prepare` binds clause words and literal patterns to `TextId`s once, into `Screens::symbols()`; `ScreenFile::words` and Symbol cells arrive as `TextId`s; `ScreenScratch` keeps the per-`TextId` pattern answers (today's `SymbolMatches`); `any_word` keeps the tip's early-exit scan of a symbol column with no copy, and with `TextId` cells drops its per-cell `run.ids.get` lookup. The glob is read from the node's call, a need on the operators sheet (adversarial-review A4) |
 | 26 | exact keyed probes; frozen emptiness bit; entry tests cached | probes +4.00% dagster | lost | nothing to keep; the screen keeps deciding from what the producer reports at run time: `rows_known` and `facts` |
 | 28 | pair decisions for TypeScript and Rust | hono 19,716 -> 4,196 pairs; 1.176 -> 1.021 | live | `ScreenLanguage` is data from the language contract; no language-specific path; `first::SYNTAX`/`CHILD` are catalog names read through `ryo_relations` |
 | 29 | first-half tests ordered by cost | Django 9.93 -> 8.91 | live | the order is fixed inside `Screens` at `prepare` (`cost::arrange`, a fixed price per family); `screen` never looks a cost up |
@@ -431,7 +466,7 @@ Every row of `perf-gains.tsv` whose crate column names `application/screen` (10 
 | 46 | engine in `crates/engine`: needs, skip terms | Django 36.0 -> 19.9 | lost | B133's scan contract promised "every program whose anchor occurs in the file runs"; that promise is this crate's `screen` |
 | 49 | requirement cache per prepared program and reader | requirement programs 5,110 -> 552 | live | the content clauses are computed inside `prepare`, once per program and language, and live in `Screens`; no `Mutex` on the program |
 
-Also carried, though the tsv assigns it elsewhere: row 12 (fill on first use) needs `ScreenFilePort::column_into` to
+Also carried, though the tsv assigns it elsewhere: row 12 (fill on first use) needs `ScreenFile::column_into` to
 fill on the first ask and `rows_known`, `read_in_part` and `any_word` never to fill [ADV: before the fix, partials
 could only be learned by fetching, which fills]; row 24 (one provider call per file) needs `Screens::asked_first`.
 Gains to make room for: row 13 (parked, many workers sharing frozen state) needs `Screens: Send + Sync` and the
@@ -445,7 +480,7 @@ data), row 26 (lost; its probes and frozen bit would have been private changes),
 `dca7507469` (clauses shared across programs), `d6de8581df` (one merged screen per admitted set: what `prepare` builds),
 `3be7fb5185` (one distinct-word scan for both screens: both are private here, the words come from `words`) and
 `aeef47577d`/`cabb17e1ad` (the certificate path, behind `Verdict::Answered`). Would still cross: row 12 (`4b6cf1c93b`,
-fill on first use: execute's per-file cache behind `ScreenFilePort::column_into` [ADV], operators' `PlanInputs::facts`, the
+fill on first use: execute's per-file cache behind `ScreenFile::column_into` [ADV], operators' `PlanInputs::facts`, the
 language's fill; review section C), row 13 (programs, symbols, operators, screen, store, scheduler), row 21 (operators'
 bound predicate, symbols, screen), row 35 (plan's step shapes, operators' step summary, screen), row 19 in its sharing
 half (one `Screens` per request set needs the caller to call `prepare` once: lint's composition), and `9b9ccf7e3b` (the
@@ -485,7 +520,7 @@ CROSSED: per file
 - Crossing: `prepare` per language per request set; `screen` per file (all pairs of the file in one call); the port
   per relation per file. The tree is read through `TreeRead`: set calls (`ids_of_kind`, `ids_of_field`) dominate,
   but the witness walks call `parent_of` / `children_of` per node, as every tree kernel does; the type is fixed at
-  compile time (`F: ScreenFilePort` [ADV: no `S`]), so no call is virtual. [ADV] Fact cells cross one column per
+  compile time (`F: ScreenFile` [ADV: no `S`]), so no call is virtual. [ADV] Fact cells cross one column per
   call into the screen's `Vec` (`column_into`), or are scanned in place by `any_word`; no reader is lent.
 - `TreeRead` (now `domain/tree`'s, Made 28 Nov) carries the four reads the screen makes today: `kinds_present` (one set
   of the kinds in the file, `pair_skip.rs:390`), `decoded_of`, `embedded_segments`, and `starting_at`/`ending_at` for

@@ -381,6 +381,26 @@ and every `relation_named` site (executor 9 files, query_language 4, core 1, the
 (executor `pair_checks.rs:330`, core `finish/service.rs`, language fixtures) and `column_named` (a language fixture).
 No other listing names a replaced line; plan's `NodeDemand` names `NodeExtent`, which stays.
 
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+Every line obeys the rules of tm-rules.md that reach this crate (`crate-relations`, `nu-hex-relations`, `idiomatic-rust`, the
+`catalog-lists-every-item` and `grammar-lists-every-parser` entries; tm-entries.md). Row V7 of tm-violations.md and 26 lines the owner's
+rule adds (constants and words that Tastemaker allows in a `constants.rs`; the owner allows none).
+
+- `Expansions { Included, Excluded }` is the tip's `includes_expansions: bool` (catalog/service.rs:334, :360), defined here once:
+  `effective_extent` and `covers_own_tree_for` take it, and the language's `WalkUseCase::includes_expansions` answers it.
+- `covers_own_tree_for -> TreeCoverage { OwnTree, NotOwnTree }` in place of `bool`.
+- `NODE_COLUMNS: &'static [TreeColumn<Self::Column>]` with `TreeColumn { column, node }`, and `declared_terms -> impl Iterator<Item = DeclaredTerm>`
+  with `DeclaredTerm { symbol, text }`, in place of two tuples; same order, same contents.
+- The 20 column and relation words (`BOOLEAN` .. `UNPARSED`) and `kind_name` are `NameRef<'static>`, the type `name`/`column_name`
+  already answer; `UNLOCATED` is `ReportText<'static>` (a word a report writes); `DIAGNOSTIC_BASE` is `ryo_tree::ChildOrdinal`
+  (the first ordinal `diagnostic_id` gives a diagnostic) and `CROSS_PLACE` is `PlaceNumber` (the bit of a name that left its file).
+  Values unchanged.
+
+**Files (TM 28 Nov).** Pending: owner, 28 Nov, "for the logic only crates we need to have a tiny set of design primitives";
+this crate is one of the eight logic-only crates, whose file layout and the rows that depend on it (use-case, port, interface and
+import-direction rules, placement of types) a separate pass decides. Nothing here is placed in nu-hex folders.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

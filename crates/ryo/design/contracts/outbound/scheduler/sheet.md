@@ -257,6 +257,28 @@ exist. Corrected below.
 SDK's one concrete `Sd` through the blanket impl (decision 7) [adv]. Not redefined anywhere else in the drafts:
 `check-types.py` over the folder is the check.
 
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+Every line obeys the rules of tm-rules.md that reach this crate (`crate-scheduler`, `nu-hex-scheduler`, `idiomatic-rust`; tm-entries.md):
+rows V65 and V67 (scheduler's part) FIXED.
+
+- **Factories named for their adapters, never flat** (V65, V67): `ryo_scheduler::outbound::scheduler::factory::rayon(WorkerCount)` builds `SchedulerRayonAdapter`,
+  `ryo_scheduler::outbound::scheduler::factory::rayon_over(pool)` builds `SchedulerRayonOverAdapter` (its own adapter directory `adapters/rayon_over/`: a pool the caller
+  owns, which Tastemaker hands in its composition now that the SDK's `From<Arc<ThreadPool>>` goes, SDK V69), `ryo_scheduler::outbound::scheduler::factory::sequential()`
+  builds `SchedulerSequentialAdapter`. All three pub(crate) adapters; the factories return `impl SchedulerPort`.
+- `impl SchedulerPort for Arc<P>` goes (`no-sync-in-public-api`): a holder of `Arc<dyn SchedulerPort>` calls through it by deref.
+- `SchedulerError::Unavailable.reason: SchedulerFailure` (errors too, owner).
+- The fakes sit at the port's `fixtures/fake.rs` (`nu-hex/core-fakes`); `CountingSchedulerFake.blocks` counts in `JobCount`, and
+  `SchedulerFake.outcome: FakeOutcome { Runs, Fails }` replaces `fails: bool`.
+
+**Files (TM 28 Nov).**
+- `src/lib.rs`: `pub mod outbound; pub mod application;` and the flat re-exports of the port, types, errors and the two free functions.
+- `src/outbound/scheduler.rs`, `scheduler/interface.rs` (`SchedulerPort`), `scheduler/types.rs` (`JobCount`, `JobNumber`, `WorkerCount`, `WorkersAsked`,
+  `SchedulerFailure`), `scheduler/errors.rs` (`SchedulerError`), `scheduler/factory.rs` (`rayon`, `rayon_over`, `sequential`), `scheduler/adapters.rs`,
+  `scheduler/adapters/{rayon,rayon_over,sequential}/adapter.rs` + `adapter_test.rs`, `scheduler/fixtures/fake.rs` (`SchedulerFake`, `CountingSchedulerFake`,
+  `FakeOutcome`), `scheduler/fixtures/contract.rs`.
+- `src/application/jobs.rs`, `jobs/service.rs` (+ `service_test.rs`): `spread` (over the port, so an application service, not domain) and `workers_to_start`.
+
 ## 6. Proof it brings
 | Test | Source | Fate |
 |---|---|---|

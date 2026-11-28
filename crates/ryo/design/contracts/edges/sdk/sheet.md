@@ -328,6 +328,31 @@ the observation types under `query`); `ryo::cases`.
   re-export, and Tastemaker's ryo adapter (`schemas.rs:737`, `:741-744`) maps `ColumnWords` and reads the reason from
   `DoesNotRead(reason)`.
 
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+Every line obeys the rules of tm-rules.md that reach this crate (`crate-sdk`, the `sdk` spec with its regenerated `reexports`,
+`idiomatic-rust`; tm-entries.md): rows V69 and V88 FIXED, and the six `RunError` lines the owner's rule adds.
+
+- **No `Arc` of a client type** (V69, SDK decision 2): `impl From<Arc<rayon_core::ThreadPool>> for WorkerPool` goes; a caller that owns a
+  pool builds `ryo_scheduler::outbound::scheduler::factory::rayon_over(pool)` in its own composition and hands it with
+  `WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount)` (`Arc<dyn ..Port>` is the form the rule admits).
+- **The SDK's direct dependencies** (V88): the SDK re-exports vocabulary from table, relations, operators, plan, ryoql and execute and
+  composes the application and outbound crates; the fix is the SDK's `internal-package-allowlist` entry naming exactly those packages
+  and the edge row of the direction table reading "inbound, factories, and the vocabulary it re-exports" (tm-entries.md, section 3).
+- `PathGlobsError` (was `GlobSchemaError`: a schema name outside a schemas.rs); `RunError`'s reasons are `Message`/`ReadFailure`, its sizes
+  `MemoryBytes`/`FileSize` (re-exported from lint and corpus).
+- The compositions name use-case structs and factories by their full paths (`ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl`,
+  `ryo_corpus::outbound::corpus::factory::ignore`, ..); only `src/resources/<resource>/composition.rs` names a factory (`factory-calls`).
+
+**Files (TM 28 Nov), per the `sdk` spec.**
+- `src/lib.rs`: `pub mod resources;` re-exported as `ryo::{linter, languages, query, operator, relation}`.
+- `src/resources/linter.rs` (the re-exports), `resources/linter/lint/entry.rs` (`Linter::lint`), `resources/linter/lint/composition.rs` (`Linter::new`:
+  the one place that builds lint's use case, ports and adapters), `resources/linter/lint/types.rs` (`Linter`, `Cache`, `WorkerPool`, `Workers`),
+  `resources/linter/lint/contract.rs` (lint's SDK-facing contract the SDK runs).
+- `src/resources/languages.rs` (re-exports); `src/resources/query.rs`, `resources/query/{run,validate,describe}/entry.rs` + `composition.rs`, `resources/query/run/errors.rs`
+  (`RunError`); `src/resources/operator.rs`, `resources/operator/{describe,list}/entry.rs` + `composition.rs`; `src/resources/relation.rs`,
+  `resources/relation/{describe,list}/entry.rs` + `composition.rs`.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

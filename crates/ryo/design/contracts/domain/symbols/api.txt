@@ -15,6 +15,7 @@
 # Adversarial review (28 Nov): TextId's scope stated per dictionary (not "never reused in a run"), `base` and `same` added
 # so `base_count`/`base_changed` keep a home, text of a foreign id panics, Dictionary no longer "not Sync"; changed lines
 # carry "adversarial 28 Nov" in their tag (adversarial-review.md beside this file).
+# TM 28 Nov (bead .104): `same` answers `BodyMatch` (no-bare-bool). The two use-case traits stay as drafted: logic-only crate, pending the owner's primitive set (28 Nov).
 
 # ---- the calls it offers (both traits sealed: only this crate implements them) ----
 pub trait ryo_symbols::InternUseCase: ryo_symbols::DictionaryUseCase  [new]
@@ -28,7 +29,7 @@ pub fn ryo_symbols::DictionaryUseCase::text(&self, ryo_symbols::TextId) -> ryo_s
 # ---- how it is built: a frozen dictionary every worker reads, and a layer of one worker's own additions ----
 pub struct ryo_symbols::FrozenDictionary  [changed: the language's `BaseWords(pub(crate) Arc<BaseSet>)` (the tip's one shared, read-only word set) made the run's; replaces the parked snapshot that was copied into every worker]
 pub fn ryo_symbols::FrozenDictionary::layer(&self) -> ryo_symbols::Dictionary  [changed: the language's `file_words(base: &BaseWords) -> FileWords`; replaces the tip's `SharedWords::install(&self, run: &mut Run)`, which copies every word; adversarial 28 Nov: once per worker, never per file]
-pub fn ryo_symbols::FrozenDictionary::same(&self, &ryo_symbols::FrozenDictionary) -> bool  [changed: the language's `base_changed(words: &FileWords, previous: &mut Option<BaseWords>) -> bool` (`Arc::ptr_eq`): whether two frozen dictionaries are one body, so ids below its count mean the same text in both; adversarial 28 Nov: added, `base_changed` had no home]
+pub fn ryo_symbols::FrozenDictionary::same(&self, &ryo_symbols::FrozenDictionary) -> ryo_symbols::BodyMatch  [changed: TM 28 Nov no-bare-bool: was `-> bool`; changed: the language's `base_changed(words: &FileWords, previous: &mut Option<BaseWords>) -> bool` (`Arc::ptr_eq`): whether two frozen dictionaries are one body, so ids below its count mean the same text in both; adversarial 28 Nov: added, `base_changed` had no home]
 pub struct ryo_symbols::Dictionary  [changed: the tip's `Run.texts` + `Run.ids` (per worker, `Rc`, not sendable) and the language's `FileWords` (per file) become one type: a frozen base plus additions numbered from the base's count]
 pub fn ryo_symbols::Dictionary::base(&self) -> &ryo_symbols::FrozenDictionary  [changed: the language's `base_count(words: &FileWords) -> CellWord` is `base().count()`; the frozen dictionary this layer reads below its count; adversarial 28 Nov: added, `base_count` had no reachable home]
 pub fn ryo_symbols::Dictionary::clear(&mut self)  [changed: the language's `clear_words(words: &mut FileWords)`: forgets the additions, keeps the base; adversarial 28 Nov: every id at or above `base().count()` this layer gave is void after it and is given again to other texts, so no cache by `TextId` may sit on a layer that is cleared]
@@ -49,6 +50,9 @@ pub struct ryo_symbols::TextCount(pub u32)  [new]
 pub enum ryo_symbols::TextLookup  [changed: OWNER 28 Nov no Option: was `Option<TextId>` from `find` (the parked `lookup_word -> Option<u32>`, b4210de05c)]
 pub enum ryo_symbols::TextLookup::Found(ryo_symbols::TextId)  [changed: OWNER 28 Nov no Option: was `Some(id)`: the dictionary holds the text, under this number]
 pub enum ryo_symbols::TextLookup::Missing  [changed: OWNER 28 Nov no Option: was `None`: the dictionary does not hold the text, so no cell numbered in it can equal it; nothing was added]
+pub enum ryo_symbols::BodyMatch  [new: TM 28 Nov no-bare-bool: what `FrozenDictionary::same` answers, was `bool`]
+pub enum ryo_symbols::BodyMatch::Shared  [new: TM 28 Nov no-bare-bool: was `true`: one body (a clone), so every id below its count means the same text in both]
+pub enum ryo_symbols::BodyMatch::Separate  [new: TM 28 Nov no-bare-bool: was `false`: two bodies, even with equal texts; ids from one need translating]
 
 # ---- failures ----
 # None. `intern` and `reserve` give the next number; `find` answers `Found` or `Missing`; `text` and `count` are total for a TextId

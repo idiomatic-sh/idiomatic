@@ -16,6 +16,7 @@
 # here (`TreeRead`, `TreeWrite`, their 32 calls, and the tree's words `TokenText`, `PropertyText`, `Diagnostic*`, `Embedded*`,
 # `Implied`, `KindsPresent`, `SyntaxAcceptance`, `TreeImpact`, `KindBits`, `FieldCode`, `PropertyId`) is on domain/tree/api.txt,
 # defined there only. This listing keeps the cell words both crates name: `Position`, `Offset`, `ByteSpan`, `Count`, `NameText`.
+# TM 28 Nov (bead .104): `Shape`'s tuple is the struct `ShapeColumn` (no-bare-tuples). Shape and layout otherwise unchanged: logic-only crate, pending the owner's primitive set (28 Nov).
 
 # ---- the store's contract: what another crate hands in ----
 pub trait ryo_table::TablePort  [new]
@@ -82,7 +83,8 @@ pub struct ryo_table::Offset(pub u32)  [main]
 pub struct ryo_table::Position(pub u32)  [main]
 pub struct ryo_table::RowCount(pub usize)  [main]
 pub struct ryo_table::RowNumber(pub u32)  [changed: ADV 28 Nov: main's `RowIndex(pub usize)` renamed and narrowed to the tip's `u32` row lists (`sel: &[u32]`, `Index.rows: Vec<u32>`), so a selection list is a `Vec<RowNumber>` and no gather widens it (spike F2, store decision 4 (f))]
-pub struct ryo_table::Shape { pub columns: Vec<(ryo_table::ColumnName, ryo_table::CellKind)> }  [new]
+pub struct ryo_table::Shape { pub columns: Vec<ryo_table::ShapeColumn> }  [changed: TM 28 Nov no-bare-tuples: was `Vec<(ColumnName, CellKind)>`; new]
+pub struct ryo_table::ShapeColumn { pub name: ryo_table::ColumnName, pub kind: ryo_table::CellKind }  [new: TM 28 Nov no-bare-tuples: one column of a shape, its name and what its cells hold]
 
 # ---- failures ----
 pub enum ryo_table::TableError  [changed: main's `RowsError`, one variant, renamed and kept]

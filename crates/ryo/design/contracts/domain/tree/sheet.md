@@ -93,7 +93,7 @@ They are execute's `FileVersion.by_start`/`by_end` probes, built inside the tree
 execute's file version: it needs the source's line starts, which are execute's,
 `                    Index::build(src.len(), |p| u64::from(self.line(src[p]) as u32))  @2a207464c:crates/ryo/crates/executor/src/finish.rs:1074`.
 `TreeRead` has generic methods (`embedded_segments`, `diagnostics`), so it is used statically only; every caller
-already is (operators' `PlanInputs::Tree: TreeRead`, the screen's `ScreenFilePort::Tree: TreeRead`, execute and the
+already is (operators' `PlanInputs::Tree: TreeRead`, the screen's `ScreenFile::Tree: TreeRead`, execute and the
 nine walkers over `FileTree`).
 
 ### 5b. Writing: `TreeWrite`
@@ -183,6 +183,17 @@ two tree reads that answered `Option` (quoted in 5a) now name their two cases:
 - **Fields written out.** `DiagnosticMetadata`, `EmbeddedSpan`, `EmbeddedText`, `EmbeddedSource`, `Expanded` list their
   fields (the table listing said "fields as the tip's"), so a builder copies nothing by guess.
 
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+No bare primitive, `Option` or `Arc` is in a public line; no signature changed.
+
+- Nothing to type: `KindSet(pub [u64; 4])` is a newtype, the one place a primitive is named.
+- Rows V61 (`TreeRead`/`TreeWrite` as handed-in traits) and V84 (`FileTree`/`FileTreeWriter` inherent calls) of tm-violations.md are PENDING: logic-crate pattern; the listing keeps its shape for them.
+
+**Files (TM 28 Nov).** Pending: owner, 28 Nov, "for the logic only crates we need to have a tiny set of design primitives";
+this crate is one of the eight logic-only crates, whose file layout and the rows that depend on it (use-case, port, interface and
+import-direction rules, placement of types) a separate pass decides. Nothing here is placed in nu-hex folders.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
@@ -237,7 +248,7 @@ Crossing: the `TreeRead` reads per node (per cell), `TreeWrite` per element pars
    opening a tree needs no port line (store decision 4 (c) closed).
 3. **Traits and one implementor.** Made 28 Nov (owner: make it now): `TreeRead` and `TreeWrite` stay traits and
    `FileTree`/`FileTreeWriter` are their one production implementation. Example: operators' `PlanInputs::Tree:
-   TreeRead` and the screen's `ScreenFilePort::Tree: TreeRead` are generic, and their contract tests hand a small tree.
+   TreeRead` and the screen's `ScreenFile::Tree: TreeRead` are generic, and their contract tests hand a small tree.
    What we get: no signature change in operators or the screen; static calls only.
 4. **The held tree words.** Made 28 Nov (owner: make it now): the eleven tree words relations held, `ChildOrdinal` and
    `NodeColumn` (operators decision 5) are here; `Half` went to the table beside `CellWord` (relations decision 5).

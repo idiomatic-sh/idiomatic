@@ -12,10 +12,11 @@ plus three more homes: core (`LanguagePort`, `LanguageConnection`), the SDK (`La
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
 
 ```rust
-// What a language implements, through `link!`. Two traits; nothing else.
+// What a language implements, through `link!`. Two traits; nothing else. Both are named by their full paths
+// (ryo_language::inbound::use_cases::{walk,project}::interface, TM 28 Nov), each an SDK-facing contract with a fixtures/contract.rs.
 pub trait WalkUseCase: Fillers {
     /// Once per run: which files it reads, and what it promises.
-    fn recognizes(&self, path: SourcePath<'_>, explicit: bool) -> Recognition;
+    fn recognizes(&self, path: SourcePath<'_>, naming: LanguageNaming) -> Recognition;   // Named | Detected
     fn source_words(&self) -> SourceWords;   // also skips, capabilities, uses_project, named_declarations, ..
     /// Once per file: parse it, write its tree into the store's writer, lend the file to `visit`.
     fn walk(&self, request: WalkRequest<'_>, needs: RelationNeeds<'_>, tree: &mut FileTreeWriter<'_>,
@@ -31,7 +32,8 @@ pub trait ProjectUseCase: Send + Sync {
     /// Once per run, for the four languages with manifests (and `file_rows` once per project file).
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<Self::Derived>, ProjectError>;
 }
-// What the engine holds: one value per linked language, made only by `link!`; a list of them is the `LanguagePort`.
+// What the engine holds: one value per linked language, made only by `link!`; a list of them (`Languages`) becomes the
+// `LanguagePort` through its one adapter: `ryo_language::outbound::language::factory::linked(languages) -> impl LanguagePort`.
 pub struct LanguageConnection { .. }   // name(), build(), walk() -> &dyn WalkEngine, project() -> &dyn ProjectEngine
 // What the engine calls: the erased twin of the walk.
 pub trait WalkEngine: Send + Sync {
@@ -50,7 +52,8 @@ pub trait FactSource {
     fn fill(&mut self, relation: Relation, demand: &Demand, words: &mut Dictionary, out: &mut dyn TableFill) -> FactAnswer;
 }
 pub enum Coverage { Answers, Absent(AbsenceCause), Elsewhere }
-pub enum SourceWords { Declared { identifier: fn(&str) -> bool, columns: .. }, Undeclared }
+pub enum SourceWords { Declared { identifier: &'static dyn IdentifierTest, columns: &'static [DeclaredColumn] }, Undeclared }
+// TM 28 Nov: no bool anywhere: Expansions, LanguageNaming, ProjectUse, FillCompleteness, TextCarriage, WordForm are two-variant enums.
 pub enum FileRows { Complete, Partial(ToolMessage) }        // what `named` says of a file-scope relation
 ```
 

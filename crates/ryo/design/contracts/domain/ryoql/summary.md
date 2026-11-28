@@ -43,10 +43,11 @@ pub struct QueryRequest { text: RyoQlQuery, hosted: Vec<HostedRelation>, observa
 pub struct CheckedQuery { root, modules, linked, parameters, observations, reads, operators, outcome: Checked }
 pub enum Checked { Lowered { headings, steps }, Deferred(CheckError) }
 pub enum RuleText { Written(QueryText), Missing }
-pub enum RuleProgram { Parsed(Arc<WrittenProgram>), Unread(UnreadQuery) }
+pub enum RuleProgram { Parsed(SharedProgram), Unread(UnreadQuery) }   // SharedProgram: the one parse, shared, behind a private field
 pub enum Attribution { Located(QueryOrigin), Unlocated }
 // A query a user makes (the SDK re-exports these).
-pub struct RyoQlQuery { .. }          // TryFrom<&str>, with_modules(..), modules() -> &QueryModuleCatalog
+pub struct RyoQlQuery { .. }          // TryFrom<QueryText>, with_modules(QueryView, QueryView, &catalog), modules() -> &QueryModuleCatalog
+// TM 28 Nov: every error text is a RefusalMessage, a relation name a RelationName; no String, usize, tuple or Arc in a public line
 pub struct QueryModuleCatalog { .. }  // try_new(..), content(), identity(), sources()
 pub enum CheckError { Syntax{..}, UnknownRelation{..}, Type{..}, Invalid{..}, Located{..}, ObservationInputs{..}, Catalog{..} }
 // Plus the RyoQL vocabulary moved in whole from `values` (program, syntax, tokens, bindings).

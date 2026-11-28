@@ -299,7 +299,7 @@ function and keep `Box<dyn LintUseCase>`: one indirect call per `lint` call (ADV
    job's store on its thread and it is dropped before the job ends (row 54; store review S3, scheduler review A2); make
    each request's host tables once per job in that store; `ScanUseCase::open` once for every language; per file, read
    through `CorpusPort::read` inside the job (SYS 28 Nov: always; step 2 never keeps bytes: it compares corpus `Stamp`s, hashes only a file whose stamp moved and drops the bytes at once, so memory never scales with the workspace, as the tip reads inside each shard's `visit`, X/check_session.rs:996; corpus review 1, cache N2) and `scan`, handing it `Handover::file()` (project's `FileHandover`, one file's intake into the job's `Handover`) as its
-   `cross_file: &mut impl CrossFilePort<S>` (OWNER 28 Nov: execute's `scan` no longer returns `Carried`; a file with nothing
+   `cross_file: &mut impl CrossFileSink<S>` (OWNER 28 Nov: execute's `scan` no longer returns `Carried`; a file with nothing
    that crosses calls none of the port's methods); decode the file's `FileAnswers` while the store
    and `ScanScratch::symbols` are live (execute decision 5): one `TablePort::read` per answer table, one
    `TableRead::column` cursor per column, `ColumnRead::at` per cell, generic, no reader built per cell (the table spike's
@@ -438,6 +438,37 @@ table from the decoded findings.
   findings that hold words and positions only, never the 16-byte tagged cell; hand-overs and cross-file answers are
   the store's packed form. Measured at the gate: the findings no larger than the tip's packed answer rows (58,324,039 bytes
   retained on the measured run, dagster).
+
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+Every line obeys the rules of tm-rules.md that reach this crate (`crate-lint`, `nu-hex-lint`, `pipeline`, `idiomatic-rust`;
+tm-entries.md): rows V24 and V67 (lint's part) FIXED, V50 in part (decision 7), and the 11 error lines the owner's rule adds.
+
+- **Full path** (`import-directions`, V24): `ryo_lint::inbound::use_cases::lint::interface::LintUseCase` (an SDK-facing contract with `fixtures/contract.rs`, so `lint`
+  and `rows` stay), `ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl` and its bundle `LintPorts` (was `LintParts`; `use-case-declares` admits the `<Name>Ports`
+  bundle beside the struct).
+- **Ports as `Arc<dyn ..Port>`** (`use-case-ports`, V50): what is crossed once per call, per load or per request is a `dyn` field:
+  this crate's `LoadPort`, `ScreensPort` and `PopulationPort` (each one adapter here over another crate's use case, built by
+  `ryo_lint::outbound::{load,screens,population}::factory::*`), and the language, globs, cache and scheduler ports of their crates;
+  the two corpus factories are boxed (`Box<dyn Fn(..) -> Box<dyn CorpusPort>>`: one corpus per distinct root and file set of a call,
+  corpus review C2). Ten type parameters become four.
+- **Kept against `use-case-ports`** (decision 7): `Ex` (scan), `Rv` (receive), `Cf` (cross-file) and `St` (the store opener) carry the
+  store `S` into per-file calls; none is object safe, and a `dyn` per cell read costs about +0.7% on dagster (table spike.md:112)
+  against perf row 39. Same decision as execute's 7.
+- **No flat factory** (V67): `ryo_lint::outbound::memory::factory::sysinfo`.
+- **Typed errors** (owner, no exemption): reasons are `Message` or `ReadFailure`, byte sizes `MemoryBytes` or `ryo_corpus::FileSize`,
+  widths `ryo_table::Count`, the language's name a `LanguageName`.
+
+**Files (TM 28 Nov).**
+- `src/lib.rs`: `pub mod inbound; pub mod outbound; pub fn print_measurement` (feature `bench-hooks`), and the flat re-exports of the request,
+  report and error types and the four ports.
+- `src/inbound/use_cases/lint.rs`, `lint/interface.rs` (`LintUseCase`), `lint/use_case.rs` (`LintUseCaseImpl`, `LintPorts`), `lint/types.rs` (the request
+  and report types above), `lint/errors.rs` (`LintError`), `lint/service.rs` (+ `service_test.rs`: the private batching, routing and decoding helpers),
+  `lint/use_case_test.rs`, `lint/fixtures/contract.rs` (the SDK-facing contract the SDK's tests run), `lint/acceptance.rs` (BDD).
+- `src/outbound/memory.rs`, `memory/interface.rs` (`MemoryPort`), `memory/types.rs` (`MemoryBudget`, `MemoryBytes`), `memory/errors.rs` (`MemoryError`),
+  `memory/factory.rs` (`sysinfo`), `memory/adapters/sysinfo/adapter.rs` + `adapter_test.rs`, `memory/fixtures/fake.rs`, `memory/fixtures/contract.rs`.
+- `src/outbound/{load,screens,population}.rs`, each with `interface.rs`, `factory.rs`, `adapters.rs`, `adapters/<callee>/adapter.rs` + `adapter_test.rs`
+  (`programs`, `screen`, `project`), `fixtures/fake.rs`, `fixtures/contract.rs`.
 
 ## 6. Proof it brings
 

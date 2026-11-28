@@ -13,33 +13,39 @@ helpers), the release and repeat bookkeeping (`replay/readers.rs`, `closed_worke
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
 
 ```rust
-// What the crate offers. `lint` calls it.
-pub trait CrossFileUseCase: Send + Sync {
+// What the crate offers: three use cases, one method each (TM 28 Nov), at ryo_project::inbound::use_cases::<dir>::interface.
+// `lint` calls them.
+pub trait ProjectPopulationUseCase: Send + Sync {
     /// Once per project per run, before the first file: the project's own facts, lent to each file's visit.
     fn project_population<'a>(&'a self, programs: &'a Programs, inputs: ProjectInputs<'a>) -> ProjectPopulation<'a>;
+}
+pub trait ReceiveUseCase: Send + Sync {
     /// Once per file, after `scan`: pack what the file sent and keep it in the worker's hand-over.
     fn receive<S: TablePort>(&self, file: FileHandover<'_, S>, store: &mut S, words: &impl DictionaryUseCase);
+}
+pub trait CrossFileUseCase: Send + Sync {
     /// Once per run, after the last file: run every request's cross-file rules over all the hand-overs.
-    fn run<S: TablePort, St: Fn(WorkerCount) -> S + Sync>(&self, run: CrossFileRun<'_, S>, handed: Handovers<S>,
+    fn cross_file<S: TablePort, St: Fn(WorkerCount) -> S + Sync>(&self, run: CrossFileRun<'_, S>, handed: Handovers<S>,
                                                            stores: &St) -> Result<CrossFileAnswers<S>, CrossFileError>;
 }
 
-// The hand-over: one per worker; one intake per file, given to execute's `scan` as its `CrossFilePort`.
+// The hand-over: one per worker; one intake per file, given to execute's `scan` as its `CrossFileSink`.
 impl<S: TablePort> Handover<S> { pub fn new(programs: &Programs) -> Self; pub fn file(&mut self) -> FileHandover<'_, S>; }
-impl<S: TablePort> ryo_execute::CrossFilePort<S> for FileHandover<'_, S> { /* rows, none, notes, manifest */ }
+impl<S: TablePort> ryo_execute::CrossFileSink<S> for FileHandover<'_, S> { /* rows, none, notes, manifest */ }
 pub struct Handovers<S>(pub Vec<Handover<S>>);
 
 // The project's facts: lent to each file through execute's port; may this rule read them per file?
-impl<S: TablePort> ryo_execute::ProjectTablesPort<S> for ProjectPopulation<'_> { /* file_tables */ }
-impl ProjectPopulation<'_> { pub fn per_file(&self, rule: RuleOrdinal) -> bool; }
+impl<S: TablePort> ryo_execute::ProjectTables<S> for ProjectPopulation<'_> { /* file_tables */ }
+impl ProjectPopulation<'_> { pub fn per_file(&self, rule: RuleOrdinal) -> ProjectReach; }   // PerFile | WholeProject
 
 // How an edge builds it, once: the language (project facts) and the scheduler (cross-file jobs).
-impl CrossFileUseCaseImpl<L: LanguagePort, W: SchedulerPort> { pub fn new(language: L, scheduler: W) -> Self; }
+impl CrossFileUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>, scheduler: Arc<dyn SchedulerPort>) -> Self; }
+impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) -> Self; }   impl ReceiveUseCaseImpl { pub fn new() -> Self; }
 
 // What goes in.
 pub struct ProjectInputs<'a> { inventory: &'a [FilePath], observe: &'a (dyn FileProject + Sync) }
 pub struct CrossFileRun<'r, S> { programs: &'r Programs, requests: &'r [CrossFileRequest<'r, S>],
-                                 budget: &'r (dyn Fn(RuleOrdinal) -> bool + Sync) }
+                                 budget: &'r (dyn Fn(RuleOrdinal) -> BudgetCheck + Sync) }   // Fits | Exceeds
 pub struct CrossFileRequest<'r, S> { project: RequestProject<'r>, rules: &'r [RuleOrdinal],
                                      files: &'r [RequestFile<'r>], hosted: &'r [S::Table] }
 pub enum RequestProject<'r> { Read(&'r ProjectPopulation<'r>), NotRead }
@@ -96,6 +102,6 @@ pub enum CrossFileError { WorkersFailed }
 
 ## Callers to update
 
-Applied 28 Nov (reconcile). lint steps 6-7: `Handover::file()` handed to `scan` as its `CrossFilePort`, then `receive(handover, store, words)`; `CrossFileRequest` with `RequestProject`/`RequestFile`; `observe` always given. corpus 5b: the bridge over every request's corpus value is its `FileProject` (no memo-less second one). execute sheet: `CrossFilePort`/`FileHandover` throughout. screen: `CrossFilePort::none` (already).
+Applied 28 Nov (reconcile). lint steps 6-7: `Handover::file()` handed to `scan` as its `CrossFileSink`, then `receive(handover, store, words)`; `CrossFileRequest` with `RequestProject`/`RequestFile`; `observe` always given. corpus 5b: the bridge over every request's corpus value is its `FileProject` (no memo-less second one). execute sheet: `CrossFileSink`/`FileHandover` throughout. screen: `CrossFileSink::none` (already).
 
 **Full detail for a builder:** `sheet.md` (720 lines) and `api.txt` (140 lines). You don't need them to decide.

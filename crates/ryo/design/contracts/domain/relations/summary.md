@@ -33,7 +33,7 @@ pub fn is_key(c: Column) -> ColumnKeyness;                 // derived from what 
 pub fn promise_of(r: Relation) -> RelationPromise;         // Baseline | Optional(OptionalCapability)
 pub const fn capability_relation(c: OptionalCapability) -> Relation;
 pub fn kind_column(r: Relation) -> KindColumn;             // Kinded(Column) | Unkinded
-pub fn effective_extent(e: NodeExtent, includes_expansions: bool) -> NodeExtent;
+pub fn effective_extent(e: NodeExtent, expansions: Expansions) -> NodeExtent;   // Expansions { Included, Excluded }: TM 28 Nov, no bool
 // .. name, kind, kinds, key_columns, number_of, class_of, needs_notes, covers_own_tree_for, ..
 
 /// Once, when RyoQL text enters: text to a variant.

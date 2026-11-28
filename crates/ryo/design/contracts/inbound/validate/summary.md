@@ -21,9 +21,11 @@ pub trait ValidateUseCase: Send + Sync {
 }
 
 // How an edge builds it, once: the query check (ryoql), the plan's judge (plan) and the language port.
-impl<C: CheckUseCase, L: LowerUseCase, G: LanguagePort> ValidateUseCaseImpl<C, L, G> {
-    pub fn new(check: C, lower: L, language: G) -> Self;
-}
+// TM 28 Nov: no type parameter; two ports of this crate, each with one adapter, and the language port.
+impl ValidateUseCaseImpl { pub fn new(ports: ValidatePorts) -> Self; }
+pub struct ValidatePorts { check: Arc<dyn CheckPort>, judge: Arc<dyn JudgePort>, language: Arc<dyn LanguagePort> }
+pub trait CheckPort { fn check(..) -> Result<CheckedQuery, CheckError>; fn locate(..) -> Attribution; }   // adapter: ryoql
+pub trait JudgePort { fn judge(..) -> Result<StepCount, PlanError>; }                                       // adapter: plan
 
 // What goes in.
 pub struct ValidateRequest { observations: Vec<BoundObservationInput>, text: RyoQlQuery, hosted: Vec<HostedRelation> }
@@ -33,7 +35,7 @@ pub struct ValidateReport { relations: Vec<RelationName>, operators: Vec<Operato
 pub enum ValidateError {
     Refused { error: RefusedQuery },                              // the text or its types are wrong
     Uncompilable { error: RefusedQuery },                         // valid text the plan cannot run
-    UnknownKind { reason: String, origin: Attribution },          // a kind no linked language has, and where
+    UnknownKind { reason: RefusalMessage, origin: Attribution },          // a kind no linked language has, and where
 }
 // Where an unknown kind is written (ryoql's type, the one every refusal uses).
 pub enum Attribution { Located(QueryOrigin), Unlocated }

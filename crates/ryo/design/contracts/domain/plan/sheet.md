@@ -429,6 +429,21 @@ are operators'. Main's 27 are not restored as they are.
 - `ParameterName`: the plan review asked to move it down to plan; ryoql (below plan) names it in `PlanParameter`, so it
   goes one lower, to operators (`ryo_operators::ParameterName`), and `RuleContext.parameters` keys by it.
 
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+No bare primitive, `Option` or `Arc` is left in a public line (owner: "no public contracts have plain types").
+
+- `LowerUseCase::judge -> Result<ryo_operators::StepCount, PlanError>`: `StepCount` moved to operators (one definition; `RunCounts` needs it).
+- `ContextTable.rows: Vec<Vec<ContextCell>>` with `ContextCell(pub Box<str>)`; `CrossingKey.text: KeyBytes` with `KeyBytes(pub Box<[u8]>)` (V5).
+- `RuleContext.parameters: BTreeMap<RuleId, BTreeMap<ryo_operators::ParameterName, PlanConstant>>` (`no-bare-keys`, V76).
+- `RuleId` is made by `TryFrom<WrittenText>` (refuses blank text, `RuleIdSchemaError`); `AsRef<str>` goes (`Display` gives the text).
+  Where that conversion is written (a `schemas.rs`, V73) is part of the pending layout.
+- Rows V19 (root re-export of `LowerUseCase`), V36 (its three methods), V44 (`LowerUseCaseImpl<C>`) and V73 (where `TryFrom` is written) of tm-violations.md are PENDING: logic-crate pattern; the listing keeps its shape for them.
+
+**Files (TM 28 Nov).** Pending: owner, 28 Nov, "for the logic only crates we need to have a tiny set of design primitives";
+this crate is one of the eight logic-only crates, whose file layout and the rows that depend on it (use-case, port, interface and
+import-direction rules, placement of types) a separate pass decides. Nothing here is placed in nu-hex folders.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

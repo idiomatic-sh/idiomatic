@@ -24,7 +24,7 @@ impl LoadUseCaseImpl<P: ParseUseCase, L: LowerUseCase, O: PrepareUseCase> { pub 
 // What goes in: the rules as text, the host's declared relations, and what each linked language supplies.
 pub struct LoadRequest<'a> { packs: &'a [PackSource<'a>], hosted: &'a [HostedRelation], languages: &'a [LinkedLanguage] }
 pub struct RuleSource<'a> { rule: &'a RuleId, role: RuleRole, text: &'a RuleText, parameters: &'a [Parameter], .. }
-pub struct LinkedLanguage { vocabulary: KindVocabulary, supplies: Vec<(Relation, Supply)>, declares: Vec<DeclaredRelation> }
+pub struct LinkedLanguage { vocabulary: KindVocabulary, supplies: Vec<RelationSupply>, declares: Vec<DeclaredRelation> }
 
 // What comes out, once per call.
 pub struct LoadedRules { programs: Programs, refused: Vec<RefusedRule> }

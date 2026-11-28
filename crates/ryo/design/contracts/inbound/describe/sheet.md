@@ -403,6 +403,30 @@ full list is api.txt's `# NO LONGER PUBLIC`.
 | tip `2a207464c` | 27 in core, plus the same 9 | 4 |
 | drafted | 34 (27 carried, 7 moved in; 2 functions made private) | 4 |
 
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+Every line obeys the rules of tm-rules.md that reach this crate (`crate-describe`, `nu-hex-describe`, `idiomatic-rust`; tm-entries.md):
+rows V11, V23, V46-V49 FIXED; V72 is owner decision 4.
+
+- **Full paths** (`import-directions`, V23): `ryo_describe::inbound::use_cases::<dir>::interface::*UseCase` and `ryo_describe::inbound::use_cases::<dir>::use_case::*UseCaseImpl`, dirs
+  `describe_operator`, `describe_relation`, `list_operators`, `list_relations`.
+- **No type parameter** (`use-case-ports`, V46-V49): the operator pair holds `Arc<dyn OperatorCatalogPort>`, this crate's port with one
+  adapter (`operators`, over `ryo_operators::CatalogUseCase`, built by `ryo_describe::outbound::operator_catalog::factory::operators`);
+  the relation pair holds `Arc<dyn ryo_language::LanguagePort>`. Once per reader's question: no cost.
+- **Typed request and errors** (V11): `DescribeOperatorRequest.name: OperatorText` (the reader's text, matched against `OperatorName::word`);
+  `UnknownOperator.name: OperatorText`, `UnknownRelation.name: RelationName`, `Language.reason: LanguageFailure`.
+- **hex-cohesion** (V72): the operator pair and the relation pair still share no port, concept or service; owner decision 4.
+
+**Files (TM 28 Nov).**
+- `src/lib.rs`: `pub mod inbound; pub mod outbound; pub mod domain;` and the flat re-exports of requests, reports, errors and the port.
+- `src/inbound/use_cases/<dir>.rs`, `<dir>/interface.rs`, `<dir>/use_case.rs`, `<dir>/types.rs` (its request and report), `<dir>/errors.rs`
+  (`DescribeOperatorError`, `DescribeRelationError`, `ListOperatorsError`, `ListRelationsError`), `<dir>/use_case_test.rs`, for each of the four.
+- `src/outbound/operator_catalog.rs`, `operator_catalog/interface.rs` (`OperatorCatalogPort`), `operator_catalog/factory.rs` (`operators`),
+  `operator_catalog/adapters.rs`, `operator_catalog/adapters/operators/adapter.rs` + `adapter_test.rs`, `operator_catalog/fixtures/fake.rs`,
+  `operator_catalog/fixtures/contract.rs`.
+- `src/domain/description.rs`, `description/types.rs`: `ColumnWords`, `RelationReadability`, `AbsenceReason`, `ColumnDescription`, `ColumnKind`,
+  `LanguageDescription`, `OperatorSummary`, `RelationDescription`, `RelationSummary`, `OperatorText`, `LanguageFailure`.
+
 ## 6. Proof it brings
 
 | Proof | Source (both revisions) | Fate |

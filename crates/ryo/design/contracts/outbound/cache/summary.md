@@ -36,16 +36,17 @@ pub struct KeptKey(pub [u8; 16]);
 pub struct KeptRecord(pub Box<[u8]>);                     // bytes; what they say is lint's
 
 // Keys: the one way a key is made (once per request, once per file).
-impl KeyWriter { pub fn new() -> Self; pub fn field(&mut self, bytes: &[u8]); pub fn key(self) -> KeptKey; }
+impl KeyWriter { pub fn new() -> Self; pub fn field(&mut self, bytes: KeyField<'_>); pub fn key(self) -> KeptKey; }
 
 // Records: the one way a record is written and read (per finding field).
-impl RecordWriter { pub fn new() -> Self; pub fn number(&mut self, n: u64); pub fn bytes(&mut self, b: &[u8]);
+impl RecordWriter { pub fn new() -> Self; pub fn number(&mut self, n: RecordNumber); pub fn bytes(&mut self, b: RecordBytes<'_>);
                     pub fn record(self) -> KeptRecord; }
 impl<'r> RecordReader<'r> { pub fn new(record: &'r KeptRecord) -> Self;
-                            pub fn number(&mut self) -> Result<u64, RecordTruncated>;
+                            pub fn number(&mut self) -> Result<RecordNumber, RecordTruncated>;
                             pub fn bytes(&mut self) -> Result<&'r [u8], RecordTruncated>; }
 
 // How an edge builds one, once.
+// The factories, at ryo_cache::outbound::cache::factory (TM 28 Nov: no flat factory; only an edge calls them).
 pub fn file(at: CacheLocation) -> impl CachePort;         // CacheLocation { directory, build }
 pub fn memory() -> impl CachePort;
 pub fn discard() -> impl CachePort;

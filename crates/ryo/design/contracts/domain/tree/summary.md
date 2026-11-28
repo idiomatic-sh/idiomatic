@@ -81,7 +81,7 @@ defined here once.
 
 Applied 28 Nov (the split): table and store listings lose their tree lines; relations names `ryo_tree::ChildOrdinal`
 and imports `tree`; the language's signatures and re-exports, the languages' fixtures, operators' `PlanInputs::Tree`,
-the screen's `ScreenFilePort::Tree` and execute's private `FileTree` name `ryo_tree`; the language and execute no
+the screen's `ScreenFile::Tree` and execute's private `FileTree` name `ryo_tree`; the language and execute no
 longer import `store`, the store no longer imports `relations`. At the build: the 21 files calling `is_token` match
 `form_of`.
 

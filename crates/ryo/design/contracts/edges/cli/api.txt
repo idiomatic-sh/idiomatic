@@ -24,16 +24,17 @@
 # `linked_connections` and `linked_sdk` and plus `linked` and `output::progress::ProgressLine` (OWNER 28 Nov no Option); main had 58 items and 24 modules, the tip 59 and 24 (sheet
 # sections 2 and 3). Tags: 8 [changed] lines (edge_at, resources::run, Edge, query run's run, three Remedy impls,
 # progress::layer), 4 [new] (`linked`, `ProgressLine` and its two variants), every other line [perf] (identical on main where main has it). Every composition.rs changes privately.
+# TM 28 Nov (bead .104): no bare primitive in any public line of the command line (owner: no exemption for the command line; `allowed-paths` no longer names it): `run` takes the `RootPath` it was started in, `Edge.store` is a `CacheDirectory`, an exit code is an `ExitStatus`, a remedy's text a `RemedyText`, dry runs a `DryRun` enum, event names `EventName`; `cases::selects(bool)` goes (callers write `Selection`). The compositions name use-case structs and factories by their full paths (sheet section 5t). Files: sheet section 5t.
 
 # ---- the binary's entry and the command tree (spec templates `commands`, `cli-main`) ----
 pub mod ryo_cli::resources  [perf]
 pub fn ryo_cli::resources::command() -> clap::Command  [perf]
 pub fn ryo_cli::resources::edge_at(ryo_language::RootPath, ryo_language::RootPath, ryo_scheduler::WorkerCount, ryo_cli::output::Format) -> ryo_cli::edge::Edge  [changed: the root paths are the language contract's `RootPath` (moved from ryo_language::inbound::use_cases::project::types), the machine's thread count is the scheduler's `WorkerCount` in place of values' `MachineWorkers` (scheduler sheet)]
-pub fn ryo_cli::resources::run(String, ryo_scheduler::WorkerCount) -> std::process::ExitCode  [changed: `MachineWorkers` -> the scheduler's `WorkerCount`]
+pub fn ryo_cli::resources::run(ryo_language::RootPath, ryo_scheduler::WorkerCount) -> std::process::ExitCode  [changed: TM 28 Nov no-bare-text: was `run(here: String, ..) (resources.rs:88)`; changed: `MachineWorkers` -> the scheduler's `WorkerCount`]
 
 # ---- the edge every command takes (spec template `edge`; field types are the product's own) ----
 pub mod ryo_cli::edge  [perf]
-pub struct ryo_cli::edge::Edge { pub start: ryo_language::RootPath, pub here: ryo_language::RootPath, pub store: Box<str>, pub skipped: ryo_corpus::SkippedDirectories, pub format: ryo_cli::output::Format, pub machine: ryo_scheduler::WorkerCount }  [changed: `skipped` is the corpus' `SkippedDirectories` (moved from core::outbound::corpus), `machine` the scheduler's `WorkerCount`, the roots the language contract's `RootPath`; main's `build: BuildIdentity` and `store: CacheDirectory` stay gone as at the tip]
+pub struct ryo_cli::edge::Edge { pub start: ryo_language::RootPath, pub here: ryo_language::RootPath, pub store: ryo_cache::CacheDirectory, pub skipped: ryo_corpus::SkippedDirectories, pub format: ryo_cli::output::Format, pub machine: ryo_scheduler::WorkerCount }  [changed: TM 28 Nov no-bare-text: was `pub store: Box<str>`; changed: `skipped` is the corpus' `SkippedDirectories` (moved from core::outbound::corpus), `machine` the scheduler's `WorkerCount`, the roots the language contract's `RootPath`; main's `build: BuildIdentity` and `store: CacheDirectory` stay gone as at the tip]
 
 # ---- the resources and their commands (spec `command@0.2.1`: run(arguments, edge: &Edge) -> Outcome) ----
 pub mod ryo_cli::resources::operator  [perf]
@@ -83,14 +84,16 @@ pub enum ryo_cli::outcome::Outcome  [perf]
 pub ryo_cli::outcome::Outcome::Error  [perf]
 pub ryo_cli::outcome::Outcome::Failure  [perf]
 pub ryo_cli::outcome::Outcome::Success  [perf]
-pub const fn ryo_cli::outcome::Outcome::code(self) -> u8  [perf]
+pub const fn ryo_cli::outcome::Outcome::code(self) -> ryo_cli::outcome::ExitStatus  [changed: TM 28 Nov no-bare-integers: was `-> u8`; perf]
 impl core::convert::From<ryo_cli::outcome::Outcome> for std::process::ExitCode  [perf]
+pub struct ryo_cli::outcome::ExitStatus(pub u8)  [new: TM 28 Nov no-bare-integers: the process exit status an outcome ends with (0, 1, 2), was `u8`]
 pub enum ryo_cli::outcome::remedy::Next  [perf]
-pub ryo_cli::outcome::remedy::Next::Fix(String)  [perf]
+pub ryo_cli::outcome::remedy::Next::Fix(ryo_cli::outcome::remedy::RemedyText)  [changed: TM 28 Nov no-bare-text: was `Fix(String)`; perf]
 pub ryo_cli::outcome::remedy::Next::Report  [perf]
-pub ryo_cli::outcome::remedy::Next::Run(String)  [perf]
+pub ryo_cli::outcome::remedy::Next::Run(ryo_cli::outcome::remedy::RemedyText)  [changed: TM 28 Nov no-bare-text: was `Run(String)`; perf]
 pub trait ryo_cli::outcome::remedy::Remedy  [perf]
 pub fn ryo_cli::outcome::remedy::Remedy::next(&self) -> ryo_cli::outcome::remedy::Next  [perf]
+pub struct ryo_cli::outcome::remedy::RemedyText(pub String)  [new: TM 28 Nov no-bare-text: what to fix, or the command to run next, as the remedy line prints it]
 impl ryo_cli::outcome::remedy::Remedy for ryo_lint::LintError  [changed: one impl for inbound/lint's one `LintError`, in place of the tip's two (core's dead `LintError` and the SDK's `query::RunError`); ADV: `LintError` is `#[non_exhaustive]`, so the match keeps one `_ => Next::Report` arm as the tip's `RunError` impl does (sheet decision 6)]
 impl ryo_cli::outcome::remedy::Remedy for ryo_validate::ValidateError  [changed: core's `ValidateError` -> inbound/validate's]
 impl ryo_cli::outcome::remedy::Remedy for ryo_describe::{ListRelationsError, DescribeRelationError, ListOperatorsError, DescribeOperatorError}  [changed: core's four -> inbound/describe's]
@@ -120,8 +123,11 @@ pub fn ryo_cli::output::stream(ryo_cli::output::Format, ryo_cli::outcome::Outcom
 pub fn ryo_cli::output::unwritten(&std::io::Error) -> ryo_cli::outcome::Outcome  [perf]
 pub fn ryo_cli::output::written<E>(ryo_cli::output::Format, Box<dyn std::io::Write + Send>, impl FnOnce(Box<dyn std::io::Write + Send>) -> Result<(), E>, impl FnOnce(&std::io::Error) -> E) -> Result<(), E>  [perf]
 pub struct ryo_cli::output::dry_run::DryRunSwitch  [perf]
-pub const fn ryo_cli::output::dry_run::DryRunSwitch::dry_run(self) -> bool  [perf]
+pub const fn ryo_cli::output::dry_run::DryRunSwitch::dry_run(self) -> ryo_cli::output::dry_run::DryRun  [changed: TM 28 Nov no-bare-bool: was `-> bool`; perf]
 pub fn ryo_cli::output::dry_run::planned(&dyn std::fmt::Display)  [perf]
+pub enum ryo_cli::output::dry_run::DryRun  [new: TM 28 Nov no-bare-bool: what `--dry-run` asks, was `bool`]
+pub ryo_cli::output::dry_run::DryRun::Planned  [new: TM 28 Nov: was `true`: print what would be written, write nothing]
+pub ryo_cli::output::dry_run::DryRun::Performed  [new: TM 28 Nov: was `false`]
 pub enum ryo_cli::output::progress::ProgressLine<L>  [new: OWNER 28 Nov no Option: the two cases of the progress line, named; `Drawn` holds the layer that draws it, `Silent` holds nothing]
 pub ryo_cli::output::progress::ProgressLine::Drawn(L)  [new: OWNER 28 Nov no Option: stderr is a terminal and `--quiet` was not asked]
 pub ryo_cli::output::progress::ProgressLine::Silent  [new: OWNER 28 Nov no Option: stderr is a file or a pipe, or `--quiet` was asked; the command installs no progress layer]
@@ -144,7 +150,8 @@ pub ryo_cli::timings::TimingsGuard::Tree(ryo_cli::timings::TimingsTree, std::tim
 pub struct ryo_cli::timings::TimingsTree  [perf]
 pub fn ryo_cli::timings::TimingsTree::print(&self, std::time::Duration, &mut impl std::io::Write)  [perf]
 pub fn ryo_cli::timings::install(ryo_cli::timings::Timings, std::time::Instant) -> Result<ryo_cli::timings::TimingsGuard, tracing::subscriber::SetGlobalDefaultError>  [perf]
-pub fn ryo_cli::timings::install_with_events(ryo_cli::timings::Timings, std::time::Instant, &'static [&'static str]) -> Result<ryo_cli::timings::TimingsGuard, tracing::subscriber::SetGlobalDefaultError>  [perf]
+pub fn ryo_cli::timings::install_with_events(ryo_cli::timings::Timings, std::time::Instant, &'static [ryo_cli::timings::EventName]) -> Result<ryo_cli::timings::TimingsGuard, tracing::subscriber::SetGlobalDefaultError>  [changed: TM 28 Nov no-bare-text: was `&'static [&'static str]`; perf]
+pub struct ryo_cli::timings::EventName(pub &'static str)  [new: TM 28 Nov no-bare-text: the name of a tracing event the phases report keeps]
 
 # ---- test support (feature `fixtures`, or the crate's own tests): not public API ----
 pub fn ryo_cli::linked() -> ryo_language::Languages  [new: the one list of the languages this build links, as the replay suite links them; replaces the tip's `linked_connections() -> Vec<LanguageConnection>` and `linked_sdk() -> ryo_sdk::linter::Languages` (decision 4)]
@@ -162,29 +169,33 @@ pub ryo_cli::cases::Word::Succeeds  [perf]
 pub struct ryo_cli::cases::Case<I, V, E> { pub name: ryo_cli::cases::CaseName, pub word: ryo_cli::cases::Word, pub input: fn() -> I, pub expect: ryo_cli::cases::Expect<V, E> }  [perf]
 pub struct ryo_cli::cases::CaseName(pub &'static str)  [perf]
 pub fn ryo_cli::cases::run<I, V, E>(&[ryo_cli::cases::Case<I, V, E>], ryo_cli::cases::Word, impl Fn(I) -> Result<V, E>)  [perf]
-pub const fn ryo_cli::cases::selects(bool) -> ryo_cli::cases::Selection  [perf]
 
 # ---- named here, owned by another sheet (not defined in this crate; listed so check-types can find the owner) ----
 # ryo_language::{RootPath, Languages, LanguageConnection}                     outbound/language (drafted)
-# ryo_corpus::{SkippedDirectories, CorpusListing, CorpusFile, factory::ignore, factory::memory, factory::globset}   outbound/corpus (drafted; `ignore` is called in
-#                                                                             the per-request corpus factory handed to `LintParts`, review B7)
-# ryo_scheduler::{WorkerCount, WorkersAsked, workers_to_start, rayon}, SchedulerPort for Arc<P>   outbound/scheduler (drafted; ADV: one pool, shared)
-# ryo_cache::discard                                                          outbound/cache (drafted; ADV: was `memory`; `query run` keeps nothing)
-# ryo_store::{Stores, Store}                                                  outbound/store (drafted; UNPROVEN; ADV: `Stores::new()`, `worker(WorkerCount)` per job)
-# ryo_lint::{LintUseCase, LintUseCaseImpl, LintParts, RunRequest, RunReport, Heading, Row, RowLimit, Slot, Cell, Unread,
-#            LintError, MemoryBudget, memory::sysinfo}                        inbound/lint (drafted)
-# ryo_validate::{ValidateUseCase, ValidateUseCaseImpl, ValidateRequest, ValidateReport, ValidateError}
-#                                                                             inbound/validate (drafted)
-# ryo_describe::{ListRelationsUseCase, DescribeRelationUseCase, ListOperatorsUseCase, DescribeOperatorUseCase, their
-#               Impls, requests, reports and errors}                         inbound/describe (drafted)
-# ryo_language::LanguagePort (implemented by Languages); ryo_operators::CatalogUseCaseImpl   composed by query validate and the operator commands
-# ryo_programs::LoadUseCaseImpl; ryo_ryoql::{CheckUseCaseImpl (validate's part only, ADV), ParseUseCaseImpl, syntax::winnow, catalog::language};
-# ryo_plan::{LowerUseCaseImpl, RuleId}; ryo_operators::{PrepareUseCaseImpl, RunUseCaseImpl, CompareUseCaseImpl};
-# ryo_screen::Screen; ryo_execute::ScanUseCaseImpl; ryo_project::CrossFileUseCaseImpl   (drafted; composed by query run only)
+# TM 28 Nov: compositions name use-case structs by their full paths and factories at `<crate>::outbound::<port>::factory::<adapter>`.
+# ryo_corpus::{SkippedDirectories, CorpusListing, CorpusFile, outbound::corpus::factory::{ignore, memory}, outbound::path_globs::factory::globset}
+#                                                                             outbound/corpus (`ignore` in the per-request corpus factory of `LintPorts`)
+# ryo_scheduler::{WorkerCount, WorkersAsked, workers_to_start, SchedulerPort, outbound::scheduler::factory::rayon}   outbound/scheduler (one pool, `Arc<dyn SchedulerPort>`)
+# ryo_cache::{CacheDirectory, outbound::cache::factory::discard}            outbound/cache (`query run` keeps nothing)
+# ryo_store::{Stores, Store}                                                  outbound/store (`Stores::new()`, `worker(WorkerCount)` per job)
+# ryo_lint::{inbound::use_cases::lint::{interface::LintUseCase, use_case::{LintUseCaseImpl, LintPorts}}, LoadPort, ScreensPort, PopulationPort,
+#            outbound::{load::factory::programs, screens::factory::screen, population::factory::project, memory::factory::sysinfo},
+#            RunRequest, RunReport, Heading, Row, RowLimit, Slot, Cell, Unread, LintError, MemoryBudget}   inbound/lint
+# ryo_validate::{inbound::use_cases::validate::{interface::ValidateUseCase, use_case::{ValidateUseCaseImpl, ValidatePorts}}, CheckPort, JudgePort,
+#               outbound::{check::factory::ryoql, judge::factory::plan}, ValidateRequest, ValidateReport, ValidateError}   inbound/validate
+# ryo_describe::{inbound::use_cases::{list_relations, describe_relation, list_operators, describe_operator}::*, OperatorCatalogPort,
+#               outbound::operator_catalog::factory::operators, requests, reports and errors}   inbound/describe
+# ryo_language::{LanguagePort, outbound::language::factory::linked}; ryo_operators::CatalogUseCaseImpl   composed by query validate and the operator commands
+# ryo_programs::LoadUseCaseImpl; ryo_ryoql::{CheckUseCaseImpl, ParseUseCaseImpl, syntax::winnow, catalog::language};
+# ryo_plan::LowerUseCaseImpl; ryo_operators::{PlanUseCaseImpl, RunUseCaseImpl, CompareUseCaseImpl}   (logic-only crates: names as drafted)
+# ryo_screen::inbound::use_cases::{prepare_screens::use_case::PrepareScreensUseCaseImpl, screen::use_case::ScreenUseCaseImpl};
+# ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl; ryo_project::inbound::use_cases::*::use_case::*   (composed by query run only)
 # ryo_relations::{location, Locatedness, UNLOCATED}; ryo_table::ByteSpan      domain/relations, domain/table (private use in output)
 # the nine languages' `linked() -> ryo_language::LanguageConnection`          languages sheet (drafted)
 
 # NO LONGER PUBLIC
+# TM 28 Nov (bead .104): moved out of the public listing
+pub const fn ryo_cli::cases::selects(bool) -> ryo_cli::cases::Selection  -- TM 28 Nov no-bare-bool: dropped: a case table writes `Selection::Matches` or `Selection::Differs`
 pub fn ryo_cli::linked_connections() -> Vec<ryo_core::outbound::language::factory::LanguageConnection>  -- (main and tip, feature `fixtures`) replaced by `ryo_cli::linked`
 pub fn ryo_cli::linked_sdk() -> ryo_sdk::linter::Languages  -- (tip only, feature `fixtures`) replaced by `ryo_cli::linked`; the command line no longer names the SDK in its library
 # Not public today and staying private, listed because the draft changes them: `languages::{linked, skipped, connections}`

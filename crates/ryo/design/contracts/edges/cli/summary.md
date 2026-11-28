@@ -15,7 +15,7 @@ Everything another crate can use. Simplified from `api.txt`, which is the exact 
 ```rust
 // Called by the binary's `main`, once per run.
 /// Once per run: parse the arguments, run the one command, return the exit code.
-pub fn run(here: String, machine: WorkerCount) -> ExitCode;
+pub fn run(here: RootPath, machine: WorkerCount) -> ExitCode;   // TM 28 Nov: no bare type anywhere in the command line
 /// Once per run (and by the contract tests): the whole command tree.
 pub fn command() -> clap::Command;
 /// Once per run: what every command is handed (roots, store folder, skipped folders, format, thread count).
@@ -28,7 +28,7 @@ pub fn run(arguments: RunArguments, edge: &Edge) -> Outcome;
 // How a command ends.
 pub enum Outcome { Success, Failure, Error }
 pub trait Remedy { fn next(&self) -> Next; }          // every error says what to do next
-pub enum Next { Fix(String), Run(String), Report }
+pub enum Next { Fix(RemedyText), Run(RemedyText), Report }
 
 // Printing, once per run.
 pub enum Format { Terminal, Markdown, Json, Quiet }

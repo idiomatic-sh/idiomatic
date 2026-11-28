@@ -543,6 +543,22 @@ buffers, fault, expressions}`; no `outbound` (no port: the store and the inputs 
 - Not taken: project P4 (`Reuse`, a seeded node result): the tip's `exec.run_memo[i] = Some(table)` (session.rs:217) has
   no measured row of its own; recorded open in system-review.md.
 
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+No bare primitive, tuple, `Option` or `Arc` is left in a public line (owner: "no public contracts have plain types").
+
+- `RunCounts { step_runs: StepCount, nodes_made: StepCount }`: `StepCount(pub u64)` moves here from plan (one definition; operators
+  sits below plan and counts the steps it runs); plan's `LowerUseCase::judge` and execute's `ScanCounters` name `ryo_operators::StepCount`.
+- `OperatorWord<'a>(pub &'a str)`: what `OperatorName::word` answers and `OperatorName::find` reads, in place of `&'static str`/`&str`.
+- `demands`/`rule_demands -> &[InputDemand]` and `refused -> &[RuleFault]` in place of tuples (V4).
+- `OperatorCall::Rows(SharedRows)`: the perf tip's `Arc<RowsArguments>` behind a private field (`SharedRows::arguments`), so cloning a call
+  still shares the rows and no public signature names `Arc` (`no-sync-in-public-api`).
+- Rows V18 (root re-export of the use-case traits), V29 (`&mut impl InternUseCase` reached from domain code), V34 and V35 (`CatalogUseCase`, `CompareUseCase` methods), V62 (`PlanInputs`, `Resources`) and V80 (inherent calls) of tm-violations.md are PENDING: logic-crate pattern; the listing keeps its shape for them.
+
+**Files (TM 28 Nov).** Pending: owner, 28 Nov, "for the logic only crates we need to have a tiny set of design primitives";
+this crate is one of the eight logic-only crates, whose file layout and the rows that depend on it (use-case, port, interface and
+import-direction rules, placement of types) a separate pass decides. Nothing here is placed in nu-hex folders.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
@@ -602,7 +618,7 @@ Sync`, `plan` interns before the dictionary is frozen).
 **Aim 3: which recorded changes would land inside this crate alone under the draft.** Alone: 30, 34, 36, 42, 43 (each
 is one operator's `prepare` and `kernel`), 38 and the second half of 41 (the `Gate` and flat per-node data are
 `PreparedProgram`'s), 32's compile half. Still crossing: 16 (plan writes the pushed condition, the select kernel takes
-it); 12 (`PlanInputs::facts` here, execute, screen's `ScreenFilePort::facts`, language's fill); 21 (here, symbols'
+it); 12 (`PlanInputs::facts` here, execute, screen's `ScreenFile::facts`, language's fill); 21 (here, symbols'
 `TextId`, screen reads the bound test); 22 (store's indexes, table's `matching`, here, symbols); 32's borrowed index
 (table, store); 13 (programs, symbols, here, screen, store, scheduler); 35 (plan's step identity, `StepSummary` here,
 screen); 3 and 45 (languages, relations, `Demand` here). Of these, 12, 21 and 22 cross because the work is truly

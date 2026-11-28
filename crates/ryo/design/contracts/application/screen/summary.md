@@ -13,19 +13,21 @@ prepared once per language and shared, with 34 public items.
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
 
 ```rust
-// What the crate offers. Lint prepares it; `execute` calls `screen` on each file.
-pub trait ScreenUseCase: Send + Sync {
-    /// Once per language per run: build the shared screens for a language's rules.
-    fn prepare(&self, programs: &Programs, language: &ScreenLanguage<'_>) -> Screens;
-    /// Once per run: the same for files no language claims (no tree, no words).
-    fn prepare_unclaimed(&self, programs: &Programs) -> Screens;
+// What the crate offers: two use cases, one method each, named by their full paths (TM 28 Nov).
+// Lint prepares the screens; `execute` calls `screen` on each file.
+pub trait PrepareScreensUseCase: Send + Sync {   // ryo_screen::inbound::use_cases::prepare_screens::interface
+    /// Once per language per run (`Claimed`), and once for files no language claims (`Unclaimed`).
+    fn prepare_screens(&self, programs: &Programs, target: ScreenTarget<'_>) -> Screens;
+}
+pub enum ScreenTarget<'a> { Claimed(&'a ScreenLanguage<'a>), Unclaimed }
+pub trait ScreenUseCase: Send + Sync {           // ryo_screen::inbound::use_cases::screen::interface
     /// Once per file: one verdict per rule of the file, written into `verdicts`.
-    fn screen<F: ScreenFilePort>(&self, screens: &Screens, rules: &[RuleOrdinal], file: &F,
+    fn screen<F: ScreenFile>(&self, screens: &Screens, rules: &[RuleOrdinal], file: &F,
                                  words: &mut Dictionary, scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
 }
 
-// What it must be handed: the file being screened (implemented by `execute`). Called per file or per relation.
-pub trait ScreenFilePort {
+// What it must be handed: the file being screened (implemented by `execute`; a value trait, not a port). Per file or relation.
+pub trait ScreenFile {
     type Tree: TreeRead;
     fn tree(&self) -> &Self::Tree;  fn source(&self) -> ByteSlice<'_>;  fn path(&self) -> SourcePath<'_>;
     fn words(&self) -> PositionWords<'_>;          // the file's words, when a rule asked for them
@@ -35,12 +37,14 @@ pub trait ScreenFilePort {
     fn column_into(&self, relation: Relation, column: ColumnNumber, words: &mut Dictionary,
                    out: &mut Vec<CellWord>) -> Facts;                              // fills on first ask
     fn any_word(&self, relation: Relation, column: ColumnNumber,
-                test: impl FnMut(TextId) -> bool) -> WordScan;                     // never fills
+                test: impl FnMut(TextId) -> WordMatch) -> WordScan;                     // never fills
 }
 
 // What goes in, once per language.
 pub struct ScreenLanguage<'a> { number: LanguageNumber, kinds: &'a [NameText], fields: &'a [NameText],
-                                words: SourceWords, relations: &'a [(Relation, Offered)] }
+                                words: SourceWords, relations: &'a [RelationOffer] }
+pub struct RelationOffer { relation: Relation, offered: Offered }
+pub struct Offered { numbered: Numbering, expands: Expansions, available: Availability, absent: Presence }  // enums, no bool
 
 // What the port answers.
 pub enum PositionWords<'a> { Projected(&'a [TextId]), NotProjected }    pub enum Facts { Rows, Unknown }
@@ -48,13 +52,13 @@ pub enum RowsKnown { Rows, NoRows, Unknown }    pub enum WordScan { Matched, Non
 
 // What comes out, per rule per file.
 pub enum Verdict { Skip, Run, Absent, Answered }
-impl ScreenScratch { fn absent(&self, rule) -> &[bool];                    // for Absent: which carried inputs
-                     fn located(&self, &Screens, rule) -> impl Iterator<Item = (&[LocationColumn], NodeSet)>; }
+impl ScreenScratch { fn absent(&self, rule) -> &[Presence];                    // for Absent: which carried inputs
+                     fn located(&self, &Screens, rule) -> impl Iterator<Item = LocatedNodes>; }
 impl Screens { fn asked_first(&self) -> &[Relation]; fn symbols(&self) -> &FrozenDictionary; }
-pub struct Screen;   // how it is built: a plain value with `Default`, nothing handed in
+pub struct PrepareScreensUseCaseImpl;  pub struct ScreenUseCaseImpl;   // how it is built: `new()`, nothing handed in
 ```
 
-`F: ScreenFilePort` is a type parameter, not a `dyn`, so the per-file calls are fixed at build time.
+`F: ScreenFile` is a type parameter, not a `dyn`, so the per-file calls are fixed at build time.
 
 ## The contract: what it promises
 

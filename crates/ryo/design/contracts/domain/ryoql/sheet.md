@@ -342,6 +342,26 @@ Names other sheets used and no listing defined; each now has its line, all moved
   private `operator_name`/`operator_named` go.
 - `PlanParameter.name` is `ryo_operators::ParameterName`.
 
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+No bare primitive, `Option` or `Arc` is left in a public line (owner: "no public contracts have plain types", errors included).
+
+- Error texts: every `message: String`/`reason: String` of `CheckError`, `CatalogError`, `SyntaxError` is `RefusalMessage` (the type
+  `RefusedQuery.message` already is); `UnknownRelation.name` is `ryo_relations::RelationName`; `DuplicateSourceId.id` is `QuerySourceId`.
+- `Checked::Lowered { headings: Vec<ryo_table::ColumnName>, steps: ryo_operators::StepCount }` (V8).
+- `QueryModuleCatalog::identity -> CatalogIdentity(pub usize)`; `sources -> impl Iterator<Item = QuerySource<'_>>` with
+  `QuerySource { id, text: QueryView }` (V8, V68: no tuple, no `Arc` in the signature).
+- `QueryModuleSource::try_new(QueryView, QueryView)` (the id, then the text) and `RyoQlQuery::with_modules(QueryView, QueryView, &catalog)`;
+  `TryFrom<QueryText> for RyoQlQuery`; `AsRef<str>` goes (`Display` gives the text). Where these validations are written (V74) is
+  part of the pending layout.
+- Shared parse results keep their sharing behind private fields, so no public signature names `Arc` (`no-sync-in-public-api`):
+  `RuleProgram::Parsed(SharedProgram)` with `SharedProgram::program`, `ParsedModules` with `fragments()`, `QuerySourceId` with `text()`.
+- Rows V21 (root re-export of the use-case traits), V37 and V38 (`CheckUseCase`, `ParseUseCase` methods), V74 (where the validations are written) and V82 (inherent calls) of tm-violations.md are PENDING: logic-crate pattern; the listing keeps its shape for them.
+
+**Files (TM 28 Nov).** Pending: owner, 28 Nov, "for the logic only crates we need to have a tiny set of design primitives";
+this crate is one of the eight logic-only crates, whose file layout and the rows that depend on it (use-case, port, interface and
+import-direction rules, placement of types) a separate pass decides. Nothing here is placed in nu-hex folders.
+
 ## 6. Proof it brings
 - **Carried as they are:** syntax 3 tests / 28 rows and the winnow adapter's tests; catalog 3 / 3; describe 1 and its
   scenario; the front's harnesses (binding, checking 2, expanding 2, linking 2, remapping 2, rooting, validation 2,

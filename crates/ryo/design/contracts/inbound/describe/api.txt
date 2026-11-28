@@ -25,16 +25,17 @@
 # errors) plus 8 enum variants. Main and the tip each have 27 for the concept in core, plus the 7 relation description
 # types and 2 functions in values::descriptions that move in (sheet section 5f). Of the 35: 15 as on main, 4 moved
 # from values unchanged, 15 changed, 1 new (`ColumnWords`).
+# TM 28 Nov (bead .104): the four use cases at their full paths (import-directions); the operator pair holds this crate's `OperatorCatalogPort` (adapter `operators`, over `ryo_operators::CatalogUseCase`) and the relation pair the language port, each as `Arc<dyn ..Port>` with no type parameter (use-case-ports); the request and errors typed (`OperatorWord`, `RelationName`, `LanguageFailure`). hex-cohesion (V72) is owner decision 4. Files: sheet section 5t.
 
 # ---- the calls it offers ----
-pub trait ryo_describe::DescribeOperatorUseCase: Send + Sync  [main]
-pub fn ryo_describe::DescribeOperatorUseCase::describe_operator(&self, ryo_describe::DescribeOperatorRequest) -> Result<ryo_describe::DescribeOperatorReport, ryo_describe::DescribeOperatorError>  [main]
-pub trait ryo_describe::DescribeRelationUseCase: Send + Sync  [main]
-pub fn ryo_describe::DescribeRelationUseCase::describe_relation(&self, ryo_describe::DescribeRelationRequest) -> Result<ryo_describe::DescribeRelationReport, ryo_describe::DescribeRelationError>  [main]
-pub trait ryo_describe::ListOperatorsUseCase: Send + Sync  [main]
-pub fn ryo_describe::ListOperatorsUseCase::list_operators(&self) -> Result<ryo_describe::ListOperatorsReport, ryo_describe::ListOperatorsError>  [main]
-pub trait ryo_describe::ListRelationsUseCase: Send + Sync  [main]
-pub fn ryo_describe::ListRelationsUseCase::list_relations(&self) -> Result<ryo_describe::ListRelationsReport, ryo_describe::ListRelationsError>  [main]
+pub trait ryo_describe::inbound::use_cases::describe_operator::interface::DescribeOperatorUseCase: Send + Sync  [changed: TM 28 Nov import-directions: was `ryo_describe::DescribeOperatorUseCase at the root`; main]
+pub fn ryo_describe::inbound::use_cases::describe_operator::interface::DescribeOperatorUseCase::describe_operator(&self, ryo_describe::DescribeOperatorRequest) -> Result<ryo_describe::DescribeOperatorReport, ryo_describe::DescribeOperatorError>  [changed: TM 28 Nov import-directions: was `ryo_describe::DescribeOperatorUseCase::describe_operator`; main]
+pub trait ryo_describe::inbound::use_cases::describe_relation::interface::DescribeRelationUseCase: Send + Sync  [changed: TM 28 Nov import-directions: was `ryo_describe::DescribeRelationUseCase at the root`; main]
+pub fn ryo_describe::inbound::use_cases::describe_relation::interface::DescribeRelationUseCase::describe_relation(&self, ryo_describe::DescribeRelationRequest) -> Result<ryo_describe::DescribeRelationReport, ryo_describe::DescribeRelationError>  [changed: TM 28 Nov import-directions: was `ryo_describe::DescribeRelationUseCase::describe_relation`; main]
+pub trait ryo_describe::inbound::use_cases::list_operators::interface::ListOperatorsUseCase: Send + Sync  [changed: TM 28 Nov import-directions: was `ryo_describe::ListOperatorsUseCase at the root`; main]
+pub fn ryo_describe::inbound::use_cases::list_operators::interface::ListOperatorsUseCase::list_operators(&self) -> Result<ryo_describe::ListOperatorsReport, ryo_describe::ListOperatorsError>  [changed: TM 28 Nov import-directions: was `ryo_describe::ListOperatorsUseCase::list_operators`; main]
+pub trait ryo_describe::inbound::use_cases::list_relations::interface::ListRelationsUseCase: Send + Sync  [changed: TM 28 Nov import-directions: was `ryo_describe::ListRelationsUseCase at the root`; main]
+pub fn ryo_describe::inbound::use_cases::list_relations::interface::ListRelationsUseCase::list_relations(&self) -> Result<ryo_describe::ListRelationsReport, ryo_describe::ListRelationsError>  [changed: TM 28 Nov import-directions: was `ryo_describe::ListRelationsUseCase::list_relations`; main]
 
 # ---- what must be handed in: no port of its own ----
 # The relation side is handed outbound/language's `LanguagePort` (only `relations` and `supports` are called; the two
@@ -42,14 +43,18 @@ pub fn ryo_describe::ListRelationsUseCase::list_relations(&self) -> Result<ryo_d
 # domain/operators' `CatalogUseCase` (`operators`, `describe`) in place of core's `kernel_metadata()` (decision 5).
 
 # ---- how it is built: what an edge calls, once per request ----
-pub fn ryo_describe::DescribeOperatorUseCaseImpl::new(C) -> Self  [changed: main's `new()` built nothing and asked core's crate-private `kernel_metadata()` (execution's `MetadataUseCaseImpl`) inside each call; the operators' catalog is handed in, the type fixed at compile time]
-pub fn ryo_describe::DescribeRelationUseCaseImpl::new(L) -> Self  [changed: main's `new(language: Arc<dyn LanguagePort>)` with core's port; now generic over outbound/language's `LanguagePort`, as validate's use case is over its two]
-pub fn ryo_describe::ListOperatorsUseCaseImpl::new(C) -> Self  [changed: as DescribeOperatorUseCaseImpl::new]
-pub fn ryo_describe::ListRelationsUseCaseImpl::new(L) -> Self  [changed: as DescribeRelationUseCaseImpl::new]
-pub struct ryo_describe::DescribeOperatorUseCaseImpl<C: ryo_operators::CatalogUseCase + Send + Sync>  [changed: main's unit struct `DescribeOperatorUseCaseImpl;` now holds the catalog it is handed; ADV: bounded `Send + Sync` because the use-case trait is and `CatalogUseCase` is not]
-pub struct ryo_describe::DescribeRelationUseCaseImpl<L: ryo_language::LanguagePort>  [changed: main's held `Arc<dyn LanguagePort>`]
-pub struct ryo_describe::ListOperatorsUseCaseImpl<C: ryo_operators::CatalogUseCase + Send + Sync>  [changed: main's unit struct `ListOperatorsUseCaseImpl;`; ADV: bounded `Send + Sync`, as DescribeOperatorUseCaseImpl]
-pub struct ryo_describe::ListRelationsUseCaseImpl<L: ryo_language::LanguagePort>  [changed: main's held `Arc<dyn LanguagePort>`]
+pub fn ryo_describe::inbound::use_cases::describe_operator::use_case::DescribeOperatorUseCaseImpl::new(std::sync::Arc<dyn ryo_describe::OperatorCatalogPort>) -> Self  [changed: TM 28 Nov use-case-ports: was `new(C)`; changed: main's `new()` built nothing and asked core's crate-private `kernel_metadata()` (execution's `MetadataUseCaseImpl`) inside each call; the operators' catalog is handed in, the type fixed at compile time]
+pub fn ryo_describe::inbound::use_cases::describe_relation::use_case::DescribeRelationUseCaseImpl::new(std::sync::Arc<dyn ryo_language::LanguagePort>) -> Self  [changed: TM 28 Nov use-case-ports: was `new(L)`; changed: main's `new(language: Arc<dyn LanguagePort>)` with core's port; now generic over outbound/language's `LanguagePort`, as validate's use case is over its two]
+pub fn ryo_describe::inbound::use_cases::list_operators::use_case::ListOperatorsUseCaseImpl::new(std::sync::Arc<dyn ryo_describe::OperatorCatalogPort>) -> Self  [changed: TM 28 Nov use-case-ports: was `new(C)`; changed: as DescribeOperatorUseCaseImpl::new]
+pub fn ryo_describe::inbound::use_cases::list_relations::use_case::ListRelationsUseCaseImpl::new(std::sync::Arc<dyn ryo_language::LanguagePort>) -> Self  [changed: TM 28 Nov use-case-ports: was `new(L)`; changed: as DescribeRelationUseCaseImpl::new]
+pub struct ryo_describe::inbound::use_cases::describe_operator::use_case::DescribeOperatorUseCaseImpl  [changed: TM 28 Nov use-case-ports: was `DescribeOperatorUseCaseImpl<C: CatalogUseCase>`; changed: main's unit struct `DescribeOperatorUseCaseImpl;` now holds the catalog it is handed; ADV: bounded `Send + Sync` because the use-case trait is and `CatalogUseCase` is not]
+pub struct ryo_describe::inbound::use_cases::describe_relation::use_case::DescribeRelationUseCaseImpl  [changed: TM 28 Nov use-case-ports: was `DescribeRelationUseCaseImpl<L: LanguagePort>`; changed: main's held `Arc<dyn LanguagePort>`]
+pub struct ryo_describe::inbound::use_cases::list_operators::use_case::ListOperatorsUseCaseImpl  [changed: TM 28 Nov use-case-ports: was `ListOperatorsUseCaseImpl<C: CatalogUseCase>`; changed: main's unit struct `ListOperatorsUseCaseImpl;`; ADV: bounded `Send + Sync`, as DescribeOperatorUseCaseImpl]
+pub struct ryo_describe::inbound::use_cases::list_relations::use_case::ListRelationsUseCaseImpl  [changed: TM 28 Nov use-case-ports: was `ListRelationsUseCaseImpl<L: LanguagePort>`; changed: main's held `Arc<dyn LanguagePort>`]
+pub trait ryo_describe::OperatorCatalogPort: Send + Sync  [new: TM 28 Nov use-case-ports, extension-point-ports: what the operator pair reads of the operators' catalog; one adapter here, `OperatorCatalogOperatorsAdapter` (src/outbound/operator_catalog/adapters/operators/adapter.rs, pub(crate)), over `ryo_operators::CatalogUseCase`]
+pub fn ryo_describe::OperatorCatalogPort::describe(&self, ryo_operators::OperatorName) -> ryo_operators::OperatorDescription  [new: TM 28 Nov: `CatalogUseCase::describe`, passed through]
+pub fn ryo_describe::OperatorCatalogPort::operators(&self) -> &'static [ryo_operators::OperatorName]  [new: TM 28 Nov: `CatalogUseCase::operators`, passed through]
+pub fn ryo_describe::outbound::operator_catalog::factory::operators(std::boxed::Box<dyn ryo_operators::CatalogUseCase>) -> impl ryo_describe::OperatorCatalogPort  [new: TM 28 Nov: the port's adapter, built by an edge]
 
 # ---- the types in those calls (plain data, public fields, no constructor, no inherent impl) ----
 pub enum ryo_describe::ColumnWords  [new: OWNER 28 Nov no Option: was `ColumnDescription.words: Vec<KindWord>`, "empty when it holds any text"; the relations' `Vocabulary::{Closed, Open}` it is built from already says the two cases]
@@ -62,7 +67,8 @@ pub struct ryo_describe::AbsenceReason(pub Box<str>)  [changed: moved from value
 pub struct ryo_describe::ColumnDescription { pub name: ryo_table::ColumnName, pub kind: ryo_describe::ColumnKind, pub words: ryo_describe::ColumnWords }  [changed: moved from values::descriptions; `ColumnName` is the table listing's and `KindWord` the relations' (values' copies go); OWNER 28 Nov no Option: was `words: Vec<ryo_relations::KindWord>`, empty for any text]  UNPROVEN
 pub struct ryo_describe::ColumnKind(pub Box<str>)  [changed: moved from values::descriptions, unchanged: the cell kind's written name (`integer`, `string`, `boolean`)]
 pub struct ryo_describe::DescribeOperatorReport { pub operator: ryo_operators::OperatorDescription }  [changed: `OperatorDescription` is the operators listing's (moved there from values)]
-pub struct ryo_describe::DescribeOperatorRequest { pub name: Box<str> }  [changed: main's `name: OperatorName` was values' text newtype `OperatorName(pub Box<str>)`; that word is now the operators listing's typed written name, and a reader's text may name no operator, so the request keeps the text (decision 2); ADV: only an operator `CatalogUseCase::operators()` lists can answer, so `base` stays `UnknownOperator` as at the tip; OWNER 28 Nov no Option: was resolved with `OperatorName::named(&str) -> Option<OperatorName>`; now the use case looks for the listed operator whose `OperatorName::word` equals the text (found: describe it; none: `UnknownOperator`), the tip's own loop, and calls `describe` once]
+pub struct ryo_describe::DescribeOperatorRequest { pub name: ryo_describe::OperatorText }  [changed: TM 28 Nov no-bare-text: was `name: Box<str>`; changed: main's `name: OperatorName` was values' text newtype `OperatorName(pub Box<str>)`; that word is now the operators listing's typed written name, and a reader's text may name no operator, so the request keeps the text (decision 2); ADV: only an operator `CatalogUseCase::operators()` lists can answer, so `base` stays `UnknownOperator` as at the tip; OWNER 28 Nov no Option: was resolved with `OperatorName::named(&str) -> Option<OperatorName>`; now the use case looks for the listed operator whose `OperatorName::word` equals the text (found: describe it; none: `UnknownOperator`), the tip's own loop, and calls `describe` once]
+pub struct ryo_describe::OperatorText(pub Box<str>)  [new: TM 28 Nov no-bare-text: an operator's name as the reader wrote it, matched against `OperatorName::word` (kept as text so an unknown word is reported as written)]
 pub struct ryo_describe::DescribeRelationReport { pub relation: ryo_describe::RelationDescription }  [main]
 pub struct ryo_describe::DescribeRelationRequest { pub name: ryo_relations::RelationName }  [changed: values' `RelationName` becomes the relations' name, as the ryoql, plan, programs and validate listings write it]
 pub struct ryo_describe::LanguageDescription { pub name: ryo_relations::LanguageName, pub reads: ryo_describe::RelationReadability, pub unknowns: Vec<ryo_relations::UnknownName> }  [changed: moved from values::descriptions; ADV: `LanguageName` is the relations listing's (relations api.txt:190), not the language listing's; OWNER 28 Nov no Option: was `.., pub reason: ryo_describe::AbsenceReason, ..`, empty when it reads it; the reason moved into `RelationReadability::DoesNotRead`]
@@ -74,10 +80,11 @@ pub struct ryo_describe::RelationSummary { pub name: ryo_relations::RelationName
 
 # ---- failures ----
 pub enum ryo_describe::DescribeOperatorError  [main]
-pub enum ryo_describe::DescribeOperatorError::UnknownOperator { name: String }  [main]
+pub enum ryo_describe::DescribeOperatorError::UnknownOperator { name: ryo_describe::OperatorText }  [changed: TM 28 Nov no-bare-text (errors: owner, no exemption): was `name: String`; main]
 pub enum ryo_describe::DescribeRelationError  [main]
-pub enum ryo_describe::DescribeRelationError::Language { reason: String }  [main]
-pub enum ryo_describe::DescribeRelationError::UnknownRelation { name: String }  [main]
+pub enum ryo_describe::DescribeRelationError::Language { reason: ryo_describe::LanguageFailure }  [changed: TM 28 Nov no-bare-text (errors: owner, no exemption): was `reason: String`; main]
+pub enum ryo_describe::DescribeRelationError::UnknownRelation { name: ryo_relations::RelationName }  [changed: TM 28 Nov no-bare-text (errors: owner, no exemption): was `name: String`; main]
+pub struct ryo_describe::LanguageFailure(pub Box<str>)  [new: TM 28 Nov no-bare-text: a linked language's refusal, as text]
 pub enum ryo_describe::ListOperatorsError  [main]
 pub enum ryo_describe::ListRelationsError  [main]
 pub enum ryo_describe::ListRelationsError::Language(ryo_language::LanguageError)  [changed: core's `LanguageError` is outbound/language's (moved there from core)]

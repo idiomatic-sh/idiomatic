@@ -233,6 +233,25 @@ plan), and what validate called that its neighbours' sheets retire (`typecheck_k
 | tip | 7 (+1, 3; `Uncompilable` never built) | core 5, values 2 |
 | drafted | 6 (+1, 3) | this crate; `StepCount` to plan |
 
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+Every line obeys the rules of tm-rules.md that reach this crate (`crate-validate`, `nu-hex-validate`, the `sdk` entry's re-exports,
+`idiomatic-rust`; tm-entries.md): rows V25, V51 FIXED and the error line the owner's rule adds.
+
+- **Full path** (`import-directions`, V25): `ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase`, `ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl`.
+- **No type parameter** (`use-case-ports`, V51): the struct is built from `ValidatePorts { check, judge, language }`, each `Arc<dyn ..Port>`.
+  `CheckPort` and `JudgePort` are this crate's ports, each with one adapter here (`extension-point-ports`) that calls the other crate's
+  use case (`ryo_ryoql::CheckUseCase`, `ryo_plan::LowerUseCase::judge`), built by `ryo_validate::outbound::{check,judge}::factory::{ryoql,plan}`.
+  The language port is outbound/language's, held as it is. Every call is once per query: no cost.
+- `UnknownKind.reason: ryo_ryoql::RefusalMessage` (errors too, owner).
+
+**Files (TM 28 Nov).**
+- `src/lib.rs`: `pub mod inbound; pub mod outbound;` and the flat re-exports of the request, report, error and the two ports.
+- `src/inbound/use_cases/validate.rs`, `validate/interface.rs` (`ValidateUseCase`), `validate/use_case.rs` (`ValidateUseCaseImpl`, `ValidatePorts`),
+  `validate/types.rs` (`ValidateRequest`, `ValidateReport`), `validate/errors.rs` (`ValidateError`), `validate/use_case_test.rs`.
+- `src/outbound/check.rs`, `check/interface.rs` (`CheckPort`), `check/factory.rs` (`ryoql`), `check/adapters.rs`, `check/adapters/ryoql/adapter.rs` + `adapter_test.rs`,
+  `check/fixtures/fake.rs`, `check/fixtures/contract.rs`; the same for `judge` (`JudgePort`, factory `plan`, adapter `plan`).
+
 ## 6. Proof it brings
 - **Restated (not carried):** main's `use_case_test.rs` (3 tests, 24 rows) and `acceptance.{feature,rs}` (2 outlines, 5
   rows), deleted at fd6122c42a, come back as seam tests over fakes of `CheckUseCase` and `LowerUseCase` and

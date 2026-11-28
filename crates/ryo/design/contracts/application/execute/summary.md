@@ -12,28 +12,26 @@ keeps only "run one file"; the rest goes to the crates that own it.
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
 
 ```rust
-// What the crate offers. `lint` calls it on each worker.
+// What the crate offers: one use case, one method (TM 28 Nov), at ryo_execute::inbound::use_cases::scan::interface.
 pub trait ScanUseCase: Send + Sync {
-    /// Once per worker: set up scratch space from the rules prepared once for every worker.
-    fn open<'p, S: TablePort>(&self, inputs: ScanInputs<'p>, store: S) -> ScanScratch<'p, S>;
     /// Once per file: screen it, run the rules that survive, return its findings and what it carries cross-file.
-    fn scan<S: TablePort, X: CrossFilePort<S>>(&self, file: ScanFile<'_, S>, scratch: &mut ScanScratch<'_, S>,
+    fn scan<S: TablePort, X: CrossFileSink<S>>(&self, file: ScanFile<'_, S>, scratch: &mut ScanScratch<'_, S>,
                           findings: &mut FileAnswers<S>, cross_file: &mut X) -> Result<ScanCounters, ScanError>;
-    /// Once per worker, at the end: give the worker's memory pool back.
-    fn close<S: TablePort>(&self, scratch: ScanScratch<'_, S>) -> S;
 }
+// Once per worker: the scratch opens from the rules prepared once for every worker, and closes giving the pool back.
+impl<'p, S: TablePort> ScanScratch<'p, S> { pub fn open(inputs: ScanInputs<'p>, store: S) -> Self; pub fn close(self) -> S; }
 
-// What it must be handed: a file's share of the cross-file data (implemented by `project`).
-pub trait ProjectTablesPort<S: TablePort>: Sync {
+// What it must be handed: a file's share of the cross-file data (implemented by `project`; a value trait, not a port).
+pub trait ProjectTables<S: TablePort>: Sync {
     /// Once per file, only when one of its rules reads a project relation.
-    /// `notes`: the bytes also sent to `CrossFilePort::notes`, empty when the language writes none.
+    /// `notes`: the bytes also sent to `CrossFileSink::notes`, empty when the language writes none.
     fn file_tables(&self, file: FileId, notes: &Bytes, wanted: &[Relation], store: &mut S,
-                   into: &mut Vec<(Relation, S::Table)>) -> Result<Vec<PartialRead>, FileRefusal>;
+                   into: &mut Vec<RelationTable<S>>) -> Result<Vec<PartialRead>, FileRefusal>;
 }
 
-// What it must be handed: where a file's cross-file contributions go (implemented by `project`).
+// What it must be handed: where a file's cross-file contributions go (implemented by `project`; a value trait).
 // A file with nothing that crosses calls none of these.
-pub trait CrossFilePort<S: TablePort> {
+pub trait CrossFileSink<S: TablePort> {
     fn rows(&mut self, file: FileId, crossing: CrossingOutput, rows: S::Table, partial: &[PartialRead]);
     fn none(&mut self, file: FileId, crossing: CrossingOutput, partial: &[PartialRead]);   // proved: no rows for it
     fn notes(&mut self, file: FileId, notes: Bytes);                                         // the language's project notes
@@ -41,20 +39,21 @@ pub trait CrossFilePort<S: TablePort> {
 }
 
 // How an edge builds it, once.
-impl ScanUseCaseImpl<Sc: ScreenUseCase, R: RunUseCase> { pub fn new(screen: Sc, run: R) -> Self; }
+impl ScanUseCaseImpl<Sc: ScreenUseCase, R: RunUseCase> { pub fn new(screen: Sc, run: R) -> Self; }   // generic: decision 7
+pub struct EnabledRule { rule: RuleOrdinal, syntax: SyntaxGate, rows: RowKeeping, request: RequestPlace }   // enums, no bool
 
 // What goes in.
 pub struct ScanInputs<'p> { programs: &'p Programs, languages: &'p [ScanLanguage<'p>],
-                            unclaimed: &'p Screens,   // from screen's `prepare_unclaimed`
+                            unclaimed: &'p Screens,   // from screen's `prepare_screens(.., Unclaimed)`
                             paths: &'p [SourcePath<'p>] }
 pub struct ScanFile<'f, S> { file: FileId, path: SourcePath<'f>, language: FileLanguage,
                              read: Result<&'f FileVersion, &'f CorpusError>, rules: EnabledRules<'f>, hosted: ..,
                              observe: &'f dyn FileProject,                     // called only by a language that reads the repository
-                             project_tables: &'f dyn ProjectTablesPort<S>, .. }  // called only for project relations
+                             project_tables: &'f dyn ProjectTables<S>, .. }  // called only for project relations
 pub enum FileLanguage { Claimed(LanguageNumber), Unclaimed }   // Unclaimed: only path and host rules run
 
 // What comes out, once per file.
-pub struct FileAnswers<S> { rules: Vec<(RuleOrdinal, RuleAnswer<S>)> }   // the file's own findings only
+pub struct FileAnswers<S> { rules: Vec<RuleOutcome<S>> }   // the file's own findings only: RuleOutcome { rule, answer }
 pub enum RuleAnswer<S> { Empty { .. }, Rows { table: S::Table, .. }, Refused(FileRefusal) }
 pub struct ScanCounters { skipped, certified, evaluated, productive, empty, .., clocks: ScanClocks }
 pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
@@ -66,7 +65,7 @@ pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
 ## The contract: what it promises
 
 1. **One file in, one answer out.** `scan` reads the file once and returns all its findings in one value. There is
-   no callback per found row. What the cross-file phase needs goes to `CrossFilePort` during the same read.
+   no callback per found row. What the cross-file phase needs goes to `CrossFileSink` during the same read.
 2. **Nothing is prepared per worker.** `open` only reads the shared prepared rules; it never compiles, binds or
    copies them.
 3. **Each fact is filled at most once per file**, and only if a rule or the screen actually reads it.
@@ -90,7 +89,7 @@ pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
 
 1. Should `execute` ask the language for the file itself, or be handed a file the language already opened?
    **It asks**: that keeps "one file" in one crate.
-2. Who gives a file its share of the cross-file data? **`project`, through `ProjectTablesPort` above**, so one crate
+2. Who gives a file its share of the cross-file data? **`project`, through `ProjectTables` above**, so one crate
    builds that data once.
 3. Findings stay as tables in the worker's memory pool rather than a separate packed format. Made 28 Nov (owner: make it now): **yes.** Measured at
    the gate: row 18 on dagster, peak and retained answer bytes no worse than build 139 (58,324,039 bytes retained).
@@ -100,9 +99,10 @@ pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
    `execute`'s output)? **Yes**, written into the plan's import rules.
 6. Running a rule and filling facts both need the worker's memory pool. **One pool, lent back and forth**: two pools
    would split the memory budget.
+7. The scan use case holds the screen and the run as type parameters (`ScanUseCaseImpl<Sc, R>`), against Tastemaker's `use-case-ports` (a use case holds each collaborator as `Arc<dyn ..Port>`). Both are called per file and are generic over the store, so a `dyn` would put an indirect call on every cell read: about +0.7% on dagster by the table spike (spike.md:112), and perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads. **Keep the type parameters; a new version of `use-case-ports` admits a parameter bounded by a use case whose methods are generic over the store (the store is data, and data stays static).**
 
 ## Callers to update
 
-Applied 28 Nov (reconcile). project: `ProjectTablesPort::file_tables` takes the file's notes as `&Bytes` (the bytes sent to `CrossFilePort::notes`; was `&FileNotes`), `ProjectInputs.observe` plain; language: `NumberedReader::visit`, `NamedRequest.project` take `&dyn FileProject` (already on its listing); lint step 5: every `ScanFile` gets a `FileLanguage`, `observe` and `project_tables`.
+Applied 28 Nov (reconcile). project: `ProjectTables::file_tables` takes the file's notes as `&Bytes` (the bytes sent to `CrossFileSink::notes`; was `&FileNotes`), `ProjectInputs.observe` plain; language: `NumberedReader::visit`, `NamedRequest.project` take `&dyn FileProject` (already on its listing); lint step 5: every `ScanFile` gets a `FileLanguage`, `observe` and `project_tables`.
 
 **Full detail for a builder:** `sheet.md` (771 lines) and `api.txt` (177 lines). You don't need them to decide.

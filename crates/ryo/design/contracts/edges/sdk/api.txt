@@ -23,6 +23,7 @@
 # functions). Main: 675 named items (155 outside `languages`), tip: 739 (147 outside
 # `languages`), counted by the method of sheet section 5g.
 # System review (28 Nov): re-exports added for `CorpusListing`, `SourcePath`, `PrimaryFileRole`, `ObservationBindingName`, `ObservationColumn` (benchmarks A3, lint's `Corpus::Disk`); `Gl` is `Box<dyn PathGlobsUseCase>` through corpus' new forwarding impl; `ParameterName` is operators' (lines say "SYS 28 Nov").
+# TM 28 Nov (bead .104): no `From<Arc<rayon ThreadPool>>` (no-sync-in-public-api, client-at-adapter; V69): Tastemaker builds `ryo_scheduler::outbound::scheduler::factory::rayon_over(pool)` in its composition and hands it with `WorkerPool::over`; `GlobSchemaError` is corpus' `PathGlobsError`; `RunError`'s fields typed (owner: no exemption in errors); the compositions behind `Linter::new`, `query::*`, `operator::*`, `relation::*` name use-case structs and factories by their full paths (named-here block below). The SDK's direct dependencies on domain and application crates (V88) are named by its allowlist entry (tm-entries.md). Files: sheet section 5t.
 
 # ---- linter: the two calls (owner, 24 Nov: "i want to extrmeleyu limit the methodd we can call on it") ----
 pub struct ryo::linter::Linter  [changed: the tip's `Linter(LinterLintEngine)` (scheduler, workers, cache, languages, skipped, a session number into a thread-local map) holds instead, privately, the one composed `ryo_lint::LintUseCaseImpl<..>`; ADV: the closures and the `impl Trait` factories cannot be named in a field, so the corpus factories, the store opener and `refuse` are boxed `dyn Fn + Send + Sync`; OWNER 28 Nov no Option: was one corpus factory over `Option<&RootPath>`, now two, `disk(&RootPath, ..)` and `given(..)`, and `refuse` (withdrawn by SYS) no longer answers `Option<RefusedQuery>` (sheet 5s); the cache `Box<dyn CachePort>`, the scheduler `Arc<dyn SchedulerPort>` (sheet 5a), each crossed per call, request or job, never per file; `Send + Sync`]
@@ -36,7 +37,7 @@ pub ryo::linter::Cache::At(std::path::PathBuf)  [perf]
 pub ryo::linter::Cache::None  [perf]
 pub struct ryo::linter::WorkerPool  [perf: ADV: the tip's `WorkerPool(Arc<dyn SchedulerPort>, WorkerCount)` kept, now over `ryo_scheduler::SchedulerPort`; the first draft's "one concrete scheduler" cannot be named (`rayon`, `rayon_over` return `impl SchedulerPort`); fields private as on both sides (sheet 5b)]
 impl core::convert::From<ryo::linter::Workers> for ryo::linter::WorkerPool  [perf: ADV: `ryo_scheduler::rayon(workers_to_start(asked, machine))`, as the tip's `build_pool`]
-impl core::convert::From<alloc::sync::Arc<rayon_core::thread_pool::ThreadPool>> for ryo::linter::WorkerPool  [main]
+pub fn ryo::linter::WorkerPool::over(std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount) -> Self  [new: TM 28 Nov no-sync-in-public-api: a scheduler the caller composed (Tastemaker's own pool through `rayon_over`), held as the tip's `WorkerPool(Arc<dyn SchedulerPort>, WorkerCount)`; `Arc<dyn ..Port>` is the one `Arc` the rule admits]
 pub struct ryo::linter::Workers(pub core::num::NonZeroUsize)  [main]
 
 # ---- linter: re-exported from inbound/lint (its listing defines fields and variants) ----
@@ -90,7 +91,9 @@ pub use ryo::linter::ColumnName = ryo_table::ColumnName  [changed: replaces the 
 pub use ryo::linter::ExecutablePermission = ryo_corpus::ExecutablePermission  [changed: the tip SDK's own copy goes; corpus' (the same four variants; lint's `CaseSource` carries it); was written `ryo_lint::ExecutablePermission`, which no listing defines (review B1)]
 pub use ryo::linter::FilePath = ryo_language::FilePath  [changed: the tip's `ryo::linter::RelativePath`; the lint listing maps it to the language's `FilePath`; was written `ryo_lint::RelativePath`, which no listing defines (review B1)]
 pub use ryo::linter::Glob = ryo_corpus::Glob  [changed: moved from the SDK's lint types; its `TryFrom<&str>` and refusal move with it (sheet decision 5)]
-pub use ryo::linter::GlobSchemaError = ryo_corpus::GlobSchemaError  [changed: moved from the SDK's lint schemas; added to the corpus listing in the review round (sheet decision 5)]
+pub use ryo::linter::PathGlobsError = ryo_corpus::PathGlobsError  [changed: TM 28 Nov schema-confined: was `ryo::linter::GlobSchemaError = ryo_corpus::GlobSchemaError`; changed: moved from the SDK's lint schemas; added to the corpus listing in the review round (sheet decision 5)]
+pub use ryo::linter::MemoryBytes = ryo_lint::MemoryBytes  [new: TM 28 Nov no-bare-integers: what `RunError::MemoryBudgetExceeded` counts in]
+pub use ryo::linter::FileSize = ryo_corpus::FileSize  [new: TM 28 Nov no-bare-integers: what `RunError::TooLarge` counts in]
 pub use ryo::linter::HostColumnName = ryo_relations::HostColumnName  [changed: moved from the SDK's host types (lint listing); added to the relations listing in the review round (B1)]
 pub use ryo::linter::HostKind = ryo_relations::HostKind  [changed: moved from the SDK's host types (lint listing); added to the relations listing in the review round (B1)]
 pub use ryo::linter::HostRelationName = ryo_relations::HostRelationName  [changed: moved from the SDK's host types (lint listing); added to the relations listing in the review round (B1)]
@@ -125,13 +128,13 @@ pub use ryo::query::Row = ryo_lint::Row  [changed: the tip's SDK-defined `query:
 pub use ryo::query::RunReport = ryo_lint::RunReport  [changed: the tip's SDK-defined `query::RunReport`, moved to inbound/lint, which answers it from `LintUseCase::rows`; `total` and `shown` are the table's `RowCount(pub usize)`, not the SDK's own `RowCount(pub u64)`; UNPROVEN (review B8)]
 pub use ryo::query::RunRequest = ryo_lint::RunRequest  [changed: the tip's SDK-defined `query::RunRequest`, moved to inbound/lint; `queries` are ryoql's query type (review B8)]
 #[non_exhaustive] pub enum ryo::query::RunError  [changed: the 7 variants the tip constructs; `Facts`, `Memory`, `Scheduler`, `Output` and `OutputClosed` are never built at the tip and go (the last two are the command line's writer); `Corpus` becomes `Io`]
-pub ryo::query::RunError::Evaluate { reason: String }  [perf]
-pub ryo::query::RunError::Io { what: ryo::linter::Port, reason: String }  [changed: the tip maps every `LintError::Io { what, .. }` to `Corpus { reason }`, so a scheduler failure read as the corpus's; the port is kept]
-pub ryo::query::RunError::Language { reason: String }  [perf]
-pub ryo::query::RunError::MemoryBudgetExceeded { used: u64, budget: u64, plans: Vec<ryo::linter::RuleId> }  [changed: `plans` keeps the rule ids, not their `to_string()`]
+pub ryo::query::RunError::Evaluate { reason: ryo::linter::Message }  [changed: TM 28 Nov no-bare-text, no-bare-integers (errors: owner, no exemption): was `reason: String`; perf]
+pub ryo::query::RunError::Io { what: ryo::linter::Port, reason: ryo::linter::ReadFailure }  [changed: TM 28 Nov no-bare-text, no-bare-integers (errors: owner, no exemption): was `reason: String`; changed: the tip maps every `LintError::Io { what, .. }` to `Corpus { reason }`, so a scheduler failure read as the corpus's; the port is kept]
+pub ryo::query::RunError::Language { reason: ryo::linter::Message }  [changed: TM 28 Nov no-bare-text, no-bare-integers (errors: owner, no exemption): was `reason: String`; perf]
+pub ryo::query::RunError::MemoryBudgetExceeded { used: ryo::linter::MemoryBytes, budget: ryo::linter::MemoryBytes, plans: Vec<ryo::linter::RuleId> }  [changed: TM 28 Nov no-bare-text, no-bare-integers (errors: owner, no exemption): was `used: u64, budget: u64`; changed: `plans` keeps the rule ids, not their `to_string()`]
 pub ryo::query::RunError::PathNotText { path: std::path::PathBuf }  [perf]
-pub ryo::query::RunError::Query { reason: String }  [perf]
-pub ryo::query::RunError::TooLarge { size: u64, budget: u64 }  [perf]
+pub ryo::query::RunError::Query { reason: ryo::linter::Message }  [changed: TM 28 Nov no-bare-text, no-bare-integers (errors: owner, no exemption): was `reason: String`; perf]
+pub ryo::query::RunError::TooLarge { size: ryo::linter::FileSize, budget: ryo::linter::FileSize }  [changed: TM 28 Nov no-bare-text, no-bare-integers (errors: owner, no exemption): was `size: u64, budget: u64`; perf]
 
 # ---- query: re-exported from the crate that defines each ----
 pub use ryo::query::BoundObservationInput = ryo_ryoql::BoundObservationInput  [changed: moved from the SDK's observation types (ryoql listing)]
@@ -151,7 +154,7 @@ pub use ryo::query::RelationName = ryo_relations::RelationName  [changed: the SD
 pub use ryo::query::RowCount = ryo_table::RowCount  [changed: replaces the SDK's `run::types::RowCount(pub u64)`; UNPROVEN]
 pub use ryo::query::RowLimit = ryo_lint::RowLimit  [changed: replaces the SDK's `run::types::RowLimit(pub u64)` with lint's `RowLimit(pub usize)`, which `query run` hands to `LintUseCase::rows`; the SDK's `query::DEFAULT_LIMIT` is `RowLimit::DEFAULT` (20), defined once by lint (review B8)]
 pub use ryo::query::RyoQlQuery = ryo_ryoql::RyoQlQuery  [changed: the SDK's newtype over values' `QueryBundle`; one type, defined in ryoql under the name users write, with `TryFrom<&str>` and `with_modules` (sheet decision 5)]
-pub use ryo::query::StepCount = ryo_plan::StepCount  [changed: moved from the SDK's validate types (plan listing); width `u64` (review B3)]
+pub use ryo::query::StepCount = ryo_operators::StepCount  [changed: moved from the SDK's validate types (plan listing); width `u64` (review B3)]
 pub use ryo::query::ValidateError = ryo_validate::ValidateError  [changed: the SDK's 7-variant mirror of ryoql's `CheckError` goes; validate's `{ Refused, Uncompilable, UnknownKind }` (its listing; sheet decision 1)]
 pub use ryo::query::ValidateReport = ryo_validate::ValidateReport  [changed: the SDK's copy goes; validate's (its listing)]
 pub use ryo::query::ValidateRequest = ryo_validate::ValidateRequest  [changed: the SDK's `{ observations, query, hosted: Vec<HostDeclaration> }` goes; validate's `{ observations, text, hosted: Vec<HostedRelation> }` (its listing)]
@@ -195,34 +198,38 @@ pub use ryo::relation::RelationSummary = ryo_describe::RelationSummary  [changed
 pub use ryo::relation::UnknownName = ryo_relations::UnknownName  [changed: ADV: the tip SDK's; the relations']
 
 # ---- named here, owned by another sheet (not defined in this crate; listed so check-types can find the owner) ----
-# ryo_lint::{LintUseCase, LintUseCaseImpl, LintParts, MemoryPort, memory::sysinfo, RowLimit, RunRequest, RunReport, Heading, Row,
-#   print_measurement and the 42 above}                                                                       inbound/lint (drafted)
-# ryo_validate::{ValidateUseCase, ValidateUseCaseImpl, ValidateRequest, ValidateReport, ValidateError}       inbound/validate (drafted; ADV:
-#   `ValidateUseCaseImpl` is also composed behind lint's `refuse` part, which lint does not list yet: adversarial-review.md)
-# ryo_describe::{the four use cases of Appendix A 3.18 and the 19 types above}                                inbound/describe (drafted; ADV)
-# ryo_programs::LoadUseCaseImpl (SYS: ParameterName is operators')                                                           domain/programs (drafted)
-# ryo_ryoql::{CheckUseCaseImpl, ParseUseCaseImpl, DescribeUseCaseImpl, syntax::winnow, catalog::language, QuerySpan,
-#   QueryOrigin, Attribution, RefusedQuery, BoundObservationInput, DescribeReport, DescribeError}                          domain/ryoql (drafted)
-# ryo_ryoql::{RyoQlQuery (today's QueryBundle), QueryModuleCatalog, QueryModuleSource, CatalogContent, QueryBundleError,
-#   ObservationName}                                                                                          domain/ryoql (drafted; added in the review round: decision 5)
-# ryo_plan::{LowerUseCaseImpl, RuleId, StepCount}; RuleIdSchemaError                                          domain/plan (drafted)
-# ryo_operators::{CompareUseCaseImpl, PrepareUseCaseImpl, RunUseCaseImpl, CatalogUseCaseImpl, OperatorName, OperatorDescription,
-#   Purpose, Example, FieldDescription, FieldName, FieldRequirement, OptionLine}                             domain/operators (drafted; ADV)
+# TM 28 Nov: use-case traits and structs by their full paths, factories at `<crate>::outbound::<port>::factory::<adapter>`.
+# ryo_lint::{inbound::use_cases::lint::{interface::LintUseCase, use_case::{LintUseCaseImpl, LintPorts}}, LoadPort, ScreensPort, PopulationPort,
+#   outbound::{load::factory::programs, screens::factory::screen, population::factory::project, memory::factory::sysinfo}, MemoryPort,
+#   RowLimit, RunRequest, RunReport, Heading, Row, print_measurement and the 42 above}                         inbound/lint
+# ryo_validate::{inbound::use_cases::validate::{interface::ValidateUseCase, use_case::{ValidateUseCaseImpl, ValidatePorts}}, CheckPort, JudgePort,
+#   outbound::{check::factory::ryoql, judge::factory::plan}, ValidateRequest, ValidateReport, ValidateError}   inbound/validate
+# ryo_describe::{inbound::use_cases::{describe_operator, describe_relation, list_operators, list_relations}::*, OperatorCatalogPort,
+#   outbound::operator_catalog::factory::operators, and the 19 types above}                                    inbound/describe
+# ryo_programs::LoadUseCaseImpl (logic-only crate: names as drafted, pending the owner's primitive set)       domain/programs
+# ryo_ryoql::{CheckUseCaseImpl, ParseUseCaseImpl, DescribeUseCaseImpl, syntax::winnow, catalog::language, QuerySpan, QueryOrigin,
+#   Attribution, RefusedQuery, BoundObservationInput, DescribeReport, DescribeError, RyoQlQuery, QueryModuleCatalog, QueryModuleSource,
+#   CatalogContent, QueryBundleError, ObservationName}                                                          domain/ryoql (logic-only: as drafted)
+# ryo_plan::{LowerUseCaseImpl, RuleId}; RuleIdSchemaError                                                     domain/plan (logic-only: as drafted)
+# ryo_operators::{CompareUseCaseImpl, PlanUseCaseImpl, RunUseCaseImpl, CatalogUseCaseImpl, OperatorName, OperatorDescription, StepCount,
+#   Purpose, Example, FieldDescription, FieldName, FieldRequirement, OptionLine}                             domain/operators (logic-only: as drafted)
 # ryo_relations::{RelationName, HostedRelation, HostedColumn, HostRelationName, HostColumnName, HostKind, LanguageName, Holds,
-#   KindWord, UnknownName}                                                                                    domain/relations (drafted; ADV: all on its listing now)
-# ryo_table::{CellKind, ColumnName, RowCount, ByteSpan}                                                       domain/table (drafted; UNPROVEN)
-# ryo_screen::Screen; ryo_execute::{ScanUseCaseImpl, ProviderFault}; ryo_project::CrossFileUseCaseImpl         application/* (drafted)
-# ryo_language::{Languages, LanguageConnection, Recognition, ProjectSearchScope, FilePath, RootPath, LanguagePort, SkippedDirectory}; Languages::{reads, skipped}
-#                                                                                                             outbound/language (drafted; Made 28 Nov: reads and skipped on its listing, decision 4;
-#                                                                                                             SYS 28 Nov: `Clone` for Languages is on its listing)
-# ryo_corpus::{factory::ignore, factory::memory, factory::globset, CorpusAdapter, Glob, ExecutablePermission, CorpusListing,
-#   CorpusFile, SkippedDirectories}; GlobSchemaError                                                         outbound/corpus (drafted; SYS 28 Nov: `Gl` is
-#                                                                                                             `Box<dyn PathGlobsUseCase>`, corpus forwards `Box<P>`)
-# ryo_cache::{CachePort, discard, file, CacheLocation, CacheDirectory, BuildIdentity}                         outbound/cache (drafted; ADV: boxed
-#                                                                                                             through its forwarding impl)
-# ryo_store::{Stores, Store}: `Stores::new()`, `Stores::worker(WorkerCount)`                                   outbound/store (drafted; ADV: per-job share)
-# ryo_scheduler::{SchedulerPort, rayon, rayon_over, WorkerCount, WorkersAsked, workers_to_start}               outbound/scheduler (drafted; ADV: held
-#                                                                                                             as `Arc<dyn SchedulerPort>` through its forwarding impl)
+#   KindWord, UnknownName}                                                                                    domain/relations
+# ryo_table::{CellKind, ColumnName, RowCount, ByteSpan}                                                       domain/table
+# ryo_screen::inbound::use_cases::{prepare_screens::use_case::PrepareScreensUseCaseImpl, screen::use_case::ScreenUseCaseImpl};
+# ryo_execute::{inbound::use_cases::scan::use_case::ScanUseCaseImpl, ProviderFault};
+# ryo_project::inbound::use_cases::{project_population::use_case::ProjectPopulationUseCaseImpl, receive::use_case::ReceiveUseCaseImpl,
+#   cross_file::use_case::CrossFileUseCaseImpl}                                                              application/*
+# ryo_language::{Languages, LanguageConnection, Recognition, ProjectSearchScope, FilePath, RootPath, LanguagePort, SkippedDirectory,
+#   outbound::language::factory::linked}; Languages::{reads, skipped}                                         outbound/language
+# ryo_corpus::{outbound::corpus::factory::{ignore, memory}, outbound::path_globs::factory::globset, PathGlobsPort, PathGlobsError, Glob,
+#   ExecutablePermission, CorpusListing, CorpusFile, SkippedDirectories, FileSize}                            outbound/corpus
+# ryo_cache::{CachePort, outbound::cache::factory::{discard, file}, CacheLocation, CacheDirectory, BuildIdentity}   outbound/cache
+# ryo_store::{Stores, Store}: `Stores::new()`, `Stores::worker(WorkerCount)`                                   outbound/store
+# ryo_scheduler::{SchedulerPort, outbound::scheduler::factory::{rayon, rayon_over}, WorkerCount, WorkersAsked, workers_to_start}
+#                                                                                                             outbound/scheduler (held as `Arc<dyn SchedulerPort>`)
+# TM 28 Nov (bead .104): moved out of the public listing
+impl core::convert::From<alloc::sync::Arc<rayon_core::thread_pool::ThreadPool>> for ryo::linter::WorkerPool  -- TM 28 Nov no-sync-in-public-api, client-at-adapter: dropped (SDK decision 2): Tastemaker builds `ryo_scheduler::outbound::scheduler::factory::rayon_over(pool)` and hands it with `WorkerPool::over`
 
 # NO LONGER PUBLIC
 # On main (f4ae3bd802): 675 named items (sheet 5g). Gone, besides what the tip had already dropped:

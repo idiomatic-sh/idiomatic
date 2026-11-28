@@ -18,6 +18,7 @@
 # columns cleared between files, no `Rc` or `Cell`, as the tip's `NodeTable`), so a language's `Fillers::File<'f>: Send`
 # holding `&FileTree` and project's `FileProject: Sync` hold (languages A2, project V2).
 # STATUS: drafted 28 Nov; not agreed by the owner. Every line is a tip-only quote: `node_table` does not exist on main.
+# TM 28 Nov (bead .104): no change: no bare primitive, `Option` or `Arc` in a public line; the placement rows (V61, V84) wait for the owner's logic-crate primitive set (28 Nov).
 
 # ---- reading a tree: per node, always static (callers are generic over `impl TreeRead` or name `FileTree`) ----
 pub trait ryo_tree::TreeRead  [new]

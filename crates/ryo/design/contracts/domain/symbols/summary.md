@@ -38,7 +38,7 @@ impl FrozenDictionary {
     /// Once per worker: a layer for the worker's own additions over this frozen dictionary.
     pub fn layer(&self) -> Dictionary;
     /// When a layer arrives from elsewhere: same frozen dictionary, so low numbers need no translation?
-    pub fn same(&self, other: &FrozenDictionary) -> bool;
+    pub fn same(&self, other: &FrozenDictionary) -> BodyMatch;
 }
 
 // One worker's layer: the frozen base plus its own texts, numbered after the base.
@@ -55,6 +55,7 @@ pub struct TextId(pub u32);              // a text's number in the dictionary th
 pub struct TextBytes<'a>(pub &'a [u8]);  // a text's bytes (need not be UTF-8)
 pub struct TextCount(pub u32);
 pub enum TextLookup { Found(TextId), Missing }   // `find`: held under this number, or not held at all
+pub enum BodyMatch { Shared, Separate }          // `same`: one body, or two
 ```
 
 No type parameters and no `dyn`: both dictionaries are concrete types, so every call can be inlined.

@@ -135,7 +135,7 @@ One section per crate, copied from its one-page summary. My pick is in bold. Say
 
 1. Should `execute` ask the language for the file itself, or be handed a file the language already opened?
    **It asks**: that keeps "one file" in one crate.
-2. Who gives a file its share of the cross-file data? **`project`, through `ProjectTablesPort` above**, so one crate
+2. Who gives a file its share of the cross-file data? **`project`, through `ProjectTables` above**, so one crate
    builds that data once.
 3. Findings stay as tables in the worker's memory pool rather than a separate packed format. Made 28 Nov (owner: make it now): **yes.** Measured at
    the gate: row 18 on dagster, peak and retained answer bytes no worse than build 139 (58,324,039 bytes retained).
@@ -145,6 +145,7 @@ One section per crate, copied from its one-page summary. My pick is in bold. Say
    `execute`'s output)? **Yes**, written into the plan's import rules.
 6. Running a rule and filling facts both need the worker's memory pool. **One pool, lent back and forth**: two pools
    would split the memory budget.
+7. The scan use case holds the screen and the run as type parameters (`ScanUseCaseImpl<Sc, R>`), against Tastemaker's `use-case-ports` (a use case holds each collaborator as `Arc<dyn ..Port>`). Both are called per file and are generic over the store, so a `dyn` would put an indirect call on every cell read: about +0.7% on dagster by the table spike (spike.md:112), and perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads. **Keep the type parameters; a new version of `use-case-ports` admits a parameter bounded by a use case whose methods are generic over the store (the store is data, and data stays static).**
 
 ## 11. application/project
 
@@ -241,7 +242,8 @@ One section per crate, copied from its one-page summary. My pick is in bold. Say
    don't list. **Allow same-layer imports when there is no loop** (the scheduler imports nothing, so none can
    form); otherwise `WorkerCount` moves to a shared domain crate.
 6. The SDK must hold a scheduler in a struct field, but the factories return an unnameable `impl SchedulerPort`.
-   **Add the blanket `Arc<P>` impl** (one indirect call per set) rather than making the rayon adapter's type public.
+   **Hold it as `Arc<dyn SchedulerPort>`** (one indirect call per set) rather than making the rayon adapter's type public;
+   TM 28 Nov: the blanket `Arc<P>` impl goes (`no-sync-in-public-api`), a holder passes `&*pool` (`spread` takes `?Sized`).
 
 **Full detail for a builder:** `sheet.md` (417 lines) and `api.txt` (73 lines). You don't need them to decide.
 
@@ -260,6 +262,7 @@ One section per crate, copied from its one-page summary. My pick is in bold. Say
    line/column helper to `execute`. **As listed; `OpenUseCase` needs your yes**, since a designed use case is folded.
 6. Warm reruns: build 139 answers a Django rerun in 32 ms; the drafted cache measured 87 ms. Measured at the gate: **Django warm rerun no more than 32 ms and one edit no more than 177 ms against build 139 (+0.5%)**,
    with the cache replaying cross-file answers; if either is slower, the sheets change, not the bar.
+7. The lint use case keeps four type parameters (`LintUseCaseImpl<Ex, Rv, Cf, St>`: scan, receive, cross-file and the store opener) against Tastemaker's `use-case-ports`; every other collaborator is an `Arc<dyn ..Port>` now. Those four carry the store into per-file calls, are not object safe, and a `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112); perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads. **Keep them, under the same new version of `use-case-ports` as execute's decision 7.**
 
 ## 18. inbound/validate
 
@@ -283,13 +286,16 @@ a written `join` stays a reportable operator name.
    the tests compare against the catalog's own length, in the documented order.
 3. The operator use cases are handed the operators' catalog instead of reaching into the old engine for it.
    **Hand it in (`new(catalog)`)**: this crate builds nothing, and a test can pass a fake.
+4. Tastemaker's `hex-cohesion` sees two hexes here: the operator pair (over the operators' catalog) and the relation pair (over the language port) share no port, domain concept or service (row V72). The literal fixes are two crates, or a concept both pairs really use. **One crate; give the operator report its output columns as `ColumnDescription` (the type relation columns already use), so all four use cases name the one `description` concept** (needs operators' `OperatorDescription` to list its output columns; a builder checks it).
 
 ## 20. edges/sdk
 
 1. Re-export the lower crates' types, or keep SDK copies kept in step by mapping code (about 700 lines today)?
    **Re-export**: one definition each and the mapping goes; the cost is that a change in `lint` is an SDK version change.
 2. Keep `From<Arc<rayon::ThreadPool>> for WorkerPool`? It puts a `rayon` type in the public API, but lets Tastemaker
-   run the linter on its own pool. **Keep it**; dropping it means two pools in one process.
+   run the linter on its own pool. TM 28 Nov (Tastemaker's `no-sync-in-public-api`, `client-at-adapter`): **drop it and add
+   `WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount)`**: Tastemaker builds `rayon_over(pool)` in its own composition, so still one
+   pool in one process, and no `rayon` type in the SDK.
 3. What `ryo::languages` keeps. **Three names (`LanguageConnection`, `LanguageName`, `Recognition`)**; `reads` and
    `skipped` become public methods of the language crate's `Languages`, and the benchmark asks a language through it.
 4. Eight public names (`ColumnName`, `CellKind`, `RowCount`, `ByteSpan`, ..) belong to `table`. **Keep them in

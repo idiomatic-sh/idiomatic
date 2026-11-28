@@ -453,6 +453,49 @@ reconcile's three conformance-kit lines).
   when none is declared. `conformance` runs the linked language itself instead of passing `|_| Ok(None)`.
 Callers on other sheets were applied 28 Nov (reconcile; `summary.md`).
 
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+Every line obeys the rules of tm-rules.md that reach this crate (`crate-language`, `nu-hex-language`, `idiomatic-rust`; tm-entries.md):
+rows V14, V59, V70, V71, V86 FIXED; V27 FIXED for `WalkUseCase`/`ProjectUseCase` and, with V30, PENDING for the root re-export of
+`ryo_symbols::{DictionaryUseCase, InternUseCase}` (the symbols crate is logic-only; the owner's primitive set decides how domain code
+reaches interning, 28 Nov).
+
+- **Full paths** (`import-directions`, entry `directions-root`, V27): `ryo_language::inbound::use_cases::walk::interface::WalkUseCase` and
+  `...::project::interface::ProjectUseCase` on every line, here and in the nine languages. Both are SDK-facing contracts whose
+  `fixtures/contract.rs` the languages run, so `use-case-methods` lets them keep their several methods.
+- **`LanguagePort` has its adapter here** (`extension-point-ports`, V59): `LanguageLinkedAdapter` in
+  `src/outbound/language/adapters/linked/adapter.rs` (pub(crate)), built by `ryo_language::outbound::language::factory::linked(Languages)`.
+  `Languages` stays the plain list a user writes (`Languages(vec![..])`, sdk decision 4) and no longer implements the port; its
+  `reads`/`skipped` calls make it a behaviour value. `impl LanguagePort for Arc<L>` goes (`no-sync-in-public-api`).
+- **No bare bool** (V14): `includes_expansions -> ryo_relations::Expansions`; `recognizes(.., LanguageNaming)` and `WalkRequest.naming`
+  (was `explicit: bool`; execute's `ScanFile.naming` names the same type); `uses_project -> ProjectUse`; `fills_are_complete ->
+  FillCompleteness`; `spells -> TextCarriage`; on `WalkUseCase`, `Fillers`, `WalkEngine` and `FactSource` alike.
+- **Typed declarations** (V14): `FileRelation { name: NameRef<'static>, columns: &'static [FileColumn] }`;
+  `SourceWords::Declared { identifier: &'static dyn IdentifierTest, columns: &'static [DeclaredColumn] }`.
+- **No callable domain field** (`no-callable-domain-fields`, V71): the identifier test is the value trait `IdentifierTest::classify(NameText) -> WordForm`,
+  which python, rust and typescript implement on a unit type over the same library calls (`is_identifier`, `ra_ap_syntax::utils::is_identifier`,
+  `is_identifier_name`); the screen calls it per candidate word as it called the pointer.
+- **`link` takes the engines by value** (`no-sync-in-public-api`, V70) and shares them inside the connection, so `LanguageConnection`
+  still clones cheaply; `UNAVAILABLE_CAPABILITY` is a `Why`.
+- **Behaviour values** (V86): `LanguageConnection`, `NumberedWalk`, `Languages`.
+
+**Files (TM 28 Nov).**
+- `src/lib.rs`: `pub mod inbound; pub mod outbound; pub mod domain; pub mod contract;`, the macros, and the flat re-exports (types, value traits,
+  the author library, section 4b) with no use case.
+- `src/inbound/use_cases/walk.rs`, `walk/interface.rs` (`WalkUseCase`), `walk/types.rs` (`Fillers`, `FillItem`, `KeyedFillItem`, `FileVisit`, `IdentifierTest`
+  as value traits; `WalkRequest`, `RelationNeeds`, `NamedRequest`, `FileRelation`, `FileColumn`, `SourceWords`, `DeclaredColumn`, `Spelling`, `WordForm`,
+  `LanguageNaming`, `ProjectUse`, `FillCompleteness`, `TextCarriage`, `Fill`, `FillExtent`, `FileRows`, `Coverage`, `Recognition`, `WalkVocabulary`, ..),
+  `walk/errors.rs` (`WalkError`), `walk/fixtures/contract.rs` (the conformance the languages run).
+- `src/inbound/use_cases/project.rs`, `project/interface.rs` (`ProjectUseCase`), `project/types.rs` (`ManifestItem`, `ProjectRequest`, `ProjectEntries`,
+  `Resolved`, `Support`, ..), `project/errors.rs` (`ProjectError`), `project/fixtures/contract.rs`.
+- `src/outbound/language.rs`, `language/interface.rs` (`LanguagePort`), `language/types.rs` (`Answers`, `RelationAnswer`, `Absence`, `RelationList`,
+  `ProjectAnswer`, `ProjectToRead`, `ManifestReading`, `UnknownReasons`, `LinkedNames`), `language/errors.rs` (`LanguageError`), `language/factory.rs`
+  (`linked`), `language/adapters.rs`, `language/adapters/linked/adapter.rs` + `adapter_test.rs`, `language/fixtures/fake.rs`, `language/fixtures/contract.rs`.
+- `src/domain/connection.rs`, `connection/types.rs` (`WalkEngine`, `ProjectEngine`, `NumberedReader`, `FactSource`, `FileProject` as value traits;
+  `NumberedFile`, `FileFacts`, `LanguageBuild`, `FixedIds`, ..); behaviour values `connection/types/language_connection.rs` + `value.rs` + `value_test.rs`,
+  the same for `numbered_walk` and `languages`; `connection/service.rs`: `link`, `file_source`, `fixed`, `syntax_error_rows`, `filled`, `filled_keyed`.
+- The author library (section 6) keeps the tip's domain modules (`domain::words`, `domain::targets`, `domain::shapes`, `domain::names`, ..), unchanged.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

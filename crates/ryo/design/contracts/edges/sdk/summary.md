@@ -26,7 +26,7 @@ impl Linter {
 pub struct Workers(pub NonZeroUsize);
 pub struct WorkerPool(..);                                // opaque: a scheduler and its worker count
 impl From<Workers> for WorkerPool;                        // start our own pool of this size
-impl From<Arc<rayon::ThreadPool>> for WorkerPool;         // run on the caller's existing pool
+impl WorkerPool { pub fn over(scheduler: Arc<dyn SchedulerPort>, workers: WorkerCount) -> Self; }  // the caller's own pool (TM 28 Nov)
 
 // The query and catalog calls, each composed once per call.
 /// Once per `ryo query run`: one query over a project, answered as a table.
@@ -77,7 +77,9 @@ pub use ryo_ryoql::{RyoQlQuery, Attribution, ..}; pub use ryo_plan::RuleId; // .
 1. Re-export the lower crates' types, or keep SDK copies kept in step by mapping code (about 700 lines today)?
    **Re-export**: one definition each and the mapping goes; the cost is that a change in `lint` is an SDK version change.
 2. Keep `From<Arc<rayon::ThreadPool>> for WorkerPool`? It puts a `rayon` type in the public API, but lets Tastemaker
-   run the linter on its own pool. **Keep it**; dropping it means two pools in one process.
+   run the linter on its own pool. TM 28 Nov (Tastemaker's `no-sync-in-public-api`, `client-at-adapter`): **drop it and add
+   `WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount)`**: Tastemaker builds `rayon_over(pool)` in its own composition, so still one
+   pool in one process, and no `rayon` type in the SDK.
 3. What `ryo::languages` keeps. **Three names (`LanguageConnection`, `LanguageName`, `Recognition`)**; `reads` and
    `skipped` become public methods of the language crate's `Languages`, and the benchmark asks a language through it.
 4. Eight public names (`ColumnName`, `CellKind`, `RowCount`, `ByteSpan`, ..) belong to `table`. **Keep them in

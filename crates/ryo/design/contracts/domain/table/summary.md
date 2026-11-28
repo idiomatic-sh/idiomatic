@@ -45,7 +45,7 @@ pub trait TableFill {    // the one `dyn` sink, a language's fill; once per colu
 /// Once per step, at prep: a column's number by name. The one refusal.
 pub fn column_number(shape: &Shape, name: NameText<'_>) -> Result<ColumnNumber, TableError>;
 
-pub struct Shape { columns: Vec<(ColumnName, CellKind)> }     pub struct CellWord(u64);
+pub struct Shape { columns: Vec<ShapeColumn> }  pub struct ShapeColumn { name: ColumnName, kind: CellKind }     pub struct CellWord(u64);
 ```
 
 `S: TablePort` is a type parameter, never `dyn`: the store is fixed at build time and per-cell reads cost no indirect call.

@@ -27,12 +27,13 @@ pub trait DescribeOperatorUseCase: Send + Sync {
     fn describe_operator(&self, request: DescribeOperatorRequest) -> Result<DescribeOperatorReport, DescribeOperatorError>; }
 
 // How an edge builds them: the relation pair is handed the language port, the operator pair the operators' catalog.
-impl<L: LanguagePort> ListRelationsUseCaseImpl<L> { pub fn new(language: L) -> Self; }      // same for DescribeRelation
-impl<C: CatalogUseCase + Send + Sync> ListOperatorsUseCaseImpl<C> { pub fn new(catalog: C) -> Self; } // same for DescribeOperator
+impl ListRelationsUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) -> Self; }      // same for DescribeRelation
+impl ListOperatorsUseCaseImpl { pub fn new(catalog: Arc<dyn OperatorCatalogPort>) -> Self; } // same for DescribeOperator
+// TM 28 Nov: the four use cases are named by their full paths; OperatorCatalogPort is this crate's port (adapter: operators).
 
 // What goes in.
 pub struct DescribeRelationRequest { pub name: RelationName }
-pub struct DescribeOperatorRequest { pub name: Box<str> }   // the reader's text; it may name no operator
+pub struct DescribeOperatorRequest { pub name: OperatorText }   // the reader's text; it may name no operator
 
 // What comes out.
 pub struct RelationSummary { pub name: RelationName, pub summary: Holds }
@@ -81,6 +82,7 @@ a test passes a fake. Crossed once per request, so this costs nothing.
    the tests compare against the catalog's own length, in the documented order.
 3. The operator use cases are handed the operators' catalog instead of reaching into the old engine for it.
    **Hand it in (`new(catalog)`)**: this crate builds nothing, and a test can pass a fake.
+4. Tastemaker's `hex-cohesion` sees two hexes here: the operator pair (over the operators' catalog) and the relation pair (over the language port) share no port, domain concept or service (row V72). The literal fixes are two crates, or a concept both pairs really use. **One crate; give the operator report its output columns as `ColumnDescription` (the type relation columns already use), so all four use cases name the one `description` concept** (needs operators' `OperatorDescription` to list its output columns; a builder checks it).
 
 ## Callers to update
 

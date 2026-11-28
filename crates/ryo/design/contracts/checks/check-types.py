@@ -1,35 +1,47 @@
 #!/usr/bin/env python3
 """check-types.py [CONTRACTS_DIR]: every type defined (pub struct/enum/trait/type) in an api.txt is defined in exactly
-one api.txt. Prints each type defined by two sheets."""
+one api.txt. Prints each type defined by two sheets. A definition counts when it is at the crate root (`ryo_x::Name`) or
+at a hex-layer path of lowercase modules (`ryo_x::inbound::use_cases::scan::interface::ScanUseCase`,
+`ryo_x::outbound::corpus::interface::CorpusPort`: TM 28 Nov, use-case traits are never re-exported at the root)."""
 import os, re, sys, collections
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEF = re.compile(r"^\s*pub (?:struct|enum|trait|type|union) ((?:[A-Za-z0-9_]+::)*)([A-Z][A-Za-z0-9_]*)")
 owners = collections.defaultdict(set)
+HEX = re.compile(r"^ryo[a-z_]*::(inbound|outbound)::([a-z_][a-z0-9_]*::)+$")
 for dirpath, _, files in os.walk(ROOT):
     if "api.txt" not in files or "/inputs" in dirpath: continue
     rel = os.path.relpath(dirpath, ROOT)
     section = ""
     for line in open(os.path.join(dirpath, "api.txt"), errors="replace"):
+        if line.startswith("# NO LONGER PUBLIC"): break
         if line.lstrip().startswith("#"):
             section = line.upper(); continue
         m = DEF.match(line)
         # a top-level definition is crate::Name; crate::Enum::Variant and Trait::Assoc are not definitions
-        if m and m.group(1).count("::") == 1 and "NO LONGER PUBLIC" not in section: owners[m.group(2)].add(rel)
+        if m and "NO LONGER PUBLIC" not in section and (m.group(1).count("::") == 1 or HEX.match(m.group(1))): owners[m.group(2)].add(rel)
 fails = 0
 # second pass (review B1): every ryo_<crate>::Name a listing names must be defined, top level, by some listing
-REF = re.compile(r"\b(ryo_[a-z_]+)::([A-Z][A-Za-z0-9_]*)\b")
+REF = re.compile(r"\b(ryo_[a-z_]+(?:::(?:inbound|outbound)(?:::[a-z_][a-z0-9_]*)+)?)::([A-Z][A-Za-z0-9_]*)\b")
 defined = {(m.group(1).rstrip(":"), m.group(2)) for m in []}
 tops = set()
 for dirpath, _, files in os.walk(ROOT):
     if "api.txt" not in files or "/inputs" in dirpath: continue
+    lib = None
     for line in open(os.path.join(dirpath, "api.txt"), errors="replace"):
-        m = re.match(r"^\s*pub (?:struct|enum|trait|type|union|const|static|fn|macro) (ryo_[a-z_]+)::([A-Za-z_][A-Za-z0-9_]*)\b", line)
+        if line.startswith("# NO LONGER PUBLIC"): break
+        h = re.match(r"^# \S+\s+library (ryo_[a-z_]+)", line)
+        if h and lib is None: lib = h.group(1)
+        # a root re-export `pub use ryo_y::Name` makes `lib::Name` nameable (the language crate's section 4b)
+        u = re.match(r"^pub use ryo_[a-z_]+::(?:[a-z_]+::)*([A-Z][A-Za-z0-9_]*)\s*(?:  \[|$)", line)
+        if u and lib: tops.add((lib, u.group(1)))
+        m = re.match(r"^\s*pub (?:struct|enum|trait|type|union|const|static|fn|macro) (ryo_[a-z_]+(?:::(?:inbound|outbound)(?:::[a-z_][a-z0-9_]*)+)?)::([A-Za-z_][A-Za-z0-9_]*)\b", line)
         if m: tops.add((m.group(1), m.group(2)))
 nowhere = collections.defaultdict(set)
 for dirpath, _, files in os.walk(ROOT):
     if "api.txt" not in files or "/inputs" in dirpath: continue
     rel = os.path.relpath(dirpath, ROOT); section = ""
     for line in open(os.path.join(dirpath, "api.txt"), errors="replace"):
+        if line.startswith("# NO LONGER PUBLIC"): break
         if line.lstrip().startswith("#"): section = line.upper(); continue
         if "NO LONGER PUBLIC" in section: continue
         body = line.split("  [")[0]

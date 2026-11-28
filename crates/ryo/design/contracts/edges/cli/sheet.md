@@ -300,6 +300,33 @@ describe`'s output (tip `resources/relation/describe/schemas.rs:90-94`) reads th
 
 **What stops being public**: `linked_connections` and `linked_sdk` (api.txt, NO LONGER PUBLIC).
 
+### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+
+Every line obeys the rules of tm-rules.md that reach this crate (`cli-crate`, `cli`, `command`, `edges-apart`, `distribution-wiring`,
+`idiomatic-rust`; tm-entries.md re-points them to the command line's new folder), with the owner's rule over Tastemaker's: the
+command line keeps no bare primitive either (the `allowed-paths` exemption for `cli/src/**` goes, tm-entries.md), so the 9 lines
+Tastemaker allowed are typed, and V67's flat factories are gone from its compositions.
+
+- `resources::run(RootPath, WorkerCount)` (was `here: String`); `Edge.store: ryo_cache::CacheDirectory` (was `Box<str>`).
+- `Outcome::code -> ExitStatus`; `Next::{Fix, Run}(RemedyText)`; `DryRunSwitch::dry_run -> DryRun { Planned, Performed }`;
+  `install_with_events(.., &'static [EventName])`; `cases::selects(bool)` goes (a case table writes `Selection` itself).
+- **Compositions** (`factory-calls`, `import-directions` "directions-composition"): each resource's `composition.rs` builds its use case
+  from the full paths, e.g. `ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl::new(LintPorts { load:
+  Arc::new(ryo_lint::outbound::load::factory::programs(..)), globs: Arc::new(ryo_corpus::outbound::path_globs::factory::globset()),
+  languages: Arc::new(ryo_language::outbound::language::factory::linked(linked())), .. })`, and
+  `ryo_describe::inbound::use_cases::list_operators::use_case::ListOperatorsUseCaseImpl::new(Arc::new(ryo_describe::outbound::operator_catalog::factory::operators(..)))`;
+  the logic-only crates' structs keep their drafted names (`ryo_operators::CatalogUseCaseImpl`, `ryo_programs::LoadUseCaseImpl`, ..).
+
+**Files (TM 28 Nov), per the `cli` and `command` specs.**
+- `src/main.rs` (`cli-main`), `src/lib.rs`, `src/resources.rs` (`command`, `edge_at`, `run`), `src/edge.rs` (`Edge`).
+- `src/resources/<resource>.rs` (the `*Command` enum and its `run`) and `src/resources/<resource>/<verb>/command.rs` (`*Arguments`, `run`) +
+  `composition.rs` for `operator/{describe,list}`, `query/{run,validate}`, `relation/{describe,list}`.
+- `src/outcome.rs` (`Outcome`, `ExitStatus`), `src/outcome/remedy.rs` (`Next`, `RemedyText`, `Remedy` and its impls).
+- `src/output.rs` (`Format`, `FormatSwitch`, `Spacing`, `Encoded`, `fail`, `panicked`, `present`, `quiet`, `stream`, `unwritten`, `written`),
+  `src/output/dry_run.rs` (`DryRunSwitch`, `DryRun`, `planned`), `src/output/progress.rs`, `src/output/schemas.rs` (+ test).
+- `src/timings.rs` (`Timings`, `TimingsArgs`, `TimingsGuard`, `TimingsTree`, `install`, `install_with_events`, `EventName`).
+- `src/languages.rs` (`linked`: the one file that names the nine languages, `no-language-names`' exception), `src/cases.rs` (the case harness).
+
 ## 6. Proof it brings
 
 - **Carried as they are** (path changes only): the unit tests of `outcome` (4), `output` and its parts (22),

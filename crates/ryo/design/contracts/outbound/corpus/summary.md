@@ -28,30 +28,31 @@ pub trait CorpusPort: Send + Sync {
 }
 
 // Path globs: which listed files a rule covers.
-pub trait PathGlobsUseCase: Send + Sync {
+pub trait PathGlobsPort: Send + Sync {   // a port with one adapter, globset (TM 28 Nov)
     /// Once per rule: compile its globs.
-    fn compile(&self, globs: &[Glob]) -> Result<PathGlobs, GlobSchemaError>;
+    fn compile(&self, globs: &[Glob]) -> Result<PathGlobs, PathGlobsError>;
     /// Once per glob a request names: refuse a bad one early.
-    fn parse(&self, glob: &Glob) -> Result<(), GlobSchemaError>;
+    fn parse(&self, glob: &Glob) -> Result<(), PathGlobsError>;
     /// Once per distinct (listing, include, exclude): the places of the chosen files in the sorted listing.
     fn select(&self, listing: &[FilePath], all_of: &[&PathGlobs], none_of: &PathGlobs, into: &mut Vec<ListedNumber>);
 }
 
 // How an edge builds them, once per root per call.
-pub fn factory::ignore(root: RootPath, beside: Vec<CorpusFile>, skipped: SkippedDirectories) -> CorpusAdapter;
-pub fn factory::memory(files: Vec<CorpusFile>, inventory: GivenProjectInventory) -> CorpusAdapter;
-pub fn factory::globset() -> impl PathGlobsUseCase;
+// The factories, at ryo_corpus::outbound::{corpus,path_globs}::factory; only an edge calls them.
+pub fn ignore(root: RootPath, beside: Vec<CorpusFile>, skipped: SkippedDirectories) -> impl CorpusPort;
+pub fn memory(files: Vec<CorpusFile>, inventory: GivenProjectInventory) -> impl CorpusPort;
+pub fn globset() -> impl PathGlobsPort;
 
 // What goes in and comes out.
 pub enum CorpusListing { Walked, Listed(Vec<FilePath>) }
 pub enum CorpusEntry { Listed(FilePath), Stamped(StampedEntry) }   // a listed path nothing looked at, or one with a stamp
 pub struct StampedEntry { path: FilePath, stamp: Stamp }
-pub struct FileVersion { bytes: Arc<[u8]>, stamp: Stamp }
+pub struct FileVersion { bytes: FileBytes, stamp: Stamp }   // FileBytes: shared behind a private field, bytes() -> ByteSlice
 pub struct Stamp { origin: FileOrigin, size: FileSize, executable: ExecutablePermission }
 pub enum FileOrigin { Disk { identity: FileIdentity, modified, changed }, Given }   // given as text: no inode, no dates
 pub enum PathStat { Found(StampedEntry), Missing }
 pub enum CorpusError { Missing { path, reason }, Unreadable { .. }, Unstable { .. }, TooLarge { .. } }
-pub struct Glob;  pub struct PathGlobs;  pub struct GlobSchemaError { glob, reason }   // Glob made only by TryFrom<&str>
+pub struct Glob;  pub struct PathGlobs;  pub enum PathGlobsError { Refused { glob, reason } }   // Glob made only by TryFrom<GlobText>, in schemas.rs
 ```
 
 ## The contract: what it promises
@@ -60,7 +61,7 @@ pub struct Glob;  pub struct PathGlobs;  pub struct GlobSchemaError { glob, reas
    nothing else in the run opens one.
 2. **No disk call it does not need.** A listed request is listed with no disk call; a file's absence, executable bit and
    refusal text all come from its one read (keeps today's drop in stat calls, 119,444 to 57,985).
-3. **Bytes are shared, not copied.** A read hands out `Arc<[u8]>`; one corpus value serves every request over the same
+3. **Bytes are shared, not copied.** A read hands out `FileBytes` (shared behind a private field, never copied); one corpus value serves every request over the same
    root in a call, so a file read once serves them all.
 4. **A file rewritten mid-read is refused** (`Unstable`), with one `fstat`, not two.
 5. **No stamp is made up.** A listed file has none until it is read; a file given as text has no inode and no dates.

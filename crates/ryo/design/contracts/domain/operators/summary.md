@@ -27,10 +27,12 @@ pub trait CatalogUseCase { fn operators(..); fn describe(..); fn shape(&self, ca
 pub trait CompareUseCase { fn bind(&self, f: Function, literal: TextBytes) -> Result<BoundComparison, OperatorFault>; }  // ryoql's kind check
 impl PreparedProgram {  // read by screen, execute and programs, decided once in `plan`
     fn call(&self, n) -> &OperatorCall;  fn inputs(&self, n) -> &[PlanNodeId];  fn gate(&self, n) -> &Gate;
-    fn shape(&self, n) -> &Shape;  fn summary(&self, n) -> &StepSummary;  fn demands(&self) -> &[(RelationInput, Demand)];
-    fn node_kind(&self, n) -> OperatorName;  fn subject_scope(&self, n) -> SubjectScope;  fn refused(&self) -> &[..]; ..
+    fn shape(&self, n) -> &Shape;  fn summary(&self, n) -> &StepSummary;  fn demands(&self) -> &[InputDemand];
+    fn node_kind(&self, n) -> OperatorName;  fn subject_scope(&self, n) -> SubjectScope;  fn refused(&self) -> &[RuleFault]; ..
 }
-impl OperatorName { fn word(self) -> &'static str; fn find(text: &str) -> OperatorLookup; }
+impl OperatorName { fn word(self) -> OperatorWord<'static>; fn find(text: OperatorWord<'_>) -> OperatorLookup; }
+pub struct InputDemand { input: RelationInput, demand: Demand }  pub struct RuleFault { rule: RuleOrdinal, fault: OperatorFault }
+pub struct RunCounts { step_runs: StepCount, nodes_made: StepCount }  pub struct StepCount(u64);  // TM 28 Nov: no bare u64, no tuple
 // What `run` must be handed (implemented by `execute` for a file, by `project` after the last file).
 pub trait PlanInputs {
     fn fill(&mut self, relation: RelationInput, demand: &Demand, dictionary: &mut Dictionary);  // once per relation per file
