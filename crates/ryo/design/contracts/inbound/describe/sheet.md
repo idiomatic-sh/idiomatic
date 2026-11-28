@@ -2,6 +2,9 @@
 STATUS: drafted (28 Nov 2026; bead ryo-fmx3.1.13.23.4.20). Not reviewed, not agreed.
 Revised after review.md (28 Nov): decisions 1 (keep the language port) and 2 (a typed written operator name, which is
 the review's `Join` fix) are settled as the review resolved them; `OperatorSummary.name` takes operators' `OperatorName`.
+Adversarial review (28 Nov): the operator pair is bounded `Send + Sync`, a reader's text resolves only to an operator
+the catalog lists (never `base`), owners and imports are corrected, and the build waits on operators adding
+`OperatorName::{named, word}` (adversarial-review.md; changed lines say "ADV").
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). Build 133 (f0219b3b3)
 was not needed: the concept is the same on main and the tip, file for file. Every path below is in
@@ -312,11 +315,14 @@ pub struct ListRelationsUseCaseImpl<L: LanguagePort>         @new
 pub fn new(language: L) -> Self                              @new
 pub struct DescribeRelationUseCaseImpl<L: LanguagePort>      @new
 pub fn new(language: L) -> Self                              @new
-pub struct ListOperatorsUseCaseImpl<C: CatalogUseCase>       @new
+pub struct ListOperatorsUseCaseImpl<C: CatalogUseCase + Send + Sync>       @new
 pub fn new(catalog: C) -> Self                               @new
-pub struct DescribeOperatorUseCaseImpl<C: CatalogUseCase>    @new
+pub struct DescribeOperatorUseCaseImpl<C: CatalogUseCase + Send + Sync>    @new
 pub fn new(catalog: C) -> Self                               @new
 ```
+- (ADV) The operator pair's bound carries `Send + Sync`: the four use-case traits keep main's `Send + Sync` supertrait,
+  and operators' `CatalogUseCase` has none (operators api.txt:25), so `impl<C: CatalogUseCase> ListOperatorsUseCase for
+  ListOperatorsUseCaseImpl<C>` would not compile. `CatalogUseCaseImpl` is a unit struct; no caller pays anything.
 - The relation pair: main's `new(language: Arc<dyn LanguagePort>)` (quoted in section 2) becomes generic over the
   port, as inbound/validate's draft made its use case generic over its two. Crossed once per request, so this is for
   one rule ("generics, not `dyn`") and costs nothing; an edge passes `Languages` (the language listing's type that
@@ -335,7 +341,8 @@ pub fn new(catalog: C) -> Self                               @new
 - Inside them, the names other sheets own: `RelationName` and `KindWord` become `ryo_relations::` (as the ryoql, plan,
   programs and validate listings write them; neither is on the relations listing yet: section 11); `Holds` and
   `UnknownName` are the relations listing's; `ColumnName` is the table listing's (that line is UNPROVEN until the
-  table spike passes); `LanguageName` and `LanguageError` are the language listing's.
+  table spike passes); `LanguageError` is the language listing's; (ADV) `LanguageName` is the relations listing's
+  (`ryo_relations::LanguageName`, relations api.txt:190), as api.txt's `LanguageDescription` line already wrote.
 - `DescribeOperatorReport { operator: ryo_operators::OperatorDescription }`: `OperatorDescription` is on the operators
   listing; `OperatorSummary.summary` is its `Purpose`, which is not on that listing yet.
 - `OperatorSummary.name` is operators' `OperatorName`, the typed written name of an operator (review B, "Join": it keeps
@@ -343,6 +350,23 @@ pub fn new(catalog: C) -> Self                               @new
   `pub struct OperatorName(pub Box<str>);` (quoted in section 2). `DescribeOperatorRequest.name` stays `Box<str>`: a
   reader's text is not yet an operator; the use case resolves it with `OperatorName::named` and answers
   `UnknownOperator` when it names none. Decision 2.
+- (ADV) The resolution is `OperatorName::named(text)` kept only when `catalog.operators()` lists it, the same shape as
+  `resolve`'s `known.contains`. `OperatorName` has 35 names (the 34 a query writes plus `Base`, operators api.txt:118)
+  and the tip looks only among the 34:
+```
+pub const OPERATORS: [QueryOperator; 34] = [  @2a207464c:crates/ryo/crates/values/src/domain/query_operators/constants.rs:14
+```
+  so `ryo operator describe base` stays `UnknownOperator` and `CatalogUseCase::describe` is never asked for `Base`.
+- (ADV) **Build precondition.** The written word of an operator is on no listing. Today it is two crate-private
+  functions of query_language, and the tip's describe matches text against text:
+```
+pub(crate) fn operator_name(operator: QueryOperator) -> &'static str {  @2a207464c:crates/ryo/crates/query_language/src/domain/syntax/constants.rs:25
+pub(crate) fn operator_named(text: &str) -> Option<QueryOperator> {  @2a207464c:crates/ryo/crates/query_language/src/domain/syntax/constants.rs:66
+.find(|description| description.name == request.name)  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/describe_operator/use_case.rs:30
+```
+  With `OperatorDescription.name` and `OperatorSummary.name` typed, `describe_operator` needs `OperatorName::named` and
+  every edge needs `OperatorName::word` to print `ryo operator list` byte for byte. The operators sheet must add both
+  (moved from those two functions, so the word exists once); until it does this crate cannot be built.
 - The two `pub(crate)` helpers stay crate-private here: `resolve` (core's `relation_lookup`) and `summarize` /
   `describe` (from `values`, public there today, private here: their one caller each is in this crate).
 
@@ -368,6 +392,8 @@ full list is api.txt's `# NO LONGER PUBLIC`.
 | the five rows of `describe_relation` | `core/.../describe_relation/use_case_test.rs` | carried as they are |
 | `lists_every_operator_in_documentation_order` (pin 34, the documented order) | `core/.../list_operators/use_case_test.rs` | restated only in its constructor (`ListOperatorsUseCaseImpl::new(CatalogUseCaseImpl::new())`); the pin and the order unchanged (decision 4) |
 | `describes_one_operator`, `unknown_operator_is_refused` | `core/.../describe_operator/use_case_test.rs` | as above |
+| (ADV) `base_is_refused`: `base` names an `OperatorName` but no listed operator | new case row in `describe_operator/use_case_test.rs` | new; pins the filter by `operators()` |
+| (ADV) every listed operator describes by its own word (`named(word(n)) == Some(n)` through the use case) | Tastemaker's `outbound/analysis/fixtures/contract.rs:73-81` proves it at the far edge today | a case row here, so the round trip is proved in the crate that relies on it |
 | the 3 rows of `relation_lookup` | `core/src/domain/relation_lookup/service_test.rs` | carried with `resolve` |
 | the 3 rows of `descriptions` | `values/src/domain/descriptions/service_test.rs` | carried with `summarize` and `describe` |
 | `the_decisions_it_hands_out_know_the_operators` | `core/src/application/metadata/service_test.rs` | restated against `CatalogUseCase` on the operators sheet (it tests the bridge, which goes) |
@@ -408,17 +434,25 @@ What they call in this crate today: nothing. Afterwards: nothing. No benchmark c
 IMPORTS: table, relations, operators, language
 CROSSED: per request
 
-- **Imports.** `table` (`ColumnName`, UNPROVEN), `relations` (`all`, `relation_named`, `class_of`, `reason_name`,
-  `name`, `summary`, `columns`, `column_name`, `kind`, `vocabulary_of`, `words_of`, and the names in 5d), `operators`
-  (`CatalogUseCase`, `OperatorDescription`, `Purpose`), `language` (`LanguagePort`, `Answers`, `RelationAnswer`,
-  `Absence`, `LanguageName`, `LanguageError`). All allowed: inbound imports domain and outbound, and no other inbound
-  crate. Not `ryoql` (decision 3), not `symbols` (`reason_name` answers a `NameText` read through its field only; a
-  direct dependency is not needed, not checked by a build), not `validate` or `lint`.
+- **Imports.** (ADV: list corrected) `table` (`ColumnName`, UNPROVEN; `NameText`, which `reason_name`, `name`,
+  `column_name` and `words_of` answer and whose `.0` the crate reads), `relations` (`all`, `relation_named`,
+  `NameRef`, `class_of`, `Class`, `reason_name`, `name`, `summary`, `columns`, `column_name`, `kind`, `kind_name`,
+  `vocabulary_of`, `Vocabulary`, `words_of`, `LanguageName`, and the names in 5d), `operators` (`CatalogUseCase`,
+  `OperatorName` with `named` and `word`, `OperatorDescription`, `Purpose`), `language` (`LanguagePort`,
+  `RelationList`, `Answers`, `RelationAnswer`, `Absence`, `LanguageError`). All allowed: inbound imports domain and
+  outbound, and no other inbound crate. Not `ryoql` (decision 3), not `symbols` (`NameText` is the table's, relations
+  api.txt:149; the earlier note that it was symbols' was wrong), not `validate` or `lint`.
 - **No layout word** in any signature: no table, column store, row slot or cell type crosses; `ColumnName` and
   `ColumnKind` are a column's written name and written kind.
 - **How often it is crossed.** Once per request: one `list_*` or `describe_*` call per question. Inside
   `describe_relation`, the language port is crossed twice (`relations` once, `supports` once, which loops over the
-  linked languages). Never per file, per row or per cell.
+  linked languages). Never per file, per row or per cell. (ADV) One command crosses it many times: `tm explain`'s
+  export calls a describe per catalog entry (80 relations, 34 operators), each re-listing the catalog:
+```
+let Some(sections) = self.catalogued(KindWord(kind), &entry.name)? else {  @2a207464c:crates/tastemaker/crates/core/src/inbound/use_cases/explain/use_case.rs:354
+```
+  At the tip each operator describe builds all 34 descriptions to find one (about 1,156 per export); with the typed
+  lookup it builds one. No benchmark runs `tm explain`, so no perf row is involved.
 - **No `dyn`** left in the crate (5c).
 
 ## 10. Decisions for the owner
@@ -450,6 +484,11 @@ B, "Join"): operators' `OperatorName` is that typed written name and keeps `Join
 stays byte-identical; `OperatorSummary.name` takes it, the request keeps the reader's text. The operators listing
 now carries `OperatorName::Join`; needs operators: `named` (lookup by written text) and the written word on its listing; the written word must print exactly as values' text
 did (byte identity of `ryo operator list`).
+(ADV) **Not settled for the build until operators lists both calls**: `OperatorName::named(&str) -> Option<OperatorName>`
+and `OperatorName::word(self) -> &'static str`, moved from query_language's crate-private `operator_name` /
+`operator_named` (5d). This is a cross-sheet fix, not an owner question; it is recorded in adversarial-review.md
+"Needs other sheets". The use case filters `named`'s answer by `catalog.operators()` whether or not `named` answers
+`base`.
 
 **3. The grammar stays ryoql's; the edge composes it.**
 Example: the SDK's `query::describe` builds `DescribeUseCaseImpl::new(winnow())` from ryoql (section 3); the command
@@ -470,8 +509,9 @@ Why: aim 3. Adding a relation is a relations change; today it edits this crate a
 What we get with my pick: a relation or operator lands in its own crate alone; the tripwire is kept where the catalog
 is defined.
 **My pick:** keep ONE pinned count each, on the relations and operators sheets (where the list is), and have this
-crate's cases assert that the listing has `ryo_relations::all().len()` relations and `CatalogUseCase::operators().len()`
-operators, in the documented order. The edges' pins follow the same way on their sheets.
+crate's cases assert that the listing has `ryo_relations::all().len()` relations and
+`CatalogUseCaseImpl::new().operators().len()` (ADV: an instance; the method takes `&self`) operators, in the documented
+order. The edges' pins follow the same way on their sheets.
 
 **5. The operator pair is handed `CatalogUseCase` (generic), not built inside.**
 Example: today `ListOperatorsUseCaseImpl::new()` builds nothing and calls core's `kernel_metadata()`, which names

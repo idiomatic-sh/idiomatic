@@ -1,47 +1,121 @@
 # Shared vocabulary: the types most sheets name, one owner each (bead ryo-fmx3.1.13.23.4.47)
 
-DRAFT, 28 Nov, for the owner to agree first: agreeing these once unblocks most sheets. Taken from the 21 drafted
-`api.txt` listings (top-level definitions only). "Named in" counts the listings that use the type.
+DRAFT, 28 Nov, for the owner to agree first: agreeing these once unblocks most sheets. REBUILT 28 Nov (bead
+ryo-fmx3.1.13.23.4.75) from the CURRENT 21 `api.txt` listings, after the adversarial round: `check-types.py` reads
+578 top-level types, none defined twice and none named without a definition. "Named in" now counts the OTHER listings
+that name the type on a live line (the owner's own listing, the "NO LONGER PUBLIC" groups and the `--` note lines that
+record where an old item went are not counted). Script: the scratchpad's `vocab/scan.py`; method and every finding in
+[adversarial-review-shared-vocabulary.md](adversarial-review-shared-vocabulary.md).
+STATUS: Adversarial review (28 Nov): all four tables rebuilt from today's listings; every owner checked against the
+import directions (PLAN Appendix A section 2): no type's owner forces a forbidden import, and the clashes check-types
+cannot see (a top-level name reused as an associated type) are now listed.
+
+**Import directions, checked for every type named across listings.** For each live use of `ryo_<crate>::Name` outside
+its owner, the user's folder and the domain/application order must allow importing the owner, and the user's
+`IMPORTS:` line must name it. Result: 0 forbidden. Two apparent hits (`ryo_language::{Bytes, NameNote}` on the
+relations listing, lines 320 and 322) are `--` notes saying those names left relations. The nine languages name seven
+types by their defining crate (`ryo_relations::{Relation, Column}`, `ryo_table::{Count, CellKind}`,
+`ryo_store::{FileTree, KindSet}`, `ryo_symbols::Dictionary`); each is re-exported by the language listing (section 4b),
+so `IMPORTS: language` holds. One gap in the rule itself: PLAN's edges row says "inbound, plus the factories of the
+crates they compose", but the SDK re-exports 35 domain, application and outbound types (for example
+`ryo_execute::ProviderFault`, `ryo_table::{CellKind, ColumnName, RowCount}`, twelve ryoql types). check-graph.py allows
+it. The owner needs to settle that row (see the review, N1).
 
 ## Owned once, already
 
-| Type | Owner | Named in | What it is |
-|---|---|---|---|
-| `CellWord` | domain/table | 6 | one cell of a table, a 64-bit word whose meaning its column's kind gives |
-| `CellKind` | domain/table | 6 | what a column holds: node, symbol, file, span, number, flag |
-| `RowNumber`, `RowCount` | domain/table | 5, 4 | a row's position in a table; how many rows |
-| `ColumnNumber` | domain/table | 5 | a column's position |
-| `Shape` | domain/table | 5 | a table's column names and kinds |
-| `Position` | domain/table | 5 | a node's or token's position in a file's tree |
-| `Symbol` | domain/symbols | 8 | a run-wide text number (the symbols sheet proposes renaming it, because main's `Symbol` is the per-file number) |
-| `Relation` | domain/relations | 8 | one table of the catalog |
-| `FileId` | domain/relations | 6 | a file's number in a run |
-| `RuleOrdinal` | domain/operators | 5 | a rule's position in a load |
-| `Demand` | domain/operators | 4 | what a step needs of an input: these columns, these keys, or only "is there a row" |
-| `RuleId` | domain/plan | 4 | a rule's name |
-| `WorkerCount` | outbound/scheduler | 5 | how many workers |
+Every type here is named by 3 or more other listings, plus the types the adversarial round added or renamed. "Every
+user may import it" was checked against the directions and each user's IMPORTS line.
+
+| Type | Owner | Named in | Users | Every user may import it | What it is |
+|---|---|---|---|---|---|
+| `Relation` | domain/relations | 7 | screen, execute, plan, programs, ryoql, language, languages (re-export) | yes | one table of the catalog |
+| `RelationName` | domain/relations | 7 | execute, plan, programs, ryoql, validate, describe, sdk | yes | the name of a relation Ryo owns or a host declares |
+| `HostedRelation` | domain/relations | 6 | plan, programs, ryoql, lint, validate, sdk | yes | a relation a host declares: name and columns |
+| `LanguageName` | domain/relations | 5 | plan, language, lint, describe, sdk | yes | a language's name; in relations so plan (domain) can name it |
+| `FileId` | domain/relations | 3 | execute, project, language | yes | a file's number in a run |
+| `UnknownName` | domain/relations | 3 | project, language, describe | yes | a name a language could not resolve |
+| `CellKind` | domain/table | 6 | relations, store, language, languages (re-export), lint, sdk | yes | what a column holds: node, symbol, file, span, number, flag |
+| `CellWord` | domain/table | 5 | relations, operators, screen, language, store | yes | one cell, a 64-bit word whose meaning its column's kind gives |
+| `ColumnNumber` | domain/table | 5 | operators, plan, programs, screen, store | yes | a column's position (main's `ColumnIndex` folded in) |
+| `Position` | domain/table | 5 | relations, operators, screen, language, store | yes | a node's or token's position in a file's tree |
+| `TablePort` | domain/table | 5 | operators, execute, project, store, lint | yes | the store's contract: `Table`, `Reader<'t>`, `Prepared`, `Writer` (UNPROVEN) |
+| `ByteSpan` | domain/table | 4 | relations, language, store, lint | yes | a stretch of a file's bytes (main's `Span`, renamed) |
+| `ColumnName` | domain/table | 4 | plan, lint, describe, sdk | yes | a column's written name |
+| `Count` | domain/table | 4 | relations, store, language, languages (re-export) | yes | a count of items |
+| `NameText` | domain/table | 4 | relations, screen, language, store | yes | a name's text, borrowed |
+| `Shape` | domain/table | 4 | operators, plan, programs, store | yes | a table's column names and kinds |
+| `TreeRead` | domain/table | 4 | operators, screen, language, store | yes | reading a file's tree; the store's `FileTree` implements it |
+| `FieldCode` | domain/table | 3 | relations, language, store | yes | a tree field's number (main's `FieldId`) |
+| `RowCount` | domain/table | 3 | store, lint, sdk | yes | how many rows |
+| `TableFill` | domain/table | 3 | language, store, lint | yes | a writer a language fills once per column |
+| `ColumnRead` | domain/table | 1 | store | yes | NEW in the adversarial round: the column cursor, `Copy`, read per cell statically |
+| `TextId` | domain/symbols | 4 | operators, programs, screen, language | yes | the run's text number (renamed from the symbols sheet's `Symbol`) |
+| `Dictionary` | domain/symbols | 5 | operators, screen, execute, language, languages (re-export) | yes | a frozen base plus a worker's additions |
+| `FrozenDictionary` | domain/symbols | 3 | programs, screen, project | yes | the run's shared, read-only base |
+| `RuleOrdinal` | domain/operators | 5 | plan, programs, screen, execute, project | yes | a rule's position in a load |
+| `OperatorName` | domain/operators | 4 | ryoql, validate, describe, sdk | yes | an operator's written name (35) |
+| `StepNumber` | domain/operators | 1 | plan | yes | a step's number in a plan (operators, not plan as this draft first said) |
+| `ColumnReference` | domain/operators | 0 | none | n/a | NEW name: an expression's source and column (the tip's `ColumnRead`, renamed) |
+| `ObservationName` | domain/ryoql | 3 | plan, lint, sdk | yes | an observation's name |
+| `RefusedQuery` | domain/ryoql | 3 | lint, validate, sdk | yes | a query the checker refused |
+| `RyoQlQuery` | domain/ryoql | 3 | lint, validate, sdk | yes | a query's root text |
+| `RuleId` | domain/plan | 3 | programs, lint, sdk | yes | a rule's name |
+| `StepCount` | domain/plan | 3 | execute, validate, sdk | yes | how many steps a plan has, `u64` |
+| `Programs` | domain/programs | 3 | screen, execute, project | yes | a request's rules prepared to run, shared by every worker |
+| `FilePath` | outbound/language | 4 | corpus, project, lint, sdk | yes | a file's path relative to the root |
+| `LanguageConnection` | outbound/language | 3 | execute, languages, sdk | yes | one linked language |
+| `LanguagePort` | outbound/language | 3 | project, validate, describe | yes | what the run asks of the languages |
+| `Languages` | outbound/language | 3 | lint, sdk, cli | yes | the linked languages |
+| `RootPath` | outbound/language | 3 | corpus, lint, cli | yes | a project's root |
+| `SourcePath` | outbound/language | 3 | screen, execute, corpus | yes | a file's path, borrowed |
+| `FileTree` | outbound/store | 2 | language, languages (re-export) | yes | a file's tree during a run (the one name: settles `Tree`/`FileTree`) |
+| `Prepared` (associated) | domain/table (`TablePort::Prepared`) | through `TablePort` | store implements it as `PreparedShape` | yes | NEW: a step's shape in the store's form, made once per step |
+| `WorkerCount` | outbound/scheduler | 3 | store, lint, cli | yes | how many workers |
 
 ## Named but owned by no sheet yet (a finding: each needs one home)
 
+None today: check-types.py's second pass finds every `ryo_<crate>::Name` a listing names defined by some listing. The
+six this table held before the adversarial round, and where each went:
+
 | Type | Named in | Proposed owner | Why |
 |---|---|---|---|
-| `RelationName` | 7 | domain/relations | a relation's written name is catalog knowledge |
-| `HostedRelation` | 6 | domain/relations | a relation the host supplies (the ryoql and plan sheets also say relations) |
-| `KindVocabularies` (and `KindVocabulary`) | 6 | domain/relations | the kind words each language declares; validate and plan both need them |
-| `Key` | 6 | outbound/cache | the 32-byte key of a kept answer; only cache makes keys |
-| `ColumnIndex` | 2 | none: use `ColumnNumber` | two names for one thing |
-| `StepNumber` | 1 | domain/plan | a step's number in a plan |
+| `RelationName` | 7 | domain/relations (taken) | defined there, one copy (values' and the SDK's fold in) |
+| `HostedRelation` | 6 | domain/relations (taken) | defined there; lint keeps its own `HostRelation` (with rows) |
+| `KindVocabularies`, `KindVocabulary` | 2 and 1 | domain/relations (taken) | used by plan and language (`KindVocabularies`) and programs (`KindVocabulary`) |
+| `Key` | 0 | gone: outbound/cache's `KeptKey` and `KeyWriter` | no other listing names either; only cache makes keys (lint's digest goes through `KeyWriter`) |
+| `ColumnIndex` | 0 | gone: `ryo_table::ColumnNumber` | one name for one thing |
+| `StepNumber` | 1 | domain/operators (taken; review B1) | plan names it from operators, which comes before plan in the order |
+
+Names that only sheet prose uses, defined by no listing (13; all are options, history or move notes, none is a live
+signature): `ryo_language::{KindSet, LanguageName, X}`, `ryo_lint::{Column, ObservationProducer}`,
+`ryo_plan::KindVocabulary`, `ryo_programs::SelectedRuleOrdinal`, `ryo_project::ProjectUseCase`,
+`ryo_relations::{Bytes, Words}`, `ryo_scheduler::RayonScheduler`, `ryo_symbols::{FixedWords, SymbolsUseCase}`.
 
 ## Owned twice (from `check-types.py`; the review settles each)
 
-`Column` (relations, lint), `ExecutablePermission` (lint, corpus), `ObservationProducer` (plan, lint), `RuleEmit`
-(plan, programs), `RuleRefusal` (execute, programs), `StepCount` (execute, plan).
+None at the top level: check-types.py prints `578 types, 0 defined twice`. The six the first draft listed are each
+defined once now: `Column` (relations; lint's copy gone), `ExecutablePermission` (outbound/corpus; used by lint and
+the SDK), `ObservationProducer` (plan; lint uses its own `ProducerSelection`), `RuleEmit` (plan), `RuleRefusal`
+(programs), `StepCount` (plan; execute names it from plan).
+
+check-types.py counts only `crate::Name`, so it misses a top-level name that is also an associated type, and one
+concept that two listings define under two names. These are the "defined twice" cases left:
+
+| Name | Definition 1 | Definition 2 | Fix proposed (other sheets; see the review) |
+|---|---|---|---|
+| `Corpus` | `ryo_lint::Corpus { Given(Vec<CaseSource>), Listed(Vec<FilePath>), Walked }` | `ryo_corpus::CorpusListing { Listed(Vec<FilePath>), Walked }`: two of the three variants are the same concept; also the variant `ryo_lint::Port::Corpus` | lint: `Corpus { Given(Vec<CaseSource>), Disk(ryo_corpus::CorpusListing) }` |
+| `Prepared` | `ryo_execute::Prepared<'p>` (a scan's inputs: programs, languages, screens, paths) | `ryo_table::TablePort::Prepared` (a step's shape in the store's form) | execute: rename to `ScanInputs` |
 
 ## Names that clash (one word, two meanings)
 
 | Word | Meaning 1 | Meaning 2 | Proposal on the sheets |
 |---|---|---|---|
-| `Symbol` | language's per-file name number (main, the SDK) | the run's text number (symbols) | symbols sheet: crate `dictionary`, type `TextId` |
-| `ProjectUseCase` | a language's project facts | the cross-file phase | project sheet: crate `cross_file`, `CrossFileUseCase` |
-| `PlanUseCase::plan` | operators' preparing a plan | the crate `plan` | operators sheet: call it `prepare` |
-| `Tree` / `FileTree` | language sheet | store sheet | one name, chosen in the review |
+| `Symbol` | `ryo_relations::Symbol(u32)`: one file's name number (main, the SDK; the language names it) | the run's text number | settled: symbols owns `ryo_symbols::TextId`; the crate keeps the name `symbols` |
+| `ProjectUseCase` | `ryo_language::ProjectUseCase`: a language's project facts | the cross-file phase | settled: `ryo_project::CrossFileUseCase` (the crate stays `project`) |
+| `PlanUseCase::plan` | `ryo_operators::PlanUseCase`: operators preparing a plan (programs holds `O: PlanUseCase`) | the crate `plan` (`ryo_plan::LowerUseCase`) | NOT settled: the rename to `prepare` was not taken; the operators sheet's contract is still "`PlanUseCase::plan`, `RunUseCase::run`" |
+| `Tree` / `FileTree` | `ryo_screen::ScreenFilePort::Tree` and `ryo_operators::PlanInputs::Tree` (associated types, bound to `TreeRead`) | `ryo_store::FileTree` (the store's tree) | settled: the concept is `ryo_table::TreeRead`, the one implementation `ryo_store::FileTree`; the two associated `Tree` types name it |
+| `Column` | `ryo_relations::Column` (a catalog column) and `RelationsItem::Column` | `ryo_table::TableRead::Column<'c>` (the column cursor, a `ColumnRead`) | NEW: rename the table's associated type to `Cursor<'c>` (table sheet) |
+| `ColumnRead` | the tip's `finish_plans::expressions::ColumnRead` (an expression's column) | `ryo_table::ColumnRead` (the cursor) | settled: operators renamed its type to `ColumnReference` |
+| `Rows` | `ryo_relations::Rows` (the trait a filler writes rows through) | `ryo_operators::PlanInputs::Rows<'a>: TableRead` (a lent table's reader) | NEW: rename the operators associated type to `Input<'a>` (operators sheet) |
+| `Row` | `ryo_lint::Row` (a reported row, re-exported by the SDK) | `ryo_relations::RelationsItem::Row` | accept: an associated type behind a catalog trait, never written next to lint's |
+| `Relation` | `ryo_relations::Relation` (the enum) | `ryo_language::FillItem::Relation: RelationsItem` (associated) | accept: the associated type is bound to the same concept |

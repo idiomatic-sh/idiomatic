@@ -9,31 +9,34 @@
 # first file (its marks, each rule's file/cross-file cut, the kind words it asks). It does NOT parse (ryoql), does NOT
 # say what an operator means or reads (operators), does NOT bind or freeze a request's programs (programs).
 # Types named from other sheets (never redefined here): ryo_operators::{OperatorCall, StepNumber, StepScope, ColumnSet,
-# PlanConstant, LogicalProgram, CompareUseCase} (domain/operators/api.txt; review B1 put StepNumber there); ryo_ryoql::{CheckedQuery, RuleProgram,
-# ParsedModules, ObservationName} (domain/ryoql/api.txt); ryo_table::{ColumnName, ColumnNumber} (domain/table/api.txt,
-# UNPROVEN until domain/table/spike.md passes); ryo_relations::{HostedRelation, RelationName, NodeExtent, KindVocabularies,
-# KindWord, LanguageName} (relations; all but NodeExtent are not yet on the relations listing: sheet section 11, decision 3).
+# PlanConstant, LogicalProgram, CompareUseCase, RuleOrdinal} (domain/operators/api.txt; review B1 put StepNumber there); ryo_ryoql::{CheckedQuery, RuleProgram,
+# ParsedModules, ObservationName} (domain/ryoql/api.txt); ryo_table::{ColumnName, ColumnNumber, Shape} (domain/table/api.txt,
+# UNPROVEN until domain/table/spike.md passes); ryo_relations::{HostedRelation, Relation, RelationName, NodeExtent, KindVocabularies,
+# KindWord, LanguageName} (relations api.txt:178-185, all on its listing since the review round). ADV: header corrected.
 # No layout word appears in any signature (no rows, columns as storage, cells, Vec<Vec<..>>).
-# STATUS: drafted 28 Nov. Not reviewed, not agreed. Lines naming ryo_table::ColumnNumber are UNPROVEN until the table spike passes.
-# COUNT: 58 listing lines after the review round (sheet section 5f): one pack plan (review B4: `rule_plan` and `SharedSteps`
-# private), `RuleCut`, `RuleId` with its maker and error. Main had 27 plus 1 method in the concept, the tip 49 plus 2
-# (and 158 more in values::finish_plans that are operators', not the plan's).
+# STATUS: drafted 28 Nov. Reviewed, not agreed. Lines naming ryo_table::{ColumnName, ColumnNumber, Shape} are UNPROVEN until the table spike passes
+# (it FAILED on 28 Nov); every table type here is load-time data, none is read per row or cell.
+# Adversarial review (28 Nov): lines marked ADV were changed by it (adversarial-review.md beside this file).
+# COUNT: 63 listing lines after the adversarial round (sheet section 5f); 58 after the review round. Main had 27 plus 1
+# method in the concept, the tip 49 plus 2 (and 158 more in values::finish_plans that are operators', not the plan's).
 
 # ---- the calls it offers: one use case, crossed once per request (or once per rule of a request) ----
-pub trait ryo_plan::LowerUseCase: Send + Sync  [changed: the tip's free functions `lowered`, `mark_through`, `passed` (plan_lowering/service.rs), the executor's `query_batch`/`finish_plan` (lower.rs), the cut (finish/partition.rs) and the kind check (kind_check/service.rs) made one use case]
-pub fn ryo_plan::LowerUseCase::judge(&self, &ryo_ryoql::CheckedQuery, &ryo_relations::KindVocabularies) -> Result<ryo_plan::StepCount, ryo_plan::PlanError>  [changed: the plan half of the tip's `TypecheckUseCase::typecheck_kinds` with `keeper::lowered_plan` (ryoql decision 2): the steps of the plan that runs, or the refusal; the `ValidateReport` is assembled by inbound/validate (decision 3)]
-pub fn ryo_plan::LowerUseCase::logical<'p>(&self, &'p ryo_plan::Plan) -> ryo_operators::LogicalProgram<'p>  [new: the program operators' `PlanUseCase::plan` takes, written once from the plan and its cuts (operators sheet: "the program the `plan` crate writes"); replaces the logical half of the executor's `from_typed(Arc<FinishPlan>) -> Plan`]
-pub fn ryo_plan::LowerUseCase::lower(&self, &ryo_plan::PackPrograms, &[ryo_relations::HostedRelation]) -> ryo_plan::Plan  [changed: `lowered(pack, PlanningStage::Expanded)` then `mark_through(.., Axes)` in one call, the stage private; literals interned across the pack inside (the executor's `SharedPlanData`); each planned rule's cut computed here, when rules load, not in the executor's admission (decision 1)]
-pub fn ryo_plan::LowerUseCase::unknown_kind(&self, &ryo_plan::Plan, &ryo_relations::KindVocabularies) -> Option<ryo_plan::UnknownKind>  [changed: the executor's `kinds::unknown` over query_language's `asked`/`names_kind`; the comparisons go through operators' `CompareUseCase`, not `MatchingUseCaseImpl::new()` built inside]
+pub trait ryo_plan::LowerUseCase: Send + Sync  [changed: the tip's free functions `lowered`, `mark_through`, `passed` (plan_lowering/service.rs), the executor's `query_batch`/`finish_plan` (lower.rs), the cut (finish/partition.rs) and the kind check (kind_check/service.rs) made one use case; ADV: three methods, the kind check folded into `lower`]
+pub fn ryo_plan::LowerUseCase::judge(&self, &ryo_ryoql::CheckedQuery, &ryo_relations::KindVocabularies) -> Result<ryo_plan::StepCount, ryo_plan::PlanError>  [changed: the plan half of the tip's `TypecheckUseCase::typecheck_kinds` with `keeper::lowered_plan` (ryoql decision 2): the steps of the plan that runs, or the refusal; the `ValidateReport` is assembled by inbound/validate (decision 3); an empty vocabulary asks no word (typecheck use_case.rs:147)]
+pub fn ryo_plan::LowerUseCase::logical<R>(&self, &ryo_plan::Plan, impl FnOnce(&ryo_operators::LogicalProgram<'_>) -> R) -> R  [new: the program operators' `PlanUseCase::plan` takes, written once from the plan and its cuts (operators sheet: "the program the `plan` crate writes"); replaces the logical half of the executor's `from_typed(Arc<FinishPlan>) -> Plan`; ADV: continuation form, because a `LogicalNode<'p>` borrows input lists the `Plan` does not own; one logical node per (step, scope) pair]
+pub fn ryo_plan::LowerUseCase::lower(&self, ryo_plan::LowerRequest<'_>) -> ryo_plan::Plan  [changed: `lowered(pack, PlanningStage::Expanded)` then `mark_through(.., Axes)` in one call, the stage private; literals interned across the load inside (the executor's `SharedPlanData`); each planned rule's cut computed here, when rules load, not in the executor's admission (decision 1); ADV: every pack of the load in one call (one StepNumber space), the declared bases' shapes and the kind check (the tip's `kinds::unknown`) inside]
 
 # ---- how it is built: what an edge calls ----
+impl<C: ryo_operators::CompareUseCase + Send + Sync> ryo_plan::LowerUseCase for ryo_plan::LowerUseCaseImpl<C>  [new: ADV: the impl the edges and programs name; `C` bound Send + Sync for the trait's supertraits]
 pub struct ryo_plan::LowerUseCaseImpl<C: ryo_operators::CompareUseCase>  [new]
 pub fn ryo_plan::LowerUseCaseImpl::new(C) -> Self  [new: the comparisons the kind check makes are handed in, as main's `first_unknown` took a `PatternMatcher`; generic, not dyn]
 
-# ---- what it takes: the pack (plain data, public fields) ----
+# ---- what it takes: the load's packs and what the cut and the kind check need (plain data, public fields) ----
 pub struct ryo_plan::ContextObservation { pub name: ryo_ryoql::ObservationName, pub columns: Vec<ryo_table::ColumnName>, pub producers: Vec<ryo_plan::ObservationProducer> }  [changed: `ColumnName` is the table's (was values::descriptions'); `ObservationName` is ryoql's (ryoql decision 5)]
 pub struct ryo_plan::ContextTable { pub relation: ryo_relations::RelationName, pub columns: Vec<ryo_table::ColumnName>, pub rows: Vec<Vec<Box<str>>> }  [changed: `ColumnName` is the table's]
-pub struct ryo_plan::ObservationProducer { pub rule: ryo_plan::RuleId, pub output: ryo_ryoql::ObservationName }  [perf]
+pub struct ryo_plan::DeclaredShape { pub name: ryo_relations::RelationName, pub shape: ryo_table::Shape }  [new: ADV: a relation a linked language declares, with its columns' kinds; the cut types every base before any file (the tip's `catalog.declare_bases`, batch.rs:165); programs' `DeclaredRelation` has the same fields (needs programs)]
+pub struct ryo_plan::LowerRequest<'a> { pub packs: &'a [ryo_plan::PackPrograms], pub hosted: &'a [ryo_relations::HostedRelation], pub declared: &'a [ryo_plan::DeclaredShape], pub kinds: &'a ryo_relations::KindVocabularies }  [new: ADV: what `lower` takes; `RuleOrdinal` is a rule's position counting across `packs` in order (programs sheet 5b); `HostedNumber` is the position in `hosted`]
+pub struct ryo_plan::ObservationProducer { pub rule: ryo_operators::RuleOrdinal, pub output: ryo_ryoql::ObservationName }  [changed: ADV: the producer named by ordinal in the load, not by `RuleId` text (programs' `Producer` is this concept)]
 pub struct ryo_plan::PackPrograms { pub rules: Vec<ryo_plan::PackRule>, pub fragments: ryo_ryoql::ParsedModules, pub context: ryo_plan::RuleContext }  [perf]
 pub struct ryo_plan::PackRule { pub rule: ryo_plan::RuleId, pub program: ryo_ryoql::RuleProgram, pub role: ryo_plan::RuleRole }  [changed: + `role`; `RuleProgram` stays ryoql's (a parse result)]
 pub struct ryo_plan::RuleContext { pub parameters: std::collections::BTreeMap<ryo_plan::RuleId, std::collections::BTreeMap<Box<str>, ryo_operators::PlanConstant>>, pub tables: Vec<ryo_plan::ContextTable>, pub observations: Vec<ryo_plan::ContextObservation> }  [changed: parameters keyed by `RuleId` (tip: `Box<str>` holding the rule id); `PlanConstant` is operators']
@@ -56,23 +59,26 @@ pub enum ryo_plan::NodeDemand::Union(Vec<ryo_plan::NodeDemand>)  [perf]
 pub enum ryo_plan::RuleEmit  [perf]
 pub enum ryo_plan::RuleEmit::Unwritten  [perf]
 pub enum ryo_plan::RuleEmit::Written(ryo_plan::PlanEmit)  [perf]
-pub struct ryo_plan::Crossing { pub step: ryo_operators::StepNumber, pub columns: ryo_operators::ColumnSet, pub keys: Vec<ryo_plan::CrossingKey>, pub nodes: Option<ryo_plan::NodeDemand> }  [changed: one cut input of the executor's `Partition`: its entry in `inputs`, `columns` (a `Vec<bool>` per input), `filters` and `domains`/`reach`]
-pub struct ryo_plan::CrossingKey { pub column: ryo_table::ColumnNumber, pub text: Box<[u8]> }  [changed: one `(usize, Vec<u8>)` of `Partition::filters`: a row crosses only if one key of its input holds]
-pub struct ryo_plan::Cut { pub steps: Vec<ryo_operators::StepScope>, pub crossing: Vec<ryo_plan::Crossing>, pub emit: ryo_operators::StepScope }  [changed: the tip's executor `Partition` (computed late over the executor's `Exec`/`Run`) in plan words; main's per-step `scope` and `frontier` in `values::plans::Plan` restored as one value (decision 1)]
-pub enum ryo_plan::RuleCut  [new: review B1 (programs names it); the executor's `Admission::cut: Option<Arc<Partition>>` as a named choice instead of an `Option`]
-pub enum ryo_plan::RuleCut::Split(ryo_plan::Cut)  [new: the rule runs in two phases; the `Cut` says which steps are per file and what crosses]
-pub enum ryo_plan::RuleCut::Whole  [new: no cut: the rule runs in one phase (the executor's `cut: None`)]
+pub struct ryo_plan::Crossing { pub step: ryo_operators::StepNumber, pub columns: ryo_operators::ColumnSet, pub keys: Vec<ryo_plan::CrossingKey>, pub domain: Option<ryo_plan::NodeDomain>, pub ancestor: Option<ryo_operators::StepNumber>, pub reach: Option<ryo_plan::NodeDemand> }  [changed: one cut input of the executor's `Partition`: its entry in `inputs`, `columns` (a `Vec<bool>` per input), `filters`; ADV: `domains`, `ancestor_domains` and `reach` kept as three fields, as frontier.rs:37,81,117 and pairs.rs:410 read them apart]
+pub struct ryo_plan::CrossingKey { pub column: ryo_table::ColumnNumber, pub text: Box<[u8]> }  [changed: one `(usize, Vec<u8>)` of `Partition::filters`: a row crosses only if one key of its input holds; interned once at load by programs, never compared as bytes per row (check_session.rs:667 does it per bind today)]
+pub struct ryo_plan::Cut { pub steps: Vec<ryo_operators::StepScope>, pub crossing: Vec<ryo_plan::Crossing>, pub emit: ryo_operators::StepScope }  [changed: the tip's executor `Partition` (computed late over the executor's `Exec`/`Run`) in plan words; main's per-step `scope` and `frontier` in `values::plans::Plan` restored as one value (decision 1); ADV: `steps` indexed by `StepNumber`, `crossing` sorted by step, one entry per input]
+pub struct ryo_plan::FileSlice { pub relations: Vec<ryo_relations::Relation>, pub steps: Vec<ryo_operators::StepScope> }  [new: ADV: the tip's `with_file_slice` answer (batch.rs:182-198): the project-held relations read as the file's own rows, and the steps that are per file when they are; programs' `layout` reads it, project asks the language]
+pub struct ryo_plan::NodeDomain { pub step: ryo_operators::StepNumber, pub nodes: ryo_plan::NodeDemand }  [changed: ADV: one entry of `Partition::domains` (input to its domain step and the nodes it can need)]
+pub enum ryo_plan::RuleCut  [new: review B1 (programs names it); the executor's `Admission::{cut, closed}` as one named choice; ADV: three cases, not two]
+pub enum ryo_plan::RuleCut::FileLocal  [new: ADV: every emitted step is per file: the rule never enters the cross-file phase (the tip's `!wide`: `closed == false`, `cut == None`; gain 7)]
+pub enum ryo_plan::RuleCut::ProjectOnly  [new: ADV: every base is project-held, hosted or `filesystem.file`: the whole rule runs once in the project phase (the tip's `scope_only`: `closed == true`, `cut == None`)]
+pub enum ryo_plan::RuleCut::Split(ryo_plan::Cut)  [new: the rule runs in two phases; the `Cut` says which steps are per file and what crosses (the tip's `wide`)]
 pub struct ryo_plan::EmitSubject(pub Box<str>)  [perf]
-pub struct ryo_plan::Plan { pub steps: Vec<ryo_operators::OperatorCall>, pub rules: Vec<ryo_plan::PlannedRule>, pub unplanned: Vec<ryo_plan::UnplannedRule> }  [changed: the tip's `FinishPlan { steps: Vec<FinishStep>, rules, unplanned }` renamed; the step type is operators' (decision 2)]
+pub struct ryo_plan::Plan { pub steps: Vec<ryo_operators::OperatorCall>, pub relations: Vec<ryo_relations::RelationName>, pub rules: Vec<ryo_plan::PlannedRule>, pub unplanned: Vec<ryo_plan::UnplannedRule> }  [changed: the tip's `FinishPlan { steps: Vec<FinishStep>, rules, unplanned }` renamed; the step type is operators' (decision 2); ADV: + `relations`, the name of each `RelationInput` the steps number (programs resolves them for `RuleReads`)]
 pub struct ryo_plan::PlanEmit { pub step: ryo_operators::StepNumber, pub subject: ryo_plan::EmitSubject, pub key: Vec<ryo_table::ColumnName> }  [changed: `ColumnName` is the table's, `StepNumber` operators']
-pub struct ryo_plan::PlannedRule { pub rule: ryo_plan::RuleId, pub emit: ryo_plan::RuleEmit, pub cut: ryo_plan::RuleCut }  [changed: + `cut` (decision 1)]
+pub struct ryo_plan::PlannedRule { pub rule: ryo_operators::RuleOrdinal, pub emit: ryo_plan::RuleEmit, pub cut: ryo_plan::RuleCut, pub slice: Option<ryo_plan::FileSlice> }  [changed: + `cut` (decision 1); ADV: `rule` is the ordinal operators and programs key by (the `RuleId` stays on `PackRule`); + `slice`]
 pub struct ryo_plan::StepCount(pub u64)  [changed: moved from values::descriptions (`usize` there); width `u64` as execute counts steps, one type for both (review B3: execute imports it); the report that held it stays with inbound/validate]
 pub struct ryo_plan::UnknownKind { pub word: ryo_relations::KindWord, pub languages: Vec<ryo_relations::LanguageName> }  [changed: the executor's `Refusal::UnknownKind { word, languages }` and main's `UnknownKind { rule, word, origin }`: the rule is the caller's, the origin is ryoql's `CheckUseCase::locate`]
-pub struct ryo_plan::UnplannedRule { pub rule: ryo_plan::RuleId, pub reason: ryo_plan::PlanLoweringError }  [changed: tip `{ rule, reason: UnplannedReason(Box<str>), ungiven: Option<Box<str>> }`: the sentence and `ungiven` were both made from the error, now kept typed]
+pub struct ryo_plan::UnplannedRule { pub rule: ryo_operators::RuleOrdinal, pub reason: ryo_plan::PlanError }  [changed: tip `{ rule, reason: UnplannedReason(Box<str>), ungiven: Option<Box<str>> }`: the sentence and `ungiven` were both made from the error, now kept typed; ADV: `rule` by ordinal; `reason` is `PlanError` so an unknown kind found in `lower` is a refusal here]
 
 # ---- failures ----
 impl core::fmt::Display for ryo_plan::WrittenText  [perf]
-pub enum ryo_plan::PlanError  [new: the executor's `Refusal` cases the lowering makes ("unplanned query ..", "missing query emit", `MissingParameter`, `UnknownKind`) and keeper's `String`; Display texts unchanged]
+pub enum ryo_plan::PlanError  [new: the executor's `Refusal` cases the lowering makes ("unplanned query ..", "missing query emit", `MissingParameter`, `UnknownKind`) and keeper's `String`; Display texts unchanged; ADV: `lower` writes `Unplanned` and `UnknownKind` into `Plan.unplanned`; `MissingEmit` is the caller's for `RuleEmit::Unwritten` (the tip's lowering never writes it, expansion/service.rs:129; kept, a designed case)]
 pub enum ryo_plan::PlanError::MissingEmit  [new: "missing query emit"]
 pub enum ryo_plan::PlanError::UnknownKind(ryo_plan::UnknownKind)  [new: "kind `{word}` names no kind of {languages}"]
 pub enum ryo_plan::PlanError::Unplanned(ryo_plan::PlanLoweringError)  [new: "unplanned query {reason}"; `NotGiven` is the tip's `MissingParameter`]
@@ -98,8 +104,8 @@ pub fn ryo_query_language::domain::plan_lowering::service::passed(&mut FinishPla
 pub enum ryo_query_language::domain::plan_lowering::types::PlanningStage  -- private: the stage boundary of the Python prototype's chain, read by no caller but the three `Expanded`-then-`Axes` pairs `lower` replaces (lower.rs twice, keeper.rs once)
 pub enum ryo_query_language::domain::plan_lowering::types::RuleProgram  -- stays in ryoql (its api.txt), with `UnreadQuery`
 pub mod ryo_query_language::domain::kind_check  -- leaves query_language
-pub fn ryo_query_language::domain::kind_check::service::asked(&FinishPlan) -> Vec<(Test, String)>  -- private behind `unknown_kind` and `judge`
-pub fn ryo_query_language::domain::kind_check::service::unknown_word(&FinishPlan, &KindVocabularies) -> Option<String>  -- becomes `unknown_kind`
+pub fn ryo_query_language::domain::kind_check::service::asked(&FinishPlan) -> Vec<(Test, String)>  -- private behind `lower` and `judge` (ADV)
+pub fn ryo_query_language::domain::kind_check::service::unknown_word(&FinishPlan, &KindVocabularies) -> Option<String>  -- inside `lower` and `judge` (ADV)
 pub fn ryo_query_language::domain::kind_check::service::unknown_message(&str, &KindVocabularies) -> String  -- becomes `Display for UnknownKind`
 pub fn ryo_query_language::domain::kind_check::service::names_kind(Test, &str, &KindVocabularies) -> bool  -- to operators (`CompareUseCase::holds`, its sheet); the loop over languages stays private here
 pub fn ryo_query_language::domain::kind_check::location::located / pub type Placed  -- to ryoql (`CheckUseCase::locate`, its api.txt)
@@ -109,18 +115,18 @@ pub fn ryo_values::domain::finish_plans::service::readers(&[FinishStep]) -> Vec<
 # FinishPlan renamed `Plan`); `readers` goes private; the other 158 (FinishStep, the 37 argument types, the expressions, the
 # 96 operator and argument name constants, `inputs`, `extend_inputs`, `direction_name`) are operators' (its api.txt).
 pub struct ryo_executor::finish::partition::Partition { domains, ancestor_domains, reach, inputs, columns, filters, local_emit, file_steps }  -- replaced by `Cut`
-pub fn ryo_executor::finish::partition::{with_file_slice, file_steps, local_steps, slice_readers_bind_file, file_steps_by, classify, partition, mark_columns}  -- private behind `lower` (8 functions over the executor's `Exec`/`Run`)
+pub fn ryo_executor::finish::partition::{with_file_slice, file_steps, local_steps, slice_readers_bind_file, file_steps_by, classify, partition, mark_columns}  -- private behind `lower` (8 functions over the executor's `Exec`/`Run`); ADV: `with_file_slice`'s answer is public as `PlannedRule.slice`
 pub struct ryo_executor::lower::PackTexts / pub fn parsed  -- to ryoql (`ParseUseCase::parse`, its api.txt)
 pub struct ryo_executor::lower::ReadPack  -- gone: it held the typed plan beside the executor's for the screen; `lower` returns the one plan
 pub struct ryo_executor::lower::{Producer, Observation}  -- a request's observation inputs: become `ContextObservation`/`ObservationProducer` where the request is read (programs)
 pub struct ryo_executor::lower::SharedPlanData / pub fn intern  -- private inside `lower`: literal rows, conditions and projections interned once per pack
 pub fn ryo_executor::lower::{query_parts, query_batch, finish_plan}  -- replaced by `lower`: one pack plan, every rule an emit of it; the per-query subset (`query_batch`'s loop) is gone (review B4)
 pub struct ryo_executor::check_session::shared::ReaderPlan (+ add, append, plan, finish)  -- the per-reader re-merge with `SharedSteps`: gone (review B4; programs' api.txt lists it too)
-pub fn ryo_executor::check_session::kinds::unknown  -- becomes `unknown_kind`
+pub fn ryo_executor::check_session::kinds::unknown  -- inside `lower` (ADV: no `unknown_kind` method; each rule's first unknown word is its `UnplannedRule` with `PlanError::UnknownKind`, each word bound once per load)
 pub(super) fn ryo_query_language::inbound::use_cases::typecheck::keeper::lowered_plan  -- becomes `judge`
 # On main (f4ae3bd802): 27 public items (plus 1 method) in the concept; none is restored as is:
 pub trait ryo_query_language::inbound::use_cases::compile::interface::CompileUseCase (+ compile, CompileReport, CompileError, CompileUseCaseImpl, new)  -- main's planner; deleted at fd6122c42a; its role is `LowerUseCase::lower` (ryoql's api.txt lists it too)
 pub struct ryo_values::domain::plans::types::{Plan, Emit, RuleReads} / pub fn reads_of  -- main's plan type with per-step scope and frontier; deleted; replaced by `Plan` and `Cut`; the reads per rule are operators' `PhysicalPlan::demands`
 pub struct ryo_values::domain::plans::types::{PlanStep, Operation} / pub fn {inputs_of, named, each_input, kind_of, comparisons_of}  -- still at the tip, read only by ryoql's older lowering: ryoql's (its decision 1)
-pub fn ryo_execution_domain::domain::kind_check::service::{kinds_asked, first_unknown, unknown_message, refusal} / pub struct {AskedKind, RulePlace, UnknownKind, KindOrigin, KindMessage, KindRefusal}  -- main's kind check over main's plan; deleted at c46607e439; replaced by `unknown_kind` and `UnknownKind`
+pub fn ryo_execution_domain::domain::kind_check::service::{kinds_asked, first_unknown, unknown_message, refusal} / pub struct {AskedKind, RulePlace, UnknownKind, KindOrigin, KindMessage, KindRefusal}  -- main's kind check over main's plan; deleted at c46607e439; replaced by the kind check inside `lower`/`judge` and `UnknownKind` (ADV)
 pub enum ryo_values::domain::plan_parts::types::StepScope  -- operators' (its api.txt, `StepScope`), read here by `Cut`

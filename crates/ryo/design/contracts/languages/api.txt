@@ -12,6 +12,11 @@
 # and reaches every relations, table, symbols, operators and store name through its re-exports (the language listing's
 # section 4b; sheet decision 4 (a), taken). So IMPORTS is `language` (review B10).
 # STATUS: drafted, revised after review.md (28 Nov). Not agreed by the owner.
+# Adversarial review (28 Nov, adversarial-review.md): python's walk fixtures take the language's FixedIds (a walk
+# request cannot be made without them) and `walk_words` answers them; lines changed by it say "ADV" in their tag. The
+# fixtures and the restored benches also need ryo_language to re-export ryo_symbols::FrozenDictionary,
+# ryo_operators::ColumnSet and ryo_table::ColumnNumber, and the store to list the tree calls `ordinal_of`, `own_end`,
+# `kinds_present` (Needs other sheets). Also named: ryo_language::FixedIds (outbound/language).
 # A language implements ryo_language::WalkUseCase (with Fillers, through ryo_language::fills!) and
 # ryo_language::ProjectUseCase; those impls are not listed here (they are the outbound/language contract).
 
@@ -90,14 +95,14 @@ pub fn ryo_python::fixtures::grown::grown_source(ryo_python::fixtures::grown::Gr
 pub fn ryo_python::fixtures::grown::pieces(ryo_python::fixtures::grown::GrownShape, ryo_table::Count) -> ryo_table::Count  [changed: `Count` is the table's]
 pub fn ryo_python::fixtures::walking::column_kinds(ryo_relations::Relation) -> &'static [ryo_table::CellKind]  [perf]
 pub fn ryo_python::fixtures::walking::declared_keys(ryo_relations::Relation) -> Vec<(ryo_relations::Column, usize, ryo_table::CellKind)>  [perf]
-pub fn ryo_python::fixtures::walking::walk_words<W: ryo_language::WalkUseCase>(&W) -> Result<ryo_symbols::Dictionary, ryo_language::FixedNamesError>  [changed: FileWords becomes the run's Dictionary layer]
-pub fn ryo_python::fixtures::walking::walked<W: ryo_language::WalkUseCase>(&W, &str, &[u8], &[ryo_relations::Relation], &mut ryo_store::FileTree, &mut W::Scratch, &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  [changed: `&mut NodeTable` becomes the store's tree]
+pub fn ryo_python::fixtures::walking::walk_words<W: ryo_language::WalkUseCase>(&W) -> Result<(ryo_symbols::Dictionary, ryo_language::FixedIds), ryo_language::FixedNamesError>  [changed: FileWords becomes the run's Dictionary layer; ADV 28 Nov: also answers the language's FixedIds, its checked fixed names reserved in order in a fresh layer (`FrozenDictionary::default().layer()`), as today's `base_words` places them first]
+pub fn ryo_python::fixtures::walking::walked<W: ryo_language::WalkUseCase>(&W, &ryo_language::FixedIds, &str, &[u8], &[ryo_relations::Relation], &mut ryo_store::FileTree, &mut W::Scratch, &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  [changed: `&mut NodeTable` becomes the store's tree; ADV 28 Nov: `&FixedIds` for `WalkRequest.fixed`, without which no request can be made; the writer is `FileTree::writer(W::KIND_COUNT)`]
 pub fn ryo_python::fixtures::walking::walked_keys(&ryo_store::FileTree) -> ryo_python::fixtures::walking::Keys  [changed: `&NodeTable` becomes the store's tree]
 pub fn ryo_python::fixtures::walking::walked_own_count(&ryo_store::FileTree) -> usize  [changed: as walked_keys]
 pub fn ryo_python::fixtures::walking::walked_own_keys(&ryo_store::FileTree) -> ryo_python::fixtures::walking::Keys  [changed: as walked_keys]
 pub fn ryo_python::fixtures::walking::walked_placements(&ryo_store::FileTree, &ryo_python::fixtures::walking::Keys) -> Vec<ryo_python::fixtures::walking::Placement>  [changed: as walked_keys]
-pub fn ryo_python::fixtures::walking::walked_rows(&mut ryo_language::FileFacts<'_>, &ryo_python::fixtures::walking::Keys, ryo_relations::Relation, &mut ryo_symbols::Dictionary) -> (Vec<Vec<ryo_python::fixtures::walking::Seen>>, ryo_language::FactAnswer)  [changed: FileWords becomes the run's Dictionary layer]
-pub fn ryo_python::fixtures::walking::walked_structured<W: ryo_language::WalkUseCase>(&W, &str, &[u8], &[ryo_relations::Relation], &mut ryo_store::FileTree, &mut W::Scratch, Option<&[ryo_store::KindSet]>, &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  [changed: as walked; `KindSet` moves with the tree to the store (its listing), reached through ryo_language's re-export]
+pub fn ryo_python::fixtures::walking::walked_rows(&mut ryo_language::FileFacts<'_>, &ryo_python::fixtures::walking::Keys, ryo_relations::Relation, &mut ryo_symbols::Dictionary) -> (Vec<Vec<ryo_python::fixtures::walking::Seen>>, ryo_language::FactAnswer)  [changed: FileWords becomes the run's Dictionary layer; ADV 28 Nov: asks `fill` with `Demand::Columns` of every catalog column (Demand has no `Whole`) into its own collecting `TableFill` (the tip's `FilledColumns::default()`); a symbol cell's text read as bytes through `DictionaryUseCase::text`]
+pub fn ryo_python::fixtures::walking::walked_structured<W: ryo_language::WalkUseCase>(&W, &ryo_language::FixedIds, &str, &[u8], &[ryo_relations::Relation], &mut ryo_store::FileTree, &mut W::Scratch, Option<&[ryo_store::KindSet]>, &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  [changed: as walked; `KindSet` moves with the tree to the store (its listing), reached through ryo_language's re-export; ADV 28 Nov: `&FixedIds` as walked; the writer is `FileTree::structured_writer`]
 pub struct ryo_python::fixtures::walking::ElementKey  [perf]
 pub struct ryo_python::fixtures::walking::Keys(pub Vec<ryo_python::fixtures::walking::ElementKey>)  [perf]
 pub struct ryo_python::fixtures::walking::Placement  [perf]

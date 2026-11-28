@@ -1,6 +1,7 @@
 # domain/ryoql
 STATUS: drafted (28 Nov 2026; bead ryo-fmx3.1.13.23.4.7; reviewed, not agreed)
 Revised after review.md (28 Nov): defines the names other sheets used and nobody defined (B1: `ObservationName`, `Production` and its two names, `RyoQlQuery` as `QueryBundle` renamed with the SDK's constructors, `QueryModuleCatalog`, `QueryModuleSource`, `QueryBundleError`, `CatalogContent`), puts decision 1 to the owner as the review asks, ties it to B8, re-checks section 7 against perf-gains.tsv and adds the aim-3 list.
+Adversarial review (28 Nov): four blocking gaps fixed (the lint path could not reach a query's module catalog; `parse` was drawn from dead code and is split into `modules` and `rules` as the code does it; `CheckedQuery` lacked the parameter kinds and observations plan's `judge` needs; `RefusedQuery`'s fields were unlisted), row 45 added, and five changes other sheets need are listed in adversarial-review.md. Lines changed by it end in [adv].
 
 ## 1. Owns
 RyoQL text in, checked query out. One thing: reading RyoQL, whose steps are the syntax, the parse and the typed
@@ -134,6 +135,25 @@ So the spanned refusal a `lint` user reads comes from the older lowering, via va
 calls the factory itself (`let syntax = winnow();  @2a207464c:crates/ryo/crates/executor/src/lower.rs:27`, again
 at `check_session/query.rs:87`) and drops a fragment it cannot read with a print:
 `Err(e) => println!("unread fragment {stem}: {e}"),  @2a207464c:crates/ryo/crates/executor/src/lower.rs:35`.
+That print never runs in production [adv]. Both callers hand `parsed` no fragments (again at line 134) and splice in a
+catalog parsed elsewhere (again at line 140):
+```
+let mut texts = PackTexts { rules: vec![(rule.into(), Some(text.into()))], fragments: Vec::new() };  @2a207464c:crates/ryo/crates/executor/src/lower.rs:93 [adv]
+programs.fragments = modules;  @2a207464c:crates/ryo/crates/executor/src/lower.rs:111 [adv]
+```
+The catalog is read once per catalog per round (the cache is cleared by `finish_preparation`, line 278), and one module
+that does not read refuses every query of its catalog [adv]:
+```
+pub fn parse_modules(&self) -> Result<ParsedModules, String> {  @2a207464c:crates/ryo/crates/executor/src/check_session/query.rs:83 [adv]
+.map_err(|e| format!("module {name}: {e}"))?;  @2a207464c:crates/ryo/crates/executor/src/check_session/query.rs:93 [adv]
+Some(sources) => self.module_catalogs.entry(sources).or_insert_with(|| group[0].0.parse_modules().map_err(Refusal::from)).clone(),  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:330 [adv]
+```
+The lint session reaches a query's catalog only through the SDK's crate-private bundle, and keys it by the shared
+map's address, so its digest is computed once per catalog (row 10) [adv]:
+```
+let modules = query.clone().into_bundle().modules;  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/modules.rs:21 [adv]
+pub(super) fn identity(&self) -> usize { std::sync::Arc::as_ptr(&self.0) as usize }  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/modules.rs:12 [adv]
+```
 
 **Three plan types** at the tip: the older lowering's `pub struct PlanStep {  @2a207464c:crates/ryo/crates/values/src/domain/plans/types.rs:21`
 (with `pub enum Operation {  @2a207464c:crates/ryo/crates/values/src/domain/plans/types.rs:30`; main's `Plan` struct is
@@ -195,6 +215,14 @@ The trait is the tip's `TypecheckUseCase` renamed for the one method it keeps.
   lower and judge **without parsing again**: the tip already computes `root`, `modules` and the linked program (use
   case line 67) and throws three away; `reads` and `operators` are what `typecheck_kinds` computes today from the linked
   program with ryoql's own private `relations_read`/`operators_used`. `outcome` is the tip's `Checked`, unchanged.
+- `parameters` and `observations` [adv]: plan's `judge` makes a placeholder for each declared parameter from its kind,
+  which only ryoql can resolve (`keeper.rs:33` calls the crate-private function below), and branches on whether the
+  request had observations (use case line 141), which `check` consumes. `parameters` is values::query_bindings'
+  public `PlanParameter { name, kind }` with the kind the checks resolved; `observations` moves out of the request.
+```
+pub(crate) fn parameter_kind_named(declared: &str) -> Option<ParameterType> {  @2a207464c:crates/ryo/crates/query_language/src/domain/syntax/constants.rs:221 [adv]
+let steps = if request.observations.is_empty() {  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:141 [adv]
+```
 - `locate` is `pub fn located(program: &WrittenProgram, word: &str) -> Option<(QuerySpan, Placed)> {  @2a207464c:crates/ryo/crates/query_language/src/domain/kind_check/location.rs:34`:
   where a query writes a word, which only the written program knows. The rest of the kind check reads the plan and
   leaves (decision 2). The word is a `QueryView`, the crate's existing word for a piece of query text.
@@ -203,21 +231,29 @@ The trait is the tip's `TypecheckUseCase` renamed for the one method it keeps.
 - `From<CheckError> for RefusedQuery` replaces the free function `refused` (tip `service.rs:89`, called by core's
   validate and the SDK's `query run`): a conversion is `From` (review criterion 12).
 
-### 5b. `ParseUseCase` (new)
+### 5b. `ParseUseCase` (new) [adv: two methods, as the code does it]
 ```
 pub trait ParseUseCase: Send + Sync {  @new
-fn parse(&self, pack: &PackTexts) -> ParsedPack;  @new
+fn modules(&self, catalog: &QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment>;  @new [adv]
+fn rules(&self, rules: &[&RuleText]) -> Vec<RuleProgram>;  @new [adv]
 ```
-The lint path's own front end, today in the executor (`lower.rs:26`, and the fragment loop of `query.rs:87-92`).
-It takes the whole pack, so it is crossed once per request (gain 8). It does not take `RuleContext` (parameters,
-context tables, observations: lowering inputs, the plan's) and does not know rule ids (`RuleId` is the request's):
-rules are answered in the order given, and plan pairs them. A rule that does not parse is
-`RuleProgram::Unread`, as today (`plan_lowering/types.rs:144`, moved here because it is a parse result); a fragment
-that does not parse is returned in `unread` instead of printed (`lower.rs:35`). `RuleProgram::Parsed` holds an
-`Arc` instead of a `Box` (`Parsed(Box<WrittenProgram>),  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/types.rs:146`)
+The lint path's own front end, today in the executor in two places (section 3): `Query::parse_modules`
+(`query.rs:83-97`), once per catalog per round, and the rule loop of `parsed` (`lower.rs:38-51`) [adv]. Kept as two
+calls so the caller can keep one catalog's answer for every load of the round, as `module_catalogs` does today
+(row 8); one call over the whole pack (the first draft) would read the catalog again on every load [adv]. Neither
+takes `RuleContext` (parameters, context tables, observations: lowering inputs, the plan's) or rule ids (`RuleId` is the
+request's): rules are answered in the order given, and plan pairs them. A rule that does not parse is
+`RuleProgram::Unread`, as today (`plan_lowering/types.rs:144`, moved here because it is a parse result). A module that
+does not parse fails the catalog with `UnreadFragment`, as today (`query.rs:93`), and the caller refuses every rule of
+that catalog with it; the first draft's "unread list beside a partial catalog" would have let rules that do not
+import the bad module run and given those that do plan's `UnknownFragment` instead: a behaviour change [adv].
+`RuleProgram::Parsed` holds an `Arc` instead of a `Box`
+(`Parsed(Box<WrittenProgram>),  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/types.rs:146`)
 so one parse of a text can serve both the pack's lowering and a rule's re-lowering (section 7, the RUF100 cost).
-`PackTexts` is the executor's `pub struct PackTexts {  @2a207464c:crates/ryo/crates/executor/src/lower.rs:21`
-(tuples of `String`) with named types; `RuleText`, `FragmentText`, `UnreadFragment` are new.
+The executor's `pub struct PackTexts {  @2a207464c:crates/ryo/crates/executor/src/lower.rs:21`
+goes: rules are handed as `&[&RuleText]` (programs holds `&RuleText` in each `RuleSource`), the catalog as the user's
+`&QueryModuleCatalog` [adv]. `RuleText` and `UnreadFragment` are new; `FragmentText` is no longer in a ryoql signature
+and is kept on the listing only while programs names it (adversarial-review.md N5) [adv].
 
 ### 5c. `DescribeUseCase`, `SyntaxPort`, `CatalogPort` (main)
 All carried as on main, plus the tip's `read_fragment`. `read_root` has no production caller at the tip (only main's
@@ -254,6 +290,7 @@ closes again as on main. Main's four compile items are not restored (decision 1)
 | main `f4ae3bd802` | 21 (+8) | 5: Compile, Typecheck, Describe, Syntax, Catalog |
 | tip `2a207464c` | 41 (+10), of which 23 are the plan's lowering and the kind check | 4: Typecheck, Describe, Syntax, Catalog |
 | drafted | 43 (+10), of which 13 are moved vocabulary | 5: Check, Parse, Describe, Syntax, Catalog |
+| after the adversarial review [adv] | 99 listing lines (+11 trait methods): `PackTexts`, `ParsedPack` gone; `rules`/`modules` for `parse`; `RyoQlQuery::modules`, `QueryModuleCatalog::{identity, sources}` and its `Eq`; `PlanParameter`, `ParameterType`, `RefusedKind`, `RefusalMessage`, `Attribution` (3 lines) moved from values | 5, unchanged |
 Counted as `pub fn|struct|enum|trait|type` reachable from the crate root, without `pub mod` lines and without the
 `fixtures` feature (main 24, tip 8). The drafted count rises only by vocabulary that moves in from `values`.
 The review round adds 20 listing lines moved from `values` and the SDK (5h); 89 listing lines in all.
@@ -279,6 +316,11 @@ Names other sheets used and no listing defined; each now has its line, all moved
   re-exports. `QueryBundleError` replaces the SDK's translation of values' `ProgramError` (`from_internal`).
 - What this does to the surface: 89 listing lines against 69 before the round; the 20 are user-facing makers the SDK
   had, so the product's surface does not grow (they leave the SDK's own definitions).
+- Added by the adversarial review [adv]: `RyoQlQuery::modules(&self) -> &QueryModuleCatalog`,
+  `QueryModuleCatalog::identity(&self) -> usize` and `sources(&self)` (texts lent as `&Arc<str>`), and `Eq` on the
+  catalog. With the fields private, these are the only way the lint path, outside ryoql, groups rules by catalog
+  (row 8), digests a catalog once (row 10, `call_cache.rs:230-233`) and hands the catalog to `ParseUseCase::modules`.
+  All three exist today as the SDK's crate-private `into_bundle`, `ModuleSources::identity` and `::sources`.
 
 ## 6. Proof it brings
 - **Carried as they are:** syntax 3 tests / 28 rows and the winnow adapter's tests; catalog 3 / 3; describe 1 and its
@@ -289,8 +331,10 @@ Names other sheets used and no listing defined; each now has its line, all moved
   failing-catalog row restate against `check` with the same errors; the 3 success rows compare `steps`, which become
   plan's, so they restate on the plan sheet.
 - **Moves with the plan:** plan_lowering's 6 tests / 7 rows; the kind check has no test of its own at the tip.
-- **Missing:** a `ParseUseCase` contract (the executor's `parsed` has no test; planted bugs to catch: a dropped
-  fragment, rule order not kept, an unread rule not reported); a `locate` row table (one place, two places, a
+- **Missing:** a `ParseUseCase` contract (the executor's `parsed` and `parse_modules` have no test; planted bugs to
+  catch: a module that does not read not failing its catalog [adv], rule order not kept, an unread rule not reported,
+  a catalog read twice in a round [adv]); a `CheckedQuery.parameters` row table (every declared type to its
+  `ParameterType`, an unknown type refused by the checks) [adv]; a `locate` row table (one place, two places, a
   module's place); a seam test that `check` hands on the program `parse` would have read (no double parse).
 - **Lost, for the owner:** the compile seam suite (44 tests, 198 rows) at fd6122c42a. Its rows assert old-plan steps,
   so nothing of it carries to ryoql; the refusal rows among them could be restated against `check`; how many is not
@@ -298,13 +342,17 @@ Names other sheets used and no listing defined; each now has its line, all moved
 
 ## 7. Perf gains it carries
 Re-checked against `contracts/perf-gains.tsv` (first written before it existed; review section E names rows 1, 8, 40).
-The TSV has no row whose crate column is `domain/ryoql` alone; these three name it or depend on its parse.
+The TSV has no row whose crate column is `domain/ryoql` alone; these name it or depend on its parse (rows 10, 45 and
+13 added by the adversarial review) [adv].
 
 | Row | State | Gain (TSV figure) | Crate column | What in the draft keeps it |
 |---|---|---|---|---|
 | 40 | live | Rust lowering replaces the Python chain (pack preparation 8.0-8.8 -> 0.093-0.095 CPU-s) | plan; ryoql | the parse half is the winnow adapter behind `SyntaxPort::read`: in process, into typed programs, no text plan between parse and lowering, no shipped pack |
-| 8 | live | pack lowered once per request (fastapi lowering and parsing 888 -> 586 M instructions) | programs; plan | `ParseUseCase::parse(&PackTexts)` takes the whole pack, crossed once per request, never per rule; each fragment read once (`read_fragment`, `ParsedModules` an `Arc` map) |
-| 1 | live | lowering moved in, one front end; partition indexes closed readers once (start-up 341.3 -> 317.9 ms) | plan; programs | holds while the lint path calls `parse` and never `check` (the old fused line measured compile at 62.5% of a one-file run, row 48); the draft keeps `check` off the lint path |
+| 8 | live | pack lowered once per request (fastapi lowering and parsing 888 -> 586 M instructions) | programs; plan | [adv] `ParseUseCase::modules` once per catalog, its answer kept by the caller for the round under `QueryModuleCatalog::identity` (as `module_catalogs`, check_session.rs:330); `rules` once per load over every rule, never per rule; each module read once (`read_fragment`, `ParsedModules` an `Arc` map shared by every rule); rules grouped by catalog through `RyoQlQuery::modules` and the catalog's `Eq`. The first draft's single `parse` re-read the catalog on every load and gave the lint path no way to group by catalog |
+| 10 | live | per-request blake3 hashing and a whole-call cache (b640148be) | outbound/cache; inbound/lint | [adv] added: the lint call cache digests a catalog once, keyed by its address (`call_cache.rs:231`); kept by `QueryModuleCatalog::identity` and `sources` (texts lent, not copied). As first drafted the catalog was unreachable outside ryoql |
+| 1 | live | lowering moved in, one front end; partition indexes closed readers once (start-up 341.3 -> 317.9 ms) | plan; programs | holds while the lint path calls `modules`/`rules` and never `check` (the old fused line measured compile at 62.5% of a one-file run, row 48); the draft keeps `check` off the lint path |
+| 45 | live | 21 rules and one fragment rewritten as per-candidate checks (19.93 -> 15.00 CPU-s on the operators engine) | languages/python | [adv] added: "RyoQL lets a rule be written as a per-candidate check" is ryoql's grammar and checks; both are carried unchanged. At risk only if decision 1 deletes the older lowering: the 22 rewritten texts must then pass `check` with the same answer |
+| 13 | parked:89d13a19e | prepared set frozen once and shared by workers | programs; symbols; scheduler | [adv] parse outputs are Send + Sync: `Arc` in `RuleProgram::Parsed` and `ParsedModules`; no `Rc`, `RefCell` or `Cell` in values' program, query_syntax, query_tokens, query_bindings at the tip (grep) |
 
 Not in the TSV: bdd9c5fc54, fragments read once each per pack (`read_fragment`); no figure found; kept by
 `read_fragment` and `ParsedModules` staying an `Arc` map. Room to make: Python start-up spends 64 ms re-lowering one
@@ -317,8 +365,9 @@ Rows 16, 20, 25 are code in `plan_lowering` and the executor: the plan and progr
 
 **Aim 3: which recorded changes would land inside this crate alone under the draft.** Alone: bdd9c5fc54
 (`read_fragment` is `SyntaxPort`'s and its adapter's, both here) and the parse half of row 40 (the winnow adapter).
-Still crossing: row 8 (ryoql's `parse` over the pack, plan's one lowering, programs' one load: three crates by
-nature, one call each); row 1 (plan and programs; ryoql only by staying off the lint path); the RUF100 room (ryoql's
+Still crossing: row 8 (ryoql's `modules` and `rules`, plan's one lowering, programs' one load: three crates by
+nature, one call each per load [adv]); row 10 (lint's cache keys a catalog by ryoql's `identity`, the cache digests
+it) [adv]; row 1 (plan and programs; ryoql only by staying off the lint path); the RUF100 room (ryoql's
 `Arc`, plan's `RuleRole::Observed`, programs' producer ordinals).
 
 ## 8. Benchmarks that cover it
@@ -355,8 +404,10 @@ CROSSED: per request
   `plan_lowering` (checked by grep of each module's imports at the tip).
 - No layout word in any signature (no rows, columns, cells).
 - How often: `check`, `locate`, `describe` once per request (validate, `query run` headings, a refused lint rule);
-  `parse` once per request over the pack; inside it, `SyntaxPort` once per rule and per fragment (413 + fragments
-  for Python), through `dyn`; at load, not per file. No call is per file, step, row or cell.
+  `modules` once per catalog per round and `rules` once per load [adv]; inside them, `SyntaxPort` once per rule and
+  per module (413 + modules for Python), through `dyn`, each call a whole parse, so the `dyn` dispatch is noise; at
+  load, not per file. No call is per file, step, row or cell, and no table type crosses (the table spike's per-cell
+  lesson does not reach this crate) [adv].
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
 1. **The older lowering: keep it as ryoql's private typed checks, or delete it.** Example: `check` gets its outcome
@@ -377,8 +428,10 @@ CROSSED: per request
    SDK's `query/run/schemas.rs:26`) goes, and the older lowering is left with one job only, the 33 spanned type
    refusals; (b) deleting it in this build means the plan's lowering gains spans on its 8 `PlanLoweringError` cases and
    the refusals are proved byte-identical on the validate and typecheck suites before the 5,625 lines go, in the same
-   landing. **Recommend (the draft is written to it): keep it, private, as the source of spanned refusals only, with
-   headings taken from the plan per B8; one bead, tracked under the build, ports the spans and deletes it. If you rule
+   landing. **Recommend (the draft is written to it): keep it, private, as the source of spanned refusals only; one
+   bead, tracked under the build, ports the spans and deletes it. `Checked::Lowered.headings` stays on the listing
+   (it has a production reader today) until lint's `rows` is proved to give the same headings from the plan on the
+   45 frozen `query run` answers; it goes in that landing, on your word, not before [adv]. If you rule
    "no half-way state" here as in B4: the spans bead becomes part of this build, `Checked::Lowered` loses `headings`
    and `steps` (both plan's), and `check` answers `CheckedQuery` or a `CheckError`.**
 2. **Where the validate report and the kind check go.** Example: `typecheck` and `typecheck_kinds` lower through the
@@ -390,11 +443,13 @@ CROSSED: per request
    kind vocabularies; `names_kind` goes to operators (the comparison's own meaning, as the owner said of the kind
    check); `located` stays as `CheckUseCase::locate`.**
 3. **`parse` as ryoql's own use case.** Example: the executor parses for itself with the factory
-   (`lower.rs:26-53`, `query.rs:87-92`) and prints and drops an unreadable fragment (`lower.rs:35`). Why: the lint
-   path needs parsing without the checks; a domain crate calling a factory breaks "only edges call factories"; a
-   dropped fragment surfaces later as an unrelated "no fragment" refusal. What we get: one front end for the lint
-   path, handed in, testable; fragment refusals reported. **Recommend: `ParseUseCase::parse(&PackTexts) ->
-   ParsedPack` as drafted, with `RuleProgram::Parsed(Arc<..>)`.**
+   (`lower.rs:26-53`, `query.rs:83-97`): modules once per catalog per round, failing the whole catalog on one bad
+   module (`query.rs:93`), and rules once per load (the fragment loop with its print, `lower.rs:35`, is dead in
+   production) [adv]. Why: the lint path needs parsing without the checks; a domain crate calling a factory breaks
+   "only edges call factories". What we get: one front end for the lint path, handed in, testable; today's refusals
+   kept. **Recommend: `ParseUseCase::{modules(&QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment>,
+   rules(&[&RuleText]) -> Vec<RuleProgram>}` as drafted after the adversarial review, with
+   `RuleProgram::Parsed(Arc<..>)`; the caller keeps one catalog's answer per round, as today [adv].**
 4. **`read_root` and `QueryRequest.modules`: dead at the tip.** Example: main's compile read only the root when the
    session's modules were given (main `compile/use_case.rs:43`, `:55`); at the tip no production code calls
    `read_root` and nothing in the crate reads `modules`. Why: a designed contract is not dropped for having no caller;
@@ -434,5 +489,13 @@ CROSSED: per request
   already name `ryo_ryoql::RyoQlQuery` (revised in the same round); needs edges/sdk: drop the "NOT on the ryoql listing" notes on its seven
   re-exports and `RyoQlQuerySchemaError` (the `TryFrom` error is `QueryBundleError`); needs domain/relations:
   `HostedRelation`, `RelationName`, `Relation` (named here) on its listing (review B1).
+- Adversarial review (28 Nov), changes other sheets need [adv]: programs (`PackSource.fragments` becomes
+  `&QueryModuleCatalog`; `modules` cached per round by `identity`; an `UnreadFragment` refuses every rule of the pack
+  with today's `module {id}: {error}`; then `FragmentText` leaves this listing; `ParameterName` imported, not
+  defined), plan and validate (who refuses a query with observations whose `outcome` is `Deferred`; `judge` reads
+  `CheckedQuery.parameters`), relations (`Span` for `RefusedQuery.span`), operators (`ParameterName`), lint and the SDK
+  (the catalog through `RyoQlQuery::modules`). Details in adversarial-review.md.
+- Whether programs' load spans one request or one round of the Tastemaker check (row 17) is programs'; the split
+  `modules`/`rules` keeps row 8 either way [adv].
 - Whether `PhysicalPlan::shape(emit node)` gives exactly the headings `Checked::Lowered.headings` gives today (column
   names and order for every Ruff, Oxlint and Clippy rule) is not checked; decision 1 (a) assumes it.

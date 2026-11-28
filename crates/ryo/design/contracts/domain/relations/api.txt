@@ -12,7 +12,10 @@
 # passes). Nothing of ryo_symbols: by review.md B2 the per-file `Symbol` and `NO_SYMBOL` stay here, `NameText` is the
 # table's, `TextHash` stays here with the cross-file name; the symbols crate's `TextId` is the run's number, another concept.
 # STATUS: drafted, revised after review.md (28 Nov). Not agreed by the owner. Lines naming a ryo_table type are UNPROVEN
-# until the table spike passes.
+# until the table spike passes (it recorded FAIL on 28 Nov; this crate names only the table's data types, none of its traits).
+# ADVERSARIAL REVIEW 28 Nov (adversarial-review.md): lines whose tag says "adv" were changed by it. `is_key` keeps its
+# meaning (unique, not "promised a fill by key"); `columns` answers a static slice (no allocation per call); the typed
+# cells and the tree words are held here, public, instead of having no home; `const fn` restored where main has it.
 
 # ---- the catalog's one item contract: one sealed implementation per relation ----
 pub trait ryo_relations::RelationsItem: sealed::Sealed + 'static  [main]
@@ -27,7 +30,7 @@ pub const ryo_relations::RelationsItem::NODE_COLUMNS: &'static [(Self::Column, r
 pub const ryo_relations::RelationsItem::NOTES: ryo_relations::RelationNotes  [main]
 pub const ryo_relations::RelationsItem::SCOPE: ryo_relations::RowScope  [main]
 pub const ryo_relations::RelationsItem::SIZE: Option<ryo_relations::RelationSize>  [perf]
-pub fn ryo_relations::RelationsItem::columns() -> Vec<Self::Column>  [main]
+pub fn ryo_relations::RelationsItem::columns() -> &'static [Self::Column]  [changed: adv P1: today `Vec<Self::Column>`, a heap allocation per call; a static slice as `kinds()` already is (no caller outside the crate)]
 pub fn ryo_relations::RelationsItem::kind(Self::Column) -> ryo_table::CellKind  [changed: `CellKind` is the table's, moved down out of this crate]
 pub fn ryo_relations::RelationsItem::kinds() -> &'static [ryo_table::CellKind]  [changed: same]
 pub fn ryo_relations::RelationsItem::relation() -> ryo_relations::Relation  [main]
@@ -35,17 +38,17 @@ pub fn ryo_relations::RelationsItem::words(Self::Row) -> Self::Words  [changed: 
 
 # ---- the catalog by value: lookups over `Relation` and `Column`, called when rules load ----
 pub fn ryo_relations::all() -> &'static [ryo_relations::Relation]  [main]
-pub fn ryo_relations::capability_relation(ryo_relations::OptionalCapability) -> ryo_relations::Relation  [main]
+pub const fn ryo_relations::capability_relation(ryo_relations::OptionalCapability) -> ryo_relations::Relation  [changed: adv B2: `const fn` as on main; restored from main (decision 4)]
 pub fn ryo_relations::class_of(ryo_relations::Relation) -> ryo_relations::Class  [main]
 pub fn ryo_relations::column_name(ryo_relations::Column) -> ryo_relations::NameRef<'static>  [main]
 pub fn ryo_relations::column_named(ryo_relations::Relation, ryo_relations::NameRef<'_>) -> Option<ryo_relations::Column>  [main]
-pub fn ryo_relations::columns(ryo_relations::Relation) -> Vec<ryo_relations::Column>  [main]
+pub fn ryo_relations::columns(ryo_relations::Relation) -> &'static [ryo_relations::Column]  [changed: adv P1: today `Vec<Column>`, two heap allocations per call (the item's `vec!`, then `collect`), paid per project row by `Collect::rows` and per bound node column per file by the executor; a static slice like `kinds`]
 pub fn ryo_relations::covers_own_tree_for(ryo_relations::Relation, bool) -> bool  [perf]
 pub fn ryo_relations::effective_extent(ryo_relations::Relation, bool) -> Option<ryo_relations::NodeExtent>  [perf]
 pub fn ryo_relations::fact_form(ryo_relations::Relation) -> ryo_relations::FactForm  [perf]
 pub fn ryo_relations::folder_of(ryo_relations::Relation) -> ryo_relations::Folder  [main]
 pub fn ryo_relations::is_declaring(ryo_relations::Relation) -> ryo_relations::RelationDeclaring  [main]
-pub fn ryo_relations::is_key(ryo_relations::Column) -> ryo_relations::ColumnKeyness  [changed: answered from what each item declares (`FilledKey::Unique`, `KEYS`, the node-table id) instead of the hand list of 13 columns in service.rs]
+pub fn ryo_relations::is_key(ryo_relations::Column) -> ryo_relations::ColumnKeyness  [changed: adv A1: answered from what each item declares, `Key` iff `FORM` is `Filled(Unique(column))`, or `FORM` is `NodeTable` with `EXTENT` `Own` and `NODE_COLUMNS` maps the column to `NodeColumn::Id`; never from `KEYS` (a promised fill by key, not uniqueness); equal to the hand list of 13 columns in service.rs at the tip]
 pub fn ryo_relations::key_columns(ryo_relations::Relation) -> &'static [ryo_relations::Column]  [perf]
 pub fn ryo_relations::kind(ryo_relations::Column) -> ryo_table::CellKind  [changed: `CellKind` is the table's]
 pub fn ryo_relations::kind_column(ryo_relations::Relation) -> Option<ryo_relations::Column>  [main]
@@ -53,9 +56,9 @@ pub fn ryo_relations::kinds(ryo_relations::Relation) -> &'static [ryo_table::Cel
 pub fn ryo_relations::name(ryo_relations::Relation) -> ryo_relations::NameRef<'static>  [main]
 pub fn ryo_relations::needs_notes(ryo_relations::Relation) -> ryo_relations::RelationNotes  [main]
 pub fn ryo_relations::node_extent(ryo_relations::Relation) -> Option<ryo_relations::NodeExtent>  [perf]
-pub fn ryo_relations::number_of(ryo_relations::Relation) -> ryo_table::Count  [changed: `Count` is the table's]
+pub const fn ryo_relations::number_of(ryo_relations::Relation) -> ryo_table::Count  [changed: `Count` is the table's; adv B2: `const fn` as today]
 pub fn ryo_relations::optional_capability(ryo_relations::Relation) -> Option<ryo_relations::OptionalCapability>  [main]
-pub fn ryo_relations::provenance_of(ryo_relations::Relation) -> ryo_relations::Provenance  [main]
+pub const fn ryo_relations::provenance_of(ryo_relations::Relation) -> ryo_relations::Provenance  [changed: adv B2: `const fn` as on main and the tip]
 pub fn ryo_relations::relation_named(ryo_relations::NameRef<'_>) -> Option<ryo_relations::Relation>  [main]
 pub fn ryo_relations::relation_of(ryo_relations::Column) -> ryo_relations::Relation  [main]
 pub fn ryo_relations::relation_size(ryo_relations::Relation) -> Option<ryo_relations::RelationSize>  [perf]
@@ -136,15 +139,18 @@ pub struct ryo_relations::Holds(pub &'static str)  [main]
 pub struct ryo_relations::NameRef<'a>(pub &'a str)  [main]
 
 # ---- the closed vocabularies a column of the catalog holds (terms, kinds of declaration, value, mapping, ...) ----
+# adv B5: `term_text`, `unknown_reason`, `is_term` (and `to_bits` inside each item's `words`) are read per cell by the
+# executor (reader_run/packet.rs:72, pair_checks.rs:330): they stay concrete, allocation-free free functions, never
+# behind a port, and carry `#[inline]` so the per-cell path folds without relying on the release profile's fat LTO.
 pub trait ryo_relations::Term: Copy  [main]
 pub fn ryo_relations::declared_terms() -> impl Iterator<Item = (ryo_relations::Symbol, ryo_table::NameText<'static>)>  [perf]
 pub fn ryo_relations::is_term(ryo_relations::Symbol) -> ryo_relations::Wordness  [main]
-pub fn ryo_relations::owner_of(ryo_relations::WordBlock) -> ryo_table::NameText<'static>  [main]
+pub const fn ryo_relations::owner_of(ryo_relations::WordBlock) -> ryo_table::NameText<'static>  [changed: adv B2: `const fn` as on main and the tip]
 pub fn ryo_relations::reason_name(ryo_relations::AbsenceCause) -> ryo_table::NameText<'static>  [main]
 pub fn ryo_relations::term_symbol<T: ryo_relations::Term>(T) -> ryo_relations::Symbol  [main]
 pub fn ryo_relations::term_text(ryo_relations::Symbol) -> Option<ryo_table::NameText<'static>>  [main]
 pub fn ryo_relations::unknown_reason(ryo_relations::Symbol) -> Option<ryo_relations::UnknownReason>  [main]
-pub fn ryo_relations::unknown_symbol(ryo_relations::UnknownReason) -> ryo_relations::Symbol  [main]
+pub const fn ryo_relations::unknown_symbol(ryo_relations::UnknownReason) -> ryo_relations::Symbol  [changed: adv B2: `const fn` as on main and the tip]
 pub fn ryo_relations::words_of(ryo_relations::WordBlock) -> Vec<ryo_table::NameText<'static>>  [main]
 pub enum ryo_relations::AbsenceCause  [main]
 pub enum ryo_relations::DeclarationKind  [main]
@@ -207,10 +213,12 @@ pub const ryo_relations::TARGET: &str  [main]
 pub const ryo_relations::UNPARSED: &str  [main]
 pub fn ryo_relations::kind_name(ryo_table::CellKind) -> &'static str  [changed: `CellKind` is the table's]
 
-# ---- typed cells a row holds: a NO-HOME GROUP until the table spike decides (review.md section B; decision 2) ----
-# The table listing makes `Value` non-public; these items are what a typed row is made of today, and five crates encode
-# or decode them. Review recommendation, which this draft follows: decide with the table spike; until then they stay
-# here, marked, and the table listing names none of them.
+# ---- typed cells a row holds: OWNED HERE (adv A3; decision 2) ----
+# Was a "no-home group until the table spike decides". The spike recorded FAIL (28 Nov), so no decision comes from it;
+# the generated row structs below and `Rows::partial_at` hold these types, so they live in this crate or below it, and
+# the execute, project, screen, language and programs listings already name them as `ryo_relations::*`. They stay here,
+# as today. The table listing's NO LONGER PUBLIC line for `Value` contradicts this (adversarial-review.md, "Needs other
+# sheets"). Outside this crate at the tip `from_bits` has one caller, a language test fixture; `to_bits` none.
 pub const ryo_relations::DIAGNOSTIC_BASE: u32  [main]
 pub const ryo_relations::NO_FILE: ryo_relations::FileId  [main]
 pub const ryo_relations::NO_SPAN: ryo_table::ByteSpan  [changed: today a `Span`; the table renames it `ByteSpan`]
@@ -230,8 +238,8 @@ pub enum ryo_relations::Value  [changed: the `Span` variant holds the table's `B
 pub struct ryo_relations::FileId(pub u32)  [main]
 pub struct ryo_relations::Integer(pub i64)  [main]
 pub struct ryo_relations::NodeId(pub u64)  [main]
-# The cell of a name that left its file (`Value::Name`) and where its text is: part of the typed cells above, decided
-# with them and the table spike (decision 2). Not the symbols crate's (its sheet, section 5: the run's dictionary is
+# The cell of a name that left its file (`Value::Name`) and where its text is: part of the typed cells above, owned
+# here with them (adv A3; decision 2). Not the symbols crate's (its sheet, section 5: the run's dictionary is
 # another concept; review section B's open point is settled that way).
 pub const ryo_relations::CROSS_FILE: ryo_relations::WorkerNumber  [main]
 pub const ryo_relations::CROSS_PLACE: u32  [main]
@@ -241,6 +249,24 @@ pub struct ryo_relations::NamePlace { pub origin, pub file, pub start, pub end }
 pub struct ryo_relations::PlaceNumber(pub u32)  [main]
 pub struct ryo_relations::TextHash(pub u64)  [main]
 pub struct ryo_relations::WorkerNumber(pub u32)  [main]
+
+# ---- the tree's words: HELD HERE, public, until a sheet takes them (adv A2; decision 5) ----
+# Was "leaves, no home" under NO LONGER PUBLIC. No listing defines them, and at the tip they are named by language
+# (domain/builders/service.rs:20 and the elements service), the SDK's re-exports, the executor (`EmbeddedMapping`,
+# `Expanded`) and the python, rust and typescript crates: dropping them breaks those callers. They are not the catalog;
+# decision 5 proposes the table's tree half (or outbound/language), and the lines move when that sheet lists them.
+pub const ryo_relations::IMPLIED: ryo_relations::Flags  [changed: adv A2: held here (was no home)]
+pub const ryo_relations::KIND_LIMIT: usize  [changed: adv A2: held here (was no home); no code caller outside the crate, kept as declared]
+pub const ryo_relations::NO_FIELD: ryo_table::FieldCode  [changed: adv A2: held here (was no home); today a `FieldId`, the table's `FieldCode`]
+pub const ryo_relations::TOKEN: ryo_relations::Flags  [changed: adv A2: held here (was no home)]
+pub enum ryo_relations::ElementOrigin  [changed: adv A2: held here (was no home)]
+pub enum ryo_relations::EmbeddedMapping  [changed: adv A2: held here (was no home)]
+pub struct ryo_relations::EmbeddedSource  [changed: adv A2: held here (was no home)]
+pub struct ryo_relations::ExpansionId(pub u32)  [changed: adv A2: held here (was no home)]
+pub struct ryo_relations::Expanded  [changed: adv A2: held here (was no home); the SDK re-exports it as `ExpandedPosition`]
+pub struct ryo_relations::Extent(pub u32)  [changed: adv A2: held here (was no home)]
+pub struct ryo_relations::Flags(pub u16)  [changed: adv A2: held here (was no home)]
+pub struct ryo_relations::Half(pub u32)  [changed: adv A2: held here (was no home); read by language's words service]
 
 # ---- one generated family per relation: listed as ONE item, not hand surface (review.md section C) ----
 # `relation_row!` and the item macros generate, for each of the 80 relations, a unit type, a row struct with one pub field
@@ -288,23 +314,11 @@ pub struct ryo_relations::domain::relations::types::ColumnsView<'a> { pub kinds,
 # 3. Review B2 (the first draft sent all four to domain/symbols; withdrawn): `Symbol`, `NO_SYMBOL` and `TextHash` stay
 # here (listed above); only `NameText` leaves:
 pub struct ryo_relations::domain::terms::types::NameText<'a>(pub &'a str)  -- `ryo_table::NameText` (the table listing owns the name)
-# 4. Leaves the catalog: three now have a line on the language listing; the tree words still have NO HOME (decision 5;
-# none is dropped):
-pub struct ryo_relations::domain::relations::types::Flags(pub u16)  -- an element's bit flags: the tree's; proposed domain/table (tree half)
-pub const ryo_relations::domain::relations::constants::TOKEN: Flags  -- same
-pub const ryo_relations::domain::relations::constants::IMPLIED: Flags  -- same
-pub const ryo_relations::domain::relations::constants::NO_FIELD: FieldId  -- the tree's "no role"; proposed domain/table beside `FieldCode`
-pub const ryo_relations::domain::relations::service::KIND_LIMIT: usize  -- how many kinds a walk tells apart; proposed domain/table (tree half)
-pub struct ryo_relations::domain::relations::types::Extent(pub u32)  -- elements below an element: the tree's; proposed domain/table (tree half)
+# 4. Leaves the catalog: three have a line on the language listing; one is replaced by the store's private form. The twelve
+# tree words that were listed here with no home are held above, public (adv A2; decision 5):
 macro ryo_relations::kinds!  -- a language's kind numbering over `strum` enums: MOVED to `ryo_language::kinds!` (defined on the language listing)
-pub struct ryo_relations::domain::elements::types::ExpansionId(pub u32)  -- embedded segments of a file's tree; proposed domain/table (tree half) or outbound/language
-pub enum ryo_relations::domain::elements::types::ElementOrigin  -- same
-pub enum ryo_relations::domain::elements::types::EmbeddedMapping  -- same
-pub struct ryo_relations::domain::elements::types::EmbeddedSource  -- same
-pub struct ryo_relations::domain::elements::types::Expanded  -- same (the SDK re-exports it as `ExpandedPosition`)
 pub struct ryo_relations::domain::relations::types::Bytes(pub Vec<u8>)  -- "the notes a language writes of a file": MOVED to `ryo_language::Bytes` (defined on the language listing)
 pub struct ryo_relations::domain::relations::types::Words(pub Vec<u64>)  -- "values written as numbers so they can leave a file": no caller at the tip; its live concept is the store's packed form, private there (store sheet 5)
-pub struct ryo_relations::domain::relations::types::Half(pub u32)  -- half a word; proposed domain/table beside `CellWord`
 pub struct ryo_relations::domain::relations::types::NameNote(pub u32)  -- a number a reader noted about a name: MOVED to `ryo_language::NameNote` (defined on the language listing)
 # Test support behind the `fixtures` feature (`cases.rs`: Word, Selection, Expect, CaseName, Case, run; `relations::fixtures`:
 # kinds, node_id, to_bits) is not counted as public surface and is unchanged.

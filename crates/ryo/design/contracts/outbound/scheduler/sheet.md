@@ -2,6 +2,9 @@
 STATUS: drafted (28 Nov 2026; not reviewed, not agreed). No line names a table type, so nothing here waits on the table spike.
 Revised after review.md (28 Nov): `on_owner` is dropped in this build (B5), its nested-run rows kept as contract rows of
 `run`; the same-layer import store -> scheduler is recorded for the owner (B10).
+Adversarial review (28 Nov): the port stands, but the SDK could not name the opaque scheduler it holds (a blanket
+`Arc<P>` impl is added), thread-bound worker state must be made and dropped inside one job, and row 54's divisor is the
+set's active count, not the edge's (adversarial-review.md; lines changed by it end in [adv]).
 
 Bead: ryo-fmx3.1.13.23.4.17. Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, parked port branch = d2502dca4 (one commit
 off the tip, `claude/wayback-u1-scheduler-port`). All reads are `git -C /workspaces/idiomatic-public-benchmark show`.
@@ -33,7 +36,9 @@ pub fn rayon_over<P: AsRef<rayon::ThreadPool> + Send + Sync + 'static>(  @f4ae3b
 pub fn sequential() -> impl crate::outbound::scheduler::interface::SchedulerPort {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/factory.rs:25
 ```
 The doc of `run`: "A worker is called by one thread at a time and keeps what it owns between jobs." Each worker is
-its own boxed closure, so per-worker state (buffers, tables, a store) is owned by that closure and no job takes a lock.
+its own boxed closure, so per-worker state is owned by that closure and no job takes a lock. But the closures are
+dropped by the caller, on the caller's thread, after `run` returns: state bound to a thread (a pool share, pooled
+tables) cannot live in a closure across jobs (section 5). [adv]
 
 **Public items: 9** (`SchedulerPort`, `run`, `JobCount`, `JobNumber`, `WorkerCount`, `SchedulerError`, `rayon`,
 `rayon_over`, `sequential`), plus 4 behind `fixtures` (`contract::CASES`, `contract::check`, `fake::SchedulerFake`,
@@ -184,7 +189,7 @@ pairs against landing-139 on the Tastemaker check: one worker 21.79 -> 21.71 s C
 | every production `run` call gone | core's `file_analysis`, `storing`, `cross_file` deleted in stages 1 and 2 | the proof of concept replaced them and calls rayon itself | the port's one-place guarantee ("no other crate spreads jobs") is gone; the edge's pool is reached only by the implicit current-pool rule |
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
-The listing is `outbound/scheduler/api.txt`: 12 public items, plus 2 behind `fixtures`. On main 9 (+4), on the tip 9
+The listing is `outbound/scheduler/api.txt`: 13 public items (12 and one blanket impl [adv]), plus 2 behind `fixtures`. On main 9 (+4), on the tip 9
 (+4). Lines tagged `[main]` are main's verbatim at a new path; this part explains the rest.
 
 **The claim it starts from.** Appendix A 3.15 (`PLAN.md:1404-1413`), "[exists, unchanged]", with `run` and
@@ -200,6 +205,22 @@ exist. Corrected below.
   thread.** Both adapters already do this (a rayon worker is one `scope.spawn` that loops; sequential is the caller's
   thread). The store needs it: its pools are thread-local and a store is made on the worker's thread
   (outbound/store sheet, section 5 and decision 3).
+  The doc also states three limits, read from the same code [adv]: (a) the promise is per `run`, not across runs
+  (worker k of the scan run and of the cross-file run may be different threads); (b) while a job waits on nested work
+  on the same pool, rayon may run another worker's whole loop on that thread, so one thread may hold two workers'
+  thread-local state at once; (c) the boxed closures are dropped by the caller on the caller's thread after `run`
+  returns, so state bound to a thread (the store's pool share, whose `Drop` restores `POOL_LIMIT`; pooled tables,
+  whose `Drop` returns columns to the dropping thread) is made **and dropped inside one job**, as the tip does
+  (`PoolBudget` made and dropped per shard job). Callers that need it run one job per worker share. [adv]
+  ```
+  let _budget = finish::PoolBudget::for_workers(shards.len());  @2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:194 [adv]
+  POOL_LIMIT.with(|limit| limit.set(self.0));  @2a207464c:crates/ryo/crates/executor/src/finish.rs:182 [adv]
+  ```
+- `impl<P: SchedulerPort + ?Sized> SchedulerPort for Arc<P>`: `[new]` (decision 7) [adv]. The SDK's non-generic `Linter`
+  must hold lint's `Sd` and `WorkerPool` a scheduler; `rayon_over` returns an opaque `impl SchedulerPort`, which no
+  struct field can name on stable Rust. Main and the tip hold `Arc<dyn SchedulerPort>`, but no `impl SchedulerPort for
+  Arc<..>` exists on either side (only adapters and fakes implement it), so `Sd = Arc<dyn SchedulerPort>` would not meet
+  lint's `Sd: SchedulerPort`. The blanket impl forwards `run`; cost one vtable call per set. [adv]
 - `SchedulerPort::on_owner`: **dropped in this build** (review B5; decision 1). Its one reason is the tip's
   thread-local lint session, which the lint draft removes (lint sheet decision 4); no crate of the tree calls it, and a
   method kept with no caller "until later" is the half-way state the owner ruled out. What it protected stays as
@@ -213,6 +234,10 @@ exist. Corrected below.
   `WorkerCount` workers (clamped to the number of jobs, at least 1). It is d2502dca4's `jobs::run` without the CPU
   clock and main's `storing::spread` made public. The clock is the caller's (its `work` closure measures itself,
   as `jobs::run` does today with `thread_cpu`), because timing is the profile's concern, not the scheduler's.
+  Its doc fixes the active count: it hands `run` exactly `min(workers, jobs.len())` closures, at least 1, so a caller
+  sizing a per-worker share passes the same number (row 54; the tip's `shards.len()`). It panics on more than
+  `u32::MAX` jobs, as d2502dca4 `expect`s (`jobs.rs:34`); jobs are files or shards. Callers that hold borrowed jobs
+  (`&shards`, `0..count` on the tip) collect a `Vec` once per set: one allocation per set, nothing per job. [adv]
 - `WorkersAsked`, `workers_to_start`: `[changed]`, moved from `values` (which dissolves), decision 3.
   `MachineWorkers` and `StartedWorkers` fold into `WorkerCount`: three newtypes of one `u32` worker count become one.
   The edge reads the machine (`std::thread::available_parallelism`, the SDK's `machine_workers`) and passes it in;
@@ -227,7 +252,8 @@ exist. Corrected below.
 
 **Types other sheets name from here.** `ryo_scheduler::WorkerCount` (outbound/store: `Store::for_workers`),
 `ryo_scheduler::SchedulerPort` (application/project: `CrossFileUseCaseImpl<L, W: SchedulerPort>`), `SchedulerError`
-(project's `CrossFileError::WorkersFailed` wraps it; lint's errors). Not redefined anywhere else in the drafts:
+(project's `CrossFileError::WorkersFailed` wraps it; lint's errors), and `Arc<dyn ryo_scheduler::SchedulerPort>` as the
+SDK's one concrete `Sd` through the blanket impl (decision 7) [adv]. Not redefined anywhere else in the drafts:
 `check-types.py` over the folder is the check.
 
 ## 6. Proof it brings
@@ -240,6 +266,8 @@ exist. Corrected below.
 | `run_from_inside_on_owner_runs_every_job_once_over_{one,two,ten}_workers` | d2502dca4 rayon test | restated as contract rows of `run` (a `run` from inside a job of another `run`), since `on_owner` goes (review B5) |
 | `a_set_of_jobs_is_one_port_call_and_answers_in_admission_order`, `an_empty_set_is_one_call_with_no_jobs` | d2502dca4 `jobs.rs` | restated as `spread` tests |
 | a worker stays on one thread for the whole run | none | **missing**: new contract row |
+| `workers_to_start` `succeeds` (3 rows: `none_asked_starts_the_machines`, `fewer_than_the_machine_starts_what_was_asked`, `more_than_the_machine_starts_the_machines`) | main and tip `values/src/domain/runs/service_test.rs` | carried, moves with the function (`MachineWorkers`/`StartedWorkers` read as `WorkerCount`) [adv] |
+| `Arc<dyn SchedulerPort>` runs every job once (the contract's 2 rows over `Arc::new(rayon(..))`) | none | **missing**: new contract case for the blanket impl [adv] |
 | no crate but this one names `rayon::` to spread jobs | none | **missing**: a check (section 9) |
 
 Planted bugs the rows catch: a job run twice or skipped (every_job_runs_once); more jobs at once than workers (peak);
@@ -251,11 +279,12 @@ Rows of `perf-gains.tsv` whose crate column names the scheduler:
 
 | Row | Gain | State | What in the draft keeps it |
 |---|---|---|---|
-| 54 | per-worker memory budget `PoolBudget::for_workers`, dagster peak 1,257.5 -> 480.1 MiB (joined with row 7) | live | `WorkerCount` is the one count type, given by the edge to both `rayon(WorkerCount)` and the store's `Store::for_workers(WorkerCount)`; the port never tells it (rule `port-takes-no-settings`). The tip passes the active shard count (`shards.len()`, `worker.rs:194`); under the draft the caller passes the number of worker closures it hands to `run` (what `spread` clamps to). The new "one thread per worker for the run" row keeps the thread-local share valid. |
+| 54 | per-worker memory budget `PoolBudget::for_workers`, dagster peak 1,257.5 -> 480.1 MiB (joined with row 7) | live | `WorkerCount` is the one count type, given by the edge to both `rayon(WorkerCount)` and the store's `Store::for_workers(WorkerCount)`; the port never tells it (rule `port-takes-no-settings`). The tip divides by the set's active shard count, `shards.len()` = `count.min(jobs.len())` (`worker.rs:127`, `:194`), set and restored inside each shard job. Under the draft the divisor must stay that active count (what `spread` hands `run`), and the share is made and dropped inside the job (section 5, limit (c)). The store and SDK drafts divide once by the edge's pool count (`Stores::new(WorkerCount)` in `Linter::new`): a call with fewer files than workers then gets a smaller share than the tip gave, more pool misses; not what was measured (adversarial-review A3; store sheet must change). [adv] |
 | 13 | many workers sharing a frozen prepared set: ten cores fastapi 3.619 -> 1.380 CPU-s, 838 -> 387 MiB | parked:89d13a19e | `run`'s closures borrow (`+ '_`), so every worker can read one frozen `Programs`/`Screens`/`FrozenSymbols` by reference with no `Arc` or copy; jobs are `Send`, shared state must be `Sync`. The gain itself lands in programs, symbols and screen; the scheduler only must not force owned or `'static` jobs. |
 
 Related, not in the crate column: row 37 (pools for columns and tables, -14 to -17%) relies on the same
-thread-per-worker property, now a contract row. d2502dca4 (port in the path) measured within noise (section 3), so
+thread-per-worker property, now a contract row, and on tables being dropped inside the job that made them, never by
+a closure the caller drops (section 5, limit (c)). [adv] d2502dca4 (port in the path) measured within noise (section 3), so
 the port has no cost to defend; the scheduler's own cost at ten workers was never isolated (review-performance,
 "the scheduler's own cost: not measured").
 
@@ -273,7 +302,7 @@ decided before the first file is read (PLAN 10.5): programs', not this crate's.
 |---|---|---|
 | core `performance` bench, scheduler workload: builds a pool and runs 64 jobs on `rayon`, `rayon_over`, `sequential` | imports the three factories (quoted below the table) — **does not build on the tip** (`sequential` gone; also found by bead ryo-fmx3.1.13.23.1) | moves with the crate (`benches/performance/scheduler/bench.rs`, path only), imports `ryo_scheduler::{rayon, rayon_over, sequential}`; builds again because `sequential` is restored |
 | Ruff, Clippy, Oxlint linter benchmarks (`languages/*/benchmarks/linters/*/composition/measure.rs`) | build the engine through `benchmark`'s `EngineLocalAdapter::pool()`, a rayon pool sized by `RAYON_NUM_THREADS`, handed to `WorkerPool::from(Arc<rayon::ThreadPool>)`, which calls `rayon_over`; their verification shards run on the benchmark crate's own port (`benchmark::outbound::scheduler::factory::threads()`) | unchanged: the SDK's composition calls `ryo_scheduler::rayon_over`; ten-worker figures still come from the pool the benchmark builds. The benchmark's own port is the benchmarks sheet's (decision 5) |
-| Tastemaker check, one and ten workers (the bar row; `gates.tsv` ten-worker columns) | the session on thread 0 by `on_owner`; shards by `jobs::run` over rayon; `worker_cpu` printed from `jobs::run`'s `f64` | no `on_owner` (the lint call runs on the caller's thread); shards by `spread`; `worker_cpu` kept by the caller's `work` closure timing itself (threads other than the caller's), as `jobs::run` does now. d2502dca4 is the measured proof that the port route holds the bar cells; the route without `on_owner` is not measured (section 11) |
+| Tastemaker check, one and ten workers (the bar row; `gates.tsv` ten-worker columns) | the session on thread 0 by `on_owner`; shards by `jobs::run` over rayon; `worker_cpu` printed from `jobs::run`'s `f64` | no `on_owner` (the lint call runs on the caller's thread); shards by `spread`; `worker_cpu` kept by the caller's `work` closure timing itself (threads other than the caller's), as `jobs::run` does now. d2502dca4 is the measured proof that the port route holds the bar cells; the route without `on_owner` is not measured (section 11). The printed split moves: the tip's session thread was pool thread 0 and took jobs (its share counted as session CPU); a caller outside the pool takes none, so all job CPU becomes `worker_cpu`. Total CPU is the comparable figure. [adv] |
 
 The workload's import, the same line on both sides:
 ```
@@ -336,7 +365,11 @@ CROSSED: per file
    Why: three definitions of "run these jobs" look like one concept. They are not the same contract: `run_all` must
    give each task its own thread (a bounded pool would deadlock its waiting tasks), and a language may import only
    `outbound/language`, so it cannot name this crate. **My pick: leave both where they are; the benchmarks sheet and
-   the languages sheet carry them; the ledger records them as not this sheet's.**
+   the languages sheet carry them; the ledger records them as not this sheet's.** A third, in another product, is
+   Tastemaker's own one-job port (named so nothing is lost; not Ryo's tree): [adv]
+   ```
+   fn run(&self, job: &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError>;  @2a207464c:crates/tastemaker/crates/core/src/outbound/scheduler/interface.rs:10 [adv]
+   ```
 
 6. **Same-layer imports (review B10; the owner decides).** Example: outbound/store names `ryo_scheduler::WorkerCount`
    (`Stores::new(WorkerCount)`, perf row 54): outbound importing outbound, which PLAN section 4 does not list and
@@ -346,6 +379,17 @@ CROSSED: per file
    you: ratify "same-layer imports allowed when acyclic" in PLAN 4, or remove each edge. This draft is written as if
    ratified; if not, `WorkerCount` moves to a domain crate both may import (needs store: the import line).**
 
+7. **How the SDK names the scheduler it holds (adversarial review A1).** [adv] Example: the SDK draft's `Linter` holds
+   `LintUseCaseImpl<.., Sd, ..>` and `WorkerPool` "one concrete scheduler, `rayon_over(..)`" (sdk sheet.md:184-187);
+   `rayon_over` returns `impl SchedulerPort`, which a struct field cannot name on stable Rust, and `Arc<dyn
+   SchedulerPort>` does not implement `SchedulerPort` on either side. Options: (a) `impl<P: SchedulerPort + ?Sized>
+   SchedulerPort for Arc<P>` here, the SDK keeps main's `WorkerPool(Arc<dyn SchedulerPort>, WorkerCount)` and binds
+   `Sd = Arc<dyn SchedulerPort>`: one vtable call per set more, adapters stay private, one item added; (b) a named
+   `pub struct ryo_scheduler::RayonScheduler` (private fields) returned by `rayon` and `rayon_over`: no `dyn` at all,
+   but the adapter's type becomes public and the factory rule (factories return `impl Port`) bends. **My pick: (a)**,
+   drafted in api.txt; the per-set hop is unmeasurable beside a set's work (d2502dca4 measured the whole `dyn` route
+   within noise).
+
 ## 11. Not checked
 - The Tastemaker check without `on_owner` (lint called on the caller's thread, shards through `spread`): d2502dca4
   measured the port route with `on_owner` still in it; the route without it is not measured. The lint sheet's done-when
@@ -353,8 +397,12 @@ CROSSED: per file
 - Nothing was compiled or run. `spread`'s signature (`&(impl SchedulerPort + ?Sized)`, `Vec<J>`) is not type-checked,
   and `tm check` was not run on a scratch skeleton for the nominal-type rule.
 - The thread-per-worker property for the rayon adapter is read from the code (one `scope.spawn` per worker that loops),
-  not tested; whether rayon's `scope` may run a spawned closure on the calling thread when called from outside the
-  pool was not checked.
+  not tested. From rayon-core's documented behaviour (not in this repository): `ThreadPool::scope` from a thread outside
+  the pool blocks that thread and runs nothing on it; from inside the pool the calling thread takes part and, while
+  it waits, may steal another worker's loop (section 5, limit (b)); from inside another pool's job it blocks that
+  worker in a cross-pool wait. None of the three is tested. [adv]
+- Where thread-bound state is kept by the callers (store, lint, project): adversarial-review.md lists the changes
+  those sheets need; not edited here. [adv]
 - That the `CountingSchedulerFake` has a caller after the build: on the tip its only caller (`lint/fixtures/measures.rs`)
   is gone; kept as main's designed proof, not verified as needed.
 - The CPU split printed by the bench images (`worker_cpu`): that moving the clock into the callers' closures keeps the

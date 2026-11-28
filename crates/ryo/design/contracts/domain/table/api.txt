@@ -6,39 +6,52 @@
 # No layout word appears in any signature: `cols`, `cells`, `Vec<Vec<u64>>` and `Vec<Value>` are absent on purpose
 # (sheet section 9, "Layout words in signatures"; sheet decision 1).
 # STATUS: UNPROVEN until domain/table/spike.md records a pass (<= +0.2% instructions). Revised after review.md (28 Nov).
+# Adversarial review (28 Nov): the spike's failed variant B is taken (D1 cursor, D2 prepared shape) and the three costs
+# it left are removed in the contract: readers are `Copy` with no shape, `distinct` is one call per set, and `write`
+# takes the room; lines changed by it say "ADV" in their tag (adversarial-review.md). Variant C must prove them.
 # Not agreed by the owner. Typed cells (`Value`, `to_bits`, `from_bits`, `NodeId`, `FileId`) are NOT here until the spike
 # decides (sheet decision 4); they stay on the relations listing as a marked group with no home.
 
 # ---- the store's contract: what another crate hands in ----
 pub trait ryo_table::TablePort  [new]
-pub type ryo_table::TablePort::Table  [new]
-pub type ryo_table::TablePort::Reader<'t>: ryo_table::TableRead where Self: 't  [new]
+pub type ryo_table::TablePort::Table: Clone  [changed: ADV 28 Nov: a shared handle (a clone never copies cells), as the tip's callers hold `Rc<Table>` and the store pools that allocation (`recycle::rc`); the antijoin returns its left or its prepared empty table by sharing]
+pub type ryo_table::TablePort::Reader<'t>: ryo_table::TableRead + Copy where Self: 't  [changed: ADV 28 Nov: `+ Copy`, so no reader can hold state or drop glue (the spike's `OnceCell<Shape>` cost about 28 Ir per cell built); the tip's `fact_view::Fact` is already `Copy`]
+pub type ryo_table::TablePort::Prepared  [new: ADV 28 Nov: the spike's D2 (`type Shape`), renamed so `Shape` names one concept; the store's form of a step's shape, made once per step]
 pub type ryo_table::TablePort::Writer: ryo_table::TableWrite<Table = Self::Table>  [new]
-pub fn ryo_table::TablePort::read<'t>(&'t self, &'t Self::Table) -> Self::Reader<'t>  [new]
-pub fn ryo_table::TablePort::write(&mut self, &ryo_table::Shape) -> Self::Writer  [new]
+pub fn ryo_table::TablePort::prepare(&mut self, &ryo_table::Shape) -> Self::Prepared  [new: ADV 28 Nov: the spike's D2, once per step at prep; the tip's `Names`/`Tys` shared with the step's schema, never copied per table]
+pub fn ryo_table::TablePort::read<'t>(&self, &'t Self::Table) -> Self::Reader<'t> where Self: 't  [changed: ADV 28 Nov: the reader borrows the table, not the store, so a reader stays alive across `write` and `distinct` (spike finding F3)]
+pub fn ryo_table::TablePort::write(&mut self, &Self::Prepared, ryo_table::RowCount) -> Self::Writer  [changed: ADV 28 Nov: the tip's `Exec::empty_rows(.., n)` / `Table::with_rows(.., n)`: a prepared shape (D2) and the room the caller expects (0: unknown), columns taken here; the spike's writer guessed its room at the first gather (+0.16 B on dagster)]
+pub fn ryo_table::TablePort::distinct(&mut self, Self::Table) -> Self::Table  [changed: ADV 28 Nov: main's `distinct_rows::kept_once(table: &mut Table)`, the tip's `finish::distinct(t: Table) -> Table` and ksel_one's inline sort: the first of equal rows kept, in order, the same table back when none repeats; one call per set, the loop over the layout in the store (the spike's dedup by `cell` cost +0.17 B); decision 6]
 pub fn ryo_table::TablePort::release(&mut self, Self::Table)  [changed: the tip's `Table::release(&mut self)` and `Drop for Table`, which return a table's columns to the worker's thread-local pool, become one call on the port; the pool stays in the store]
 
-# ---- reading a table: per set, never per cell in the hot path ----
+# ---- reading a table: per set; per cell only through `cell` and a column cursor, statically ----
 pub trait ryo_table::TableRead  [new]
-pub fn ryo_table::TableRead::shape(&self) -> &ryo_table::Shape  [changed: the tip's `pub names: Names` and `pub tys: Tys` public fields become one logical accessor]
+pub type ryo_table::TableRead::Column<'c>: ryo_table::ColumnRead where Self: 'c  [new: ADV 28 Nov: the spike's D1]
+pub fn ryo_table::TableRead::column(&self, ryo_table::ColumnNumber) -> Self::Column<'_>  [changed: ADV 28 Nov: the spike's D1; the tip's `fact_view::Columns::get(self, column: usize) -> Column<'a>`, the representation matched once per column; taken once per column per set, never per cell]
+pub fn ryo_table::TableRead::kind(&self, ryo_table::ColumnNumber) -> ryo_table::CellKind  [changed: ADV 28 Nov: replaces `shape(&self) -> &Shape`; the tip's `fact_view::Fact::ty(self, column: usize) -> Ty` and `Table.tys`; a column's names come from the step's shape, never from a reader (a lent fact has none, spike F1)]
 pub fn ryo_table::TableRead::rows(&self) -> ryo_table::RowCount  [changed: the tip's `pub n: usize` public field; `RowCount` is main's newtype]
-pub fn ryo_table::TableRead::cell(&self, ryo_table::RowNumber, ryo_table::ColumnNumber) -> ryo_table::CellWord  [changed: main's `cell(row: &[Value], index: ColumnIndex) -> Result<Value, RowsError>` loses its `Result` because the shape is checked once at `write`, not per cell]
+pub fn ryo_table::TableRead::cell(&self, ryo_table::RowNumber, ryo_table::ColumnNumber) -> ryo_table::CellWord  [changed: main's `cell(row: &[Value], index: ColumnIndex) -> Result<Value, RowsError>` loses its `Result`: a column number is checked once, by name, at prep (`column_number`), not per cell]
 pub fn ryo_table::TableRead::column_into(&self, ryo_table::ColumnNumber, &mut Vec<ryo_table::CellWord>)  [changed: the tip's `Column::extend_into(self, out: &mut Vec<u64>, n: usize)` and `Column::translated(self) -> Vec<u64>` behind the port]
 pub fn ryo_table::TableRead::matching(&self, ryo_table::ColumnNumber, ryo_table::CellWord, &mut Vec<ryo_table::RowNumber>)  [new]
+pub trait ryo_table::ColumnRead: Copy  [new: ADV 28 Nov: the spike's D1, `Copy` so a cursor holds no state]
+pub fn ryo_table::ColumnRead::at(&self, ryo_table::RowNumber) -> ryo_table::CellWord  [changed: ADV 28 Nov: the tip's `fact_view::Column::at(self, row: usize) -> u64`]
 
 # ---- writing a table: one call per set ----
 pub trait ryo_table::TableWrite  [new]
 pub type ryo_table::TableWrite::Table  [new]
 pub fn ryo_table::TableWrite::row(&mut self, &[ryo_table::CellWord])  [changed: main's `push_row(table: &mut Table, row: &[Value])` and the tip's `Table::push_row(&mut self, row: &[u64])`, now a trait method and no longer taking the table's storage]
 pub fn ryo_table::TableWrite::column(&mut self, &[ryo_table::CellWord])  [changed: the tip's `Table::push_const_col(&mut self, x: u64, n: usize)` generalised to a whole given column]
-pub fn ryo_table::TableWrite::gather(&mut self, &impl ryo_table::TableRead, &[ryo_table::RowNumber], &[ryo_table::ColumnNumber])  [new]
-pub fn ryo_table::TableWrite::append(&mut self, &impl ryo_table::TableRead)  [new]
-pub fn ryo_table::TableWrite::finish(self) -> Self::Table  [changed: the tip's `Table::retained(names: Names, tys: Tys, rows: usize) -> Self` / `with_rows` constructors become `TablePort::write(&Shape)` then `finish`]
+pub fn ryo_table::TableWrite::gather(&mut self, &impl ryo_table::TableRead, &[ryo_table::RowNumber], &[ryo_table::ColumnNumber])  [new: ADV 28 Nov: appends `rows.len()` rows each call (spike F4); reads `from` by one cursor per column]
+pub fn ryo_table::TableWrite::append(&mut self, &impl ryo_table::TableRead)  [new: ADV 28 Nov: reads `from` by one cursor per column, never by `cell`]
+pub fn ryo_table::TableWrite::finish(self) -> Self::Table  [changed: the tip's `Table::retained(names: Names, tys: Tys, rows: usize) -> Self` / `with_rows` constructors become `TablePort::write(&Prepared, RowCount)` then `finish`]
 
 # ---- the object-safe sink, for the one place that cannot be generic: one call per column, never per row ----
 pub trait ryo_table::TableFill  [new]
-pub fn ryo_table::TableFill::column(&mut self, &[ryo_table::CellWord])  [new]
+pub fn ryo_table::TableFill::column(&mut self, Vec<ryo_table::CellWord>)  [new: ADV 28 Nov: the column by value, adopted without a copy, as the tip's `FilledColumn(pub Vec<CellWord>)` is handed over whole (perf row 25); was `&[CellWord]`, a copy per filled column]
 # (`TableFill::row` dropped after review.md: held as `&mut dyn TableFill`, it was a `dyn` call per row; sheet 5c.)
+
+# ---- a column's number, from the logical shape: the one refusal ----
+pub fn ryo_table::column_number(&ryo_table::Shape, ryo_table::NameText<'_>) -> Result<ryo_table::ColumnNumber, ryo_table::TableError>  [changed: ADV 28 Nov: the tip's `Table::col(&self, name: &str) -> Result<usize, Refusal>` (called on 52 lines of the executor, mostly per step run in the interpreter), moved from the table to the step's shape since a reader carries no names; gives `TableError` its producer]
 
 # ---- the tree every file has: the second table of this crate ----
 pub trait ryo_table::TreeRead  [new]
@@ -79,15 +92,15 @@ pub struct ryo_table::Offset(pub u32)  [main]
 pub struct ryo_table::Position(pub u32)  [main]
 pub struct ryo_table::PropertyId(pub u16)  [main]
 pub struct ryo_table::RowCount(pub usize)  [main]
-pub struct ryo_table::RowNumber(pub usize)  [changed: main's `RowIndex(pub usize)` renamed; the sheet's one word for a row's place]
+pub struct ryo_table::RowNumber(pub u32)  [changed: ADV 28 Nov: main's `RowIndex(pub usize)` renamed and narrowed to the tip's `u32` row lists (`sel: &[u32]`, `Index.rows: Vec<u32>`), so a selection list is a `Vec<RowNumber>` and no gather widens it (spike F2, store decision 4 (f))]
 pub struct ryo_table::Shape { pub columns: Vec<(ryo_table::ColumnName, ryo_table::CellKind)> }  [new]
 
 # ---- failures ----
 pub enum ryo_table::TableError  [changed: main's `RowsError`, one variant, renamed and kept]
-pub enum ryo_table::TableError::NoSuchColumn { index: u32 }  [main]
+pub enum ryo_table::TableError::NoSuchColumn { name: ryo_table::ColumnName }  [changed: ADV 28 Nov: main's `NoSuchColumn { index: u32 }`; refused by `column_number` at prep, by name (the tip's `no column {name} in {names}`), since `cell` refuses nothing]
 
 # ---- how it is built ----
-# Nothing. The crate has no implementation and no constructor: an edge builds the store
+# Nothing but `column_number` (one pure function over the logical shape, ADV 28 Nov). No constructor: an edge builds the store
 # (`outbound/store`), which implements `TablePort`, and hands it in. Callers are generic over
 # `S: TablePort`, never `dyn`, so the store's type is fixed at compile time (sheet section 9,
 # "Crossing frequency"; sheet decision 1).
@@ -96,7 +109,7 @@ pub enum ryo_table::TableError::NoSuchColumn { index: u32 }  [main]
 # On main (f4ae3bd802), values' `domain::rows` has 10 public items; 7 of them stop being public or move:
 pub struct ryo_values::domain::rows::types::Table { pub kinds, pub cells, pub count }  -- replaced by `TablePort::Table`, opaque; `kinds`/`cells` are layout
 pub fn ryo_values::domain::rows::service::row_in(&Table, RowIndex) -> Option<&[Value]>  -- replaced by `TableRead::cell` and `column_into`; it hands out a row-major slice
-pub fn ryo_values::domain::rows::service::reset(&mut Table, &[CellKind])  -- replaced by `TablePort::write(&Shape)`
+pub fn ryo_values::domain::rows::service::reset(&mut Table, &[CellKind])  -- replaced by `TablePort::prepare(&Shape)` then `write(&Prepared, RowCount)` (ADV 28 Nov)
 pub fn ryo_values::domain::rows::service::positions(RowCount) -> impl Iterator<Item = RowIndex>  -- a caller counts to `TableRead::rows()`
 pub fn ryo_values::domain::rows::service::column_in<T>(&[T], ColumnIndex) -> Option<&T>  -- a generic slice helper, not a table call
 pub fn ryo_values::domain::rows::service::cell(&[Value], ColumnIndex) -> Result<Value, RowsError>  -- becomes `TableRead::cell`, without the `Result`
@@ -121,4 +134,6 @@ pub const ryo_executor::finish::POOL_CELLS: usize  -- the pool's size, the store
 pub const ryo_executor::finish::CLASSES: usize  -- the pool's size classes, the store's
 pub fn ryo_executor::finish::take_col(&mut ([Vec<Vec<u64>>; CLASSES], usize), usize) -> Vec<u64>  -- the pool's own call
 pub struct ryo_executor::finish::PoolBudget(usize)  -- the per-worker share of the pool, the store's
-pub fn ryo_executor::finish::Table::with / with_rows / copy / push_const_col / col / row  -- six inherent calls folded into `TablePort`/`TableRead`/`TableWrite`
+pub fn ryo_executor::finish::Table::with / with_rows / copy / push_const_col / col / row  -- six inherent calls folded into `TablePort`/`TableRead`/`TableWrite`; `col` becomes `ryo_table::column_number` on the step's shape (ADV 28 Nov)
+pub fn ryo_executor::finish::distinct(Table) -> Table  -- becomes `TablePort::distinct`, with ksel_one's inline dedup (select_kernel.rs:1138-1172) (ADV 28 Nov)
+pub fn ryo_operators::domain::distinct_rows::service::kept_once(&mut Table)  -- main's same concept; becomes `TablePort::distinct` (ADV 28 Nov; decision 6)

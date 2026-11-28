@@ -1,6 +1,7 @@
 # domain/plan
 STATUS: drafted (28 Nov; reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.8.
 Revised after review.md (28 Nov): one pack plan with `rule_plan` and `SharedSteps` private (B4), `StepCount` widened to `u64` for execute (B3), `RuleCut`, `RuleIdSchemaError` and a private-field `RuleId` added (B1), `KindVocabulary` placed with relations, and the aim-3 list added.
+Adversarial review (28 Nov): `logical` made buildable (continuation form), `lower` takes every pack, the declared bases and the kinds in one `LowerRequest`, `RuleCut` split into `FileLocal`/`ProjectOnly`/`Split` (gain 7), `Crossing` keeps the tip's three node maps, rules keyed by `RuleOrdinal`, `Plan.relations` and `PlannedRule.slice` added; operators must still expose step inputs (adversarial-review.md). Paragraphs changed by it start with (ADV).
 
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c. Every quote is one line, two spaces, `@rev:path:line`, re-checked with
 `git show "REV:PATH" | sed -n 'Np'` (count in section 11). "X" below is `crates/ryo/crates/executor/src` at TIP; "QL" is
@@ -13,6 +14,9 @@ One thing: lowering, the passes, the cut and the kind words are all facts of one
 rules load. What it does NOT own: parsing and the typed checks (ryoql), what an operator means, which inputs and
 columns it reads and its output shape (operators), binding and freezing a request's programs for the workers
 (programs).
+(ADV) One exception, stated so a builder does not look for it elsewhere: the passes and the cut read the typed
+arguments of the calls they rewrite or cut (the tip's cut matches select, axis and antijoin readers for the columns
+that cross, partition.rs:373-433, and join keys for locality, `classify`); decision 6.
 
 ## 2. On main (f4ae3bd802)
 **Where.** Three crates. The planner was query_language's `compile` use case: the older lowering plus 13 optimizer
@@ -212,9 +216,11 @@ kind_check, finish_plans, lower.rs, partition.rs, demand.rs, kinds.rs: **0 tests
   query_language (opened at the tip to export the lowering).
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
-`api.txt` beside this sheet: **58 listing lines** after the review round (first draft: 26 public items, 8 methods,
-20 variants, 2 impl lines; the round removed `rule_plan` and `SharedSteps` and added `RuleCut`, `RuleId`'s maker and
-error). Corrections to Appendix A
+`api.txt` beside this sheet: **63 listing lines** after the adversarial round, 58 after the review round (first draft:
+26 public items, 8 methods, 20 variants, 2 impl lines; the review round removed `rule_plan` and `SharedSteps` and added
+`RuleCut`, `RuleId`'s maker and error; (ADV) the adversarial round removed `unknown_kind` and `RuleCut::Whole` and added
+the `LowerUseCase` impl line, `LowerRequest`, `DeclaredShape`, `FileSlice`, `NodeDomain`, `RuleCut::{FileLocal,
+ProjectOnly}`). Corrections to Appendix A
 §3.6 (`PLAN.md:1223-1237`):
 - `FinishPlan.needs: Vec<Demand>` is dropped: what a plan reads of each relation is operators'
   `PhysicalPlan::demands()` (operators api.txt), computed in operators' `plan`; a second copy here would be two
@@ -222,19 +228,28 @@ error). Corrections to Appendix A
 - `FinishPlan.cut` becomes one `Cut` per planned rule (`PlannedRule.cut`), because the tip computes it per program and
   its subtree-class rule depends on the whole program (`file_steps_by` takes the plan's single subtree-class step).
 - `LowerUseCase::lower(programs, stage)` loses the stage and gains the hosted relations (the cut needs which caller
-  tables hold File cells).
-- `unknown_kind` is kept; `judge` (validate's half) is added because it has a caller today (`typecheck_kinds`);
+  tables hold File cells). (ADV) Its argument is one `LowerRequest`: every pack, the hosted relations, the declared
+  bases' shapes and the kind vocabularies.
+- (ADV) `unknown_kind` folds into `lower` (5a); `judge` (validate's half) is added because it has a caller today (`typecheck_kinds`);
   `logical` is added because operators' draft expects the plan to write `LogicalProgram`. `rule_plan` (the first
   draft's per-rule subset, for `query_batch`) is not offered: review B4, one pack plan downstream (decision 4).
 
 ### 5a. The use case
 ```
 pub trait LowerUseCase: Send + Sync {  @new
-fn lower(&self, pack: &PackPrograms, hosted: &[HostedRelation]) -> Plan;  @new
-fn logical<'p>(&self, plan: &'p Plan) -> LogicalProgram<'p>;  @new
-fn unknown_kind(&self, plan: &Plan, kinds: &KindVocabularies) -> Option<UnknownKind>;  @new
+fn lower(&self, request: LowerRequest<'_>) -> Plan;  @new
+fn logical<R>(&self, plan: &Plan, then: impl FnOnce(&LogicalProgram<'_>) -> R) -> R;  @new
 fn judge(&self, query: &CheckedQuery, kinds: &KindVocabularies) -> Result<StepCount, PlanError>;  @new
+pub struct LowerRequest<'a> { pub packs: &'a [PackPrograms], pub hosted: &'a [HostedRelation], pub declared: &'a [DeclaredShape], pub kinds: &'a KindVocabularies }  @new
 ```
+- (ADV) `lower` takes **every pack of the load in one call** (programs sheet 5b: "plan `lower` over the whole load";
+  ordinals "run across packs in order"). One pack per call would give one `StepNumber` space per pack, no step shared
+  across packs, and a merge downstream: the half-way state review B4 removed. `RuleOrdinal` is a rule's position
+  counting across `packs`; `HostedNumber` is a position in `hosted`; `ObservationBindingId` a position in its pack's
+  `RuleContext.observations`. `declared` is the shape of every relation a linked language declares (the tip types
+  bases from the readers, `catalog.declare_bases`, batch.rs:165, before the cut); `kinds` is for the kind check below.
+  The capture separator is the constant "/" at every caller today (batch.rs:233, check_session.rs:333), so it is a
+  private constant of `lower`, not a field.
 - `lower` is the three call pairs `lowered(.., Expanded)` then `mark_through(.., Axes)` (lower.rs 141/143, 208/219;
   keeper.rs 44/48) as one call, with the literal interning the executor does after it (`SharedPlanData`, lower.rs
   144-161, 226-242) moved inside, and the cut of each rule computed (5c). The stage goes private: every caller runs to
@@ -243,18 +258,33 @@ fn judge(&self, query: &CheckedQuery, kinds: &KindVocabularies) -> Result<StepCo
   becomes `RuleRole::Observed` on the producers, so the passes see exactly the emitting rules, as today.
 - `query_batch`'s loop (lower.rs 175-204: the steps one rule's emit reaches, renumbered through `SharedSteps`) is not
   a call any more: every rule is an emit of the one plan (review B4). What is left of it is private: `judge` counts
-  the steps the rule's emit reaches (keeper's count), and `lower` refuses a rule that is unplanned or has no emit, as
-  today, in `Plan.unplanned`.
-- `logical` writes operators' `LogicalProgram` from the plan: each node's `OperatorCall`, its inputs (steps, relations
-  numbered once, the tree, hosted and observed inputs, frontier places from the cut) and its `StepScope` from the cut.
-  It replaces the logical half of
+  the steps the rule's emit reaches (keeper's count), and `lower` records a rule the lowering refuses in
+  `Plan.unplanned`, as today. (ADV) A rule with no emit is not `lower`'s refusal: the tip's lowering always writes
+  `RuleEmit::Written` (expansion/service.rs:129), and a caller that meets `Unwritten` refuses it with
+  `PlanError::MissingEmit`, as lower.rs:183 does; the case is kept as designed.
+- (ADV) `logical` hands operators' `LogicalProgram` to `then` and returns what `then` returns. The continuation form is
+  forced: a `LogicalNode<'p>` borrows its input list (`PlanInputList<'p>(&'p [PlanInput<'p>])`) and a `TreeInput<'p>`
+  its columns (operators api.txt:63,66,70), and `Plan` owns neither, so a `LogicalProgram<'p>` returned from
+  `&'p Plan` would borrow nothing that lives. The lists are built in `logical`'s frame and programs calls operators'
+  `plan` inside `then`. Every caller holds the use case as a generic `L`, so the generic method costs no `dyn`. It
+  writes each node's `OperatorCall`, its inputs (steps, `Plan.relations` numbers, the tree, hosted and observed inputs,
+  frontier places from the cut) and its `StepScope`. **A logical node is a (step, scope) pair**: the scope of a
+  shared step is a per-rule fact at the tip (the one subtree-class step, partition.rs:154-172, and the loose-slice
+  exclusion over the program's readers, :63-97), so a step two rules cut differently becomes two nodes, and every
+  other shared step stays one node (gain 20). It replaces the logical half of
   `pub fn from_typed(plan: Arc<FinishPlan>) -> Plan {  @2a207464c:crates/ryo/crates/executor/src/finish/plan_load.rs:51`;
   the physical half is operators' `PlanUseCase::plan`, and binding it for workers is programs'.
-- `unknown_kind` is `kinds::unknown` (above) with `asked` and the per-language loop private, and the comparison of a
-  word with a kind (equal, prefix, suffix, glob, regex) asked of operators' `CompareUseCase::holds` instead of
-  `MatchingUseCaseImpl::new()` built inside `names_kind`.
+- (ADV) **The kind check is inside `lower`** (no `unknown_kind` method). The draft's `unknown_kind(&Plan)` ran over
+  the one pack plan and could not say which rule wrote the word; the tip runs it once per program
+  (`check_session.rs:131`). Now `lower` walks each rule's reached steps once, finds its first word no language of
+  `kinds` names (the tip's `asked` order), and records the rule in `Plan.unplanned` with `PlanError::UnknownKind`. Each
+  distinct (comparison, word) is decided once per load (the tip compiles a word's regex once and matches every kind,
+  kind_check/service.rs:116-117); the comparison itself (prefix, suffix, glob, regex; equality stays here) is asked of
+  operators' `CompareUseCase`, which must offer a bound form for that (adversarial-review.md, needs operators). As
+  `kinds::unknown`, `lower` asks the words even when `kinds` is empty (kinds.rs:11-31).
 - `judge` is the plan half of `typecheck_kinds` (ryoql decision 2): lower the checked query with placeholder
-  parameters (keeper.rs 19-27), refuse what the lowering refuses, run the kind check when kinds are given, and answer
+  parameters (keeper.rs 19-27), refuse what the lowering refuses, run the kind check when kinds are given (an empty
+  vocabulary asks nothing, typecheck use_case.rs:147, unlike `lower`), and answer
   the steps of the rule's plan; a query with observations answers the checks' own count, as today (use case
   lines 154-160). It takes ryoql's `CheckedQuery`, so nothing is parsed twice. The `ValidateReport` (relations read,
   operators used, steps) is assembled by inbound/validate from `CheckedQuery` and this count, and the unknown word is
@@ -263,36 +293,72 @@ fn judge(&self, query: &CheckedQuery, kinds: &KindVocabularies) -> Result<StepCo
 ### 5b. How it is built
 `LowerUseCaseImpl<C: CompareUseCase>::new(compare: C)`  `@new`. The only thing handed in is the comparisons the kind
 check needs; the catalog, the operators' shapes and the relations are domain crates below and are called directly. The
-type parameter keeps the call static (no `dyn`); every method is crossed per request or per rule of a request.
+type parameter keeps the call static (no `dyn`); every method is crossed once per request.
+(ADV) The listing now carries `impl<C: CompareUseCase + Send + Sync> LowerUseCase for LowerUseCaseImpl<C>`: the trait's
+`Send + Sync` needs `C` bound so, and programs, the command line and the SDK name the impl.
 
 ### 5c. The cut
 ```
+pub enum RuleCut { FileLocal, ProjectOnly, Split(Cut) }  @new
 pub struct Cut { pub steps: Vec<StepScope>, pub crossing: Vec<Crossing>, pub emit: StepScope }  @new
-pub struct Crossing { pub step: StepNumber, pub columns: ColumnSet, pub keys: Vec<CrossingKey>, pub nodes: Option<NodeDemand> }  @new
+pub struct Crossing { pub step: StepNumber, pub columns: ColumnSet, pub keys: Vec<CrossingKey>, pub domain: Option<NodeDomain>, pub ancestor: Option<StepNumber>, pub reach: Option<NodeDemand> }  @new
+pub struct NodeDomain { pub step: StepNumber, pub nodes: NodeDemand }  @new
 pub struct CrossingKey { pub column: ColumnNumber, pub text: Box<[u8]> }  @new
+pub struct FileSlice { pub relations: Vec<Relation>, pub steps: Vec<StepScope> }  @new
 ```
-Each field against the tip's `Partition`: `steps` is `file_steps` (one bool per step, as operators' `StepScope`, main's
-word); `emit` is `local_emit`; `crossing` is one entry per element of `inputs`, with `columns` its `columns` entry (the
-columns cross-file readers read: a `Vec<bool>` today, operators' `ColumnSet` here), `keys` its `filters` entry (the
-literal equalities one of which a crossing row must satisfy) and `nodes` its `domains`/`reach` entry (the nodes of the
-file a cross-file reader can need), from
+(ADV) **`RuleCut` has three cases, not two.** The tip's admission has three outcomes (batch.rs:155-160, 181, 202-204):
+`scope_only` (every base project-held, hosted or `filesystem.file`: `closed`, no cut, the whole rule in the project
+phase) is `ProjectOnly`; `!wide` (`closed == false`, no cut: the rule never enters the cross-file phase, gain 7) is
+`FileLocal`; `wide` is `Split(Cut)`. The first draft's `Whole` was both of the first two, so a caller could not tell a
+rule that leaves the cross-file phase from one that runs only there.
+Each field against the tip's `Partition`: `steps` is `file_steps` (one value per step of the plan, indexed by
+`StepNumber`, as operators' `StepScope`, main's word); `emit` is `local_emit`; `crossing` is one entry per element of
+`inputs`, **sorted by step** (a lookup is a binary search where the tip used a `BTreeMap`), with `columns` its
+`columns` entry (the columns cross-file readers read: a `Vec<bool>` today, operators' `ColumnSet` here), `keys` its
+`filters` entry (the literal equalities one of which a crossing row must satisfy), and (ADV) the three node maps the
+tip keeps apart and reads apart (`ancestor_domains` at frontier.rs:37, 81, 117; `domains` then `reach` at pairs.rs:410
+and contribution.rs:100-103): `domain` its `domains` entry (its domain step and the nodes it can need), `ancestor` its
+`ancestor_domains` entry, `reach` its `reach` entry, from
 `let mut domains = super::session::demand::domains(exec, run, &local, &input_set);  @2a207464c:crates/ryo/crates/executor/src/finish/partition.rs:488`.
 `NodeDemand` is demand.rs's `Nodes` (`Column`, `Children`, `Below`, `Above`, `Union`) numbered by plan steps.
+(ADV) `FileSlice` is `with_file_slice`'s answer (batch.rs:182-198): the project-held relations a rule reads as the
+file's own rows and the steps that are then per file. It is `PlannedRule.slice`, so programs can keep `layout` without
+the partition functions, which stay private; asking the language whether it can answer that way stays project's.
+(ADV) Keys are bytes in the plan and are interned once at load by programs (the dictionary is symbols'), as the tip's
+`bind` does per worker (`check_session.rs:667-669`); nothing compares them as bytes per row. Each rule's cut is computed
+over that rule's reached steps (query_batch's walk, lower.rs:186-193), not by loops over the whole pack plan per rule,
+so the work stays the sum of the rules' sizes as at the tip.
 What the cut needs that the plan does not have today: each step's output kinds (the tip asks the executor,
 `exec.schema(run, i)`). Under the draft it asks operators for the output shape of a call given its inputs' shapes, a
 pure read with no execution: operators' `CatalogUseCase::shape(&OperatorCall, &[&Shape])`, added to its listing in
 the review round for this (decision 1), the same `OperatorsItem::shape` its `plan` calls. Which relations are project-wide comes from
-`ryo_relations::scope_of`; which caller tables hold File cells, from the hosted relations handed to `lower`.
-What stays with programs (not the plan): the admission's `closed`, `layout`, `file_cells`, `sliced_host` and
-`file_inventory` flags, which read the linked languages (`project::layout` asks a language whether it can answer).
+`ryo_relations::scope_of`; which caller tables hold File cells, from the hosted relations handed to `lower`; (ADV) a
+language-declared base's kinds, from `LowerRequest.declared`.
+What stays with programs (not the plan): the admission's `file_cells`, `sliced_host` and `file_inventory` flags and
+the `layout` decision, which read the request and the linked languages (`project::layout` asks a language whether it
+can answer). (ADV) `closed` is no longer a separate flag: it is `RuleCut::ProjectOnly` or `Split`; the slice `layout`
+starts from is `PlannedRule.slice`.
 
 ### 5d. The types
 - `Plan` is `FinishPlan` renamed (decision 2): `steps: Vec<OperatorCall>` (operators' one list, replacing `FinishStep`),
   `rules`, `unplanned`. The marks the passes write (`ProbeMark`, `CountMark`, `ExistsMark`, the pushed filter) live
   in operators' argument types (`SelectArguments`, `AxisArguments`), because the kernel reads them; the plan sets them.
-- `PlannedRule` gains `cut`. `UnplannedRule` keeps the typed `PlanLoweringError` in place of the sentence and of
-  `ungiven`, both of which are made from it today:
+- `PlannedRule` gains `cut`. `UnplannedRule` keeps the typed error in place of the sentence and of `ungiven`, both
+  of which are made from it today:
   `PlanLoweringError::NotGiven(name) => Some(name.0.clone()),  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/expansion/service.rs:100`.
+  (ADV) The error is `PlanError` (`Unplanned(PlanLoweringError)` or `UnknownKind`), because the kind check runs in
+  `lower`.
+- (ADV) `PlannedRule.rule`, `UnplannedRule.rule` and `ObservationProducer.rule` are `ryo_operators::RuleOrdinal`, not
+  `RuleId`. Operators' `LogicalProgram::emit`, `FrontierPlace.rule` and `BoundObservationPlace.rule` and programs'
+  `cut(RuleOrdinal)` and `RefusedRule.rule` all key a rule by ordinal, and programs' `Producer` (the same concept as
+  `ObservationProducer`) names its rule by ordinal. `RuleId` stays on `PackRule` and as `RuleContext.parameters`' key.
+  `PlannedRule` also gains `slice` (5c).
+- (ADV) `Plan.relations: Vec<RelationName>` is the name of each `RelationInput`. Operators' `Base(RelationInput)` and
+  `TreeInput.relation` carry numbers "as `plan` numbered it" (operators api.txt:68), and programs resolves each one
+  once (`relation_named`, or a declared relation) for `RuleReads`. Without the table, no caller could say which
+  relation a number names.
+- (ADV) `DeclaredShape { name, shape }` and `LowerRequest` are new (5a). `DeclaredShape` has the fields of programs'
+  `DeclaredRelation`, which can become this type (needs programs; not edited here).
 - `PackPrograms`, `RuleContext`, `ContextTable`, `ContextObservation`, `ObservationProducer` are the tip's, with
   `ColumnName` the table's, `ObservationName` and `ParsedModules` ryoql's, `PlanConstant` operators', and
   `RuleContext.parameters` keyed by `RuleId`. `PackRule` gains `role`. `RuleProgram` stays ryoql's (its api.txt).
@@ -306,9 +372,9 @@ What stays with programs (not the plan): the admission's `closed`, `layout`, `fi
 - `SharedSteps` stays private inside `lower` (review B4): equal steps are hash-consed once there (`numbering::interned`)
   and no caller merges plans again; the tip's second use, the per-reader re-merge (`check_session/shared.rs:52`), goes
   with programs' one `PhysicalPlan`.
-- `RuleCut` (review B1: programs names it) replaces `Option<Cut>` on `PlannedRule`: `Whole` (no cut, one phase: the
-  executor's `Admission::cut == None`) or `Split(Cut)`. A named choice instead of an `Option` (and it answers the
-  nominal-type worry of section 11).
+- `RuleCut` (review B1: programs names it) replaces `Option<Cut>` on `PlannedRule`. (ADV) Its cases are `FileLocal`,
+  `ProjectOnly` and `Split(Cut)` (5c), replacing the first draft's `Whole`. It is a named choice instead of an `Option`
+  (and it answers the nominal-type worry of section 11).
 - `RuleId` gets a private field and the SDK's maker and error with it (review B1 and SDK decision 5): `TryFrom<&str>`
   refusing blank text with `RuleIdSchemaError` ("a rule id is not blank"), `Display` and `AsRef<str>`; tip
   `sdk/resources/linter/lint/types.rs:21` and `schemas.rs:17, 29`. One `RuleId` instead of values' and the SDK's two.
@@ -322,16 +388,17 @@ What stays with programs (not the plan): the admission's `closed`, `layout`, `fi
 Listed by item in api.txt `# NO LONGER PUBLIC`: of the tip's 49, 16 carry over as types (9 of plan_lowering, 6 of
 finish_plans, `Partition` as `Cut`); `lowered`/`mark_through`/`passed`/`PlanningStage` fold into `lower`; kind_check's
 four functions go private (`names_kind` to operators, `located` to ryoql); `UnplannedReason` goes; `readers` goes
-private; partition.rs's 8 functions go private; lower.rs's 10 move to ryoql (`PackTexts`, `parsed`), go private
-(`SharedPlanData`, `intern`) or are replaced (`query_parts`, `query_batch`, `finish_plan`, `ReadPack`); `kinds::unknown`
-becomes `unknown_kind`. The 158 other finish_plans items are operators'. Main's 27 are not restored as they are.
+private; partition.rs's 8 functions go private (`with_file_slice`'s answer is `PlannedRule.slice`); lower.rs's 10 move
+to ryoql (`PackTexts`, `parsed`), go private (`SharedPlanData`, `intern`) or are replaced (`query_parts`,
+`query_batch`, `finish_plan`, `ReadPack`); (ADV) `kinds::unknown` moves inside `lower`. The 158 other finish_plans items
+are operators'. Main's 27 are not restored as they are.
 
 ### 5f. Public interfaces side by side
 | Side | Public items | Traits |
 |---|---|---|
 | main `f4ae3bd802` | 27 (+1 method): compile 5, values::plans 11, kind_check 10, `StepScope` | 1 (`CompileUseCase`); `CompileRulesUseCase` and `QueryLanguagePort` are programs' |
 | tip `2a207464c` | 49 (+2): plan_lowering 15, kind_check 6, finish_plans 8, partition.rs 9, lower.rs 10, kinds.rs 1 | 0 |
-| drafted | 26 (+8 methods, 20 variants) first; 58 listing lines after the review round (5d) | 1 (`LowerUseCase`) |
+| drafted | 26 (+8 methods, 20 variants) first; 58 listing lines after the review round; (ADV) 63 after the adversarial round (3 methods) | 1 (`LowerUseCase`) |
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
@@ -339,7 +406,8 @@ becomes `unknown_kind`. The 158 other finish_plans items are operators'. Main's 
 | `axes`, `counts`, `semijoins` (1 row each), `joins` (4 rows) | tip QL `plan_lowering/*/service_test.rs` | **carried**: they call the private passes, which stay in this crate |
 | `vocabulary_test.rs` (2 tests: the checks and the plan know the same operator names) | tip QL `plan_lowering/operators/vocabulary_test.rs` | **restated**: with one `OperatorName` list in operators, they become "every operator ryoql's checks know lowers, and back", run here |
 | typecheck's 3 success rows (they compare `steps`) | tip QL `typecheck/use_case_test.rs` | **restated** against `judge` |
-| main's kind check, 20 rows | main `execution_domain/src/domain/kind_check/service_test.rs` | **restated** against `unknown_kind` (the plan type and the matcher change; the words and verdicts carry) |
+| main's kind check, 20 rows | main `execution_domain/src/domain/kind_check/service_test.rs` | **restated** (ADV: against `lower`'s `Plan.unplanned` and `judge`; the plan type and the matcher change; the words and verdicts carry) |
+| (ADV) `RuleCut`'s three cases; a step two rules cut differently is two logical nodes, a step they agree on is one | none | **MISSING**: one case each for `ProjectOnly` (bases all project-held or hosted), `FileLocal` and `Split`; planted bug: a scope-only rule answered `FileLocal` |
 | main's `cutting` 6 rows (`a_relation_asked_for_one_column_is_cut_to_it` and siblings) and `planning` 2 rows | main QL `domain/{cutting, planning}` | **restated** against `Cut.crossing[].columns` and `Cut.steps`: the same properties on today's plan |
 | main's compile seam (44 tests, 198 rows) and the other 12 passes (17 tests, 72 rows) | main QL | **not carried**: they assert main's optimizer, which is gone; the refusal rows among them are ryoql's to restate |
 | the cut: per-step scope, crossing columns, crossing keys, node demand, the subtree-class case, a caller table read per file | none (partition.rs and demand.rs have 0 tests) | **MISSING**, and the largest gap: gains 7 and 1 rest on code no test holds. Planted bugs to catch: a step marked file-local that reads a cross-file input; a crossing column dropped that a reader reads; a key filter kept for an input one reader reads without it |
@@ -352,11 +420,11 @@ From `contracts/perf-gains.tsv` (54 rows); the rows whose crate column names `do
 
 | Row | Gain (measured) | What in the draft keeps it |
 |---|---|---|
-| 1 | lowering moved in; partition indexes closed readers once (start-up 341.3 -> 317.9 ms) | `lower` takes the whole pack in one call; the cut is computed once per rule inside `lower`, keeping ceb2047110's one pass over closed readers (`partition.rs:355`), never per source or per file |
-| 7 | file-local rules leave the cross-file phase (dagster 26.127 -> 22.124 CPU-s, 1,245.4 -> 477.0 MiB) | `PlannedRule.cut`: `RuleCut::Whole` or `Cut.emit == PerFile` says a rule never enters the cross-file phase; `Crossing.columns` and `keys` say what leaves a file, decided at load. Release after the last reader is project's |
-| 8 | pack lowered once per request (888 -> 586 M instructions) | `lower(&PackPrograms, ..)` once per request; every rule is an emit of the one plan, never a lowering or a renumbered subset of its own (review B4) |
+| 1 | lowering moved in; partition indexes closed readers once (start-up 341.3 -> 317.9 ms) | `lower` takes every pack in one call (ADV); the cut is computed once per rule inside `lower`, over the rule's reached steps (ADV: not loops over the whole pack plan per rule), keeping ceb2047110's one pass over closed readers (`partition.rs:355`), never per source or per file |
+| 7 | file-local rules leave the cross-file phase (dagster 26.127 -> 22.124 CPU-s, 1,245.4 -> 477.0 MiB) | `PlannedRule.cut`: (ADV) `RuleCut::FileLocal` says a rule never enters the cross-file phase, `ProjectOnly` that it runs only there (the first draft's `Whole` was both); `Crossing.columns` and `keys` say what leaves a file, decided at load. Release after the last reader is project's |
+| 8 | pack lowered once per request (888 -> 586 M instructions) | (ADV) `lower(LowerRequest { packs, .. })` once per load, every pack in it; every rule is an emit of the one plan, never a lowering or a renumbered subset of its own (review B4) |
 | 16 | scalar test pushed through an inner join into the scan (23.887 -> 23.267, flat) | `lower` always runs the `Axes` stage, whose `pushdown::mark` writes the pushed filter into the select's arguments (operators' `SelectArguments`) |
-| 20 | one shared plan per reader (64.064 -> 52.952 CPU-s) | steps hash-consed in `lower` (`numbering::interned`) so equal steps of different rules are one `StepNumber`; no caller merges plans again (review B4): the one plan is shared by every reader, and a step result is reused by every rule in the file version because the rules share the node |
+| 20 | one shared plan per reader (64.064 -> 52.952 CPU-s) | steps hash-consed in `lower` (`numbering::interned`) so equal steps of different rules are one `StepNumber`; no caller merges plans again (review B4): the one plan is shared by every reader, and a step result is reused by every rule in the file version because the rules share the node. (ADV) `logical` splits a step only where rules cut it differently. Lost, not measured: the tip's per-reader merge also unifies `Base` steps whose different names bind to one host table (keyed by `Rc<Table>`, check_session/shared.rs:21-37), which is request data the lowering cannot see |
 | 27 | rules as programs anchored at a node (lost: 17 to 43 times worse) | nothing: plans stay whole-file; the draft has no per-node anchoring |
 | 35 | step summaries decide pairs (django 11.60 -> 9.10) | step identity is the one `StepNumber` space of the pack plan, so operators' per-node `StepSummary` is shared by every rule using the step; the plan offers no second description of rules |
 | 40 | Rust lowering replaces the Python chain (8.0 -> 0.093 CPU-s) | `lower` runs in process on parsed programs; no encoded or precompiled pack in any signature ("we aren't shipping rule packs") |
@@ -390,8 +458,10 @@ and this crate's cut); the RUF100 room (ryoql's `Arc`, `RuleRole::Observed` here
 - No Asymptote lock under `crates/ryo/.asymptote` names these paths.
 
 ## 9. Checks
-IMPORTS: table, relations, operators, ryoql
+IMPORTS: table, symbols, relations, operators, ryoql
 CROSSED: per request
+- (ADV) symbols is imported because operators' `CompareUseCase::holds` takes `ryo_symbols::TextBytes`, the type the
+  kind check hands it.
 - Directions: all four are below `plan` in the agreed order. Today's wrong-way edges and their fix: ryoql -> plan
   (kind_check, keeper.rs) goes because both move here; plan -> executor (lower.rs builds `finish::Plan` through
   `from_typed`) goes because `logical` hands operators' `LogicalProgram` up instead; plan -> `ryo_language` through
@@ -399,8 +469,11 @@ CROSSED: per request
   `CompareUseCase`, handed in.
 - No layout word: the cut speaks of steps, columns and keys, never of storage; `Crossing.columns` is a set of column
   numbers.
-- How often: `lower`, `logical` and `judge` once per request; `unknown_kind` once per rule of a request. Nothing is per
-  worker, file, row or cell (the tip's per-worker `SharedSteps::append` while binding goes, review B4).
+- How often: `lower`, `logical` and `judge` once per request (ADV: the kind check is inside `lower`, once per word per
+  load). Nothing is per worker, file, row or cell (the tip's per-worker `SharedSteps::append` while binding goes,
+  review B4). What programs reads of the plan per file (`Cut.steps[step]`, a binary search in `crossing`) is a plain
+  index into data made at load. The table spike's lesson (a reader built per cell costs about 28 instructions each)
+  cannot arise here: the table types this listing names are load-time data.
 - `dyn`: none; `LowerUseCaseImpl` is generic over the comparisons.
 - Tastemaker: `fact-reads-through-lookup` must follow `plan_lowering` to its new path; `crate-plan` and `nu-hex-plan`
   entries are new; the `layer-order` sets name `idiomatic-sh-ryo-plan`.
@@ -441,10 +514,29 @@ CROSSED: per request
 5. **Which proof to restate.** Example: main's kind check (20 rows) and `cutting` (6 rows) test properties today's code
    still has and no tip test holds; main's compile seam (198 rows) tests an optimizer that is gone. Why: the cut and
    the kind check have 0 tests at the tip. What we get: the cut's property proved again before the build moves it.
-   **Recommend: restate the 20 kind rows and the 6+2 cut rows against `unknown_kind` and `Cut`, write the missing cut
-   contract test of section 6, and record the compile seam as not carried.**
+   **Recommend: restate the 20 kind rows and the 6+2 cut rows against `lower` (ADV: the kind check is inside it) and
+   `Cut`, write the missing cut contract test of section 6, and record the compile seam as not carried.**
+6. (ADV) **Where operator knowledge in the cut lives.** Example: the tip's cut decides which columns of a crossing
+   input its cross-file readers read by matching the reader's operator (select: the columns its conditions and items
+   name; axis: `parent`, `child`; antijoin: its `right-on` keys; anything else: every column), partition.rs:373-433,
+   and decides locality from join keys' kinds (`classify`, `keys_hold`). Section 1 says "which columns it reads" is
+   operators'. Why it matters: a second list of per-operator facts is what decision 2 removes. Choices: (a) plan
+   matches the typed `OperatorCall` variants it needs (three readers and the joins), as its passes already match
+   select and axis; (b) operators adds a per-call read beside `CatalogUseCase::shape`, e.g. "the columns of input i
+   this call reads", from each `OperatorsItem::needs`. What we get: (a) no new operators surface, and an operator
+   change can need a plan change; (b) one more operators method, and the cut follows each operator's own `needs`.
+   **Recommend (a) now, because the passes already need it; move to (b) when a second crate needs the same fact.**
 
 ## 11. Not checked
+- (ADV) Needs other sheets (adversarial-review.md, "Needs other sheets"). **operators:** `OperatorCall::inputs` and a
+  renumbering of a call's input steps. Without them, the plan's hash-consing, reach, cut and kind check (today
+  `finish_plans::service::{inputs, extend_inputs}` and `SharedSteps::append`'s match over every variant) need a sixth
+  operator list; this blocks building. Also a bound form of `CompareUseCase`, so a word's regex is compiled once.
+  **programs:** call `lower(LowerRequest)` once with every pack; call `logical` in the continuation form; read
+  `RuleCut::{FileLocal, ProjectOnly, Split}` and `PlannedRule.slice`; take `DeclaredShape` and `ObservationProducer`
+  for its `DeclaredRelation` and `Producer`; map `PlanError` to `RuleRefusal`; intern the cut's keys at load; take
+  `ParameterName` down to plan. **project:** the `RuleCut` names. **ryoql:** a declared parameter's kind, typed, for
+  `judge`.
 - Quotes: all `@rev:path:line` quotes in this sheet were re-checked by script (count in the final line of this
   section). Inline `path:line` references in prose (`tastemaker.toml` lines, `partition.rs:355`, `finish.rs:490`,
   `use_case.rs:148`, lower.rs and keeper.rs line ranges, `review-performance.md:11`, `price-root-split.py:47`) were read
@@ -454,7 +546,11 @@ CROSSED: per request
   languages); whether `with_file_slice` and the subtree-class case (`demand::local_class`) need anything only the
   executor has; how `ancestor_domains` and `reach` map onto `NodeDemand` (I read demand.rs's heads, not its bodies).
 - That every operator's output shape follows from its inputs' shapes alone (operators' `CatalogUseCase::shape`): the
-  tip's `Exec::schema` also reads the run for host and observation schemas; not checked arm by arm.
+  tip's `Exec::schema` also reads the run for host and observation schemas; not checked arm by arm. (ADV) Host shapes
+  come from `LowerRequest.hosted` and declared bases from `declared`. An observation's kinds follow from its producer's
+  plan, which is in the same lowering (not checked).
+- (ADV) Not measured: the size of `Cut.steps`, pack-wide per rule. Estimated at about 2.5 MB for 413 rules over about
+  6,000 steps; the step count is not counted. A sorted per-file step list per rule is the alternative if memory says so.
 - That `logical` belongs here rather than in programs: operators' listing says "the program the `plan` crate writes";
   PLAN 8.2 gives `from_typed` to programs. The programs sheet does not exist yet.
 - `StepNumber`, `PlanConstant`, `ColumnSet`, `StepScope`, `LogicalProgram`, `CompareUseCase` are named from operators'
@@ -465,6 +561,8 @@ CROSSED: per request
 - `judge` needs each declared parameter's kind to make placeholders (keeper.rs:33 calls ryoql's crate-private
   `parameter_kind_named`); whether `WrittenProgram` exposes the kind typed is not checked.
 - Whether `RuleRole::Observed` gives exactly today's marks (the retain happens after `Expanded`; I argued, not tested).
+- (ADV) Whether a step that rules cut differently is common enough to cost row 20 anything. The split is per (step,
+  scope) pair; how many steps split on the Ruff pack was not counted.
 - Main's `compile_rules`, `rule_compilation` and `QueryLanguagePort` were read only enough to give them to programs.
 - Main's caller counts for the frontier/scope are file counts of a name pattern, not call graphs.
 - No `tm check` on a skeleton of the draft; the nominal-type rules may object to `Box<[u8]>`,

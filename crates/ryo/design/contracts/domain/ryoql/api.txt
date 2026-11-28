@@ -11,6 +11,10 @@
 # COUNT: 43 public items plus 10 trait methods before the review round; the round adds the user-made query types and the
 # four names other sheets used and nobody defined (sheet section 5h): 89 listing lines in all. Main has 21 plus 8, the
 # tip 41 plus 10 (sheet section 5g).
+# ADVERSARIAL REVIEW 28 Nov (adversarial-review.md): lines whose tag says "adv" were changed by it. `parse` split into
+# `modules` and `rules` as the code does it (B2); `PackTexts` and `ParsedPack` gone; `CheckedQuery` carries the
+# parameters' kinds and the observations plan's `judge` needs (B3); the catalog reachable from a query (B1);
+# `RefusedQuery`'s fields listed (B4). 99 listing lines above NO LONGER PUBLIC; 11 trait methods.
 
 # ---- the calls it offers ----
 pub trait ryo_ryoql::CheckUseCase  [changed: the tip's TypecheckUseCase kept with only its `check`; `typecheck` and `typecheck_kinds` leave for domain/plan (decision 2); renamed for what is left]
@@ -19,7 +23,8 @@ pub fn ryo_ryoql::CheckUseCase::locate(&self, &ryo_ryoql::CheckedQuery, ryo_ryoq
 pub trait ryo_ryoql::DescribeUseCase  [main]
 pub fn ryo_ryoql::DescribeUseCase::describe(&self) -> Result<ryo_ryoql::DescribeReport, ryo_ryoql::DescribeError>  [main]
 pub trait ryo_ryoql::ParseUseCase  [new]
-pub fn ryo_ryoql::ParseUseCase::parse(&self, &ryo_ryoql::PackTexts) -> ryo_ryoql::ParsedPack  [changed: the executor's own `parsed(texts: &PackTexts, context: RuleContext) -> PackPrograms` (lower.rs:26) moved in; the lowering context and the rule ids stay with domain/plan; fragment refusals are returned, not printed (decision 3)]
+pub fn ryo_ryoql::ParseUseCase::modules(&self, &ryo_ryoql::QueryModuleCatalog) -> Result<ryo_ryoql::ParsedModules, ryo_ryoql::UnreadFragment>  [changed: adv B2: the executor's `Query::parse_modules(&self) -> Result<ParsedModules, String>` (check_session/query.rs:83), read once per catalog per round by the caller (check_session.rs:330); one unreadable module refuses the whole catalog, as today (query.rs:93)]
+pub fn ryo_ryoql::ParseUseCase::rules(&self, &[&ryo_ryoql::RuleText]) -> Vec<ryo_ryoql::RuleProgram>  [changed: adv B2: the rule loop of the executor's `parsed` (lower.rs:38-51), answered in the order given; its fragment loop is dead in production (both callers pass no fragments, lower.rs:93, :134)]
 
 # ---- what must be handed in: its ports ----
 pub trait ryo_ryoql::CatalogPort  [main]
@@ -44,12 +49,10 @@ pub struct ryo_ryoql::ParseUseCaseImpl  [new]
 # ---- the types in those calls (plain data, public fields) ----
 pub enum ryo_ryoql::Checked  [perf]
 pub enum ryo_ryoql::Checked::Deferred(ryo_ryoql::CheckError)  [changed: holds `CheckError`, the tip's `TypecheckError` renamed]
-pub enum ryo_ryoql::Checked::Lowered { headings: Vec<Box<str>>, steps: usize }  [perf]
-pub struct ryo_ryoql::CheckedQuery { pub root: ryo_ryoql::WrittenProgram, pub modules: ryo_ryoql::ParsedModules, pub linked: ryo_ryoql::WrittenProgram, pub reads: Vec<ryo_relations::RelationName>, pub operators: Vec<ryo_operators::OperatorName>, pub outcome: ryo_ryoql::Checked }  [new]
+pub enum ryo_ryoql::Checked::Lowered { headings: Vec<Box<str>>, steps: usize }  [changed: adv N1: as on the tip; `headings` has one production reader (sdk query/run/schemas.rs:26) and stays until lint's `rows` is proved to give the same headings; removing it is the owner's, decision 1; `steps` is what plan's `judge` answers for a query with observations]
+pub struct ryo_ryoql::CheckedQuery { pub root: ryo_ryoql::WrittenProgram, pub modules: ryo_ryoql::ParsedModules, pub linked: ryo_ryoql::WrittenProgram, pub parameters: Vec<ryo_ryoql::PlanParameter>, pub observations: Vec<ryo_ryoql::BoundObservationInput>, pub reads: Vec<ryo_relations::RelationName>, pub operators: Vec<ryo_operators::OperatorName>, pub outcome: ryo_ryoql::Checked }  [new: adv B3 added `parameters` (each declared parameter with the kind ryoql's private `parameter_kind_named` resolves, which keeper.rs:33 needs for placeholders) and `observations` (moved from the consumed request; use_case.rs:141 branches on them)]
 pub struct ryo_ryoql::DescribeReport { pub grammar: ryo_ryoql::Grammar }  [main]
-pub struct ryo_ryoql::FragmentText { pub id: ryo_ryoql::QuerySourceId, pub text: ryo_ryoql::QueryText }  [new]
-pub struct ryo_ryoql::PackTexts { pub rules: Vec<ryo_ryoql::RuleText>, pub fragments: Vec<ryo_ryoql::FragmentText> }  [changed: the executor's `PackTexts { rules: Vec<(String, Option<String>)>, fragments: Vec<(String, String)> }` with named types and no rule ids: rules are answered in the order given]
-pub struct ryo_ryoql::ParsedPack { pub rules: Vec<ryo_ryoql::RuleProgram>, pub fragments: ryo_ryoql::ParsedModules, pub unread: Vec<ryo_ryoql::UnreadFragment> }  [changed: the tip's `PackPrograms { rules, fragments, context }` without `context` (plan's) and without rule ids]
+pub struct ryo_ryoql::FragmentText { pub id: ryo_ryoql::QuerySourceId, pub text: ryo_ryoql::QueryText }  [new: adv N5: no ryoql signature uses it after B2; it is `QueryModuleSource` again; kept only while programs' `PackSource` names it, and goes when programs takes `&QueryModuleCatalog` (adversarial-review.md, needs other sheets)]
 pub struct ryo_ryoql::QueryRequest { pub text: ryo_ryoql::RyoQlQuery, pub hosted: Vec<ryo_relations::HostedRelation>, pub observations: Vec<ryo_ryoql::BoundObservationInput>, pub modules: ryo_ryoql::ParsedModules }  [changed: moved from values::query_requests, fields verbatim but `text` is the bundle under its user-facing name `RyoQlQuery`; `modules` is read again, as main's compile read it (decision 4)]
 pub struct ryo_ryoql::Relations(pub Vec<ryo_relations::Relation>)  [main]
 pub enum ryo_ryoql::RuleProgram  [perf]
@@ -58,13 +61,16 @@ pub enum ryo_ryoql::RuleProgram::Unread(ryo_ryoql::UnreadQuery)  [perf]
 pub enum ryo_ryoql::RuleText  [new]
 pub enum ryo_ryoql::RuleText::Missing  [new]
 pub enum ryo_ryoql::RuleText::Written(ryo_ryoql::QueryText)  [new]
-pub struct ryo_ryoql::UnreadFragment { pub id: ryo_ryoql::QuerySourceId, pub error: ryo_ryoql::SyntaxError }  [new]
+pub struct ryo_ryoql::UnreadFragment { pub id: ryo_ryoql::QuerySourceId, pub error: ryo_ryoql::SyntaxError }  [new: adv B2: the module of a catalog that does not read; today's `format!("module {name}: {e}")` (query.rs:93) as data, so the caller refuses every rule of that catalog with it]
 pub struct ryo_ryoql::UnreadQuery(pub Box<str>)  [perf]
 
 # ---- the RyoQL vocabulary those types name: moved in from values, whole modules, unchanged inside ----
 # values::{program 28, query_syntax 22, query_tokens 27, query_bindings 6} public items at the tip = 83, plus
 # values::query_requests (1, QueryRequest above) and the grammar's four types from values::descriptions.
 # Named here are the ones the signatures above use; the rest are listed by module in the sheet, section 5e.
+pub enum ryo_ryoql::Attribution  [changed: adv B4: moved from values::query_tokens; `RefusedQuery.origin`]
+pub enum ryo_ryoql::Attribution::Located(ryo_ryoql::QueryOrigin)  [changed: adv B4: same]
+pub enum ryo_ryoql::Attribution::Unlocated  [changed: adv B4: same]
 pub struct ryo_ryoql::BoundObservationInput  [changed: moved from values::observations (decision 5)]
 pub struct ryo_ryoql::ObservationName(pub Box<str>)  [changed: moved from values::observations (decision 5; review B1: plan, programs, lint and the SDK name it); the SDK's own copy (`sdk/domain/observation/types.rs:5`) folds in]
 pub struct ryo_ryoql::FragmentProgram  [changed: moved from values::program]
@@ -74,17 +80,22 @@ pub struct ryo_ryoql::ProductionForm(pub Box<str>)  [changed: moved from values:
 pub struct ryo_ryoql::ProductionName(pub Box<str>)  [changed: moved from values::descriptions]
 pub struct ryo_ryoql::ParsedModules(pub std::sync::Arc<std::collections::BTreeMap<ryo_ryoql::QuerySourceId, ryo_ryoql::FragmentProgram>>)  [changed: moved from values::program]
 pub struct ryo_ryoql::ParsedQueryBundle { pub root: ryo_ryoql::WrittenProgram, pub fragments: std::collections::BTreeMap<ryo_ryoql::QuerySourceId, ryo_ryoql::FragmentProgram> }  [changed: moved from values::program]
+pub enum ryo_ryoql::ParameterType  [changed: adv B3: moved from values::query_bindings (Flag, Number, Text, Numbers, Texts, TextSets, Tables); what plan's placeholders are made from]
+pub struct ryo_ryoql::PlanParameter  [changed: adv B3: moved from values::query_bindings, fields verbatim `{ pub name, pub kind: ParameterType }`; `name` is values::plan_parts' `ParameterName`, which goes to operators (review B1) and is on no listing yet (needs operators)]
 pub struct ryo_ryoql::QueryOrigin  [changed: moved from values::query_tokens]
 pub struct ryo_ryoql::QuerySourceId(pub std::sync::Arc<str>)  [changed: moved from values::query_tokens]
 pub struct ryo_ryoql::QuerySpan  [changed: moved from values::query_tokens]
 pub struct ryo_ryoql::QueryText(pub Box<str>)  [changed: moved from values::plan_parts; query_tokens is its one reader in this crate's vocabulary]
 pub struct ryo_ryoql::QueryView<'a>(pub &'a str)  [changed: moved from values::query_tokens]
-pub struct ryo_ryoql::RefusedQuery  [changed: moved from values::program with RefusedKind and RefusalMessage]
+pub enum ryo_ryoql::RefusedKind  [changed: adv B4: moved from values::program (Syntax, UnknownRelation, Type, Invalid, Catalog); inbound/validate builds `Uncompilable` with it]
+pub struct ryo_ryoql::RefusalMessage(pub String)  [changed: adv B4: moved from values::program]
+pub struct ryo_ryoql::RefusedQuery { pub kind: ryo_ryoql::RefusedKind, pub message: ryo_ryoql::RefusalMessage, pub span: Span, pub origin: ryo_ryoql::Attribution }  [changed: adv B4: moved from values::program, fields verbatim (tip program/types.rs:220); `Span` is relations' `Span { start: Offset, end: Offset }`, on no listing yet (needs relations)]
 pub struct ryo_ryoql::WrittenProgram  [changed: moved from values::program]
 
 # ---- RyoQL text a user makes: the query, its modules, and why one is refused (review B1; SDK decision 5) ----
 # values' `QueryBundle` is renamed to the name users write; the SDK's newtype over it, its constructors and its
 # module catalog move here, so a query is made where it is checked and the SDK only re-exports.
+impl core::cmp::Eq for ryo_ryoql::QueryModuleCatalog  [changed: adv B1: the SDK lint's `ModuleSources` derive (modules.rs:5) on the same `Arc` map; `Arc`'s equality checks the address first, so rules of one catalog group as the tip's `prepare_many` groups them]
 impl core::convert::AsRef<str> for ryo_ryoql::RyoQlQuery  [changed: the SDK's `AsRef<str> for RyoQlQuery` (the root text)]
 impl core::convert::TryFrom<&str> for ryo_ryoql::RyoQlQuery  [changed: the SDK's `TryFrom<&str> for RyoQlQuery` with its own `RyoQlQuerySchemaError`; the error is `QueryBundleError` (`BlankRootText` is that refusal), so the SDK's schema error goes]
 impl core::fmt::Display for ryo_ryoql::RyoQlQuery  [changed: the SDK's `Display for RyoQlQuery` (the root text)]
@@ -96,8 +107,11 @@ pub enum ryo_ryoql::QueryBundleError::BlankRootText  [changed: same]
 pub enum ryo_ryoql::QueryBundleError::BlankSourceId  [changed: same]
 pub enum ryo_ryoql::QueryBundleError::DuplicateSourceId { id: String }  [changed: same]
 pub fn ryo_ryoql::QueryModuleCatalog::content(&self) -> ryo_ryoql::CatalogContent  [changed: moved from the SDK]
+pub fn ryo_ryoql::QueryModuleCatalog::identity(&self) -> usize  [changed: adv B1: the SDK lint's `pub(super) fn identity` (modules.rs:12), the shared map's address: the key under which the lint call cache hashes a catalog once (call_cache.rs:231, row 10) and the caller keeps one `ParseUseCase::modules` answer per round (row 8)]
+pub fn ryo_ryoql::QueryModuleCatalog::sources(&self) -> impl Iterator<Item = (&ryo_ryoql::QuerySourceId, &std::sync::Arc<str>)>  [changed: adv B1: the SDK lint's `ModuleSources::sources` (modules.rs:14), texts lent, not copied; what the cache digests]
 pub fn ryo_ryoql::QueryModuleCatalog::try_new(impl IntoIterator<Item = ryo_ryoql::QueryModuleSource>) -> Result<Self, ryo_ryoql::QueryBundleError>  [changed: moved from the SDK (`query/validate/schemas.rs`)]
 pub fn ryo_ryoql::QueryModuleSource::try_new(&str, &str) -> Result<Self, ryo_ryoql::QueryBundleError>  [changed: moved from the SDK]
+pub fn ryo_ryoql::RyoQlQuery::modules(&self) -> &ryo_ryoql::QueryModuleCatalog  [changed: adv B1: the SDK's crate-private `into_bundle().modules` (sdk domain/query/types.rs:108, lint/session/modules.rs:21) as a borrow: with the fields private, the lint path outside ryoql has no other way to a query's catalog]
 pub fn ryo_ryoql::RyoQlQuery::with_modules(&str, &str, &ryo_ryoql::QueryModuleCatalog) -> Result<Self, ryo_ryoql::QueryBundleError>  [changed: moved from the SDK]
 pub struct ryo_ryoql::QueryModuleCatalog  [changed: moved from the SDK's query types; private field, made by `try_new`]
 pub struct ryo_ryoql::QueryModuleSource  [changed: moved from the SDK's query types; private fields, made by `try_new`]
@@ -139,6 +153,8 @@ pub fn ryo_query_language::inbound::use_cases::typecheck::interface::TypecheckUs
 pub fn ryo_query_language::inbound::use_cases::typecheck::interface::TypecheckUseCase::typecheck_kinds  -- to domain/plan: it lowers through the running plan and runs the kind check (use_case.rs:143, :148)
 pub fn ryo_query_language::inbound::use_cases::typecheck::service::refused  -- becomes `From<CheckError> for RefusedQuery`
 pub enum ryo_query_language::inbound::use_cases::typecheck::errors::TypecheckError::UnknownKind  -- to domain/plan's own error with the kind check
+pub struct ryo_executor::lower::PackTexts / pub fn ryo_executor::lower::parsed  -- (adv B2) the rule loop becomes `ParseUseCase::rules`; the fragment loop and its `println!` (dead in production) and `PackTexts` go
+pub fn ryo_executor::check_session::query::Query::parse_modules  -- (adv B2) becomes `ParseUseCase::modules`; the caller keeps the per-round cache (`module_catalogs`)
 # On main (f4ae3bd802) 21 public items (plus 8 trait methods); beside the renames above, these are gone at the tip and are NOT restored here:
 pub trait ryo_query_language::inbound::use_cases::compile::interface::CompileUseCase  -- main's planner (old lowering + 13 optimizer passes -> values::plans::Plan); deleted at fd6122c42a; its role is domain/plan's LowerUseCase (decision 1)
 pub struct ryo_query_language::inbound::use_cases::compile::types::CompileReport { pub plan: Plan, pub modules: ParsedModules }  -- went with CompileUseCase

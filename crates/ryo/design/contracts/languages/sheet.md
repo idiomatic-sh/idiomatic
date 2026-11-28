@@ -1,6 +1,7 @@
 # languages/{python, typescript, rust, go, html, css, markdown, json, toml}
 STATUS: drafted (28 Nov 2026; reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.23.
 Revised after review.md (28 Nov): the IMPORTS line holds because decision 4 (a) is taken (the language listing now re-exports every name a language writes, review B10), `KindSet` is the store's and the conformance kit is on the language listing (the two cross-sheet gaps closed), the run's layer is `ryo_symbols::Dictionary`, and the crate-internal traits the review's ledger section D sends here are named.
+Adversarial review (28 Nov): the walkers and fills cannot be written until the store lists 14 tree calls and makes `FileTree` `Sync`, the hand-written `Fillers` macros and 26 python helpers must become generic for "no per-row `dyn`" to hold, python's walk fixtures now take the language's `FixedIds`, and the test kit, three re-exports and those tree calls are named as needs on other sheets (`adversarial-review.md`). Lines it changed are marked [ADV].
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). B133 = f0219b3b3 (cited for the
 line and test counts the brief asks for, and where something existed only there). Read only through
@@ -112,6 +113,11 @@ SDK as its dependency, and 30 files that hold only a comment.
   ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../crates/relations", optional = true }  @2a207464c:crates/ryo/languages/python/Cargo.toml:35
   { rule = "idiomatic.arch/internal-package-allowlist", include = ["languages/*/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-sdk"] },  @2a207464c:crates/ryo/tastemaker.toml:22
   ```
+  [ADV] That dependency is named by no source file (`git grep ryo_relations` over `LG/python` finds only `Cargo.toml`
+  lines 35 and 60); it goes in the landing:
+  ```
+  fixtures = ["ryo/fixtures", "dep:serde_json", "dep:ryo_relations"]  @2a207464c:crates/ryo/languages/python/Cargo.toml:60
+  ```
   What a language names of the SDK (in `src/` and `tests/`): only `ryo::languages::*` (python 449 sites, rust 243,
   typescript 207, go 186, markdown 95, html 74, css 72, json 66, toml 64), the macros `ryo::fills!`, `ryo::reads!`,
   `ryo::link!`, and one `ryo::resources` in toml. Nothing of the linter, query or report.
@@ -208,26 +214,84 @@ in the nine, because the outbound/language draft removes `ParseUseCase` and move
 are the walk's (`recognizes(path, explicit)`, `skips`, `capabilities`, `configuration_identity`, `unknown_reasons`,
 `KIND_COUNT`, `vocabulary()`, `uses_project`). Python's `uses_project` moves to its walk as `true` (perf row 4 depends on
 it). Python's fills now under `inbound/contracts/parse/readers/` move to `inbound/contracts/walk/` unchanged.
+[ADV] The language listing gives `WalkUseCase` no default bodies, so each language writes what it inherits today:
+`named_declarations` (all nine, `&[]`), `uses_project` (eight `false`, python `true`) and `source_words` (go, html, css,
+json, markdown, toml `None`; python, rust, typescript keep theirs). The two copies drift in more than `uses_project`:
+css, json, markdown and toml's walks read a path named explicitly where their `ParseContract` declines it, and python's
+and rust's `capabilities` lists differ. The engine reads the parse copy only for a non-explicit path and never its
+`capabilities`, and the conformance kit walks with `explicit: true`, so the walk's answers are the ones kept:
+```
+    fn recognizes(&self, path: languages::SourcePath<'_>, _explicit: bool) -> languages::Recognition {  @2a207464c:crates/ryo/languages/css/src/inbound/contracts/walk/contract.rs:66
+    fn recognizes_explicit(&self, _: &ParseRequest<'_>) -> Recognition {  @2a207464c:crates/ryo/languages/css/src/inbound/contracts/parse/contract.rs:35
+    let request = WalkRequest { path: SourcePath(path), file: FileId(0), source: ByteSlice(&bytes), explicit: true };  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/walked.rs:91
+```
 
 **5c. What changes inside, in all nine at once** ("a single contract, never two"): `ryo::languages::X` -> `ryo_language::X`
 (1,456 sites), `ryo::{fills, reads, link}!` -> `ryo_language::{fills, reads, link}!`; the walk writes the store's tree
 through `ryo_table::TreeWrite` where it writes `NodeTableBuilder` today (each language's 1 to 2 crate-internal writer traits
-keep their shape, their sink changes); a filler's rows go to `&mut impl Rows<Row>` instead of `&mut dyn Rows<Row>` (the
-generated code, no hand edits); `FileWords` becomes the run's `Dictionary` layer if the symbols sheet's decision 3 is
-taken.
+keep their shape, their sink changes); a filler's rows go to `&mut impl Rows<Row>` instead of `&mut dyn Rows<Row>`;
+`FileWords` becomes the run's `Dictionary` layer if the symbols sheet's decision 3 is taken.
 The 47 crate-internal traits stay crate-internal (the ledger's fate: carried).
+- [ADV] **Not generated: 45 hand-written lines change.** Each language implements `Fillers` by hand, through local
+  `written!`/`keyed!`/`absent!` macros in `walk/fillers.rs` (19 lines over the nine), and python has 26 helpers that take
+  `&mut dyn Rows<..>` (`domain/binding_facts` 8, `keyed_rows` 6, `lexical_facts` 6, four relation items, two
+  `parse/readers`). A trait method declared with `&mut impl Rows<Row>` cannot be implemented with `&mut dyn`, so the
+  macros must change; the 26 helpers would still compile (a generic `&mut R` coerces to `&mut dyn`) and keep a `dyn` call
+  per row in python's binding and name fills (rows 31, 44). All 45 become generic (`rows: &mut impl Rows<..>`) in the
+  same landing:
+  ```
+                  rows: &mut dyn Rows<<languages::$relation as CatalogRelation>::Row>,  @2a207464c:crates/ryo/languages/go/src/inbound/contracts/walk/fillers.rs:24
+      rows: &mut dyn Rows<Row>,  @2a207464c:crates/ryo/languages/python/src/domain/binding_facts/service.rs:68
+  ```
+- [ADV] **The tree calls: 14 have no line on any sheet.** Of the 32 `node_table::` functions the nine call, these are on
+  neither `FileTree`/`FileTreeWriter` (store) nor `TreeRead`/`TreeWrite` (table): `syntax_error_count` (10 calls: the
+  `completeness` answer in seven `fillers.rs`), `property_of` (8), `ordinal_of` (7), `set_syntax_acceptance` (6),
+  `is_token` (4), `decoded_of` (4), `diagnose_with_metadata`, `embed`, `decoded_token` (2 each), `own_end`,
+  `node_property_fmt`, `kinds_present`, `enter_unlocated_node`, `classify_written_fields`. Python's walker (row 33) needs
+  three of them; until the store lists them as inherent, concrete calls, no walker can be ported without inventing:
+  ```
+      node_table::set_syntax_acceptance(  @2a207464c:crates/ryo/languages/python/src/outbound/syntax/adapters/ruff_python_parser/walk.rs:114
+      let root = node_table::embed(  @2a207464c:crates/ryo/languages/python/src/outbound/syntax/adapters/ruff_python_parser/embedded.rs:121
+          let whole = if node_table::syntax_error_count(file.syntax.table).0 == 0 {  @2a207464c:crates/ryo/languages/css/src/inbound/contracts/walk/fillers.rs:171
+  ```
+- [ADV] **The per-file view must stay `Send`.** The language listing keeps `type File<'f>: Send`; every language's view
+  holds the tree by reference, so `FileTree` must be `Sync`. The store listing declares `FileTree` not `Send` and says
+  nothing of `Sync`; the tip's `NodeTable` has no `Rc` or `Cell` and is both (Needs other sheets):
+  ```
+      type File<'f>: Send  @2a207464c:crates/ryo/crates/language/src/domain/fillers/types.rs:159
+      pub(crate) table: &'f NodeTable,  @2a207464c:crates/ryo/languages/python/src/domain/node/types.rs:51
+  ```
+- [ADV] **Fixed names and texts.** `facts::fixed(words, handle)` (python `model/names`) becomes
+  `ryo_language::fixed(fixed, handle)` with the `&FixedIds` the request lends (`WalkRequest.fixed`), which python's
+  `PythonFile` keeps. `facts::text` becomes `DictionaryUseCase::text`, which answers bytes: typescript's
+  `Interner::text_of`/`push_name` and python's `name_word` and `keyed_rows` compare and build names as bytes; a `from_utf8`
+  per name would be a per-cell cost today's code does not pay:
+  ```
+          Some(languages::facts::text(self.words, languages::CellWord(u64::from(symbol.0))))  @2a207464c:crates/ryo/languages/typescript/src/domain/syntax/reading.rs:107
+          && facts::text(words, CellWord(u64::from(found.0))) == text  @2a207464c:crates/ryo/languages/python/src/domain/model/names/service.rs:183
+  ```
 
 **5d. Test support** (behind `fixtures`, same in all nine, decision 2): `cases` as today; `fixtures::expected() ->
 ryo_language::contract::Fixtures` (the kit moves from the SDK's `languages::contract` to the language crate, outbound/language
 5c); `fixtures::walk() -> impl ryo_language::WalkUseCase` in every language, which replaces the three public `walk()` and the
 `fixtures::contracts::parse() -> impl languages::Parse` of go, rust and python. Python's walk fixtures keep their names; the
 four that take `&NodeTable` take the store's tree.
+[ADV] A walk now needs the language's fixed ids (`WalkRequest.fixed: &FixedIds`), and a `Dictionary` is made only by
+`FrozenDictionary::layer`: `walk_words` answers `(Dictionary, FixedIds)`, reserving the language's checked fixed names in
+a fresh layer as `base_words` does today; `walked` and `walked_structured` take `&FixedIds`; `walked_rows` asks with
+`Demand::Columns` of every catalog column (there is no `Whole`) into its own collecting `TableFill`. They need three
+re-exports and the tree's `ordinal_of`, `own_end`, `kinds_present` (Needs other sheets):
+```
+pub fn walk_words<W: Walk>(_walk: &W) -> Result<languages::FileWords, languages::FixedNamesError> {  @2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:354
+            explicit: false,  @2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:414
+```
 
 **5e. What stops being public:** `walk`, `walk_with_settings` (python), `walk` (typescript, rust) from the crate root;
 `fixtures::contracts::parse` (go, rust, python). Nothing else of main's surface goes.
 
 **How it is built.** An edge calls `ryo_<language>::linked()` and collects the nine into the list the lint crate takes
-(`LintParts.languages: Vec<ryo_language::LanguageConnection>`, inbound/lint api.txt). No other constructor.
+([ADV] `LintParts.languages: ryo_language::Languages`, inbound/lint api.txt; the SDK re-exports it as
+`ryo::linter::Languages`, edges/sdk api.txt). No other constructor.
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
@@ -240,17 +304,21 @@ four that take `&NodeTable` take the store's tree.
 | syntax adapter tests (python 10, rust 2 and 18 scenarios, toml 4, go 2, typescript 2) | B133 | **restated** against the walk's tree where the adapter code still exists; which of them carry over: not sorted |
 | rust conformance on token kinds | bdb7371617 "Known open" | not checked |
 | per-relation item tests of the old reader | B133 | not restored (their code is gone; conformance holds the relations) |
+| [ADV] what the rows above call | the SDK's `languages::contract` kit, moving to `ryo_language::contract` | **no lines yet**: `routes_frozen(&linked, ManifestDir, name)` (all nine `tests/routes.rs`), `ManifestDir`, the restored `allocations_of_linked`, and about 60 names the nine's fixtures import (`Expected`, `expected_rows`, `file`, `span`, `node`, `name`, `number`, `Unfilled`, `Unshown`, `ManifestExpected`, `project`, `read_project`, `Walked`, `Collect`, `Oracle`, the `<Relation>ExpectedRow` family, `grown`, `GrowthReport`, `GrowthFault`) are absent from the language listing (Needs other sheets) |
 
 ## 7. Perf gains it carries
-Every row of `perf-gains.tsv` naming `languages/*` or files under `LG/` (rows 3, 5, 24, 31, 33, 39, 44, 45):
+Every row of `perf-gains.tsv` naming `languages/*` or files under `LG/` (rows 3, 5, 24, 31, 33, 39, 44, 45), [ADV] and
+rows 4 and 12, which run through every language's walk:
 | Row | Gain (measured) | How it keeps working under the draft |
 |---|---|---|
-| 3 | general relations instead of python-only ones: a loss, fastapi +12%, dagster +16 to +27% (open) | the plan's `Demand` reaches python's fills (`FactSource::fill(.., &Demand, ..)`, outbound/language 5d), so python can fill only the columns I001's rule reads; **this fix would land inside `languages/python` alone** |
-| 5 | the nine on the numbered column visit (Go 15.78 -> 14.40; hono 1.38 -> 1.29) | every language still implements the walk only, wrapped once by `link!` in `NumberedWalk`; one visit per file; removing `ParseContract` removes a wrapper, not the visit |
-| 24 | one provider call per file (dagster 13.18 -> 12.33) | each language's `Fillers::File` view (`file_view`) is built once per file and lent to every fill; unchanged |
-| 31 | binding rules and import sorting read provider facts (nine rules 1.82 -> 0.87 s) | python fills `BindingEvent`, `BindingRead`, `BindingResolution`, `BindingShadow`, `BindingUse` from `domain/binding_facts` (not the husk files the row names); unchanged |
-| 33 | child ids placed by parent; fact and model columns deferred (first half 1.83 -> 0.70) | python's `walker.rs` writes the tree in one pass; it calls `TreeWrite` on the store's writer instead of `NodeTableBuilder` (same calls, moved type, UNPROVEN until the spike); `model_fills.rs` still builds the model on first need |
-| 39 | native reads as columns; texts to symbol ids through a word cache (Django 16.29 -> 13.93) | fills write whole columns; the word cache follows the symbols sheet (decision 3); no per-row crossing is added |
+| 3 | general relations instead of python-only ones: a loss, fastapi +12%, dagster +16 to +27% (open) | the plan's `Demand` reaches python's fills (`FactSource::fill(.., &Demand, ..)` and `FillItem::fill(.., &Demand, ..)`, outbound/language 5d), so python can fill only the columns I001's rule reads; **this fix would land inside `languages/python` alone**. [ADV] The body tests the demand once per fill, never per row |
+| 4 | the project environment only for a language that uses it (+25% CPU without) | [ADV] python's walk answers `uses_project` `true`; today the executor reads the parse copy's `true` (`check_session/linked.rs:38`) while the walk's default is `false`, so the move must carry the answer (5b) |
+| 12 | fill on first use, per relation | [ADV] each `Fillers::<relation>` is called at most once per relation per file, by `FactSource::fill`; unchanged |
+| 5 | the nine on the numbered column visit (Go 15.78 -> 14.40; hono 1.38 -> 1.29) | every language still implements the walk only, wrapped once by `link!` in `NumberedWalk`; one visit per file; removing `ParseContract` removes a wrapper, not the visit. [ADV] "no row-at-a-time writer" holds only once the 45 hand-written `&mut dyn Rows` lines are generic (5c) |
+| 24 | one provider call per file (dagster 13.18 -> 12.33) | each language's `Fillers::File` view (`file_view`) is built once per file and lent to every fill; unchanged. [ADV] The view holds `&FileTree`, so it is `Send` only if `FileTree` is `Sync` (5c, Needs other sheets) |
+| 31 | binding rules and import sorting read provider facts (nine rules 1.82 -> 0.87 s) | python fills `BindingEvent`, `BindingRead`, `BindingResolution`, `BindingShadow`, `BindingUse` from `domain/binding_facts` (not the husk files the row names); unchanged. [ADV] Its eight helpers take `&mut dyn Rows` today; made generic, a `dyn` call per row leaves the hottest python fills |
+| 33 | child ids placed by parent; fact and model columns deferred (first half 1.83 -> 0.70) | python's `walker.rs` writes the tree in one pass; it calls the store's writer instead of `NodeTableBuilder` (moved type, UNPROVEN until the spike); `model_fills.rs` still builds the model on first need. [ADV] **Not "same calls"**: the walk needs `set_syntax_acceptance`, `diagnose_with_metadata` and `embed`, which no sheet lists (5c); the gain survives only if the store adds them as inherent, concrete methods, never `dyn` |
+| 39 | native reads as columns; texts to symbol ids through a word cache (Django 16.29 -> 13.93) | fills write whole columns; the word cache follows the symbols sheet (decision 3); no per-row crossing is added. [ADV] **At risk, unmeasured**: each text cell is interned into the worker's layer, a table that grows over the worker's files, where today it went into a small per-file table translated once per column. Done when Django's instruction count is at build 139's or better with the change |
 | 44 | facts as columns; name resolution as a provider fact; one parse per file (Django 32.46 -> 28.08) | one walk per file; python's facts stay python's fills |
 | 45 | 21 rules as per-candidate checks (19.93 -> 15.00) | rule text in `LG/python/benchmarks/linters/ruff/rules/`; untouched |
 
@@ -259,16 +327,18 @@ the language's own benchmark folder), the fix row 3 still needs (fills read `Dem
 and 44. Still crossing, by their nature: row 5 (the contract's shape: all nine and `language`), row 24 (the engine's call
 pattern), row 39 (the run's dictionary, `symbols`), row 33's tree half (`store`), and rows 31 and 44's new catalog relations
 (`relations`: a new fact is a catalog change, which is the design).
+[ADV] Also inside one language alone under this draft: making the per-node `&mut dyn Output` of the go, rust and
+typescript syntax adapters generic (crate-internal traits), and the 45 `Rows` lines of 5c.
 
 ## 8. Benchmarks that cover it
 | Benchmark | What it calls in a language today | Afterwards |
 |---|---|---|
-| Ruff (`LG/python/benchmarks/linters/ruff`, its own crate) | `ryo_python::linked_with_settings(ryo_python::settings::PythonParserSettings::new(v))` and `settings::PythonTargetVersion` (`    let languages = ryo::linter::Languages(vec![ryo_python::linked_with_settings(`  `@2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/commands.rs:86`); plus `ryo_executor::request_input` and the `benchmark` crate | the same two python items, unchanged; `linked_with_settings` returns `ryo_language::LanguageConnection`; the list type around it is the SDK sheet's (not yet written) |
+| Ruff (`LG/python/benchmarks/linters/ruff`, its own crate) | `ryo_python::linked_with_settings(ryo_python::settings::PythonParserSettings::new(v))` and `settings::PythonTargetVersion` (`    let languages = ryo::linter::Languages(vec![ryo_python::linked_with_settings(`  `@2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/commands.rs:86`); plus `ryo_executor::request_input` and the `benchmark` crate | the same two python items, unchanged; `linked_with_settings` returns `ryo_language::LanguageConnection`; [ADV] the list around it is `ryo::linter::Languages`, the SDK's re-export of `ryo_language::Languages(pub Vec<LanguageConnection>)` (edges/sdk api.txt), so the line compiles unchanged |
 | Clippy (`LG/rust/benchmarks/linters/clippy`) | `    let languages = ryo::linter::Languages(vec![ryo_rust::linked()]);`  `@2a207464c:crates/ryo/languages/rust/benchmarks/linters/clippy/composition/commands.rs:66` | `ryo_rust::linked()`, unchanged |
 | Oxlint (`LG/typescript/benchmarks/linters/oxlint`) | `    let languages = ryo::linter::Languages(vec![ryo_typescript::linked()]);`  `@2a207464c:crates/ryo/languages/typescript/benchmarks/linters/oxlint/composition/commands.rs:66` | `ryo_typescript::linked()`, unchanged |
 | lint images `vec`, `vec_ts`, `vec_rust` | `provider::linked()` | unchanged |
 | Tastemaker benchmark project and `tm` | `ryo_<language>::linked()` | unchanged |
-| go provider bench | `linked.parse_engine()` then the numbered visit | `linked.walk().open()` (`WalkEngine::open`) |
+| go provider bench | `linked.parse_engine()` then the numbered visit | `linked.walk().open()` (`WalkEngine::open`); [ADV] the visit also takes a `FileTree`, and its request the language's `FixedIds` (from `WalkEngine::fixed_ids` over a `Dictionary` the bench makes from `FrozenDictionary`, a re-export the language listing lacks) |
 | python `fillers` and `manifest_reading` (not built at the tip) | `ryo_python::walk()`, `NodeTable`, `FilledColumns`, `Wanted` | built again under a `[[bench]]`, through `fixtures::walk()`; `NodeTable` -> the store's tree, `FilledColumns` -> a collecting `TableFill`, `Wanted` -> `Demand` (outbound/language 8) |
 | the provider bench of the other eight (deleted) | (main: `linked().parse_engine()`) | restored as go's is, one per language through `linked().walk()` (decision 3) |
 The rule packs and case suites of the three linter benchmarks live in the language folders and move with them unchanged.
@@ -287,12 +357,17 @@ CROSSED: per file
   195. This listing writes each name by its defining crate (so `check-types.py` can check it); in the code each is
   written `ryo_language::<Name>`. That is what makes `IMPORTS: language` true (review B10 found the listing naming
   `ryo_store`, `ryo_relations`, `ryo_symbols`, `ryo_table` against a line that says `language`). The rule at tip line 22 gets a new version naming `idiomatic-sh-ryo-language`;
-  `provider-imports` (185) a new version allowing `ryo_language::*`.
+  `provider-imports` (185) a new version allowing `ryo_language::*`. [ADV] It holds only if python's unused
+  `ryo_relations` dependency goes (section 3) and the language listing also re-exports `ryo_symbols::FrozenDictionary`,
+  `ryo_operators::ColumnSet` and `ryo_table::ColumnNumber`, which python's walk fixtures and the restored benches name
+  (5d; Needs other sheets).
 - **No layout word in a signature.** The product surface names only `LanguageConnection` and python's settings. Python's
   walk fixtures name the tree as the store's opaque type.
 - **How often crossed.** Per request: `linked()` once per edge start; the walk's metadata once at load. Per worker: `open`.
-  Per file: the numbered visit, one `dyn` call. Per relation within a file: one `fill`. Per row: nothing crosses into the
-  language contract (rows are written inside the language through the generated generic writer).
+  Per file: the numbered visit, one `dyn` call. Per relation within a file: one `fill`. [ADV] Per column: one
+  `TableFill::column` (`dyn`). Per node and per text cell: concrete tree and dictionary calls, inlined, never `dyn`. Per
+  row: nothing crosses into the language contract once the 45 hand-written `&mut dyn Rows` lines are generic (5c); until
+  then a `dyn` call per row stays inside each language.
 - **Tastemaker** (new versions, never edits): 22 and 185 as above; 59 `collection-members` names `FillItem` for relations
   and `ManifestItem` for manifests instead of `ReadItem`; 186 the language spec's "two use cases" holds again (walk and
   project), and its allocation clause is met by the restored tests; the "unwritten scaffolds" list at 184 (seven of the
@@ -356,3 +431,6 @@ the work order do not carry empty files. **My pick:** yes, listed `left-behind` 
 - The language spec's "unwritten scaffolds" exclusion (tip line 184): who is held by which placement was read from the
   comment, not from Tastemaker's own resolution.
 - No `tm check`; no compile of any draft line.
+- [ADV] Whether python's and rust's two `capabilities` answers name the same set once the walk's derived list is added
+  (not compared item by item; no engine code reads the parse copy's). Calls made through a glob import of `node_table`
+  without the prefix: the 14 missing tree calls are a lower bound.

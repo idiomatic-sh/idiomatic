@@ -1,6 +1,7 @@
 # outbound/cache
 STATUS: drafted (28 Nov; reviewed in review.md, not agreed)
 Revised after review.md (28 Nov): the full-scope-hit replay of the cross-file rules (decision 3) is part of the draft, not optional, and the warm and one-edit measurement before agreement is a new owner decision (B6).
+Adversarial review (28 Nov): the edge could not compose the port with lint's generic `Ca` (fixed by a `Box` forwarding impl), the scope key named a tree walk no port offers (replaced by the corpus's observed entries), and an unchanged rerun must write nothing (K's checksum skip, now in the contract); see adversarial-review.md. Changed lines start "ADV:".
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). K = ba657e79b (branch
 `claude/kept-cache-findings-only`, the third side the brief names: the small kept store, parked; merge base with the
@@ -262,7 +263,7 @@ let previous = fs::read(dir.join("session.postcard")).unwrap_or_default();  @2a2
 ```
 
 ## 5. The drafted public interface
-The listing is `api.txt` beside this sheet: 31 public items, 35 lines. This part explains each changed or new line.
+The listing is `api.txt` beside this sheet: 32 public items, 36 lines (ADV: + the `Box` forwarding impl). This part explains each changed or new line.
 
 **The claim it starts from** (PLAN.md Appendix A 3.13): `CachePort { keeps, answers(&AnswerKey) -> Option<KeptAnswers>,
 keep(AnswerKey, &KeptAnswers) }` with `AnswerKey { Request(Key), File(Key) }`, keyed "from the corpus's file identity,
@@ -290,6 +291,17 @@ fn keep(&self, kept: &Kept) -> Result<(), CacheError>;  @new
 - `keep` is main's `ReadStore::keep` and K's `publish`: the whole snapshot, atomic (a reader sees the old or the new),
   on disk before it returns (the tip's "a host may end its process without running destructors", `entry.rs:57-58`).
   Main's `NothingRead` goes: a keep writes the snapshot it is given, which already holds the scopes it read.
+- ADV: a keep whose encoding equals the file the snapshot was read from writes nothing: no temp file, no fsync, no
+  rename. K's warm figures (section 3) are measured with this skip; without it every unchanged rerun pays two fsyncs:
+```
+if std::fs::read(&path).ok().is_some_and(|previous| previous.split_at_checked(32).is_some_and(|(sum, _)| sum == checksum.as_bytes())) {  @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:714
+std::fs::File::open(directory)?.sync_all()  @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:726
+```
+  K reads the file a second time to compare; the draft's `Kept` holds the checksum it was read with (private), so the
+  adapter compares without a second read.
+- ADV: `impl<C: CachePort + ?Sized> CachePort for Box<C>` forwards the three calls. `discard()` and `file(..)` return
+  two opaque types; lint is generic over `Ca: CachePort` (lint api.txt:39) and the SDK picks the adapter at run time
+  from `Cache`, so it needs one type: `Box<dyn CachePort>`. The port is object safe (three `&self` calls, no generics).
 
 ### 5b. The snapshot
 `Kept` is opaque (K's private `Store { scopes }`); `Kept::scope(&KeptKey)` and `Kept::put(KeptKey, KeptScope)` are the
@@ -315,7 +327,16 @@ rerun after an edit of any one file runs them all again, and the warm cell measu
 `KeyWriter { new, field, key }` is the one way a `KeptKey` is made: K's `field` (length then bytes, `kept.rs:422-425`)
 over blake3, cut to 16 bytes (`kept.rs:374`). Lint feeds it the scope's fields and, for a file, the scope key, the name,
 the mode and the bytes the corpus hands it (the corpus draft's `FileVersion { bytes, stamp }`, with the mode in
-`Stamp.executable`; K hashes the bytes first and feeds the digest, `kept.rs:393`, which costs the same). The corpus draft
+`Stamp.executable`; K hashes the bytes first and feeds the digest, `kept.rs:393`, which costs the same).
+ADV: K stats each listed file and then reads it (`kept.rs:386`); under the draft the mode is `Stamp.executable` from the
+same read (perf row 51: no separate stat), it is the `ExecutablePermission` a rule can see, not K's full mode bits (a
+chmod a rule cannot see no longer misses), and the `FileVersion` read for the key is the one the scan is handed (row 50:
+read once). K's scope key also walks the whole tree below the root (`kept.rs:373`, `tree` at `:428`): lint may do no
+I/O of its own and no corpus call lists a tree. The draft drops the walk: lint records in `whole` every entry the
+corpus's `observed` reports (`CorpusPort::observed`, "for the kept store's proof") with its state, and a scope hits
+only while each re-observes the same (`observe_entry`), as K's `dependencies` do for files read. That is cheaper than
+K's walk on every rerun. If the project read ever enumerates a directory (a new sibling must miss), corpus needs a call
+that proves a directory's population; listed under "Needs other sheets" in adversarial-review.md. The corpus draft
 says the stamp's hashing "stays with outbound/cache" (its NO LONGER PUBLIC line for the tip's `Stamp`): the draft has no
 stamp shortcut (K reads and hashes every listed file on every run: fastapi warm 23 ms). If one is wanted, it is a record
 lint keeps in `whole` (path and stamp to the last digest), with the stamp deciding only whether to hash again
@@ -330,15 +351,18 @@ K's `text`, `slot`, `unreadable` and `rule` helpers are lint's; text is `bytes` 
 `file(CacheLocation)`, `memory()`, `discard()` are main's three factories (`postcard` renamed `file`: the form is the
 adapter's). `CacheLocation { directory, build }` is main's `Store` renamed. The SDK edge maps its unchanged public
 switch: `Cache::None` -> `discard()`, `Cache::At(dir)` -> `file(..)`; the edge also adds the directory to the corpus's
-skipped directories (main `cli/src/resources.rs:59-68`; the tip's `walk.rs:32`). Lint holds the port as
-`Arc<dyn CachePort>` (Appendix A 3.16): it is crossed once per lint call, so `dyn` costs nothing measurable here.
+skipped directories (main `cli/src/resources.rs:59-68`; the tip's `walk.rs:32`). ADV: lint is generic over
+`Ca: CachePort` (lint api.txt:39, not Appendix A 3.16's `Arc<dyn CachePort>`); the SDK hands it `Box<dyn CachePort>`
+through the forwarding impl (5a), because its `Cache` switch picks the adapter at run time. It is crossed once per lint
+call, so `dyn` costs nothing measurable here. `query run` keeps nothing: it composes `discard()`, not `memory()`.
 
 ### 5e. Where each part of K and the tip goes
 | Code today | Goes to |
 |---|---|
 | K `load`, `publish`, `Writer`, `Reader`, `field`, the file form, `SCOPES` (about 220 lines) | here |
 | K `plan`, `remember`, `replay`, `execute`'s job split (about 400 lines) | inbound/lint |
-| K `dependencies_current`, `tree` (file reads), the stamp and content digest | outbound/corpus, called by lint |
+| K `dependencies_current` (file reads), the stamp and content digest | outbound/corpus, called by lint |
+| K `tree` (a walk of the whole tree into the scope key) | ADV: dropped; lint records the corpus's `observed` entries in `whole` and re-observes them (5c) |
 | K `build_identity`; the tip's build-id read (`stored.rs:446-458`) | the edge (decision 2) |
 | K `take_not_file_local` (the session reports it) | domain/programs (`Programs::cut`: a rule with no cut is file-local) |
 | the tip's four store files (2,949 lines) | not carried (decision 1) |
@@ -355,7 +379,7 @@ program is prepared. Crossed once per lint call (read, keep); scope and file loo
 | main `f4ae3bd802`, core `lint_store` | **21** (26 with variants), plus 24 in `values::domain::stores` | 10 gone (`ReadStore` and its 7 methods, `OldRowBatch` and its `read`), `stored` and `postcard` replaced; the rest renamed in |
 | tip `2a207464c`, the four store files | **160** declarations, no trait, plus the SDK's `Cache` (1 + 2 variants) | all 160 |
 | K `ba657e79b`, `kept.rs` | **1** (`files_evaluated`, bench-hooks) plus `Cache::Session` | the variant goes (decision 1) |
-| drafted | **31** (35 lines) | — |
+| drafted | **32** (36 lines; ADV: + the `Box` forwarding impl) | — |
 
 ## 6. Proof it brings
 **Carried as they are, restated against `CachePort`** (one case table, `fixtures/contract.rs`, run by `file`, `memory`
@@ -383,7 +407,9 @@ replayed answers equal a cold run's. Planted bug: replay `whole` on a partial hi
 **Missing, to write** (new port cases): another build's store reads empty; a keep beyond the adapter's limit drops the
 least recent scope; `discard` reads empty after a keep; two field lists differing only at a boundary give two keys
 (`["ab","c"]` against `["a","bc"]`); a record reads back field by field and a truncated record reads `None`; a keep is
-atomic (a reader opened before it sees the old snapshot). Planted bugs and the case that catches each: drop the length
+atomic (a reader opened before it sees the old snapshot); ADV: keeping the snapshot just read writes nothing (the
+file's modification time and inode stay), and a `Box<dyn CachePort>` over each adapter passes the whole case table.
+Planted bugs and the case that catches each: always write on keep -> the unchanged-keep case (ADV); drop the length
 prefix -> the boundary case; skip the checksum -> the damaged case; keep without fsync and rename -> the atomic case;
 drop the build -> the other-build case; evict the most recent -> the limit case. Not observable at the seam: that
 `keep` is on disk before the process exits (argued by fsync; the SDK test `a_lint_leaves_what_the_cache_keeps_on_disk_
@@ -395,10 +421,10 @@ From `perf-gains.tsv`, every row whose crate column names cache:
 | Row | State | Measured | What in the draft keeps it |
 |---|---|---|---|
 | 2 (bench composition in the product; the kept store holds the whole session) | live; defect | Django store 690 KB -> 290 MB, fastapi 53 MB, dagster 518 MB | The composition half is the SDK edge's (row 52) and untouched. The store half is the defect, and the draft removes it: no call takes a plan, a table or a frontier block, so the store holds findings per file and per scope (K: 0.84 to 3.7 MB on Python). Depends on: records only, decided by lint; the edge picks the mode (`Cache::None`/`At`) |
-| 10 (per-request hashing and a whole-call cache, `b640148be`) | live, unjustified | +600 M instructions; 205 of 46,831 calls reused | Keys are made only when `keeps()` is `Keeps`; one `KeyWriter` field per rule text (K hashes the text, not its debug form: warm 0.6 -> 0.02 s on fastapi, `ba657e79b9`). The whole-call memo is not kept between runs, so it is not here; inbound/lint keeps or drops it on its own measurement |
-| 14 (warm store: findings by file version, full hit before preparation) | live | unchanged rerun Django 62.0 -> 32.1 ms, dagster 104.5 -> 49.6 | `read` once, then scope and file look-ups before any program is prepared. A full hit prepares nothing only if the cross-file rules' answers are kept too: K runs them every rerun (Django 87 ms); `KeptScope.whole` holds them, replayed when every file key hits and the observed project files are current (section 5b', part of the draft since review B6). **Not measured**: decision 6 |
+| 10 (per-request hashing and a whole-call cache, `b640148be`) | live, unjustified | +600 M instructions; 205 of 46,831 calls reused | Keys are made only when `keeps()` is `Keeps`; one `KeyWriter` field per rule text (K hashes the text, not its debug form: warm 0.6 -> 0.02 s on fastapi, `ba657e79b9`). ADV: K hashes every rule's text into every request's scope key (`kept.rs:346-361`) and the request's other fields as `format!("{:?}")` (`:340-344`); under the draft lint makes one `KeptKey` per distinct rule text once per load and feeds its 16 bytes as one field to each scope key, and feeds the other fields as bytes, not debug text, so a call of many requests over one pack hashes each text once. The whole-call memo is not kept between runs, so it is not here; inbound/lint keeps or drops it on its own measurement |
+| 14 (warm store: findings by file version, full hit before preparation) | live | unchanged rerun Django 62.0 -> 32.1 ms, dagster 104.5 -> 49.6 | `read` once, then scope and file look-ups before any program is prepared (ADV: so the file keys, which need each file's bytes, are made before `load`; those reads are the scan's reads, not a second pass), and on an unchanged rerun `keep` writes nothing (5a; K `kept.rs:714`). A full hit prepares nothing only if the cross-file rules' answers are kept too: K runs them every rerun (Django 87 ms); `KeptScope.whole` holds them, replayed when every file key hits and the observed project files are current (section 5b', part of the draft since review B6). **Not measured**: decision 6 |
 | 48 (fused engine: compiled program cached, kept copies) | lost | compile 62.5% of a one-file run | nothing here: programs are never kept between runs (programs sheet decision 1 drops main's plan cache) |
-| 53 (findings-only kept cache, K) | parked: ba657e79b | fastapi 840 KB, 23 ms, 301 ms; Django 2.6 MB, 87 ms, 475 ms | this draft is K behind a port: the file key is scope, name, mode and content digest; only file-local programs are replayed (lint reads it from `Programs`); 8 scopes |
+| 53 (findings-only kept cache, K) | parked: ba657e79b | fastapi 840 KB, 23 ms, 301 ms; Django 2.6 MB, 87 ms, 475 ms | this draft is K behind a port: the file key is scope, name, mode and content digest; only file-local programs are replayed (lint reads it from `Programs`); 8 scopes. ADV: K's figures include its no-write on an unchanged store, its stat per file and its tree walk; the draft keeps the first (5a) and drops the other two (5c), so each warm cell should be at K's or below; not measured (decision 6) |
 
 **The gains this crate must make room for:** the small kept store (row 53) is the draft. The shared prepared plan is not
 this crate's. **What the draft does not reach:** the one-edit bars (Django 177 ms; K 475 ms). The remaining cost is the
@@ -438,7 +464,9 @@ CROSSED: per request
 - Layout words: none. No `Vec<Vec<u64>>`, table, column, row or plan type in any signature.
 - Crossed: `read` and `keep` once per lint call; `keeps` once per lint call; `Kept::scope` once per request and a map
   look-up per file, both on an owned value (no port call).
-- Generic or `dyn`: lint may hold `Arc<dyn CachePort>`; not a hot path.
+- Generic or `dyn`: ADV: lint is generic over `Ca`; the SDK fixes `Ca = Box<dyn CachePort>` (forwarding impl), crossed
+  once per lint call; not a hot path. `RecordReader`, `RecordWriter` and `KeyWriter::field` are concrete and `#[inline]`
+  (called per finding field from lint's crate).
 - Tastemaker: new `crate-cache` and `nu-hex-cache` entries; the two shared rules `one-cache-one-engine` and
   `digest-not-stamp-alone` apply as they are; the SDK spec's `ryo::linter::Cache` re-export stays.
 
@@ -454,7 +482,11 @@ CROSSED: per request
    executable's size and modification time (`kept.rs:463-475`: a stamp, which `digest-not-stamp-alone` forbids in
    spirit though its query would not see it). Why: a wrong identity replays another build's findings. What we get: one
    definition, made once. **My pick: the edge makes it once, the tip's way (build id, else blake3 of the executable),
-   and hands it to `file`.**
+   and hands it to `file`.** ADV, the cost: the edge makes it once per process, and a command-line run is one process,
+   so the fallback (`stored.rs:454`, the whole executable read and hashed) lands in every warm run; at tens of MB it
+   can exceed fastapi's whole 23 ms warm run. Recommend: require the build id (the workspace's link arguments emit it;
+   the gate fails a binary without one), keep the fallback only for a host that strips it, and time the warm cell with
+   the identity in (decision 6).
 3. **An unchanged rerun replays the cross-file rules too. Taken into the draft by review B6 (section 5b'), no longer
    optional; kept here so the project sheet's references hold.** Example: K runs the non-file-local rules on every rerun
    (`kept.rs:122`), so Django's warm run is 87 ms against the 32 ms bar. If every file key of a scope hits and the
@@ -500,6 +532,9 @@ CROSSED: per request
 - The stamp rules from `request_answers.rs` (`older_than`, both timestamps before the run's start) are named here, not
   drafted; the corpus sheet (now written) leaves them to this one as keeping policy. The draft keeps no stamp shortcut
   (section 5c), so no rule is needed yet; not agreed between the two sheets.
+- ADV: the adversarial review added three quotes (`kept.rs:714, 726`; none other) and re-checked them; it did not
+  measure anything, and the "observed entries instead of the tree walk" fix (5c) rests on the corpus sheet's
+  `observed` line, not on a trace of every existence check the project read makes.
 - `check-quotes.py` over this folder: 110 quotes, 0 failures. `check-graph.py`: no failure from this sheet (four from
   other sheets naming crates with no sheet yet). `check-types.py`: this listing's only clash is the variant
   `CacheError::Unreadable` against variants of ryoql and corpus (the script counts enum variants as types). `check-ledger.py`

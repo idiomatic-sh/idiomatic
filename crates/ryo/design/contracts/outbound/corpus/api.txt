@@ -9,32 +9,37 @@
 # No layout word and no I/O type (`std::fs::Metadata`, `std::io::Error`) in any signature.
 # Not agreed by the owner. Reviewed in review.md. Revised after review.md (28 Nov): `GlobSchemaError` defined here and
 # `GlobError` folded into it, `Glob` opaque with `TryFrom<&str>` (B1); decision 1 tied to B10.
+# Adversarial review (28 Nov): a listed inventory makes no syscall (row 51), the listing is an argument of `inventory` so one
+# corpus value serves a call's requests over one root, both factories return one `CorpusAdapter`, `observe_entry` is borrowed in
+# and `Copy` out, `Missing` keeps the host's text, `Glob` reads back; see adversarial-review.md. Lines changed by it carry
+# "ADV" in their tag.
 
 # ---- 1. the port: the files a request covers, as the disk or the caller has them ----
 pub trait ryo_corpus::CorpusPort: Send + Sync  [main]
-pub fn ryo_corpus::CorpusPort::inventory(&self) -> Result<ryo_corpus::CorpusInventory, ryo_corpus::CorpusError>  [changed: behaviour only: each entry now carries its full `Stamp` (identity included) and a listed file that is not there is `CorpusInput::Missing`, so no caller stats a listed file again (perf rows 50, 51)]
-pub fn ryo_corpus::CorpusPort::observe_entry(&self, &ryo_language::FilePath) -> ryo_language::EntryObservation  [changed: behaviour only: memoised for the life of the corpus value, which is the tip's `Environment::physical` memo; files and the project ask the disk once per path]
+pub fn ryo_corpus::CorpusPort::inventory(&self, ryo_corpus::CorpusListing) -> Result<ryo_corpus::CorpusInventory, ryo_corpus::CorpusError>  [changed: ADV: main's `inventory(&self)` with the listing fixed by the factory; the listing is now the argument (moved into the entries, no copy) so one corpus value serves every request of a call over one root and given files, as the tip's root id does; a walked entry carries the walk's `Stamp`, a listed entry none and no syscall is made for it (perf row 51); absence comes from `read`]
+pub fn ryo_corpus::CorpusPort::observe_entry(&self, ryo_language::SourcePath<'_>) -> ryo_language::ObservedEntryState  [changed: ADV: main's `observe_entry(&self, &FilePath) -> EntryObservation`; borrowed in and `Copy` out, so a lookup through `FileProject::entry(&Path)` allocates nothing; a given path answers `File`, a prefix of one `Directory` (the tip's `Environment::entry`), else one disk lookup per path for the life of the corpus value, in a `Mutex`ed map shared by the workers (the tip's `Environment::physical`)]
 pub fn ryo_corpus::CorpusPort::observed(&self, &mut Vec<ryo_language::EntryObservation>)  [changed: the tip's `Environment::observed(&self, read: impl FnMut(&Path, ObservedEntryState))`: every entry `observe_entry` asked the disk about, for the kept store's proof]
-pub fn ryo_corpus::CorpusPort::read(&self, &ryo_corpus::CorpusEntry) -> Result<ryo_corpus::FileVersion, ryo_corpus::CorpusError>  [changed: main's `read(&self, entry: &CorpusEntry, into: &mut FileBytes) -> Result<(), CorpusError>`; returns the bytes shared (`Arc<[u8]>`, as the tip's `versions` holds them) with the stamp the read saw]
+pub fn ryo_corpus::CorpusPort::read(&self, &ryo_corpus::CorpusEntry) -> Result<ryo_corpus::FileVersion, ryo_corpus::CorpusError>  [changed: main's `read(&self, entry: &CorpusEntry, into: &mut FileBytes) -> Result<(), CorpusError>`; returns the bytes shared (`Arc<[u8]>`, as the tip's `versions` holds them) with the stamp of the read's one `fstat` (ADV: the only stamp a listed file gets)]
 pub fn ryo_corpus::CorpusPort::stat(&self, &ryo_language::FilePath) -> Result<ryo_corpus::PathStat, ryo_corpus::CorpusError>  [main]
 
 # ---- 2. path globs: which listed files a rule covers ----
 pub trait ryo_corpus::PathGlobsUseCase: Send + Sync  [changed: execution's `MatchingPort` (2 methods) and matching's three path-glob methods (`compile_globs`, `parse_glob`, `match_globs`) as one trait; the SDK's private `PathFilter` is its implementation]
 pub fn ryo_corpus::PathGlobsUseCase::compile(&self, &[ryo_corpus::Glob]) -> Result<ryo_corpus::PathGlobs, ryo_corpus::GlobSchemaError>  [changed: main `MatchingPort::compile(&self, globs: &[Glob]) -> Result<GlobsMatcher, MatchingError>`; the answer is a concrete value, not `Arc<dyn Matching>`]
 pub fn ryo_corpus::PathGlobsUseCase::parse(&self, &ryo_corpus::Glob) -> Result<(), ryo_corpus::GlobSchemaError>  [changed: main `MatchingPort::parse(&self, glob: &Glob) -> Result<(), MatchingError>`; the error is the path glob's own]
-pub fn ryo_corpus::PathGlobsUseCase::select(&self, &[ryo_language::FilePath], &[&ryo_corpus::PathGlobs], &ryo_corpus::PathGlobs, &mut Vec<ryo_corpus::ListedNumber>)  [changed: the tip SDK's `CallCache::files(&mut self, key, request: &PathFilter, include: &PathFilter, exclude: &PathFilter)` without its memo: over a sorted listing, every set of `all_of` and none of `none_of`; literal sets probe the listing, prefixed patterns search ranges of it]
+pub fn ryo_corpus::PathGlobsUseCase::select(&self, &[ryo_language::FilePath], &[&ryo_corpus::PathGlobs], &ryo_corpus::PathGlobs, &mut Vec<ryo_corpus::ListedNumber>)  [changed: the tip SDK's `CallCache::files(&mut self, key, request: &PathFilter, include: &PathFilter, exclude: &PathFilter)` without its memo: over a sorted listing, every set of `all_of` and none of `none_of`; literal sets probe the listing, prefixed patterns search ranges of it; ADV: an empty `all_of` set admits every path and an empty `none_of` set none (the tip's `matches(path, empty_matches)`)]
 
 # ---- 3. the types those calls name (data only; no constructor, no inherent impl) ----
-pub struct ryo_corpus::CorpusEntry { pub path: ryo_language::FilePath, pub stamp: ryo_corpus::Stamp }  [changed: main's `{ executable, path, size, modified }` (values::files); size, date and executable mode folded into `Stamp` with the identity and the change time]
+pub struct ryo_corpus::CorpusEntry { pub path: ryo_language::FilePath, pub stamp: Option<ryo_corpus::Stamp> }  [changed: main's `{ executable, path, size, modified }` (values::files); size, date and executable mode folded into `Stamp` with the identity and the change time; ADV: `None` for a listed file nothing has looked at (main's own rule: no fabricated metadata), `Some` from a walk, a `stat` or a given file]
+pub struct ryo_corpus::CorpusAdapter  [new: ADV: opaque; what both factories return (the ignore or the memory adapter inside), so an edge's one closure can make a corpus for a `Given` request and for a disk request; one match per call]
+impl ryo_corpus::CorpusPort for ryo_corpus::CorpusAdapter  [new: ADV]
 pub enum ryo_corpus::CorpusError  [main]
-pub enum ryo_corpus::CorpusError::Missing { path: Box<str> }  [new]
+pub enum ryo_corpus::CorpusError::Missing { path: Box<str>, reason: Box<str> }  [new: ADV: `reason` is the host's text, which the tip keeps for a missing file (`ReadFailed { reason, missing }`) and a refusal prints; written like `Unreadable`]
 pub enum ryo_corpus::CorpusError::TooLarge { path: Box<str>, size: ryo_corpus::FileSize }  [changed: `path: String` becomes `Box<str>`]
 pub enum ryo_corpus::CorpusError::Unreadable { path: Box<str>, reason: Box<str> }  [changed: `path`, `reason` `String` become `Box<str>`; a file that is not there is no longer `Unreadable` but `Missing`]
 pub enum ryo_corpus::CorpusError::Unstable { path: Box<str> }  [changed: `path: String` becomes `Box<str>`]
 pub struct ryo_corpus::CorpusFile { pub executable: ryo_corpus::ExecutablePermission, pub path: ryo_language::FilePath, pub bytes: std::sync::Arc<[u8]> }  [changed: main's `bytes: FileBytes` (a `Vec<u8>`) becomes shared bytes, so a given file is handed out without a copy, as the tip's `Source::provided`]
 pub enum ryo_corpus::CorpusInput  [main]
 pub enum ryo_corpus::CorpusInput::Available(ryo_corpus::CorpusEntry)  [main]
-pub enum ryo_corpus::CorpusInput::Missing { path: ryo_language::FilePath }  [new]
 pub enum ryo_corpus::CorpusInput::ReadFailed { entry: ryo_corpus::CorpusEntry, reason: ryo_corpus::InputReadFailure }  [main]
 pub enum ryo_corpus::CorpusInput::Unreadable { path: ryo_language::FilePath, reason: ryo_corpus::InputReadFailure }  [main]
 pub struct ryo_corpus::CorpusInventory(pub Vec<ryo_corpus::CorpusInput>)  [main]
@@ -51,6 +56,9 @@ pub struct ryo_corpus::FileSize(pub u64)  [main]
 pub struct ryo_corpus::FileVersion { pub bytes: std::sync::Arc<[u8]>, pub stamp: ryo_corpus::Stamp }  [new]
 pub struct ryo_corpus::Glob  [changed: main's `values::files::Glob(pub Box<str>)` takes the tip SDK's shape `Glob(pub(super) Box<str>)`: the field is private and a glob is made only through `TryFrom<&str>`, so a bad one is refused where it is made (sdk decision 5)]
 pub struct ryo_corpus::GlobSchemaError { pub glob: Box<str>, pub reason: Box<str> }  [changed: the tip SDK's public `GlobSchemaError { glob: String, reason: String }` moved here with `Box<str>` fields (review B1: the SDK re-exports it from corpus); it is main's `MatchingError::BadGlob { glob, reason }`, so it is also the error of `PathGlobsUseCase::{compile, parse}`, in place of the first draft's `GlobError` (one concept, one name); `InvalidRegex` cannot come from a path glob and is not carried]
+impl core::convert::AsRef<str> for ryo_corpus::Glob  [perf: ADV: the tip SDK's; the compile, lint's keys and Tastemaker's messages read the text back]
+impl core::fmt::Display for ryo_corpus::Glob  [perf: ADV: the tip SDK's (the text as written)]
+impl core::fmt::Display for ryo_corpus::GlobSchemaError  [perf: ADV: the tip SDK's message "`{glob}` is not a glob: {reason}", with `std::error::Error`]
 pub struct ryo_corpus::InputReadFailure(pub Box<str>)  [main]
 impl core::convert::TryFrom<&str> for ryo_corpus::Glob  [perf: the tip SDK's `impl TryFrom<&str> for Glob` with `type Error = GlobSchemaError`, which parses the text as a path glob]
 pub struct ryo_corpus::ListedNumber(pub u32)  [new]
@@ -60,17 +68,18 @@ pub enum ryo_corpus::PathStat  [main]
 pub enum ryo_corpus::PathStat::Found(ryo_corpus::CorpusEntry)  [main]
 pub enum ryo_corpus::PathStat::Missing  [main]
 pub struct ryo_corpus::SkippedDirectories(pub Vec<Box<str>>)  [main]
-pub struct ryo_corpus::Stamp { pub identity: Option<ryo_corpus::FileIdentity>, pub size: ryo_corpus::FileSize, pub modified: ryo_corpus::Nanoseconds, pub changed: ryo_corpus::Nanoseconds, pub executable: ryo_corpus::ExecutablePermission }  [changed: three stamps today as one: main's adapter-private `Stamp { size, written, changed }`, the tip store's `Stamp { device, inode, length, mode, modified, changed }`, and main's `CorpusEntry { size, modified, executable }`; `identity` is `None` for a file given as text]
+pub struct ryo_corpus::Stamp { pub identity: Option<ryo_corpus::FileIdentity>, pub size: ryo_corpus::FileSize, pub modified: ryo_corpus::Nanoseconds, pub changed: ryo_corpus::Nanoseconds, pub executable: ryo_corpus::ExecutablePermission }  [changed: three stamps today as one: main's adapter-private `Stamp { size, written, changed }`, the tip store's `Stamp { device, inode, length, mode, modified, changed }`, and main's `CorpusEntry { size, modified, executable }`; `identity` is `None` for a file given as text; ADV: a given file's stamp is made once, when the corpus value is made (main hashed its bytes on every `inventory` and `stat`)]
 
 # ---- 4. how it is built (called only by an edge) ----
 pub fn ryo_corpus::factory::globset() -> impl ryo_corpus::PathGlobsUseCase  [changed: main `execution::outbound::matching::factory::globset() -> impl MatchingPort`]
-pub fn ryo_corpus::factory::ignore(ryo_language::RootPath, ryo_corpus::CorpusListing, Vec<ryo_corpus::CorpusFile>, ryo_corpus::SkippedDirectories) -> impl ryo_corpus::CorpusPort  [main]
-pub fn ryo_corpus::factory::memory(Vec<ryo_corpus::CorpusFile>, ryo_language::GivenProjectInventory) -> impl ryo_corpus::CorpusPort  [main]
+pub fn ryo_corpus::factory::ignore(ryo_language::RootPath, Vec<ryo_corpus::CorpusFile>, ryo_corpus::SkippedDirectories) -> ryo_corpus::CorpusAdapter  [changed: ADV: main's `ignore(root, listing, beside, skipped) -> impl CorpusPort`; the listing moves to `inventory`; one value per distinct (root, given files) per call]
+pub fn ryo_corpus::factory::memory(Vec<ryo_corpus::CorpusFile>, ryo_language::GivenProjectInventory) -> ryo_corpus::CorpusAdapter  [changed: ADV: main's, returning `CorpusAdapter`; files indexed by path (main scanned the list on every `read` and `stat`)]
 
 # ---- 5. test support, behind the `fixtures` feature (not a public promise; the gate's listing marks it) ----
 pub fn ryo_corpus::fixtures::contract::check(&impl ryo_corpus::CorpusPort)  [main]
 pub fn ryo_corpus::fixtures::globs::check(&impl ryo_corpus::PathGlobsUseCase)  [changed: main `execution::outbound::matching::fixtures::contract::check(adapter: &impl MatchingPort)`]
 pub struct ryo_corpus::fixtures::fake::CorpusFake  [main]
+pub struct ryo_corpus::fixtures::fake::PathGlobsFake  [changed: ADV: main's `execution::outbound::matching::fixtures::fake::MatchingFake`, restored (deleted at 35b6eaf0cf because nothing called it; decision 4)]
 
 # NO LONGER PUBLIC
 # On main (f4ae3bd802) the concept has 38 public items in three homes (core::outbound::corpus 11, execution::outbound::matching 6,
@@ -89,7 +98,6 @@ pub fn ryo_values::domain::files::constants::separator() -> &'static str  -- pri
 pub struct ryo_values::domain::files::types::FileNumber(pub u32)  -- not this concept and named by nothing outside `values` at the tip; `ryo_relations::FileId` is the run's file number
 pub struct ryo_values::domain::files::types::SourceView<'a>(pub &'a [u8])  -- not this concept (line starts for findings, core's `finish` and lint's `coordinates`); to inbound/lint, not checked
 pub trait ryo_execution::outbound::matching::interface::MatchingPort  -- replaced by `PathGlobsUseCase`
-pub struct ryo_execution::outbound::matching::fixtures::fake::MatchingFake  -- main only (deleted at 35b6eaf0cf); the globs have one implementation and no fake is needed
 pub fn ryo_execution::outbound::matching::fixtures::contract::answer(..)  -- private to the globs contract
 pub trait ryo_matching::inbound::use_cases::matching::interface::MatchingUseCase::{compile_globs, parse_glob, match_globs}  -- 3 of 11 methods: here, private; the other 8 to domain/operators (its sheet)
 pub struct ryo_matching::inbound::use_cases::matching::types::{CompiledGlobs, GlobHits, GlobPattern}  -- private to `PathGlobs`
@@ -98,7 +106,7 @@ pub const ryo_core::outbound::corpus::fixtures::contract::CASES  -- private to t
 # On the tip, the concept's other homes, which this crate replaces (all `pub` today, none a contract):
 pub fn ryo_executor::check_session::versions<'s>(..) -> Vec<Version<'s>>  -- `std::fs::read` and the inode key: `CorpusPort::read` and `Stamp.identity`; the slot grouping stays with execute
 pub struct ryo_executor::check_session::{Version, ReadFailed}  -- `FileVersion` and `CorpusError::{Missing, Unreadable}`
-pub fn ryo_executor::check_session::Source::is_absent(&self) -> bool  -- with `SEEN_UNKNOWN`, `SEEN_PRESENT`, `SEEN_MISSING` and `Source::seen`: `CorpusInput::Missing` and `CorpusError::Missing`
+pub fn ryo_executor::check_session::Source::is_absent(&self) -> bool  -- with `SEEN_UNKNOWN`, `SEEN_PRESENT`, `SEEN_MISSING` and `Source::seen`: `CorpusError::Missing` from the read (ADV: no inventory variant)
 pub enum ryo_executor::check_session::project::Authority  -- `Given` is the memory adapter, `Disk` the ignore adapter; `observe` is `CorpusPort::observe_entry`
 pub struct ryo_executor::check_session::project::Environment  -- its memo is the corpus value's; its `impl FileProject` moves to application/execute (sheet decision 1)
 pub struct ryo_executor::check_session::replay::stored::request_answers::Stamp  -- `ryo_corpus::Stamp`; its hashing stays with outbound/cache

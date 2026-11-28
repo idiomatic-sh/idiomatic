@@ -3,6 +3,9 @@ STATUS: drafted (28 Nov; not reviewed, not agreed)
 Revised after review.md (28 Nov): `query run` prints the finished table inbound/lint answers and shapes nothing (B8), it
 asks validate to word an `Unrunnable` rule (review B), `query validate` hands validate the language port, and decision 3
 records the review's recommendation to cut the surface with a new cli spec version.
+Adversarial review (28 Nov): `query run` composes `ryo_cache::discard()` not `memory()`, one shared scheduler, the
+store's `Stores::new()` with per-job worker counts, validate (not lint) takes ryoql's check, an `Unrunnable` id is
+the query's place from 1, and `LintError`'s `#[non_exhaustive]` keeps one wildcard arm (decision 6); lines marked ADV.
 
 Folder today `crates/ryo/cli`; package `idiomatic-sh-ryo`; library `ryo_cli`; binary `ryo`. Bead ryo-fmx3.1.13.23.4.22.
 Revisions: MAIN = f4ae3bd802 (release 0.2.0), TIP = 2a207464c (build 139), B133 = f0219b3b3 (not needed on this sheet).
@@ -206,24 +209,58 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   ```
   let report = lint.rows(ryo_lint::RunRequest { root, queries, limit }, &ryo_lint::memory::sysinfo(budget))?;  @new
   ```
-  where `lint` is a `ryo_lint::LintUseCaseImpl` the command's own `composition.rs` builds from `ryo_lint::LintParts`
-  (the factories listed at the end of api.txt: `ryo_programs::LoadUseCaseImpl` over ryoql's parse, plan's lowering and
-  operators' plan; `ryo_screen::Screen`; `ryo_execute::ScanUseCaseImpl`; `ryo_project::CrossFileUseCaseImpl`;
-  a corpus factory closure over `ryo_corpus::factory::ignore` with the build's skipped directories (lint's `LintParts`
-  takes the corpus as a per-request factory, review B7) and `globset`; `ryo_cache::memory()`, since `query run` keeps nothing; `ryo_scheduler::rayon`
-  with `workers_to_start(WorkersAsked(0), edge.machine)`; one `ryo_store::Stores` per call with the call's worker count;
-  `ryo_ryoql::CheckUseCaseImpl`). This is main's shape (main composition.rs:23-91) on the new crates. The command builds
-  nothing of the table: `rows` answers the finished `RunReport` (columns, rows, unread, total, shown; review B8). When
-  `rows` answers `LintError::Unrunnable { id, .. }`, the command asks its composed `ryo_validate::ValidateUseCaseImpl`
-  for the spanned refusal and reports it as `LintError::Rule { id, error }`, as the SDK does (review B: lint answers
-  `Unrunnable`, the edge asks validate; validate decision 3). `--limit`'s default is lint's `RowLimit::DEFAULT`, the
-  value unchanged (20), defined once with the table it limits:
+  where `lint` is a `ryo_lint::LintUseCaseImpl` the command's own `composition.rs` builds from `ryo_lint::LintParts`,
+  ADV: field by field (every type fixed at compile time, no `dyn` but ryoql's two ports, crossed per parse):
+  `languages` the one list (decision 4); `load` = `ryo_programs::LoadUseCaseImpl::new(ParseUseCaseImpl::new(winnow),
+  LowerUseCaseImpl::new(CompareUseCaseImpl::new()), PlanUseCaseImpl::new())`; `screen` = `ryo_screen::Screen::default()`;
+  `scan` = `ryo_execute::ScanUseCaseImpl::new(Screen::default(), RunUseCaseImpl::new())`; `cross_file` =
+  `ryo_project::CrossFileUseCaseImpl::new(languages, Arc::clone(&scheduler))`; `corpus` = the closure
+  `move |root, given| match root { Some(root) => ryo_corpus::factory::ignore(root.clone(), given, skipped.clone()),
+  None => ryo_corpus::factory::memory(given, GivenProjectInventory::default()) }` (lint's `Cf` as its adversarial review
+  left it: `Option<&RootPath>`, the listing goes to `CorpusPort::inventory`; `query run` is always walked, so only the
+  `Some` arm runs; the skips are `edge.skipped`, the store directory among them as today);
+  `globs` = `ryo_corpus::factory::globset()`; `cache` = `ryo_cache::discard()`, since `query run` keeps nothing (the
+  tip's `Cache::None`; main's SDK maps it so, and the cache sheet says `query run` composes `discard()`):
+  ```
+  let linter = sdk::Linter::new(languages, pool.clone(), sdk::Cache::None);  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:69
+  None => Arc::new(lint_store::factory::discard()),  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/composition.rs:117
+  ```
+  `scheduler` = `Arc::clone(&scheduler)` where `scheduler = Arc::new(ryo_scheduler::rayon(workers))` is built ONCE and
+  shared with `cross_file` through scheduler's `impl SchedulerPort for Arc<P>` (two `rayon(..)` calls would start two
+  pools; main built one, the tip one `WorkerPool`):
+  ```
+  Arc::new(scheduler::factory::rayon(started)),  @f4ae3bd802:crates/ryo/cli/src/resources/query/run/composition.rs:84
+  &ryo_sdk::linter::WorkerPool::from(ryo_sdk::linter::Workers(workers)),  @2a207464c:crates/ryo/cli/src/resources/query/run/command.rs:52
+  ```
+  `workers` = `workers_to_start(WorkersAsked(0), edge.machine)`; `stores` = `move |active| stores.worker(active)` over
+  one `ryo_store::Stores::new()` (it takes nothing: lint hands each job's active worker count, store review S3, perf
+  row 54; lint's `St: Fn(WorkerCount) -> S`, as its adversarial review left it). `composition.rs` returns
+  `impl LintUseCase` built inside one function, so no closure type is named (lint review: edges may also box it;
+  one `rows` call per process either way). This is main's shape (main composition.rs:23-91) on the new crates. The command builds nothing of the table: `rows` answers the finished
+  `RunReport` (columns, rows, unread, total, shown; review B8). ADV: when `rows` answers `LintError::Unrunnable { id, .. }`,
+  the command finds the query by `id`, the query's place from 1 (as the tip numbers them), and asks its composed
+  `ryo_validate::ValidateUseCaseImpl::new(CheckUseCaseImpl::new(winnow, catalog::language), LowerUseCaseImpl::new(..),
+  languages)` with `ValidateRequest { observations: [], text: that query, hosted: [] }`; a `Refused` or `Uncompilable`
+  answer becomes `LintError::Rule { id, error }`, an `UnknownKind` (no `RefusedQuery`) leaves `Unrunnable` as it is,
+  as the SDK does (review B; validate decision 3). So the command keeps a clone of the queries it moves into `RunRequest`.
+  ```
+  let id = (place + 1).to_string();  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:33
+  ```
+  `ryo_ryoql::CheckUseCaseImpl` is validate's part, not `LintParts`' (the earlier draft listed it among lint's parts).
+  `--limit`'s default is lint's `RowLimit::DEFAULT`, the value unchanged (20), defined once with the table it limits;
+  ADV: written `default_value_t = ryo_lint::RowLimit::DEFAULT.0` over a `usize` field (clap needs a `Display` and
+  value-parsed type; `RowLimit` is neither), the tip's `u64` field becoming `usize` as `RowLimit(pub usize)` is:
   ```
   pub const DEFAULT_LIMIT: u64 = 20;  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/constants.rs:4
   ```
 - Three `impl Remedy` lines: one for `ryo_lint::LintError` in place of core's dead `LintError` and the SDK's `RunError`;
   `ryo_validate::ValidateError` and the four `ryo_describe` errors in place of core's. The `Remedy` trait and its
-  no-wildcard rule are unchanged.
+  no-wildcard rule are unchanged. ADV: except for `LintError`: it is the SDK's `#[non_exhaustive]` enum, so a match
+  outside lint needs one `_` arm, as the tip's `RunError` impl has (decision 6):
+  ```
+  _ => Next::Report,  @2a207464c:crates/ryo/cli/src/outcome/remedy.rs:96
+  #[non_exhaustive]  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/errors.rs:10
+  ```
 - `linked` (`[new]`, feature `fixtures`): `pub fn linked() -> ryo_language::Languages  @new`, the one list of the
   languages this build links, replacing `linked_connections` and `linked_sdk` (decision 4).
 
@@ -275,13 +312,16 @@ Rows of `perf-gains.tsv` whose crate column names cli: 37 and 52.
   ```
   KEPT BY: `main.rs` moves path-only; the cli spec's `cli-main` template requires these statics on both sides (a main
   without them is a `cli-main#template` finding, cli spec 0.13.0 CHANGELOG line 49). The pools (columns, tables,
-  per-file buffers) are the store's; the command line hands the store the call's worker count through `LintParts` and
-  nothing else.
+  per-file buffers) are the store's; ADV: the command line hands lint one `Stores::new()` and the closure
+  `move |active| stores.worker(active)`, and lint opens each store on the job's own thread with that job's active
+  worker count (store review S3), so tables are released on the worker that made them and the share is the tip's. The
+  earlier draft's "one `Stores` per call with the call's worker count" divided by the wrong count (row 54).
 - **Row 52** (Tastemaker's check: teardown skipped by forgetting the composed services after the output; CPU 52.4 ->
   29.7 s). Its files are Tastemaker's command line and adapter, not Ryo's: Ryo's command line has no `mem::forget` or
   `process::exit` today (grep of `crates/ryo/cli` at the tip). KEPT BY / ROOM: each command composes its own use case
   inside its own `composition.rs` and drops it when `run` returns, so forgetting it after the answer is written would
-  land in this crate alone. `query run` composes `ryo_cache::memory()`, so nothing waits on a teardown to reach disk
+  land in this crate alone. ADV: `query run` composes `ryo_cache::discard()` (the earlier draft's `memory()` would keep
+  every record in the process for nothing), so nothing waits on a teardown to reach disk
   (lint's contract: every record on disk before `lint` returns). Not proposed now: not measured for `ryo`.
 - **Aim 3, the history.** Under this draft the changes of section 10.3 that would have landed inside the command line
   alone: the binary's allocator (row 37's `main.rs` part), and a teardown skip like row 52's. The 26 Nov move of
@@ -360,7 +400,19 @@ CROSSED: per request
    `skipped()` (:97), all written by `build.rs`. Why: three lists of one thing, two of them public for tests. What we get:
    one `connections()` building `ryo_language::Languages`, the skips read from each connection's walk engine
    (`WalkEngine::skips`, outbound/language api.txt line 95), one test-support function `linked()`. My pick: one list;
-   `build.rs`'s generated text changes with it.
+   `build.rs`'s generated text changes with it. ADV: `LanguagePort` is implemented for `Languages` only, and `query run`
+   hands a port to lint (`LintParts.languages`), project and validate; until the language listing adds
+   `impl LanguagePort for Arc<L>` (as scheduler has for `Arc<P>`; Needs other sheets) the composition calls
+   `connections()` once per consumer, three times per `query run`, once per process.
+6. **ADV: `ryo_lint::LintError` keeps the SDK's `#[non_exhaustive]`, or not.** Example: the tip's
+   `impl Remedy for ryo_sdk::query::RunError` ends in `_ => Next::Report` (remedy.rs:96) because `RunError` is
+   `#[non_exhaustive]` (sdk query/run/errors.rs:7); the SDK's `LintError` is too (lint/errors.rs:10), and the SDK
+   re-exports lint's. Why: `remedy.rs` denies `clippy::wildcard_enum_match_arm` so a new variant does not compile until it
+   has a next step; a non-exhaustive foreign enum cannot be matched without a wildcard, so that guarantee is lost for the
+   one error `query run` ends with. What we get: exhaustive, the command line names all 17 variants and a new one fails
+   its build, but SDK users lose additive variants; non-exhaustive, SDK users keep them and the command line keeps one
+   `_ => Next::Report` arm. My pick: keep `#[non_exhaustive]` (a published SDK type) and the one arm, as at the tip;
+   `remedy_test.rs` names every variant known today so a new one shows as `Report` in review.
 5. **Where the replay suite lives.** Example: 61 tests in `tests/replay/` that lint through `ryo_sdk::Linter` (111 SDK
    paths), placed in the command line by the cli spec's `replay-suite` template (the same entry at 0.13.0 not checked):
    ```
@@ -386,7 +438,8 @@ CROSSED: per request
   no Ryo crate).
 - The replay suite's 61 tests one by one: counted, and their crate paths counted, not read.
 - Whether `ryo_store::Stores` implements `ryo_table::TablePort` as `LintParts` needs: the store sheet's claim; UNPROVEN
-  until the table spike passes.
+  until the table spike passes. ADV: the store's `Store` is not `Send` by design (store review S4); lint's adversarial
+  review dropped the `Send` bound, so the composition type-checks on paper; not compiled.
 - The review's count for this crate is 122 (its `pub`/`impl` lines above `# NO LONGER PUBLIC`, which include the 24
   modules and enum variants); this sheet counts 58 items and 24 modules. Not reconciled line by line.
 - Whether `LintUseCase::rows`'s table, built from `Programs::emit` rather than the SDK's second heading check, matches

@@ -1,13 +1,18 @@
 # domain/programs
 STATUS: drafted (28 Nov; reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.9.
 Revised after review.md (28 Nov): `RuleEmit` renamed `BoundEmit` (B3), plan's names now defined there (`RuleCut`; `KindVocabulary` with relations), `RuleReads.hosted` answers what main's `ProducerPartitions` did (D, row 72), `EnginePort` handed to benchmarks, decision 5 reworded against "two descriptions of a language" (C), and the aim-3 list added.
+Adversarial review (28 Nov): load could not be built from plan's and operators' drafted calls as written (rule ids,
+per-rule refusals, relation numbering, several packs), so rule identity, observations and load-time refusals now use
+plan's types, `reads` covers an unclaimed file, the cut's keys and shared outputs are bound at load (`crossings`), and
+the calls load needs from plan and operators are listed in `adversarial-review.md`. Lines it changed are marked [ADV].
 
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. "X" below is `crates/ryo/crates/executor/src` at TIP.
 Every quote is one line, two spaces, `@rev:path:line`; section 11 gives how many were re-checked and how.
 Types borrowed from other sheets: `table` (`Shape`, `ColumnNumber`), `symbols` (`FrozenDictionary`), `relations`
 (`Relation`, `RelationName`, `HostedRelation`), `operators` (`PlanUseCase`, `PhysicalPlan`, `RuleOrdinal`, `PlanNodeId`,
 `Demand`, `PlanConstant`, `OperatorFault`), `ryoql` (`ParseUseCase`, `FragmentText`, `RuleText`, `ObservationName`).
-From `plan`: `LowerUseCase`, `RuleCut` (on its listing since the review round). One language's kind vocabulary is
+From `plan`: `LowerUseCase`, `RuleCut`, and [ADV] `RuleId`, `RuleRole`, `ContextObservation`, `PlanError`. Lines naming
+`ryo_table` types are UNPROVEN: the table spike failed (COMMON item 2) [ADV]. One language's kind vocabulary is
 `ryo_relations::KindVocabulary`, beside `KindVocabularies` (plan sheet 5d: plan, above relations, cannot define the
 element of a relations type; review B1 listed it under plan).
 
@@ -197,8 +202,8 @@ let program = self.batch.prepared_rule(query.clone(), &parameters);  @2a207464c:
   lower and names each one it refuses"); (3) one contract for the concept: the tip's is five places and 42 pub items.
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
-`api.txt` beside this sheet: **29 public items** (1 trait, 1 method, 7 inherent functions, 17 structs, 3 enums) plus 13
-variants and 5 impl lines. Appendix A 3.7's claim, checked:
+`api.txt` beside this sheet: **31 public items** (1 trait, 1 method, 8 inherent functions, 18 structs, 3 enums) plus 10
+variants and 5 impl lines [ADV: was 29 and 13]. Appendix A 3.7's claim, checked:
 - `LoadUseCase::load(rules: SelectedRules<'_>, given: LoadGiven<'_>, kinds: &KindVocabulary) -> Result<..>` assumed
   rules arrive as compiled plans (`SelectedRule { plan: &Plan, .. }` at B133). Wrong for the tip: nothing compiles
   before load any more; load must take texts and call parse and lower itself. Corrected: `LoadRequest` of texts.
@@ -223,6 +228,7 @@ pub trait LoadUseCase: Send + Sync {                                       @new 
 }
 pub struct LoadUseCaseImpl<P, L, O>;                                       // P: ryoql ParseUseCase, L: plan LowerUseCase, O: operators PlanUseCase
 impl<P, L, O> LoadUseCaseImpl<P, L, O> { pub fn new(parse: P, lower: L, plan: O) -> Self; }
+// [ADV] impl LoadUseCase for it needs P: Send + Sync and O: Send: ryoql's ParseUseCase states neither, operators' PlanUseCase only Sync
 ```
 B133's trait and its answer, quoted:
 ```
@@ -242,6 +248,17 @@ symbols: intern every constant and every linked language's fixed names into one 
 `plan` over the whole lowered plan with that layer (shapes, gates, prepared kernels, bound tests, compiled patterns:
 rows 21, 22, 30, 32, 41 in operators' sheet); then, per rule and per language, `RuleReads` from the plan's demands and
 the language's `Supply`. Nothing is filled later: no `OnceLock`, no `Mutex`, no `Rc` (row 13).
+[ADV] In calls, with the drafted signatures: `ParseUseCase::parse(&PackTexts)` per pack (it takes owned texts, so load
+copies each pack's texts once: a few hundred strings per call, off every per-file path); `LowerUseCase::lower` once
+over every pack, building plan's `PackRule { rule, program, role }` from `RuleSource.rule`/`.role` and plan's
+`RuleContext` from the rules' `parameters` and `observes`; `LowerUseCase::logical(&plan)`; a `Dictionary` from
+`FrozenDictionary::default().layer()`, the linked languages' `KindVocabulary.fixed` reserved first, then
+`PlanUseCase::plan(&logical, &mut dictionary)`; each `CrossingKey.text` of every cut interned (`crossings`); `freeze`.
+What load needs from those calls that their sheets do not yet give (adversarial-review.md, "Needs other sheets"):
+plan's `lower` over several packs into one plan; `unknown_kind` per rule, not per plan; `logical` saying which
+`Relation` each `RelationInput` is and that a plan step's number is its `PlanNodeId` and a rule's position its
+`RuleOrdinal`; operators' `plan` naming the rules a fault refuses instead of failing the whole load, and a per-rule
+(or per-node) demand read beside the plan-wide `demands()`. Until they exist the load is not buildable as one call.
 - **Infallible.** Every failure is one rule's (`refused`) or one rule's on one language (`reads` answers `Err`). B133's
   whole-load errors were the pack's three (the pack is gone: "we aren't shipping rule packs, w'er enot precompliing")
   and `Vocabulary` (a language's fixed names), which the tip checks where the language is linked (`CheckedNames` in
@@ -254,7 +271,9 @@ the language's `Supply`. Nothing is filled later: no `OnceLock`, no `Mutex`, no 
 - `PackSource { fragments, rules }`: one module catalog and its rules. The tip groups by `Query.modules` and lowers a
   group together only if it has two or more rules and no observations (`check_session.rs:317`, `:327`); here every
   rule of a pack is lowered with the pack. Rule ordinals (`ryo_operators::RuleOrdinal`) run across packs in order.
-- `RuleSource { text, parameters, observes }`. The tip's `Query` (quoted below) also carries `digest` (the cache's
+- `RuleSource { rule, role, text, parameters, observes }` [ADV: + `rule` (plan's `RuleId`: plan keys `PackRule`,
+  parameters and `ObservationProducer` by it, and ryoql's `ParsedPack` carries no ids) and `role` (plan's `RuleRole`:
+  `Observed` for a producer loaded only to be read by another rule)]. The tip's `Query` (quoted below) also carries `digest` (the cache's
   key, perf row 10: computed once per rule text, by the cache), `accepted_only` (applicability) and `every_row` (rows
   mode): both decide how execute treats a rule's rows on a file, neither changes the program, so they go to execute's
   request and do not split one program into two.
@@ -263,12 +282,14 @@ the language's `Supply`. Nothing is filled later: no `OnceLock`, no `Mutex`, no 
 pub struct Query {  @2a207464c:crates/ryo/crates/executor/src/check_session/query.rs:40
 pub type Parameters =  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:43
 ```
-- `ObservedInput { name, columns: Shape, producers }` and `Producer { rule: RuleOrdinal, output }`: the producer is a
-  rule OF THE SAME LOAD, named by ordinal, with no text. Today the SDK copies the producer's text in
+- `observes: &[ryo_plan::ContextObservation]` [ADV: was programs' own `ObservedInput { name, columns: Shape,
+  producers }` and `Producer { rule: RuleOrdinal, output }`, a second definition of plan's `ContextObservation` and
+  `ObservationProducer`, which plan's `lower` takes anyway]: the producer is a
+  rule OF THE SAME LOAD, named by its `RuleId`, with no text. Today the SDK copies the producer's text in
   (`text: Arc::from(source.query.as_ref()),  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/sdk_request.rs:44`,
   having required the producer to be a rule of the same request: `.get(id)  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/sdk_request.rs:26`),
   and `query_parts` parses and lowers it again (64 ms, decision 4).
-- `hosted: &[HostedRelation]`: declarations only. A host relation's rows reach a kernel per file through operators'
+- `hosted: &[HostedRelation]`: declarations only; `HostedNumber` n is `hosted[n]` [ADV]. A host relation's rows reach a kernel per file through operators'
   `PlanInputs::hosted(HostedNumber)`, so one load serves requests with different rows (the tip keys `Admission` by host
   schema, `batch.rs:265-273`, and aliases every host table into the reader plan per visit, `shared.rs:17-33`).
 - `LinkedLanguage { vocabulary, supplies, declares }`: what the tip's `bind` asks the reader on every visit
@@ -287,8 +308,12 @@ Self::UnknownRelation { name } => write!(f, "no reader declares file relation {n
 None => format!("unplanned query {reason}").into(),  @2a207464c:crates/ryo/crates/executor/src/lower.rs:179
 return Err(Refusal::Other(if unwritten.contains(alias.as_str()) { "missing query emit".into() } else { "unplanned query".to_owned() }));  @2a207464c:crates/ryo/crates/executor/src/lower.rs:183
 ```
-`Unread` is new as a variant: today a syntax error becomes `RuleProgram::Unread` and surfaces as `unplanned query
-<reason>`; its sentence must stay that (section 11). `Operator(OperatorFault)` is B133's `Unlowerable` as operators'
+[ADV] `RuleRefusal` is `Plan(ryo_plan::PlanError)`, `Operator(OperatorFault)` and `UnknownRelation { name }`. The first
+draft's `MissingParameter`, `NoEmit`, `UnknownKind`, `Unplanned` and `Unread` restated plan's `PlanError` (`Unplanned(
+PlanLoweringError::NotGiven)`, `MissingEmit`, `UnknownKind`, `Unplanned`, `Unplanned(PlanLoweringError::Unread)`) with
+`Box<str>` fields: two definitions of one refusal, and two places holding the byte-identical sentences. `Display` for
+`Plan` writes plan's text. A syntax error (`RuleProgram::Unread`) surfaces as `unplanned query <reason>` through plan's
+`Unread`; its sentence must stay that (section 11). `Operator(OperatorFault)` is B133's `Unlowerable` as operators'
 fault. `Provider` stays with execute (a per-file fault); `Other(String)` goes (every load-time sentence is typed).
 
 ### 5d. The prepared set
@@ -298,11 +323,14 @@ impl Programs {
     pub fn accepted(&self) -> &[RuleOrdinal];
     pub fn emit(&self, rule: RuleOrdinal) -> &BoundEmit;                      // node + subject + key columns
     pub fn cut(&self, rule: RuleOrdinal) -> &ryo_plan::RuleCut;               // plan's: file-local, or what crosses
-    pub fn reads(&self, rule: RuleOrdinal, language: LanguageNumber) -> Result<&RuleReads, &RuleRefusal>;
+    pub fn reads(&self, rule: RuleOrdinal, language: Option<LanguageNumber>) -> Result<&RuleReads, &RuleRefusal>; // [ADV] Option
+    pub fn crossings(&self, rule: RuleOrdinal) -> &[BoundCrossing];          // [ADV] one per Cut.crossing; keys as TextId
     pub fn plan(&self) -> &PhysicalPlan;                                      // one plan, every rule an emit node
     pub fn symbols(&self) -> &FrozenDictionary;                                  // a worker takes layer()
 }
 ```
+[ADV] `emit`, `cut`, `crossings` and `reads` are defined for a rule in `accepted()`; for a refused rule they panic
+(a caller bug: the refusal is in `LoadedRules.refused`). Each is an index into a flat array, borrowed, no allocation.
 ```
 pub trait EnginePort: Send + Sync + std::fmt::Debug {  @f0219b3b3:crates/ryo/crates/execution_runtime/src/outbound/engine/interface.rs:33
 fn accepted(&self, programs: &Programs) -> Vec<SelectedRuleOrdinal>;  @f0219b3b3:crates/ryo/crates/execution_runtime/src/outbound/engine/interface.rs:47
@@ -324,6 +352,27 @@ fn columns(&self, programs: &Programs) -> Vec<RuleColumns>;  @f0219b3b3:crates/r
   none is request-invariant. That is the one question main's `ProducerPartitions` (ledger row 72, review D) answered
   that `reads` could not: parameters are fixed by the load, relations are the file's, observations come from
   producers of the same load, so only host rows vary between requests of one load.
+- [ADV] `reads` takes `Option<LanguageNumber>`: the tip binds every program with `parser: Option<&L>` and a file no
+  language claims still runs the rules over filesystem relations; execute's `Prepared.language` is an `Option` too.
+```
+parser: Option<&L>,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:604
+executable: program.base_steps.iter().any(|(_, rel)| *rel == Some(l::Relation::FilesystemExecutable)),  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:683
+let renders = typed.steps.iter().any(|step| matches!(step, FinishStep::RenderSyntax(_) | FinishStep::FitsRendered(_)));  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:114
+demand.native |= !b.named.is_empty() || programs[program_of[binding]].as_ref().is_ok_and(|p| p.renders);  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1036
+```
+  [ADV] What execute ORs per file today and the first draft left without a home: `executable` and `lines` are
+  `filled` entries (`FilesystemExecutable`, `FilesystemLineCount` are relations); `renders` is `TreeNeed::Render`.
+  Execute folds `filled` into a scratch indexed by relation number, memoised per enabled-rule set as the tip memoises
+  its `[u64; 2]` mask (`check_session.rs:1048`), so the per-file cost stays one pass over the enabled rules.
+- [ADV] `crossings(rule)`: the program half of the tip's per-worker `bind` that the first draft sent to execute,
+  and execute's sheet sends back here (`visit`'s set-up "goes to domain/programs"): the cut's filter words interned
+  per worker (`run.sym(w)`, `check_session.rs:668`), the projections bound over a fresh `Exec` and `Registry::identify`
+  per worker per visit. `BoundCrossing { output, keys }`: `keys` are `CrossingKey`s with the text interned into the
+  load's dictionary (`BoundKey { column, word: TextId }`), `output` the `CrossingOutput` equal crossings share. Left
+  per worker, they are row 13's measured cost under another crate's name.
+```
+let outputs = registry.identify(&projections, cut);  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:676
+```
 - `emit` answers `BoundEmit` (review B3: plan's `RuleEmit` is the plan's written-or-not emit; this is the bound node
   and its subject and key columns, a different concept, so a different name).
 - `symbols`: the frozen dictionary of the load (symbols sheet decision 2, option B). Constants in `plan()` are
@@ -341,12 +390,12 @@ fn columns(&self, programs: &Programs) -> Vec<RuleColumns>;  @f0219b3b3:crates/r
 | main | 49 (+4 in `QueryLanguagePort`) | none carried as it is; 2 calls become 1 |
 | tip | 42 (my boundary, listed in 3 and in api.txt) | all stop being public |
 | B133 | `LoadUseCase` and 9 types used here (quoted in 5a, 5d) | trait and `LoadedRules`, `RefusedRule`, `Programs` carried, changed |
-| draft | **29** (+13 variants, +5 impl lines) | |
+| draft | **31** (+10 variants, +5 impl lines) [ADV: -`ObservedInput`, -`Producer`, -5 refusal variants, +`Plan`, +`crossings`, +`BoundCrossing`, +`BoundKey`, +`CrossingOutput`, +`TreeNeed::Render`] | |
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
-| compile_rules rows `compiles_each_pattern_once`, `each_module_is_parsed_once_per_session`, `a_word_for_a_kind_no_linked_language_has_is_refused_before_any_file`, `an_index_past_the_rules_is_refused_with_the_count` | main `execution/.../compile_rules/use_case_test.rs:99-135` | **restated** against `load`: a pattern two rules use is compiled once; a fragment set is parsed once per load; `UnknownKind` before any file; a `Producer` ordinal past the rules is refused with the count |
+| compile_rules rows `compiles_each_pattern_once`, `each_module_is_parsed_once_per_session`, `a_word_for_a_kind_no_linked_language_has_is_refused_before_any_file`, `an_index_past_the_rules_is_refused_with_the_count` | main `execution/.../compile_rules/use_case_test.rs:99-135` | **restated** against `load`: a pattern two rules use is compiled once; a fragment set is parsed once per load; `UnknownKind` before any file; [ADV] a producer `RuleId` that is no rule of the load is refused, naming the id (lint already refuses it, `sdk_request.rs:26`; load keeps the test) |
 | rule_compilation rows (10) | main `execution/src/application/rule_compilation/service_test.rs:40-174` | the 8 about `CompiledPlans` (bounded FIFO, eviction, lock) go with it (decision 1); `a_blank_rule_never_reaches_the_compiler` and `blank_rule_is_refused_before_any_compile` **restated** (`RuleText::Missing` -> `Unread`, no parse) |
 | features: "Distinct rules compile", "A repeated rule id is refused", "An empty request is prepared", "A binding without its rule is refused" | main `compile_rules/acceptance.feature`, `prepare/acceptance.feature` | 3 **restated** as load scenarios; "a repeated rule id" moves to lint (load takes ordinals) |
 | B133 load feature, 12 scenarios | `engine/src/inbound/use_cases/load/acceptance.feature` at f0219b3b3 | **restated**: "accepts the rules it can lower and names each one it refuses", "a sub-plan two rules share is lowered once", "two rules whose plans differ only in a bound value do not share a definition", "a step of 65,536 columns is refused, naming what was counted"; not carried: the pack (2), statistics (2), the fixed-name vocabulary (language's) |
@@ -356,14 +405,16 @@ fn columns(&self, programs: &Programs) -> Vec<RuleColumns>;  @f0219b3b3:crates/r
 | a rule observing others is lowered with the load, producers not re-parsed | none | **MISSING**: a test that counts parses (one per text) |
 | binding a load twice gives the same `reads` for every rule and language; nothing in `Programs` changes after `load` | none | **MISSING** (it is what makes sharing safe) |
 | a `compile_fail` doctest that `Programs` cannot be built outside load | precedent: B133 `programs/types.rs:14`, main `preparation/types.rs:64` | **MISSING** at the tip; restated |
+| [ADV] one bad rule refuses only itself: a rule whose node operators' `plan` faults on, and a rule with an unknown kind, are in `refused`; every other rule is accepted | none | **MISSING**; needs the per-rule fault and kind check (needs other sheets) |
+| [ADV] `crossings` equal to the tip's per-worker `filters`/`identify` for every cut rule of the Ruff pack; nothing interned after `freeze` | none | **MISSING** |
 
 ## 7. Perf gains it carries
 From `perf-gains.tsv` (54 rows, sources checked by agent H), every row whose crate column names programs:
 | Row | Gain (measured) | State | What in the draft keeps it |
 |---|---|---|---|
 | 1 | whole pack lowered in one call; partition indexes closed readers once (start-up 341.3 -> 317.9 ms) | live | `load` takes every pack of the call and calls plan's `lower` once; the cut is computed once inside it and read through `cut(rule)`, never per source or per file |
-| 8 | pack lowered once per request (lowering and parsing 888 -> 586 M instructions) | live | one lowering per load; each rule is an emit node of the one plan, not its own lowered plan; no group-of-two threshold, no observation exclusion (`check_session.rs:317, 327`) |
-| 13 | many workers: plan, constants, patterns, symbol tables frozen once (ten cores fastapi 3.619 -> 1.380 CPU-s, 838 -> 387 MiB) | parked:89d13a19e | `Programs` is `Send + Sync` with no `Rc`, lock or lazy cell; it holds operators' `PhysicalPlan` (prepared kernels, bound tests, patterns) and `FrozenDictionary`; per-language `reads` made at load, so a worker binds nothing (today `check_session.rs:979`, per worker per visit) |
+| 8 | pack lowered once per request (lowering and parsing 888 -> 586 M instructions) | live | one lowering per load; each rule is an emit node of the one plan, not its own lowered plan; no group-of-two threshold, no observation exclusion (`check_session.rs:317, 327`). [ADV] At risk as drafted: plan's `lower` takes ONE `PackPrograms` (plan api.txt `lower`), so a call with two module catalogs gets two lowerings and two plans that `Programs::plan()` cannot hold; needs plan's `lower` over every pack (the tip already merges across catalogs, per visit, `check_session.rs:951-989`) |
+| 13 | many workers: plan, constants, patterns, symbol tables frozen once (ten cores fastapi 3.619 -> 1.380 CPU-s, 838 -> 387 MiB) | parked:89d13a19e | `Programs` is `Send + Sync` with no `Rc`, lock or lazy cell; it holds operators' `PhysicalPlan` (prepared kernels, bound tests, patterns) and `FrozenDictionary`; per-language `reads` made at load, so a worker binds nothing (today `check_session.rs:979`, per worker per visit). [ADV] The first draft left the cut's filter words, projections and `identify` to execute, which sends them back here: per worker they are the same bind under another name; now `crossings`, bound at load. Risk not in this crate: one plan over every language's rules means a worker's `FileBuffers` spans all of them; its per-file reset must cost the nodes a file touched, not the plan's node count (needs operators) |
 | 25 | executor bound from the typed plan, no JSON plan (start-up django 166.1 -> 77.6 ms) | live | load calls operators' `plan` on the lowered plan in process; no text, JSON or encoded plan between lowering and run; no `LoadSource::Pack` |
 | 32 | filters compiled at plan load (cold-list 2.144 -> 0.137 s) | live | done by operators' `plan` inside load, once per node of the merged plan |
 | 41 | per-node data flat at plan load (django 26.49 -> 18.14) | live | the same: `PhysicalPlan` is built complete in load (the tip fills `args` and `frames` lazily, `finish.rs:486, 491`) |
@@ -408,7 +459,7 @@ CROSSED: per request
   `plan` < `programs`). No outbound crate: the languages enter as data (`LinkedLanguage`), which each language crate
   fills (outbound imports domain). Outside crates: none needed by the interface.
 - Layout words: none in a signature (no `Rc`, `Vec<Vec<u64>>`, row, column store). `Vec` appears in request data
-  fields (`supplies`, `declares`, `producers`, `refused`) as in the ryoql and symbols listings; the nominal-type rule
+  fields (`supplies`, `declares`, `refused`; [ADV] `producers` went with `ObservedInput`) as in the ryoql and symbols listings; the nominal-type rule
   may object (section 11).
 - Crossing: `load` once per lint call. The `Programs` reads are inherent methods on one concrete type, read per file
   and rule by screen and execute; no trait, no `dyn`, inlined.
@@ -433,10 +484,11 @@ CROSSED: per request
    steps one node (rows 8, 20). Risk: a merged node shared by a file-local rule and a cross-file rule must be cut per
    rule (plan sheet: `Cut` is per planned rule, its `steps` index the one plan). **Recommend: one merged plan.** The
    review (B4) settles the plan's side the same way: plan offers no per-rule subset and keeps `SharedSteps` private.
-4. **Observations name producers by ordinal in the same load.** Example: `lower.rs:101` pushes each producer's text
+4. **Observations name producers of the same load, without text.** Example: `lower.rs:101` pushes each producer's text
    into the observing rule's own pack, so RUF100 re-parses and re-lowers 410 rules (64 ms of Python start-up). The SDK
    already refuses a producer outside the request (`sdk_request.rs:25-27`). What we get: one parse and one lowering per
-   text. **Recommend: yes.**
+   text. **Recommend: yes.** [ADV: by the producer's `RuleId` in plan's `ObservationProducer`, not by ordinal in a
+   second type; the point, no text and one parse per text, is unchanged.]
 5. **Who owns `LinkedLanguage`.** Example: the tip asks the reader per visit (`declarations`, `expands`, `available`,
    `numbered_projections`, `kinds`, `check_session.rs:620-652`); B133 took one `KindVocabulary`
    (`values::descriptions`). Why: programs is domain and may not import the language contract; the data must be domain
@@ -448,17 +500,33 @@ CROSSED: per request
    answers them once, at link, as this value (`LanguageConnection::linked() -> &ryo_programs::LinkedLanguage`, a call
    the language sheet adds; outbound imports domain, so the direction holds). The other way, the connection stays
    the only description and load asks it per rule, is the per-visit asking this sheet removes (decision 2).**
+6. **[ADV] Host declarations when one call's requests differ.** Example: the tip keys `Admission` by host schema
+   (`batch.rs:265-273`); lint makes one `LoadRequest` from every request of a call (lint sheet step 3), but
+   `LoadRequest.hosted` is one list. Why: `HostedNumber` must mean one declaration for every rule of the load. What we
+   get: one load per call in the common case. **Recommend: `hosted` is the union of the call's declarations by name;
+   two requests declaring one name with different columns are loaded separately (lint loads once per distinct
+   declaration set); measure how often the Tastemaker check does this before building more.**
+7. **[ADV] One plan across module catalogs.** Example: plan's `lower(&PackPrograms, ..)` takes one catalog; the tip
+   lowers per catalog (`Schedule::prepare_many`) and re-merges every needed program per visit
+   (`check_session.rs:951-989`). Why: one `PhysicalPlan` per load is what lets every worker share one frozen set
+   (row 13) and execute run one plan. What we get: equal steps across catalogs are one node. **Recommend: plan's
+   `lower` takes every pack of the load and returns one plan; fragment names are scoped by pack inside plan. The
+   other way, one `Programs` per catalog, multiplies screens, buffers and ordinals per call.**
 
 ## 11. Not checked
-- Quotes: all 94 `@rev:path:line` quotes in this sheet were re-checked by script against `git show "REV:PATH"`
-  (exact line text after trimming): 94 match, 0 differ. The first pass found 8 that failed: 7 inline quotes wrapped
+- Quotes: all 99 `@rev:path:line` quotes in this sheet were re-checked by script against `git show "REV:PATH"`
+  (exact line text after trimming): 99 match, 0 differ ([ADV] 5 added by the adversarial review, checked by check-quotes.py). The first pass found 8 that failed: 7 inline quotes wrapped
   over two lines (now one line each, in blocks) and 1 wrong path (`RefusedRule` is in B133's `domain/lowering/types.rs`,
   not `load/types.rs`, as the discovery notes had it); all fixed before the final pass. Inline `path:line` references
   in prose (no `@`) point at lines quoted in a block or were checked by hand one at a time (`check_session.rs:43, 662-663, 914, 991`,
   `batch.rs:223, 265-273`, `shared.rs:17-33`, `tastemaker.toml:16-17, 31, 76, 105`, `preparation/types.rs:64`,
   `programs/types.rs:14`, `core/src/application/engine/service.rs:47, 87`). `api.txt` carries tags, not quotes.
 - Whether plan can lower several packs into one plan with shared steps across packs, and cut a node shared by a
-  file-local and a cross-file rule per rule, is not checked (plan's `lower` takes one `PackPrograms`).
+  file-local and a cross-file rule per rule, is not checked (plan's `lower` takes one `PackPrograms`). [ADV: now
+  decision 7 and a need on the plan sheet.]
+- [ADV] Observations are per rule here (`RuleSource.observes`) but pack-wide in plan's `RuleContext.observations`;
+  two rules observing different producers under one name would collide when load merges them. Not traced at the tip
+  (each observing rule had its own pack there, `lower.rs:90`); listed for the plan sheet.
 - Review round (28 Nov), changes other sheets need: needs domain/relations: `RelationName`, `HostedRelation`,
   `KindVocabulary` (beside `KindVocabularies`) on its listing (review B1); needs outbound/language:
   `LanguageConnection::linked() -> &ryo_programs::LinkedLanguage` (decision 5). `ObservationName` is now on ryoql's

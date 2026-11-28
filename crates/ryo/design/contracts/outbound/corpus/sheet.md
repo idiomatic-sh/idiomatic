@@ -1,6 +1,7 @@
 # outbound/corpus
 STATUS: drafted (28 Nov 2026; reviewed in review.md, not agreed). Bead ryo-fmx3.1.13.23.4.16. No line names a `ryo_table` type, so nothing here waits on the table spike.
 Revised after review.md (28 Nov): `GlobSchemaError` is defined here (absorbing the first draft's `GlobError`) with `Glob` made opaque behind `TryFrom<&str>` (B1), and decision 1 now follows the B10 recommendation (corpus imports language).
+Adversarial review (28 Nov): a listed inventory no longer stats every file (that undid row 51 on the one-worker Tastemaker cell), the listing moved to `inventory` so one corpus value per root and given files serves a whole call (the tip's memo and read sharing), both factories return one `CorpusAdapter`, `observe_entry` allocates nothing per lookup, and `Missing` keeps the host's text. Findings and the needs on other sheets: `adversarial-review.md`. Lines it changed are marked [ADV].
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). Read only through
 `git -C /workspaces/idiomatic-public-benchmark show|grep|ls-tree|log|diff`. A quote is one line, two spaces, `@rev:path:line`.
@@ -230,9 +231,10 @@ Self::Memory => Box::new(memory(files.to_vec(), GivenProjectInventory::default()
 ```
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
-`api.txt` beside this sheet: **36 public items** (2 traits, 8 methods, 19 types, 1 impl, 3 factories, 3 fixtures; 16 enum
-variants on their own lines), against 38 on main and 35 + about 14 on the tip. Of its 52 lines: 27 `[main]`, 20 `[changed]`,
-4 `[new]`, 1 `[perf]` (51 lines and 35 items before the revision below).
+[ADV] `api.txt` beside this sheet: **42 public items** (2 traits, 8 methods, 20 types, 5 impls, 3 factories, 4 fixtures;
+15 enum variants on their own lines), against 38 on main and 35 + about 14 on the tip. Of its 57 lines: 25 `[main]`,
+23 `[changed]`, 5 `[new]`, 4 `[perf]` (52 lines and 36 items before the adversarial review: it added `CorpusAdapter` and its impl,
+three `impl` lines of `Glob` and `GlobSchemaError`, and `PathGlobsFake`, and withdrew `CorpusInput::Missing`).
 
 ### 5a. The claim it starts from, checked
 Appendix A 3.14 drafts `CorpusPort { inventory, read -> FileVersion, stat, observe_entry }`,
@@ -251,34 +253,55 @@ Appendix A 3.14 drafts `CorpusPort { inventory, read -> FileVersion, stat, obser
 ### 5b. The port
 ```
 pub trait CorpusPort: Send + Sync {                                        @main
-    fn inventory(&self) -> Result<CorpusInventory, CorpusError>;           // behaviour: full stamps; Missing told apart
+    fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError>;  // [ADV] CHANGED: the listing is the argument
     fn read(&self, entry: &CorpusEntry) -> Result<FileVersion, CorpusError>;   // CHANGED
     fn stat(&self, path: &FilePath) -> Result<PathStat, CorpusError>;      // main
-    fn observe_entry(&self, path: &FilePath) -> EntryObservation;          // behaviour: memoised per corpus value
+    fn observe_entry(&self, path: SourcePath<'_>) -> ObservedEntryState;   // [ADV] CHANGED: borrowed in, Copy out; memoised per value
     fn observed(&self, into: &mut Vec<EntryObservation>);                  // tip's Environment::observed
 }
 ```
 - `read` returns `FileVersion { bytes: Arc<[u8]>, stamp: Stamp }` (`@new`). Main filled a caller buffer
   (`interface.rs:25`), which forces a copy into an owned buffer whenever bytes outlive the visit; the tip's whole run holds
   `Arc<[u8]>` (`check_session.rs:744`, `:789`) and keeps it past the visit for a pending closed reader. Given files are
-  `CorpusFile { bytes: Arc<[u8]> }` and are handed out by `Arc::clone`, as `Source::provided` is today. The stamp is the one
-  the read saw, so the store can keep it without a second stat.
-- `inventory` keeps its signature; what it says grows. Every `CorpusEntry` carries `stamp: Stamp` with the file's identity
-  (device, inode), size, write and change times and executable bit, which the walk already has (`entry.metadata()`) and a
-  listing already stats (`fn listed(`, one parallel stat per named file). A listed file that is not there becomes
-  `CorpusInput::Missing { path }` (`@new`), told apart from `Unreadable`; `read` likewise answers `CorpusError::Missing`
-  (`@new`), where main folded "not found" into `Unreadable`. With these, no caller stats a listed file again: the shard
-  weight stat (`worker.rs:117`), the inode stat (`check_session.rs:782`), `is_absent` (`:209`), `closed_workers.rs:33`, the
-  executable stat (`host_columns.rs:15`) and the refusal's reopen (`batch.rs:740`) are each answered by the inventory entry
-  or the read's error.
-- `stat` is main's verbatim. `PathStat::Found(CorpusEntry)` now carries the full stamp, so the kept store's validity check
+  `CorpusFile { bytes: Arc<[u8]> }` and are handed out by `Arc::clone`, as `Source::provided` is today. [ADV] The stamp is
+  the read's one `fstat` on the open file (which `std::fs::read` already makes on the tip), so the store can keep it
+  without a second stat; for a listed file it is the only stamp there is.
+- [ADV] `inventory` takes the listing (main fixed it in the factory). A walked entry carries the walk's `Stamp` (identity,
+  size, write and change times, executable bit), which the walk already pays for (`entry.metadata()`). A listed entry is
+  `CorpusEntry { path, stamp: None }`, the caller's paths moved in with no copy and **no syscall**: the tip's run never stats
+  a listed file before reading it (the SDK passes a listed corpus through untouched, `walk.rs:28`; a lone file is read with
+  no stat, `check_session.rs:744`; the shard-weight stat only runs with more than one worker, `worker.rs:81`, `:117`), and
+  main's `fn listed(` (one parallel stat per named file) would add one stat per listed file per request on the one-worker
+  Tastemaker cell, undoing row 51. Absence comes from the read: `CorpusError::Missing { path, reason }` (`@new`), told
+  apart from `Unreadable`, where main folded "not found" into `Unreadable`; `reason` is the host's text, which the tip keeps
+  (`ReadFailed { reason, missing }`) and prints in a refusal (`batch.rs:740`). So: `is_absent` (`:209`),
+  `closed_workers.rs:33`, the executable stat (`host_columns.rs:15`, now `FileVersion.stamp.executable`) and the refusal's
+  reopen (`batch.rs:740`) are answered by the read; the inode stat (`check_session.rs:782`) is a `stat` the caller makes only
+  to group one path seen under two corpus values, and the shard-weight stat (`worker.rs:117`) a `stat` only when sharding,
+  both as on the tip.
+- `stat` is main's verbatim. `PathStat::Found(CorpusEntry)` carries `Some` stamp, so the kept store's validity check
   (`request_answers.rs:220`) asks the corpus instead of the disk.
-- `observe_entry` is main's signature. Its memo is the tip's `Environment::physical`: one disk lookup per path for the life
-  of the corpus value; the edge builds a new corpus value for a new round, which replaces the tip's epoch counter. `observed`
-  lists what it looked up, for the kept store's proof (the tip's `Environment::observed`, `project.rs:603`). The `Given`
-  authority is the memory adapter (`GivenProjectInventory`'s completeness claim decides `Missing` against `Unknown`), `Disk`
-  is the ignore adapter. `Scoped { roots }` is not the corpus's: the roots are a language request's search scope
-  (`ryo_language::ProjectSearchScope`).
+- [ADV] **One corpus value per root and given files, per call.** On the tip, every request of a call with the same authority
+  and overlay shares one root id and one `Environment` (`entry.rs:439`), its listed paths are added to that root (`:471`),
+  and the disk memo is one `Mutex` per environment (`project.rs:591`), cleared once per call (`entry.rs:375`). With the
+  listing an argument, the corpus value is that root id: lint makes one per distinct (root, given files) per call and asks
+  each request's `inventory(listing)` of it; its memo lives one call, which replaces the epoch counter. Made per request,
+  as lint's factory first said, the memo would be per request and a file version shared by several requests (row 50) would
+  have no single observing authority (decision 6).
+- `observe_entry` [ADV] takes a `SourcePath<'_>` and returns the `ObservedEntryState`: the language's
+  `FileProject::entry(&self, &Path) -> ObservedEntryState` calls it per lookup, and main's `&FilePath -> EntryObservation`
+  made the bridge allocate a `FilePath(Box<str>)` and drop a cloned one on every memo hit, where the tip's hit allocates
+  nothing (`BTreeMap<PathBuf, _>::get`, `project.rs:622`). It answers a given path `File` and a prefix of one `Directory`
+  (the tip's `Environment::entry`, `project.rs:642`; main's ignore adapter answered only an exact given path), then one disk
+  lookup per path for the life of the value, in a `Mutex`ed map the workers share (the tip's `Environment::physical`).
+  `observed` lists the disk lookups, for the kept store's proof (the tip's `Environment::observed`, `project.rs:603`). The
+  `Given` authority is the memory adapter (`GivenProjectInventory`'s completeness claim decides `Missing` against
+  `Unknown`; its default, `Partial`, answers as the tip's `Authority::Given`), `Disk` is the ignore adapter. `Scoped {
+  roots }` is not the corpus's: the roots are a language request's search scope (`ryo_language::ProjectSearchScope`).
+- [ADV] `factory::ignore` and `factory::memory` return one opaque `CorpusAdapter` (either adapter inside), because lint holds one
+  corpus type `Co` (lint api.txt:39) and a `Given` request needs the memory adapter while a disk request needs the ignore
+  adapter; two `impl CorpusPort` types cannot come out of one closure (main hid this behind `Arc<dyn CorpusPort>`,
+  sdk `composition.rs:141`). One match per call, per file at most.
 - The `impl FileProject for Environment` cannot move here: `FileProject` is outbound/language's trait and language must not
   depend on corpus. The bridge, about 20 lines over `CorpusPort::observe_entry` and the request's supplied paths, goes to
   application/execute, which imports both. The project sheet's decision 4 says "Environment and Authority to
@@ -299,7 +322,10 @@ pub trait PathGlobsUseCase: Send + Sync {                                  // ch
   exclude set; it writes the places of the chosen files as `ListedNumber(u32)` (`@new`), so no path is copied. Literal sets
   probe the listing by binary search (`call_cache.rs:185`); prefixed patterns search ranges of it when that costs fewer
   comparisons than a scan (`call_cache.rs:55`); otherwise it scans. The memo of selections (`selections`, keyed by the four
-  interned ids) stays with the caller, inbound/lint, which owns the call cache.
+  interned ids) stays with the caller, inbound/lint, which owns the call cache. [ADV] An empty `all_of` set admits every
+  path and an empty `none_of` set none, as the tip's `matches(path, empty_matches)` (`call_cache.rs:77`).
+- [ADV] `Glob` keeps the tip's `AsRef<str>` and `Display` (`types.rs:39`, `:45`) and `GlobSchemaError` its message
+  (`schemas.rs:21`): the compile, lint's keys and Tastemaker's messages read them.
 - `GlobSchemaError { glob, reason }` is main's `MatchingError::BadGlob`; `InvalidRegex` cannot come from a path glob.
   **Revised after review.md (B1).** The SDK re-exports `ryo::linter::GlobSchemaError` from this crate (sdk api.txt:87)
   and no listing defined it. It is the tip SDK's public error of `Glob::try_from`:
@@ -318,20 +344,40 @@ pub trait PathGlobsUseCase: Send + Sync {                                  // ch
   sheet takes the other eight). One implementation remains.
 
 ### 5d. How it is built
-`factory::ignore(root, listing, beside, skipped)` is main's verbatim (`factory.rs:9`); `factory::memory(files, inventory)`
-is main's, restored (`factory.rs:20`); `factory::globset()` is execution's, moved. Each returns `impl Trait`: callers are
+[ADV] `factory::ignore(root, beside, skipped)` is main's (`factory.rs:9`) without the listing; `factory::memory(files,
+inventory)` is main's, restored (`factory.rs:20`), with its files indexed by path (main scanned the list on every `read` and
+`stat`); both return `CorpusAdapter`, and a given file's stamp is made once, when the value is made (main hashed the bytes on
+every `inventory` and `stat`). `factory::globset()` is execution's, moved, returning `impl PathGlobsUseCase`. Callers are
 generic over `C: CorpusPort` and `P: PathGlobsUseCase`, never `dyn`. Only an edge calls a factory; the SDK and the command
-line build the corpus and hand it to inbound/lint.
+line hand inbound/lint a closure that makes the corpus.
 
 ### 5e. What stops being public, and the counts
 | Side | Public items in the concept | Stop being public / leave |
 |---|---|---|
-| main `f4ae3bd802` | 38 (11 + 6 + 21) | 20 named in api.txt's `# NO LONGER PUBLIC` (`FileBytes`, `GlobsMatcher`, `Matching`, `MatchCandidate`, `Hits`, `PlatformPath`, `NativeSeparator`, `with_separator`, `input_path`, `separator`, `FileNumber`, `SourceView`, `MatchingPort`, `MatchingFake`, `answer`, the 3 matching methods with their 3 types, `Scenario`, `CASES`) |
+| main `f4ae3bd802` | 38 (11 + 6 + 21) | [ADV] 19 named in api.txt's `# NO LONGER PUBLIC` (`FileBytes`, `GlobsMatcher`, `Matching`, `MatchCandidate`, `Hits`, `PlatformPath`, `NativeSeparator`, `with_separator`, `input_path`, `separator`, `FileNumber`, `SourceView`, `MatchingPort`, `answer`, the 3 matching methods with their 3 types, `Scenario`, `CASES`); `MatchingFake` is restored as `PathGlobsFake` |
 | tip `2a207464c` | 35 + about 14 in the executor | the executor's 14 (`versions`, `Version`, `ReadFailed`, `Source::is_absent`, three `SEEN_*`, `Authority` with `disk`/`with_roots`/`observe`, `Environment` with `new`/`observed`/`physical`, the store's `Stamp`, `host_columns::executable`) leave the executor; the SDK's `PathFilter` was never public |
-| drafted | 35 | |
+| drafted | [ADV] 42 (36 before the adversarial review) | |
 
 `FileNumber` is named by nothing outside `values` at the tip (word grep); `SourceView` serves findings' line starts (core's
 `finish`, lint's `coordinates`), not files; both leave this concept.
+
+[ADV] Quoted for the adversarial review's changes in this section, one per line:
+```
+if !matches!(request.corpus, Corpus::Walked) {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/walk.rs:28
+if count <= 1  @2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:81
+failed: Some(ReadFailed { reason: error.to_string(), missing: error.kind() == std::io::ErrorKind::NotFound }),  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:768
+self.batch.schedule.listed(&root, physical, &p.0, &reader, &own).map_err(|refusal| execution(refusal.to_string()))?;  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:471
+if let Some(&state) = memo.1.get(path) { return state; }  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:622
+if self.supplied.range(prefix.clone()..).next().is_some_and(|p| p.starts_with(&prefix)) {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:642
+let state = if self.beside_paths.contains(path) {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/adapters/ignore/adapter.rs:336
+let files: Arc<dyn corpus::interface::CorpusPort> = match reading {  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/composition.rs:141
+fn matches(&self, path: &str, empty_matches: bool) -> bool {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/call_cache.rs:77
+impl std::fmt::Display for Glob {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:39
+impl AsRef<str> for Glob {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:45
+#[error("`{glob}` is not a glob: {reason}")]  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/schemas.rs:21
+let read = std::io::Read::take(&file, before.size.0.saturating_add(1))  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/adapters/ignore/adapter.rs:293
+for group in by_path.values() {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:996
+```
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
@@ -341,6 +387,9 @@ line build the corpus and hand it to inbound/lint.
 | memory adapter, 11 rows | `adapters/memory/adapter_test.rs` (main only) | **restored from main** |
 | corpus fake, 2 tests | `fixtures/fake_test.rs` (main only) | **restored from main** (the unstable-read test is the only test of `Unstable`) |
 | globs contract, 3 rows; globset adapter, 2 tests | `execution/.../matching/fixtures/contract.rs`, `adapter_test.rs` | **carried**, restated against `PathGlobsUseCase` |
+| [ADV] matching fake, 1 test | `execution/.../matching/fixtures/fake_test.rs` (main only) | **restored from main** as `PathGlobsFake` (decision 4) |
+| [ADV] a listed inventory makes no syscall; a listed file's stamp and absence come from its read | none | **MISSING**: a counting row in the port contract (row 51) |
+| [ADV] a given path observes `File`, a prefix of one `Directory`, without the disk | tip `project_test.rs` (not read) | **MISSING** as a contract row; the tip's rows, if any, restated |
 | `walk_test.rs`, 1 (store directory skipped) | sdk (tip) | stays with the SDK (the skip is the edge's composition) |
 | `select` equals a plain scan for literal, prefixed and other sets | none | **MISSING**: the case table that makes the probe and the ranges safe |
 | a listed file read once per identity; nothing stats a listed file again | none | **MISSING**: a counting fake in the contract (rows 50, 51) |
@@ -353,8 +402,8 @@ table); hand out a copy instead of the given `Arc` (caught by an `Arc::ptr_eq` r
 ## 7. Perf gains it carries
 | Row | What | State | What in this draft keeps it |
 |---|---|---|---|
-| 50 | file versions shared by inode and content (Ryo workspace: 38,645 shared versions; 23,076,649 duplicate source bytes avoided; `build/tm-int/ONE-PATH.md:129`) | live | the inode half lands here: `CorpusEntry.stamp.identity` is known from the inventory, so the caller groups entries by identity **before** reading and calls `read` once per identity; `FileVersion.bytes` is an `Arc` shared by every slot. The content half (equal bytes under two identities, keyed with the permission and the project environment, `check_session.rs:799`) stays in execute, comparing `FileVersion.bytes`; it needs no new call |
-| 51 | a listed file's absence known from the read made of it (stat-family calls on the Tastemaker check 119,444 -> 57,985; +2.0% CPU removed; `engine/STATE.md:11167`, `:11175`) | live | `CorpusInput::Missing` and `CorpusError::Missing`: absence comes from the inventory or the read, and the draft goes further than the tip, which still stats in `closed_workers.rs:33`, `worker.rs:117`, `host_columns.rs:15` and `batch.rs:740`. The check: stat-family syscalls on the Tastemaker check at or below 57,985 |
+| 50 | file versions shared by inode and content (Ryo workspace: 38,645 shared versions; 23,076,649 duplicate source bytes avoided; `build/tm-int/ONE-PATH.md:129`) | live | [ADV] one corpus value per (root, given files) per call, so requests over one root share it, as they share the tip's root id; the caller reads each (value, path) once, and for one path seen under several values `stat`s each and calls `read` once per `Stamp.identity`, as the tip does (`check_session.rs:782`); `FileVersion.bytes` is an `Arc` shared by every slot. The content half (equal bytes under two identities, keyed with the permission and the project environment, `check_session.rs:799`) stays in execute, comparing `FileVersion.bytes`; it needs no new call |
+| 51 | a listed file's absence known from the read made of it (stat-family calls on the Tastemaker check 119,444 -> 57,985; +2.0% CPU removed; `engine/STATE.md:11167`, `:11175`) | live | [ADV] a listed inventory makes no syscall and absence comes only from `read` (`CorpusError::Missing`), exactly the tip's mechanism; `closed_workers.rs:33`, `host_columns.rs:15` and `batch.rs:740` are answered by the read, so the draft makes at most the tip's stats. The check: stat-family syscalls on the Tastemaker check at or below 57,985, on one worker and on many |
 | not in perf-gains.tsv | literal include lists probe the sorted listing (52,833 probes replace 9,416,109 inventory visits; rule checks and path selection 1.879 -> 0.976 CPU-s; `engine/STATE.md:6746`), and prefix ranges where cheaper by count (2,917,414 matcher visits avoided on Ryo; `engine/STATE.md:7130`) | live, in the SDK | `PathGlobsUseCase::select` over a sorted `&[FilePath]`, with `PathGlobs` concrete; **a finding for the perf-gain inventory: a landed gain with no row** |
 
 Gains this crate makes room for: row 10 (whole-call keys) depends on "a request's key computed once per rule text from one
@@ -367,8 +416,15 @@ the prefix ranges. **Would still cross:** row 50's content half (execute), row 1
 **A risk the draft must not carry in:** main's ignore adapter reads with an `fstat` before and after
 (`let before = stamp(&file).map_err(|error| unreadable_file(entry, &error))?;` (ignore/adapter.rs:285),
 `let after = stamp(&file).map_err(|error| unreadable_file(entry, &error))?;` (ignore/adapter.rs:296)), where the tip's `std::fs::read`
-makes one. Taken verbatim it adds a stat per file and undoes part of row 51. The adapter compares the open file's one stamp
-with the inventory entry's instead (same check, one call); the syscall count above is the gate.
+makes one. Taken verbatim it adds a stat per file and undoes part of row 51. [ADV] The adapter makes one `fstat` and checks
+it against the bytes read (it reads one byte past the size, `adapter.rs:293`) and against the entry's stamp when the entry
+has one (walked or `stat`ed); the syscall count above is the gate. The same risk, larger, was in the first draft's listed
+inventory (main's `fn listed(`, a stat per listed file per request): withdrawn by the adversarial review.
+
+[ADV] **Room this crate keeps for itself (aim 3).** Both the tip and the draft read into a `Vec` and copy it into
+`Arc<[u8]>` (`check_session.rs:744`); reading straight into an `Arc<[u8]>` sized from the `fstat` saves one copy per file,
+and a sharded memo for `observe_entry` in place of the one `Mutex` would cut lock contention between workers. Both would
+land inside corpus alone; neither is drafted or measured.
 
 Quoted in this section, one per line:
 ```
@@ -404,9 +460,12 @@ CROSSED: per file
 - **No layout word, no I/O type** in a signature (`std::fs::Metadata`, `std::io::Error` stay inside the adapters; errors are
   text). `std::sync::Arc<[u8]>` in `FileVersion` and `CorpusFile` is a sharing decision the whole run already makes, not a
   table layout.
-- **How often it is crossed.** `inventory`: once per request (Walked or Listed). `read`: once per file identity. `stat`: per
-  path the store checks on a warm run. `observe_entry`: per project lookup, memoised. `select`: once per distinct (listing,
-  include, exclude) per request, memoised by lint. Never per row or per cell. Generic over the adapter type.
+- **How often it is crossed.** [ADV] A corpus value: once per distinct (root, given files) per call. `inventory`: once per
+  request (Walked or Listed; a listed one makes no syscall). `read`: once per file version, inside the worker that scans it
+  (as the tip reads inside `visit`, `check_session.rs:996`). `stat`: per path the store checks on a warm run, and per member
+  when one path is seen under several values or files are sharded. `observe_entry`: per project lookup, memoised, no
+  allocation. `select`: once per distinct (listing, include, exclude) per request, memoised by lint. Never per row or per
+  cell. Generic over the adapter type (`CorpusAdapter` matches once per call).
 - **Enforcement.** Cargo: only an edge depends on `ryo_corpus`'s factories; the executor and lint lose `std::fs` reads of
   source files (an existing Tastemaker `io-at-boundary`-style rule would hold it; not checked which rule names `std::fs`).
   Proposed entries: `crate-corpus`, `nu-hex-corpus`.
@@ -434,30 +493,54 @@ CROSSED: per file
    because nothing called them. Why: your rule (27 Nov) that a designed contract is not dropped for having no caller; and the
    tip's `Corpus::Given` and `Authority::Given` re-implement it inside the executor (`Source::provided`, `Authority::observe`'s
    `None` arm). What we get: `Given` requests and Tastemaker's `Corpus::Given` go through the port; 4 tests (11 case rows and the
-   unstable-read test) and a bench variant back. **My pick: restore.**
-5. **A read checks stability against the inventory's stamp.** Example: main stamps before and after every read
+   unstable-read test) and a bench variant back. **My pick: restore.** [ADV] The same rule covers main's `MatchingFake`,
+   which the first draft dropped because "the globs have one implementation": restored as `fixtures::fake::PathGlobsFake`
+   with its one test.
+5. **A read checks stability with one `fstat`.** Example: main stamps before and after every read
    (`adapter.rs:285`, `:296`) and reads an unstable file twice; the tip does neither. Why: correctness (a file rewritten
-   mid-read is not any version of it) against a syscall per file (row 51's measure). What we get: the `Unstable` refusal kept
-   at one `fstat` per read. **My pick: keep the check, one `fstat`, compared with the entry's stamp.**
+   mid-read is not any version of it) against a syscall per file (row 51's measure). [ADV] A listed file has no inventory
+   stamp (section 5b), so the one `fstat` is checked against the bytes read (one byte past the size, `adapter.rs:293`:
+   catches a file that grew or shrank) and against the entry's stamp only when there is one (walked or `stat`ed: also
+   catches a same-size rewrite). (A) that (drafted); (B) main's before-and-after pair, one more `fstat` per file, which also
+   catches a same-size rewrite of a listed file. **My pick: A**; B undoes part of row 51.
+6. **[ADV] One corpus value per root and given files, per call; the listing an argument of `inventory`.** Example: the tip
+   gives every request of one call over the same root and overlay one root id and one `Environment`
+   (`let root = if let Some(id) = self.versions.get(&*key).cloned() {` (session/entry.rs:439)), with one disk memo
+   (`pub observations: std::sync::Mutex<(usize, BTreeMap<std::path::PathBuf, l::ObservedEntryState>)>,` (check_session/project.rs:591))
+   cleared once per call (`let _ = self.observation_epoch.fetch_add(1, Ordering::Relaxed);` (session/entry.rs:375)); the
+   Tastemaker check sends many listed requests per round (`corpus: Corpus::Listed(corpus.to_vec()),` (check/use_case.rs:584)).
+   Why: main's `factory::ignore(root, listing, ..)` ties the listing to the value, and lint (review B7) makes one value per
+   request, so the memo and the read sharing would be per request. (A) `inventory(&self, CorpusListing)` and one value per
+   (root, given files) per call (drafted; lint's factory and step 1 change, adversarial-review.md "Needs other sheets" 1).
+   (B) keep main's signature and one value per request: more disk lookups per round, and a shared file version observed
+   by whichever request's value reaches it first. **My pick: A.**
 
 Quoted in this section, one per line:
 ```
 pub fn memory(  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/factory.rs:20
 pub struct CorpusFake {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/fixtures/fake.rs:14
+let root = if let Some(id) = self.versions.get(&*key).cloned() {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:439
+pub observations: std::sync::Mutex<(usize, BTreeMap<std::path::PathBuf, l::ObservedEntryState>)>,  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:591
+let _ = self.observation_epoch.fetch_add(1, Ordering::Relaxed);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:375
+corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/core/src/inbound/use_cases/check/use_case.rs:584
 ```
 
 ## 11. Not checked
-- **The syscall arithmetic.** That the draft's stat count on the Tastemaker check is at or below 57,985 is reasoned, not
-  measured: I did not count which of the tip's per-file stats (`worker.rs:117`, `host_columns.rs:15`, `closed_workers.rs:33`)
-  fire on that workload, nor whether a `Listed` inventory's parallel stat costs more wall than the tip's lazy stats.
+- **The syscall arithmetic.** [ADV] With no stat in a listed inventory, the draft's stats are the tip's by construction
+  (a read's `fstat`, a `stat` to group or shard), minus those the read answers (`host_columns.rs:15`,
+  `closed_workers.rs:33`, `batch.rs:740`); not measured.
+- **[ADV] How many project lookups** (`FileProject::entry`) dagster or the Tastemaker check makes: the allocation removed
+  from `observe_entry` is argued per lookup, not counted.
 - **The content half of row 50.** Whether execute's content grouping can key on `FileVersion.bytes` plus the permission and
   the environment exactly as `check_session.rs:799` does, without the corpus, is argued from the code, not tried.
-- **`select`'s exact contract.** Whether the request filter of `CallCache::files` (`request.matches(path, true)` with
-  "empty matches") is one more `all_of` set or needs its own flag was read, not traced through `entry.rs:630`.
+- **`select`'s exact contract.** [ADV] Settled by `matches(path, empty_matches)` (`call_cache.rs:77-81`): the request's
+  filter and the rule's include are both "empty admits all", so the request filter is one more `all_of` set; the call site
+  at `entry.rs:630` was still not traced.
 - **`Scoped { roots }`.** That the roots are the language request's search scope and not the corpus's is read from
   `Environment`'s `FileProject::roots`, not from every caller of `Authority::with_roots`.
-- **The epoch.** That a new corpus value per admission round replaces the tip's `observation_epoch` counter
-  (`entry.rs:431`) without re-walking: the edge's composition was not traced.
+- **The epoch.** [ADV] Read, not traced: the counter is bumped once per lint call (`entry.rs:375`) and environments are
+  keyed per (authority, overlay, reader) (`entry.rs:439`), so a corpus value per (root, given files) per call matches it
+  (decision 6); a walked corpus is still walked once per request (`inventory(Walked)`), as the tip's `walk.rs` does.
 - **The orphan file** `C/adapters/memory.rs` at the tip (declared by nothing) and whether the tip's `memory/adapter.rs`
   is absent (it is absent from `ls-tree`; the module file is all that is left).
 - **`project_test.rs`** and the project tests that exercise `Authority::observe`: not read.
@@ -468,15 +551,15 @@ pub struct CorpusFake {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/
   batch) were not matched figure by figure.
 - **`ryo_matching`'s own tests** (5 tests, 2 scenario outlines): which rows are path globs and come here was not sorted.
 - **Sheets written beside this one, read only for their lines on corpus.** inbound/lint now names
-  `ryo_corpus::ExecutablePermission` and `ryo_corpus::PathGlobsUseCase` (lint api.txt:66, :168): settled. needs
-  edges/sdk: `ryo::linter::ExecutablePermission = ryo_corpus::ExecutablePermission` (sdk api.txt:41 names
-  `ryo_lint::ExecutablePermission`, which lint does not define; review B1) and `Glob`'s refusal through
-  `ryo_corpus::Glob`'s `TryFrom` (its line 87 note "NOT on the corpus listing" is now stale). needs outbound/language: a
-  top-level `ryo_language::GivenProjectInventory` line (its listing has it only as
-  `project_context::GivenProjectInventory`, so `check-types.py` reports the name as defined by no listing; review B1).
+  `ryo_corpus::ExecutablePermission` and `ryo_corpus::PathGlobsUseCase` (lint api.txt:66, :168): settled. [ADV] Settled
+  since: edges/sdk names `ryo_corpus::{ExecutablePermission, Glob, GlobSchemaError}` (sdk api.txt:85, :87, :88), and
+  outbound/language lists a top-level `ryo_language::GivenProjectInventory` (language api.txt:178). Open, from the
+  adversarial review (its "Needs other sheets"): lint's corpus factory and the place of its reads, execute's "content key",
+  cache's 5e line on the digest and its api.txt:92, the sdk and cli closures, scheduler's `par_iter` note.
   outbound/cache reads `FileVersion { bytes, stamp }` and `Stamp.executable` as drafted
   here, and leaves the stamp-trust rules (`older_than`: both times before the run's start) to "the corpus sheet". This sheet
   does not take them: `Stamp` is data, and whether a stamp may vouch for a later run is a keeping policy, the cache's. Not
   agreed between the two sheets.
-- **`check-types.py`** (run after this revision): no type of this listing is defined twice; the one name it reports for
-  this sheet is `ryo_language::GivenProjectInventory` (language's to add, above).
+- **`check-types.py`** [ADV] (run after the adversarial review): 578 types, none defined twice, no name of this listing
+  defined nowhere (the opaque adapter is `CorpusAdapter`, because `Corpus` is lint's request enum). `check-quotes.py`
+  0 failures, `check-graph.py` 0 failures.

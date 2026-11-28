@@ -12,23 +12,27 @@
 # files and stamps is outbound/corpus's. The cache reads and writes its own directory and nothing else.
 # STATUS: drafted 28 Nov; reviewed in review.md, not agreed. Revised after review.md (28 Nov): the full-scope-hit replay
 # of the cross-file rules (`KeptScope.whole`, sheet 5b') is part of the draft (B6); no line changed shape. No line names a table type, so the table spike does not gate it.
+# Adversarial review (28 Nov, adversarial-review.md): one line added (the `Box` forwarding impl, so an edge that picks
+# `discard` or `file` at run time has one type for lint's generic `Ca`); `keep`, `Kept` and `KeptKey` annotations state
+# the no-write on an unchanged snapshot and the derives a map key needs. Changed lines carry "ADV:".
 # IMPORTS: no Ryo crate. Outside: blake3.
-# COUNT: 31 public items (1 trait and its 3 methods, 10 structs, 2 enums, 12 inherent functions, 3 factory functions) plus
-# 4 enum variants = 35 listing lines; tags: 5 [main], 0 [perf], 0 [133], 25 [changed], 5 [new].
+# COUNT: 32 public items (1 trait and its 3 methods, 1 forwarding impl, 10 structs, 2 enums, 12 inherent functions,
+# 3 factory functions) plus 4 enum variants = 36 listing lines; tags: 5 [main], 0 [perf], 0 [133], 25 [changed], 6 [new].
 # Main has 21 public items for the concept (26 with variants) plus the 24 data types of ryo_values::domain::stores its
 # calls carry; the tip has 160 public declarations in four files and no trait; K has 1 (sheet section 5g).
 
 # ---- what an edge hands in: the one port every adapter implements (crossed once per lint call) ----
 pub trait ryo_cache::CachePort: Send + Sync  [changed: main `LintStorePort { keeps, stored }` and its `ReadStore` (8 methods) and `OldRowBatch` become one port of three calls over kept records, not the old engine's tables and words; the tip has no port (the executor's `Store` struct, 33 methods, 11 of them over the driver's own types)]
-pub fn ryo_cache::CachePort::keep(&self, &ryo_cache::Kept) -> Result<(), ryo_cache::CacheError>  [changed: main `ReadStore::keep(&self, stored: Stored, kept: &KeptRows)`; tip `Store::publish(&mut self) -> Res<usize>`; K `publish(directory, build, store)`: the whole snapshot, once per lint call, atomic, on disk before the call returns]
+pub fn ryo_cache::CachePort::keep(&self, &ryo_cache::Kept) -> Result<(), ryo_cache::CacheError>  [changed: main `ReadStore::keep(&self, stored: Stored, kept: &KeptRows)`; tip `Store::publish(&mut self) -> Res<usize>`; K `publish(directory, build, store)`: the whole snapshot, once per lint call, atomic, on disk before the call returns; ADV: a snapshot whose encoding equals the file it was read from writes nothing (no temp file, no fsync, no rename: K compares checksums, `kept.rs:714`), so an unchanged rerun pays no write; `Kept` carries that checksum privately, so the adapter need not read the file again as K does]
 pub fn ryo_cache::CachePort::keeps(&self) -> ryo_cache::CacheKeeping  [changed: main `keeps(&self) -> StoreKeeping`, the type renamed]
+impl<C: ryo_cache::CachePort + ?Sized> ryo_cache::CachePort for std::boxed::Box<C>  [new; ADV: forwards the three calls; `discard()` and `file(..)` return two opaque types, which no field or enum can name on stable Rust, so the SDK, whose `Cache` switch picks one at run time, hands lint `Box<dyn CachePort>` as `Ca` (crossed once per lint call); without it the SDK's assumed "private enum over discard and file" does not compile]
 pub fn ryo_cache::CachePort::read(&self) -> Result<ryo_cache::Kept, ryo_cache::CacheError>  [changed: main `stored(&self) -> Result<Arc<dyn ReadStore>, LintStoreError>`; tip `Store::directory(dir, readers) -> Res<Self>`; K `load(directory, build) -> Option<Store>`: the snapshot is a value; nothing kept, another build's store or a damaged one reads as empty, not as an error]
 
 # ---- the snapshot a run reads once and keeps once ----
 pub fn ryo_cache::Kept::put(&mut self, ryo_cache::KeptKey, ryo_cache::KeptScope)  [changed: K `store.scopes.retain(..)` then `store.scopes.push((plan.scope, scope))`: the scope becomes the most recent; how many scopes a store holds is the adapter's (K: `SCOPES = 8`)]
 pub fn ryo_cache::Kept::scope(&self, &ryo_cache::KeptKey) -> Option<&ryo_cache::KeptScope>  [changed: K `store.scopes.iter().find(|(key, _)| *key == scope)`]
-pub struct ryo_cache::Kept  [changed: K's private `Store { scopes: Vec<(Key, Scope)> }`, opaque; Clone, Debug, Default]
-pub struct ryo_cache::KeptKey(pub [u8; 16])  [changed: K `type Key = [u8; 16]`; the tip's `pub type Key = [u8; 32]`]
+pub struct ryo_cache::Kept  [changed: K's private `Store { scopes: Vec<(Key, Scope)> }`, opaque; Clone, Debug, Default; ADV: also holds, privately, the checksum of the file it was read from (none when nothing was read), which `keep` compares]
+pub struct ryo_cache::KeptKey(pub [u8; 16])  [changed: K `type Key = [u8; 16]`; the tip's `pub type Key = [u8; 32]`; ADV: derives Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash (it keys `KeptScope.files`, a `BTreeMap`, and lint's own per-rule memo)]
 pub struct ryo_cache::KeptRecord(pub Box<[u8]>)  [new: one record as the caller wrote it; K's `Answer` and `Scope` fields are written by the caller through `RecordWriter`]
 pub struct ryo_cache::KeptScope { pub whole: ryo_cache::KeptRecord, pub files: std::collections::BTreeMap<ryo_cache::KeptKey, ryo_cache::KeptRecord> }  [changed: K `Scope { not_file_local, dependencies, files: BTreeMap<Key, Answer> }`: `whole` is the scope's own record (K's `not_file_local` and `dependencies`, plus the answers of the rules that read across files, replayed on a full scope hit: sheet 5b', part of the draft since review B6), `files` one record per file key]
 
@@ -42,7 +46,7 @@ pub struct ryo_cache::KeyWriter  [changed: K's `blake3::Hasher` plus `field`; th
 pub fn ryo_cache::RecordReader::bytes(&mut self) -> Option<&'r [u8]>  [changed: K's private `Reader::bytes`]
 pub fn ryo_cache::RecordReader::new(&'r ryo_cache::KeptRecord) -> ryo_cache::RecordReader<'r>  [new]
 pub fn ryo_cache::RecordReader::number(&mut self) -> Option<u64>  [changed: K's private `Reader::number`]
-pub struct ryo_cache::RecordReader<'r>  [changed: K's private `struct Reader<'a>(&'a [u8])`]
+pub struct ryo_cache::RecordReader<'r>  [changed: K's private `struct Reader<'a>(&'a [u8])`; ADV: its, `RecordWriter`'s and `KeyWriter::field`'s methods are `#[inline]`: lint calls them per finding field and per key field from another crate, where a non-generic function is not inlined without it]
 pub fn ryo_cache::RecordWriter::bytes(&mut self, &[u8])  [changed: K's private `Writer::bytes`]
 pub fn ryo_cache::RecordWriter::new() -> ryo_cache::RecordWriter  [new]
 pub fn ryo_cache::RecordWriter::number(&mut self, u64)  [changed: K's private `Writer::number`]

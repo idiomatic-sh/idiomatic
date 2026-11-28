@@ -4,8 +4,8 @@
 # Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
 # Quotes with @<rev>:<path>:<line> are in the sheet, sections 2 to 5; this listing carries only the tag.
 # Types named from other sheets (never redefined here): ryo_table::{CellWord, Count, KindBits, NameText, TableFill,
-# TreeRead, TreeWrite} (UNPROVEN until domain/table/spike.md passes); ryo_symbols::Dictionary (the run's layer, symbols
-# decision 1 taken and decision 3; if 3 is refused, the lines read today's FileWords); ryo_relations::{Relation, Column,
+# TreeRead, TreeWrite} (UNPROVEN until domain/table/spike.md passes); ryo_symbols::{Dictionary, TextId} (the run's layer, symbols
+# decision 1 taken and decision 3; if 3 is refused, the lines read today's FileWords and `fixed` answers a CellWord); ryo_relations::{Relation, Column,
 # RelationsItem, Rows, RowWriter, FileId, AbsenceCause, Missing, OptionalCapability, UnknownName, Symbol,
 # KindVocabularies, LanguageName}; ryo_operators::{Demand, RenderRequests, RenderOutcomes} (they stay operators': review
 # section B, sheet decision 4); ryo_store::{FileTree, FileTreeWriter, KindSet} (outbound/store; sheet decision 2; a
@@ -14,6 +14,11 @@
 # `NameText` the table's, `TextHash` in relations beside the cross-file name.
 # No layout word in any signature: NodeTable, NodeTableBuilder, FilledColumns, FactColumn are absent on purpose.
 # STATUS: drafted, revised after review.md (28 Nov). Not agreed by the owner.
+# Adversarial review (28 Nov, adversarial-review.md): lines changed by it say "ADV" in their tag. The fill hands each
+# column over by value (the table listing's `TableFill::column(Vec<CellWord>)`) and needs a pooled column from the sink
+# (Needs other sheets); the demand reaches every fill body; the language no longer owns a dictionary (`NumberedFile`
+# lends none), and its fixed names are a table of run ids (`FixedIds`); `syntax_error_rows`, `fixed`, `Noted` and the
+# names the nine languages write through this crate (section 4b) are listed; a named relation's rows go through a sink.
 
 # ---- 1. what a language implements: two traits, generic, never a trait object ----
 pub trait ryo_language::WalkUseCase: ryo_language::Fillers  [changed: absorbs ParseUseCase (11 methods) and FileRelations (4); no default bodies (Tastemaker rule, tip line 42)]
@@ -35,15 +40,15 @@ pub fn ryo_language::Fillers::<relation>(&mut Self::File<'_>, &mut ryo_symbols::
 pub fn ryo_language::Fillers::absent(ryo_relations::Relation) -> Option<ryo_relations::AbsenceCause>  [perf]
 pub fn ryo_language::Fillers::completeness(&Self::File<'_>) -> ryo_language::FileCompleteness  [perf]
 pub fn ryo_language::Fillers::fills_are_complete(&mut Self::File<'_>) -> bool  [perf]
-pub fn ryo_language::Fillers::named(&mut Self::File<'_>, ryo_language::NamedRequest<'_, '_>) -> Vec<Result<ryo_language::FileRows, ryo_language::WalkError>>  [changed: no default body; ParseError becomes WalkError]
-pub fn ryo_language::Fillers::notes(&mut Self::File<'_>, &impl ryo_table::TreeRead, ryo_language::ByteSlice<'_>, &mut ryo_language::Bytes)  [changed: `&NodeTable` becomes TreeRead; `Bytes` arrives from relations]
+pub fn ryo_language::Fillers::named(&mut Self::File<'_>, ryo_language::NamedRequest<'_, '_>, &mut dyn ryo_table::TableFill) -> Result<ryo_language::FileRows, ryo_language::WalkError>  [changed: no default body; ParseError becomes WalkError; ADV 28 Nov: one named relation per call, its columns into the sink as a fill's are (the tip's `FileRows.columns: Vec<FactColumn>` had no successor: a half-way state)]
+pub fn ryo_language::Fillers::notes(&mut Self::File<'_>, &ryo_store::FileTree, ryo_language::ByteSlice<'_>, &mut ryo_language::Bytes)  [changed: `&NodeTable` becomes the store's tree (ADV 28 Nov: concrete, as `FactSource::notes`, not `impl TreeRead`: one tree type, decision 2 (b)); `Bytes` arrives from relations]
 pub fn ryo_language::Fillers::render(&mut Self::File<'_>, ryo_operators::RenderRequests<'_>, &mut ryo_symbols::Dictionary) -> Result<ryo_operators::RenderOutcomes, ryo_language::WalkError>  [changed: one node per call becomes main's batch (`SemanticSession::render_batch`), over the operators' render types]
 pub fn ryo_language::Fillers::spells(ryo_table::KindBits) -> bool  [perf]
 pub fn ryo_language::Fillers::vocabulary() -> ryo_language::WalkVocabulary  [perf]
 pub trait ryo_language::FillItem  [changed: rows generic]
 pub type ryo_language::FillItem::Relation: ryo_relations::RelationsItem  [perf]
 pub type ryo_language::FillItem::Walk: ryo_language::Fillers  [perf]
-pub fn ryo_language::FillItem::fill(&mut <Self::Walk as Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &mut impl ryo_relations::Rows<Row>)  [changed: `&mut dyn Rows<Row>` becomes generic; FileWords becomes the run's Dictionary]
+pub fn ryo_language::FillItem::fill(&mut <Self::Walk as Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<Row>)  [changed: `&mut dyn Rows<Row>` becomes generic; FileWords becomes the run's Dictionary; ADV 28 Nov: the plan's Demand reaches the body, which may leave an undemanded field at its default (perf row 3: "the language fills only the columns the rule reads")]
 pub trait ryo_language::KeyedFillItem: ryo_language::FillItem  [changed: `const KEYS` removed; the columns are `<Self::Relation as RelationsItem>::KEYS` (sheet 5e, decision 3)]
 pub fn ryo_language::KeyedFillItem::fill_key(&mut <Self::Walk as Fillers>::File<'_>, &mut ryo_symbols::Dictionary, ryo_relations::Column, ryo_table::CellWord, &mut impl ryo_relations::Rows<Row>)  [changed: rows generic; CellWord is the table's]
 pub trait ryo_language::FileVisit  [perf]
@@ -67,6 +72,8 @@ pub macro ryo_language::link!  [changed: from the SDK; one arm, `link!(name, wal
 pub macro ryo_language::reads!  [changed: from the SDK; its manifests arm (the syntax arm has no user at the tip)]
 pub macro ryo_language::selects!  [main]
 pub fn ryo_language::file_source<'a, 'f, W: ryo_language::Fillers>(&'a mut W::File<'f>) -> impl ryo_language::FactSource + 'a  [perf]
+pub fn ryo_language::fixed(&ryo_language::FixedIds, ryo_language::FixedWord) -> ryo_symbols::TextId  [changed: ADV 28 Nov: the tip's `facts::fixed(words: &FileWords, word: FixedWord) -> CellWord` (python calls it), which answers place + 1 and holds only while one language's names sit first in the dictionary; one index into the language's table, no lookup. Under symbols decision 3 (B) it stays `fixed(&FileWords, FixedWord) -> CellWord`]
+pub fn ryo_language::syntax_error_rows(&ryo_store::FileTree, ryo_relations::FileId, &mut ryo_symbols::Dictionary, &mut impl ryo_relations::Rows<ryo_relations::syntax_error::SyntaxErrorRow>)  [changed: ADV 28 Nov: the tip's `facts::syntax_error_rows(table: &NodeTable, file, words: &mut FileWords, out: &mut dyn Rows<SyntaxErrorRow>)`, called by all nine languages and absent from the first draft; reads the tree's diagnostics, which no tree line reads yet (Needs other sheets)]
 pub fn ryo_language::filled<I: ryo_language::FillItem>(&mut <I::Walk as Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<Row>) -> ryo_language::Fill  [changed: rows generic; Wanted becomes Demand]
 pub fn ryo_language::filled_keyed<I: ryo_language::KeyedFillItem>(&mut <I::Walk as Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<Row>) -> ryo_language::Fill  [changed: tests a wanted key against `RelationsItem::KEYS`, not `I::KEYS`]
 pub fn ryo_language::link(ryo_relations::LanguageName, ryo_language::LanguageBuild, std::sync::Arc<dyn ryo_language::WalkEngine>, std::sync::Arc<dyn ryo_language::ProjectEngine>) -> ryo_language::LanguageConnection  [changed: the SDK's hidden `link` and `walking`, one call; doc(hidden), called only by link!]
@@ -86,6 +93,7 @@ pub trait ryo_language::WalkEngine: Send + Sync  [changed: the erased twin of Wa
 pub fn ryo_language::WalkEngine::absence_of(&self, ryo_relations::Relation) -> Option<ryo_relations::AbsenceCause>  [perf]
 pub fn ryo_language::WalkEngine::capabilities(&self) -> Vec<ryo_relations::OptionalCapability>  [perf]
 pub fn ryo_language::WalkEngine::configuration_identity(&self) -> ryo_language::ParseConfigurationIdentity<'_>  [perf]
+pub fn ryo_language::WalkEngine::fixed_ids(&self, &mut ryo_symbols::Dictionary) -> ryo_language::FixedIds  [new: ADV 28 Nov: the language reserves its fixed names (`vocabulary().fixed`) in the run's dictionary before it is frozen, once per language per run, and answers their ids by place; replaces `NumberedWalk::new`'s private `base_words(..)`. Only under symbols decision 3 (A)]
 pub fn ryo_language::WalkEngine::includes_expansions(&self, ryo_relations::Relation) -> bool  [perf]
 pub fn ryo_language::WalkEngine::kind_count(&self) -> ryo_table::Count  [perf]
 pub fn ryo_language::WalkEngine::named_declarations(&self) -> &'static [ryo_language::FileRelation]  [perf]
@@ -100,12 +108,12 @@ pub fn ryo_language::WalkEngine::uses_project(&self) -> bool  [perf]
 pub fn ryo_language::WalkEngine::vocabulary(&self) -> ryo_language::WalkVocabulary  [perf]
 pub trait ryo_language::NumberedReader  [changed: no default body]
 pub fn ryo_language::NumberedReader::visit(&mut self, ryo_language::WalkRequest<'_>, ryo_language::RelationNeeds<'_>, &[&ryo_language::FileRelation], Option<&dyn ryo_language::FileProject>, &mut ryo_store::FileTree, &mut ryo_language::Symbols, &mut dyn FnMut(ryo_language::NumberedFile<'_>, &mut ryo_language::Symbols)) -> Result<(), ryo_language::WalkError>  [changed: ParseRequest becomes WalkRequest (with `explicit`, so `NumberedReader::explicit` goes); the catalog slice becomes RelationNeeds; the caller hands in the store's tree; ParseError becomes WalkError]
-pub struct ryo_language::NumberedFile<'a> { pub tree: &'a ryo_store::FileTree, pub words: &'a [ryo_relations::Symbol], pub fact_words: &'a mut ryo_symbols::Dictionary, pub fields: &'a ryo_language::FieldNames, pub completeness: ryo_language::FileCompleteness, pub notes: &'a ryo_language::Bytes, pub facts: &'a mut dyn ryo_language::FactSource }  [changed: `tree: &NodeTable` becomes the store's tree; `syntax` and `lexical` become one FileCompleteness; `facts: &mut dyn NumberedFacts` becomes FactSource]
+pub struct ryo_language::NumberedFile<'a> { pub tree: &'a ryo_store::FileTree, pub words: &'a [ryo_relations::Symbol], pub fields: &'a ryo_language::FieldNames, pub completeness: ryo_language::FileCompleteness, pub notes: &'a ryo_language::Bytes, pub facts: &'a mut dyn ryo_language::FactSource }  [changed: `tree: &NodeTable` becomes the store's tree; `syntax` and `lexical` become one FileCompleteness; `facts: &mut dyn NumberedFacts` becomes FactSource; ADV 28 Nov: `fact_words` goes: the reader cleared it per file (`clear_words`, numbered.rs:128), so its ids meant nothing after the file and the run translated them (row 39's cache); the caller's own layer is passed to `fill`, `named` and `render`]
 pub trait ryo_language::FactSource  [changed: no default body]
 pub fn ryo_language::FactSource::completeness(&self) -> ryo_language::FileCompleteness  [perf]
-pub fn ryo_language::FactSource::fill(&mut self, ryo_relations::Relation, &ryo_operators::Demand, &mut ryo_symbols::Dictionary, &mut dyn ryo_table::TableFill) -> ryo_language::FactAnswer  [changed: `wanted: Wanted` becomes the plan's Demand; `words: &mut FileWords` becomes Dictionary; `out: &mut FilledColumns` (a column layout) becomes the table's object-safe sink, one `column` call per column]
+pub fn ryo_language::FactSource::fill(&mut self, ryo_relations::Relation, &ryo_operators::Demand, &mut ryo_symbols::Dictionary, &mut dyn ryo_table::TableFill) -> ryo_language::FactAnswer  [changed: `wanted: Wanted` becomes the plan's Demand; `words: &mut FileWords` becomes Dictionary; `out: &mut FilledColumns` (a column layout) becomes the table's object-safe sink; ADV 28 Nov: called at most once per relation per file (operators `PlanInputs::fill`), so nothing appends to an earlier fill; one `column` call per catalog column in catalog order, each column by value (an undemanded column handed empty, so a `ColumnNumber` is the same in every demand); each column's buffer comes from the sink's pool, never a fresh allocation (today's `spare` buffers, packet.rs:231; Needs other sheets: domain/table)]
 pub fn ryo_language::FactSource::fills_are_complete(&mut self) -> bool  [perf]
-pub fn ryo_language::FactSource::named(&mut self, ryo_language::NamedRequest<'_, '_>) -> Vec<Result<ryo_language::FileRows, ryo_language::WalkError>>  [changed: ParseError becomes WalkError]
+pub fn ryo_language::FactSource::named(&mut self, ryo_language::NamedRequest<'_, '_>, &mut dyn ryo_table::TableFill) -> Result<ryo_language::FileRows, ryo_language::WalkError>  [changed: ParseError becomes WalkError; ADV 28 Nov: one named relation per call, rows into the sink (see `Fillers::named`)]
 pub fn ryo_language::FactSource::notes(&mut self, &ryo_store::FileTree, ryo_language::ByteSlice<'_>, &mut ryo_language::Bytes)  [changed: `&NodeTable` becomes the store's tree]
 pub fn ryo_language::FactSource::render(&mut self, ryo_operators::RenderRequests<'_>, &mut ryo_symbols::Dictionary) -> Result<ryo_operators::RenderOutcomes, ryo_language::WalkError>  [changed: one node per call becomes a batch]
 pub trait ryo_language::ProjectEngine: Send + Sync  [main]
@@ -135,12 +143,13 @@ pub struct ryo_language::FieldNames(pub Vec<ryo_table::NameText<'static>>)  [per
 pub struct ryo_language::FileCompleteness { pub syntax: ryo_language::SyntaxCompleteness, pub lexical: ryo_language::SyntaxCompleteness }  [perf]
 pub struct ryo_language::FileFacts<'f> { pub tree: &'f ryo_store::FileTree, pub source: ryo_language::ByteSlice<'f>, pub file: ryo_relations::FileId, pub path: ryo_language::SourcePath<'f>, pub facts: &'f mut dyn ryo_language::FactSource }  [changed: `table: &NodeTable` becomes `tree: &ryo_store::FileTree`]
 pub struct ryo_language::FileRelation { pub name: &'static str, pub columns: &'static [(&'static str, ryo_table::CellKind)] }  [perf]
-pub struct ryo_language::FileRows { pub partial: Option<ryo_language::ToolMessage> }  [changed: `columns: Vec<FactColumn>` (layout) goes; the rows go through a ryo_table::TableFill, shape not drafted (sheet 5a, 11)]
+pub struct ryo_language::FileRows { pub partial: Option<ryo_language::ToolMessage> }  [changed: `columns: Vec<FactColumn>` (layout) goes; ADV 28 Nov: the rows go into the `&mut dyn TableFill` of `named`, one call per named relation, in `FileRelation.columns` order]
+pub struct ryo_language::FixedIds(pub Box<[ryo_symbols::TextId]>)  [new: ADV 28 Nov: one language's fixed names as run ids, by place (`FixedWord`); made by `WalkEngine::fixed_ids` before the run's dictionary is frozen, so the same in every worker; the symbols listing's "per-language `[TextId]` table built at link" named]
 pub struct ryo_language::FillerSentence(pub Box<str>)  [perf]
 pub struct ryo_language::LinkedName(pub Box<str>)  [changed: moved from core]
 pub struct ryo_language::LinkedNames(pub Vec<ryo_language::LinkedName>)  [changed: moved from core]
 pub struct ryo_language::NameNote(pub u32)  [changed: moved from ryo_relations (relations decision 5)]
-pub struct ryo_language::NamedRequest<'a, 'w> { pub tree: &'a ryo_store::FileTree, pub relations: &'a [&'a ryo_language::FileRelation], pub request: ryo_language::WalkRequest<'a>, pub project: Option<&'a dyn ryo_language::FileProject>, pub words: &'w mut ryo_symbols::Dictionary, pub symbols: &'w mut ryo_language::Symbols }  [changed: `table: &NodeTable` and ParseRequest go]
+pub struct ryo_language::NamedRequest<'a, 'w> { pub tree: &'a ryo_store::FileTree, pub relation: &'a ryo_language::FileRelation, pub request: ryo_language::WalkRequest<'a>, pub project: Option<&'a dyn ryo_language::FileProject>, pub words: &'w mut ryo_symbols::Dictionary, pub symbols: &'w mut ryo_language::Symbols }  [changed: `table: &NodeTable` and ParseRequest go; ADV 28 Nov: `relations` (a slice) becomes the one `relation` of the call]
 pub struct ryo_language::ParseConfigurationIdentity<'a>(pub &'a str)  [main]
 pub struct ryo_language::PartialRows { pub cause: ryo_language::FillerSentence, pub missing: ryo_relations::Missing }  [perf]
 pub struct ryo_language::RelationNeeds<'a>(pub &'a [ryo_relations::Relation])  [perf]
@@ -149,7 +158,7 @@ pub struct ryo_language::SourcePath<'a>(pub &'a str)  [main]
 pub struct ryo_language::SourceWords { pub identifier: fn(&str) -> bool, pub columns: &'static [(&'static str, &'static str, ryo_language::Spelling)] }  [perf]
 pub struct ryo_language::UnknownReasons(pub Vec<ryo_relations::UnknownName>)  [changed: moved from core]
 pub struct ryo_language::WalkKinds(pub Vec<ryo_table::NameText<'static>>)  [perf]
-pub struct ryo_language::WalkRequest<'a> { pub path: ryo_language::SourcePath<'a>, pub file: ryo_relations::FileId, pub source: ryo_language::ByteSlice<'a>, pub explicit: bool, pub notes: ryo_language::NoteRequest, pub fields: ryo_language::FieldRequest }  [changed: ParseRequest's `notes` and `fields` join it; one request type for one file]
+pub struct ryo_language::WalkRequest<'a> { pub path: ryo_language::SourcePath<'a>, pub file: ryo_relations::FileId, pub source: ryo_language::ByteSlice<'a>, pub explicit: bool, pub notes: ryo_language::NoteRequest, pub fields: ryo_language::FieldRequest, pub fixed: &'a ryo_language::FixedIds }  [changed: ParseRequest's `notes` and `fields` join it; one request type for one file; ADV 28 Nov: `fixed`, the language's fixed ids, lent per file so a filler's view reaches them (a reference, nothing built)]
 pub struct ryo_language::WalkVocabulary { pub kinds: ryo_language::WalkKinds, pub fields: ryo_language::FieldNames, pub fixed: ryo_language::FixedNames }  [perf]
 pub enum ryo_language::FactAnswer  [perf]
 pub enum ryo_language::FactAnswer::Answered(ryo_language::FillExtent)  [perf]
@@ -236,6 +245,54 @@ pub trait ryo_language::ExpectedRow  [main]
 pub use ryo_operators::Demand  [changed: re-exported for the nine languages (today through the SDK's `ryo::languages`)]
 pub use ryo_operators::RenderOutcomes  [changed: re-exported for the nine languages (today through the SDK's `ryo::languages`)]
 pub use ryo_operators::RenderRequests  [changed: re-exported for the nine languages (today through the SDK's `ryo::languages`)]
+# ADV 28 Nov: the names below to the next comment were missing. They were found by matching every `languages::<name>`
+# path in the nine languages' code at the tip (447 distinct paths, 299 first names) against this listing: 136 first
+# names were absent; the catalog's 80-relation family covers most of them, these are the rest an owner listing defines.
+pub use ryo_operators::RenderContext  [changed: ADV 28 Nov: re-exported for the nine languages (today through the SDK's `ryo::languages`)]
+pub use ryo_operators::RenderOutcome  [changed: ADV 28 Nov: re-exported for the nine languages (today through the SDK's `ryo::languages`)]
+pub use ryo_operators::RenderRequest  [changed: ADV 28 Nov: re-exported for the nine languages (today through the SDK's `ryo::languages`)]
+pub use ryo_relations::ChildOrdinal  [changed: ADV 28 Nov: re-exported for the nine languages (9 paths at the tip)]
+pub use ryo_relations::DeclarationKind  [changed: ADV 28 Nov: re-exported for the nine languages (34 paths)]
+pub use ryo_relations::DependencyKind  [changed: ADV 28 Nov: re-exported for the nine languages (21 paths)]
+pub use ryo_relations::DependencyOrigin  [changed: ADV 28 Nov: re-exported for the nine languages (30 paths)]
+pub use ryo_relations::ElementOrigin  [changed: ADV 28 Nov: one of the tree words relations holds (its adv A2); re-exported as the SDK does]
+pub use ryo_relations::EmbeddedMapping  [changed: ADV 28 Nov: re-exported for the nine languages (4 paths; relations adv A2)]
+pub use ryo_relations::EmbeddedSource  [changed: ADV 28 Nov: one of the tree words relations holds (its adv A2)]
+pub use ryo_relations::ExpansionId  [changed: ADV 28 Nov: re-exported for the nine languages (4 paths; relations adv A2)]
+pub use ryo_relations::Expanded  [changed: ADV 28 Nov: one of the tree words relations holds (its adv A2)]
+pub use ryo_relations::Extent  [changed: ADV 28 Nov: one of the tree words relations holds (its adv A2)]
+pub use ryo_relations::Flag  [changed: ADV 28 Nov: re-exported for the nine languages (88 paths)]
+pub use ryo_relations::Flags  [changed: ADV 28 Nov: one of the tree words relations holds (its adv A2)]
+pub use ryo_relations::Half  [changed: ADV 28 Nov: one of the tree words relations holds (its adv A2)]
+pub use ryo_relations::IMPLIED  [changed: ADV 28 Nov: one of the tree words relations holds (its adv A2)]
+pub use ryo_relations::KIND_LIMIT  [changed: ADV 28 Nov: one of the tree words relations holds (its adv A2)]
+pub use ryo_relations::MappingKind  [changed: ADV 28 Nov: re-exported for the nine languages (4 paths)]
+pub use ryo_relations::NO_FIELD  [changed: ADV 28 Nov: re-exported for the nine languages (relations adv A2)]
+pub use ryo_relations::NO_FILE  [changed: ADV 28 Nov: re-exported for the nine languages (5 paths)]
+pub use ryo_relations::NO_SPAN  [changed: ADV 28 Nov: re-exported for the nine languages (3 paths)]
+pub use ryo_relations::Optionality  [changed: ADV 28 Nov: re-exported for the nine languages (14 paths)]
+pub use ryo_relations::ParameterKind  [changed: ADV 28 Nov: re-exported for the nine languages (10 paths)]
+pub use ryo_relations::ReasonName  [changed: ADV 28 Nov: re-exported for the nine languages (17 paths)]
+pub use ryo_relations::ReportText  [changed: ADV 28 Nov: re-exported for the nine languages (43 paths; `Rows::partial` takes it, so no filler that reports a partial read compiles without it)]
+pub use ryo_relations::RowKind  [changed: ADV 28 Nov: re-exported for the nine languages (2 paths)]
+pub use ryo_relations::TOKEN  [changed: ADV 28 Nov: re-exported for the nine languages (2 paths; relations adv A2)]
+pub use ryo_relations::Term  [changed: ADV 28 Nov: `term_symbol`'s bound]
+pub use ryo_relations::UnknownReason  [changed: ADV 28 Nov: re-exported for the nine languages (27 paths)]
+pub use ryo_relations::ValueKind  [changed: ADV 28 Nov: re-exported for the nine languages (8 paths)]
+pub use ryo_relations::all  [changed: ADV 28 Nov: re-exported for the nine languages (11 paths, among them the go provider bench and the python `fillers` bench)]
+pub use ryo_relations::diagnostic_id  [changed: ADV 28 Nov: re-exported for the nine languages]
+pub use ryo_relations::node_id  [changed: ADV 28 Nov: re-exported for the nine languages (26 paths)]
+pub use ryo_relations::node_position  [changed: ADV 28 Nov: re-exported for the nine languages (2 paths)]
+pub use ryo_relations::term_symbol  [changed: ADV 28 Nov: re-exported for the nine languages (4 paths)]
+pub use ryo_relations::unknown_symbol  [changed: ADV 28 Nov: re-exported for the nine languages (6 paths)]
+pub use ryo_symbols::DictionaryUseCase  [changed: ADV 28 Nov: `text` on the run's layer is a method of this sealed trait; the tip's `facts::text` (7 paths) cannot be called without it in scope]
+pub use ryo_symbols::InternUseCase  [changed: ADV 28 Nov: `intern` on the run's layer is a method of this sealed trait; the tip's `facts::intern` (13 paths)]
+pub use ryo_symbols::TextBytes  [changed: ADV 28 Nov: what `intern` takes]
+pub use ryo_symbols::TextId  [changed: ADV 28 Nov: what `intern` gives and `fixed` answers]
+# Renamed at their owners, so a language's path changes with no re-export of the old name: `CatalogRelation` (114 paths)
+# is `RelationsItem`, `Span` (31) is `ByteSpan`, `FieldId` (19) is `FieldCode`, `Bits` is `CellWord`, `Parse`, `Walk`,
+# `Project` (the SDK's aliases) are `WalkUseCase`/`ProjectUseCase`, `KindNames` is `WalkVocabulary::kinds`, `node_table`
+# (61 paths, a module) is the store's tree (Needs other sheets in adversarial-review.md: about ten of its calls have no line).
 pub use ryo_relations::AbsenceCause  [changed: re-exported for the nine languages (today through the SDK's `ryo::languages`)]
 pub use ryo_relations::Column  [changed: re-exported for the nine languages (today through the SDK's `ryo::languages`)]
 pub use ryo_relations::FileId  [changed: re-exported for the nine languages (today through the SDK's `ryo::languages`)]
@@ -358,6 +415,7 @@ pub fn ryo_language::names::push_name  [main]
 pub fn ryo_language::names::push_span  [main]
 pub fn ryo_language::names::push_text  [main]
 pub fn ryo_language::notes::has_noted_words  [main]
+pub enum ryo_language::notes::Noted  [main: ADV 28 Nov: kept public because `has_noted_words` returns it and rust names it (`languages::Noted::Nothing`, rust declarations/service.rs:301); the first draft made it private]
 pub fn ryo_language::notes::note_of  [main]
 pub fn ryo_language::notes::note_word  [main]
 pub fn ryo_language::notes::set_note  [main]
@@ -407,10 +465,12 @@ pub trait ryo_language::inbound::use_cases::parse::interface::ParseUseCase  -- r
 pub trait ryo_language::inbound::use_cases::parse::types::ParseEngine  -- replaced by WalkEngine (the same ten answers; `recognition(&ParseRequest)` becomes `recognizes(path, explicit)`)
 pub trait ryo_language::inbound::use_cases::parse::named::FileRelations  -- replaced: `numbered` by `WalkEngine::open`, `declarations` by `named_declarations`, `uses_project` by `WalkEngine::uses_project`, `read` and `read_covered` by `Fillers::named` (no language declares a named relation)
 pub trait ryo_language::inbound::use_cases::parse::named::NumberedVisit  -- replaced by `WalkEngine::{open, projections, vocabulary}` (its `fields` is `vocabulary().fields`)
-pub trait ryo_language::inbound::use_cases::parse::named::NumberedFacts  -- replaced by FactSource (it forwarded each call); `project_structure` goes with it: no engine caller, the executor reads semantic-syntax and semantic-child from the tree
+pub trait ryo_language::inbound::use_cases::parse::named::NumberedFacts  -- replaced by FactSource (it forwarded each call); `project_structure` replaced by the crate's own projection of the tree (`Numbered::rows` at the tip, crate-private), which the conformance kit calls (frozen.rs:234, walked.rs:147 at the tip) and the executor matches by reading the tree as `projections()` declares (ADV 28 Nov: a successor, not "no caller"; sheet decision 9 asks the owner)
 pub fn ryo_language::inbound::use_cases::parse::named::NumberedReader::explicit(&mut self, bool)  -- `WalkRequest::explicit`
-pub fn ryo_language::inbound::use_cases::walk::types::WalkEngine::buffers(&self) -> Box<dyn Any + Send>  -- `open`; no engine caller
-pub fn ryo_language::inbound::use_cases::walk::types::WalkEngine::walk_file(..) -> Result<(), WalkError>  -- `open` then `NumberedReader::visit`; no engine caller (doctests and the python bench only)
+pub fn ryo_language::inbound::use_cases::walk::types::WalkEngine::buffers(&self) -> Box<dyn Any + Send>  -- `open` (the reader owns the scratch); its callers are the conformance kit (frozen.rs, walked.rs), the walk use case test and python's contract test, restated on `open` (ADV 28 Nov; decision 9)
+pub fn ryo_language::inbound::use_cases::walk::types::WalkEngine::walk_file(..) -> Result<(), WalkError>  -- `open` then `NumberedReader::visit`; same callers as `buffers` (ADV 28 Nov: not "doctests and the python bench only"; decision 9)
+pub struct ryo_language::inbound::use_cases::parse::named::NumberedFile<'a>::fact_words  -- ADV 28 Nov: the caller's `Dictionary` passed to `fill`/`named`/`render`; the language owns no dictionary and clears none
+pub fn ryo_language::domain::facts::service::{fixed, syntax_error_rows}  -- ADV 28 Nov: `ryo_language::fixed(&FixedIds, FixedWord)` and `ryo_language::syntax_error_rows` (section 2), not to symbols
 pub trait ryo_language::domain::semantics::types::SemanticSession  -- `FactSource::render`, a batch
 pub trait ryo_language::domain::answers::types::ReadItem  -- the per-element reader of a syntax relation; no language implements it at the tip; the fill (`FillItem`, `fills!`) answers what it answered
 pub trait ryo_language::domain::answers::types::Visiting<R, M>  -- same (it wrote rows one element at a time through `dyn Rows`)
@@ -424,7 +484,7 @@ pub struct ryo_language::inbound::use_cases::parse::types::ParseRequest<'a>  -- 
 pub enum ryo_language::inbound::use_cases::parse::errors::ParseError  -- WalkError (one error; its `Library { reason }` kept there)
 pub struct ryo_language::inbound::use_cases::parse::types::KindNames  -- `WalkVocabulary::kinds`
 pub struct ryo_language::inbound::use_cases::parse::named::NumberedFile<'a>::{syntax, lexical}  -- one `completeness: FileCompleteness`
-pub enum ryo_language::domain::facts::types::Wanted  -- the plan's `ryo_operators::Demand` (Key and the whole relation, plus Columns and Exists)
+pub enum ryo_language::domain::facts::types::Wanted  -- the plan's `ryo_operators::Demand`: `Key` is `Wanted::Key`; the whole relation is `Columns` of every catalog column (ADV 28 Nov: Demand has no `Whole`); `Columns` (a subset) and `Exists` are new
 pub struct ryo_language::domain::facts::types::FilledColumns(pub Vec<FilledColumn>)  -- layout; `ryo_table::TableFill`
 pub struct ryo_language::domain::facts::types::FilledColumn(pub Vec<CellWord>)  -- same
 pub struct ryo_language::domain::facts::types::CellWord(pub u64)  -- `ryo_table::CellWord` (the table listing's)
@@ -440,11 +500,11 @@ pub struct ryo_language::domain::facts::types::{BaseWords, FileWords}; pub fn ry
 pub mod ryo_language::domain::node_table  -- 54 public items at the tip (NodeTable, NodeTableBuilder, FieldCode, EmbeddedText, Implied, KindSet, ElementSets, ... and 42 service functions, `kind_codes`, `parent_ids`, `starts`, `ends` handing out raw `&[u16]`/`&[u32]` among them)
 # The spike counters ("SPIKE (2026-11-21, never a contract)"):
 pub fn ryo_language::domain::fillers::service::{fill_begun, fill_counted, fill_counts_taken, fill_need_asking, fill_read, file_fills_settled}; pub struct ryo_language::domain::fillers::service::FillCounts  -- private to the crate, or to tools/profile_tools if a profile still reads them (no reader found outside the crate)
-# 26 library items of the first draft's kept list that no language imports, no engine crate calls and no kept signature
-# returns (by the nine languages' real imports at the tip, review.md section C; sheet 5f):
+# 25 library items of the first draft's kept list that no language imports, no engine crate calls and no kept signature
+# returns (by the nine languages' real imports at the tip, review.md section C; sheet 5f; ADV 28 Nov: `Noted` moved back):
 pub ryo_language::domain::builders::{Parent, diagnose_with_metadata, set_syntax_acceptance}; pub ryo_language::domain::completion::completion; pub ryo_language::domain::diagnostics::UNSPECIFIED_CODE  -- private
 pub ryo_language::domain::elements::{Numbers, child_of_kind, element_count, has_incomplete_lexical_stream, has_incomplete_syntax, kind_names, notes_of, source_order}  -- private (`element_count` is called only as the tree's, `node_table::element_count`)
-pub ryo_language::domain::names::name_of; pub ryo_language::domain::notes::Noted; pub ryo_language::domain::project_context::{observed, state}; pub ryo_language::domain::symbols::{file_in, intern}; pub ryo_language::domain::trees::lossless  -- private (`symbols::intern` is called only as `facts::intern`, which goes to symbols)
+pub ryo_language::domain::names::name_of; pub ryo_language::domain::project_context::{observed, state}; pub ryo_language::domain::symbols::{file_in, intern}; pub ryo_language::domain::trees::lossless  -- private (`symbols::intern` is called only as `facts::intern`, which goes to symbols)
 pub ryo_language::domain::words::{decode_kind, decode_places, decode_value, encode_kind, encode_places, encode_value}  -- private (no language and no engine crate calls them at the tip)
 # 61 library items no language source and no engine source names (a word grep over languages/*/src and the engine crates, at the tip):
 pub ryo_language::domain::builders::{builder_position, enter_implied_node, retain_for_semantics}  -- private
