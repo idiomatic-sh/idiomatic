@@ -29,6 +29,7 @@ pub trait DescribeOperatorUseCase: Send + Sync {
 // How an edge builds them: the relation pair is handed the language port, the operator pair the operators' catalog.
 impl ListRelationsUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) -> Self; }      // same for DescribeRelation
 impl ListOperatorsUseCaseImpl { pub fn new(catalog: Arc<dyn OperatorCatalogPort>) -> Self; } // same for DescribeOperator
+pub fn operators<C: OperatorCatalog + Send + Sync + 'static>(catalog: C) -> impl OperatorCatalogPort;  // the port's adapter (DOMAIN 28 Nov: generic, was Box<dyn ..>)
 // TM 28 Nov: the four use cases are named by their full paths; OperatorCatalogPort is this crate's port (adapter: operators).
 
 // What goes in.
@@ -48,8 +49,9 @@ pub enum DescribeRelationError { UnknownRelation { name }, Language { reason } }
 pub enum DescribeOperatorError { UnknownOperator { name } }                        // ListOperatorsError {} never fails
 ```
 
-`L` and `C` are type parameters, not `dyn` objects: an edge passes the real language list and the operators' catalog,
-a test passes a fake. Crossed once per request, so this costs nothing.
+The use cases hold the two ports as `Arc<dyn ..Port>` (TM 28 Nov); the operators' catalog behind the `operators` adapter is a
+type parameter `C: OperatorCatalog`, never `dyn` (DOMAIN 28 Nov): an edge passes `OperatorCatalogService::new()`, a test passes a
+fake. Crossed once per request, so this costs nothing.
 
 ## The contract: what it promises
 
@@ -87,5 +89,7 @@ a test passes a fake. Crossed once per request, so this costs nothing.
 ## Callers to update
 
 Applied 28 Nov (reconcile). sdk: `LanguageDescription` (no `reason`), `RelationReadability::DoesNotRead(AbsenceReason)` and `ColumnDescription.words: ColumnWords` tags, `ryo::relation::ColumnWords` re-exported (134 items); operators: the `find` tag no longer says describe filters its answer. At the build: the cli's relation describe output (`schemas.rs:90-94`) and Tastemaker's ryo adapter (`schemas.rs:737`, `:741-744`) read `DoesNotRead(reason)` and `ColumnWords`.
+
+Applied 28 Nov (domain reconcile): `OperatorCatalog` (the adapter factory takes a generic `C`, no `dyn`; `OperatorCatalogPort::word` added), `Describe`, `DescribeService::new(SyntaxService::new())`, `CatalogService.all()`; `src/domain/description/` takes interface `Description` (nu-hex 0.4.0).
 
 **Full detail for a builder:** `sheet.md` (567 lines) and `api.txt` (117 lines). You don't need them to decide.

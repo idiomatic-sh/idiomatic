@@ -13,13 +13,19 @@ and the per-worker `bind` (`check_session.rs`), the admission (`replay/batch.rs`
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
 
 ```rust
-// What the crate offers. `lint` calls it once per lint call, never per file.
-pub trait LoadUseCase: Send + Sync {
+// One concept, `load/`. The interface (load/interface.rs). `lint` calls it once per lint call, never per file.
+pub trait Load: Send + Sync {
     /// Once per call: prepare every rule; a rule that cannot be prepared is listed in `refused`, never an error.
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules;
 }
-// How an edge builds it, once: ryoql's parse, plan's lowering and operators' planning are handed in.
-impl LoadUseCaseImpl<P: ParseUseCase, L: LowerUseCase, O: PrepareUseCase> { pub fn new(parse: P, lower: L, plan: O) -> Self; }
+// Why this shape: crossed once per call by lint and the SDK; a test gets the real service over one rule's text in
+// milliseconds; a second backend (hand back the last call's `Programs` when nothing changed) swaps in without a caller change.
+
+// Its service (load/service.rs), built once by an edge: ryoql's parse, plan's lowering and operators' preparation are
+// handed in as type parameters, so nothing is `dyn`.
+pub struct LoadService<P: Parse, L: Lower, O: Prepare>;
+impl<P: Parse, L: Lower, O: Prepare> LoadService<P, L, O> { pub fn new(parse: P, lower: L, prepare: O) -> Self; }
+impl<P: Parse, L: Lower, O: Prepare + Send> Load for LoadService<P, L, O> { .. }
 
 // What goes in: the rules as text, the host's declared relations, and what each linked language supplies.
 pub struct LoadRequest<'a> { packs: &'a [PackSource<'a>], hosted: &'a [HostedRelation], languages: &'a [LinkedLanguage] }
@@ -30,7 +36,9 @@ pub struct LinkedLanguage { vocabulary: KindVocabulary, supplies: Vec<RelationSu
 pub struct LoadedRules { programs: Programs, refused: Vec<RefusedRule> }
 pub enum RuleRefusal { Plan(PlanError), Operator(OperatorFault), UnknownRelation { name: RelationName } }
 
-// The frozen set: built only by `load`, shared by every worker. Each read is a borrowed index, no allocation.
+// The frozen set, a value (load/programs/value.rs): built only by `load`, shared by every worker. Each read is a
+// borrowed index, no allocation. Why a value, not an interface: its only other form would be a cached or shipped
+// prepared set, which the owner rejected ("we aren't precompiling"); tests get the real one from `Load`.
 impl Programs {
     /// Once per worker: the one merged plan, the frozen dictionary, the rules that loaded.
     pub fn plan(&self) -> &PreparedProgram;
@@ -67,7 +75,7 @@ pub enum InputSource { Filled(Relation), Named(RelationName), Project(RelationNa
 |---|---|---|
 | Rust compiler and `Cargo.toml` | `programs` may depend on exactly 6 crates (`table`, `symbols`, `relations`, `operators`, `ryoql`, `plan`); any other import fails to build. A compile-time assertion holds `Programs: Send + Sync`; a doctest that it cannot be built outside `load`. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
-| Tastemaker rules | `crate-programs` and `nu-hex-programs` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
+| Tastemaker rules | `crate-programs`, and `domain-programs`: the `idiomatic.arch/domain` spec (tm-entries.md section 5). It places each concept (`concept` 0.2.0: an `interface.rs` with one trait named for its directory, a `service.rs` of impls only, values as `<value>/value.rs`); `domain-dependencies` (only domain crates), `no-hex-folders` (no `inbound`, `outbound`, `application`, `use_cases`, `adapters`), `root-declares` (lib.rs holds `mod` and `pub use` only), `io-at-boundary` (no file system, clock, network or process), `no-default-trait-methods`, `orphan-rust-files`, `hollow-artifacts`; and the workspace rule `static-domain-interfaces` (no `dyn Load`, `dyn Parse`, ...). | pre-commit and CI |
 | Contract tests in the crate | Restated from main: 4 compile rows (a shared pattern compiled once, fragments parsed once, an unknown kind refused before any file, an unknown producer refused by name), 2 blank-rule rows, 3 scenarios; from build 133, 4 load scenarios; the tip's 5 kind tests, carried. New: parses counted (one per text), two loads give equal reads, one bad rule refuses only itself, bound crossings equal today's per-worker ones on the Ruff pack. | `cargo test` |
 | The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse. | once, at the end of the build |
 
@@ -89,4 +97,6 @@ pub enum InputSource { Filled(Relation), Named(RelationName), Project(RelationNa
 
 Applied 28 Nov (reconcile). execute 5b/5s: `FileLanguage::Claimed(n)` calls `reads(rule, n)`/`input(i, n)`, `Unclaimed` calls `reads_unclaimed`/`input_unclaimed`; screen 5o, 5b and its api.txt comment: `prepare` reads `reads`, `prepare_unclaimed` reads `reads_unclaimed`; system-review S5: `input` plus `input_unclaimed`.
 
-**Full detail for a builder:** `sheet.md` (569 lines) and `api.txt` (163 lines). You don't need them to decide.
+Applied 28 Nov (domain reconcile): `Load`, `LoadService` in lint (api.txt and sheet), sdk (`Ld` type), cli (composition, constructor names) and system-review S5 (`Load::load`).
+
+**Full detail for a builder:** `sheet.md` and `api.txt`. You don't need them to decide.

@@ -390,6 +390,16 @@ program is prepared. Crossed once per lint call (read, keep); scope and file loo
 | K `ba657e79b`, `kept.rs` | **1** (`files_evaluated`, bench-hooks) plus `Cache::Session` | the variant goes (decision 1) |
 | drafted | **34** (40 lines; ADV: + the `Box` forwarding impl; OWNER 28 Nov: + `ScopeLookup`, `RecordTruncated`) | — |
 
+### 5u. Domain pattern (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107 phase C)
+- **Renames followed**: none reach this crate's lines (it names no domain interface).
+- **nu-hex 0.4.0** (PM 28 Nov, tm-entries.md 5b): `src/domain/records/` is a concept. Its interface `Records` (crate-internal) is
+  what the three adapters ask of the record format: `key` (a `KeptKey` written from its `KeyField`s through `KeyWriter`), `read`
+  (a `KeptRecord` from `RecordBytes` through `RecordReader`, or `RecordTruncated`), `write` (a `KeptScope` into `RecordBytes`
+  through `RecordWriter`). `RecordsService` is stateless; the adapters call it statically. Values move out of `types/`:
+  `records/{kept,key_writer,record_reader,record_writer}/value.rs`. Five tests: callers = the file and memory adapters (discard
+  keeps nothing); crossed once per key, record or scope, never per byte; fixture = the real service over a few bytes (pure);
+  second backend = a compressed record format; no `Option`, no bare primitive.
+
 ### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
 
 Every line obeys the rules of tm-rules.md that reach this crate (`crate-cache`, `nu-hex-cache`, `idiomatic-rust`; tm-entries.md):
@@ -410,8 +420,9 @@ rows V12, V67 (cache's part) and V85 FIXED.
   `cache/errors.rs` (`CacheError`, with `CacheFailure` in `cache/types.rs`), `cache/factory.rs` (`discard`, `file`, `memory`), `cache/adapters.rs`,
   `cache/adapters/{discard,file,memory}/adapter.rs` (`CacheDiscardAdapter`, `CacheFileAdapter`, `CacheMemoryAdapter`, pub(crate)) + `adapter_test.rs`,
   `cache/adapters/file/schemas.rs` (+ `schemas_test.rs`: the on-disk form), `cache/fixtures/fake.rs`, `cache/fixtures/contract.rs`.
-- `src/domain/records.rs`, `records/types.rs` (`KeptKey`, `KeptRecord`, `KeptScope`, `ScopeLookup`, `RecordTruncated`, `KeyField`, `RecordBytes`, `RecordNumber`);
-  behaviour values `records/types/{kept,key_writer,record_reader,record_writer}.rs` + `<name>/value.rs` + `<name>/value_test.rs`.
+- `src/domain/records.rs`, `records/interface.rs` (`Records`) (nu-hex 0.4.0, DOMAIN 28 Nov: concept 0.2.0, PATTERN.md), `records/service.rs` (+ `service_test.rs`: `RecordsService`,
+  `impl Records for RecordsService`), `records/types.rs` (`KeptKey`, `KeptRecord`, `KeptScope`, `ScopeLookup`, `RecordTruncated`, `KeyField`,
+  `RecordBytes`, `RecordNumber`); values `records/{kept,key_writer,record_reader,record_writer}.rs` + `records/<name>/value.rs` + `value_test.rs`.
 
 ## 6. Proof it brings
 **Carried as they are, restated against `CachePort`** (one case table, `fixtures/contract.rs`, run by `file`, `memory`

@@ -6,61 +6,92 @@ and how each relation's rows come about. Pure data and compile-time code; it run
 **Where that code is today.** The crate `crates/ryo/crates/relations`: about 9,800 Rust lines without tests, one
 folder per relation, its only dependency `strum`. It also holds things that are not the catalog (cell layout words,
 notes buffers, tree words) only because it depended on nothing. The new crate keeps the catalog, sends the layout
-words to `table`, the notes words to `language` and the tree words to `tree` (28 Nov).
+words to `table`, the notes words to `language` and the tree words to `tree` (28 Nov). Domain pattern (28 Nov): four
+concepts behind interfaces and one contract, each a directory (`catalog/`, `description/`, `terms/`, `cells/`, `row_writer/`).
 
 ## The public API
 
-Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Every
+`ryo_relations::Name` path a caller writes today still works: `src/lib.rs` re-exports each item flat.
 
 ```rust
-// One sealed implementation per relation; a language is generic over it. Fixed at compile time, never `dyn`.
+// catalog/: what a query and a plan read. CatalogService is a unit struct (Clone + Copy + Default).
+pub trait Catalog {
+    fn all(&self) -> &'static [Relation];
+    fn relation_named(&self, text: NameRef<'_>) -> RelationLookup;          // Found(Relation) | NotARelation
+    fn column_named(&self, r: Relation, text: NameRef<'_>) -> ColumnLookup; // Found(Column) | NotAColumn
+    fn columns(&self, r: Relation) -> &'static [Column];
+    fn fact_form(&self, r: Relation) -> FactForm;   // NodeTable(NodeExtent) | Filled { key, size }
+    fn is_key(&self, c: Column) -> ColumnKeyness;   // derived from what each item declares
+    fn effective_extent(&self, e: NodeExtent, x: Expansions) -> NodeExtent;
+    // .. name, column_name, kinds, kind, key_columns, kind_column, relation_of, scope_of, number_of,
+    //    covers_own_tree_for, host_cell_kind (18 in all)
+}
+```
+Why this shape: ryoql, plan, programs and validate ask these, once per relation per load; each is a `match` that inlines, a
+test hands in a two-relation fixture instead of the 80, and a second catalog could add a request's hosted relations.
+
+```rust
+// description/: what is said of a relation. DescriptionService.
+pub trait Description {
+    fn summary(&self, r: Relation) -> Holds;
+    fn promise_of(&self, r: Relation) -> RelationPromise;          // Baseline | Optional(OptionalCapability)
+    fn capability_relation(&self, c: OptionalCapability) -> Relation;
+    // .. folder_of, class_of, provenance_of, needs_notes, is_declaring, vocabulary_of, kind_name (10 in all)
+}
+```
+Why this shape: describe and the SDK read the words, language and programs the promise, per request or at link; a
+localised description could replace it with the same facts in other words.
+
+```rust
+// terms/: what a Symbol cell stands for. TermsService.
+pub trait Term: Copy { .. }                                        // handle: the closed word sets implement it
+pub trait Terms {
+    fn symbol_meaning(&self, s: Symbol) -> SymbolMeaning;          // Name | Word(text) | Unknown(reason) | Unassigned
+    fn term_symbol<T: Term>(&self, term: T) -> Symbol;
+    fn unknown_symbol(&self, reason: UnknownReason) -> Symbol;
+    // .. is_term, declared_terms, words_of, owner_of, reason_name (8 in all)
+}
+```
+Why this shape: languages write term and unknown symbols, operators and lint read a cell's meaning; per cell, but a unit
+service's two subtractions and a `match` inline. A language could extend the closed words above the shared blocks.
+
+```rust
+// cells/: a typed cell as a table word, and node ids. CellsService.
+pub trait Cells {
+    fn to_bits(&self, v: Value) -> CellWord;   fn from_bits(&self, k: CellKind, w: CellWord) -> Value;
+    fn node_id(&self, f: FileId, at: Position) -> NodeId;
+    // .. node_file, node_position, diagnostic_id, location (7 in all)
+}
+pub enum Value { .. }  pub struct FileId(pub u32);  pub struct NodeId(pub u64);  pub struct Symbol(pub u32);  ..
+```
+Why this shape: the languages and the kernels convert per cell, inlined; a node id with a wider position half for very
+large files could sit beside today's 32/32 split.
+
+```rust
+// row_writer/: the contract a language's filler writes to; outbound/language implements it. No service.
+pub trait Rows<Row> { fn write(&mut self, row: Row); fn partial(..); fn partial_at(..); }   // handle
+pub trait RowWriter: Rows<..Row> for every row type of the catalog {}
+
+// catalog/collections/relations/: one sealed item per relation; a language is generic over it, never `dyn`.
 pub trait RelationsItem: Sealed + 'static {
     type Row; type Column: Copy; type Words: AsRef<[CellWord]>;
     const CLASS: Class; const SCOPE: RowScope; const NOTES: RelationNotes;
-    const FORM: FactForm; const KEYS: &'static [Column]; const NODE_COLUMNS: &'static [(Self::Column, NodeColumn)];
-    /// Once per row a language writes: the row as table words.
-    fn words(row: Self::Row) -> Self::Words;
+    const FORM: FactForm; const KEYS: &'static [Column]; const NODE_COLUMNS: &'static [TreeColumn<Self::Column>];
+    fn words(row: Self::Row) -> Self::Words;   // once per row a language writes
     fn relation() -> Relation; fn columns() -> &'static [Self::Column]; fn kinds() -> &'static [CellKind]; ..
 }
-pub enum FactForm { NodeTable(NodeExtent), Filled { key: FilledKey, size: RelationSize } }
-
-// The same facts by value: when rules load, and per file per bound relation (each a `match`, no allocation).
-pub fn all() -> &'static [Relation];
-pub fn columns(r: Relation) -> &'static [Column];
-pub fn fact_form(r: Relation) -> FactForm;
-pub fn scope_of(r: Relation) -> RowScope;
-pub fn is_key(c: Column) -> ColumnKeyness;                 // derived from what each item declares
-pub fn promise_of(r: Relation) -> RelationPromise;         // Baseline | Optional(OptionalCapability)
-pub const fn capability_relation(c: OptionalCapability) -> Relation;
-pub fn kind_column(r: Relation) -> KindColumn;             // Kinded(Column) | Unkinded
-pub fn effective_extent(e: NodeExtent, expansions: Expansions) -> NodeExtent;   // Expansions { Included, Excluded }: TM 28 Nov, no bool
-// .. name, kind, kinds, key_columns, number_of, class_of, needs_notes, covers_own_tree_for, ..
-
-/// Once, when RyoQL text enters: text to a variant.
-pub fn relation_named(text: NameRef) -> RelationLookup;    // Found(Relation) | NotARelation
-pub fn column_named(r: Relation, text: NameRef) -> ColumnLookup;   // Found(Column) | NotAColumn
-
-/// Per cell: what a `Symbol` cell stands for.
-pub fn symbol_meaning(s: Symbol) -> SymbolMeaning;         // Name | Word(text) | Unknown(reason) | Unassigned
-
-// Where a language writes, one typed row at a time.
-pub trait Rows<Row> { fn write(&mut self, row: Row); fn partial(..); fn partial_at(..); }
-
-// The one list every crate that handles each relation expands, and one generated family per relation.
 macro each_relation!; macro relation_row!; ..   // + per relation: a unit type, a row struct, a column enum, a macro
-
-// Typed cells, the shared names (RelationName, LanguageName, HostedRelation, ..) and the held tree words.
-pub enum Value { .. }  pub struct FileId(pub u32);  pub struct NodeId(pub u64);  pub struct Symbol(pub u32);  ..
 ```
-
-No type parameter on the crate: a caller names the functions or is generic over `R: RelationsItem`.
+Why this shape: every filler writes typed rows once per row, statically (`W: RowWriter`); a list sink is the test fixture
+and the contract's cases (`row_writer/fixtures/contract.rs`) hold every writer, the store's column writer included.
 
 ## The contract: what it promises
 
 1. **Every lookup is total.** Each answers for every relation, column or symbol; a case with "nothing to give" is a
    named variant, never an `Option`.
-2. **Nothing costs anything at run time.** Every answer is a `match` over a closed enum or a static slice: no heap, no
-   state, no port, no `dyn`, no disk.
+2. **Nothing costs anything at run time.** Every method is a `match` over a closed enum or a static slice on a unit
+   service, called statically: no heap, no state, no port, no `dyn`, no disk.
 3. **Only this crate defines a relation.** The item trait is sealed; a language that tries fails to compile.
 4. **One definition per fact.** Uniqueness (`is_key`) is derived from each item's form, never restated by hand; the
    extent and size live inside the form, once.
@@ -72,8 +103,8 @@ No type parameter on the crate: a caller names the functions or is generic over 
 |---|---|---|
 | Rust compiler and `Cargo.toml` | `relations` may depend on exactly 2 crates (`table`, `tree`); any other import fails to build. The seal and the fixed item types are checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
-| Tastemaker rules | `crate-relations` and `nu-hex-relations`; `catalog-lists-every-item`; `no-default-trait-methods`; `local-dependency-allowlist` (must list `table`). | pre-commit and CI |
-| Contract tests in the crate | 80 item tests (81 rows, `words` per relation); catalog 14 rows; relations 8; terms 8; answers 1; the capability round trip, restored; the seal's compile-fail test, moved here; about 34 doctests. To add: `is_key` equals today's 13-column list, and a column only in `KEYS` is not a key. | `cargo test` |
+| Tastemaker: the `domain` spec (`domain-relations`, `contracts = ["row_writer"]`) | concept 0.2.0: each concept has `interface.rs` (one trait named for its directory, `kind-suffix` 0.2.0, `interface-shape` 0.2.0) and `service.rs` (`service-shape` 0.2.0: impls, one unit `<Dir>Service`, no `pub fn` outside an impl); `row_writer` has `fixtures/contract.rs` and no service; `domain-dependencies` (domain crates only); `no-hex-folders`; `root-declares` (lib.rs only `mod` and `pub use`); `io-at-boundary`; `orphan-rust-files`; `no-default-trait-methods`; `no-runtime-fixtures`; `hollow-artifacts`; collection and item 0.1.1 (`catalog-lists-every-item`). Plus `crate-relations` and the workspace rule `static-domain-interfaces` (no `dyn Catalog` anywhere). | pre-commit and CI |
+| Contract tests in the crate | 80 item tests (81 rows, `words` per relation); catalog 14 rows; relations 8; terms 8; answers 1, each in its concept's `service_test.rs`; the capability round trip, restored; the seal's compile-fail test, moved here; the `row_writer` contract cases; about 34 doctests. To add: `is_key` equals today's 13-column list, and a column only in `KEYS` is not a key. | the crate's tests |
 | The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
@@ -83,29 +114,15 @@ No type parameter on the crate: a caller names the functions or is generic over 
    `NO_SYMBOL`, `TextHash`, `Rows` and `RowWriter` here.**
 2. How rows come about (form, extent, size, keys) is catalog knowledge, which a plan needs when rules load.
    **Keep it all here; derive `is_key` from the form, never from `KEYS`** (that would mark 11 shared columns unique).
-3. The typed cells (`Value`, `FileId`, `NodeId`, the cross-file `Name`, ..) were waiting on the table spike. Made 28 Nov
-   (owner: make it now): **own them here, final**; the table keeps `CellWord` and `CellKind` only.
-4. `capability_relation` and `is_declaring` were deleted at the tip because nothing called them. **Restore both from
+3. `capability_relation` and `is_declaring` were deleted at the tip because nothing called them. **Restore both from
    main**, with the round-trip test.
-5. Twelve tree words (`Flags`, `Extent`, `Expanded`, ..) are not the catalog. Made 28 Nov (owner: make it now):
-   **eleven and `ChildOrdinal` to `domain/tree`; `Half` (half a cell word) to `table`.** This crate imports `tree`.
-6. Every public `Option` is gone: eleven lines became named answers (`FactForm` carries extent and size;
-   `RelationLookup`, `ColumnLookup`, `KindColumn`, `RelationPromise`, `SymbolMeaning`). **Take them as drafted.**
+
+(Settled and dropped from this list: the typed cells live here and the tree words went to `tree`, both made 28 Nov; no
+`Option`, owner 28 Nov; the concepts, interfaces and services, domain-interfaces.md section 4.)
 
 ## Callers to update
 
-Applied 28 Nov (reconcile). No sheet line named a replaced item. At the build, these tip sites change:
+Applied 28 Nov (domain reconcile): the free functions are methods on the unit services: outbound/language re-exports `Catalog`, `CatalogService`, `Cells`, `CellsService`, `Terms`, `TermsService` (was `all`, `diagnostic_id`, `node_id`, `node_position`, `term_symbol`, `unknown_symbol`); cli `Cells::location`; plan `Catalog::scope_of`; describe `CatalogService.all()`; the SDK's `ryo::languages` re-exports follow; the tip sites change at the build.
 
-| Crate | Line at the tip | What |
-|---|---|---|
-| executor | `check_session.rs:1468` | `node_extent(rel) != Some(Own)` becomes a match on `fact_form(rel)` for `NodeTable(Own)` |
-| executor | `reader_run/packet.rs:72`, `:384`; `pair_checks.rs:330` | `term_text` / `unknown_reason` become `symbol_meaning` |
-| executor, query_language, core, sdk | every `relation_named` site (9 files, 4, 1, the re-export) | match `RelationLookup` |
-| language | `walk/numbered.rs:251` | `effective_extent(..) == Some(Own)` becomes `covers_own_tree_for` |
-| language | `walk/use_case.rs:146` | `optional_capability` becomes `promise_of`, keeping `Optional(c)` |
-| language | `fillers/fixtures/growth.rs:257` | `relation_size` becomes the `size` of `FactForm::Filled` |
-| language | `symbols/service.rs:66`, `:142`; parse fixtures `routes.rs`, `rows.rs`; walk `fixtures.rs:226` | `symbol_meaning`; `column_named` |
-| core | `finish/service.rs`, `relation_lookup/service.rs:20` | `symbol_meaning`; `RelationLookup` |
-
-
-**Full detail for a builder:** `sheet.md` (606 lines) and `api.txt` (351 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` (section 5g for the pattern, 5t "Files" for the tree) and `api.txt`. You don't need
+them to decide.

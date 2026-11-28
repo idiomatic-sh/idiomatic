@@ -269,7 +269,7 @@ The 47 crate-internal traits stay crate-internal (the ledger's fate: carried).
   ```
 - [ADV] **Fixed names and texts.** `facts::fixed(words, handle)` (python `model/names`) becomes
   `ryo_language::fixed(fixed, handle)` with the `&FixedIds` the request lends (`WalkRequest.fixed`), which python's
-  `PythonFile` keeps. `facts::text` becomes `DictionaryUseCase::text`, which answers bytes: typescript's
+  `PythonFile` keeps. `facts::text` becomes `Lookup::text`, which answers bytes: typescript's
   `Interner::text_of`/`push_name` and python's `name_word` and `keyed_rows` compare and build names as bytes; a `from_utf8`
   per name would be a per-cell cost today's code does not pay:
   ```

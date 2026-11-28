@@ -11,11 +11,13 @@ shape (`facts/types.rs` 377 lines, `facts/service.rs` 341): 11 more public items
 
 ## The public API
 
-Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Two concepts,
+each a directory holding one interface (`interface.rs`) and its implementation (`service.rs`); the root re-exports every
+name flat, so callers write `ryo_symbols::Lookup`, `ryo_symbols::TextId`.
 
 ```rust
-// Reading. Both the frozen dictionary and a worker's layer answer these.
-pub trait DictionaryUseCase {
+// lookup/interface.rs. Reading. Both the frozen dictionary and a worker's layer answer these.
+pub trait Lookup {
     /// Any time: how many texts this dictionary holds.
     fn count(&self) -> TextCount;
     /// When preparing rules or screening: is this text already here? Never adds it.
@@ -23,17 +25,24 @@ pub trait DictionaryUseCase {
     /// Per cell, when a rule or a finding needs the text back. A number from another dictionary panics.
     fn text(&self, id: TextId) -> TextBytes<'_>;
 }
+// Why this shape: screen, operators' kernels, lint and the languages only read; taken as `&impl Lookup`, so the
+// per-probe call is static and inlines; two backends already answer it (frozen, layered).
 
-// Adding. Only a worker's layer can add.
-pub trait InternUseCase: DictionaryUseCase {
-    /// Per cell: the text's number, adding the text if it is new.
+// intern/interface.rs. Adding. Only a worker's layer can add.
+pub trait Intern: Lookup {
+    /// Per new text: the text's number, adding the text if it is new.
     fn intern(&mut self, text: TextBytes<'_>) -> TextId;
     /// Once per run, per special word (the absent name, an unresolved name): its text reads back,
     /// but `intern` of the same text never returns this number.
     fn reserve(&mut self, shown: TextBytes<'_>) -> TextId;
 }
+// Why this shape: operators' Prepare, the languages' fillers, execute and programs' load add texts; a second
+// backend (a per-file arena that forgets its additions) could replace the layer without changing a caller.
 
-// Built once at load, then read by every worker at once. Cloning shares it, never copies.
+// lookup/service.rs: impl Lookup for FrozenDictionary; impl Lookup for Dictionary.
+// intern/service.rs: impl Intern for Dictionary.
+
+// lookup/frozen_dictionary/value.rs. Built once at load, then read by every worker at once. Cloning shares it.
 impl FrozenDictionary {
     /// Once per worker: a layer for the worker's own additions over this frozen dictionary.
     pub fn layer(&self) -> Dictionary;
@@ -41,7 +50,7 @@ impl FrozenDictionary {
     pub fn same(&self, other: &FrozenDictionary) -> BodyMatch;
 }
 
-// One worker's layer: the frozen base plus its own texts, numbered after the base.
+// intern/dictionary/value.rs. One worker's layer: the frozen base plus its own texts, numbered after the base.
 impl Dictionary {
     /// Any time: the frozen dictionary underneath.
     pub fn base(&self) -> &FrozenDictionary;
@@ -51,6 +60,7 @@ impl Dictionary {
     pub fn freeze(self) -> FrozenDictionary;
 }
 
+// lookup/types.rs
 pub struct TextId(pub u32);              // a text's number in the dictionary that gave it
 pub struct TextBytes<'a>(pub &'a [u8]);  // a text's bytes (need not be UTF-8)
 pub struct TextCount(pub u32);
@@ -58,7 +68,8 @@ pub enum TextLookup { Found(TextId), Missing }   // `find`: held under this numb
 pub enum BodyMatch { Shared, Separate }          // `same`: one body, or two
 ```
 
-No type parameters and no `dyn`: both dictionaries are concrete types, so every call can be inlined.
+No `dyn`: callers take `&impl Lookup` / `&mut impl Intern` or name a value, so every call can be inlined. The traits are
+not sealed: a test fixture or a second backend implements the same trait.
 
 ## The contract: what it promises
 
@@ -77,10 +88,10 @@ No type parameters and no `dyn`: both dictionaries are concrete types, so every 
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `symbols` may depend on no Ryo crate; outside it uses only `hashbrown` and `rustc-hash`. Any other import fails to build. A compile-time assertion holds `FrozenDictionary: Send + Sync` and `Dictionary: Send`; both traits are sealed, so only this crate implements them. | every build |
+| Rust compiler and `Cargo.toml` | `symbols` may depend on no Ryo crate; outside it uses only `hashbrown` and `rustc-hash`. Any other import fails to build. A compile-time assertion holds `FrozenDictionary: Send + Sync` and `Dictionary: Send`. `no-default-trait-methods` means a new method breaks every implementer until it answers. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
-| Tastemaker rules | `crate-symbols` and `nu-hex-symbols` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
-| Contract tests in the crate | Restated from today: the 6 layered-dictionary cases from the language (base number kept, additions after the base once, read back, `clear` forgets, number zero is the empty text) and 1 from the executor (the reserved empty word is not the interned empty word). New, missing today: low numbers equal across layers and a reserved word surviving `freeze`/`layer`; the scope of `TextId` (two layers give one number to different texts, `clear` reuses numbers, `same` true for clones and false for equal copies, a foreign number panics); a `compile_fail` doctest that the layout cannot be reached. | the crate's tests |
+| Tastemaker: `crate-symbols` and `domain-symbols` (the `idiomatic.arch/domain@0.1.0` spec, `contracts = []`, `item-trait = []`) | Each concept is a directory with `interface.rs` (one trait named for the directory, no `UseCase`/`Port` suffix: `concept@0.2.0`, `kind-suffix` 0.2.0, `interface-shape` 0.2.0) and `service.rs` (only `impl` blocks: `service-shape` 0.2.0); values at `<value>/value.rs`. Spec rules: `domain-dependencies` (only domain crates, here none), `no-hex-folders`, `root-declares` (`lib.rs` only `mod`/`pub use`), `io-at-boundary`, `orphan-rust-files`, `no-default-trait-methods`, `no-runtime-fixtures`, `hollow-artifacts`. The allowlist entry allows no internal package. Workspace rule `static-domain-interfaces`: no crate names `Lookup` or `Intern` as `dyn`. | pre-commit and CI |
+| Contract tests in the crate | Restated from today: the 6 layered-dictionary cases from the language (base number kept, additions after the base once, read back, `clear` forgets, number zero is the empty text) and 1 from the executor (the reserved empty word is not the interned empty word). New, missing today: low numbers equal across layers and a reserved word surviving `freeze`/`layer`; the scope of `TextId` (two layers give one number to different texts, `clear` reuses numbers, `same` answers `Shared` for clones and `Separate` for equal copies, a foreign number panics); a `compile_fail` doctest that the layout cannot be reached. | the crate's tests |
 | The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse; instructions in this crate no more than 0.2% worse. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
@@ -98,4 +109,9 @@ No type parameters and no `dyn`: both dictionaries are concrete types, so every 
 5. What findings keep after a worker ends. Today: a lock-guarded store written while workers run. **A small frozen
    dictionary of only the texts the kept findings name**: no lock, and memory does not grow with the workspace.
 
-**Full detail for a builder:** `sheet.md` (477 lines) and `api.txt` (112 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` (542 lines) and `api.txt` (134 lines). You don't need them to decide.
+
+## Callers to update
+
+Applied 28 Nov (domain reconcile): `DictionaryUseCase` -> `Lookup`, `InternUseCase` -> `Intern` in project, screen, lint, languages, operators, outbound/language (`pub use ryo_symbols::{Intern, Lookup}`, no longer sealed) and perf-gains row 22; check-types resolves both.
+

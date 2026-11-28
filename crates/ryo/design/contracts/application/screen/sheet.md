@@ -14,7 +14,7 @@ Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. Every quote is 
 "X" below is `crates/ryo/crates/executor/src` at TIP; "CS" is `X/check_session`.
 Lines of `api.txt` that name a table type (`Position`, `NameText`, `CellWord`, `ColumnNumber`; `TreeRead` is
 `domain/tree`'s since 28 Nov) are UNPROVEN until `domain/table/spike.md` records a pass. [ADV] The spike FAILED (variant B +0.49% on dagster against
-+0.2%); since the port no longer names `TablePort`, no line of this listing depends on the lent reader the spike measured.
++0.2%); since the port no longer names `Tables`, no line of this listing depends on the lent reader the spike measured.
 
 ## 1. Owns
 Which of a file's programs can produce a row in that file, decided before they run.
@@ -242,7 +242,7 @@ second call; `FileLanguage` stays execute's).
 
 **[ADV] Corrections from the adversarial review** (`adversarial-review.md`, A1-A6):
 - `facts(&self, Relation) -> Facts<S::Reader<'_>>` could not be implemented: filling on first use writes the store
-  (`TablePort::write(&mut self)`) and interns words while earlier readers borrow the store (`TablePort::read(&'t self)`)
+  (`Tables::write(&mut self)`) and interns words while earlier readers borrow the store (`Tables::read(&'t self)`)
   and `symbols()` lends the dictionary (the spike's F3). The tip lends no reader: its `read` closure copies a relation's
   columns into the screen's buffer (`CS/pairs.rs:294`) and threads `&mut FileWords`. Now: `column_into` (one column into
   the screen's `Vec`, fills on first call), `any_word` (the tip's zero-copy, early-exit `packet.any_symbol`,
@@ -281,7 +281,7 @@ operators api.txt:68), the key programs (`Programs::cut`, `Programs::emit`), exe
 already use, so a verdict is keyed as the answer it decides. `ScreenFile::words` gives the file's distinct words as
 the run's numbers, which review B2 names `ryo_symbols::TextId` (the per-file `Symbol` stays in relations). The symbols
 listing's revision also renamed its dictionary types (symbols decision 1): `FrozenSymbols` -> `FrozenDictionary`,
-`SymbolsUseCase` -> `DictionaryUseCase`, `SymbolLayer` -> `Dictionary`; this listing follows.
+`SymbolsUseCase` -> `Lookup`, `SymbolLayer` -> `Dictionary`; this listing follows.
 
 **The calls.**
 ```
@@ -400,6 +400,17 @@ On main, the three `presence` items leave `execution_domain` for `domain/operato
 - Programs' review asked whether `prepare` needs `&FrozenDictionary` beside `&Programs`: it does not take one
   (`prepare(&Programs, &ScreenLanguage)`); the programs' frozen dictionary is read through `Programs::symbols()`.
 
+### 5u. Domain pattern (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107 phase C)
+- **Renames followed** (domain-interfaces.md section 0): `TablePort::{write, read}` -> `Tables::..`, `DictionaryUseCase` -> `Lookup`,
+  `InternUseCase::reserve` -> `Intern::reserve`. The listing names none of them in a line body, so only its value tags change.
+- **nu-hex 0.4.0** (PM 28 Nov, tm-entries.md 5b): `src/domain/screening/` is a concept. Its interface `Screening` (crate-internal)
+  holds the two pair decisions both use cases call: `pairs` (at `prepare`/`prepare_unclaimed`: the certified pair decisions of
+  one `ScreenLanguage`, or of the unclaimed files, read from `Programs::plan()`) and `verdict` (at `screen`: one file's
+  `Verdict` from its `Occupancy`, `Presence` and the prepared pairs). `ScreeningService` is stateless; both use cases call it
+  statically. Values move out of `types/`: `screening/{node_set,screen_scratch,screens}/value.rs`. Five tests: callers = the two
+  use cases; crossed once per language (`pairs`) and once per file (`verdict`); fixture = the real service over a three-rule
+  `Programs`; second backend = pair decisions precomputed per language set; no `Option` (the OWNER pass), no bare primitive.
+
 ### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
 
 Every line obeys the rules of tm-rules.md that reach this crate (`crate-screen`, `nu-hex-screen`, `idiomatic-rust`; tm-entries.md):
@@ -430,9 +441,10 @@ rows V3, V17, V33, V52, V58, V79 of tm-violations.md.
 - `src/inbound/use_cases/screen.rs`, `screen/interface.rs` (`ScreenUseCase`), `screen/use_case.rs` (`ScreenUseCaseImpl`), `screen/types.rs`
   (`ScreenFile`, the value trait execute implements; `Verdict`, `Completeness`, `ProjectionCoverage`, `Facts`, `PositionWords`, `RowsKnown`, `WordScan`, `WordMatch`),
   `screen/use_case_test.rs`, `screen/fixtures/fake.rs` (a small `ScreenFile` for the tests).
-- `src/domain/screening.rs`, `screening/types.rs` (`LocationColumn`, `LocatedNodes`, `Occupancy`, `Presence`); behaviour values
-  `screening/types/node_set.rs` + `node_set/value.rs` + `node_set/value_test.rs` (`NodeSet`), the same for `screen_scratch` (`ScreenScratch`)
-  and `screens` (`Screens`); `screening/service.rs` (+ `service_test.rs`): the private pair decisions both use cases call.
+- `src/domain/screening.rs` (mod lines), `screening/interface.rs` (`Screening`) (nu-hex 0.4.0, DOMAIN 28 Nov: concept 0.2.0, PATTERN.md), `screening/service.rs` (+ `service_test.rs`):
+  `ScreeningService` and `impl Screening for ScreeningService`, the pair decisions both use cases call; `screening/types.rs` (`LocationColumn`,
+  `LocatedNodes`, `Occupancy`, `Presence`); values `screening/node_set.rs` + `node_set/value.rs` + `node_set/value_test.rs` (`NodeSet`), the same
+  for `screen_scratch` (`ScreenScratch`) and `screens` (`Screens`).
 - No error type: neither use case can fail (no `errors.rs`).
 
 ## 6. Proof it brings
@@ -440,7 +452,7 @@ rows V3, V17, V33, V52, V58, V79 of tm-violations.md.
 |---|---|---|
 | the 4 content-screen tests (`a_missing_shape_leaves_word_projection_unasked`, `incomplete_alternatives_cannot_prove_absence`, `programs_share_a_clause_and_reset_its_answer_for_a_new_version`, `projection_keeps_codes_outside_the_dense_prefix`) | `X/pair_skip.rs:533-597` | **carried** as unit tests inside the crate; the last builds a `NodeTable` and is restated over `TreeWrite` |
 | `a_partial_read_leaves_no_word_or_row_in_the_next_file` | `X/pair_checks.rs:1336` | **carried** (witness tables across files) |
-| `reserved_reason_has_a_spelling_but_does_not_equal_a_literal_with_that_spelling` | `X/pair_checks.rs:1361` | **carried**, restated over `InternUseCase::reserve` |
+| `reserved_reason_has_a_spelling_but_does_not_equal_a_literal_with_that_spelling` | `X/pair_checks.rs:1361` | **carried**, restated over `Intern::reserve` |
 | `absent_symbol_matches_the_empty_literal_and_keeps_its_identity` | `X/pair_checks.rs:1348` | the symbols sheet restates its dictionary half; the witness half is **carried** here |
 | main's `syntax_applicability_skips_only_gated_rules_and_names_the_reason` | `core/.../service_test/gating/test.rs:260` | not this crate's: applicability stays in execute (decision 5) |
 | the screen never changes a finding: for every case of the linter suites, findings with the screen equal findings with every verdict forced to `Run` | none | **MISSING**. Today only the whole-run parity covers it, and there is no switch that turns the screen off (`VEC_PAIR_FULL` only stops omitting test families) |

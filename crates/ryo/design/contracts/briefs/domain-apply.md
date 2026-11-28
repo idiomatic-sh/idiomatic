@@ -1,0 +1,9 @@
+# Brief: apply domain-interfaces.md to ONE logic crate (bead ryo-fmx3.1.13.23.4.107, phase B)
+Read: PATTERN.md (the one pattern), domain-interfaces.md section 0 (renames) and your crate's section, tm-entries.md section 5 (the domain spec), and your crate's summary.md, api.txt, sheet.md.
+PM decisions (28 Nov): nu-hex 0.4.0 lands in the same change; a const fn caller gets a named constant in constants.rs; Tables::Writer + TableFill and column_number on Shape are accepted.
+Do, for your crate only:
+1. api.txt: rewrite to the designed interfaces and concept directories (each line's path shows its concept directory and primitive file, e.g. ryo_plan::crossing::interface::Crossings); tag changed lines `[changed: DOMAIN 28 Nov: was ..]`; keep every type already listed unless the design renames it.
+2. sheet.md: section 5 explains each change; section 5t Files becomes the concept tree (files named only by primitive); STATUS gains "Domain pattern (28 Nov): <one sentence>".
+3. summary.md: same six sections; the code block shows the interfaces (traits) and their main types; add under each trait the one-line "why this shape"; "How it's enforced" names the `domain` spec and its rules (from tm-entries.md section 5) instead of nu-hex; "Your decisions" drops what the design settled.
+4. Callers: edit nothing outside your crate; list every caller line that must follow a rename in your summary.md's last section "Callers to update".
+Rules: no Option, no bare primitives (checks/check-plain.py must print nothing for your api.txt), no dyn on hot paths, one definition per concept. Run checks/check-types.py, check-quotes.py, check-plain.py; fix what you broke. If Write refuses a .md file, write through the shell from a scratch file (avoid the literal words "cargo test" in heredocs). Never commit or push. Final message at most 6 lines.

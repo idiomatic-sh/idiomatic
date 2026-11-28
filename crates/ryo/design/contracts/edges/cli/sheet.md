@@ -212,9 +212,10 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   ```
   where `lint` is a `ryo_lint::LintUseCaseImpl` the command's own `composition.rs` builds from `ryo_lint::LintParts`,
   ADV: field by field (every type fixed at compile time, no `dyn` but ryoql's two ports, crossed per parse):
-  `languages` the one list (decision 4); `load` = `ryo_programs::LoadUseCaseImpl::new(ParseUseCaseImpl::new(winnow),
-  LowerUseCaseImpl::new(CompareUseCaseImpl::new()), PrepareUseCaseImpl::new())`; `screen` = `ryo_screen::Screen::default()`;
-  `scan` = `ryo_execute::ScanUseCaseImpl::new(Screen::default(), RunUseCaseImpl::new())`; `cross_file` =
+  `languages` the one list (decision 4); `load` = `ryo_programs::LoadService::new(ParseService::new(SyntaxService::new()),
+  LowerService::new(CompareService::new(), ryo_relations::CatalogService, OperatorCatalogService::new()), PrepareService::new())`
+  (DOMAIN 28 Nov: the domain crates' services, each collaborator a type parameter); `screen` = `ryo_screen::Screen::default()`;
+  `scan` = `ryo_execute::ScanUseCaseImpl::new(Screen::default(), RunService::new())`; `cross_file` =
   `ryo_project::CrossFileUseCaseImpl::new(languages, Arc::clone(&scheduler))`; `disk_corpus` = the closure
   `move |root, given| ryo_corpus::factory::ignore(root.clone(), given, skipped.clone())` and `given_corpus` =
   `move |given| ryo_corpus::factory::memory(given, GivenProjectInventory::default())` (OWNER 28 Nov no Option,
@@ -241,14 +242,14 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   one `rows` call per process either way). This is main's shape (main composition.rs:23-91) on the new crates. The command builds nothing of the table: `rows` answers the finished
   `RunReport` (columns, rows, unread, total, shown; review B8). ADV: when `rows` answers `LintError::Unrunnable { id, .. }`,
   the command finds the query by `id`, the query's place from 1 (as the tip numbers them), and asks its composed
-  `ryo_validate::ValidateUseCaseImpl::new(CheckUseCaseImpl::new(winnow, catalog::language), LowerUseCaseImpl::new(..),
-  languages)` with `ValidateRequest { observations: [], text: that query, hosted: [] }`; a `Refused` or `Uncompilable`
+  `ryo_validate::ValidateUseCaseImpl::new(ValidatePorts { check: Arc::new(ryoql(CheckService::new(SyntaxService::new(),
+  ryo_relations::CatalogService))), judge: Arc::new(plan(LowerService::new(..))), language: Arc::new(languages) })` (DOMAIN 28 Nov) with `ValidateRequest { observations: [], text: that query, hosted: [] }`; a `Refused` or `Uncompilable`
   answer becomes `LintError::Rule { id, error }`, an `UnknownKind` (no `RefusedQuery`) leaves `Unrunnable` as it is,
   as the SDK does (review B; validate decision 3). So the command keeps a clone of the queries it moves into `RunRequest`.
   ```
   let id = (place + 1).to_string();  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:33
   ```
-  `ryo_ryoql::CheckUseCaseImpl` is validate's part, not `LintParts`' (the earlier draft listed it among lint's parts).
+  `ryo_ryoql::CheckService` is validate's part, not `LintParts`' (the earlier draft listed it among lint's parts).
   `--limit`'s default is lint's `RowLimit::DEFAULT`, the value unchanged (20), defined once with the table it limits;
   ADV: written `default_value_t = ryo_lint::RowLimit::DEFAULT.0` over a `usize` field (clap needs a `Display` and
   value-parsed type; `RowLimit` is neither), the tip's `u64` field becoming `usize` as `RowLimit(pub usize)` is:
@@ -269,16 +270,18 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
 **What the other commands call** (private compositions, against the drafted inbound/validate and inbound/describe
 listings): `query validate` -> `ryo_validate::ValidateUseCaseImpl::new(check, lower, languages)` (validate keeps the
 language port, review B)
-with ryoql's `CheckUseCaseImpl` and plan's `LowerUseCaseImpl::new(ryo_operators::CompareUseCaseImpl::new())`;
+with ryoql's `CheckService::new(SyntaxService::new(), ryo_relations::CatalogService)` and plan's
+`LowerService::new(ryo_operators::CompareService::new(), ryo_relations::CatalogService, ryo_operators::OperatorCatalogService::new())`
+(DOMAIN 28 Nov; each behind validate's `ryoql`/`plan` adapter);
 `relation list|describe` -> `ryo_describe::{ListRelationsUseCaseImpl, DescribeRelationUseCaseImpl}::new(languages)`,
 `languages` being the one `ryo_language::Languages` (it implements `LanguagePort`); `operator list|describe` ->
-`ryo_describe::{ListOperatorsUseCaseImpl, DescribeOperatorUseCaseImpl}::new(ryo_operators::CatalogUseCaseImpl::new())`.
+`ryo_describe::{ListOperatorsUseCaseImpl, DescribeOperatorUseCaseImpl}::new(ryo_operators::OperatorCatalogService::new())`.
 At the tip the operator commands call core's unit structs and validate takes core's typecheck and `LanguagePort`.
 
 **Printing `query run`.** The command writes a `ryo_lint::RunReport` straight to its writer. Core's `RowSinkPort` (one
 production implementor, this crate's `RowsSchema`) leaves core and is not lint's (lint sheet, decision 5); here it becomes
-private code, not a port, and the copy in `rendering.rs` goes. `UNLOCATED` and `location` (relations api.txt lines 192
-and 195) still decide how an absent span prints.
+private code, not a port, and the copy in `rendering.rs` goes. `UNLOCATED` and `Cells::location` (on `CellsService`;
+DOMAIN 28 Nov, was the free `location`) still decide how an absent span prints.
 
 **OWNER 28 Nov, no Option.** The one `Option` in the listing was the progress line's layer: present when stderr is a
 terminal and `--quiet` was not asked, absent when stderr is a file or a pipe or `--quiet` was asked:
@@ -315,7 +318,9 @@ Tastemaker allowed are typed, and V67's flat factories are gone from its composi
   Arc::new(ryo_lint::outbound::load::factory::programs(..)), globs: Arc::new(ryo_corpus::outbound::path_globs::factory::globset()),
   languages: Arc::new(ryo_language::outbound::language::factory::linked(linked())), .. })`, and
   `ryo_describe::inbound::use_cases::list_operators::use_case::ListOperatorsUseCaseImpl::new(Arc::new(ryo_describe::outbound::operator_catalog::factory::operators(..)))`;
-  the logic-only crates' structs keep their drafted names (`ryo_operators::CatalogUseCaseImpl`, `ryo_programs::LoadUseCaseImpl`, ..).
+  the domain crates' structs are the pattern's `<Dir>Service`s (DOMAIN 28 Nov, PATTERN.md): `ryo_operators::{OperatorCatalogService, CompareService,
+  PrepareService, RunService}` (each `new()`), `ryo_relations::CatalogService` (a unit value), `ryo_ryoql::{SyntaxService, ParseService, CheckService}`,
+  `ryo_plan::LowerService`, `ryo_programs::LoadService`; and `operators(..)` takes the catalog as a generic `C: OperatorCatalog`, never `dyn`.
 
 **Files (TM 28 Nov), per the `cli` and `command` specs.**
 - `src/main.rs` (`cli-main`), `src/lib.rs`, `src/resources.rs` (`command`, `edge_at`, `run`), `src/edge.rs` (`Edge`).
@@ -484,7 +489,7 @@ CROSSED: per request
 - `timings.rs`, `output/pager.rs`, `output/progress.rs` bodies: read only for what they import (tracing, indicatif;
   no Ryo crate).
 - The replay suite's 61 tests one by one: counted, and their crate paths counted, not read.
-- Whether `ryo_store::Stores` implements `ryo_table::TablePort` as `LintParts` needs: the store sheet's claim; UNPROVEN
+- Whether `ryo_store::Stores` implements `ryo_table::Tables` as `LintParts` needs: the store sheet's claim; UNPROVEN
   until the table spike passes. ADV: the store's `Store` is not `Send` by design (store review S4); lint's adversarial
   review dropped the `Send` bound, so the composition type-checks on paper; not compiled.
 - The review's count for this crate is 122 (its `pub`/`impl` lines above `# NO LONGER PUBLIC`, which include the 24

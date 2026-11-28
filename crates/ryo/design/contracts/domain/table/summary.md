@@ -7,12 +7,16 @@ public as `cols`, touched on 206 lines in 35 files), and `fact_view.rs` (214 lin
 The file's syntax tree, which this crate also held until 28 Nov, is `domain/tree` (the owner: "just make the split now").
 
 ## The public API
-Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Domain pattern
+(28 Nov): one contract concept, `tables/` (`interface.rs`, `types.rs`, `errors.rs`, the value `shape/value.rs`, and
+`fixtures/contract.rs`; no `service.rs`, because the store implements it); `lib.rs` re-exports every name flat, so callers
+write `ryo_table::Tables`, `ryo_table::CellWord` as before.
 
 ```rust
-// What the store must offer (implemented by `store`, handed in by an edge).
-pub trait TablePort {
-    type Table: Clone;  type Reader<'t>: TableRead + Copy;  type Prepared;  type Writer: TableWrite;
+// tables/interface.rs: what the store must offer (implemented by `store`, handed in by an edge).
+pub trait Tables {
+    type Table: Clone;  type Reader<'t>: TableRead + Copy;  type Prepared;
+    type Writer: TableWrite<Table = Self::Table> + TableFill;     // a language's fill goes straight into the writer
     type Packed: TableRead + Send + Sync;                         // the one form that may leave its worker
     /// Once per step, at prep: the store's form of the step's column list.
     fn prepare(&mut self, shape: &Shape) -> Self::Prepared;
@@ -26,6 +30,13 @@ pub trait TablePort {
     /// Once per table leaving its worker; `lend` once per job on the worker receiving it.
     fn pack(&mut self, table: &Self::Table) -> Self::Packed;  fn lend(&mut self, packed: &Self::Packed) -> Self::Table;
 }
+```
+Why this shape: crossed once per step or per table, per cell only through the `Copy` handles, statically (measured:
+0.07% faster on fastapi, 0.29% on dagster); a test gets the reference store over plain columns; a packed read-only store
+could replace the pooled one without a caller changing.
+
+```rust
+// Its handles, in the same file (traits `Tables` names, so they need no directory of their own).
 pub trait TableRead {    // per set, except `cell` and a cursor's `at`, which are per cell and never fail
     fn column(&self, column: ColumnNumber) -> Self::Cursor<'_>;   // a cursor: once per column per set
     fn kind(&self, column: ColumnNumber) -> CellKind;  fn rows(&self) -> RowCount;
@@ -42,20 +53,27 @@ pub trait TableWrite {   // per set: whole rows, columns, selections
 pub trait TableFill {    // the one `dyn` sink, a language's fill; once per column
     fn take(&mut self) -> Vec<CellWord>;  fn column(&mut self, cells: Vec<CellWord>);   // borrow, fill, hand back
 }
-/// Once per step, at prep: a column's number by name. The one refusal.
-pub fn column_number(shape: &Shape, name: NameText<'_>) -> Result<ColumnNumber, TableError>;
-
-pub struct Shape { columns: Vec<ShapeColumn> }  pub struct ShapeColumn { name: ColumnName, kind: CellKind }     pub struct CellWord(u64);
 ```
+Why this shape: reads and writes per set, `cell`/`at` the only per-cell calls and both inlined; `Copy` handles cannot
+hide state; `TableFill` is object safe because the language boundary cannot be generic, and it is crossed per column.
 
-`S: TablePort` is a type parameter, never `dyn`: the store is fixed at build time and per-cell reads cost no indirect call.
+```rust
+// tables/shape/value.rs: a step's column list, and the one refusal.
+pub struct Shape { columns: Vec<ShapeColumn> }       // From<Vec<ShapeColumn>>, columns()
+impl Shape { pub fn column_number(&self, name: NameText<'_>) -> Result<ColumnNumber, TableError>; }  // once per step, at prep
+// tables/types.rs: plain data.  pub struct ShapeColumn { pub name: ColumnName, pub kind: CellKind }  pub struct CellWord(pub u64);  ...
+```
+Why this shape: the lookup by name is the shape's own behaviour, so the shape is a value that owns it, and a reader
+never needs names.
+
+`S: Tables` is a type parameter, never `dyn`: the store is fixed at build time and per-cell reads cost no indirect call.
 
 ## The contract: what it promises
 
 1. **No layout leaks.** No signature says how cells are stored; only the store knows.
 2. **Crossed per set, not per row.** Writes, dedup and column reads are one call per table; only `cell` and `at` are per cell.
 3. **Nothing is built per cell.** Readers and cursors are `Copy`, so one with hidden state does not compile.
-4. **A column name is checked once, at prep.** `column_number` is the only call that can refuse; reads never fail.
+4. **A column name is checked once, at prep.** `Shape::column_number` is the only call that can refuse; reads never fail.
 5. **Memory stays on its worker.** Only a `Packed` table crosses threads; a worker's tables go back to its own pool.
 
 ## How it's enforced
@@ -64,8 +82,8 @@ pub struct Shape { columns: Vec<ShapeColumn> }  pub struct ShapeColumn { name: C
 |---|---|---|
 | Rust compiler and `Cargo.toml` | `table` may depend on no other crate (IMPORTS: none); any import fails to build. `Copy` readers, the `Send + Sync` packed form and the generic store are checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
-| Tastemaker rules | `crate-table` and `nu-hex-table` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
-| Contract tests in the crate | One port contract test every store runs, over 12 calls; 5 carried from main and the tip (a cell; the by-name refusal; lent and owned columns agree; allocations do not grow; `distinct`); 1 `compile_fail` that a reader holds no state. Still to write: cases for `gather`/`append`/`matching`, a `compile_fail` that the layout is out of reach. | every test run |
+| Tastemaker: the `domain` spec (`domain-table` entry, `contracts = ["tables"]`) | `concept@0.2.0`: `tables/` has `interface.rs` and `fixtures/contract.rs` and, being a contract, no `service.rs`; files named only by primitive; `Shape` at `shape/value.rs`. `no-default-trait-methods`: no interface method has a body, so a new method breaks every store and fixture until it answers. `root-declares`: `lib.rs` is `mod` and `pub use` only. `no-hex-folders`, `domain-dependencies`, `io-at-boundary`. Workspace rule `static-domain-interfaces`: no crate holds `Tables` or a handle as `dyn`, except `TableFill`. Plus `crate-table`. | pre-commit and CI |
+| Contract tests in the crate | One contract test every store runs, over 12 calls; 5 carried from main and the tip (a cell; the by-name refusal; lent and owned columns agree; allocations do not grow; `distinct`); 1 `compile_fail` that a reader holds no state. Still to write: cases for `gather`/`append`/`matching`, a `compile_fail` that the layout is out of reach. | every test run |
 | The gate against build 139 | Same findings; no more than +0.2% instructions on fastapi and dagster. **Measured:** the contract's third try (variant C) was 0.07% faster on fastapi and 0.29% faster on dagster than today, same findings (`spike-c.md`). Measured at the gate: `pack`/`lend` inside the same image, the same +0.2% bar, and row 18 held (peak no more than 1,510.0 MiB, retained answer rows no more than 58,324,039 bytes). | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
@@ -76,13 +94,15 @@ pub struct Shape { columns: Vec<ShapeColumn> }  pub struct ShapeColumn { name: C
    final, as relations decision 3 picks**: the measurement did not touch typed cells, every listing already names
    `ryo_relations::FileId`/`NodeId`, and this crate keeps `CellWord` and `CellKind` only.
 4. The packed form and opening a tree. Made 28 Nov (owner: make it now): **opening a tree is `ryo_tree::FileTree::writer`
-   (no port line)**. Measured at the gate: `lend` and the packed reader at +0.2% instructions or less on fastapi and
+   (no table line)**. Measured at the gate: `lend` and the packed reader at +0.2% instructions or less on fastapi and
    dagster against build 139, row 18's peak 1,510.0 MiB and 58,324,039 retained bytes held.
 5. The crate held two things, tables and the tree. Made 28 Nov (owner: make it now): **split; the tree is
    `domain/tree`**, so a tree change never reopens the measured table contract.
 
+(The interface's name, its file layout and `column_number`'s home are settled by the domain pattern, PM 28 Nov; not yours to decide.)
+
 ## Callers to update
 
-Applied 28 Nov (the split): every tree line moved to `domain/tree`; store, language, languages, operators, screen and execute name `ryo_tree` for tree types. Nothing else to change.
+Applied 28 Nov (domain reconcile): `TablePort` -> `Tables` (bounds, calls and the `<Writer: TableFill>` bound dropped) in execute, project, screen, lint, store (its `impl ryo_table::Tables for Store`, V66), cli, operators, plan, relations, tree and the shared pages; `column_number` and `Shape { columns }` had no caller outside this crate.
 
-**Full detail for a builder:** `sheet.md` and `api.txt` (127 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` (section 5u for this change, 5t Files for the tree) and `api.txt`. You don't need them to decide.

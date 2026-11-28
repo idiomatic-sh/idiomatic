@@ -12,7 +12,7 @@ tree's raw columns (`file_version.rs`). Split out of `table` on 28 Nov by the ow
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
 
 ```rust
-// Reading a tree: per node, always static (callers are generic or name `FileTree`). 22 reads.
+// Concept tree_read/ (interface.rs). Reading a tree: per node, always static. 22 reads.
 pub trait TreeRead {
     fn kind_of(&self, at: Position) -> KindBits;   fn parent_of(&self, at: Position) -> Position;
     fn span_of(&self, at: Position) -> ByteSpan;   fn children_of(&self, at: Position) -> &[Position];
@@ -23,26 +23,34 @@ pub trait TreeRead {
     fn acceptance_of(&self) -> SyntaxAcceptance;  fn diagnostics(&self) -> impl Iterator<Item = Diagnostic<'_>> + '_;
     ..
 }
-// Writing a tree: one pass, per element parsed. 12 writes.
+// Why this shape: operators (through PlanInputs::Tree), execute, the screen and the fillers ask exactly these; crossed
+// per set, per element only where static dispatch inlines; the test fixture is the real tree; a second backend could read
+// a warm run's kept bytes in place.
+
+// Concept tree_write/ (interface.rs). Writing a tree: one pass, per element parsed. 12 writes.
 pub trait TreeWrite {
     fn enter_node(&mut self, kind: KindBits, field: FieldCode, start: Offset);
     fn token(&mut self, kind: KindBits, field: FieldCode, start: Offset, end: Offset);
     fn leave_node(&mut self, end: Offset);  fn enter_implied_node(&mut self, kind: KindBits, field: FieldCode);  ..
 }
-// The one tree. A worker keeps one and reuses it for every file; Send + Sync.
-impl FileTree {
+// Why this shape: the nine walks call it once per element, statically; a test hands a recorder (tree_write/fixtures.rs);
+// a second backend could keep only the kinds present, for a screen.
+
+// The values (value.rs), each implementing its concept's interface in that concept's service.rs. Send + Sync.
+impl FileTree {                                                      // tree_read/file_tree/value.rs
     pub fn default() -> FileTree;                                    // once per worker
     pub fn writer(&mut self, kinds: Count) -> FileTreeWriter<'_>;    // once per file
 }
-impl FileTreeWriter<'_> { pub fn finished(&mut self) -> &FileTree; } // once per file
-impl TreeRead for FileTree { .. }   impl TreeWrite for FileTreeWriter<'_> { .. }
+impl FileTreeWriter<'_> { pub fn finished(&mut self) -> &FileTree; } // tree_write/file_tree_writer/value.rs
+impl TreeRead for FileTree { .. }   impl TreeWrite for FileTreeWriter<'_> { .. }   // the two service.rs
+// tree_read/types.rs (with 23 more words) and constants.rs (IMPLIED, KIND_LIMIT, NO_FIELD, TOKEN)
 pub enum ElementForm { Node, Token }
 pub enum TokenText<'a> { Decoded(NameText<'a>), AsWritten }
 pub enum PropertyText<'a> { Recorded(NameText<'a>), Unrecorded }
 ```
 
 `Position`, `Offset`, `ByteSpan`, `Count` and `NameText` are the `table` crate's cell words; everything else above is
-defined here once.
+defined here once and re-exported flat at the root, so callers still write `ryo_tree::TreeRead`, `ryo_tree::FileTree`.
 
 ## The contract: what it promises
 
@@ -61,7 +69,7 @@ defined here once.
 |---|---|---|
 | Rust compiler and `Cargo.toml` | `tree` may depend on exactly 1 crate (`table`); any other import fails to build. `FileTree: Send + Sync` is checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
-| Tastemaker rules | `crate-tree` and `nu-hex-tree` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
+| Tastemaker rules | The `domain` spec (`idiomatic.arch/domain@0.1.0`, placed by `domain-tree`): each concept has `interface.rs` (one trait, named for its directory, no default bodies) and `service.rs` (impls only); values at `{value}/value.rs`; no `inbound`/`outbound`/`domain` folder (`no-hex-folders`); `lib.rs` only `mod` and `pub use` (`root-declares`); depends on domain crates only (`domain-dependencies`); no I/O (`io-at-boundary`); and the workspace rule `static-domain-interfaces`: no `dyn TreeRead` or `dyn TreeWrite` anywhere. | pre-commit and CI |
 | Contract tests in the crate | The tree's 11 case rows and its index test, carried from the tip; the allocation test restated from main (a second file allocates nothing); `form_of` answers as `is_token` did; a `compile_fail` that the engine is out of reach. | every test run |
 | The gate against build 139 | Same findings on all twelve workloads; the one-pass writer's first half holds (django 0.703, dagster 1.560, row 33); no speed, memory or start-up figure more than 0.5% worse. | once, at the end of the build |
 
@@ -70,19 +78,13 @@ defined here once.
 1. Is the tree its own crate? Made 28 Nov (owner: make it now): **yes, `domain/tree`, second in the domain order.**
 2. Where does the concrete tree live? Made 28 Nov (owner: make it now): **here (`FileTree`, `FileTreeWriter`,
    `KindSet`), not in the store**: one layout, no pool; the language no longer imports the store.
-3. Keep `TreeRead`/`TreeWrite` as traits with one production implementor? Made 28 Nov (owner: make it now): **yes**:
-   operators and the screen stay generic and their tests hand a small tree.
-4. The tree words relations held. Made 28 Nov (owner: make it now): **eleven of them, `ChildOrdinal` and `NodeColumn` are here;
+3. The tree words relations held. Made 28 Nov (owner: make it now): **eleven of them, `ChildOrdinal` and `NodeColumn` are here;
    `Half` (half a cell word) goes to `table`.**
-5. `is_token -> bool`, `kind_codes -> &[u16]`, `KIND_LIMIT: usize`, and two calls with no line. Made 28 Nov (owner:
+4. `is_token -> bool`, `kind_codes -> &[u16]`, `KIND_LIMIT: usize`, and two calls with no line. Made 28 Nov (owner:
    make it now): **`form_of -> ElementForm`, `&[KindBits]`, `Count`; `acceptance_of` and `enter_implied_node` added.**
 
 ## Callers to update
 
-Applied 28 Nov (the split): table and store listings lose their tree lines; relations names `ryo_tree::ChildOrdinal`
-and imports `tree`; the language's signatures and re-exports, the languages' fixtures, operators' `PlanInputs::Tree`,
-the screen's `ScreenFile::Tree` and execute's private `FileTree` name `ryo_tree`; the language and execute no
-longer import `store`, the store no longer imports `relations`. At the build: the 21 files calling `is_token` match
-`form_of`.
+Applied 28 Nov (domain reconcile): none needed: no tree name changed; the 21 `is_token` call sites still match `form_of` at the build.
 
-**Full detail for a builder:** `sheet.md` and `api.txt` (181 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` and `api.txt` (234 lines). You don't need them to decide.

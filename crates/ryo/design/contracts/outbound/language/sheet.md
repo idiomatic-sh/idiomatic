@@ -268,7 +268,7 @@ and `KindSet`) are re-exported here, written `pub use <owner>::<Name>`, as the S
 first list (37) was short: matching every `languages::<name>` path in the nine languages at the tip against the listing
 left 136 first names absent; after the relation family and owner renames, 41 more re-exports (`ReportText`, which
 `Rows::partial` takes; the catalog's value enums such as `Flag`, `DeclarationKind`; `node_id`, `all`; the tree words
-relations holds; symbols' `InternUseCase`, `DictionaryUseCase`, `TextId`, `TextBytes`, without which `intern` and
+relations holds; symbols' `Intern`, `Lookup`, `TextId`, `TextBytes`, without which `intern` and
 `text` on the run's layer do not resolve): 78 lines. The author functions `syntax_error_rows` (all nine call it) and
 `fixed` (python) were missing too and are in section 2.
 
@@ -453,11 +453,26 @@ reconcile's three conformance-kit lines).
   when none is declared. `conformance` runs the linked language itself instead of passing `|_| Ok(None)`.
 Callers on other sheets were applied 28 Nov (reconcile; `summary.md`).
 
+### 5u. Domain pattern (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107 phase C)
+- **Renames followed** (domain-interfaces.md sections 0 and 4, symbols' and relations' Callers): `pub use ryo_symbols::{Intern,
+  Lookup}` (were `InternUseCase`, `DictionaryUseCase`; no longer sealed, V27 rest, V30); the six relations free-function
+  re-exports (`all`, `diagnostic_id`, `node_id`, `node_position`, `term_symbol`, `unknown_symbol`) become `pub use
+  ryo_relations::{Catalog, CatalogService, Cells, CellsService, Terms, TermsService}`, and the nine languages call the methods
+  (python's and go's `const fn unknown` drop `const`); fill items import `ryo_symbols::Intern`. The language's own `ParseUseCase`
+  and `SyntaxPort` (main's reader, retired in section 5) are not ryoql's and keep their names where they are quoted or retired.
+- **nu-hex 0.4.0** (PM 28 Nov, tm-entries.md 5b): `src/domain/connection/` is a concept. Its interface `Connection` (crate-internal)
+  holds the six calls that were free functions in its `service.rs` (`link`, `file_source`, `fixed`, `syntax_error_rows`,
+  `filled`, `filled_keyed`), on the stateless `ConnectionService`; values move out of `types/`. The author-library modules take
+  the same shape (Files, below). Five tests: callers = the walk and project use cases and the language port's adapter; crossed
+  once per language (`link`), per file (`file_source`, `syntax_error_rows`) or per filled relation (`filled`, `filled_keyed`),
+  never per row; fixture = the real service over the fixture language; second backend = a connection over a dynamically
+  loaded language; no `Option` (OWNER pass), no bare primitive.
+
 ### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
 
 Every line obeys the rules of tm-rules.md that reach this crate (`crate-language`, `nu-hex-language`, `idiomatic-rust`; tm-entries.md):
 rows V14, V59, V70, V71, V86 FIXED; V27 FIXED for `WalkUseCase`/`ProjectUseCase` and, with V30, PENDING for the root re-export of
-`ryo_symbols::{DictionaryUseCase, InternUseCase}` (the symbols crate is logic-only; the owner's primitive set decides how domain code
+`ryo_symbols::{Lookup, Intern}` (the symbols crate is logic-only; the owner's primitive set decides how domain code
 reaches interning, 28 Nov).
 
 - **Full paths** (`import-directions`, entry `directions-root`, V27): `ryo_language::inbound::use_cases::walk::interface::WalkUseCase` and
@@ -491,10 +506,16 @@ reaches interning, 28 Nov).
 - `src/outbound/language.rs`, `language/interface.rs` (`LanguagePort`), `language/types.rs` (`Answers`, `RelationAnswer`, `Absence`, `RelationList`,
   `ProjectAnswer`, `ProjectToRead`, `ManifestReading`, `UnknownReasons`, `LinkedNames`), `language/errors.rs` (`LanguageError`), `language/factory.rs`
   (`linked`), `language/adapters.rs`, `language/adapters/linked/adapter.rs` + `adapter_test.rs`, `language/fixtures/fake.rs`, `language/fixtures/contract.rs`.
-- `src/domain/connection.rs`, `connection/types.rs` (`WalkEngine`, `ProjectEngine`, `NumberedReader`, `FactSource`, `FileProject` as value traits;
-  `NumberedFile`, `FileFacts`, `LanguageBuild`, `FixedIds`, ..); behaviour values `connection/types/language_connection.rs` + `value.rs` + `value_test.rs`,
-  the same for `numbered_walk` and `languages`; `connection/service.rs`: `link`, `file_source`, `fixed`, `syntax_error_rows`, `filled`, `filled_keyed`.
-- The author library (section 6) keeps the tip's domain modules (`domain::words`, `domain::targets`, `domain::shapes`, `domain::names`, ..), unchanged.
+- `src/domain/connection.rs`, `connection/interface.rs` (`Connection`: `link`, `file_source`, `fixed`, `syntax_error_rows`, `filled`, `filled_keyed`)
+  (nu-hex 0.4.0, DOMAIN 28 Nov: concept 0.2.0, PATTERN.md), `connection/service.rs` (+ `service_test.rs`: `ConnectionService`, `impl Connection for ConnectionService`; the six were free
+  functions), `connection/types.rs` (`WalkEngine`, `ProjectEngine`, `NumberedReader`, `FactSource`, `FileProject` as value traits; `NumberedFile`,
+  `FileFacts`, `LanguageBuild`, `FixedIds`, ..); values `connection/language_connection.rs` + `connection/language_connection/value.rs` +
+  `value_test.rs`, the same for `numbered_walk` and `languages`.
+- The author library (section 6): each of the tip's domain modules (`domain::words`, `domain::targets`, `domain::shapes`, `domain::names`, ..)
+  is a concept under nu-hex 0.4.0: `interface.rs` named for its directory (`Words`, `Targets`, `Shapes`, `Names`, ..) whose methods are the
+  module's public functions, same names, on a unit `<Dir>Service` in `service.rs`; its types and values as above. The flat re-exports
+  carry the interfaces and services; the nine languages call the methods (as relations' `Terms`). The 119 author-library listing lines
+  (section 4b) are restated as those methods when this listing is regenerated at the build (DOMAIN 28 Nov).
 
 ## 6. Proof it brings
 | Proof | Source | Fate |

@@ -87,4 +87,6 @@ by the shared Tastemaker spec for command lines, which Tastemaker's and Asymptot
 
 Applied 28 Nov (reconcile). lint: two named factories `disk_corpus`/`given_corpus` (this sheet's section 5 closure split; `query run` calls only `disk_corpus`). At the build: Tastemaker's cli spec `output-progress` template (0.13.0 `spec.toml:799`) and Tastemaker's and Asymptote's `output/progress.rs:23` take `ProgressLine { Drawn, Silent }` in the new spec version.
 
+Applied 28 Nov (domain reconcile): compositions name the domain `*Service`s (checked against the operators, relations, ryoql, plan and programs listings); `Cells::location`.
+
 **Full detail for a builder:** `sheet.md` (468 lines) and `api.txt` (194 lines). You don't need them to decide.

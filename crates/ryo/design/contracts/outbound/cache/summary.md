@@ -90,4 +90,6 @@ pub enum CacheError { Unreadable { .. }, Unwritable { .. } }
 
 Applied 28 Nov (reconcile). lint step 2: `Kept::find` -> `ScopeLookup::{Found, Missing}`, a record's `RecordTruncated` makes its scope `Missing`; perf-gains.tsv row 14: `Kept::find`.
 
+Applied 28 Nov (domain reconcile): no rename reaches it; `src/domain/records/` is a concept with interface `Records` (nu-hex 0.4.0).
+
 **Full detail for a builder:** `sheet.md` (555 lines) and `api.txt` (111 lines). You don't need them to decide.

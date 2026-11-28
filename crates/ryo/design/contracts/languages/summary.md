@@ -88,4 +88,6 @@ pub fn fixtures::walking::walked_structured<W: WalkUseCase>(.., enclosing: &[Kin
 
 Applied 28 Nov (reconcile). outbound/language section 4 lists `contract::conformance_with` with `FixtureText` and `FixtureRefusal`, its callback answering `Result<ConfiguredFixture, FixtureRefusal>`.
 
+Applied 28 Nov (domain reconcile): `Lookup::text`; relations' free functions are called as methods through the language's re-exported `Catalog`/`Cells`/`Terms` and their services.
+
 **Full detail for a builder:** `sheet.md` (467 lines) and `api.txt` (183 lines). You don't need them to decide.

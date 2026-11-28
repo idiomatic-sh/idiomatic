@@ -387,7 +387,7 @@ CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-scheduler
 0. **The table spike, started at the same time as the sheets** (it needs the owner's word of its own, because it is
    the one step here that builds and measures code). Every other contract is written against the table contract, so
    an unproven table means unproven sheets. A builder, on a throwaway branch from the perf tip that is never merged,
-   puts three things behind the drafted `TablePort` of Appendix A 3.1 with the store's type fixed at compile time:
+   puts three things behind the drafted `TablePort` of Appendix A 3.1 (`ryo_table::Tables` since DOMAIN 28 Nov) with the store's type fixed at compile time:
    `select` reading a lent language column (`executor/src/finish/view_cols.rs`, `fact_view.rs`), the antijoin kernel
    (`finish/antijoin_kernel.rs`), and one text function bound per symbol (`finish/symbol_predicate.rs`). Measured on
    fastapi and dagster against the kept build-139 programs: instruction counts with
@@ -979,6 +979,10 @@ Sources: `engine/STATE.md` (line numbers in the history reader's report, in the 
 # APPENDIX A: the first draft of the contracts (28 Nov; input to the sheets, replaced sheet by sheet)
 
 Signatures in this appendix are unsigned proposals. It compares against build 133; the sheets compare against main.
+Its names are the first draft's: the domain pattern (DOMAIN 28 Nov, `PATTERN.md`, `domain-interfaces.md` section 0) renamed
+the domain interfaces (`TablePort` -> `Tables`, `InternUseCase`/`DictionaryUseCase` -> `Intern`/`Lookup`, `RunUseCase`/`PlanUseCase` ->
+`Run`/`Prepare`, `CheckUseCase`/`ParseUseCase`/`DescribeUseCase`/`SyntaxPort` -> `Check`/`Parse`/`Describe`/`Syntax`, `LowerUseCase` ->
+`Lower`, `LoadUseCase` -> `Load`, `*UseCaseImpl` -> `*Service`) and removed ryoql's `CatalogPort`; the sheets carry the current names.
 
 ## A.0 Background
 

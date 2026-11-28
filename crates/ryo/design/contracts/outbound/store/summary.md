@@ -19,7 +19,7 @@ impl Stores {
     pub fn worker(&self, active: WorkerCount) -> Store;       // once per job per worker: its share of the pool
 }
 // A worker's memory pool for tables. Dropping it gives the share back.
-impl TablePort for Store {      // Table = WorkerTable, Reader = WorkerReader, Writer = WorkerWriter, Packed = PackedTable
+impl Tables for Store {      // Table = WorkerTable, Reader = WorkerReader, Writer = WorkerWriter, Packed = PackedTable
     fn prepare(&mut self, shape: &Shape) -> PreparedShape;                     // once per step: the shared shape
     fn write(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter; // once per table: columns from the pool
     fn read<'t>(&self, table: &'t WorkerTable) -> WorkerReader<'t>;            // any time, even per cell: a pointer copy
@@ -79,5 +79,7 @@ threads.
 ## Callers to update
 
 Applied 28 Nov (the split): the tree section left for `domain/tree`; the language, languages and execute name `ryo_tree::FileTree`. At the build: the `decoded_of` and `property_of` call lines in the html, python and typescript walkers and the screen's `decoded_of` read match on the enum (`domain/tree`).
+
+Applied 28 Nov (domain reconcile): `impl ryo_table::Tables for Store`; `src/domain/tables/` implements table's contract (V66), its values in `tables/<name>/value.rs` (nu-hex 0.4.0, sheet 5u).
 
 **Full detail for a builder:** `sheet.md` and `api.txt` (133 lines). You don't need them to decide.

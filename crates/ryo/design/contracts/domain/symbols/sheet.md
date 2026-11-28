@@ -1,5 +1,6 @@
 # domain/symbols
 STATUS: drafted (28 Nov; reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.4.
+Domain pattern (28 Nov): two concepts, `lookup/` (`Lookup`, was `DictionaryUseCase`) and `intern/` (`Intern`, was `InternUseCase`), each an interface and its service, with `FrozenDictionary` and `Dictionary` as values implementing them (bead ryo-fmx3.1.13.23.4.107, section 5d).
 Revised after review.md (28 Nov): decision 1 (c) taken as review B2 resolves it (the run's number is `TextId`, the layer `Dictionary`, the frozen form `FrozenDictionary`, the reads `DictionaryUseCase`), section 7 re-checked row by row against perf-gains.tsv with the aim-3 list added, and the cross-file name and `TextHash` stated as not this crate's.
 Adversarial review (28 Nov): `TextId` is scoped to the dictionary that gave it (not "never reused in a run"), decision 3
 no longer merges the type before direct interning is measured (and names the `fixed` break), `base`/`same` keep
@@ -225,12 +226,12 @@ the earlier draft of `api.txt` that this pass replaced:
 
 **The calls.**
 ```
-pub trait DictionaryUseCase: sealed::Sealed {                       @new
+pub trait Lookup {                    // DOMAIN 28 Nov: was DictionaryUseCase: sealed::Sealed (5d)     @new
     fn count(&self) -> TextCount;
     fn find(&self, text: TextBytes<'_>) -> TextLookup;               // OWNER 28 Nov no Option: was Option<TextId>
     fn text(&self, id: TextId) -> TextBytes<'_>;
 }
-pub trait InternUseCase: DictionaryUseCase {                         @new
+pub trait Intern: Lookup {            // DOMAIN 28 Nov: was InternUseCase (5d)                         @new
     fn intern(&mut self, text: TextBytes<'_>) -> TextId;
     fn reserve(&mut self, shown: TextBytes<'_>) -> TextId;
 }
@@ -326,16 +327,64 @@ and the language sheet said (relations sheet section 11).
 | tip, language `facts` | 11 | 10 map onto the draft (decision 3 (A), Made 28 Nov) (`base_count` -> `base().count()`, `base_changed` -> `same`) **[adv]**; `fixed` stays in language |
 | draft | **18** (+5 impl lines, 2 variants) **[adv]**, OWNER 28 Nov `TextLookup` | |
 
+### 5d. Domain pattern (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107; PATTERN.md, domain-interfaces.md section 3)
+
+Owner, 28 Nov: "i want us to have a pattern everywhere"; "file names are design primitives"; "sitting the logic behind an
+interface (trait) IS a good idea". Every line of api.txt changes path; no signature changes shape and no item is added
+or dropped. The changes, each tagged `[changed: DOMAIN 28 Nov: ..]` in api.txt:
+
+| was | now | why |
+|---|---|---|
+| `pub trait ryo_symbols::DictionaryUseCase: sealed::Sealed` | `pub trait ryo_symbols::lookup::interface::Lookup` | a domain interface is named for its concept directory, no kind suffix (kind-suffix 0.2.0, kind `concept`); a domain crate names no `*UseCase` (V28). The read trait cannot take the value's name `Dictionary` |
+| `pub trait ryo_symbols::InternUseCase: DictionaryUseCase` | `pub trait ryo_symbols::intern::interface::Intern: Lookup` | same; `Lookup` is its supertrait, a handle in `kind-suffix` 0.2.0's sense |
+| `count`, `find`, `text`; `intern`, `reserve` | the same five methods on `Lookup`, `Intern` | a concept interface may hold several methods (use-case-methods does not reach a domain crate: V39, V40) |
+| both traits sealed | not sealed | PATTERN.md rule 3 and test 4: a fixture and a second backend (domain-interfaces.md 3: a per-file arena that forgets its additions per file, the language's `FileWords` form) implement the same trait; `no-default-trait-methods` makes every implementer answer each method |
+| `FrozenDictionary`, `Dictionary` with inherent methods at the root | values: `lookup/frozen_dictionary/value.rs` (`layer`, `same`), `intern/dictionary/value.rs` (`base`, `clear`, `freeze`) | a struct with private fields and its own behaviour is a value (V83); `types.rs` holds no inherent impl |
+| `impl DictionaryUseCase for FrozenDictionary`, `.. for Dictionary`; `impl InternUseCase for Dictionary` | `lookup/service.rs`: `impl Lookup for FrozenDictionary`, `impl Lookup for Dictionary`; `intern/service.rs`: `impl Intern for Dictionary` | a value implementing a concept's interface is the pattern (V53, V54); no `<Dir>Service` struct is drafted, since the values carry the state and no stateless service would be called |
+| `TextId`, `TextBytes`, `TextCount`, `TextLookup`, `BodyMatch` at the root | `lookup/types.rs` | the published language of the read concept; `Intern` uses them through its supertrait's concept, so one definition each |
+| every definition at `ryo_symbols::<Name>` | `src/lib.rs` re-exports the nine names flat (`pub use` lines in api.txt) | the root holds only `mod` and `pub use` lines (`root-declares`); callers keep writing `ryo_symbols::TextId`, and only the two trait names change for them (summary.md "Callers to update") |
+
+The five interface tests, as domain-interfaces.md section 3 answers them: callers (screen, operators' kernels, lint,
+the languages for `Lookup`; operators' `Prepare`, the languages' fillers, execute, programs' load for `Intern`); crossed
+per probe or per new text, statically (`&impl Lookup`, `&mut impl Intern`); fixture `FrozenDictionary::default().layer()`
+and two interns; second backend frozen or layered (both live) and a per-file arena; no `Option`, no bare primitive, no
+layout word.
+
 ### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
 
 No bare primitive, `Option` or `Arc` is left in a public line.
 
 - `FrozenDictionary::same -> BodyMatch { Shared, Separate }` in place of `bool` (`no-bare-bool`, V9).
-- Rows V22, V28, V39, V40, V53, V54, V83 (the use-case traits implemented by data types, their root re-export and the inherent calls) of tm-violations.md are PENDING: logic-crate pattern; the listing keeps its shape for them.
+- Rows V22, V28, V39, V40, V53, V54, V83 (the use-case traits implemented by data types, their root re-export and the inherent calls) of tm-violations.md: resolved by the domain pattern (domain-interfaces.md section 9): `Lookup` and `Intern` are concept interfaces (no `*UseCase`, several methods allowed), the values implement them in their concepts' `service.rs`, and the values keep their methods in `value.rs`.
 
-**Files (TM 28 Nov).** Pending: owner, 28 Nov, "for the logic only crates we need to have a tiny set of design primitives";
-this crate is one of the eight logic-only crates, whose file layout and the rows that depend on it (use-case, port, interface and
-import-direction rules, placement of types) a separate pass decides. Nothing here is placed in nu-hex folders.
+**Files (DOMAIN 28 Nov, PATTERN.md section 3).** Two concepts; every file named by its primitive; placed by
+`domain-symbols` (`idiomatic.arch/domain@0.1.0`, `contracts = []`, `item-trait = []`).
+```
+crates/domain/idiomatic-sh-ryo-symbols/src/
+├── lib.rs                       # mod lookup; mod intern; the flat pub use of the listing's nine names
+├── lookup.rs                    # pub mod interface; pub mod service; pub mod types; pub mod frozen_dictionary; #[cfg(test)] mod service_test;
+├── lookup/
+│   ├── interface.rs             # pub trait Lookup { count, find, text }
+│   ├── service.rs               # impl Lookup for FrozenDictionary; impl Lookup for Dictionary
+│   ├── service_test.rs          # the Lookup cases of section 6, run against both values
+│   ├── types.rs                 # TextId, TextBytes, TextCount, TextLookup, BodyMatch
+│   ├── frozen_dictionary.rs     # pub mod value; #[cfg(test)] mod value_test;
+│   └── frozen_dictionary/
+│       ├── value.rs             # pub struct FrozenDictionary { .. }: layer, same; Clone, Default
+│       └── value_test.rs        # same: Shared for clones, Separate for equal freezes; Send + Sync assertion
+├── intern.rs                    # pub mod interface; pub mod service; pub mod dictionary; #[cfg(test)] mod service_test;
+└── intern/
+    ├── interface.rs             # pub trait Intern: Lookup { intern, reserve }
+    ├── service.rs               # impl Intern for Dictionary
+    ├── service_test.rs          # one text one id; reserve never found by intern; low ids equal across layers; a foreign id panics
+    ├── dictionary.rs            # pub mod value; #[cfg(test)] mod value_test;
+    └── dictionary/
+        ├── value.rs             # pub struct Dictionary { .. }: base, clear, freeze
+        └── value_test.rs        # clear voids own ids; freeze keeps reserved words reserved; Send assertion
+```
+No `constants.rs` (no literal: the width is `u32` in the newtypes), no `errors.rs` (no failure: api.txt "failures"), no
+`fixtures.rs` (a caller's fixture is the real value, `FrozenDictionary::default().layer()` and a few interns: pure and
+cheap, PATTERN.md test 3). The layout (`hashbrown::HashTable`, the byte buffer) is private to the two `value.rs` files.
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
@@ -402,8 +451,9 @@ CROSSED: per cell
   spike's F8 cost, about 28 Ir per reader built per cell, does not arise). A lookup probes at most two tables (frozen,
   own) and hashes the text once for both (one hasher; the parked `HashTable<u32>` allows `find(hash, eq)`); today's
   `Run::sym` is one probe (`finish.rs:360-368`), so a new word costs one extra bucket walk, not a second hash.
-- Sealed traits: only this crate implements `DictionaryUseCase`/`InternUseCase`; callers are generic or name the two
-  concrete types.
+- Not sealed (DOMAIN 28 Nov; was: sealed, only this crate implements them): callers take `Lookup`/`Intern` as generic
+  parameters (`&impl Lookup`, `&mut impl Intern`) or name the two concrete values; no caller names either as `dyn`
+  (workspace rule `static-domain-interfaces`), so every call stays static and inlines.
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
 1. **The name. TAKEN by review.md B2 (28 Nov): option (c) for the types; the crate keeps `symbols`.** Example: `ryo_relations::domain::terms::Symbol` (`relations/src/domain/terms/types.rs:76`) is one
@@ -480,7 +530,7 @@ CROSSED: per cell
 - **Cross-sheet, from the rename (decision 1 taken):** checked after this revision: application/execute, project and
   screen, domain/operators and programs already write `TextId`, `TextBytes`, `Dictionary`, `FrozenDictionary`,
   `DictionaryUseCase`, and operators no longer names `ryo_symbols::FixedWords` (review B2). (SYS 28 Nov: the stale note
-  about lint naming `SymbolsUseCase` is dropped; lint names `DictionaryUseCase`, shared vocabulary N4.)
+  about lint naming `SymbolsUseCase` is dropped; lint names `DictionaryUseCase`, shared vocabulary N4; `Lookup` since DOMAIN 28 Nov.)
 - Row 13's "no copy" assumes every language's fixed names are known before the dictionary is frozen. They are known at
   load in the draft (each `LanguageConnection` is linked at the edge's start and its walk's `vocabulary().fixed` is
   read when rules load), but the tip's `base_changed` exists because a base can change between files; not traced.

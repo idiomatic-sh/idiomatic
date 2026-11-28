@@ -15,14 +15,14 @@ Everything another crate can use. Simplified from `api.txt`, which is the exact 
 // What the crate offers: one use case, one method (TM 28 Nov), at ryo_execute::inbound::use_cases::scan::interface.
 pub trait ScanUseCase: Send + Sync {
     /// Once per file: screen it, run the rules that survive, return its findings and what it carries cross-file.
-    fn scan<S: TablePort, X: CrossFileSink<S>>(&self, file: ScanFile<'_, S>, scratch: &mut ScanScratch<'_, S>,
+    fn scan<S: Tables, X: CrossFileSink<S>>(&self, file: ScanFile<'_, S>, scratch: &mut ScanScratch<'_, S>,
                           findings: &mut FileAnswers<S>, cross_file: &mut X) -> Result<ScanCounters, ScanError>;
 }
 // Once per worker: the scratch opens from the rules prepared once for every worker, and closes giving the pool back.
-impl<'p, S: TablePort> ScanScratch<'p, S> { pub fn open(inputs: ScanInputs<'p>, store: S) -> Self; pub fn close(self) -> S; }
+impl<'p, S: Tables> ScanScratch<'p, S> { pub fn open(inputs: ScanInputs<'p>, store: S) -> Self; pub fn close(self) -> S; }
 
 // What it must be handed: a file's share of the cross-file data (implemented by `project`; a value trait, not a port).
-pub trait ProjectTables<S: TablePort>: Sync {
+pub trait ProjectTables<S: Tables>: Sync {
     /// Once per file, only when one of its rules reads a project relation.
     /// `notes`: the bytes also sent to `CrossFileSink::notes`, empty when the language writes none.
     fn file_tables(&self, file: FileId, notes: &Bytes, wanted: &[Relation], store: &mut S,
@@ -31,7 +31,7 @@ pub trait ProjectTables<S: TablePort>: Sync {
 
 // What it must be handed: where a file's cross-file contributions go (implemented by `project`; a value trait).
 // A file with nothing that crosses calls none of these.
-pub trait CrossFileSink<S: TablePort> {
+pub trait CrossFileSink<S: Tables> {
     fn rows(&mut self, file: FileId, crossing: CrossingOutput, rows: S::Table, partial: &[PartialRead]);
     fn none(&mut self, file: FileId, crossing: CrossingOutput, partial: &[PartialRead]);   // proved: no rows for it
     fn notes(&mut self, file: FileId, notes: Bytes);                                         // the language's project notes
@@ -39,7 +39,7 @@ pub trait CrossFileSink<S: TablePort> {
 }
 
 // How an edge builds it, once.
-impl ScanUseCaseImpl<Sc: ScreenUseCase, R: RunUseCase> { pub fn new(screen: Sc, run: R) -> Self; }   // generic: decision 7
+impl ScanUseCaseImpl<Sc: ScreenUseCase, R: Run> { pub fn new(screen: Sc, run: R) -> Self; }   // generic: decision 7
 pub struct EnabledRule { rule: RuleOrdinal, syntax: SyntaxGate, rows: RowKeeping, request: RequestPlace }   // enums, no bool
 
 // What goes in.
@@ -59,7 +59,7 @@ pub struct ScanCounters { skipped, certified, evaluated, productive, empty, .., 
 pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
 ```
 
-`S: TablePort` is the worker's memory pool for tables (the `store` crate). It is a type parameter rather than a
+`S: Tables` is the worker's memory pool for tables (the `store` crate). It is a type parameter rather than a
 `dyn` object so the compiler fixes it at build time and the hot path makes no indirect calls.
 
 ## The contract: what it promises
@@ -104,5 +104,7 @@ pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
 ## Callers to update
 
 Applied 28 Nov (reconcile). project: `ProjectTables::file_tables` takes the file's notes as `&Bytes` (the bytes sent to `CrossFileSink::notes`; was `&FileNotes`), `ProjectInputs.observe` plain; language: `NumberedReader::visit`, `NamedRequest.project` take `&dyn FileProject` (already on its listing); lint step 5: every `ScanFile` gets a `FileLanguage`, `observe` and `project_tables`.
+
+Applied 28 Nov (domain reconcile): `S: Tables` (was `TablePort<Writer: TableFill>`), `R: Run`; `src/domain/scanning/` is a concept with interface `Scanning` and its values out of `types/` (nu-hex 0.4.0).
 
 **Full detail for a builder:** `sheet.md` (771 lines) and `api.txt` (177 lines). You don't need them to decide.

@@ -21,21 +21,21 @@ pub trait ProjectPopulationUseCase: Send + Sync {
 }
 pub trait ReceiveUseCase: Send + Sync {
     /// Once per file, after `scan`: pack what the file sent and keep it in the worker's hand-over.
-    fn receive<S: TablePort>(&self, file: FileHandover<'_, S>, store: &mut S, words: &impl DictionaryUseCase);
+    fn receive<S: Tables>(&self, file: FileHandover<'_, S>, store: &mut S, words: &impl Lookup);
 }
 pub trait CrossFileUseCase: Send + Sync {
     /// Once per run, after the last file: run every request's cross-file rules over all the hand-overs.
-    fn cross_file<S: TablePort, St: Fn(WorkerCount) -> S + Sync>(&self, run: CrossFileRun<'_, S>, handed: Handovers<S>,
+    fn cross_file<S: Tables, St: Fn(WorkerCount) -> S + Sync>(&self, run: CrossFileRun<'_, S>, handed: Handovers<S>,
                                                            stores: &St) -> Result<CrossFileAnswers<S>, CrossFileError>;
 }
 
 // The hand-over: one per worker; one intake per file, given to execute's `scan` as its `CrossFileSink`.
-impl<S: TablePort> Handover<S> { pub fn new(programs: &Programs) -> Self; pub fn file(&mut self) -> FileHandover<'_, S>; }
-impl<S: TablePort> ryo_execute::CrossFileSink<S> for FileHandover<'_, S> { /* rows, none, notes, manifest */ }
+impl<S: Tables> Handover<S> { pub fn new(programs: &Programs) -> Self; pub fn file(&mut self) -> FileHandover<'_, S>; }
+impl<S: Tables> ryo_execute::CrossFileSink<S> for FileHandover<'_, S> { /* rows, none, notes, manifest */ }
 pub struct Handovers<S>(pub Vec<Handover<S>>);
 
 // The project's facts: lent to each file through execute's port; may this rule read them per file?
-impl<S: TablePort> ryo_execute::ProjectTables<S> for ProjectPopulation<'_> { /* file_tables */ }
+impl<S: Tables> ryo_execute::ProjectTables<S> for ProjectPopulation<'_> { /* file_tables */ }
 impl ProjectPopulation<'_> { pub fn per_file(&self, rule: RuleOrdinal) -> ProjectReach; }   // PerFile | WholeProject
 
 // How an edge builds it, once: the language (project facts) and the scheduler (cross-file jobs).
@@ -57,7 +57,7 @@ pub struct CrossFileAnswer<S> { request: RequestNumber, rule: RuleOrdinal, answe
 pub enum CrossFileError { WorkersFailed }
 ```
 
-`S: TablePort` is the worker's memory pool for tables (the `store` crate). What crosses between workers is packed
+`S: Tables` is the worker's memory pool for tables (the `store` crate). What crosses between workers is packed
 (`S::Packed`), so no pool or unpacked table ever leaves its thread.
 
 ## The contract: what it promises
@@ -103,5 +103,7 @@ pub enum CrossFileError { WorkersFailed }
 ## Callers to update
 
 Applied 28 Nov (reconcile). lint steps 6-7: `Handover::file()` handed to `scan` as its `CrossFileSink`, then `receive(handover, store, words)`; `CrossFileRequest` with `RequestProject`/`RequestFile`; `observe` always given. corpus 5b: the bridge over every request's corpus value is its `FileProject` (no memo-less second one). execute sheet: `CrossFileSink`/`FileHandover` throughout. screen: `CrossFileSink::none` (already).
+
+Applied 28 Nov (domain reconcile): `S: Tables`, `&impl Lookup`, `Run::run`; concepts `population/` (`Population`) and `carry/` (`Carry`, was `handover/`) under nu-hex 0.4.0.
 
 **Full detail for a builder:** `sheet.md` (720 lines) and `api.txt` (140 lines). You don't need them to decide.

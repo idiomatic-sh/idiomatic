@@ -1,5 +1,6 @@
 # domain/relations
 STATUS: drafted (28 Nov 2026; reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.5.
+Domain pattern (28 Nov): the crate is four concepts behind interfaces (`catalog/` with `Catalog` and its collection of 80 items, `description/` with `Description`, `terms/` with `Terms`, `cells/` with `Cells`) and one contract (`row_writer/` with `RowWriter`), the 43 free functions becoming those interfaces' methods on unit services (section 5g; bead ryo-fmx3.1.13.23.4.107 phase B).
 Revised after review.md (28 Nov): the per-file `Symbol`, `NO_SYMBOL` and `TextHash` stay here and `NameText` goes to the table (B2), the shared names other sheets use are defined here (B1: `RelationName`, `LanguageName`, `KindWord`, `KindVocabulary`, `KindVocabularies`, the host declaration), the 80-relation generated family is listed as one item, decision 3 keeps the wrapper ports, the typed cells and the cross-file name wait on the table spike, and section 7 is re-checked against perf-gains.tsv with the aim-3 list.
 Adversarial review (28 Nov): `is_key` no longer reads `KEYS` (a promised fill by key, not uniqueness; doing so marked 11
 non-unique columns unique), `columns` answers a static slice instead of allocating per call on the project row path,
@@ -189,8 +190,10 @@ listed as four family lines with the 80 module names in a comment, as review.md 
 141 `[main]`, 28 `[perf]`, 49 `[changed]`, 0 `[new]`; 20 tags say "adv". **[adv]** (was 463 / 143 / 206: the twelve
 tree words are held here, section 5e.) **[OWNER 28 Nov no Option]** Now **477 public items, 157 hand surface**; tagged
 lines 230 (161 items, 17 trait members, 52 variant lines); by tag 135 `[main]`, 20 `[perf]`, 58 `[changed]`, 17 `[new]`
-(section 5f). Everything below explains a line that is changed, a `[perf]` line kept, or a
-removal.
+(section 5f). **[DOMAIN 28 Nov]** The 43 free functions are now 43 methods of four interfaces (trait members, not items),
+and 4 interfaces and 4 unit services are added: **165 hand items** (157 + 8), plus 16 impl lines, 107 root re-exports and one
+re-export family line for the 80 item modules (section 5g). Everything below explains a line that is changed, a `[perf]` line
+kept, or a removal.
 
 **The claim it starts from.** Appendix A 3.3 says "exists, unchanged" and lists `RelationsItem` with `CLASS`,
 `SCOPE`, `FORM`, `EXTENT`, `SIZE`, `KEYS`, then says the layout types leave when `table` lands and `CellKind` moves
@@ -205,7 +208,8 @@ trait's shape survives; ten names in and around it change owner. (The first draf
    (fillers, readers, collectors). Kept with every const, the five tip declarations included.
 2. **By value**: 30 free functions over `Relation` and `Column` (`all`, `name`, `columns`, `kind`, `scope_of`,
    `fact_form`, `key_columns`, ...). A plan, the describe use cases and RyoQL use these; each is a `match` over a closed
-   enum, fixed at compile time.
+   enum, fixed at compile time. **[DOMAIN 28 Nov]** They are the methods of `Catalog` and `Description` (section 5g),
+   still a `match` each, on a unit service a caller holds as a type parameter.
 3. **As tokens**: `each_relation!` and the 80 per-relation macros, which the language contract expands to generate a
    method, a fill arm and a fixture row per relation (for example `language/src/domain/fillers/types.rs:324`).
 
@@ -343,7 +347,9 @@ what the table sheet already says, and `NameText` (review B2). Kept here, not se
 pub const NO_SYMBOL: Symbol = Symbol(u32::MAX);  @2a207464c:crates/ryo/crates/relations/src/domain/relations/constants.rs:112
 To the language listing: `Bytes`, `kinds!`, `NameNote`. Held here: the tree words (decision 5) **[adv]**. Every item that leaves is named in api.txt's `# NO LONGER PUBLIC`.
 
-**How it is built.** Nothing: static data and compile-time code. No constructor, no port, no `dyn`.
+**How it is built.** Nothing: static data and compile-time code. No constructor, no port, no `dyn`. **[DOMAIN 28 Nov]**
+Each concept's unit service (`CatalogService`, `DescriptionService`, `TermsService`, `CellsService`) is built by `Default` or
+by name; still no state and no constructor argument (section 5g).
 
 ### 5f. No `Option` (owner, 28 Nov)
 Owner: "every time that you find an optional tease it apart fo more specific methods. optional should not be a
@@ -381,6 +387,52 @@ and every `relation_named` site (executor 9 files, query_language 4, core 1, the
 (executor `pair_checks.rs:330`, core `finish/service.rs`, language fixtures) and `column_named` (a language fixture).
 No other listing names a replaced line; plan's `NodeDemand` names `NodeExtent`, which stays.
 
+### 5g. Domain pattern (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107 phase B)
+Applied from `domain-interfaces.md` section 4 and `PATTERN.md`; enforced by the `domain-relations` entry (`idiomatic.arch/domain@0.1.0`,
+`contracts = ["row_writer"]`, `item-trait = []`; tm-entries.md section 5). Every type on the listing is kept; nothing is renamed.
+- **Four concepts and one contract.** `catalog/`, `description/`, `terms/`, `cells/` each hold `interface.rs` (one trait named for
+  the directory) and `service.rs` (its unit service and the `impl`); `row_writer/` is a contract concept (outbound/language
+  implements `RowWriter`), so it has `interface.rs` and `fixtures/contract.rs` and no service. Section 5t "Files" is the tree.
+- **The 43 free functions are methods**, same names and argument order with `&self` first (`domain-interfaces.md` section 0):
+  `Catalog` (18: `all`, `relation_named`, `column_named`, `name`, `column_name`, `columns`, `kinds`, `kind`, `key_columns`, `is_key`,
+  `kind_column`, `relation_of`, `fact_form`, `scope_of`, `number_of`, `effective_extent`, `covers_own_tree_for`, `host_cell_kind`),
+  `Description` (10: `summary`, `folder_of`, `class_of`, `provenance_of`, `promise_of`, `capability_relation`, `needs_notes`,
+  `is_declaring`, `vocabulary_of`, `kind_name`), `Terms` (8: `term_symbol`, `symbol_meaning`, `is_term`, `declared_terms`,
+  `words_of`, `owner_of`, `reason_name`, `unknown_symbol`), `Cells` (7: `to_bits`, `from_bits`, `node_id`, `node_file`,
+  `node_position`, `diagnostic_id`, `location`). Why: `service.rs` exports nothing but impls (concept 0.2.0 `service-shape`),
+  so a public free function has no file to live in; behind an interface a caller's test can hand in a two-relation catalog
+  instead of the 80 (plan, ryoql). The split follows the callers: what a query and a plan read (`Catalog`), what is said of a
+  relation (`Description`, describe and the SDK), what a `Symbol` cell means (`Terms`), how a typed cell is a word (`Cells`).
+- **Unit services** `CatalogService`, `DescriptionService`, `TermsService`, `CellsService`: `Clone + Copy + Default`, no field.
+  Each method is the same `match`, shift or static slice as the free function; a caller is generic (`R: Catalog`) or names
+  the service, so the per-cell calls (`symbol_meaning`, `is_term`, `to_bits`; adv B5) stay static and `#[inline]` (PATTERN.md
+  section 5, test 2; no `dyn`, `static-domain-interfaces`).
+- **`const fn`.** Five were `const fn` (`capability_relation`, `number_of`, `provenance_of`, `owner_of`, `unknown_symbol`); a
+  trait method cannot be `const`, so their const forms stay private in `service.rs` (the item macros still use them in
+  consts). PM, 28 Nov: a const caller gets a named constant in `constants.rs`. Searched at the tip: no `const` or `static`
+  item outside this crate is built from any of the five; the only const callers are two `const fn` wrappers that take a
+  parameter, `pub(crate) const fn unknown(reason: Unresolved) -> Symbol {`  `@2a207464c:crates/ryo/languages/python/src/domain/names/service.rs:23`
+  and `pub(crate) const fn unknown(reason: Unresolved) -> Symbol {`  `@2a207464c:crates/ryo/languages/go/src/domain/walked/names.rs:26`,
+  each called only at run time (fills and walks). A constant cannot carry the parameter, so no constant is added: the two
+  wrappers drop `const` and call `TermsService.unknown_symbol(..)` (summary, "Callers to update").
+- **Types placed by concept**: the catalog's facts and the shared names (review B1) in `catalog/types.rs`, the 20 words in
+  `catalog/constants.rs`; the closed vocabularies, `Symbol` and `NO_SYMBOL` in `terms/`; the typed cells and the cross-file
+  name in `cells/`; `Missing`, `ReportText`, `RowKind`, `UNLOCATED` in `row_writer/`. `src/lib.rs` re-exports each flat, so
+  every caller's `ryo_relations::Name` path is unchanged.
+- **The collection.** `RelationsItem` (sealed) is `catalog/collections/relations/interface.rs`; each relation is an item
+  directory `catalog/collections/relations/<module>/` with `item.rs` (the unit type, `impl RelationsItem`, and the row struct,
+  column enum and declaration macro `relation_row!` generates), `item_test.rs`, and `constants.rs` (the three private
+  `name`, `summary`, `column_name` words, section 5e). The root re-exports each item module as `<module>`
+  (`pub use catalog::collections::relations::<module>::item as <module>`), so `ryo_relations::syntax_error::SyntaxErrorRow` keeps
+  its path. The six list macros live in `catalog/service.rs`; `#[macro_export]` keeps them at the root. `relation_row!` builds
+  each row's words through `CellsService`'s `to_bits`.
+- **Proof added by the pattern.** `row_writer/fixtures/contract.rs` (the cases every writer runs, outbound/language's filler
+  writer among them) and `row_writer/fixtures.rs` (a sink keeping rows in a list), behind the `fixtures` feature; each
+  concept's `service_test.rs` carries the rows of section 6 for its methods (catalog 14, relations 8 split between `catalog/`
+  and `description/`, terms 8, answers 1 into `terms/`).
+- **Nothing in a nu-hex folder.** No `domain/`, `inbound/`, `outbound/`, `use_cases/`: `no-hex-folders` refuses them, and the
+  `nu-hex-relations` entry is replaced by `domain-relations`.
+
 ### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
 
 Every line obeys the rules of tm-rules.md that reach this crate (`crate-relations`, `nu-hex-relations`, `idiomatic-rust`, the
@@ -397,9 +449,49 @@ rule adds (constants and words that Tastemaker allows in a `constants.rs`; the o
   (the first ordinal `diagnostic_id` gives a diagnostic) and `CROSS_PLACE` is `PlaceNumber` (the bit of a name that left its file).
   Values unchanged.
 
-**Files (TM 28 Nov).** Pending: owner, 28 Nov, "for the logic only crates we need to have a tiny set of design primitives";
-this crate is one of the eight logic-only crates, whose file layout and the rows that depend on it (use-case, port, interface and
-import-direction rules, placement of types) a separate pass decides. Nothing here is placed in nu-hex folders.
+**Files (DOMAIN 28 Nov).** The concept tree (`PATTERN.md` sections 2 and 3; `domain-interfaces.md` section 4). Files are named only by
+primitive; each directory's module file `<dir>.rs` beside it holds `mod` lines only.
+```
+crates/domain/idiomatic-sh-ryo-relations/src/
+├── lib.rs                        concept `mod` lines; flat `pub use` of the listing; 80 `pub use .. ::<module>::item as <module>`
+├── catalog.rs
+├── catalog/
+│   ├── interface.rs              Catalog
+│   ├── service.rs                CatalogService, impl Catalog; each_relation!, baseline_relations!, kept_relations!,
+│   │                             optional_relations!, relation_names!, relation_row!; private const forms of number_of
+│   ├── service_test.rs
+│   ├── types.rs                  Relation, Column, Class, ColumnKeyness, ColumnLookup, FactForm, FilledKey, KindColumn,
+│   │                             NodeExtent, OptionalCapability, Provenance, RelationDeclaring, RelationLookup, RelationNotes,
+│   │                             RelationPromise, RelationSize, RowScope, Expansions, TreeCoverage, TreeColumn<C>, Folder, Holds,
+│   │                             NameRef, HostKind, HostColumnName, HostRelationName, HostedColumn, HostedRelation,
+│   │                             KindVocabularies, KindVocabulary, KindWord, FieldWord, FixedName, LanguageName, RelationName
+│   ├── constants.rs              BOOLEAN .. UNPARSED (the 20 words)
+│   ├── collections.rs
+│   ├── collections/relations.rs  one `mod` per item
+│   └── collections/relations/
+│       ├── interface.rs          RelationsItem (sealed)
+│       ├── analyzed_source.rs    .. 80 item module files
+│       └── analyzed_source/{item.rs, item_test.rs, constants.rs}   .. 80 item directories
+├── description.rs
+├── description/{interface.rs, service.rs, service_test.rs}       Description, DescriptionService; private const forms
+│                                                                 of capability_relation, provenance_of
+├── terms.rs
+├── terms/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}
+│                                 Terms (handle Term), TermsService; types Symbol, AbsenceCause, DeclarationKind, DependencyKind,
+│                                 DependencyOrigin, MappingKind, Optionality, ParameterKind, SymbolMeaning, ValueKind, Vocabulary,
+│                                 WordBlock, Wordness, ReasonName, UnknownName, UnknownReason, DeclaredTerm; constant NO_SYMBOL;
+│                                 private const forms of owner_of, unknown_symbol
+├── cells.rs
+├── cells/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}
+│                                 Cells, CellsService; types Value, Flag, Locatedness, FileId, Integer, NodeId, Origin, Name,
+│                                 NamePlace, PlaceNumber, TextHash, WorkerNumber; constants NO_FILE, NO_SPAN, DIAGNOSTIC_BASE,
+│                                 CROSS_FILE, CROSS_PLACE
+├── row_writer.rs
+└── row_writer/{interface.rs, types.rs, constants.rs, fixtures.rs, fixtures/contract.rs}
+                                  contract: RowWriter (handle Rows<Row>); types Missing, ReportText, RowKind; constant UNLOCATED
+```
+No `errors.rs` (every lookup is total), no value directory (no type guards an invariant), no `item-trait` (the items implement
+this crate's own `RelationsItem`). The seal's compile-fail test (section 6) sits in `tests/ui/` of this crate.
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
@@ -515,7 +607,7 @@ CROSSED: per row
   `@2a207464c:crates/ryo/crates/values/src/domain/descriptions/types.rs:218`, beside the table listing's own
   `ColumnName(pub Box<str>)` (decision 1).
 - **Generics, not `dyn`.** Nothing in the drafted listing is a `dyn`; the two ports that wrap `all()` (core's
-  `LanguagePort::relations`, RyoQL's `CatalogPort`) are `dyn` today and are the describe and ryoql sheets' to settle.
+  `LanguagePort::relations`, RyoQL's `CatalogPort`) are `dyn` today and are the describe and ryoql sheets' to settle (DOMAIN 28 Nov: ryoql removed `CatalogPort` and reads `Catalog` as a generic; describe keeps the language port as a port).
 
 ## 10. Decisions for the owner
 **1. What leaves the catalog for the table.**
@@ -563,7 +655,7 @@ an abstraction with one user).
 once at load. **Withdrawn after review.md (section B, "Language port"):** the first draft recommended that describe and
 ryoql call `ryo_relations::all()` directly and drop the two wrapper ports. A contract is not dropped for having one
 caller: the language port (`LanguagePort::relations`, `supports`) is kept with its tested failure path, as the describe
-sheet keeps it and the language listing carries it; `CatalogPort` is the ryoql sheet's to keep.
+sheet keeps it and the language listing carries it; `CatalogPort` is the ryoql sheet's to keep (DOMAIN 28 Nov: removed; `CheckService<S, C: Catalog>`).
 
 **4. Restore what 070d4a1275 deleted.**
 Example: `capability_relation` and its round-trip row; `is_declaring`, whose type `RelationDeclaring` is still

@@ -16,7 +16,7 @@
 # Adversarial review (28 Nov): `Linter`'s field is spelled out with named handles (sheet 5a), `WorkerPool` keeps the tip's
 # `Arc<dyn SchedulerPort>`, the stores follow the per-job share, refusals go through a lint part, the catalog re-exports use
 # their definers' names, `HostedColumn` added; see adversarial-review.md. Lines it changed say "ADV" in their tag.
-# COUNT: 134 public items: 5 defined here (Linter, Cache, WorkerPool, Workers, RunError) with 5 functions on them
+# COUNT (DOMAIN 28 Nov: +2, `ryo::operator::{OperatorCatalog, OperatorCatalogService}`, so 136): 134 public items: 5 defined here (Linter, Cache, WorkerPool, Workers, RunError) with 5 functions on them
 # (Linter::new, Linter::lint, Debug, two From), 7 free functions (query 3, operator 2, relation 2) and 117 re-exports
 # (inbound/lint 48, inbound/describe 19, inbound/validate 3, the domain and outbound concepts 47); plus 7 RunError variants
 # and 2 Cache variants. 8 items are UNPROVEN (they name ryo_table; ADV: + ColumnDescription). Of the 134, 17 are the SDK's own (defined or free
@@ -171,6 +171,8 @@ pub use ryo::operator::FieldName = ryo_operators::FieldName  [changed: ADV: the 
 pub use ryo::operator::FieldRequirement = ryo_operators::FieldRequirement  [changed: ADV: the tip SDK's `operator::Requirement`, which no listing defines; the operators' name]
 pub use ryo::operator::ListOperatorsError = ryo_describe::ListOperatorsError  [changed: ADV: the tip SDK's `operator::ListError`]
 pub use ryo::operator::ListOperatorsReport = ryo_describe::ListOperatorsReport  [changed: ADV: the tip SDK's `operator::ListReport`]
+pub use ryo::operator::OperatorCatalog = ryo_operators::OperatorCatalog  [new: DOMAIN 28 Nov: an operator's written word is `OperatorCatalog::word` (was the inherent `OperatorName::word`, V80); Tastemaker's adapter prints `OperatorSummary.name` through it]
+pub use ryo::operator::OperatorCatalogService = ryo_operators::OperatorCatalogService  [new: DOMAIN 28 Nov: the service that answers `OperatorCatalog` (`new()`), so a caller outside the workspace can ask the word]
 pub use ryo::operator::OperatorDescription = ryo_operators::OperatorDescription  [changed: ADV: the tip SDK's; the operators' (not describe's)]
 pub use ryo::operator::OperatorName = ryo_operators::OperatorName  [changed: ADV: moved here from `ryo::query`; the SDK's text newtype `OperatorName(pub Box<str>)` is the operators' typed written name, carried by `OperatorSummary.name` and `OperatorDescription.name`; read as text through `OperatorName::word` (operators' to add: describe adv)]
 pub use ryo::operator::OperatorSummary = ryo_describe::OperatorSummary  [changed: ADV: the tip SDK's; `name` is the typed `OperatorName`]
@@ -206,14 +208,14 @@ pub use ryo::relation::UnknownName = ryo_relations::UnknownName  [changed: ADV: 
 #   outbound::{check::factory::ryoql, judge::factory::plan}, ValidateRequest, ValidateReport, ValidateError}   inbound/validate
 # ryo_describe::{inbound::use_cases::{describe_operator, describe_relation, list_operators, list_relations}::*, OperatorCatalogPort,
 #   outbound::operator_catalog::factory::operators, and the 19 types above}                                    inbound/describe
-# ryo_programs::LoadUseCaseImpl (logic-only crate: names as drafted, pending the owner's primitive set)       domain/programs
-# ryo_ryoql::{CheckUseCaseImpl, ParseUseCaseImpl, DescribeUseCaseImpl, syntax::winnow, catalog::language, QuerySpan, QueryOrigin,
+# ryo_programs::LoadService (DOMAIN 28 Nov: the domain pattern's `<Dir>Service`, PATTERN.md)                 domain/programs
+# ryo_ryoql::{CheckService, ParseService, DescribeService, SyntaxService, QuerySpan, QueryOrigin,
 #   Attribution, RefusedQuery, BoundObservationInput, DescribeReport, DescribeError, RyoQlQuery, QueryModuleCatalog, QueryModuleSource,
-#   CatalogContent, QueryBundleError, ObservationName}                                                          domain/ryoql (logic-only: as drafted)
-# ryo_plan::{LowerUseCaseImpl, RuleId}; RuleIdSchemaError                                                     domain/plan (logic-only: as drafted)
-# ryo_operators::{CompareUseCaseImpl, PlanUseCaseImpl, RunUseCaseImpl, CatalogUseCaseImpl, OperatorName, OperatorDescription, StepCount,
-#   Purpose, Example, FieldDescription, FieldName, FieldRequirement, OptionLine}                             domain/operators (logic-only: as drafted)
-# ryo_relations::{RelationName, HostedRelation, HostedColumn, HostRelationName, HostColumnName, HostKind, LanguageName, Holds,
+#   CatalogContent, QueryBundleError, ObservationName}                                                          domain/ryoql
+# ryo_plan::{LowerService, RuleId, JudgedQuery}; RuleIdSchemaError                                        domain/plan
+# ryo_operators::{CompareService, PrepareService, RunService, OperatorCatalogService, OperatorName, OperatorDescription, StepCount,
+#   Purpose, Example, FieldDescription, FieldName, FieldRequirement, OptionLine, OperatorCatalog}            domain/operators
+# ryo_relations::{CatalogService, RelationName, HostedRelation, HostedColumn, HostRelationName, HostColumnName, HostKind, LanguageName, Holds,
 #   KindWord, UnknownName}                                                                                    domain/relations
 # ryo_table::{CellKind, ColumnName, RowCount, ByteSpan}                                                       domain/table
 # ryo_screen::inbound::use_cases::{prepare_screens::use_case::PrepareScreensUseCaseImpl, screen::use_case::ScreenUseCaseImpl};
@@ -246,7 +248,7 @@ pub struct ryo::linter::{RuleId, Glob, ParameterName, ColumnName, ObservationCol
 pub enum ryo::linter::{ProviderCode, ObservationKind, HostKind} / pub struct ryo::linter::{HostColumn, HostDeclaration, RowNumber, RuleIdSchemaError, GlobSchemaError}  -- same (`ProviderFault`, `CellKind`, `HostedRelation`, `HostRowNumber`; the two schema errors with their types)
 pub struct ryo::languages::Language (+ build, configuration_identity, name, parse_engine, primary_role, project, skips, walk_engine)  -- `ryo_language::LanguageConnection` (outbound/language listing)
 pub macro ryo::{fills!, link!, reads!, selects!}  -- to outbound/language: a language imports the language contract, not the SDK
-pub use ryo::languages::*  -- 569 re-exports of `ryo_language` and `ryo_relations` (the author surface, 757 lines of today's api.txt), and `ryo::languages::contract::{conformance, conformance_with, project, routes_frozen}`: to outbound/language
+pub use ryo::languages::*  -- 569 re-exports of `ryo_language` and `ryo_relations` (the author surface, 757 lines of today's api.txt; DOMAIN 28 Nov: the tip's free `provenance_of`, `diagnostic_id`, `term_symbol`, `unknown_symbol` re-exports become relations' `Catalog`, `Cells`, `Terms`, `Description` interfaces and their unit services, through the language's re-exports), and `ryo::languages::contract::{conformance, conformance_with, project, routes_frozen}`: to outbound/language
 pub struct ryo::query::{ByteOffset, QueryTraceSite}  -- reachable through `QuerySpan` and `QueryOrigin` fields, ryoql's
 pub struct ryo::query::ObservationColumnName / pub enum ryo::query::{ObservationKind, ObservationScope}  -- SYS 28 Nov: `ObservationBindingName` and `ObservationColumn` stay public (ryoql's, re-exported above); these are folded into `ColumnName`, `CellKind` and operators' `StepScope` (`BoundObservationInput.scope`), which the benchmarks' images read (benchmarks A3b corrects "no reader outside") the SDK at the tip (not checked further)
 pub use ryo::query::{Cell, Slot}  -- second paths; `ryo::linter::{Cell, Slot}` is the one

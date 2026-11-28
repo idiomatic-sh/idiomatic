@@ -96,4 +96,6 @@ pub struct PrepareScreensUseCaseImpl;  pub struct ScreenUseCaseImpl;   // how it
 
 Applied 28 Nov (reconcile). programs: `reads`/`reads_unclaimed`, `input`/`input_unclaimed` (already; `FileLanguage` stays execute's, not moved to programs); language: `source_words -> SourceWords` (already); lint step 4: `prepare_unclaimed` for unclaimed files, L6 `coverage`; execute: `ScanInputs.unclaimed` from `prepare_unclaimed`, the port answering `PositionWords`/`RowsKnown`/`WordScan`.
 
+Applied 28 Nov (domain reconcile): `Tables`, `Lookup`, `Intern::reserve`; `src/domain/screening/` is a concept with interface `Screening` (nu-hex 0.4.0).
+
 **Full detail for a builder:** `sheet.md` (575 lines) and `api.txt` (129 lines). You don't need them to decide.

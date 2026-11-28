@@ -9,62 +9,89 @@ the operator by its name as text, in five separate lists. The new crate keeps on
 
 ## The public API
 
-Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Four concepts,
+each a directory with one interface and its service (domain pattern, 28 Nov): `prepare/`, `run/`, `operator_catalog/`,
+`compare/`. Everything is re-exported at the root, so callers write `ryo_operators::Prepare`.
 
 ```rust
-// The contract is these two calls.
-pub trait PrepareUseCase: Sync {
-    /// Once per run, when rules load: bind every literal, pattern and test, and prepare each step.
-    fn plan(&self, program: &LogicalProgram<'_>, words: &mut impl InternUseCase) -> Result<PreparedProgram, OperatorFault>;
+// prepare/interface.rs: the first call, once per run when rules load.
+pub trait Prepare: Sync {
+    fn prepare(&self, program: &LogicalProgram<'_>, words: &mut impl Intern) -> Result<PreparedProgram, OperatorFault>;
 }
-pub trait RunUseCase: Sync {
-    /// Once per emitted node per file: make that node's rows, making only the steps it reads, stopping at an empty gate.
-    fn run<S: TablePort>(&self, plan: &PreparedProgram, node: PlanNodeId, buffers: &mut FileBuffers<S>,
-                         inputs: &mut impl PlanInputs, resources: &mut impl Resources) -> Result<(), OperatorFault>;
+```
+Why this shape: programs' load calls it once over the whole program; every literal, pattern and test is bound here; a
+fixture is a two-node `LogicalProgram` and a real `Dictionary`; a second backend that binds no caches gives the same plan.
+
+```rust
+// run/interface.rs: the second call, once per emitted node per file; PlanInputs and Resources are its handles.
+pub trait Run: Sync {
+    fn run<S: Tables>(&self, plan: &PreparedProgram, node: PlanNodeId, buffers: &mut FileBuffers<S>,
+                      inputs: &mut impl PlanInputs, resources: &mut impl Resources) -> Result<(), OperatorFault>;
 }
-// Reads beside them that execute nothing.
-pub trait CatalogUseCase { fn operators(..); fn describe(..); fn shape(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault>; }
-pub trait CompareUseCase { fn bind(&self, f: Function, literal: TextBytes) -> Result<BoundComparison, OperatorFault>; }  // ryoql's kind check
-impl PreparedProgram {  // read by screen, execute and programs, decided once in `plan`
+pub trait PlanInputs {   // implemented by execute (a file) and project (after the last file)
+    type Input<'a>: TableRead where Self: 'a;  type Tree: TreeRead;
+    fn fill(&mut self, relation: RelationInput, demand: &Demand, dictionary: &mut Dictionary);  // once per relation per file
+    fn facts(&self, relation: RelationInput) -> FactRows<Self::Input<'_>>;                     // once per input per step
+    fn tree(&self) -> &Self::Tree;  fn phase(&self) -> RunPhase<'_>;   // File, or AfterLastFile(AdmittedSubjects)
+    fn frontier(..); fn observation(..); fn hosted(..);
+}
+pub trait Resources { fn source(&self) -> OpenFileBytes<'_>; fn symbols(&mut self) -> &mut Dictionary; fn path(..); fn render(..); }
+```
+Why this shape: crossed once per node per file; store, inputs and resources are generics so the kernels make no
+indirect call (a `dyn` reader cost +0.7% on dagster); a fixture `PlanInputs` over fixture rows is about twenty lines;
+a row-at-a-time reference interpreter could replace it as an oracle without changing a caller.
+
+```rust
+// operator_catalog/interface.rs: reads that execute nothing.
+pub trait OperatorCatalog {
+    fn operators(&self) -> &'static [OperatorName];
+    fn describe(&self, name: OperatorName) -> OperatorDescription;
+    fn shape(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault>;
+    fn name(&self, call: &OperatorCall) -> OperatorName;             // was OperatorCall::name
+    fn word(&self, name: OperatorName) -> OperatorWord<'static>;     // was OperatorName::word
+    fn find(&self, word: OperatorWord<'_>) -> OperatorLookup;        // was OperatorName::find; Named or Unknown
+}
+```
+Why this shape: what ryoql's parser (`find`, `word`), plan's typing (`shape`, `name`), describe, the SDK and Tastemaker
+(`operators`, `describe`) ask, once per operator use; the fixture is the real service (static tables); a second catalog
+could add operators behind a feature.
+
+```rust
+// compare/interface.rs: plan's kind check, once per distinct comparison per load.
+pub trait Compare { fn bind(&self, function: Function, literal: TextBytes<'_>) -> Result<BoundComparison, OperatorFault>; }
+```
+Why this shape: a pattern is compiled once and tested against every kind word (`BoundComparison::holds`); a fixture
+answering equality only is three lines; a matcher without a regex engine could replace it for a build without `regex`.
+
+```rust
+// services, built once by an edge: PrepareService::new(), RunService::new(), OperatorCatalogService::new(), CompareService::new()
+// values (value.rs, private fields): LogicalProgram, PreparedProgram, FileBuffers<S>, SharedRows, BoundComparison
+impl PreparedProgram {  // read by screen, execute and programs, decided once in `prepare`
     fn call(&self, n) -> &OperatorCall;  fn inputs(&self, n) -> &[PlanNodeId];  fn gate(&self, n) -> &Gate;
     fn shape(&self, n) -> &Shape;  fn summary(&self, n) -> &StepSummary;  fn demands(&self) -> &[InputDemand];
     fn node_kind(&self, n) -> OperatorName;  fn subject_scope(&self, n) -> SubjectScope;  fn refused(&self) -> &[RuleFault]; ..
 }
-impl OperatorName { fn word(self) -> OperatorWord<'static>; fn find(text: OperatorWord<'_>) -> OperatorLookup; }
-pub struct InputDemand { input: RelationInput, demand: Demand }  pub struct RuleFault { rule: RuleOrdinal, fault: OperatorFault }
-pub struct RunCounts { step_runs: StepCount, nodes_made: StepCount }  pub struct StepCount(u64);  // TM 28 Nov: no bare u64, no tuple
-// What `run` must be handed (implemented by `execute` for a file, by `project` after the last file).
-pub trait PlanInputs {
-    fn fill(&mut self, relation: RelationInput, demand: &Demand, dictionary: &mut Dictionary);  // once per relation per file
-    fn facts(&self, relation: RelationInput) -> FactRows<Self::Input<'_>>;                     // once per input per step
-    fn tree(&self) -> &Self::Tree;
-    fn phase(&self) -> RunPhase<'_>;   // File, or AfterLastFile(AdmittedSubjects)
-    fn frontier(..); fn observation(..); fn hosted(..); fn roots(..);
-}
-pub trait Resources { fn source(&self) -> OpenFileBytes<'_>; fn symbols(&mut self) -> &mut Dictionary; fn path(..); fn render(..); }
-// One worker's buffers: made once per worker, handed to every `run`, ended per file.
-impl<S: TablePort> FileBuffers<S> { fn new(store: S) -> Self; fn rows(&self, n) -> NodeRows<'_, S>; fn counts(&self) -> RunCounts;
-                                    fn ended(&mut self); fn store(&mut self) -> &mut S; fn into_store(self) -> S; }
+impl<S: Tables> FileBuffers<S> { fn new(store: S) -> Self; fn rows(&self, n) -> NodeRows<'_, S>; fn counts(&self) -> RunCounts;
+                                 fn ended(&mut self); fn store(&mut self) -> &mut S; fn into_store(self) -> S; }
 pub enum OperatorCall { Select(SelectArguments), Antijoin(..), Union(..), .. }   // 34 operators, typed arguments
 pub enum NodeRows<'b, S> { Materialized(S::Reader<'b>), Empty, Absent }
 pub enum SubjectScope { AllRows, AdmittedBy(ColumnNumber) }
-pub enum OperatorLookup { Named(OperatorName), Unknown }
 pub enum OperatorFault { Unbound, InvalidPattern { .. }, NoSuchColumn { .. }, .. }   // 21 cases, none naming another crate
 ```
 
-`S: TablePort` is the worker's memory pool for tables (the `store` crate), a type parameter so the hot path makes no
-indirect calls; `PlanInputs` and `Resources` are generics for the same reason.
+`S: Tables` is the worker's memory pool for tables (the `store` crate), a type parameter so the hot path makes no
+indirect calls; no holder ever takes any of the four interfaces as `dyn`.
 
 ## The contract: what it promises
 
-1. **Everything is bound once.** Patterns, literals and tests are compiled in `plan`; the prepared plan is shared by
+1. **Everything is bound once.** Patterns, literals and tests are compiled in `prepare`; the prepared plan is shared by
    every worker and never changes while files run.
 2. **`run` makes only what is read.** It makes a node's producing steps before that node, the gate input first, and
    stops at the first one that is empty; a node known empty makes no table.
 3. **Each relation is filled at most once per file**, just before the first step that reads it, with only what the
    plan said it needs.
-4. **One definition per operator.** Its name, arguments, columns, screening summary and code live in one place; no
-   operator is ever chosen by matching text.
+4. **One definition per operator.** Its name, arguments, columns, screening summary and code live in one item directory
+   (`operator_catalog/collections/operators/<name>/`); no operator is ever chosen by matching text.
 5. **Memory stays on its worker.** Tables are made in the store handed to `FileBuffers::new` and given back by
    `into_store`; nothing is read or kept outside the call.
 
@@ -74,8 +101,8 @@ indirect calls; `PlanInputs` and `Resources` are generics for the same reason.
 |---|---|---|
 | Rust compiler and `Cargo.toml` | `operators` may depend on exactly 3 crates (`table`, `tree`, `symbols`); any other import fails to build. Thread-safety of the shared plan and the fixed store type are checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
-| Tastemaker rules | `crate-operators` and `nu-hex-operators` (inside: `inbound` → `domain`, no `outbound`, never back). | pre-commit and CI |
-| Contract tests in the crate | The 2 plan and 2 run scenarios; 171 run case rows, 70 comparison rows and the surviving physical-plan rows (of 136); the allocation test; 8 `compile_fail` tests that keep each kernel private; the catalog test (34 names); 17 function, rank and words rows. 8 operators still have no test on either side. | `cargo test` |
+| Tastemaker: `crate-operators` and the `domain` spec (`domain-operators`, tm-entries.md section 5) | `domain-dependencies` (only domain crates), `no-hex-folders`, `root-declares`, `io-at-boundary`, `orphan-rust-files`, `no-default-trait-methods`, `no-runtime-fixtures`, `hollow-artifacts`; through concept 0.2.0: one `interface.rs` trait per concept named for its directory (`kind-suffix` 0.2.0, `interface-shape` 0.2.0, handles `PlanInputs`/`Resources` allowed), `service-shape` 0.2.0, values in `<value>/value.rs`; plus `operator-meaning-once` and the workspace rule `static-domain-interfaces` (no `dyn Prepare/Run/OperatorCatalog/Compare` anywhere) | pre-commit and CI |
+| Contract tests in the crate | The 2 prepare and 2 run scenarios; 171 run case rows, 70 comparison rows and the surviving physical-plan rows (of 136); the allocation test; 8 `compile_fail` tests that keep each kernel private; the catalog test (34 names); 17 function, rank and words rows. 8 operators still have no test on either side. | the crate's tests |
 | The gate against build 139 | Same findings, Ruff, Clippy and Oxlint parity unchanged, and the whole speed and memory table no worse than the kept build-139 images. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
@@ -83,18 +110,17 @@ indirect calls; `PlanInputs` and `Resources` are generics for the same reason.
 1. Is `run` generic over the store, with the store living in the worker's buffers? **Yes**: no table type in the
    contract, no indirect call per input, tables freed on the worker that made them.
 2. Are the two calls the whole contract, with shape, gate and screening as reads of the prepared plan? **Yes**, plus
-   the catalog (describe) and one compare call for ryoql's kind check, which execute nothing.
-3. The first call is `plan`, beside a crate also called `plan`. **Rename to `PrepareUseCase::prepare` and
-   `PreparedProgram`**. Made 28 Nov (owner: make it now): renamed on every listing.
-4. The `derived` crate (ordering and views for three operators). **Fold it into those operators**, carrying its three
+   the catalog and one compare call for plan's kind check, which execute nothing.
+3. The `derived` crate (ordering and views for three operators). **Fold it into those operators**, carrying its three
    promises as tests; the fault gets two typed cases instead of naming another crate.
-5. Operators no longer import the relation catalog; the `plan` crate numbers relations. Made 28 Nov (owner: make it
-   now): **the tree's column list (`NodeColumn`) moved down into `domain/tree`** beside `TreeRead`; no copy here.
-6. `PlanInputs::roots`: nothing in the new design reads it; the tree input gives the same rows. Made 28 Nov (owner:
-   make it now): **replaced by the tree input**; `roots`, `Candidates` and `project`'s empty version are gone.
+4. `RewritesItem` (main's plan-time rewrites), which the domain design does not place: **`prepare/collections/rewrites/`**,
+   the concept that runs them.
+
+Settled and dropped from this list: the `prepare`/`PreparedProgram` rename, `NodeColumn` in `domain/tree`, `roots`
+replaced by the tree input (all made 28 Nov), and the interface names, services and catalog methods (domain pattern).
 
 ## Callers to update
 
-Applied 28 Nov (reconcile). ryoql 5: the parser names operators through `find`/`word`; describe calls neither `named` nor `find` (it matches `word` among the listed operators; its choice kept, this listing's `find` tag corrected); project 5s and system-review S4: `subject_scope -> SubjectScope`, `RunPhase::AfterLastFile(AdmittedSubjects)`; plan's `Crossing.subject` now holds `SubjectScope` itself.
+Applied 28 Nov (domain reconcile): `Run`, `Prepare`, `OperatorCatalog`, `Compare` and the four `*Service`s in execute, project, describe (the factory now takes a generic `C: OperatorCatalog`, and its port gains `word`), validate, cli, sdk (re-exports `ryo::operator::{OperatorCatalog, OperatorCatalogService}`), ryoql (the parser reads words through `OperatorCatalogService`) and plan.
 
-**Full detail for a builder:** `sheet.md` (733 lines) and `api.txt` (425 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` (sections 5u and 5t) and `api.txt`. You don't need them to decide.

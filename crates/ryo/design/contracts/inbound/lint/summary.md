@@ -94,4 +94,6 @@ The per-file parts are type parameters fixed at build time (no indirect call per
 
 Applied 28 Nov (reconcile). sdk 5 and 5s: `disk_corpus`/`given_corpus` (lint's names kept); cli 5: `disk_corpus` over `factory::ignore`, `given_corpus` over `factory::memory`, no `Some`/`None` arms.
 
+Applied 28 Nov (domain reconcile): `Load`, `Lookup`, `S: Tables`; `RuleRefusal::Plan(PlanError::Refused(..))` is a new refusal at load.
+
 **Full detail for a builder:** `sheet.md` (643 lines) and `api.txt` (221 lines). You don't need them to decide.

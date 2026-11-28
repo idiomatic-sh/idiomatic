@@ -25,7 +25,7 @@ pub trait ValidateUseCase: Send + Sync {
 impl ValidateUseCaseImpl { pub fn new(ports: ValidatePorts) -> Self; }
 pub struct ValidatePorts { check: Arc<dyn CheckPort>, judge: Arc<dyn JudgePort>, language: Arc<dyn LanguagePort> }
 pub trait CheckPort { fn check(..) -> Result<CheckedQuery, CheckError>; fn locate(..) -> Attribution; }   // adapter: ryoql
-pub trait JudgePort { fn judge(..) -> Result<StepCount, PlanError>; }                                       // adapter: plan
+pub trait JudgePort { fn judge(..) -> Result<JudgedQuery, PlanError>; }                                     // adapter: plan
 
 // What goes in.
 pub struct ValidateRequest { observations: Vec<BoundObservationInput>, text: RyoQlQuery, hosted: Vec<HostedRelation> }
@@ -82,5 +82,7 @@ a written `join` stays a reportable operator name.
 ## Callers to update
 
 Applied 28 Nov (reconcile). sdk: re-exports `ryo::query::Attribution` (the origin's type). At the build: the cli test `outcome/remedy_test.rs:52` writes `origin: Attribution::Unlocated`; the SDK's `Some`/`None` match (`schemas.rs:251-266`) goes.
+
+Applied 28 Nov (domain reconcile): `Check`, `Lower`; `JudgePort::judge -> JudgedQuery`; the `Deferred` route, planted bug and row go; `PlanError::Refused` answers `Refused`.
 
 **Full detail for a builder:** `sheet.md` (366 lines) and `api.txt` (54 lines). You don't need them to decide.

@@ -1,5 +1,8 @@
 # domain/tree
 STATUS: drafted (28 Nov 2026; not agreed). Bead ryo-fmx3.1.13.23.4.105.
+Domain pattern (28 Nov): two concepts, `tree_read/` (interface `TreeRead`, implemented by the value `FileTree` in its
+`service.rs`) and `tree_write/` (interface `TreeWrite`, implemented by the value `FileTreeWriter`), every file named by its
+primitive, with no signature and no caller changed (bead ryo-fmx3.1.13.23.4.107, section 5g).
 Made 28 Nov (owner: make it now): owner, quoting the system review's "Split the tree into domain/tree at the build,":
 "can you find other instances of this. just make the split now". This crate is that split. Every line of its listing
 was on another sheet's listing and moved here unchanged in signature (prefix only), except the five lines section 5f
@@ -54,9 +57,9 @@ and one tree-index test, `    fn parent_probe_includes_each_attached_root_and_co
 - Lost that should not have been: main's allocation test (no `tests/allocation.rs` at the tip); restated in section 6.
 
 ## 5. The drafted public interface
-The listing is `domain/tree/api.txt` beside this sheet: 132 `pub`/`impl` lines above `# NO LONGER PUBLIC`
+The listing is `domain/tree/api.txt` beside this sheet: 167 `pub`/`impl` lines above `# NO LONGER PUBLIC`
 (2 traits with 22 + 12 methods; `FileTree` and `FileTreeWriter` with their impls and 6 inherent calls; `KindSet`;
-26 data types; 4 constants). This part explains every line that is changed or new.
+26 data types; 4 constants; 35 root re-exports, section 5g). This part explains every line that is changed or new.
 
 ### 5a. Reading: `TreeRead`
 Every method is a live call of the tip, tagged `[perf]`, the `table: &NodeTable` first parameter becoming `&self`:
@@ -183,16 +186,86 @@ two tree reads that answered `Option` (quoted in 5a) now name their two cases:
 - **Fields written out.** `DiagnosticMetadata`, `EmbeddedSpan`, `EmbeddedText`, `EmbeddedSource`, `Expanded` list their
   fields (the table listing said "fields as the tip's"), so a builder copies nothing by guess.
 
+### 5g. Domain pattern (28 Nov, bead ryo-fmx3.1.13.23.4.107): two concepts, no signature changed
+`PATTERN.md` and `domain-interfaces.md` section 2 applied. What changed in the listing, and why:
+- **Every line's path shows its concept and primitive file** (`[changed: DOMAIN 28 Nov: was <root path>; ..]`, the earlier
+  provenance kept after the `;`). `TreeRead` is `ryo_tree::tree_read::interface::TreeRead`, `TreeWrite`
+  `ryo_tree::tree_write::interface::TreeWrite`: each trait is the interface of its own concept, named the UpperCamelCase of
+  its directory, so neither is renamed (no `UseCase`/`Port` suffix to drop; V61).
+- **`FileTree`, `FileTreeWriter`, `KindsPresent` are values** (V84): `tree_read/file_tree/value.rs`,
+  `tree_write/file_tree_writer/value.rs`, `tree_read/kinds_present/value.rs`, private fields. Their inherent calls stay
+  inherent there (`default` by derive, `writer`, `structured_writer`, `kind_codes`, `ordinal_of`; `finished`,
+  `classify_written_fields`): each has one caller that names the concrete tree, so moving it into an interface would
+  widen `TreeRead`/`TreeWrite` past what their callers ask (five interface tests, 1).
+- **The impls are each concept's `service.rs`** (V61): `impl TreeRead for FileTree` in `tree_read/service.rs`, `impl
+  TreeWrite for FileTreeWriter<'_>` in `tree_write/service.rs`. A value implementing its concept's interface is the
+  pattern (as symbols' `Dictionary`), so there is no `TreeReadService`/`TreeWriteService` struct.
+- **The words are one `types.rs`, the constants one `constants.rs`, both in `tree_read/`.** `TreeWrite` names
+  `DiagnosticMetadata`, `EmbeddedText` and `EmbeddedRoot` too, but every word has one home and the reads define most of
+  them; `tree_write` imports them from `tree_read`. `KindSet` (the configuration of `structured_writer`) sits there as
+  domain-interfaces.md section 2 places it.
+- **No `errors.rs`**: reads never fail and writes take what the parser gives (listing "failures").
+- **The root re-exports every listed item flat** (35 `pub use` lines, the listing's last group; PATTERN.md section 2,
+  `domain-root` template), so callers keep `ryo_tree::TreeRead`, `ryo_tree::FileTree`, `ryo_tree::KindBits`: section 0
+  of domain-interfaces.md has no tree row and no caller line changes.
+- **New test support** (not public API): `tree_write/fixtures.rs`, a recording `TreeWrite` (a dozen lines) that pushes
+  each call into a list, so a walk's test asserts the calls, not the columns. Reads need no fixture: the real `FileTree`
+  written by a few `TreeWrite` calls is pure and cheap.
+- **Why this shape** (the five interface tests, PATTERN.md section 5). `TreeRead`: callers are operators' kernels through
+  `PlanInputs::Tree`, execute, the screen and the languages' fillers; crossed per set for slice answers, per element only
+  by reads static dispatch inlines; fixture the real tree; second backend a tree read in place from a warm run's kept
+  bytes; no `Option` (`TokenText`, `PropertyText`), no bare primitive. `TreeWrite`: callers the nine walks, one pass a
+  file; crossed per element, statically (a walk is generic over its writer); fixture the recorder; second backend a writer
+  keeping only the kinds present, for a screen; only newtypes cross.
+- **Enforced by** the `domain` spec (`idiomatic.arch/domain@0.1.0`, tm-entries.md section 5a) in place of nu-hex: concept
+  0.2.0 (`interface.rs` + `service.rs` per concept, values at `{value}/value.rs`, `service-shape` 0.2.0, `kind-suffix`
+  0.2.0, `interface-shape` 0.2.0), `no-hex-folders`, `root-declares`, `domain-dependencies` (table only),
+  `io-at-boundary`, `no-default-trait-methods`, and the workspace rule `static-domain-interfaces` (no `dyn TreeRead`/`dyn
+  TreeWrite` anywhere; both already have generic methods, so `dyn` would not compile either). `contracts = []`: no other
+  crate implements `TreeRead` or `TreeWrite` in production.
+
 ### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
 
 No bare primitive, `Option` or `Arc` is in a public line; no signature changed.
 
 - Nothing to type: `KindSet(pub [u64; 4])` is a newtype, the one place a primitive is named.
-- Rows V61 (`TreeRead`/`TreeWrite` as handed-in traits) and V84 (`FileTree`/`FileTreeWriter` inherent calls) of tm-violations.md are PENDING: logic-crate pattern; the listing keeps its shape for them.
+- Rows V61 (`TreeRead`/`TreeWrite` as handed-in traits) and V84 (`FileTree`/`FileTreeWriter` inherent calls) of tm-violations.md: resolved by the domain pattern (section 5g; domain-interfaces.md section 9): each trait the interface of its concept, implemented in its `service.rs`; the inherent calls in each value's `value.rs`.
 
-**Files (TM 28 Nov).** Pending: owner, 28 Nov, "for the logic only crates we need to have a tiny set of design primitives";
-this crate is one of the eight logic-only crates, whose file layout and the rows that depend on it (use-case, port, interface and
-import-direction rules, placement of types) a separate pass decides. Nothing here is placed in nu-hex folders.
+**Files (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107).** The concept tree; every file named only by its primitive
+(PATTERN.md section 2), the module file `<dir>.rs` beside each directory holding only `mod` lines:
+```
+crates/domain/idiomatic-sh-ryo-tree/src/
+├── lib.rs                        mod tree_read; mod tree_write; the flat `pub use` of the listing's 35 names
+├── tree_read.rs
+├── tree_read/
+│   ├── interface.rs              pub trait TreeRead (22 reads)
+│   ├── service.rs                impl TreeRead for FileTree
+│   ├── service_test.rs           the tip's 11 case rows; the tree-index test (starting_at, ending_at, parent probe)
+│   ├── types.rs                  ChildOrdinal, Diagnostic, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, ElementForm,
+│   │                             ElementOrigin, EmbeddedMapping, EmbeddedRoot, EmbeddedSource, EmbeddedSpan, EmbeddedText,
+│   │                             Expanded, ExpansionId, Extent, FieldCode, Flags, Implied, KindBits, KindSet, NodeColumn,
+│   │                             PropertyId, PropertyText, SyntaxAcceptance, TokenText, TreeImpact
+│   ├── constants.rs              IMPLIED, KIND_LIMIT, NO_FIELD, TOKEN
+│   ├── file_tree.rs
+│   ├── file_tree/
+│   │   ├── value.rs              FileTree: Default, writer, structured_writer, kind_codes, ordinal_of; Send + Sync assertion
+│   │   └── value_test.rs         reuse allocates nothing (restated from main's allocation test); the engine out of reach
+│   ├── kinds_present.rs
+│   └── kinds_present/
+│       ├── value.rs              KindsPresent
+│       └── value_test.rs
+├── tree_write.rs
+└── tree_write/
+    ├── interface.rs              pub trait TreeWrite (12 writes)
+    ├── service.rs                impl TreeWrite for FileTreeWriter<'_>
+    ├── service_test.rs           form_of answers as is_token did (two nodes, one token: Node, Node, Token)
+    ├── fixtures.rs               a recording TreeWrite for a walk's test (`fixtures` feature)
+    ├── file_tree_writer.rs
+    └── file_tree_writer/
+        ├── value.rs              FileTreeWriter: finished, classify_written_fields; Send + Sync assertion
+        └── value_test.rs
+```
+No `inbound/`, `outbound/`, `application/` or `domain/` folder (`no-hex-folders`); no `errors.rs` (nothing fails).
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
@@ -237,7 +310,7 @@ Crossing: the `TreeRead` reads per node (per cell), `TreeWrite` per element pars
 
 ## 10. Decisions for the owner
 1. **The split.** Made 28 Nov (owner: make it now): the tree is its own crate, `domain/tree`, second in the domain order
-   (table decision 5, system review O1). Example: the table listing carried two concepts, the table (`TablePort`,
+   (table decision 5, system review O1). Example: the table listing carried two concepts, the table (`TablePort`, now `Tables`,
    `TableRead`, `TableWrite`, `TableFill`) and the tree (`TreeRead`, `TreeWrite`); nothing in one named the other but
    the cell words `Position`, `Offset`, `Count`. What we get: a change to the tree's indexes never reopens the measured
    table contract.

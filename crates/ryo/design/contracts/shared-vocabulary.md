@@ -35,7 +35,7 @@ twice, none named without a definition).
 | `ParameterName` | domain/operators | domain/programs | ryoql (below plan and programs) names it; one definition |
 | `ObservationBindingName`, `ObservationColumn` | domain/ryoql | inbound/lint | `BoundObservationInput`'s fields; lint and the SDK import |
 | `QuerySpan { start, end }`, `ByteOffset` | domain/ryoql | listed without fields | validate builds `RefusedQuery` from them |
-| `TablePort::Packed`, `pack`, `lend` | domain/table (store: `PackedTable`) | no line | the one `Send` form of a table (store S4, lint L7, project V2; perf row 18) |
+| `Tables::Packed`, `pack`, `lend` | domain/table (store: `PackedTable`) | no line | the one `Send` form of a table (store S4, lint L7, project V2; perf row 18) |
 | `TableFill::take` | domain/table | pending on the store | the pooled column (rows 24, 25, 37) |
 | `Implied`, `KindsPresent`, `EmbeddedSpan`, `EmbeddedText`, `EmbeddedRoot`, `SyntaxAcceptance`, `DiagnosticCode`, `DiagnosticMetadata`, `DiagnosticPhase`, `TreeImpact`, `Diagnostic` | domain/tree (Made 28 Nov; was the table's tree half) | the language, unlisted | the store's tree needed them: the language<->store cycle |
 | `InputSource`, `Programs::input` | domain/programs | no line | the input -> relation map execute reads |
@@ -62,7 +62,7 @@ user may import it" was checked against the directions and each user's IMPORTS l
 | `CellWord` | domain/table | 5 | relations, operators, screen, language, store | yes | one cell, a 64-bit word whose meaning its column's kind gives |
 | `ColumnNumber` | domain/table | 5 | operators, plan, programs, screen, store | yes | a column's position (main's `ColumnIndex` folded in) |
 | `Position` | domain/table | 5 | relations, operators, screen, language, store | yes | a node's or token's position in a file's tree |
-| `TablePort` | domain/table | 5 | operators, execute, project, store, lint | yes | the store's contract: `Table`, `Reader<'t>`, `Prepared`, `Writer` (UNPROVEN) |
+| `Tables` (was `TablePort`, DOMAIN 28 Nov) | domain/table | 5 | operators, execute, project, store, lint | yes | the store's contract: `Table`, `Reader<'t>`, `Prepared`, `Writer` (UNPROVEN) |
 | `ByteSpan` | domain/table | 4 | relations, language, store, lint | yes | a stretch of a file's bytes (main's `Span`, renamed) |
 | `ColumnName` | domain/table | 4 | plan, lint, describe, sdk | yes | a column's written name |
 | `Count` | domain/table | 4 | relations, store, language, languages (re-export) | yes | a count of items |
@@ -93,7 +93,7 @@ user may import it" was checked against the directions and each user's IMPORTS l
 | `RootPath` | outbound/language | 3 | corpus, lint, cli | yes | a project's root |
 | `SourcePath` | outbound/language | 3 | screen, execute, corpus | yes | a file's path, borrowed |
 | `FileTree` | domain/tree | 2 | language, languages (re-export) | yes | a file's tree during a run (the one name: settles `Tree`/`FileTree`) |
-| `Prepared` (associated) | domain/table (`TablePort::Prepared`) | through `TablePort` | store implements it as `PreparedShape` | yes | NEW: a step's shape in the store's form, made once per step |
+| `Prepared` (associated) | domain/table (`Tables::Prepared`) | through `Tables` | store implements it as `PreparedShape` | yes | NEW: a step's shape in the store's form, made once per step |
 | `WorkerCount` | outbound/scheduler | 3 | store, lint, cli | yes | how many workers |
 
 ## Named but owned by no sheet yet (a finding: each needs one home)
@@ -128,7 +128,7 @@ concept that two listings define under two names. These are the "defined twice" 
 | Name | Definition 1 | Definition 2 | Fix proposed (other sheets; see the review) |
 |---|---|---|---|
 | `Corpus` | `ryo_lint::Corpus { Given(Vec<CaseSource>), Listed(Vec<FilePath>), Walked }` | `ryo_corpus::CorpusListing { Listed(Vec<FilePath>), Walked }`: two of the three variants are the same concept; also the variant `ryo_lint::Port::Corpus` | lint: `Corpus { Given(Vec<CaseSource>), Disk(ryo_corpus::CorpusListing) }` |
-| `Prepared` | `ryo_execute::Prepared<'p>` (a scan's inputs: programs, languages, screens, paths) | `ryo_table::TablePort::Prepared` (a step's shape in the store's form) | execute: rename to `ScanInputs` |
+| `Prepared` | `ryo_execute::Prepared<'p>` (a scan's inputs: programs, languages, screens, paths) | `ryo_table::Tables::Prepared` (a step's shape in the store's form) | execute: rename to `ScanInputs` |
 
 ## Names that clash (one word, two meanings)
 
@@ -136,7 +136,7 @@ concept that two listings define under two names. These are the "defined twice" 
 |---|---|---|---|
 | `Symbol` | `ryo_relations::Symbol(u32)`: one file's name number (main, the SDK; the language names it) | the run's text number | settled: symbols owns `ryo_symbols::TextId`; the crate keeps the name `symbols` |
 | `ProjectUseCase` | `ryo_language::ProjectUseCase`: a language's project facts | the cross-file phase | settled: `ryo_project::CrossFileUseCase` (the crate stays `project`) |
-| `PlanUseCase::plan` | `ryo_operators::PrepareUseCase::prepare` (Made 28 Nov: renamed from `PlanUseCase::plan`; `PhysicalPlan` is `PreparedProgram`) | the crate `plan` (`ryo_plan::LowerUseCase`) | settled 28 Nov (operators decision 3, owner: make it now): the operators contract is `PrepareUseCase::prepare`, `RunUseCase::run` |
+| `PlanUseCase::plan` | `ryo_operators::Prepare::prepare` (Made 28 Nov: renamed from `PlanUseCase::plan`, `PrepareUseCase` until DOMAIN 28 Nov; `PhysicalPlan` is `PreparedProgram`) | the crate `plan` (`ryo_plan::Lower`, was `LowerUseCase`) | settled 28 Nov (operators decision 3, owner: make it now): the operators contract is `PrepareUseCase::prepare`, `RunUseCase::run` |
 | `Tree` / `FileTree` | `ryo_screen::ScreenFilePort::Tree` and `ryo_operators::PlanInputs::Tree` (associated types, bound to `TreeRead`) | `ryo_tree::FileTree` (domain/tree) | settled: the concept is `ryo_tree::TreeRead`, the one implementation `ryo_tree::FileTree`; the two associated `Tree` types name it |
 | `Column` | `ryo_relations::Column` (a catalog column) and `RelationsItem::Column` | `ryo_table::TableRead::Column<'c>` (the column cursor, a `ColumnRead`) | NEW: rename the table's associated type to `Cursor<'c>` (table sheet) |
 | `ColumnRead` | the tip's `finish_plans::expressions::ColumnRead` (an expression's column) | `ryo_table::ColumnRead` (the cursor) | settled: operators renamed its type to `ColumnReference` |

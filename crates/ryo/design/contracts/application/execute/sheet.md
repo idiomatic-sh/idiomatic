@@ -63,7 +63,7 @@ pub enum FileEnd {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/applicat
 pub struct FileRules {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/file_session/types.rs:153
 pub struct Partial {  @f4ae3bd802:crates/ryo/crates/execution_domain/src/domain/coverage/types.rs:25
 ```
-What `run_file` is handed for the worker's rows (main's per-worker store, the thing `TablePort` replaces):
+What `run_file` is handed for the worker's rows (main's per-worker store, the thing `Tables` replaces):
 ```
 pub trait FactsWorker: Send + Sync {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs:34
 ```
@@ -290,7 +290,7 @@ no-Option change, section 5o).
 
 Appendix A 3.9 drafts `ScanUseCase::scan<S: TablePort>(&self, programs: &Programs, enabled: &EnabledRules, file:
 FileFacts<'_>, scratch: &mut ScanScratch<S>, out: &mut FileAnswers<S>) -> Result<ScanCounters, ScanError>` and `FileAnswers<S>
-{ rows, carried, notices }`, "handed in: ScreenUseCase, operators' RunUseCase, a TablePort". Checked against the code:
+{ rows, carried, notices }`, "handed in: ScreenUseCase, operators' RunUseCase, a TablePort" (the appendix's names; `Run`, `Tables` since DOMAIN 28 Nov). Checked against the code:
 - **Right:** one crossing per file; answers as one value per file, not 133's per-row callback; generic over the store; the
   screen and the run handed in. 133's names are real:
 ```
@@ -331,16 +331,16 @@ fn visit(&mut self, request: super::types::ParseRequest<'_>,  @2a207464c:crates/
 133's trait name and bounds are kept; the three methods are drafted:
 ```
 pub trait ScanUseCase: Send + Sync {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/scan/interface.rs:24
-    fn open<'p, S: TablePort>(&self, prepared: ScanInputs<'p>, store: S) -> ScanScratch<'p, S>;   @new
-    fn scan<S: TablePort, X: CrossFileSink<S>>(&self, file: ScanFile<'_, S>, scratch: &mut ScanScratch<'_, S>, out: &mut FileAnswers<S>, cross_file: &mut X) -> Result<ScanCounters, ScanError>;   @new
-    fn close<S: TablePort>(&self, scratch: ScanScratch<'_, S>) -> S;   @new
+    fn open<'p, S: Tables>(&self, prepared: ScanInputs<'p>, store: S) -> ScanScratch<'p, S>;   @new
+    fn scan<S: Tables, X: CrossFileSink<S>>(&self, file: ScanFile<'_, S>, scratch: &mut ScanScratch<'_, S>, out: &mut FileAnswers<S>, cross_file: &mut X) -> Result<ScanCounters, ScanError>;   @new
+    fn close<S: Tables>(&self, scratch: ScanScratch<'_, S>) -> S;   @new
 ```
 - [ADV] `open` is 133's `state_for` given the store it will make tables in. One worker calls it **once**, for every
   language of the load (a worker has one store: lint's `St` opens one per job, the store sheet's `Stores::worker` one per
   thread; a scratch per language would need a store each, a `FileBuffers` over the whole merged plan each and a dictionary
   layer each, whose ids above the frozen count would differ between one worker's scratches). It makes the operators'
   `FileBuffers::new(store)`, one `Dictionary` layer (`Programs::symbols().layer()`), one screen scratch, one reused
-  `ryo_tree::FileTree` and the prepared shapes (`TablePort::prepare`) of each rule's answer; each language's numbered
+  `ryo_tree::FileTree` and the prepared shapes (`Tables::prepare`) of each rule's answer; each language's numbered
   reader is opened on its first file, as the tip does (`:1618`). It does **no** binding, merging or interning: the tip's
   `:952-990` is domain/programs' `load`, once per language (the programs sheet: "nothing of it runs per worker for a rule
   and a language"). The scratch is not `Send` (each language's `Box<dyn NumberedReader>`, the thread's store): it is
@@ -349,7 +349,7 @@ pub trait ScanUseCase: Send + Sync {  @f0219b3b3:crates/ryo/crates/engine/src/in
   calls `Programs::reads(rule, n)`, `Unclaimed` calls `Programs::reads_unclaimed(rule)`; OWNER 28 Nov no Option, reconcile:
   programs' `reads` took an `Option<LanguageNumber>`) and the screen's `Screens::asked_first`; ask the language to lend the file once; inside the lend call `ScreenUseCase::screen` with the file
   (this crate's `ScreenFile`); fill on first use; run each surviving rule's emitted root (`Programs::emit(rule).node`)
-  through `RunUseCase::run` over one `FileBuffers`; turn an `Answered` verdict's located nodes into rows (the tip's
+  through `Run::run` over one `FileBuffers`; turn an `Answered` verdict's located nodes into rows (the tip's
   `publish_locations`); read project-layout tables through the port; locate rows while the tree is lent; write `out`, and
   send what crosses to `cross_file` during the same lend ([OWNER 28 Nov], section 5o). The
   language's per-file `Symbols` are cleared per file as today (`:1617`).
@@ -465,16 +465,16 @@ pub struct ScanCounters {  @f0219b3b3:crates/ryo/crates/engine/src/domain/findin
 
 ### 5f. How it is built
 
-`ScanUseCaseImpl::<Sc, R>::new(screen: Sc, run: R)`, generic over `Sc: ScreenUseCase` and `R: RunUseCase`, so neither hot call
+`ScanUseCaseImpl::<Sc, R>::new(screen: Sc, run: R)`, generic over `Sc: ScreenUseCase` and `R: Run`, so neither hot call
 goes through `dyn`. 133's took a pattern port, which the operators sheet removes:
 ```
 pub struct ScanUseCaseImpl {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/scan/use_case.rs:35
 pub fn new(matcher: Arc<dyn PatternSemantics + Send + Sync>) -> Self {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/scan/use_case.rs:61
 ```
 The edge (lint's composition) builds it once; lint's worker job calls `open`, then `scan` per file, then `close`.
-[ADV] `RunUseCase` is only `Sync`, so the impl line states `R: RunUseCase + Send` for `ScanUseCase: Send + Sync`; every
-generic store is `S: TablePort<Writer: TableFill>`, because the fill hands the store's writer to the language's
-`FactSource::fill(.., &mut dyn TableFill)` (one `dyn` call per column).
+[ADV] `Run` is only `Sync`, so the impl line states `R: Run + Send` for `ScanUseCase: Send + Sync`; every
+generic store is `S: Tables`, whose `Writer` carries `TableFill` (DOMAIN 28 Nov; was the bound `S: TablePort<Writer: TableFill>`),
+because the fill hands the store's writer to the language's `FactSource::fill(.., &mut dyn TableFill)` (one `dyn` call per column).
 Privately, the crate implements three ports for the open file over one per-file fill-on-first-use cache:
 `ryo_operators::PlanInputs` (the file's lazy facts, the lent tree, carried and hosted rows), `ryo_operators::Resources` (the
 worker's `Dictionary`, the file's bytes, batch rendering) and `ryo_screen::ScreenFile<S>` (decision 4). [ADV] The tip
@@ -538,7 +538,7 @@ where the tip's packet answered `None`. Operators' `run` cannot: it holds
 - **Phase clocks (benchmarks A1).** `ScanCounters.clocks: ScanClocks { read_parse, screen, evaluate }`, thread CPU
   seconds per file, filled only under `bench-hooks`.
 - **Send.** Nothing here crosses a thread: `ScanScratch` and `FileAnswers<S>` live on the job's thread. Lint packs each
-  `RuleAnswer::Rows` table with `TablePort::pack` before it leaves the job (row 18); project's `receive` packs the
+  `RuleAnswer::Rows` table with `Tables::pack` before it leaves the job (row 18); project's `receive` packs the
   crossing rows its `FileHandover` (the `CrossFileSink` lint hands `scan`) took. `ProjectTables<S>: Sync` holds because project's population is store-independent plain data (the tip's
   `Layout` parts; `impl<S> ProjectTables<S> for ProjectPopulation`), written into the worker's own store per file.
 
@@ -558,6 +558,19 @@ configuration ocnern like that" / "optional is moronic". Every `Option` in the p
   path through `FileHandover` (which is `&mut` in the same scan).
 Lines changed carry `[changed: OWNER 28 Nov no Option: was ..]` or `[new: OWNER 28 Nov ..]` in api.txt.
 
+### 5u. Domain pattern (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107 phase C)
+- **Renames followed** (domain-interfaces.md section 0): `S: TablePort<Writer: TableFill>` -> `S: Tables` (its `Writer` carries
+  `TableFill`), `TablePort::{prepare, pack, read}` -> `Tables::..`, `R: RunUseCase` -> `R: Run`. No signature changes shape; the
+  impl and `new` lines and every `S`-generic type carry `[changed: DOMAIN 28 Nov ..]`.
+- **nu-hex 0.4.0** (PM 28 Nov, tm-entries.md 5b): `src/domain/scanning/` is a concept. Its interface `Scanning` (crate-internal,
+  not on the listing) is what `ScanUseCaseImpl::scan` asks per file: `reads` (what the enabled rules read: `Programs::reads` or
+  `reads_unclaimed`, and `Screens::asked_first`), `answer` (one surviving rule's emitted root through `R: Run` over the scratch's
+  `FileBuffers`, inputs filled on first use), `publish` (an `Answered` verdict's located nodes into rows, the tip's
+  `publish_locations`). `ScanningService` is stateless; the use case calls it statically. Values move out of `types/`:
+  `scanning/{scan_scratch,file_answers,file_inputs}/value.rs`. Five tests: callers = the one use case; crossed once per file
+  (a rule's `answer` once per emitted root); fixture = the real service over a fake `Run`; second backend = a scan that
+  answers a whole batch of files per call; no `Option`, no bare primitive (the TM pass's words).
+
 ### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
 
 Every line obeys the rules of tm-rules.md that reach this crate (`crate-execute`, `nu-hex-execute`, `idiomatic-rust`; tm-entries.md):
@@ -574,7 +587,7 @@ rows V1, V15, V31, V56, V57, V77 FIXED; V42 is owner decision 7.
   `file_tables(.., &mut Vec<RelationTable<S>>)`, `FileAnswers.rules: Vec<RuleOutcome<S>>`, `ScanScratch::parts -> ScratchParts<'_, S>`.
 - **Behaviour values** (V77): `ScanScratch` (`open`, `close`, `store`, `symbols`, `parts`) and `FileAnswers` (`clear`).
 - **Kept against `use-case-ports`** (V42, owner decision 7): `ScanUseCaseImpl<Sc, R>` keeps its two type parameters. The screen and
-  the run are called per file and are generic over the store `S: TablePort`, so neither trait is object safe and an `Arc<dyn ..Port>`
+  the run are called per file and are generic over the store `S: Tables`, so neither trait is object safe and an `Arc<dyn ..Port>`
   would need a `dyn` per cell read; the table spike computes about +0.7% on dagster for that (domain/table/spike.md:112), and perf row 39
   (native reads as columns, django 16.29 -> 13.93 CPU-s) rests on static per-cell reads.
 
@@ -585,10 +598,12 @@ rows V1, V15, V31, V56, V57, V77 FIXED; V42 is owner decision 7.
 - `src/inbound/use_cases/scan/types.rs`: `ProjectTables`, `CrossFileSink` (value traits), `ScanInputs`, `ScanLanguage`, `EnabledRule`, `EnabledRules`,
   `FileLanguage`, `RequestPlace`, `ScanFile`, `SyntaxGate`, `RowKeeping`, `RelationTable`, `ScanCounters`, `ScanClocks`, `RuleCount`,
   `ThreadSeconds`. `scan/errors.rs`: `ScanError`. `scan/fixtures/fake.rs`: fakes of `ProjectTables` and `CrossFileSink` for the tests.
-- `src/domain/scanning.rs`, `scanning/types.rs`: `RuleAnswer`, `RuleOutcome`, `PartialRead`, `PartialCause`, `ProviderFault`, `ScratchParts`;
-  behaviour values `scanning/types/scan_scratch.rs` + `scan_scratch/value.rs` + `scan_scratch/value_test.rs` (`ScanScratch`) and the same for
-  `file_answers` (`FileAnswers`); `scanning/errors.rs`: `FileRefusal`; `scanning/service.rs` (+ test): the per-file fill-on-first-use cache that
-  privately implements `ryo_operators::PlanInputs`, `ryo_operators::Resources` and `ryo_screen::ScreenFile`.
+- `src/domain/scanning.rs` (mod lines), `scanning/interface.rs`: `Scanning` (nu-hex 0.4.0, DOMAIN 28 Nov: concept 0.2.0, PATTERN.md); `scanning/service.rs` (+ `service_test.rs`):
+  `ScanningService` and `impl Scanning for ScanningService`, plus the impls of `ryo_operators::PlanInputs`, `ryo_operators::Resources`
+  and `ryo_screen::ScreenFile` for the per-file fill-on-first-use value `FileInputs` (crate-private); `scanning/types.rs`: `RuleAnswer`,
+  `RuleOutcome`, `PartialRead`, `PartialCause`, `ProviderFault`, `ScratchParts`; values `scanning/scan_scratch.rs` + `scan_scratch/value.rs`
+  + `scan_scratch/value_test.rs` (`ScanScratch`), the same for `file_answers` (`FileAnswers`) and `file_inputs` (`FileInputs`);
+  `scanning/errors.rs`: `FileRefusal`.
 
 ## 6. Proof it brings
 
@@ -618,7 +633,7 @@ code sits in `visit` though another crate owns them.
 | 15 | several files through one operator start (slower, +0.894 CPU-s) | lost | Nothing to keep: `scan` is one file; the interface does not batch files |
 | 18 | typed packed answers (peak 1,845 -> 1,510 MiB; answer rows 329 -> 58 MB) | live | `RuleAnswer::Rows { table: S::Table }`: one typed table per rule per file, handed up once in `FileAnswers`; no per-row callback (133's `FoundRows::found`). [ADV] The place is two columns of that table, not a field per row; built by `gather` and per-column writes with prepared shapes made once per worker, so no per-cell reader and no per-file shape copy (spike F8, D2) |
 | 20 | one shared plan per reader, step results reused per file version (64.06 -> 52.95 CPU-s) | live | **At risk.** `scan` runs every enabled rule of the file over one `FileBuffers`, so a step shared by two rules of the one plan is made once per file; the plan itself (equal steps merged, each rule an emit of it) is domain/plan's and domain/programs' and must arrive in `Programs`, not be merged in `open` (the tip merges per shard: `merged.add`, `:981`) |
-| 38 | empty-run propagation (Django 16.28 -> 14.34) | live | Inside `RunUseCase::run` (operators sheet: "stops at the first empty gate"); this crate calls `run` per emitted root, never per step, and its `PlanInputs::facts` answers `Demand::Exists` without filling (the tip's `fill_len`) |
+| 38 | empty-run propagation (Django 16.28 -> 14.34) | live | Inside `Run::run` (operators sheet: "stops at the first empty gate"); this crate calls `run` per emitted root, never per step, and its `PlanInputs::facts` answers `Demand::Exists` without filling (the tip's `fill_len`) |
 | 41 | known-empty before the step; per-node data flat at plan load (26.49 -> 18.14) | live | Same: the flat per-node data is `PreparedProgram`'s (operators), built once; the known-empty test is in `run`; `scan` adds no per-step crossing |
 | 47 | old engine stages 1-9 (228.6 -> 32.6) | lost | Its two ideas live on as rows 7 and 19, both kept (below and the screen sheet) |
 | 8 | pack lowered once per request (888 -> 586 M instructions) | live | **At risk.** `scan` takes rule ordinals into one prepared set, never a plan per rule; nothing in `open` or `scan` lowers |
@@ -674,15 +689,15 @@ CROSSED: per file
   (lint's). Made 28 Nov: it imports `tree` (domain), for one concrete type used privately: the language's
   `NumberedReader::visit(.., &mut ryo_tree::FileTree, ..)` writes the file's tree into a tree the caller hands in, and
   `NumberedFile.tree` is that `FileTree`; the scratch keeps one and reuses it for every file. It no longer imports
-  `store`: tables stay generic (`S: TablePort`) and no store type is named, publicly or privately.
+  `store`: tables stay generic (`S: Tables`) and no store type is named, publicly or privately.
 - Same-layer imports (review B10): this crate imports `screen` and is imported by `project`, both application ->
   application edges that PLAN section 4 does not allow and `check-graph.py`'s MAY does. The draft assumes the owner
   ratifies "same-layer imports allowed when acyclic" (decision 6).
 - No layout word in a signature: answers are `S::Table`; no `Vec<u64>`, `Box<[u64]>`, `cols`, `Rc<Table>`; no slot, no
   `World`, no `Run`, no `Batch`.
 - Crossing frequency: [ADV] `open` and `close` once per worker; `scan` once per file version; the port once per file;
-  `ScreenUseCase::screen` once per file; `RunUseCase::run` once per emitted root per file (inside); the language's lend once per file. Nothing per row or per
-  cell crosses this crate's boundary. Store type fixed at compile time (`S: TablePort`); the screen and the run generic. The
+  `ScreenUseCase::screen` once per file; `Run::run` once per emitted root per file (inside); the language's lend once per file. Nothing per row or per
+  cell crosses this crate's boundary. Store type fixed at compile time (`S: Tables`); the screen and the run generic. The
   two `dyn` left are once per file or less: the language's numbered reader (the language sheet's shape) and
   `&dyn ProjectTables<S>`. [ADV] A third, `&mut dyn TableFill`, is crossed once per filled column. Inside `scan`,
   per cell, only today's work remains: building an answer reads the emit's rows through column cursors and gathers
@@ -738,7 +753,7 @@ CROSSED: per file
    dagster, peak memory and retained answer bytes no worse than build 139 (the tip's retained answer rows 58,324,039
    bytes).
 
-6. **Same-layer imports (review B10).** Example: `ScanUseCaseImpl::new(Sc: ScreenUseCase, R: RunUseCase)` and
+6. **Same-layer imports (review B10).** Example: `ScanUseCaseImpl::new(Sc: ScreenUseCase, R: Run)` and
    `ScanInputs.screens: &Screens` name application/screen, and project's `impl CrossFileSink for FileHandover`
    and its `impl ProjectTables` name this crate; PLAN section 4 lets application import domain and outbound only,
    while `checks/check-graph.py` lets application import application. Why: the screen runs inside the file's lend

@@ -2,11 +2,13 @@
 STATUS: drafted (28 Nov 2026; bead ryo-fmx3.1.13.23.4.7; reviewed, not agreed)
 Revised after review.md (28 Nov): defines the names other sheets used and nobody defined (B1: `ObservationName`, `Production` and its two names, `RyoQlQuery` as `QueryBundle` renamed with the SDK's constructors, `QueryModuleCatalog`, `QueryModuleSource`, `QueryBundleError`, `CatalogContent`), puts decision 1 to the owner as the review asks, ties it to B8, re-checks section 7 against perf-gains.tsv and adds the aim-3 list.
 Adversarial review (28 Nov): four blocking gaps fixed (the lint path could not reach a query's module catalog; `parse` was drawn from dead code and is split into `modules` and `rules` as the code does it; `CheckedQuery` lacked the parameter kinds and observations plan's `judge` needs; `RefusedQuery`'s fields were unlisted), row 45 added, and five changes other sheets need are listed in adversarial-review.md. Lines changed by it end in [adv].
-System review (28 Nov): it now defines `ObservationBindingName` and `ObservationColumn` (moved from lint), lists `BoundObservationInput`'s and `QuerySpan`'s fields and `ByteOffset`, restores `CheckUseCase: Send + Sync`, reads operator words through `ryo_operators::OperatorName::named`/`word` (no private copy) and `ParameterName` from operators.
+Domain pattern (28 Nov): four concepts (`syntax`, `parse`, `check`, `describe`), each an interface (`Syntax`, `Parse`, `Check`, `Describe`) and its generic service, with no port, no factory, no `dyn` and no older lowering: ryoql owns the syntax, the parse and the front checks, and the typed checks are plan's (section 5p, design-ryoql-lowering.md).
+System review (28 Nov): it now defines `ObservationBindingName` and `ObservationColumn` (moved from lint), lists `BoundObservationInput`'s and `QuerySpan`'s fields and `ByteOffset`, restores `CheckUseCase: Send + Sync` (`Check` now), reads operator words through `ryo_operators::OperatorName::named`/`word` (no private copy; DOMAIN 28 Nov: `OperatorCatalog::find`/`word` on operators' `OperatorCatalogService`) and `ParameterName` from operators.
 
 ## 1. Owns
-RyoQL text in, checked query out. One thing: reading RyoQL, whose steps are the syntax, the parse and the typed
-checks (the refusals a person reads, with their place in the text). It does not own lowering to the plan, the step count of the plan that runs, or
+RyoQL text in, checked query out. One thing: reading RyoQL, whose steps are the syntax, the parse and the front
+checks (names, links, declarations, parameter types: refusals a person reads, with their place in the text). [DOMAIN 28 Nov:
+was "the typed checks"; the checks that need an input's columns are plan's `typing` (design-ryoql-lowering.md decision B).] It does not own lowering to the plan, the step count of the plan that runs, or
 the check of a kind word against the linked languages; at the tip it holds all three, and that is where it is drawn
 wrong (section 4, decisions 1 and 2).
 
@@ -205,9 +207,46 @@ validate (`entry.rs:200`) and inbound crates may not import each other, and they
 sits below plan; so they go to `domain/plan` (decision 2). And `parse` cannot take the plan's `RuleContext` or return
 the plan's `PackPrograms` (both are lowering inputs), and today it returns no error at all (5b).
 
-### 5a. `CheckUseCase` (changed)
+### 5p. Domain pattern (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107 phase B)
+Applied from PATTERN.md, domain-interfaces.md section 6 and design-ryoql-lowering.md (its ryoql half). Every change, with why:
+- **Four concepts, one interface each.** `CheckUseCase` -> `check::interface::Check`, `ParseUseCase` -> `parse::interface::Parse`,
+  `DescribeUseCase` -> `describe::interface::Describe`, `SyntaxPort` -> `syntax::interface::Syntax`. A domain interface is named
+  for its directory with no kind suffix (kind-suffix 0.2.0, kind `concept`; V21, V37, V38); a domain crate has no port, and
+  the syntax is not an outside system but this crate's own grammar, so it is a concept beside the others. Methods unchanged.
+- **Services, generic.** `CheckUseCaseImpl::new(Arc<dyn SyntaxPort>, Arc<dyn CatalogPort>)` -> `CheckService<S: Syntax, C:
+  ryo_relations::Catalog>::new(S, C)`; `ParseUseCaseImpl`/`DescribeUseCaseImpl` -> `ParseService<S>`/`DescribeService<S>`
+  (`new(S)`); the factory `syntax::winnow()` -> `SyntaxService::new()` (V67: no factory). Each service carries one
+  `impl <Interface> for <Dir>Service` line. Why: callers take an interface as a type parameter (static-domain-interfaces);
+  the `dyn` was free (one call per text, section 9) but it is the one pattern, and no `Arc` is left in a public line.
+- **`CatalogPort`, its adapter `catalog::language()`, `Relations`, `CatalogError`, `CheckError::Catalog` removed.** The adapter
+  only ever answered relations' `all()` (5c); `check` reads the catalog through relations' `Catalog` interface, which cannot
+  fail, so the failure variant, `RefusedKind::Catalog` and the typecheck failing-catalog row go with it.
+- **The older lowering is deleted** (design-ryoql-lowering.md, decision 1 settled): `Checked` and its two variants leave;
+  `CheckedQuery` drops `outcome` and gains `source: QuerySourceId` (the root's id: the frame plan's expansion places a typed
+  refusal in) and `hosted: Vec<HostedRelation>` (plan's typing reads hosted columns, as the old Builder did). `steps` and
+  `headings` are plan's `JudgedQuery`; a typed refusal is plan's `PlanError::Refused(CheckError)`, printed through this
+  crate's `From<CheckError> for RefusedQuery`, so validate and `query run` keep their bytes.
+- **Parameter types resolved at parse.** `ParameterDeclaration.kind: TypeName` -> `kind: DeclaredType`, with
+  `DeclaredType::{Known(ParameterType), Unknown(TypeName)}`; `check` refuses `Unknown` as `CheckError::Invalid` at the
+  declaration's span with the older lowering's text, "no parameter type `{name}`" (its row 26, `UnknownParameterType`,
+  `assembling:47`, never wrapped): the one older-lowering refusal that is a front check. Plan reads the kind without
+  ryoql's private `parameter_kind_named`. `TypeName` and `WrittenParameter` are listed now that a listed type names them
+  (moved vocabulary, unchanged).
+- **`RefusedQuery.span: ryo_table::ByteSpan`**: the unqualified `Span` the line carried is relations' `Span`, which the
+  relations listing now names `ryo_table::ByteSpan`.
+- **Values own their checked construction** (V74, V82): `RyoQlQuery` (`TryFrom<QueryText>`, `Display`, `modules`,
+  `with_modules`; error `QueryBundleError` in its `errors.rs`), `QueryModuleCatalog`, `QueryModuleSource`, `QuerySourceId`,
+  `ParsedModules`, `SharedProgram` sit in `<concept>/<value>/value.rs`; concept 0.2.0 places `validation-at-edges` on the
+  concept's own files, never a value's.
+- **The 18 older-lowering modules leave no line here** (none was public): their 26 kept texts and `ArgumentFault`'s 25 move
+  verbatim to plan's `typing/errors.rs`; `plan_orders::OrderBound` (read by `syntax/constants.rs:7`) becomes a private type of
+  `syntax`; values' `plans`, `written_rows`, `lineage` are deleted; ryoql's edge to `ryo_language` (`RenderContext`) goes with
+  `rendering`, so "move RenderContext down" is no longer ryoql's.
+The subsections below keep the names they were written with; read each old name through this list.
+
+### 5a. `Check` (changed)
 ```
-pub trait CheckUseCase: Send + Sync {  @new
+pub trait Check: Send + Sync {  @new
 fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError>;  @new
 fn locate(&self, query: &CheckedQuery, word: QueryView<'_>) -> Attribution;  @new [OWNER 28 Nov no Option]
 ```
@@ -239,9 +278,9 @@ let steps = if request.observations.is_empty() {  @2a207464c:crates/ryo/crates/q
 - `From<CheckError> for RefusedQuery` replaces the free function `refused` (tip `service.rs:89`, called by core's
   validate and the SDK's `query run`): a conversion is `From` (review criterion 12).
 
-### 5b. `ParseUseCase` (new) [adv: two methods, as the code does it]
+### 5b. `Parse` (new) [adv: two methods, as the code does it]
 ```
-pub trait ParseUseCase: Send + Sync {  @new
+pub trait Parse: Send + Sync {  @new
 fn modules(&self, catalog: &QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment>;  @new [adv]
 fn rules(&self, rules: &[&RuleText]) -> Vec<RuleProgram>;  @new [adv]
 ```
@@ -264,6 +303,7 @@ goes: rules are handed as `&[&RuleText]` (programs holds `&RuleText` in each `Ru
 and is kept on the listing only while programs names it (adversarial-review.md N5) [adv].
 
 ### 5c. `DescribeUseCase`, `SyntaxPort`, `CatalogPort` (main)
+[DOMAIN 28 Nov: `Describe` and `Syntax` now; `CatalogPort` removed (5p).]
 All carried as on main, plus the tip's `read_fragment`. `read_root` has no production caller at the tip (only main's
 compile called it); it is kept, not dropped, because it is half of the designed "modules parsed once per session"
 path with `QueryRequest.modules` (decision 4). `CatalogPort` has one adapter that returns
@@ -271,9 +311,12 @@ path with `QueryRequest.modules` (decision 4). `CatalogPort` has one adapter tha
 it reads ryo's own catalog, not a language, and could be renamed (not proposed: no caller reads the name).
 
 ### 5d. How it is built
-Edges call `syntax::winnow()`, `catalog::language()`, then `CheckUseCaseImpl::new(syntax, catalog)`,
-`ParseUseCaseImpl::new(syntax)`, `DescribeUseCaseImpl::new(syntax)`, as they do today for the first and last. The
-executor stops calling the factory (`lower.rs:27`, `query.rs:87`): it is handed a `ParseUseCase` ("only edges call
+[DOMAIN 28 Nov: superseded by 5p. Edges call `CheckService::new(SyntaxService::new(), catalog)` (`catalog` relations' `CatalogService`),
+`ParseService::new(SyntaxService::new())`, `DescribeService::new(SyntaxService::new())`; `SyntaxService` is stateless, so each
+service owns one; no `Arc<dyn ..>`.] Before:
+Edges call `SyntaxService::new()` and pass relations' unit `CatalogService` (DOMAIN 28 Nov: no `catalog::language()`), then `CheckService::new(syntax, catalog)`,
+`ParseService::new(syntax)`, `DescribeService::new(syntax)`, as they do today for the first and last. The
+executor stops calling the factory (`lower.rs:27`, `query.rs:87`): it is handed a `Parse` ("only edges call
 factories"). Constructors keep main's `Arc<dyn ..>`: every call is per request (section 9), none per file or row.
 
 ### 5e. The types that cross it
@@ -327,16 +370,16 @@ Names other sheets used and no listing defined; each now has its line, all moved
 - Added by the adversarial review [adv]: `RyoQlQuery::modules(&self) -> &QueryModuleCatalog`,
   `QueryModuleCatalog::identity(&self) -> usize` and `sources(&self)` (texts lent as `&Arc<str>`), and `Eq` on the
   catalog. With the fields private, these are the only way the lint path, outside ryoql, groups rules by catalog
-  (row 8), digests a catalog once (row 10, `call_cache.rs:230-233`) and hands the catalog to `ParseUseCase::modules`.
+  (row 8), digests a catalog once (row 10, `call_cache.rs:230-233`) and hands the catalog to `Parse::modules`.
   All three exist today as the SDK's crate-private `into_bundle`, `ModuleSources::identity` and `::sources`.
 
 ### 5s. System review (SYS 28 Nov)
 - `ObservationBindingName(pub Box<str>)` and `ObservationColumn { name: ColumnName, kind: CellKind }` are defined here
   (moved from inbound/lint), so `BoundObservationInput { name, columns, scope: StepScope }` lists its fields; lint and
   the SDK import them (benchmarks A3b). IMPORTS gains `table` (`ColumnName`, `CellKind`).
-- `QuerySpan { start: ByteOffset, end: ByteOffset }`, `ByteOffset(pub usize)` (validate B2); `CheckUseCase: Send +
+- `QuerySpan { start: ByteOffset, end: ByteOffset }`, `ByteOffset(pub usize)` (validate B2); `Check: Send +
   Sync` (validate B5).
-- The parser names operators through `ryo_operators::OperatorName::find`/`word` (describe adv 4; OWNER 28 Nov no Option,
+- The parser names operators through `OperatorCatalog::find`/`word` on operators' unit `OperatorCatalogService`, which the stateless `SyntaxService` uses (DOMAIN 28 Nov; was `ryo_operators::OperatorName::find`/`word`) (describe adv 4; OWNER 28 Nov no Option,
   reconcile: `find` answers `OperatorLookup::{Named(name), Unknown}`, the parser's "unknown operator" on `Unknown`, where
   `named` answered an `Option`); query_language's
   private `operator_name`/`operator_named` go.
@@ -348,7 +391,7 @@ No bare primitive, `Option` or `Arc` is left in a public line (owner: "no public
 
 - Error texts: every `message: String`/`reason: String` of `CheckError`, `CatalogError`, `SyntaxError` is `RefusalMessage` (the type
   `RefusedQuery.message` already is); `UnknownRelation.name` is `ryo_relations::RelationName`; `DuplicateSourceId.id` is `QuerySourceId`.
-- `Checked::Lowered { headings: Vec<ryo_table::ColumnName>, steps: ryo_operators::StepCount }` (V8).
+- `Checked::Lowered { headings: Vec<ryo_table::ColumnName>, steps: ryo_operators::StepCount }` (V8). [DOMAIN 28 Nov: `Checked` removed (5p); the headings and steps are plan's `JudgedQuery`.]
 - `QueryModuleCatalog::identity -> CatalogIdentity(pub usize)`; `sources -> impl Iterator<Item = QuerySource<'_>>` with
   `QuerySource { id, text: QueryView }` (V8, V68: no tuple, no `Arc` in the signature).
 - `QueryModuleSource::try_new(QueryView, QueryView)` (the id, then the text) and `RyoQlQuery::with_modules(QueryView, QueryView, &catalog)`;
@@ -356,22 +399,76 @@ No bare primitive, `Option` or `Arc` is left in a public line (owner: "no public
   part of the pending layout.
 - Shared parse results keep their sharing behind private fields, so no public signature names `Arc` (`no-sync-in-public-api`):
   `RuleProgram::Parsed(SharedProgram)` with `SharedProgram::program`, `ParsedModules` with `fragments()`, `QuerySourceId` with `text()`.
-- Rows V21 (root re-export of the use-case traits), V37 and V38 (`CheckUseCase`, `ParseUseCase` methods), V74 (where the validations are written) and V82 (inherent calls) of tm-violations.md are PENDING: logic-crate pattern; the listing keeps its shape for them.
+- Rows V21 (root re-export of the use-case traits), V37 and V38 (`Check`, `Parse` methods), V74 (where the validations are written) and V82 (inherent calls) of tm-violations.md are PENDING: logic-crate pattern; the listing keeps its shape for them.
 
-**Files (TM 28 Nov).** Pending: owner, 28 Nov, "for the logic only crates we need to have a tiny set of design primitives";
-this crate is one of the eight logic-only crates, whose file layout and the rows that depend on it (use-case, port, interface and
-import-direction rules, placement of types) a separate pass decides. Nothing here is placed in nu-hex folders.
+**Files (DOMAIN 28 Nov).** The concept tree (domain-interfaces.md section 6; every file named by its primitive):
+```
+crates/domain/idiomatic-sh-ryo-ryoql/src/
+├── lib.rs                        the four concept `mod` lines and the flat `pub use` of every listed item
+├── syntax.rs
+├── syntax/
+│   ├── interface.rs              Syntax
+│   ├── service.rs                SyntaxService, impl Syntax (the winnow parsers: grammar-lists-every-parser's `parsers`)
+│   ├── service_test.rs
+│   ├── constants.rs              the GRAMMAR rows (grammar-lists-every-parser's `grammar`)
+│   ├── types.rs                  WrittenProgram, FragmentProgram, ParsedQueryBundle, Grammar, Production, ProductionForm,
+│   │                             ProductionName, QuerySpan, ByteOffset, QueryText, QueryView, QueryOrigin, QuerySource,
+│   │                             CatalogContent, CatalogIdentity, ParameterDeclaration, DeclaredType, ParameterType,
+│   │                             TypeName, WrittenParameter (and the rest of the moved vocabulary, 5e)
+│   ├── errors.rs                 SyntaxError
+│   ├── ryo_ql_query.rs
+│   ├── ryo_ql_query/{value.rs, value_test.rs, errors.rs}     RyoQlQuery; QueryBundleError
+│   ├── query_module_catalog.rs
+│   ├── query_module_catalog/{value.rs, value_test.rs}        QueryModuleCatalog
+│   ├── query_module_source.rs
+│   ├── query_module_source/{value.rs, value_test.rs}         QueryModuleSource
+│   ├── query_source_id.rs
+│   └── query_source_id/{value.rs, value_test.rs}             QuerySourceId
+├── parse.rs
+├── parse/
+│   ├── interface.rs              Parse
+│   ├── service.rs                ParseService<S: Syntax>, impl Parse
+│   ├── service_test.rs
+│   ├── types.rs                  RuleProgram, RuleText, UnreadFragment, UnreadQuery, FragmentText
+│   ├── fixtures.rs, fixtures/contract.rs                     the Parse contract every implementer runs (section 6)
+│   ├── parsed_modules.rs
+│   ├── parsed_modules/{value.rs, value_test.rs}              ParsedModules
+│   ├── shared_program.rs
+│   └── shared_program/{value.rs, value_test.rs}              SharedProgram
+├── check.rs
+├── check/
+│   ├── interface.rs              Check
+│   ├── service.rs                CheckService<S: Syntax, C: ryo_relations::Catalog>, impl Check (syntax, names, links,
+│   │                             declarations, parameter types: the front checks)
+│   ├── service_test.rs
+│   ├── types.rs                  QueryRequest, CheckedQuery, Attribution, BoundObservationInput, ObservationBindingName,
+│   │                             ObservationColumn, ObservationName, PlanParameter, RefusedKind, RefusalMessage,
+│   │                             RefusedQuery (+ From<CheckError>)
+│   └── errors.rs                 CheckError
+├── describe.rs
+└── describe/{interface.rs, service.rs, service_test.rs, types.rs, errors.rs}   Describe, DescribeService<S: Syntax>,
+                                  DescribeReport, DescribeError
+```
+The tip's `inbound/use_cases/{typecheck, describe}`, `outbound/{syntax, catalog}` and `domain/*` folders go (no-hex-folders);
+the front's private parts (binding, checking, expanding, linking, remapping, rooting, validation, observation_inputs) are
+private functions of `check/service.rs` or, where one outgrows a file, a private sibling concept; that split is the builder's.
+Rows V21, V37, V38, V67, V74, V82 of tm-violations.md, PENDING above, are resolved by this pattern (domain-interfaces.md section 9).
 
 ## 6. Proof it brings
 - **Carried as they are:** syntax 3 tests / 28 rows and the winnow adapter's tests; catalog 3 / 3; describe 1 and its
   scenario; the front's harnesses (binding, checking 2, expanding 2, linking 2, remapping 2, rooting, validation 2,
-  observation_inputs 2, syntax); and, if decision 1 keeps it, the older lowering's 18 harnesses (refusing 3, 33 rows).
+  observation_inputs 2, syntax). [DOMAIN 28 Nov: the older lowering's 18 harnesses (20 tests, 85 case rows) are deleted with it; the
+  rows that assert a refusal are restated against plan's `judge` on the plan sheet (design-ryoql-lowering.md section 4).]
 - **Restated:** typecheck's 3 tests and 2 scenarios. Its 14 rows all call `.typecheck` and compare a `ValidateReport`;
-  the 10 refusal rows (syntax span, unknown relation, type mismatch, undefined step, six observation rules) and the
-  failing-catalog row restate against `check` with the same errors; the 3 success rows compare `steps`, which become
+  the 10 refusal rows (syntax span, unknown relation, type mismatch, undefined step, six observation rules) restate
+  against `check` with the same errors [DOMAIN 28 Nov: the failing-catalog row goes with `CatalogPort`; a type-mismatch row
+  whose refusal needs an input's columns moves to plan's `judge`]; the 3 success rows compare `steps`, which become
   plan's, so they restate on the plan sheet.
 - **Moves with the plan:** plan_lowering's 6 tests / 7 rows; the kind check has no test of its own at the tip.
-- **Missing:** a `ParseUseCase` contract (the executor's `parsed` and `parse_modules` have no test; planted bugs to
+- **New (DOMAIN 28 Nov):** a `DeclaredType` row table (every written type to `Known(kind)`; `set<>` to `Unknown`, refused by
+  `check` with "no parameter type `set<>`" at the declaration, byte-identical to validate_contract.rs's row and the 6
+  UnknownParameterType rows of oracle-span.tsv); a `CheckedQuery.source`/`hosted` row; a fixture `Syntax` per concept test.
+- **Missing:** a `Parse` contract (the executor's `parsed` and `parse_modules` have no test; planted bugs to
   catch: a module that does not read not failing its catalog [adv], rule order not kept, an unread rule not reported,
   a catalog read twice in a round [adv]); a `CheckedQuery.parameters` row table (every declared type to its
   `ParameterType`, an unknown type refused by the checks) [adv]; a `locate` row table (one place, two places, a
@@ -387,8 +484,8 @@ The TSV has no row whose crate column is `domain/ryoql` alone; these name it or 
 
 | Row | State | Gain (TSV figure) | Crate column | What in the draft keeps it |
 |---|---|---|---|---|
-| 40 | live | Rust lowering replaces the Python chain (pack preparation 8.0-8.8 -> 0.093-0.095 CPU-s) | plan; ryoql | the parse half is the winnow adapter behind `SyntaxPort::read`: in process, into typed programs, no text plan between parse and lowering, no shipped pack |
-| 8 | live | pack lowered once per request (fastapi lowering and parsing 888 -> 586 M instructions) | programs; plan | [adv] `ParseUseCase::modules` once per catalog, its answer kept by the caller for the round under `QueryModuleCatalog::identity` (as `module_catalogs`, check_session.rs:330); `rules` once per load over every rule, never per rule; each module read once (`read_fragment`, `ParsedModules` an `Arc` map shared by every rule); rules grouped by catalog through `RyoQlQuery::modules` and the catalog's `Eq`. The first draft's single `parse` re-read the catalog on every load and gave the lint path no way to group by catalog |
+| 40 | live | Rust lowering replaces the Python chain (pack preparation 8.0-8.8 -> 0.093-0.095 CPU-s) | plan; ryoql | the parse half is the winnow adapter behind `Syntax::read`: in process, into typed programs, no text plan between parse and lowering, no shipped pack |
+| 8 | live | pack lowered once per request (fastapi lowering and parsing 888 -> 586 M instructions) | programs; plan | [adv] `Parse::modules` once per catalog, its answer kept by the caller for the round under `QueryModuleCatalog::identity` (as `module_catalogs`, check_session.rs:330); `rules` once per load over every rule, never per rule; each module read once (`read_fragment`, `ParsedModules` an `Arc` map shared by every rule); rules grouped by catalog through `RyoQlQuery::modules` and the catalog's `Eq`. The first draft's single `parse` re-read the catalog on every load and gave the lint path no way to group by catalog |
 | 10 | live | per-request blake3 hashing and a whole-call cache (b640148be) | outbound/cache; inbound/lint | [adv] added: the lint call cache digests a catalog once, keyed by its address (`call_cache.rs:231`); kept by `QueryModuleCatalog::identity` and `sources` (texts lent, not copied). As first drafted the catalog was unreachable outside ryoql |
 | 1 | live | lowering moved in, one front end; partition indexes closed readers once (start-up 341.3 -> 317.9 ms) | plan; programs | holds while the lint path calls `modules`/`rules` and never `check` (the old fused line measured compile at 62.5% of a one-file run, row 48); the draft keeps `check` off the lint path |
 | 45 | live | 21 rules and one fragment rewritten as per-candidate checks (19.93 -> 15.00 CPU-s on the operators engine) | languages/python | [adv] added: "RyoQL lets a rule be written as a per-candidate check" is ryoql's grammar and checks; both are carried unchanged. At risk only if decision 1 deletes the older lowering: the 22 rewritten texts must then pass `check` with the same answer |
@@ -404,7 +501,7 @@ build/ports/stage2/trial-1/summary.txt line 3); the parse share is not measured.
 Rows 16, 20, 25 are code in `plan_lowering` and the executor: the plan and programs sheets'.
 
 **Aim 3: which recorded changes would land inside this crate alone under the draft.** Alone: bdd9c5fc54
-(`read_fragment` is `SyntaxPort`'s and its adapter's, both here) and the parse half of row 40 (the winnow adapter).
+(`read_fragment` is `Syntax`'s and its adapter's, both here) and the parse half of row 40 (the winnow adapter).
 Still crossing: row 8 (ryoql's `modules` and `rules`, plan's one lowering, programs' one load: three crates by
 nature, one call each per load [adv]); row 10 (lint's cache keys a catalog by ryoql's `identity`, the cache digests
 it) [adv]; row 1 (plan and programs; ryoql only by staying off the lint path); the RUF100 room (ryoql's
@@ -428,6 +525,8 @@ it) [adv]; row 1 (plan and programs; ryoql only by staying off the lint path); t
 ## 9. Checks
 IMPORTS: table, relations, operators
 CROSSED: per request
+- [DOMAIN 28 Nov] No `dyn`: the services hold `Syntax` and `Catalog` as type parameters; the edge to `ryo_language` goes with
+  the older lowering's `rendering`, so ryoql imports table, relations and operators only.
 - Directions: relations and operators are below ryoql in the agreed order. Today's wrong-way edges and their fix:
   ryoql -> plan through `kind_check/service.rs` (FinishPlan), `typecheck/keeper.rs` and `typecheck/use_case.rs`
   (gone: they move to plan); ryoql -> the `matching` crate (broken apart by the owner) through `names_kind` only (moves to
@@ -444,13 +543,14 @@ CROSSED: per request
   `plan_lowering` (checked by grep of each module's imports at the tip).
 - No layout word in any signature (no rows, columns, cells).
 - How often: `check`, `locate`, `describe` once per request (validate, `query run` headings, a refused lint rule);
-  `modules` once per catalog per round and `rules` once per load [adv]; inside them, `SyntaxPort` once per rule and
+  `modules` once per catalog per round and `rules` once per load [adv]; inside them, `Syntax` once per rule and
   per module (413 + modules for Python), through `dyn`, each call a whole parse, so the `dyn` dispatch is noise; at
   load, not per file. No call is per file, step, row or cell, and no table type crosses (the table spike's per-cell
   lesson does not reach this crate) [adv].
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
-1. **The older lowering: keep it as ryoql's private typed checks, or delete it.** Example: `check` gets its outcome
+1. [SETTLED, DOMAIN 28 Nov: deleted; design-ryoql-lowering.md, applied in 5p. Its open items A (the computed-column stop) and D
+   (start-up of `typing` on the lint path) are plan's.] **The older lowering: keep it as ryoql's private typed checks, or delete it.** Example: `check` gets its outcome
    from `lower_with_observations` (use case line 120): 18 modules, 5,625 lines, its own step type `PlanStep`/
    `Operation` in `values::plans` that nothing else reads; it is main's planner minus its optimizer. Why it matters:
    it is a second lowering beside the plan's ("one path"), but it is also the only source of spanned type refusals:
@@ -474,20 +574,20 @@ CROSSED: per request
    45 frozen `query run` answers; it goes in that landing, on your word, not before [adv]. If you rule
    "no half-way state" here as in B4: the spans bead becomes part of this build, `Checked::Lowered` loses `headings`
    and `steps` (both plan's), and `check` answers `CheckedQuery` or a `CheckError`.**
-2. **Where the validate report and the kind check go.** Example: `typecheck` and `typecheck_kinds` lower through the
+2. [SETTLED, DOMAIN 28 Nov: plan's (domain-interfaces.md section 7); `locate` stays as `Check::locate`.] **Where the validate report and the kind check go.** Example: `typecheck` and `typecheck_kinds` lower through the
    running plan (use case lines 136, 143) and run `unknown_word` over the `FinishPlan` (line 148); `names_kind`
    compares with glob, prefix, suffix and regex through `ryo_matching`. Why: in ryoql they make a cycle with plan;
    in `inbound/validate` the lint path (`entry.rs:200`) would import another inbound crate. What we get: ryoql below
    plan with no exception; the report computed in one place both validate and lint call. **Recommend: both methods
    with `keeper.rs` and `asked`/`unknown_word` go to `domain/plan` as one use case taking a `CheckedQuery` and the
    kind vocabularies; `names_kind` goes to operators (the comparison's own meaning, as the owner said of the kind
-   check); `located` stays as `CheckUseCase::locate`.**
-3. **`parse` as ryoql's own use case.** Example: the executor parses for itself with the factory
+   check); `located` stays as `Check::locate`.**
+3. [SETTLED, DOMAIN 28 Nov: `Parse` is a concept of its own, 5p.] **`parse` as ryoql's own use case.** Example: the executor parses for itself with the factory
    (`lower.rs:26-53`, `query.rs:83-97`): modules once per catalog per round, failing the whole catalog on one bad
    module (`query.rs:93`), and rules once per load (the fragment loop with its print, `lower.rs:35`, is dead in
    production) [adv]. Why: the lint path needs parsing without the checks; a domain crate calling a factory breaks
    "only edges call factories". What we get: one front end for the lint path, handed in, testable; today's refusals
-   kept. **Recommend: `ParseUseCase::{modules(&QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment>,
+   kept. **Recommend: `Parse::{modules(&QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment>,
    rules(&[&RuleText]) -> Vec<RuleProgram>}` as drafted after the adversarial review, with
    `RuleProgram::Parsed(Arc<..>)`; the caller keeps one catalog's answer per round, as today [adv].**
 4. **`read_root` and `QueryRequest.modules`: dead at the tip.** Example: main's compile read only the root when the
@@ -496,7 +596,7 @@ CROSSED: per request
    and this pair is exactly the room for the RUF100 re-parse (section 7). What we get: modules parsed once per
    session, a measurable start-up cut. **Recommend: keep both; `check` honours `modules` again as main's compile did;
    the programs sheet decides whether the lint path uses it.**
-5. **Which crate owns the request's declared inputs.** Example: `QueryRequest` carries `hosted:
+5. [SETTLED: applied in the review round, 5h.] **Which crate owns the request's declared inputs.** Example: `QueryRequest` carries `hosted:
    Vec<HostedRelation>` and `observations: Vec<BoundObservationInput>`; `HostedRelation` is a relation the host
    declares (a catalog entry), an observation is written in RyoQL (`observe <step> as <output>`) and read by the plan's
    lowering. Why: `values` is dissolving and "the lowest user" is not a placement rule (architecture review B11).

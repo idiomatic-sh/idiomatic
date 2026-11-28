@@ -15,44 +15,62 @@
 # Adversarial review (28 Nov): TextId's scope stated per dictionary (not "never reused in a run"), `base` and `same` added
 # so `base_count`/`base_changed` keep a home, text of a foreign id panics, Dictionary no longer "not Sync"; changed lines
 # carry "adversarial 28 Nov" in their tag (adversarial-review.md beside this file).
-# TM 28 Nov (bead .104): `same` answers `BodyMatch` (no-bare-bool). The two use-case traits stay as drafted: logic-only crate, pending the owner's primitive set (28 Nov).
+# TM 28 Nov (bead .104): `same` answers `BodyMatch` (no-bare-bool).
+# DOMAIN 28 Nov (bead .107, PATTERN.md, domain-interfaces.md section 3): two concepts, `lookup/` and `intern/`, each an
+# interface (`interface.rs`) and its service (`service.rs`); the read trait is `Lookup` (was `DictionaryUseCase`), the
+# adding trait `Intern` (was `InternUseCase`); the values `FrozenDictionary` (`lookup/frozen_dictionary/value.rs`) and
+# `Dictionary` (`intern/dictionary/value.rs`) implement them and keep their methods; the shared types sit in
+# `lookup/types.rs`. Each line's path shows its concept directory and primitive file; `src/lib.rs` re-exports every
+# item flat (the root section below), so `ryo_symbols::TextId` etc. stay the names callers write. Both traits are no
+# longer sealed: a fixture or a second backend implements the same trait (PATTERN.md rule 3).
 
-# ---- the calls it offers (both traits sealed: only this crate implements them) ----
-pub trait ryo_symbols::InternUseCase: ryo_symbols::DictionaryUseCase  [new]
-pub fn ryo_symbols::InternUseCase::intern(&mut self, ryo_symbols::TextBytes<'_>) -> ryo_symbols::TextId  [changed: the tip's inherent `Run::sym(&mut self, t: &[u8]) -> u32` and the language's `facts::intern(words: &mut FileWords, text: NameText<'_>) -> CellWord` become one trait method over bytes; main/133's `Resources::intern` and `Resources::mint` (which every implementation answers alike) are this one call]
-pub fn ryo_symbols::InternUseCase::reserve(&mut self, ryo_symbols::TextBytes<'_>) -> ryo_symbols::TextId  [changed: the tip's `reader::public_words` pushes onto `run.texts` without an `ids` entry, so a reserved word is never found by `intern`; that becomes a call]
-pub trait ryo_symbols::DictionaryUseCase  [new]
-pub fn ryo_symbols::DictionaryUseCase::count(&self) -> ryo_symbols::TextCount  [changed: the tip reads `run.texts.len()` directly (`reader::public_words`) and the language has `words_end(words: &FileWords) -> CellWord`]
-pub fn ryo_symbols::DictionaryUseCase::find(&self, ryo_symbols::TextBytes<'_>) -> ryo_symbols::TextLookup  [changed: OWNER 28 Nov no Option: was `-> Option<ryo_symbols::TextId>`; the two cases are named (`Found(TextId)`, `Missing`), one probe, not `contains` + `get`, which would hash twice. Before: the parked `Run::lookup_word(&self, text: &[u8]) -> Option<u32>` (b4210de05c); the tip's run dictionary has no lookup that does not add]
-pub fn ryo_symbols::DictionaryUseCase::text(&self, ryo_symbols::TextId) -> ryo_symbols::TextBytes<'_>  [changed: the tip's `Run::text(&self, s: u32) -> &[u8]` and the language's `facts::text(words: &FileWords, cell: CellWord) -> NameText<'_>`; main/133 had only `Resources::texts(&self) -> Texts<'_>`, four borrowed layouts; adversarial 28 Nov: an id this dictionary did not give panics (the tip's `Run::text`), never the language's silent empty text]
+# ---- the calls it offers (two interfaces; callers take them as generic parameters, never `dyn`) ----
+pub trait ryo_symbols::intern::interface::Intern: ryo_symbols::lookup::interface::Lookup  [changed: DOMAIN 28 Nov: was `ryo_symbols::InternUseCase`; renamed: a domain interface is named for its concept directory, no `UseCase` suffix (kind-suffix 0.2.0; V22, V28, V39/V40 resolved); no longer sealed, so a fixture or a second backend (a per-file arena, domain-interfaces.md 3) implements it; new in this draft]
+pub fn ryo_symbols::intern::interface::Intern::intern(&mut self, ryo_symbols::lookup::types::TextBytes<'_>) -> ryo_symbols::lookup::types::TextId  [changed: DOMAIN 28 Nov: was `ryo_symbols::InternUseCase::intern`; the trait renamed, the method kept; the tip's inherent `Run::sym(&mut self, t: &[u8]) -> u32` and the language's `facts::intern(words: &mut FileWords, text: NameText<'_>) -> CellWord` become one trait method over bytes; main/133's `Resources::intern` and `Resources::mint` (which every implementation answers alike) are this one call]
+pub fn ryo_symbols::intern::interface::Intern::reserve(&mut self, ryo_symbols::lookup::types::TextBytes<'_>) -> ryo_symbols::lookup::types::TextId  [changed: DOMAIN 28 Nov: was `ryo_symbols::InternUseCase::reserve`; the trait renamed, the method kept; the tip's `reader::public_words` pushes onto `run.texts` without an `ids` entry, so a reserved word is never found by `intern`; that becomes a call]
+pub trait ryo_symbols::lookup::interface::Lookup  [changed: DOMAIN 28 Nov: was `ryo_symbols::DictionaryUseCase`; renamed: a domain interface is named for its concept directory, no `UseCase` suffix (kind-suffix 0.2.0; V22, V28, V39/V40 resolved); no longer sealed, so a fixture or a second backend (a per-file arena, domain-interfaces.md 3) implements it; new in this draft]
+pub fn ryo_symbols::lookup::interface::Lookup::count(&self) -> ryo_symbols::lookup::types::TextCount  [changed: DOMAIN 28 Nov: was `ryo_symbols::DictionaryUseCase::count`; the trait renamed, the method kept; the tip reads `run.texts.len()` directly (`reader::public_words`) and the language has `words_end(words: &FileWords) -> CellWord`]
+pub fn ryo_symbols::lookup::interface::Lookup::find(&self, ryo_symbols::lookup::types::TextBytes<'_>) -> ryo_symbols::lookup::types::TextLookup  [changed: DOMAIN 28 Nov: was `ryo_symbols::DictionaryUseCase::find`; the trait renamed, the method kept; OWNER 28 Nov no Option: was `-> Option<ryo_symbols::TextId>`; the two cases are named (`Found(TextId)`, `Missing`), one probe, not `contains` + `get`, which would hash twice. Before: the parked `Run::lookup_word(&self, text: &[u8]) -> Option<u32>` (b4210de05c); the tip's run dictionary has no lookup that does not add]
+pub fn ryo_symbols::lookup::interface::Lookup::text(&self, ryo_symbols::lookup::types::TextId) -> ryo_symbols::lookup::types::TextBytes<'_>  [changed: DOMAIN 28 Nov: was `ryo_symbols::DictionaryUseCase::text`; the trait renamed, the method kept; the tip's `Run::text(&self, s: u32) -> &[u8]` and the language's `facts::text(words: &FileWords, cell: CellWord) -> NameText<'_>`; main/133 had only `Resources::texts(&self) -> Texts<'_>`, four borrowed layouts; adversarial 28 Nov: an id this dictionary did not give panics (the tip's `Run::text`), never the language's silent empty text]
 
 # ---- how it is built: a frozen dictionary every worker reads, and a layer of one worker's own additions ----
-pub struct ryo_symbols::FrozenDictionary  [changed: the language's `BaseWords(pub(crate) Arc<BaseSet>)` (the tip's one shared, read-only word set) made the run's; replaces the parked snapshot that was copied into every worker]
-pub fn ryo_symbols::FrozenDictionary::layer(&self) -> ryo_symbols::Dictionary  [changed: the language's `file_words(base: &BaseWords) -> FileWords`; replaces the tip's `SharedWords::install(&self, run: &mut Run)`, which copies every word; adversarial 28 Nov: once per worker, never per file]
-pub fn ryo_symbols::FrozenDictionary::same(&self, &ryo_symbols::FrozenDictionary) -> ryo_symbols::BodyMatch  [changed: TM 28 Nov no-bare-bool: was `-> bool`; changed: the language's `base_changed(words: &FileWords, previous: &mut Option<BaseWords>) -> bool` (`Arc::ptr_eq`): whether two frozen dictionaries are one body, so ids below its count mean the same text in both; adversarial 28 Nov: added, `base_changed` had no home]
-pub struct ryo_symbols::Dictionary  [changed: the tip's `Run.texts` + `Run.ids` (per worker, `Rc`, not sendable) and the language's `FileWords` (per file) become one type: a frozen base plus additions numbered from the base's count]
-pub fn ryo_symbols::Dictionary::base(&self) -> &ryo_symbols::FrozenDictionary  [changed: the language's `base_count(words: &FileWords) -> CellWord` is `base().count()`; the frozen dictionary this layer reads below its count; adversarial 28 Nov: added, `base_count` had no reachable home]
-pub fn ryo_symbols::Dictionary::clear(&mut self)  [changed: the language's `clear_words(words: &mut FileWords)`: forgets the additions, keeps the base; adversarial 28 Nov: every id at or above `base().count()` this layer gave is void after it and is given again to other texts, so no cache by `TextId` may sit on a layer that is cleared]
-pub fn ryo_symbols::Dictionary::freeze(self) -> ryo_symbols::FrozenDictionary  [changed: the tip's `Run::share_words(&self) -> SharedWords<'_>` and the language's `base_words(fixed, texts) -> BaseWords`: a layer becomes the next frozen dictionary, reserved words kept as reserved; adversarial 28 Nov: moves the additions, and a lookup in any dictionary probes at most two tables (a freeze or a layer may flatten, once per set)]
-impl core::clone::Clone for ryo_symbols::FrozenDictionary  [new]
-impl core::default::Default for ryo_symbols::FrozenDictionary  [new]
-impl ryo_symbols::InternUseCase for ryo_symbols::Dictionary  [new]
-impl ryo_symbols::DictionaryUseCase for ryo_symbols::FrozenDictionary  [new]
-impl ryo_symbols::DictionaryUseCase for ryo_symbols::Dictionary  [new]
+pub struct ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary  [changed: DOMAIN 28 Nov: was `ryo_symbols::FrozenDictionary`; a value: its own directory and `value.rs` (V83 resolved); the language's `BaseWords(pub(crate) Arc<BaseSet>)` (the tip's one shared, read-only word set) made the run's; replaces the parked snapshot that was copied into every worker]
+pub fn ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary::layer(&self) -> ryo_symbols::intern::dictionary::value::Dictionary  [changed: DOMAIN 28 Nov: was `ryo_symbols::FrozenDictionary::layer`; an inherent method of the value in its `value.rs` (V83 resolved); the language's `file_words(base: &BaseWords) -> FileWords`; replaces the tip's `SharedWords::install(&self, run: &mut Run)`, which copies every word; adversarial 28 Nov: once per worker, never per file]
+pub fn ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary::same(&self, &ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary) -> ryo_symbols::lookup::types::BodyMatch  [changed: DOMAIN 28 Nov: was `ryo_symbols::FrozenDictionary::same`; an inherent method of the value in its `value.rs` (V83 resolved); TM 28 Nov no-bare-bool: was `-> bool`; changed: the language's `base_changed(words: &FileWords, previous: &mut Option<BaseWords>) -> bool` (`Arc::ptr_eq`): whether two frozen dictionaries are one body, so ids below its count mean the same text in both; adversarial 28 Nov: added, `base_changed` had no home]
+pub struct ryo_symbols::intern::dictionary::value::Dictionary  [changed: DOMAIN 28 Nov: was `ryo_symbols::Dictionary`; a value: its own directory and `value.rs` (V83 resolved); the tip's `Run.texts` + `Run.ids` (per worker, `Rc`, not sendable) and the language's `FileWords` (per file) become one type: a frozen base plus additions numbered from the base's count]
+pub fn ryo_symbols::intern::dictionary::value::Dictionary::base(&self) -> &ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary  [changed: DOMAIN 28 Nov: was `ryo_symbols::Dictionary::base`; an inherent method of the value in its `value.rs` (V83 resolved); the language's `base_count(words: &FileWords) -> CellWord` is `base().count()`; the frozen dictionary this layer reads below its count; adversarial 28 Nov: added, `base_count` had no reachable home]
+pub fn ryo_symbols::intern::dictionary::value::Dictionary::clear(&mut self)  [changed: DOMAIN 28 Nov: was `ryo_symbols::Dictionary::clear`; an inherent method of the value in its `value.rs` (V83 resolved); the language's `clear_words(words: &mut FileWords)`: forgets the additions, keeps the base; adversarial 28 Nov: every id at or above `base().count()` this layer gave is void after it and is given again to other texts, so no cache by `TextId` may sit on a layer that is cleared]
+pub fn ryo_symbols::intern::dictionary::value::Dictionary::freeze(self) -> ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary  [changed: DOMAIN 28 Nov: was `ryo_symbols::Dictionary::freeze`; an inherent method of the value in its `value.rs` (V83 resolved); the tip's `Run::share_words(&self) -> SharedWords<'_>` and the language's `base_words(fixed, texts) -> BaseWords`: a layer becomes the next frozen dictionary, reserved words kept as reserved; adversarial 28 Nov: moves the additions, and a lookup in any dictionary probes at most two tables (a freeze or a layer may flatten, once per set)]
+impl core::clone::Clone for ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary  [changed: DOMAIN 28 Nov: was `impl core::clone::Clone for ryo_symbols::FrozenDictionary`; derived on the value in `lookup/frozen_dictionary/value.rs`; new in this draft]
+impl core::default::Default for ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary  [changed: DOMAIN 28 Nov: was `impl core::default::Default for ryo_symbols::FrozenDictionary`; derived on the value in `lookup/frozen_dictionary/value.rs`; new in this draft]
+impl ryo_symbols::intern::interface::Intern for ryo_symbols::intern::dictionary::value::Dictionary  [changed: DOMAIN 28 Nov: was `impl ryo_symbols::InternUseCase for ryo_symbols::Dictionary`; in `intern/service.rs`: a value implementing its concept's interface (V53); new in this draft]
+impl ryo_symbols::lookup::interface::Lookup for ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary  [changed: DOMAIN 28 Nov: was `impl ryo_symbols::DictionaryUseCase for ryo_symbols::FrozenDictionary`; in `lookup/service.rs` (V54); new in this draft]
+impl ryo_symbols::lookup::interface::Lookup for ryo_symbols::intern::dictionary::value::Dictionary  [changed: DOMAIN 28 Nov: was `impl ryo_symbols::DictionaryUseCase for ryo_symbols::Dictionary`; in `lookup/service.rs` (V53); new in this draft]
 # FrozenDictionary is Send + Sync and its Clone shares, never copies; Dictionary is Send (Sync neither promised nor
 # forbidden: adversarial 28 Nov). Auto traits are not listed by the generator, so a compile-time assertion holds them
 # (sheet section 6, "missing").
 
 # ---- the types that cross the contract (data only) ----
-pub struct ryo_symbols::TextId(pub u32)  [changed: the tip's bare `u32` run number given a type; adversarial 28 Nov: names a text in the dictionary that gave it, dense from zero; below a frozen dictionary's count the same text in every layer over it; at or above, the layer's own (another worker's layer, or the same layer after `clear`, gives the same number to another text)]
-pub struct ryo_symbols::TextBytes<'a>(pub &'a [u8])  [changed: main's `ByteSlice<'a>(pub &'a [u8])` (language `symbols::types`) under a word that says what the bytes are; main's `CellText<'a>(pub &'a str)` is not carried: a name's bytes need not be UTF-8]
-pub struct ryo_symbols::TextCount(pub u32)  [new]
-pub enum ryo_symbols::TextLookup  [changed: OWNER 28 Nov no Option: was `Option<TextId>` from `find` (the parked `lookup_word -> Option<u32>`, b4210de05c)]
-pub enum ryo_symbols::TextLookup::Found(ryo_symbols::TextId)  [changed: OWNER 28 Nov no Option: was `Some(id)`: the dictionary holds the text, under this number]
-pub enum ryo_symbols::TextLookup::Missing  [changed: OWNER 28 Nov no Option: was `None`: the dictionary does not hold the text, so no cell numbered in it can equal it; nothing was added]
-pub enum ryo_symbols::BodyMatch  [new: TM 28 Nov no-bare-bool: what `FrozenDictionary::same` answers, was `bool`]
-pub enum ryo_symbols::BodyMatch::Shared  [new: TM 28 Nov no-bare-bool: was `true`: one body (a clone), so every id below its count means the same text in both]
-pub enum ryo_symbols::BodyMatch::Separate  [new: TM 28 Nov no-bare-bool: was `false`: two bodies, even with equal texts; ids from one need translating]
+pub struct ryo_symbols::lookup::types::TextId(pub u32)  [changed: DOMAIN 28 Nov: was `ryo_symbols::TextId`; moved into `lookup/types.rs`, name kept; the tip's bare `u32` run number given a type; adversarial 28 Nov: names a text in the dictionary that gave it, dense from zero; below a frozen dictionary's count the same text in every layer over it; at or above, the layer's own (another worker's layer, or the same layer after `clear`, gives the same number to another text)]
+pub struct ryo_symbols::lookup::types::TextBytes<'a>(pub &'a [u8])  [changed: DOMAIN 28 Nov: was `ryo_symbols::TextBytes`; moved into `lookup/types.rs`, name kept; main's `ByteSlice<'a>(pub &'a [u8])` (language `symbols::types`) under a word that says what the bytes are; main's `CellText<'a>(pub &'a str)` is not carried: a name's bytes need not be UTF-8]
+pub struct ryo_symbols::lookup::types::TextCount(pub u32)  [changed: DOMAIN 28 Nov: was `ryo_symbols::TextCount`; moved into `lookup/types.rs`, name kept; new in this draft]
+pub enum ryo_symbols::lookup::types::TextLookup  [changed: DOMAIN 28 Nov: was `ryo_symbols::TextLookup`; moved into `lookup/types.rs`, name kept; OWNER 28 Nov no Option: was `Option<TextId>` from `find` (the parked `lookup_word -> Option<u32>`, b4210de05c)]
+pub enum ryo_symbols::lookup::types::TextLookup::Found(ryo_symbols::lookup::types::TextId)  [changed: DOMAIN 28 Nov: was `ryo_symbols::TextLookup::Found`; moved into `lookup/types.rs`, name kept; OWNER 28 Nov no Option: was `Some(id)`: the dictionary holds the text, under this number]
+pub enum ryo_symbols::lookup::types::TextLookup::Missing  [changed: DOMAIN 28 Nov: was `ryo_symbols::TextLookup::Missing`; moved into `lookup/types.rs`, name kept; OWNER 28 Nov no Option: was `None`: the dictionary does not hold the text, so no cell numbered in it can equal it; nothing was added]
+pub enum ryo_symbols::lookup::types::BodyMatch  [changed: DOMAIN 28 Nov: was `ryo_symbols::BodyMatch`; moved into `lookup/types.rs`, name kept; new: TM 28 Nov no-bare-bool: what `FrozenDictionary::same` answers, was `bool`]
+pub enum ryo_symbols::lookup::types::BodyMatch::Shared  [changed: DOMAIN 28 Nov: was `ryo_symbols::BodyMatch::Shared`; moved into `lookup/types.rs`, name kept; new: TM 28 Nov no-bare-bool: was `true`: one body (a clone), so every id below its count means the same text in both]
+pub enum ryo_symbols::lookup::types::BodyMatch::Separate  [changed: DOMAIN 28 Nov: was `ryo_symbols::BodyMatch::Separate`; moved into `lookup/types.rs`, name kept; new: TM 28 Nov no-bare-bool: was `false`: two bodies, even with equal texts; ids from one need translating]
+
+# ---- the root (src/lib.rs): the flat re-export of every item above, so callers write `ryo_symbols::<Name>` ----
+pub use ryo_symbols::intern::dictionary::value::Dictionary  [changed: DOMAIN 28 Nov: was the definition at the root; the root holds only `mod` and `pub use` lines (domain spec rule `root-declares`)]
+pub use ryo_symbols::intern::interface::Intern  [changed: DOMAIN 28 Nov: was `ryo_symbols::InternUseCase`; a domain interface may be re-exported at the root (V22 resolved: no `*UseCase` reaches a crate root)]
+pub use ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary  [changed: DOMAIN 28 Nov: was the definition at the root; `root-declares`]
+pub use ryo_symbols::lookup::interface::Lookup  [changed: DOMAIN 28 Nov: was `ryo_symbols::DictionaryUseCase`; V22 resolved]
+pub use ryo_symbols::lookup::types::BodyMatch  [changed: DOMAIN 28 Nov: was the definition at the root; `root-declares`]
+pub use ryo_symbols::lookup::types::TextBytes  [changed: DOMAIN 28 Nov: was the definition at the root; `root-declares`]
+pub use ryo_symbols::lookup::types::TextCount  [changed: DOMAIN 28 Nov: was the definition at the root; `root-declares`]
+pub use ryo_symbols::lookup::types::TextId  [changed: DOMAIN 28 Nov: was the definition at the root; `root-declares`]
+pub use ryo_symbols::lookup::types::TextLookup  [changed: DOMAIN 28 Nov: was the definition at the root; `root-declares`]
 
 # ---- failures ----
 # None. `intern` and `reserve` give the next number; `find` answers `Found` or `Missing`; `text` and `count` are total for a TextId
@@ -63,22 +81,22 @@ pub enum ryo_symbols::BodyMatch::Separate  [new: TM 28 Nov no-bare-bool: was `fa
 # NO LONGER PUBLIC
 # On main (f4ae3bd802) there is no run dictionary. Within a file a name is the file's own `Symbol`; across files it is
 # `Name { hash, place }`, compared by hash. Five public items serve "the text of a cell" and leave or go:
-pub fn ryo_operators::domain::physical_plan::types::Resources::intern(&mut self, CellText<'_>) -> Value  -- becomes `InternUseCase::intern`; the tagged `Value` is the table's business
+pub fn ryo_operators::domain::physical_plan::types::Resources::intern(&mut self, CellText<'_>) -> Value  -- becomes `Intern::intern`; the tagged `Value` is the table's business
 pub fn ryo_operators::domain::physical_plan::types::Resources::mint(&mut self, CellText<'_>) -> Value  -- dropped: all three implementations on main answer it as they answer `intern` (sheet decision 4)
-pub fn ryo_operators::domain::physical_plan::types::Resources::texts(&self) -> Texts<'_>  -- replaced by `DictionaryUseCase::text(TextId)`
+pub fn ryo_operators::domain::physical_plan::types::Resources::texts(&self) -> Texts<'_>  -- replaced by `Lookup::text(TextId)`
 pub struct ryo_operators::domain::table_texts::types::Texts<'a> { pub symbols, pub source, pub paths, pub arenas }  -- four borrowed layouts; gone
-pub fn ryo_operators::domain::table_texts::service::symbol_text  -- becomes `DictionaryUseCase::text`  [was: `pub fn ryo_operators::domain::table_texts::service::symbol_text(&Texts<'a>, Symbol) -> Option<TextView<'a>>`]
+pub fn ryo_operators::domain::table_texts::service::symbol_text  -- becomes `Lookup::text`  [was: `pub fn ryo_operators::domain::table_texts::service::symbol_text(&Texts<'a>, Symbol) -> Option<TextView<'a>>`]
 # (`Resources` itself, `Datum`, `datum`, `name_text`, `TextView`, `RegexPattern`, `DerivedTexts` are the operators sheet's.)
 # On the perf tip (2a207464c), 25 public items of the executor and 11 of the language are this concept. All stop being
 # public where they are; 9 map onto this crate's 17 drafted items, the other 16 leave the dictionary for the crate named:
 pub texts: Vec<Rc<[u8]>>  -- (field of `ryo_executor::finish::Run`) layout; inside `Dictionary`
 pub ids: FxHashMap<Rc<[u8]>, u32>  -- layout; inside `Dictionary`
-pub fn ryo_executor::finish::Run::sym(&mut self, &[u8]) -> u32  -- `InternUseCase::intern`
-pub fn ryo_executor::finish::Run::text(&self, u32) -> &[u8]  -- `DictionaryUseCase::text`
+pub fn ryo_executor::finish::Run::sym(&mut self, &[u8]) -> u32  -- `Intern::intern`
+pub fn ryo_executor::finish::Run::text(&self, u32) -> &[u8]  -- `Lookup::text`
 pub struct ryo_executor::finish::population::SharedWords<'a>(Vec<(&'a [u8], bool)>)  -- replaced by `FrozenDictionary`
 pub fn ryo_executor::finish::Run::share_words(&self) -> SharedWords<'_>  -- `Dictionary::freeze`
 pub fn ryo_executor::finish::population::SharedWords::install(&self, &mut Run)  -- `FrozenDictionary::layer`, without the copy
-pub fn ryo_executor::reader::public_words(&mut Run, &[UnknownName]) -> HashMap<u32, u32>  -- its two pushes become `InternUseCase::reserve`; the rest (which reasons, the published-term map) is application/execute's
+pub fn ryo_executor::reader::public_words(&mut Run, &[UnknownName]) -> HashMap<u32, u32>  -- its two pushes become `Intern::reserve`; the rest (which reasons, the published-term map) is application/execute's
 pub fn ryo_executor::reader::symbol(&mut Run, &HashMap<u32, u32>, &Symbols, &[u8], Symbol) -> u32  -- the per-file -> run translation; application/execute's (sheet section 4)
 pub lower_symbols: FxHashMap<u32, u32>  -- the `lower` function's cache: domain/operators (functions), not the dictionary
 pub fn ryo_executor::finish::Run::lower_symbol(&mut self, u32) -> u32  -- same: domain/operators
@@ -94,7 +112,7 @@ pub unresolved_words: Vec<u32>  -- same
 pub paths: std::sync::Arc<Vec<String>>  -- file number -> path: a second numbering, not this dictionary (application/project or outbound/corpus)
 pub answer_words  -- answers get a `FrozenDictionary` of only the texts they name instead (sheet decision 5; adversarial 28 Nov: never the worker's whole layer)  [was: `pub answer_words: Option<std::sync::Arc<std::sync::RwLock<answer::Words>>>`]
 pub struct ryo_executor::finish::answer::Words { pub symbols, pub paths, pub path_ids }  -- same
-pub fn ryo_executor::finish::answer::Words::symbol(&mut self, &Run, u32) -> Result<&Arc<str>, Refusal>  -- `DictionaryUseCase::text` on the frozen dictionary
+pub fn ryo_executor::finish::answer::Words::symbol(&mut self, &Run, u32) -> Result<&Arc<str>, Refusal>  -- `Lookup::text` on the frozen dictionary
 pub fn ryo_executor::finish::answer::Words::path(&mut self, &str) -> Result<u32, Refusal>  -- paths: not this dictionary
 # The language's eleven (ryo_language::domain::facts): decision 3 (A), Made 28 Nov, so they map onto this crate
 # (adversarial 28 Nov: never one type with two numberings):
@@ -103,9 +121,9 @@ pub struct ryo_language::domain::facts::types::FileWords  -- `Dictionary` (the S
 pub fn ryo_language::domain::facts::service::base_words(CheckedNames<'_>, &[NameText<'_>]) -> BaseWords  -- interning the fixed names then `freeze`; the fixed-name check stays in language
 pub fn ryo_language::domain::facts::service::file_words(&BaseWords) -> FileWords  -- `FrozenDictionary::layer`
 pub fn ryo_language::domain::facts::service::clear_words(&mut FileWords)  -- `Dictionary::clear`
-pub fn ryo_language::domain::facts::service::intern(&mut FileWords, NameText<'_>) -> CellWord  -- `InternUseCase::intern`
-pub fn ryo_language::domain::facts::service::text(&FileWords, CellWord) -> NameText<'_>  -- `DictionaryUseCase::text`
-pub fn ryo_language::domain::facts::service::words_end(&FileWords) -> CellWord  -- `DictionaryUseCase::count`
+pub fn ryo_language::domain::facts::service::intern(&mut FileWords, NameText<'_>) -> CellWord  -- `Intern::intern`
+pub fn ryo_language::domain::facts::service::text(&FileWords, CellWord) -> NameText<'_>  -- `Lookup::text`
+pub fn ryo_language::domain::facts::service::words_end(&FileWords) -> CellWord  -- `Lookup::count`
 pub fn ryo_language::domain::facts::service::base_count(&FileWords) -> CellWord  -- `Dictionary::base().count()` (adversarial 28 Nov: `base` added so it is reachable)
 pub fn ryo_language::domain::facts::service::base_changed  -- `FrozenDictionary::same` (adversarial 28 Nov: kept, not dropped with the cache; the caller keeps the previous base)  [was: `pub fn ryo_language::domain::facts::service::base_changed(&FileWords, &mut Option<BaseWords>) -> bool`]
 pub fn ryo_language::domain::facts::service::fixed(&FileWords, FixedWord) -> CellWord  -- stays in language; under decision 3 (A) a per-language `[TextId]` table built at link, since place + 1 holds for one language only (adversarial 28 Nov; language sheet)

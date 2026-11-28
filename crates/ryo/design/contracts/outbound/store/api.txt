@@ -14,7 +14,7 @@
 # Store, WorkerTable,
 # WorkerReader, WorkerColumn, WorkerWriter and PreparedShape are NOT Send: a table is made,
 # read and released on the worker that made it, and a Store restores its share on the thread that set it (the tip's
-# thread-local pools, finish.rs:155-207). A caller bound `S: TablePort + Send` refuses this store (ADV 28 Nov, S4).
+# thread-local pools, finish.rs:155-207). A caller bound `S: Tables + Send` refuses this store (ADV 28 Nov, S4).
 # SYS 28 Nov: `PackedTable` is Send + Sync (the one form that crosses the scheduler, table S3).
 # STATUS: UNPROVEN until domain/table/spike.md records a pass (<= +0.2% instructions; variant B failed, variant C not
 # run); revised after review.md (28 Nov); not agreed by the owner. Imports `scheduler` (outbound to outbound): review
@@ -36,14 +36,14 @@ pub fn ryo_store::Stores::worker(&self, ryo_scheduler::WorkerCount) -> ryo_store
 pub struct ryo_store::Store  [changed: main's `FactsWorker` (a worker's own handle; outbound/facts/interface.rs:34) and the tip's thread-local column pool `POOL`, its limit `POOL_LIMIT`, the RAII share `PoolBudget` (executor finish.rs:155-184), the list and answer pools of recycle.rs and the index buffers `IX_KEPT` (finish.rs:3794-3801), behind one handle per worker; main kept the table pool itself in operators' `FileBuffers.pool: KeptPool<Table>`]
 impl core::ops::drop::Drop for ryo_store::Store  [perf: `impl Drop for PoolBudget` restores the thread's share when the worker's job ends; main's `FactsWorker::release` / `finished`]
 pub fn ryo_store::Store::drop(&mut self)  [perf]
-impl ryo_table::TablePort for ryo_store::Store  [changed: ADV 28 Nov: Table = ryo_store::WorkerTable, Reader<'t> = ryo_store::WorkerReader<'t>, Prepared = ryo_store::PreparedShape, Writer = ryo_store::WorkerWriter]
+impl ryo_table::Tables for ryo_store::Store  [changed: DOMAIN 28 Nov: was `TablePort`; now `Tables`, a domain interface named for its concept directory (domain-interfaces.md section 0)]  [changed: ADV 28 Nov: Table = ryo_store::WorkerTable, Reader<'t> = ryo_store::WorkerReader<'t>, Prepared = ryo_store::PreparedShape, Writer = ryo_store::WorkerWriter]
 pub fn ryo_store::Store::distinct(&mut self, ryo_store::WorkerTable) -> ryo_store::WorkerTable  [changed: ADV 28 Nov: the tip's `finish::distinct(t: Table) -> Table` and ksel_one's inline sort (select_kernel.rs:1138-1172), the loop over the columns run here with the worker's scratch; the same table back when no row repeats]
 pub fn ryo_store::Store::prepare(&mut self, &ryo_table::Shape) -> ryo_store::PreparedShape  [changed: ADV 28 Nov: the spike's D2, now unconditional; the tip's `(Names, Tys)` made once per step per worker and shared by every table of the step]
 pub fn ryo_store::Store::read<'t>(&self, &'t ryo_store::WorkerTable) -> ryo_store::WorkerReader<'t>  [changed: ADV 28 Nov: `fact_view::Fact::Owned(&Table)` / `Fact::Lent { .. }`, made the port's call; the reader borrows the table, not the store; a pointer copy, nothing built (spike F8)]
 pub fn ryo_store::Store::release(&mut self, ryo_store::WorkerTable)  [changed: `Table::release(&mut self)` and `recycle::recycle(Rc<Table>)`, which put a table's columns and its shared allocation back in the worker's pools; a clone that is not the last only drops its count]
 pub fn ryo_store::Store::write(&mut self, &ryo_store::PreparedShape, ryo_table::RowCount) -> ryo_store::WorkerWriter  [changed: ADV 28 Nov: the tip's `Table::with`, `Table::with_rows(.., n)` and `Table::retained(.., rows)` become one call: columns taken from the pool here by size class with the room the caller passes (0: unknown, the tip's `with`); plain, unpooled columns only inside the store's own packing (sheet 5, N1)]
 pub struct ryo_store::PreparedShape  [changed: ADV 28 Nov: the tip's `(Names, Tys)` pair, `Rc`-shared with the step's schema, "never copied per table" (finish.rs:142); unconditional since the table listing took D2; holds a fill's spare columns for the shape (S5)]
-pub type ryo_store::Store::Packed = ryo_store::PackedTable  [new: SYS 28 Nov: the table listing's `TablePort::Packed` (system review S3)]
+pub type ryo_store::Store::Packed = ryo_store::PackedTable  [new: SYS 28 Nov: the table listing's `Tables::Packed` (system review S3)]
 pub fn ryo_store::Store::pack(&mut self, &ryo_store::WorkerTable) -> ryo_store::PackedTable  [changed: SYS 28 Nov: the tip's packing of a file's answers and hand-over into `population::Words` / `StoredWords` (finish/population.rs), once per table that leaves the worker (perf row 18: retained answer rows 329,091,157 -> 58,324,039 bytes)]
 pub fn ryo_store::Store::lend(&mut self, &ryo_store::PackedTable) -> ryo_store::WorkerTable  [changed: SYS 28 Nov: the receiving worker's handle: in place over shared blocks (the tip's `SharedBlock`/`Piece`), a copy per column only where the layout needs one (the tip's `CarriedBlock`, frontier.rs:449-480); UNPROVEN until variant C prices it]
 pub struct ryo_store::PackedTable  [changed: SYS 28 Nov: the tip's `population::Words` / `StoredWords` / `SharedBlock` (finish/population.rs), the third layout (table spike finding F7), opaque; Send + Sync]
@@ -101,7 +101,7 @@ pub fn ryo_store::WorkerWriter::take(&mut self) -> Vec<ryo_table::CellWord>  [ch
 # public items: 3 traits with 9 methods, 7 types, 1 error enum, 3 factory functions. Deleted at the tip by 861c7de10e
 # (26 Nov). Their fates (ledger):
 pub trait ryo_execution_runtime::outbound::facts::interface::FactsPort  -- replaced by `Stores` (and decision 4 (g)): `worker` kept; `finish` (the workers' kept words meeting) replaced by decision 4 (d)
-pub trait ryo_execution_runtime::outbound::facts::interface::FactsWorker  -- replaced by `Store` as `ryo_table::TablePort`: `columns_mut` -> `write` / `TableFill`, `rows(relation)` -> `read`, `release` -> `release`; `keep` and `finished` -> decision 4 (d), the packed table that leaves a worker
+pub trait ryo_execution_runtime::outbound::facts::interface::FactsWorker  -- replaced by `Store` as `ryo_table::Tables`: `columns_mut` -> `write` / `TableFill`, `rows(relation)` -> `read`, `release` -> `release`; `keep` and `finished` -> decision 4 (d), the packed table that leaves a worker
 pub trait ryo_execution_runtime::outbound::facts::interface::FactsFinish  -- replaced by decision 4 (d): `kept(bucket)` / `sources(bucket)` read packed tables after the files (application/project reads them)
 pub fn ryo_execution_runtime::outbound::facts::factory::{memory, spill, spill_scratch}  -- `memory` becomes `Stores::new`; the spill adapter has no home at the tip and is recorded as a second store adapter, not built now (decision 3)
 pub struct ryo_execution_runtime::outbound::facts::types::{WordsToKeep, KeptWordsStart, KeptWordsLength, BucketSource, KeptBucket, KeptSources} / enum FactsError  -- private to the store or replaced by the packed table of decision 4 (d); the frontier proofs they carry are the cache's
@@ -111,13 +111,13 @@ pub struct ryo_execution_runtime::outbound::facts::types::{WordsToKeep, KeptWord
 # On the perf tip (2a207464c), 160 public items are this concept, counted by `^\s*pub (fn|struct|enum|type|const|
 # trait|static)` in the ranges of sheet section 3. All stop being public; the ones a caller reached for:
 pub struct ryo_executor::finish::Table { pub names, pub tys, pub cols, pub n }  -- becomes `WorkerTable`, opaque; `cols: Vec<Vec<u64>>` is the layout word
-pub fn ryo_executor::finish::Table::{retained, with, with_rows, copy, push_const_col, release, col, push_row, row}  -- folded into `TablePort::write` / `release`, `TableWrite`, `TableRead`; `col(name)` is a plan-time lookup (the plan resolves column numbers)
+pub fn ryo_executor::finish::Table::{retained, with, with_rows, copy, push_const_col, release, col, push_row, row}  -- folded into `Tables::write` / `release`, `TableWrite`, `TableRead`; `col(name)` is a plan-time lookup (the plan resolves column numbers)
 pub const ryo_executor::finish::POOL_CELLS: usize  -- the pool's total (32 MB), private
 pub const ryo_executor::finish::CLASSES: usize  -- the pool's size classes, private
 pub fn ryo_executor::finish::take_col(&mut ([Vec<Vec<u64>>; CLASSES], usize), usize) -> Vec<u64>  -- the pool's own call, private
 pub struct ryo_executor::finish::PoolBudget(usize) / PoolBudget::for_workers  -- becomes `Stores::worker(WorkerCount)`, given each job's active workers (ADV 28 Nov)
-pub fn ryo_executor::finish::distinct(Table) -> Table  -- becomes `TablePort::distinct` on the store, with ksel_one's inline dedup (ADV 28 Nov)
-pub fn ryo_executor::finish::give_tables<K>(&mut FxHashMap<K, Rc<Table>>)  -- a caller's map of tables is released through `TablePort::release` (or drop)
+pub fn ryo_executor::finish::distinct(Table) -> Table  -- becomes `Tables::distinct` on the store, with ksel_one's inline dedup (ADV 28 Nov)
+pub fn ryo_executor::finish::give_tables<K>(&mut FxHashMap<K, Rc<Table>>)  -- a caller's map of tables is released through `Tables::release` (or drop)
 pub struct ryo_executor::finish::Index { pub dense, pub offs, pub at, pub rows } / Index::{build, build_column, from_keys, get} / IX_CELLS / ix_u32 / index_rc / recycle_index / table_index / index_of / key_of  -- one column's index is behind `TableRead::matching`; a join's hash over several columns stays operators' scratch (sheet section 11)
 pub const ryo_executor::finish::recycle::{KEEP, ROW_CELLS} / fn {take_cols, give_cols, rc, recycle}  -- the list and answer pools, private
 pub fn ryo_executor::finish::recycle::{rows_with, recycle_rows, no_rows}  -- row-number lists: operators' kernel scratch (`FileBuffers`), not the store's (sheet section 5)

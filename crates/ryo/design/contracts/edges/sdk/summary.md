@@ -92,4 +92,6 @@ pub use ryo_ryoql::{RyoQlQuery, Attribution, ..}; pub use ryo_plan::RuleId; // .
 
 Applied 28 Nov (reconcile). lint keeps its `LintParts` names `disk_corpus`/`given_corpus` (lint owns the struct); this sheet's 5 and 5s use them in place of `disk`/`given`.
 
+Applied 28 Nov (domain reconcile): `Ld` over the domain `*Service`s, validate composed through its ports, `query run` headings from `JudgedQuery`, `ryo::operator::{OperatorCatalog, OperatorCatalogService}` re-exported (136 items).
+
 **Full detail for a builder:** `sheet.md` (490 lines) and `api.txt` (260 lines). You don't need them to decide.

@@ -5,7 +5,7 @@ written operator name, the SDK re-exports this crate's types instead of a second
 Adversarial review (28 Nov): five blocking gaps fixed (a `Deferred` check with observations had no route out,
 `Uncompilable`'s refusal could not be built without the table crate, the oracle and the benchmarks were wrongly called
 unchanged under the re-export, the impl lacked `Send + Sync` on `C`); lines changed by it end in [adv]; decision 6 added.
-System review (28 Nov): plan's `judge` states the `Deferred` precondition, ryoql lists `QuerySpan { start, end }` and `ByteOffset` and restores `CheckUseCase: Send + Sync`, and the language forwards `LanguagePort` through `&L` (N2); nothing in this listing changed.
+System review (28 Nov): plan's `judge` states the `Deferred` precondition, ryoql lists `QuerySpan { start, end }` and `ByteOffset` and restores `Check: Send + Sync`, and the language forwards `LanguagePort` through `&L` (N2); nothing in this listing changed.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). Read only through
 `git -C /workspaces/idiomatic-public-benchmark show|grep|ls-tree|log`. Every quote is one line, two spaces,
@@ -194,29 +194,31 @@ word for word. Kept because it already is the smallest surface: one call, per re
 ```
 whole = request.text.as_ref().len()                                          (root text, before the request moves) [adv]
 check.check(QueryRequest { text, hosted, observations, modules: default })   -> CheckedQuery | Refused
-observations non-empty and checked.outcome == Deferred(e)                    -> Refused { error: e.into() }  [adv]
-lower.judge(&checked, &language.kind_vocabularies())                         -> StepCount | PlanError
+lower.judge(&checked, &language.kind_vocabularies())                         -> JudgedQuery { steps, headings } | PlanError
+  PlanError::Refused(e)              -> Refused { error: e.into() }  [DOMAIN 28 Nov: the typed checks are plan's; same `From<CheckError>`, same bytes]
   PlanError::UnknownKind(u)          -> UnknownKind { reason: u.to_string(), origin: check.locate(&checked, QueryView(&u.word.0)) }  (Located | Unlocated)
   PlanError::Unplanned | MissingEmit -> Uncompilable { error: CheckError::Invalid { span: 0..whole, message: e.to_string() }.into() } [adv]
-Ok(ValidateReport { relations: checked.reads, operators: checked.operators, steps })
+Ok(ValidateReport { relations: checked.reads, operators: checked.operators, steps: judged.steps })
 ```
+DOMAIN 28 Nov (design-ryoql-lowering.md, Callers): ryoql's `Checked::{Deferred, Lowered}` is gone, so the `Deferred`
+route below and its planted bug and oracle row go; a query the typed checks refuse, with or without observations, is
+`judge`'s `PlanError::Refused`, answered `Refused` through the same `From<CheckError> for RefusedQuery`.
 The empty-vocabulary rule ("with no language linked ... the words are not asked") is plan's `judge` given an empty
 `KindVocabularies`, as `typecheck_kinds` is today (typecheck `use_case.rs:147`, `if !kinds.0.is_empty()`). Observations: `judge` answers the
-checks' own count, as today (plan sheet 5a). [adv] The one case `judge` cannot answer is a query with observations whose
-check stopped at a computed column: `PlanError` holds no check error, so validate refuses it before `judge`, as the
-tip's branch does (and `judge` states it is never handed that case: needs plan):
+checks' own count, as today (plan sheet 5a). [adv; superseded by DOMAIN 28 Nov] The tip refuses a query with observations
+whose check stopped at a computed column before judging it:
 Checked::Deferred(error) => return Err(error),  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:159
-With no observations `Deferred` is ignored, as on the tip: the plan that runs judges the query. So validate holds no
-rule of its own beyond that branch and mapping three answers. Main asked the kinds first and compiled only when a
+That branch goes: plan's `judge` now runs the typed checks and answers `PlanError::Refused` itself (a computed column with
+observations is accepted, design-ryoql-lowering.md section 3). So validate holds no rule of its own beyond mapping four answers. Main asked the kinds first and compiled only when a
 language was linked (main use case lines 55-58); the tip and the draft always lower, because `steps` is the running
 plan's count.  [adv]
 
 ### 5d. How it is built (changed)
-`ValidateUseCaseImpl<C: CheckUseCase, L: LowerUseCase, G: LanguagePort>::new(check: C, lower: L, language: G)`  `@new`.
-Generic, as plan's `LowerUseCaseImpl<C: CompareUseCase>` is, so no `dyn` crosses (the call is per request, so this is for
-uniformity, not speed). [adv] The impl bounds `C: CheckUseCase + Send + Sync`, because `ValidateUseCase: Send + Sync`
-and ryoql lists `CheckUseCase` without the supertrait the tip's trait has (needs ryoql to restore it); `L` and `G`
-carry it through `LowerUseCase: Send + Sync` and `LanguagePort: Send + Sync`. `G` is taken by value: an edge holding
+`ValidateUseCaseImpl<C: Check, L: Lower, G: LanguagePort>::new(check: C, lower: L, language: G)`  `@new`.
+Generic, as plan's `LowerService<C, R, O>` is, so no `dyn` crosses (the call is per request, so this is for
+uniformity, not speed). [adv] The impl bounds `C: Check + Send + Sync`, because `ValidateUseCase: Send + Sync`
+and ryoql lists `Check` without the supertrait the tip's trait has (needs ryoql to restore it); `L` and `G`
+carry it through `Lower: Send + Sync` and `LanguagePort: Send + Sync`. `G` is taken by value: an edge holding
 `&Languages` clones it per build, as the tip's SDK already does (`entry.rs:22`). The language port stays, outbound/language's `LanguagePort` (its listing line 121), asked
 `kind_vocabularies()` once per call as on main and the tip (review B, "Language port": keep the port; a contract is not
 dropped for having one caller; decision 1). An edge passes its `Languages`, which implements the port. The impl holds
@@ -241,7 +243,7 @@ Every line obeys the rules of tm-rules.md that reach this crate (`crate-validate
 - **Full path** (`import-directions`, V25): `ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase`, `ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl`.
 - **No type parameter** (`use-case-ports`, V51): the struct is built from `ValidatePorts { check, judge, language }`, each `Arc<dyn ..Port>`.
   `CheckPort` and `JudgePort` are this crate's ports, each with one adapter here (`extension-point-ports`) that calls the other crate's
-  use case (`ryo_ryoql::CheckUseCase`, `ryo_plan::LowerUseCase::judge`), built by `ryo_validate::outbound::{check,judge}::factory::{ryoql,plan}`.
+  use case (`ryo_ryoql::Check`, `ryo_plan::Lower::judge`), built by `ryo_validate::outbound::{check,judge}::factory::{ryoql,plan}`.
   The language port is outbound/language's, held as it is. Every call is once per query: no cost.
 - `UnknownKind.reason: ryo_ryoql::RefusalMessage` (errors too, owner).
 
@@ -254,19 +256,20 @@ Every line obeys the rules of tm-rules.md that reach this crate (`crate-validate
 
 ## 6. Proof it brings
 - **Restated (not carried):** main's `use_case_test.rs` (3 tests, 24 rows) and `acceptance.{feature,rs}` (2 outlines, 5
-  rows), deleted at fd6122c42a, come back as seam tests over fakes of `CheckUseCase` and `LowerUseCase` and
+  rows), deleted at fd6122c42a, come back as seam tests over fakes of `Check` and `Lower` and
   outbound/language's language fake (main faked `QueryLanguagePort`, which is gone, and the language port, which stays;
   its "no language linked" rows hand a fake with empty vocabularies). The 17 "example of <operator>" rows need the real
   ryoql and plan and belong at the SDK seam beside the oracle test, not here. Planted bugs each catches: a check refusal
   mapped to the wrong variant; a judge refusal swallowed; the unknown kind's origin dropped; `reads`/`operators` taken
-  from the wrong program; `steps` not the judge's; [adv] a `Deferred` check with observations accepted; an
-  `Uncompilable` span other than the whole root text.
+  from the wrong program; `steps` not `JudgedQuery.steps`; a `PlanError::Refused` mapped to anything but `Refused`
+  (DOMAIN 28 Nov; the `Deferred` planted bug went with ryoql's `Checked`); an `Uncompilable` span other than the whole root text.
 - **Restated, not carried** [adv]: the SDK's `validate_contract.rs` (2 tests, 31 rows) compares the `Debug` of the SDK's
   own error; under decision 5 the SDK prints this crate's `ValidateError`, so the 29 refusal rows change form (the sdk
   sheet already marks it restated, its sheet.md:264); the 2 accepted rows keep their bytes. The gate stays semantic
   identity, row for row, by decision 6. The edges' 8 tests stay where they are (sdk and cli sheets).
 - **Missing today and added:** a row for a plan refusal (`unplanned query ..`), which no row of the 31 has (decision 2);
-  [adv] a row for a query with observations whose check is `Deferred` (B1 of adversarial-review.md).
+  a row for a query the typed checks refuse, answered `Refused` from `PlanError::Refused` (DOMAIN 28 Nov; the `Deferred` row of B1
+  in adversarial-review.md is moot).
 
 ## 7. Perf gains it carries
 `perf-gains.tsv` (57 rows, SYS 28 Nov; rows 55-57 do not name it either): **no row names inbound/validate** in its crate column. Row by row, the ones that touch

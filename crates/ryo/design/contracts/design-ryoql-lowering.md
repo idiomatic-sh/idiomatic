@@ -78,7 +78,7 @@ pub struct ryo_ryoql::ParameterDeclaration { pub parameter: ryo_ryoql::WrittenPa
 ```
 **Lines for domain/plan/api.txt:**
 ```
-pub fn ryo_plan::LowerUseCase::judge(&self, &ryo_ryoql::CheckedQuery, &ryo_relations::KindVocabularies) -> Result<ryo_plan::JudgedQuery, ryo_plan::PlanError>  [changed: answers JudgedQuery; the `Deferred` precondition goes; observations lowered as bound inputs typed by their declared columns]
+pub fn ryo_plan::Lower::judge(&self, &ryo_ryoql::CheckedQuery, &ryo_relations::KindVocabularies) -> Result<ryo_plan::JudgedQuery, ryo_plan::PlanError>  [changed: answers JudgedQuery; the `Deferred` precondition goes; observations lowered as bound inputs typed by their declared columns]
 pub struct ryo_plan::JudgedQuery { pub steps: ryo_operators::StepCount, pub headings: Vec<ryo_table::ColumnName> }  [new: headings = the emit step's typed columns in order, what `Checked::Lowered.headings` gave `query run`]
 pub enum ryo_plan::PlanError::Refused(ryo_ryoql::CheckError)  [new: always `Located { origin, error: Type | Invalid }`; Display = the CheckError's]
 pub struct ryo_plan::PackRule { pub rule: ryo_plan::RuleId, pub source: ryo_ryoql::QuerySourceId, pub program: ryo_ryoql::RuleProgram, pub role: ryo_plan::RuleRole }  [changed: + source, the lint path's frame]
@@ -88,7 +88,7 @@ pub struct ryo_plan::PackRule { pub rule: ryo_plan::RuleId, pub source: ryo_ryoq
 interface.rs  pub(crate) trait Typing { fn typed(&self, written: WrittenStep<'_>, inputs: &[&StepColumns], frame: &SourceFrame) -> Result<StepColumns, TypedFault>;
                                          fn contracted(&self, side: ContractSide<'_>, columns: &StepColumns) -> Result<(), TypedFault>;
                                          fn emitted(&self, emit: &WrittenEmit, columns: &StepColumns) -> Result<(), TypedFault>; }
-service.rs    pub(crate) struct TypingService<'c, S: ryo_operators::CatalogUseCase> { shapes: &'c S }  -- names and kinds from operators' `shape` (the cut's one shape rule), words carried by name
+service.rs    pub(crate) struct TypingService<'c, S: ryo_operators::OperatorCatalog> { shapes: &'c S }  -- names and kinds from operators' `shape` (the cut's one shape rule), words carried by name
 types.rs      StepColumns(Vec<TypedColumn>); TypedColumn { name: ColumnName, kind: CellKind, words: ColumnWords }; ColumnWords::{Open, Closed { owner: RelationName, words: Vocabulary }};
               StepLocality::{PerFile, AfterFiles} (main's `scope_of`, planning/service.rs, which the cut also starts from); WrittenStep::{Select(&Select), Call(&Call)}; ContractSide::{Input(&FragmentInput), Output(&FragmentProgram)}
 errors.rs     TypedFault (rows 1-13, 16-18, 21, 24-25, 27-33, texts verbatim), ArgumentFault (25 texts verbatim); impl From<(QueryOrigin, TypedFault)> for CheckError (today's `unresolved`)

@@ -9,7 +9,7 @@ sheet carries a "System review (28 Nov)" STATUS line. Checks after the edits: qu
 ## Owner decisions (each also on its owning sheet)
 
 **O1. The tree of one file becomes its own crate, `domain/tree`** (table sheet decision 7). Example: the table listing
-now holds the table (`TablePort`, `TableRead`, `TableWrite`, `TableFill`) and, after this review, the tree:
+now holds the table (`Tables`, was `TablePort`; `TableRead`, `TableWrite`, `TableFill`) and, after this review, the tree:
 ```
 pub fn ryo_tree::TreeRead::implied_of(&self, Position) -> Implied          // execute
 pub fn ryo_tree::TreeWrite::set_syntax_acceptance(&mut self, SyntaxAcceptance)  // python walk.rs:114
@@ -58,7 +58,7 @@ implements and lists every call inherent (`classify_written_fields`, `kind_codes
 `starts`/`ends` become `starting_at`/`ending_at` probes. The store's IMPORTS is `table, relations, scheduler`; the
 language -> store import is one way. `FileTree: Send + Sync` (languages A2). (table, store, language, languages)
 
-S3. **No `Send` form of a table** (lint L7, store S4, project V2, scheduler A2, row 18). `TablePort::Packed: TableRead
+S3. **No `Send` form of a table** (lint L7, store S4, project V2, scheduler A2, row 18). `Tables::Packed: TableRead
 + Send + Sync + 'static`, `pack` once per table leaving a worker, `lend` once per job; store's `PackedTable` (the tip's
 `population::Words`). Project's `receive` packs, `Handover`/`CrossFileAnswers` hold packed tables, `run` takes lint's
 store opener `&St` instead of `&mut [S]` and drops every `Send` bound; lint passes the same opener; no `Store` ever
@@ -68,7 +68,7 @@ S4. **Operators' missing accessors.** `PreparedProgram::call`/`inputs` (screen A
 `rule_demands` (programs V4/V5), `subject_scope` -> `SubjectScope` + `RunPhase::AfterLastFile(AdmittedSubjects)` (row 23; OWNER 28 Nov no Option: were
 `subject` and `PlanInputs::subjects` returning `Option`), `PlanInputs::phase` with `RunPhase` (the tip's
 `after_last_file`, project V6), `FileBuffers::counts` -> `RunCounts` outside `profile` (execute B4),
-`OperatorName::word`/`find` (describe, ryoql, sdk, Tastemaker; `find -> OperatorLookup` was `named -> Option`). `FileBuffers::store`/`into_store` already existed.
+`OperatorName::word`/`find` (`OperatorCatalog::word`/`find` since DOMAIN 28 Nov; describe, ryoql, sdk, Tastemaker; `find -> OperatorLookup` was `named -> Option`). `FileBuffers::store`/`into_store` already existed.
 
 S5. **Programs' input -> relation map** (execute B5, operators review). Plan promises `RelationInput(n)` reads
 `Plan.relations[n]` and step n = `PlanNodeId(n)`; programs lists `Programs::input(RelationInput, LanguageNumber)` and
@@ -106,16 +106,16 @@ S13. **New: `ScanFile.observe` lent a non-`Sync` `&dyn FileProject` to every wor
 requires `Sync`. Fix: `trait FileProject: Sync` on the language listing (one place, both sides agree). (language)
 
 S14. **Benchmarks.** A3: `SourcePath`, `PrimaryFileRole`, `ObservationBindingName`, `ObservationColumn` re-exported;
-`BoundObservationInput`, `QuerySpan` list fields; `CheckUseCase: Send + Sync`. A6: lint restores the whole-path
+`BoundObservationInput`, `QuerySpan` list fields; `Check: Send + Sync` (was `CheckUseCase`). A6: lint restores the whole-path
 allocation test. Rows 55-57 have tool rows. Stale "54 rows" and the old row-54 figure (1,257.5 -> 480.1 MiB, which is
 row 7's) corrected in table, store, scheduler, sdk, programs, plan, execute, validate, describe, corpus and INDEX.
 
 ## The three paths, at each crate boundary (what each hands the next)
 
 (a) `ryo query run`, one Python file: cli `run(RunArguments, &Edge)` -> composes `LintUseCaseImpl` (cache `discard()`,
-`Stores::new()`) -> `LintUseCase::rows(RunRequest, &dyn MemoryPort)` -> ryoql `ParseUseCase::modules` + `CheckUseCase
-::check` -> `CheckedQuery` -> programs `LoadUseCase::load` (plan `lower` -> `Plan`; `logical` -> operators
-`PrepareUseCase::prepare` -> `PreparedProgram`) -> `Programs` (frozen, Sync) -> screen `prepare(&Programs, &ScreenLanguage)`
+`Stores::new()`) -> `LintUseCase::rows(RunRequest, &dyn MemoryPort)` -> ryoql `Parse::modules` + `Check
+::check` -> `CheckedQuery` -> programs `Load::load` (plan `lower` -> `Plan`; `logical` -> operators
+`Prepare::prepare` -> `PreparedProgram`) -> `Programs` (frozen, Sync) -> screen `prepare(&Programs, &ScreenLanguage)`
 -> `Screens` -> scheduler job: `stores(active)` -> `S`; execute `open(ScanInputs, S)` -> `ScanScratch`; per file
 `scan(ScanFile, &mut ScanScratch, &mut FileAnswers<S>)`: language `WalkEngine::open` -> `NumberedReader::visit`
 into `&mut FileTree` -> operators `run(&PreparedProgram, node, &mut FileBuffers<S>, &mut impl PlanInputs, ..)`; fill on
@@ -134,7 +134,7 @@ Breaks found: S3, S9, S10, S11, S12, S13; all fixed.
 (c) `tm check` through the SDK: Tastemaker's adapter -> `Linter::lint` with an ordered batch (row 17) of
 `LintRequest { rules, corpus: Corpus::Given(..), hosted, observations }` -> lint as (b) -> `Vec<Result<LintReport,
 LintError>>`; `Unrunnable { id }` -> the SDK calls validate on rule `id`'s text -> `LintError::Rule { id, error:
-RefusedQuery }`; describe through `ryo::operator`/`ryo::relation` (names via `OperatorName::word`). Breaks found:
+RefusedQuery }`; describe through `ryo::operator`/`ryo::relation` (names via `OperatorCatalog::word`). Breaks found:
 S6 (observation types), S7, S14; all fixed. Not re-checked: the adapter's every call site (sdk sheet's migration list).
 
 ## The three aims
@@ -155,7 +155,7 @@ internals) and the tree (O1).
 ## Still open (not settled by this review)
 
 Updated 28 Nov (owner: make it now; bead ryo-fmx3.1.13.23.4.105): every item below is now Made or Measured at the gate.
-- Measured at the gate: `TablePort::lend` and the packed reader, inside the whole-run image, +0.200% instructions or
+- Measured at the gate: `Tables::lend` and the packed reader, inside the whole-run image, +0.200% instructions or
   less on fastapi and dagster against build 139 (table decision 5; row 33 is `domain/tree`'s and outside it).
 - Measured at the gate: row 18 for a file's own answers: lint's decoded findings no larger than the tip's packed answer
   rows (58,324,039 bytes retained) on dagster.

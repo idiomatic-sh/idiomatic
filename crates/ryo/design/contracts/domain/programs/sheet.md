@@ -1,5 +1,6 @@
 # domain/programs
 STATUS: drafted (28 Nov; reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.9.
+Domain pattern (28 Nov): one concept `load/` whose interface `Load` (was `LoadUseCase`) is implemented by `LoadService<P: Parse, L: Lower, O: Prepare>` (was `LoadUseCaseImpl`), with `Programs` a value in `load/programs/value.rs` and every other type in `load/types.rs` (bead ryo-fmx3.1.13.23.4.107, section 5h).
 Revised after review.md (28 Nov): `RuleEmit` renamed `BoundEmit` (B3), plan's names now defined there (`RuleCut`; `KindVocabulary` with relations), `RuleReads.hosted` answers what main's `ProducerPartitions` did (D, row 72), `EnginePort` handed to benchmarks, decision 5 reworded against "two descriptions of a language" (C), and the aim-3 list added.
 Adversarial review (28 Nov): load could not be built from plan's and operators' drafted calls as written (rule ids,
 per-rule refusals, relation numbering, several packs), so rule identity, observations and load-time refusals now use
@@ -10,9 +11,9 @@ System review (28 Nov): the input -> relation map is listed (`Programs::input` -
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. "X" below is `crates/ryo/crates/executor/src` at TIP.
 Every quote is one line, two spaces, `@rev:path:line`; section 11 gives how many were re-checked and how.
 Types borrowed from other sheets: `table` (`Shape`, `ColumnNumber`), `symbols` (`FrozenDictionary`), `relations`
-(`Relation`, `RelationName`, `HostedRelation`), `operators` (`PrepareUseCase`, `PreparedProgram`, `RuleOrdinal`, `PlanNodeId`,
-`Demand`, `PlanConstant`, `OperatorFault`), `ryoql` (`ParseUseCase`, `FragmentText`, `RuleText`, `ObservationName`).
-From `plan`: `LowerUseCase`, `RuleCut`, and [ADV] `RuleId`, `RuleRole`, `ContextObservation`, `PlanError`. Lines naming
+(`Relation`, `RelationName`, `HostedRelation`), `operators` (`Prepare`, `PreparedProgram`, `RuleOrdinal`, `PlanNodeId`,
+`Demand`, `PlanConstant`, `OperatorFault`), `ryoql` (`Parse`, `FragmentText`, `RuleText`, `ObservationName`).
+From `plan`: `Lower`, `RuleCut`, and [ADV] `RuleId`, `RuleRole`, `ContextObservation`, `PlanError`. Lines naming
 `ryo_table` types are UNPROVEN: the table spike failed (COMMON item 2) [ADV]. One language's kind vocabulary is
 `ryo_relations::KindVocabulary`, beside `KindVocabularies` (plan sheet 5d: plan, above relations, cannot define the
 element of a relations type; review B1 listed it under plan).
@@ -224,12 +225,12 @@ kinds: &KindVocabulary,  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cas
 
 ### 5a. The call
 ```
-pub trait LoadUseCase: Send + Sync {                                       @new (B133's trait, changed)
+pub trait Load: Send + Sync {                                              @new (B133's trait, changed; load/interface.rs)
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules;
 }
-pub struct LoadUseCaseImpl<P, L, O>;                                       // P: ryoql ParseUseCase, L: plan LowerUseCase, O: operators PrepareUseCase
-impl<P, L, O> LoadUseCaseImpl<P, L, O> { pub fn new(parse: P, lower: L, plan: O) -> Self; }
-// [ADV] impl LoadUseCase for it needs P: Send + Sync and O: Send: ryoql's ParseUseCase states neither, operators' PrepareUseCase only Sync
+pub struct LoadService<P, L, O>;                                           // load/service.rs; P: ryoql Parse, L: plan Lower, O: operators Prepare
+impl<P, L, O> LoadService<P, L, O> { pub fn new(parse: P, lower: L, prepare: O) -> Self; }
+// [ADV] impl Load for it needs O: Send: operators' Prepare is Sync only; ryoql's Parse is now Send + Sync (DOMAIN 28 Nov)
 ```
 B133's trait and its answer, quoted:
 ```
@@ -249,12 +250,12 @@ symbols: intern every constant and every linked language's fixed names into one 
 `plan` over the whole lowered plan with that layer (shapes, gates, prepared kernels, bound tests, compiled patterns:
 rows 21, 22, 30, 32, 41 in operators' sheet); then, per rule and per language, `RuleReads` from the plan's demands and
 the language's `Supply`. Nothing is filled later: no `OnceLock`, no `Mutex`, no `Rc` (row 13).
-[ADV] In calls, with the drafted signatures: `ParseUseCase::parse(&PackTexts)` per pack (it takes owned texts, so load
-copies each pack's texts once: a few hundred strings per call, off every per-file path); `LowerUseCase::lower` once
+[ADV] In calls, with the drafted signatures (DOMAIN 28 Nov: the interfaces renamed `Parse`, `Lower`, `Prepare`, methods kept): ryoql's parse per pack (it takes owned texts, so load
+copies each pack's texts once: a few hundred strings per call, off every per-file path); `Lower::lower` once
 over every pack, building plan's `PackRule { rule, program, role }` from `RuleSource.rule`/`.role` and plan's
-`RuleContext` from the rules' `parameters` and `observes`; `LowerUseCase::logical(&plan)`; a `Dictionary` from
+`RuleContext` from the rules' `parameters` and `observes`; `Lower::logical(&plan)`; a `Dictionary` from
 `FrozenDictionary::default().layer()`, the linked languages' `KindVocabulary.fixed` reserved first, then
-`PrepareUseCase::prepare(&logical, &mut dictionary)`; each `CrossingKey.text` of every cut interned (`crossings`); `freeze`.
+`Prepare::prepare(&logical, &mut dictionary)`; each `CrossingKey.text` of every cut interned (`crossings`); `freeze`.
 What load needs from those calls that their sheets do not yet give (adversarial-review.md, "Needs other sheets"):
 plan's `lower` over several packs into one plan; `unknown_kind` per rule, not per plan; `logical` saying which
 `Relation` each `RelationInput` is and that a plan step's number is its `PlanNodeId` and a rule's position its
@@ -266,7 +267,7 @@ plan's `lower` over several packs into one plan; `unknown_kind` per rule, not pe
   and `Vocabulary` (a language's fixed names), which the tip checks where the language is linked (`CheckedNames` in
   the language's `base_words`; symbols sheet section 3), so it is not load's.
 - **Generic, not `dyn`.** Load is crossed once per call, so `dyn` would cost nothing measurable; generics are used
-  anyway so the three handed use cases are the edge's choice fixed at compile time, as the owner's rule asks.
+  anyway so the three handed interfaces are the edge's choice fixed at compile time, as the owner's rule asks.
 
 ### 5b. What a caller hands in
 `LoadRequest { packs, hosted, languages }`.
@@ -401,6 +402,38 @@ let outputs = registry.identify(&projections, cut);  @2a207464c:crates/ryo/crate
 | B133 | `LoadUseCase` and 9 types used here (quoted in 5a, 5d) | trait and `LoadedRules`, `RefusedRule`, `Programs` carried, changed |
 | draft | **33** (+10 variants, +5 impl lines) [OWNER 28 Nov no Option: +`reads_unclaimed`, +`input_unclaimed`; ADV: -`ObservedInput`, -`Producer`, -5 refusal variants, +`Plan`, +`crossings`, +`BoundCrossing`, +`BoundKey`, +`CrossingOutput`, +`TreeNeed::Render`] | |
 
+### 5h. Domain pattern (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107)
+`PATTERN.md` and `domain-interfaces.md` section 8 applied; tm-violations rows V20, V45, V81 resolved. No type is added or
+dropped and no signature changes shape; every change is a name or a place:
+- **`LoadUseCase` -> `Load`** (`load/interface.rs`, V20). A domain crate names no `*UseCase` (import-directions); a concept's
+  interface is the UpperCamelCase of its directory with no kind suffix (kind-suffix 0.2.0, kind `concept`). `load` keeps
+  its signature. Why this shape: crossed once per lint call (callers: inbound/lint, the SDK); a fixture is the real
+  `LoadService` over one rule's text (pure, milliseconds) or a three-line wrapper refusing a named rule; a second backend
+  is a load that hands back the previous call's `Programs` when the texts and linked languages are unchanged (warm
+  re-lint); no `Option` (a refusal is a `RefusedRule`, a missing source `InputSource::Absent`).
+- **`LoadUseCaseImpl<P, L, O>` -> `LoadService<P, L, O>`** (`load/service.rs`, V45), `new(P, L, O)` kept. Collaborators are
+  type parameters bounded by domain interfaces (concept 0.2.0 `service-shape`): ryoql's `Parse`, plan's `Lower`,
+  operators' `Prepare`. The impl is `impl<P: Parse, L: Lower, O: Prepare + Send> Load for LoadService<P, L, O>`: ryoql's
+  `Parse` is now `Send + Sync` (domain-interfaces.md section 0), so `P` loses its extra bound; `Prepare` stays `Sync` only,
+  so `O: Send` stays (adversarial-review.md N1). No `dyn` (`static-domain-interfaces`).
+- **`Programs` is a value** (`load/programs/value.rs`, V81): one struct with private fields and its ten reads as inherent
+  methods (`accepted`, `emit`, `cut`, `crossings`, `reads`, `reads_unclaimed`, `input`, `input_unclaimed`, `plan`,
+  `symbols`), `Clone` (shares) and `Debug`. It is an aggregate: built only by `LoadService::load` through a `pub(crate)`
+  construction in the same file, never by a caller (the `compile_fail` doctest of section 6). Not an interface: a second
+  implementation would be a cached or shipped prepared set, which the owner rejected ("we aren't precompiling"); every
+  caller's test gets the real one from `Load`.
+- **Every other type in `load/types.rs`**: the request (`LoadRequest`, `PackSource`, `RuleSource`, `Parameter`,
+  `LinkedLanguage`, `RelationSupply`, `Supply`, `DeclaredRelation`, `LanguageNumber`) and the answer (`LoadedRules`,
+  `RefusedRule`, `RuleRefusal` with its `Display` and `Error` impls, `RuleReads`, `FilledRead`, `TreeNeed`, `InputSource`,
+  `BoundEmit`, `BoundCrossing`, `BoundKey`, `CrossingOutput`): plain data, public fields, no inherent impl. `RuleRefusal`
+  stays in `types.rs`, not `errors.rs`: it is a rule's refusal carried in the answer, not the concept's failure (`load`
+  has none, so the concept has no `errors.rs`).
+- **The root** (`src/lib.rs`) is `mod load;` and the flat `pub use` of the 23 items (api.txt's root block), so every
+  caller's `ryo_programs::Programs`, `ryo_programs::LoadRequest` and the rest keep resolving; only the two renamed names
+  move (summary.md, "Callers to update").
+- **Enforced by** the `domain-programs` entry (spec `idiomatic.arch/domain@0.1.0`, `contracts = []`, `item-trait = []`),
+  which replaces the planned nu-hex entry; no collection, no contract concept, no constant (no `const fn` caller).
+
 ### 5s. System review (SYS 28 Nov)
 - `Programs::input(RelationInput, LanguageNumber) -> InputSource` with `Filled(Relation)`, `Named(RelationName)`,
   `Project(RelationName)`, `Hosted(HostedNumber)`, `Absent`: resolved at load, per linked language, from plan's
@@ -416,11 +449,28 @@ let outputs = registry.identify(&projections, cut);  @2a207464c:crates/ryo/crate
 No bare primitive, `Option` or `Arc` is left in a public line.
 
 - `LinkedLanguage.supplies: Vec<RelationSupply>` with `RelationSupply { relation, supply }` in place of `Vec<(Relation, Supply)>` (V6).
-- Rows V20 (root re-export of `LoadUseCase`), V45 (`LoadUseCaseImpl<P, L, O>`) and V81 (`Programs`' inherent calls) of tm-violations.md are PENDING: logic-crate pattern; the listing keeps its shape for them.
+- Rows V20 (root re-export of `LoadUseCase`), V45 (`LoadUseCaseImpl<P, L, O>`) and V81 (`Programs`' inherent calls) of tm-violations.md: resolved by the domain pattern (5h): `Load`, `LoadService<P, L, O>`, `Programs` a value.
 
-**Files (TM 28 Nov).** Pending: owner, 28 Nov, "for the logic only crates we need to have a tiny set of design primitives";
-this crate is one of the eight logic-only crates, whose file layout and the rows that depend on it (use-case, port, interface and
-import-direction rules, placement of types) a separate pass decides. Nothing here is placed in nu-hex folders.
+**Files (DOMAIN 28 Nov).** The concept tree (`PATTERN.md`; files named only by primitive; spec `idiomatic.arch/domain@0.1.0`):
+```
+crates/domain/idiomatic-sh-ryo-programs/src/
+├── lib.rs                        mod load; the flat pub use of the 23 listed items
+├── load.rs                       pub mod interface; pub mod service; pub mod types; pub mod programs; #[cfg(test)] mod service_test;
+└── load/
+    ├── interface.rs              pub trait Load: Send + Sync { fn load(&self, LoadRequest<'_>) -> LoadedRules; }
+    ├── service.rs                pub struct LoadService<P, L, O>; new; impl<P: Parse, L: Lower, O: Prepare + Send> Load for it
+    ├── service_test.rs           the restated and missing load rows of section 6
+    ├── types.rs                  LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, RelationSupply, Supply,
+    │                             DeclaredRelation, LanguageNumber, LoadedRules, RefusedRule, RuleRefusal, BoundCrossing,
+    │                             BoundEmit, BoundKey, CrossingOutput, FilledRead, RuleReads, InputSource, TreeNeed
+    ├── programs.rs               pub mod value; #[cfg(test)] mod value_test;
+    └── programs/
+        ├── value.rs              pub struct Programs (private fields): accepted, emit, cut, crossings, reads, reads_unclaimed,
+        │                         input, input_unclaimed, plan, symbols; Clone (shares), Debug; pub(crate) construction for load
+        └── value_test.rs         Send + Sync assertion; two loads give equal reads; nothing changes after load
+```
+No `errors.rs` (load is infallible), no `constants.rs`, no `collections/`, no `fixtures/` (no contract concept; callers
+take the real `LoadService`). Nothing in `inbound/`, `outbound/`, `application/` or `domain/` folders (`no-hex-folders`).
 
 ## 6. Proof it brings
 | Proof | Source | Fate |

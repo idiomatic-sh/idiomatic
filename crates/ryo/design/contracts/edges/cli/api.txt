@@ -185,12 +185,14 @@ pub fn ryo_cli::cases::run<I, V, E>(&[ryo_cli::cases::Case<I, V, E>], ryo_cli::c
 #               outbound::{check::factory::ryoql, judge::factory::plan}, ValidateRequest, ValidateReport, ValidateError}   inbound/validate
 # ryo_describe::{inbound::use_cases::{list_relations, describe_relation, list_operators, describe_operator}::*, OperatorCatalogPort,
 #               outbound::operator_catalog::factory::operators, requests, reports and errors}   inbound/describe
-# ryo_language::{LanguagePort, outbound::language::factory::linked}; ryo_operators::CatalogUseCaseImpl   composed by query validate and the operator commands
-# ryo_programs::LoadUseCaseImpl; ryo_ryoql::{CheckUseCaseImpl, ParseUseCaseImpl, syntax::winnow, catalog::language};
-# ryo_plan::LowerUseCaseImpl; ryo_operators::{PlanUseCaseImpl, RunUseCaseImpl, CompareUseCaseImpl}   (logic-only crates: names as drafted)
+# ryo_language::{LanguagePort, outbound::language::factory::linked}; ryo_operators::OperatorCatalogService   composed by query validate and the operator commands
+# ryo_programs::LoadService; ryo_ryoql::{CheckService, ParseService, SyntaxService}; ryo_relations::CatalogService (unit value);
+# ryo_plan::LowerService; ryo_operators::{PrepareService, RunService, CompareService}   (DOMAIN 28 Nov: the domain pattern's `<Dir>Service`s,
+#   each `new()` but relations' unit `CatalogService`; was `*UseCaseImpl`, `syntax::winnow`, `catalog::language`)
 # ryo_screen::inbound::use_cases::{prepare_screens::use_case::PrepareScreensUseCaseImpl, screen::use_case::ScreenUseCaseImpl};
 # ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl; ryo_project::inbound::use_cases::*::use_case::*   (composed by query run only)
-# ryo_relations::{location, Locatedness, UNLOCATED}; ryo_table::ByteSpan      domain/relations, domain/table (private use in output)
+# ryo_relations::{Cells, CellsService, Locatedness, UNLOCATED}; ryo_table::ByteSpan      domain/relations, domain/table (private use in output;
+#   DOMAIN 28 Nov: `location` is `Cells::location` on `CellsService`)
 # the nine languages' `linked() -> ryo_language::LanguageConnection`          languages sheet (drafted)
 
 # NO LONGER PUBLIC

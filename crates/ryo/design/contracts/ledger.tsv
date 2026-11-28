@@ -7,7 +7,7 @@ f4ae3bd802	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/audit/int
 f4ae3bd802	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/certify/interface.rs	5	CertifyUseCase	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
 f4ae3bd802	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/check_worker_request/interface.rs	5	CheckWorkerRequestUseCase	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
 f4ae3bd802	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/collect/interface.rs	5	CollectUseCase	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
-f4ae3bd802	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/compare/interface.rs	5	CompareUseCase	pub			domain/operators	carried-or-changed (see sheet)
+f4ae3bd802	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/compare/interface.rs	5	CompareUseCase	pub			domain/operators	carried-or-changed (see sheet); renamed Compare (DOMAIN 28 Nov)
 f4ae3bd802	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/measure/interface.rs	8	MeasureUseCase	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
 f4ae3bd802	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/measure_corpus/interface.rs	5	MeasureCorpusUseCase	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
 f4ae3bd802	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/operate/interface.rs	6	OperateUseCase	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
@@ -83,7 +83,7 @@ f4ae3bd802	execution_runtime	crates/ryo/crates/execution_runtime/src/outbound/fa
 f4ae3bd802	execution_runtime	crates/ryo/crates/execution_runtime/src/outbound/facts/types/fact_sources/value.rs	21	FactSource	pub			outbound/language	carried-or-changed (see sheet)
 f4ae3bd802	execution_runtime	crates/ryo/crates/execution_runtime/src/outbound/facts/types/fact_sources/value.rs	56	TreeSource	pub			outbound/language	replaced-by:ryo_language::FileFacts.tree / ryo_operators::PlanInputs::tree
 f4ae3bd802	execution_runtime	crates/ryo/crates/execution_runtime/src/outbound/observer/interface.rs	25	ObserverPort	pub			application/execute	replaced-by the ScanCounters value scan returns, summed by lint (execute decision 7, for the owner; SYS 28 Nov)
-f4ae3bd802	execution_runtime	crates/ryo/crates/execution_runtime/src/outbound/operators/interface.rs	19	OperatorsPort	pub			domain/operators	replaced-by:ryo_operators::RunUseCase
+f4ae3bd802	execution_runtime	crates/ryo/crates/execution_runtime/src/outbound/operators/interface.rs	19	OperatorsPort	pub			domain/operators	replaced-by:ryo_operators::Run (DOMAIN 28 Nov; was RunUseCase)
 f4ae3bd802	language	crates/ryo/crates/language/src/domain/answers/types.rs	27	Syntax	pub			outbound/language	carried-or-changed (see sheet)
 f4ae3bd802	language	crates/ryo/crates/language/src/domain/answers/types.rs	30	Manifest	pub			outbound/language	carried-or-changed (see sheet)
 f4ae3bd802	language	crates/ryo/crates/language/src/domain/answers/types.rs	38	ReadItem	pub			outbound/language	carried-or-changed (see sheet)
@@ -91,7 +91,7 @@ f4ae3bd802	language	crates/ryo/crates/language/src/domain/answers/types.rs	64	Vi
 f4ae3bd802	language	crates/ryo/crates/language/src/domain/answers/types.rs	112	Semantics	pub			outbound/language	carried-or-changed (see sheet)
 f4ae3bd802	language	crates/ryo/crates/language/src/domain/semantics/types.rs	10	SemanticSession	pub			outbound/language	carried-or-changed (see sheet)
 f4ae3bd802	language	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/expected.rs	271	ExpectedRow	pub			outbound/language	carried-or-changed (see sheet)
-f4ae3bd802	language	crates/ryo/crates/language/src/inbound/use_cases/parse/interface.rs	34	ParseUseCase	pub			domain/ryoql	carried-or-changed (see sheet)
+f4ae3bd802	language	crates/ryo/crates/language/src/inbound/use_cases/parse/interface.rs	34	ParseUseCase	pub			domain/ryoql	carried-or-changed (see sheet); renamed Parse (DOMAIN 28 Nov)
 f4ae3bd802	language	crates/ryo/crates/language/src/inbound/use_cases/parse/types.rs	145	ParseEngine	pub			outbound/language	carried-or-changed (see sheet)
 f4ae3bd802	language	crates/ryo/crates/language/src/inbound/use_cases/project/interface.rs	27	ProjectUseCase	pub			outbound/language	carried-or-changed (see sheet)
 f4ae3bd802	language	crates/ryo/crates/language/src/inbound/use_cases/project/types.rs	117	ManifestItem	pub			outbound/language	carried-or-changed (see sheet)
@@ -107,13 +107,13 @@ f4ae3bd802	operators	crates/ryo/crates/operators/src/domain/source_matches/types
 f4ae3bd802	operators	crates/ryo/crates/operators/src/domain/table_rows/types.rs	10	TableRowOutput	pub			domain/operators	carried-or-changed (see sheet)
 f4ae3bd802	operators	crates/ryo/crates/operators/src/domain/words/types.rs	3	WordOutput	pub			domain/operators	carried-or-changed (see sheet)
 f4ae3bd802	operators	crates/ryo/crates/operators/src/inbound/use_cases/plan/interface.rs	39	PlanUseCase	pub			domain/operators	carried-or-changed (see sheet)
-f4ae3bd802	operators	crates/ryo/crates/operators/src/inbound/use_cases/run/interface.rs	32	RunUseCase	pub			domain/operators	carried-or-changed (see sheet)
+f4ae3bd802	operators	crates/ryo/crates/operators/src/inbound/use_cases/run/interface.rs	32	RunUseCase	pub			domain/operators	carried-or-changed (see sheet); renamed Run (DOMAIN 28 Nov)
 f4ae3bd802	operators	crates/ryo/crates/operators/src/outbound/matching/interface.rs	9	MatchingPort	pub			domain/operators	carried-or-changed (see sheet)
 f4ae3bd802	query_language	crates/ryo/crates/query_language/src/inbound/use_cases/compile/interface.rs	8	CompileUseCase	pub			domain/ryoql	carried-or-changed (see sheet)
-f4ae3bd802	query_language	crates/ryo/crates/query_language/src/inbound/use_cases/describe/interface.rs	7	DescribeUseCase	pub			domain/ryoql	carried-or-changed (see sheet)
+f4ae3bd802	query_language	crates/ryo/crates/query_language/src/inbound/use_cases/describe/interface.rs	7	DescribeUseCase	pub			domain/ryoql	carried-or-changed (see sheet); renamed Describe (DOMAIN 28 Nov)
 f4ae3bd802	query_language	crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/interface.rs	8	TypecheckUseCase	pub			inbound/validate	carried-or-changed (see sheet)
-f4ae3bd802	query_language	crates/ryo/crates/query_language/src/outbound/catalog/interface.rs	7	CatalogPort	pub			domain/ryoql	carried-or-changed (see sheet)
-f4ae3bd802	query_language	crates/ryo/crates/query_language/src/outbound/syntax/interface.rs	9	SyntaxPort	pub			domain/ryoql	carried-or-changed (see sheet)
+f4ae3bd802	query_language	crates/ryo/crates/query_language/src/outbound/catalog/interface.rs	7	CatalogPort	pub			domain/ryoql	carried-or-changed (see sheet); removed DOMAIN 28 Nov: ryoql reads relations' Catalog (CheckService<S, C: Catalog>)
+f4ae3bd802	query_language	crates/ryo/crates/query_language/src/outbound/syntax/interface.rs	9	SyntaxPort	pub			domain/ryoql	carried-or-changed (see sheet); renamed Syntax (DOMAIN 28 Nov)
 f4ae3bd802	relations	crates/ryo/crates/relations/src/domain/relations/collections/relations/interface.rs	17	Sealed	pub			domain/relations	carried (sealing marker of its crate)
 f4ae3bd802	relations	crates/ryo/crates/relations/src/domain/relations/collections/relations/interface.rs	21	RelationsItem	pub			domain/relations	carried-or-changed (see sheet)
 f4ae3bd802	relations	crates/ryo/crates/relations/src/domain/relations/types.rs	260	RowWriter	pub			domain/relations	carried-or-changed (see sheet)
@@ -130,14 +130,14 @@ f4ae3bd802	operators	crates/ryo/crates/operators/src/domain/kept_room/types.rs	1
 f4ae3bd802	operators	crates/ryo/crates/operators/src/domain/kept_room/types.rs	79	Poolable	restricted			outbound/store	restated crate-internal in outbound/store over the size-class pool (store api.txt; SYS 28 Nov)
 f4ae3bd802	operators	crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/interface.rs	6	KernelsItem	restricted			domain/operators	named on sheet; fate to confirm in review
 f4ae3bd802	operators	crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/interface.rs	7	RewritesItem	restricted			domain/operators	named on sheet; fate to confirm in review
-f4ae3bd802	lang:css	crates/ryo/languages/css/src/outbound/syntax/interface.rs	8	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet)
+f4ae3bd802	lang:css	crates/ryo/languages/css/src/outbound/syntax/interface.rs	8	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet); renamed Syntax (DOMAIN 28 Nov)
 f4ae3bd802	lang:go	crates/ryo/languages/go/src/fixtures/projects.rs	51	Show	restricted			languages	carried (language-private)
 f4ae3bd802	lang:go	crates/ryo/languages/go/src/outbound/manifest_reading/interface.rs	8	ManifestReadingPort	restricted			languages	carried (language-private)
 f4ae3bd802	lang:go	crates/ryo/languages/go/src/outbound/notes/interface.rs	9	NotesPort	restricted			languages	carried (language-private)
-f4ae3bd802	lang:go	crates/ryo/languages/go/src/outbound/syntax/interface.rs	8	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet)
-f4ae3bd802	lang:html	crates/ryo/languages/html/src/outbound/syntax/interface.rs	8	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet)
-f4ae3bd802	lang:json	crates/ryo/languages/json/src/outbound/syntax/interface.rs	9	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet)
-f4ae3bd802	lang:markdown	crates/ryo/languages/markdown/src/outbound/syntax/interface.rs	9	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet)
+f4ae3bd802	lang:go	crates/ryo/languages/go/src/outbound/syntax/interface.rs	8	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet); renamed Syntax (DOMAIN 28 Nov)
+f4ae3bd802	lang:html	crates/ryo/languages/html/src/outbound/syntax/interface.rs	8	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet); renamed Syntax (DOMAIN 28 Nov)
+f4ae3bd802	lang:json	crates/ryo/languages/json/src/outbound/syntax/interface.rs	9	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet); renamed Syntax (DOMAIN 28 Nov)
+f4ae3bd802	lang:markdown	crates/ryo/languages/markdown/src/outbound/syntax/interface.rs	9	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet); renamed Syntax (DOMAIN 28 Nov)
 f4ae3bd802	lang:python	crates/ryo/languages/python/benchmarks/linters/ruff/engine_test/prepared_engine_test.rs	11	PreparedEngine	restricted			languages	carried (language-private)
 f4ae3bd802	lang:python	crates/ryo/languages/python/src/fixtures/projects.rs	55	Show	restricted			languages	carried (language-private)
 f4ae3bd802	lang:python	crates/ryo/languages/python/src/outbound/brace_format/interface.rs	5	BraceFormatSyntaxPort	restricted			languages	carried (language-private)
@@ -146,7 +146,7 @@ f4ae3bd802	lang:python	crates/ryo/languages/python/src/outbound/literal_expressi
 f4ae3bd802	lang:python	crates/ryo/languages/python/src/outbound/manifest_reading/interface.rs	10	ManifestReadingPort	restricted			languages	carried (language-private)
 f4ae3bd802	lang:python	crates/ryo/languages/python/src/outbound/module_context/interface.rs	5	ModuleContextPort	restricted			languages	carried (language-private)
 f4ae3bd802	lang:python	crates/ryo/languages/python/src/outbound/notes/interface.rs	9	NotesPort	restricted			languages	carried (language-private)
-f4ae3bd802	lang:python	crates/ryo/languages/python/src/outbound/syntax/interface.rs	8	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet)
+f4ae3bd802	lang:python	crates/ryo/languages/python/src/outbound/syntax/interface.rs	8	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet); renamed Syntax (DOMAIN 28 Nov)
 f4ae3bd802	lang:rust	crates/ryo/languages/rust/src/domain/refinements/collections/refinements/interface.rs	4	RefinementsItem	restricted			languages	carried (language-private)
 f4ae3bd802	lang:rust	crates/ryo/languages/rust/src/outbound/conditions/interface.rs	7	ConditionsPort	restricted			languages	carried (language-private)
 f4ae3bd802	lang:rust	crates/ryo/languages/rust/src/outbound/job_scheduling/interface.rs	5	JobSchedulingPort	restricted			languages	carried (rust language-private)
@@ -154,12 +154,12 @@ f4ae3bd802	lang:rust	crates/ryo/languages/rust/src/outbound/manifest/interface.r
 f4ae3bd802	lang:rust	crates/ryo/languages/rust/src/outbound/notes/interface.rs	9	NotesPort	restricted			languages	carried (language-private)
 f4ae3bd802	lang:rust	crates/ryo/languages/rust/src/outbound/pattern_matching/interface.rs	9	PatternMatchingPort	restricted			languages	carried (language-private)
 f4ae3bd802	lang:rust	crates/ryo/languages/rust/src/outbound/repository/interface.rs	14	RepositoryPort	restricted			languages	carried (language-private)
-f4ae3bd802	lang:rust	crates/ryo/languages/rust/src/outbound/syntax/interface.rs	61	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet)
-f4ae3bd802	lang:toml	crates/ryo/languages/toml/src/outbound/syntax/interface.rs	8	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet)
+f4ae3bd802	lang:rust	crates/ryo/languages/rust/src/outbound/syntax/interface.rs	61	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet); renamed Syntax (DOMAIN 28 Nov)
+f4ae3bd802	lang:toml	crates/ryo/languages/toml/src/outbound/syntax/interface.rs	8	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet); renamed Syntax (DOMAIN 28 Nov)
 f4ae3bd802	lang:typescript	crates/ryo/languages/typescript/src/outbound/embedded/interface.rs	7	EmbeddedPort	restricted			languages	carried (language-private)
 f4ae3bd802	lang:typescript	crates/ryo/languages/typescript/src/outbound/manifest_reading/interface.rs	9	ManifestReadingPort	restricted			languages	carried (language-private)
 f4ae3bd802	lang:typescript	crates/ryo/languages/typescript/src/outbound/notes/interface.rs	9	NotesPort	restricted			languages	carried (language-private)
-f4ae3bd802	lang:typescript	crates/ryo/languages/typescript/src/outbound/syntax/interface.rs	9	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet)
+f4ae3bd802	lang:typescript	crates/ryo/languages/typescript/src/outbound/syntax/interface.rs	9	SyntaxPort	restricted			domain/ryoql	carried-or-changed (see sheet); renamed Syntax (DOMAIN 28 Nov)
 2a207464c	cli	crates/ryo/cli/src/outcome/remedy.rs	40	Remedy	pub			edges/cli	carried
 2a207464c	cli	crates/ryo/cli/src/output.rs	87	Encoded	pub			edges/cli	carried
 2a207464c	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/account_defaults/interface.rs	6	AccountDefaultsUseCase	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
@@ -168,7 +168,7 @@ f4ae3bd802	lang:typescript	crates/ryo/languages/typescript/src/outbound/syntax/i
 2a207464c	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/certify/interface.rs	5	CertifyUseCase	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
 2a207464c	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/check_worker_request/interface.rs	5	CheckWorkerRequestUseCase	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
 2a207464c	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/collect/interface.rs	5	CollectUseCase	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
-2a207464c	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/compare/interface.rs	5	CompareUseCase	pub			domain/operators	carried
+2a207464c	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/compare/interface.rs	5	CompareUseCase	pub			domain/operators	carried; renamed Compare (DOMAIN 28 Nov)
 2a207464c	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/measure/interface.rs	8	MeasureUseCase	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
 2a207464c	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/measure_corpus/interface.rs	5	MeasureCorpusUseCase	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
 2a207464c	benchmark	crates/ryo/crates/benchmark/src/inbound/use_cases/operate/interface.rs	6	OperateUseCase	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
@@ -229,7 +229,7 @@ f4ae3bd802	lang:typescript	crates/ryo/languages/typescript/src/outbound/syntax/i
 2a207464c	language	crates/ryo/crates/language/src/domain/fillers/types.rs	157	Fillers	pub			outbound/language	carried
 2a207464c	language	crates/ryo/crates/language/src/domain/semantics/types.rs	10	SemanticSession	pub			outbound/language	carried
 2a207464c	language	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/expected.rs	271	ExpectedRow	pub			outbound/language	carried
-2a207464c	language	crates/ryo/crates/language/src/inbound/use_cases/parse/interface.rs	11	ParseUseCase	pub			domain/ryoql	carried
+2a207464c	language	crates/ryo/crates/language/src/inbound/use_cases/parse/interface.rs	11	ParseUseCase	pub			domain/ryoql	carried; renamed Parse (DOMAIN 28 Nov)
 2a207464c	language	crates/ryo/crates/language/src/inbound/use_cases/parse/named.rs	37	FileProject	pub			outbound/language	carried
 2a207464c	language	crates/ryo/crates/language/src/inbound/use_cases/parse/named.rs	74	NumberedFacts	pub			outbound/language	carried
 2a207464c	language	crates/ryo/crates/language/src/inbound/use_cases/parse/named.rs	99	FileRelations	pub			outbound/language	carried
@@ -243,10 +243,10 @@ f4ae3bd802	lang:typescript	crates/ryo/languages/typescript/src/outbound/syntax/i
 2a207464c	language	crates/ryo/crates/language/src/inbound/use_cases/walk/types.rs	30	FileVisit	pub			outbound/language	carried
 2a207464c	language	crates/ryo/crates/language/src/inbound/use_cases/walk/types.rs	98	WalkEngine	pub			outbound/language	carried
 2a207464c	matching	crates/ryo/crates/matching/src/inbound/use_cases/matching/interface.rs	10	MatchingUseCase	pub			domain/operators	carried
-2a207464c	query_language	crates/ryo/crates/query_language/src/inbound/use_cases/describe/interface.rs	7	DescribeUseCase	pub			domain/ryoql	carried
+2a207464c	query_language	crates/ryo/crates/query_language/src/inbound/use_cases/describe/interface.rs	7	DescribeUseCase	pub			domain/ryoql	carried; renamed Describe (DOMAIN 28 Nov)
 2a207464c	query_language	crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/interface.rs	9	TypecheckUseCase	pub			inbound/validate	carried
-2a207464c	query_language	crates/ryo/crates/query_language/src/outbound/catalog/interface.rs	7	CatalogPort	pub			domain/ryoql	carried
-2a207464c	query_language	crates/ryo/crates/query_language/src/outbound/syntax/interface.rs	9	SyntaxPort	pub			domain/ryoql	carried
+2a207464c	query_language	crates/ryo/crates/query_language/src/outbound/catalog/interface.rs	7	CatalogPort	pub			domain/ryoql	carried; removed DOMAIN 28 Nov: ryoql reads relations' Catalog (CheckService<S, C: Catalog>)
+2a207464c	query_language	crates/ryo/crates/query_language/src/outbound/syntax/interface.rs	9	SyntaxPort	pub			domain/ryoql	carried; renamed Syntax (DOMAIN 28 Nov)
 2a207464c	relations	crates/ryo/crates/relations/src/domain/relations/collections/relations/interface.rs	18	Sealed	pub			domain/relations	carried (sealing marker of its crate)
 2a207464c	relations	crates/ryo/crates/relations/src/domain/relations/collections/relations/interface.rs	22	RelationsItem	pub			domain/relations	carried
 2a207464c	relations	crates/ryo/crates/relations/src/domain/relations/types.rs	261	RowWriter	pub			domain/relations	carried
@@ -258,19 +258,19 @@ f4ae3bd802	lang:typescript	crates/ryo/languages/typescript/src/outbound/syntax/i
 2a207464c	lang:rust	crates/ryo/languages/rust/tests/fixtures/relations/visibility/input.rs	12	Run	pub			languages	carried (language-private)
 2a207464c	benchmark	crates/ryo/crates/benchmark/src/outbound/engine/types/loaded_engine_session/value.rs	79	EngineExecution	restricted			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
 2a207464c	lang:css	crates/ryo/languages/css/src/outbound/syntax/adapters/cssparser/writer/interface.rs	7	Out	restricted			languages	carried (language-private)
-2a207464c	lang:css	crates/ryo/languages/css/src/outbound/syntax/interface.rs	7	SyntaxPort	restricted			domain/ryoql	carried
+2a207464c	lang:css	crates/ryo/languages/css/src/outbound/syntax/interface.rs	7	SyntaxPort	restricted			domain/ryoql	carried; renamed Syntax (DOMAIN 28 Nov)
 2a207464c	lang:go	crates/ryo/languages/go/src/domain/syntax/types.rs	53	Output	restricted			languages	carried (language-private)
 2a207464c	lang:go	crates/ryo/languages/go/src/fixtures/projects.rs	51	Show	restricted			languages	carried (language-private)
 2a207464c	lang:go	crates/ryo/languages/go/src/outbound/manifest_reading/interface.rs	8	ManifestReadingPort	restricted			languages	carried (language-private)
 2a207464c	lang:go	crates/ryo/languages/go/src/outbound/notes/interface.rs	9	NotesPort	restricted			languages	carried (language-private)
-2a207464c	lang:go	crates/ryo/languages/go/src/outbound/syntax/interface.rs	8	SyntaxPort	restricted			domain/ryoql	carried
+2a207464c	lang:go	crates/ryo/languages/go/src/outbound/syntax/interface.rs	8	SyntaxPort	restricted			domain/ryoql	carried; renamed Syntax (DOMAIN 28 Nov)
 2a207464c	lang:html	crates/ryo/languages/html/src/outbound/syntax/adapters/swc_html_parser/output.rs	9	Output	restricted			languages	carried (language-private)
-2a207464c	lang:html	crates/ryo/languages/html/src/outbound/syntax/interface.rs	7	SyntaxPort	restricted			domain/ryoql	carried
+2a207464c	lang:html	crates/ryo/languages/html/src/outbound/syntax/interface.rs	7	SyntaxPort	restricted			domain/ryoql	carried; renamed Syntax (DOMAIN 28 Nov)
 2a207464c	lang:json	crates/ryo/languages/json/src/outbound/syntax/adapters/jsonc_parser/interface.rs	9	Sink	restricted			languages	carried (language-private)
-2a207464c	lang:json	crates/ryo/languages/json/src/outbound/syntax/interface.rs	9	SyntaxPort	restricted			domain/ryoql	carried
+2a207464c	lang:json	crates/ryo/languages/json/src/outbound/syntax/interface.rs	9	SyntaxPort	restricted			domain/ryoql	carried; renamed Syntax (DOMAIN 28 Nov)
 2a207464c	lang:markdown	crates/ryo/languages/markdown/src/outbound/syntax/adapters/pulldown_cmark/interface.rs	8	Ops	restricted			languages	carried (language-private)
 2a207464c	lang:markdown	crates/ryo/languages/markdown/src/outbound/syntax/adapters/pulldown_cmark/interface.rs	17	Tree	restricted			languages	carried (language-private)
-2a207464c	lang:markdown	crates/ryo/languages/markdown/src/outbound/syntax/interface.rs	9	SyntaxPort	restricted			domain/ryoql	carried
+2a207464c	lang:markdown	crates/ryo/languages/markdown/src/outbound/syntax/interface.rs	9	SyntaxPort	restricted			domain/ryoql	carried; renamed Syntax (DOMAIN 28 Nov)
 2a207464c	lang:python	crates/ryo/languages/python/benchmarks/linters/ruff/engine_test/prepared_engine_test.rs	11	PreparedEngine	restricted			languages	carried (language-private)
 2a207464c	lang:python	crates/ryo/languages/python/src/domain/annotation_evaluation/service.rs	29	Shape	restricted			languages	carried (language-private)
 2a207464c	lang:python	crates/ryo/languages/python/src/domain/model/view/types.rs	15	ModelView	restricted			languages	carried (language-private)
@@ -281,7 +281,7 @@ f4ae3bd802	lang:typescript	crates/ryo/languages/typescript/src/outbound/syntax/i
 2a207464c	lang:python	crates/ryo/languages/python/src/outbound/manifest_reading/interface.rs	10	ManifestReadingPort	restricted			languages	carried (language-private)
 2a207464c	lang:python	crates/ryo/languages/python/src/outbound/module_context/interface.rs	5	ModuleContextPort	restricted			languages	carried (language-private)
 2a207464c	lang:python	crates/ryo/languages/python/src/outbound/notes/interface.rs	9	NotesPort	restricted			languages	carried (language-private)
-2a207464c	lang:python	crates/ryo/languages/python/src/outbound/syntax/interface.rs	9	SyntaxPort	restricted			domain/ryoql	carried
+2a207464c	lang:python	crates/ryo/languages/python/src/outbound/syntax/interface.rs	9	SyntaxPort	restricted			domain/ryoql	carried; renamed Syntax (DOMAIN 28 Nov)
 2a207464c	lang:rust	crates/ryo/languages/rust/src/domain/fields/service.rs	16	FieldTree	restricted			languages	carried (language-private)
 2a207464c	lang:rust	crates/ryo/languages/rust/src/domain/file_view/service.rs	31	Cell	restricted			languages	carried (language-private)
 2a207464c	lang:rust	crates/ryo/languages/rust/src/domain/refinements/collections/refinements/interface.rs	4	RefinementsItem	restricted			languages	carried (language-private)
@@ -291,11 +291,11 @@ f4ae3bd802	lang:typescript	crates/ryo/languages/typescript/src/outbound/syntax/i
 2a207464c	lang:rust	crates/ryo/languages/rust/src/outbound/notes/interface.rs	9	NotesPort	restricted			languages	carried (language-private)
 2a207464c	lang:rust	crates/ryo/languages/rust/src/outbound/pattern_matching/interface.rs	9	PatternMatchingPort	restricted			languages	carried (language-private)
 2a207464c	lang:rust	crates/ryo/languages/rust/src/outbound/repository/interface.rs	14	RepositoryPort	restricted			languages	carried (language-private)
-2a207464c	lang:rust	crates/ryo/languages/rust/src/outbound/syntax/interface.rs	61	SyntaxPort	restricted			domain/ryoql	carried
+2a207464c	lang:rust	crates/ryo/languages/rust/src/outbound/syntax/interface.rs	61	SyntaxPort	restricted			domain/ryoql	carried; renamed Syntax (DOMAIN 28 Nov)
 2a207464c	lang:rust	crates/ryo/languages/rust/src/outbound/syntax/interface.rs	66	Output	restricted			languages	carried (language-private)
 2a207464c	lang:rust	crates/ryo/languages/rust/src/outbound/syntax/interface.rs	82	SyntaxWalk	restricted			languages	carried (language-private)
 2a207464c	lang:toml	crates/ryo/languages/toml/src/outbound/syntax/adapters/toml_parser/writer/interface.rs	8	Sink	restricted			languages	carried (language-private)
-2a207464c	lang:toml	crates/ryo/languages/toml/src/outbound/syntax/interface.rs	8	SyntaxPort	restricted			domain/ryoql	carried
+2a207464c	lang:toml	crates/ryo/languages/toml/src/outbound/syntax/interface.rs	8	SyntaxPort	restricted			domain/ryoql	carried; renamed Syntax (DOMAIN 28 Nov)
 2a207464c	lang:typescript	crates/ryo/languages/typescript/src/domain/shapes/service.rs	66	Sink	restricted			languages	carried (language-private)
 2a207464c	lang:typescript	crates/ryo/languages/typescript/src/domain/syntax/reading.rs	8	Syntax	restricted			outbound/language	carried
 2a207464c	lang:typescript	crates/ryo/languages/typescript/src/domain/syntax/reading.rs	40	Interner	restricted			languages	carried (language-private)
@@ -303,4 +303,4 @@ f4ae3bd802	lang:typescript	crates/ryo/languages/typescript/src/outbound/syntax/i
 2a207464c	lang:typescript	crates/ryo/languages/typescript/src/outbound/manifest_reading/interface.rs	9	ManifestReadingPort	restricted			languages	carried (language-private)
 2a207464c	lang:typescript	crates/ryo/languages/typescript/src/outbound/notes/interface.rs	9	NotesPort	restricted			languages	carried (language-private)
 2a207464c	lang:typescript	crates/ryo/languages/typescript/src/outbound/syntax/adapters/oxc_parser/output.rs	21	Output	restricted			languages	carried (language-private)
-2a207464c	lang:typescript	crates/ryo/languages/typescript/src/outbound/syntax/interface.rs	9	SyntaxPort	restricted			domain/ryoql	carried
+2a207464c	lang:typescript	crates/ryo/languages/typescript/src/outbound/syntax/interface.rs	9	SyntaxPort	restricted			domain/ryoql	carried; renamed Syntax (DOMAIN 28 Nov)

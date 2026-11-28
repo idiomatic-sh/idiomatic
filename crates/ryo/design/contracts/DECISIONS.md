@@ -10,21 +10,21 @@ One section per crate, copied from its one-page summary. My pick is in bold. Say
    final, as relations decision 3 picks**: the measurement did not touch typed cells, every listing already names
    `ryo_relations::FileId`/`NodeId`, and this crate keeps `CellWord` and `CellKind` only.
 4. The packed form and opening a tree. Made 28 Nov (owner: make it now): **opening a tree is `ryo_tree::FileTree::writer`
-   (no port line)**. Measured at the gate: `lend` and the packed reader at +0.2% instructions or less on fastapi and
+   (no table line)**. Measured at the gate: `lend` and the packed reader at +0.2% instructions or less on fastapi and
    dagster against build 139, row 18's peak 1,510.0 MiB and 58,324,039 retained bytes held.
 5. The crate held two things, tables and the tree. Made 28 Nov (owner: make it now): **split; the tree is
    `domain/tree`**, so a tree change never reopens the measured table contract.
+
+(The interface's name, its file layout and `column_number`'s home are settled by the domain pattern, PM 28 Nov; not yours to decide.)
 
 ## 2. domain/tree
 
 1. Is the tree its own crate? Made 28 Nov (owner: make it now): **yes, `domain/tree`, second in the domain order.**
 2. Where does the concrete tree live? Made 28 Nov (owner: make it now): **here (`FileTree`, `FileTreeWriter`,
    `KindSet`), not in the store**: one layout, no pool; the language no longer imports the store.
-3. Keep `TreeRead`/`TreeWrite` as traits with one production implementor? Made 28 Nov (owner: make it now): **yes**:
-   operators and the screen stay generic and their tests hand a small tree.
-4. The tree words relations held. Made 28 Nov (owner: make it now): **eleven of them, `ChildOrdinal` and `NodeColumn` are here;
+3. The tree words relations held. Made 28 Nov (owner: make it now): **eleven of them, `ChildOrdinal` and `NodeColumn` are here;
    `Half` (half a cell word) goes to `table`.**
-5. `is_token -> bool`, `kind_codes -> &[u16]`, `KIND_LIMIT: usize`, and two calls with no line. Made 28 Nov (owner:
+4. `is_token -> bool`, `kind_codes -> &[u16]`, `KIND_LIMIT: usize`, and two calls with no line. Made 28 Nov (owner:
    make it now): **`form_of -> ElementForm`, `&[KindBits]`, `Count`; `acceptance_of` and `enter_implied_node` added.**
 
 ## 3. domain/symbols
@@ -42,7 +42,7 @@ One section per crate, copied from its one-page summary. My pick is in bold. Say
 5. What findings keep after a worker ends. Today: a lock-guarded store written while workers run. **A small frozen
    dictionary of only the texts the kept findings name**: no lock, and memory does not grow with the workspace.
 
-**Full detail for a builder:** `sheet.md` (477 lines) and `api.txt` (112 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` (542 lines) and `api.txt` (134 lines). You don't need them to decide.
 
 ## 4. domain/relations
 
@@ -51,59 +51,45 @@ One section per crate, copied from its one-page summary. My pick is in bold. Say
    `NO_SYMBOL`, `TextHash`, `Rows` and `RowWriter` here.**
 2. How rows come about (form, extent, size, keys) is catalog knowledge, which a plan needs when rules load.
    **Keep it all here; derive `is_key` from the form, never from `KEYS`** (that would mark 11 shared columns unique).
-3. The typed cells (`Value`, `FileId`, `NodeId`, the cross-file `Name`, ..) were waiting on the table spike. Made 28 Nov
-   (owner: make it now): **own them here, final**; the table keeps `CellWord` and `CellKind` only.
-4. `capability_relation` and `is_declaring` were deleted at the tip because nothing called them. **Restore both from
+3. `capability_relation` and `is_declaring` were deleted at the tip because nothing called them. **Restore both from
    main**, with the round-trip test.
-5. Twelve tree words (`Flags`, `Extent`, `Expanded`, ..) are not the catalog. Made 28 Nov (owner: make it now):
-   **eleven and `ChildOrdinal` to `domain/tree`; `Half` (half a cell word) to `table`.** This crate imports `tree`.
-6. Every public `Option` is gone: eleven lines became named answers (`FactForm` carries extent and size;
-   `RelationLookup`, `ColumnLookup`, `KindColumn`, `RelationPromise`, `SymbolMeaning`). **Take them as drafted.**
+
+(Settled and dropped from this list: the typed cells live here and the tree words went to `tree`, both made 28 Nov; no
+`Option`, owner 28 Nov; the concepts, interfaces and services, domain-interfaces.md section 4.)
 
 ## 5. domain/operators
 
 1. Is `run` generic over the store, with the store living in the worker's buffers? **Yes**: no table type in the
    contract, no indirect call per input, tables freed on the worker that made them.
 2. Are the two calls the whole contract, with shape, gate and screening as reads of the prepared plan? **Yes**, plus
-   the catalog (describe) and one compare call for ryoql's kind check, which execute nothing.
-3. The first call is `plan`, beside a crate also called `plan`. **Rename to `PrepareUseCase::prepare` and
-   `PreparedProgram`**. Made 28 Nov (owner: make it now): renamed on every listing.
-4. The `derived` crate (ordering and views for three operators). **Fold it into those operators**, carrying its three
+   the catalog and one compare call for plan's kind check, which execute nothing.
+3. The `derived` crate (ordering and views for three operators). **Fold it into those operators**, carrying its three
    promises as tests; the fault gets two typed cases instead of naming another crate.
-5. Operators no longer import the relation catalog; the `plan` crate numbers relations. Made 28 Nov (owner: make it
-   now): **the tree's column list (`NodeColumn`) moved down into `domain/tree`** beside `TreeRead`; no copy here.
-6. `PlanInputs::roots`: nothing in the new design reads it; the tree input gives the same rows. Made 28 Nov (owner:
-   make it now): **replaced by the tree input**; `roots`, `Candidates` and `project`'s empty version are gone.
+4. `RewritesItem` (main's plan-time rewrites), which the domain design does not place: **`prepare/collections/rewrites/`**,
+   the concept that runs them.
+
+Settled and dropped from this list: the `prepare`/`PreparedProgram` rename, `NodeColumn` in `domain/tree`, `roots`
+replaced by the tree input (all made 28 Nov), and the interface names, services and catalog methods (domain pattern).
 
 ## 6. domain/ryoql
 
-1. The older lowering (5,625 lines) is a second lowering beside the plan's, but today it is the only source of the
-   33 refusals that point at a place in the text. **Keep it private for this build, for those refusals only; one
-   tracked bead adds places to the plan's refusals and deletes it.** If you rule "no half-way state", that bead joins
-   this build.
-2. Where the validate report and the kind check go: in ryoql they make a loop with `plan`. **Both go to `plan`;
-   the glob/prefix/regex comparison goes to `operators`; only "where is this word written" (`locate`) stays here.**
-3. Should parsing for the lint path be ryoql's own use case instead of the executor parsing for itself? **Yes,
-   `ParseUseCase` with two calls, so the caller keeps one catalog's answer for the whole round, as today.**
-4. `read_root` and "modules already parsed" in the request have no caller today, but they are the room to stop
+1. `read_root` and "modules already parsed" in the request have no caller today, but they are the room to stop
    re-parsing 410 rule texts at Python start-up (64 ms). **Keep both. And, by your "no optional" rule, not as a field
    that is empty when absent: two calls, `check(query)` and `check_parsed(query, &modules)`.**
-5. Which crate owns the request's declared inputs. **Hosted relations to `relations`; observations and the request
-   itself to ryoql.**
+
+Settled by the design and no longer asked: the older lowering (deleted; its typed checks are plan's), where the validate
+report and kind check go (plan), `Parse` as its own concept, and who owns the request's inputs (applied).
 
 ## 7. domain/plan
 
-1. Who decides which steps run per file and what crosses? Today the executor works it out late, untested; the old
-   design had the planner do it. **The plan decides it when rules load, with operators telling it a step's output
-   columns without running it.** The biggest memory gain on record (dagster 1,245 → 477 MiB) rests on this.
-2. Who owns the list of operators and the plan's name? **Operators owns the one list of operator calls and their
-   arguments; plan owns `Plan`, `PlannedRule` and `Cut`** (`FinishPlan` is renamed `Plan`).
-3. Who builds the `query validate` report? **`plan` answers only the step count or the refusal; the validate command
-   assembles the report** from the query check and this count. The kind word lists move down to `relations`.
-4. Which old tests come back? **Main's 20 kind-check rows and 8 cut rows, restated against the new plan, plus a new
-   test of the cut; main's tests of its deleted optimizer are recorded as not carried.**
-5. The cut must know which columns each reader reads (a filter, a tree step, an anti-join). Made 28 Nov (owner: make it now): **plan matches
-   those few operator kinds itself**, as its passes already do; operators gains no per-call read for it.
+1. Who decides which steps run per file and what crosses? **The plan decides it when rules load, with operators telling
+   it a step's output columns without running it.** The biggest memory gain on record (dagster 1,245 → 477 MiB) rests on this.
+2. Who builds the `query validate` report? **`plan` answers only steps, headings or the refusal; the validate command
+   assembles the report.**
+3. Which old tests come back? **Main's 20 kind-check rows and 8 cut rows, restated, plus a new test of the cut; main's
+   tests of its deleted optimizer are recorded as not carried.**
+4. The computed-column stop (design-ryoql-lowering.md A): **type computed columns and keep checking**; up to 694 mutant
+   oracle rows change from accepted to refused.
 
 ## 8. domain/programs
 

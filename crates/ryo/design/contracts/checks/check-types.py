@@ -8,6 +8,13 @@ ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.
 DEF = re.compile(r"^\s*pub (?:struct|enum|trait|type|union) ((?:[A-Za-z0-9_]+::)*)([A-Z][A-Za-z0-9_]*)")
 owners = collections.defaultdict(set)
 HEX = re.compile(r"^ryo[a-z_]*::(inbound|outbound)::([a-z_][a-z0-9_]*::)+$")
+# DOMAIN 28 Nov (bead .107, PATTERN.md): a domain crate's line shows its concept directory and primitive file
+# (`ryo_tree::tree_read::interface::TreeRead`, `ryo_tree::tree_read::file_tree::value::FileTree`,
+# `ryo_ryoql::check::service::CheckService`), so that path defines too; src/lib.rs re-exports it flat, so it is
+# also nameable as `ryo_x::Name`.
+PRIMITIVES = "interface|service|types|value|constants|errors|item"
+CONCEPT = re.compile(r"^ryo[a-z_]*::([a-z_][a-z0-9_]*::)+(" + PRIMITIVES + r")::$")
+CONCEPT_ITEM = re.compile(r"^\s*pub (?:struct|enum|trait|type|union|const|static|fn|macro) (ryo_[a-z_]+)::(?:[a-z_][a-z0-9_]*::)+(?:" + PRIMITIVES + r")::([A-Za-z_][A-Za-z0-9_]*)\b")
 for dirpath, _, files in os.walk(ROOT):
     if "api.txt" not in files or "/inputs" in dirpath: continue
     rel = os.path.relpath(dirpath, ROOT)
@@ -18,7 +25,7 @@ for dirpath, _, files in os.walk(ROOT):
             section = line.upper(); continue
         m = DEF.match(line)
         # a top-level definition is crate::Name; crate::Enum::Variant and Trait::Assoc are not definitions
-        if m and "NO LONGER PUBLIC" not in section and (m.group(1).count("::") == 1 or HEX.match(m.group(1))): owners[m.group(2)].add(rel)
+        if m and "NO LONGER PUBLIC" not in section and (m.group(1).count("::") == 1 or HEX.match(m.group(1)) or CONCEPT.match(m.group(1))): owners[m.group(2)].add(rel)
 fails = 0
 # second pass (review B1): every ryo_<crate>::Name a listing names must be defined, top level, by some listing
 REF = re.compile(r"\b(ryo_[a-z_]+(?:::(?:inbound|outbound)(?:::[a-z_][a-z0-9_]*)+)?)::([A-Z][A-Za-z0-9_]*)\b")
@@ -36,6 +43,8 @@ for dirpath, _, files in os.walk(ROOT):
         if u and lib: tops.add((lib, u.group(1)))
         m = re.match(r"^\s*pub (?:struct|enum|trait|type|union|const|static|fn|macro) (ryo_[a-z_]+(?:::(?:inbound|outbound)(?:::[a-z_][a-z0-9_]*)+)?)::([A-Za-z_][A-Za-z0-9_]*)\b", line)
         if m: tops.add((m.group(1), m.group(2)))
+        c = CONCEPT_ITEM.match(line)
+        if c: tops.add((c.group(1), c.group(2)))
 nowhere = collections.defaultdict(set)
 for dirpath, _, files in os.walk(ROOT):
     if "api.txt" not in files or "/inputs" in dirpath: continue

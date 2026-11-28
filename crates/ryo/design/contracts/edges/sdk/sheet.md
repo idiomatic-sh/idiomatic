@@ -174,9 +174,10 @@ re-exports from whom, or how `Linter` holds the composed use case; this part doe
 verbatim. What changes is inside: `Linter` holds one `ryo_lint::LintUseCaseImpl<..>` built in `new`. (ADV) Its field
 is a private type alias the SDK writes out, because `Linter` is not generic and a struct field cannot name a closure
 or an `impl Trait` return on stable Rust:
-- `Ld` = `LoadUseCaseImpl<ParseUseCaseImpl, LowerUseCaseImpl<CompareUseCaseImpl>, PrepareUseCaseImpl>` (programs over
-  ryoql, plan, operators; `ParseUseCaseImpl::new(Arc::new(syntax::winnow()))`);
-- `Sc` = `Screen`; `Ex` = `ScanUseCaseImpl<Screen, RunUseCaseImpl>`;
+- `Ld` = `LoadService<ParseService<SyntaxService>, LowerService<CompareService, CatalogService, OperatorCatalogService>, PrepareService>`
+  (programs over ryoql, plan, operators; `ParseService::new(SyntaxService::new())`, `LowerService::new(CompareService::new(),
+  ryo_relations::CatalogService, OperatorCatalogService::new())`; DOMAIN 28 Nov: every collaborator a type parameter, no `Arc<dyn ..>`);
+- `Sc` = `Screen`; `Ex` = `ScanUseCaseImpl<Screen, RunService>`;
 - `Pj` = `CrossFileUseCaseImpl<Languages, Arc<dyn SchedulerPort>>` (a second `Languages`: needs `Clone`, below);
 - `Cf` = two boxed closures (OWNER 28 Nov no Option, 5s), `Co` = `ryo_corpus::CorpusAdapter`: `disk_corpus` over
   `factory::ignore` (skipping the languages' `skips()` and the cache directory beneath the root, main's `store_skip`)
@@ -257,8 +258,9 @@ failure is reported as the corpus's:
 `query::run` composes a `LintUseCaseImpl` over `Cache::None`, calls `rows(request, &ryo_lint::memory::sysinfo(memory))`
 once and returns the `RunReport` it answers, mapping a `LintError` to `RunError` (with an `Unrunnable` rule worded by
 validate through the same `refuse` part as `lint`, below): the tip's `rows::answer` and its shaping move to
-`LintUseCase::rows` (lint sheet decision 2). `query::validate` composes `ValidateUseCaseImpl::new(CheckUseCaseImpl::new(winnow, language catalog),
-LowerUseCaseImpl::new(CompareUseCaseImpl::new()), languages)`: validate keeps the language port (review B, "Language
+`LintUseCase::rows` (lint sheet decision 2). `query::validate` composes `ValidateUseCaseImpl::new(ValidatePorts { check: ryoql(CheckService::new(SyntaxService::new(),
+ryo_relations::CatalogService)), judge: plan(LowerService::new(..)), language: languages })` (each an `Arc`; DOMAIN 28 Nov), and
+`query::run` takes its headings from plan's `JudgedQuery.headings` (was ryoql's `Checked::Lowered.headings`, `query/run/schemas.rs:26`): validate keeps the language port (review B, "Language
 port"), and `Languages` implements it.
 (ADV) `Linter::lint` cannot ask validate after the call: `lint` moves the requests into `LintUseCase::lint`, so when
 `Unrunnable { id, .. }` comes back the rule's query and the request's host declarations are gone, and keeping them
@@ -319,7 +321,7 @@ the observation types under `query`); `ryo::cases`.
 - **Re-exports for the benchmarks (A3).** `ryo::languages::{SourcePath, PrimaryFileRole}`; `ryo::query::
   {ObservationBindingName, ObservationColumn}` (ryoql's one definition); `ryo::linter::CorpusListing`.
 - **Tastemaker's operator word.** `OperatorSummary.name` is the typed `OperatorName`; the adapter reads
-  `name.word()` (operators' new `OperatorName::word`) where it read `operator.name.0` (adapter.rs:200).
+  `catalog.word(name)` (operators' `OperatorCatalog::word` on `OperatorCatalogService`, re-exported as `ryo::operator::{OperatorCatalog, OperatorCatalogService}`; DOMAIN 28 Nov, was `name.word()`) where it read `operator.name.0` (adapter.rs:200).
 - **No Option, from the crates it re-exports (OWNER 28 Nov, reconcile).** `ryo::query::Attribution` (ryoql's
   `Located(QueryOrigin)` / `Unlocated`) is re-exported, since validate's `UnknownKind.origin` and `RefusedQuery.origin`
   hold it; `ryo::relation::ColumnWords` (describe's `AnyText` / `Closed(words)`) is re-exported for

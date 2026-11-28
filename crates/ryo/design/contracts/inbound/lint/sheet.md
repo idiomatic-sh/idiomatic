@@ -273,10 +273,11 @@ function and keep `Box<dyn LintUseCase>`: one indirect call per `lint` call (ADV
    with no kept scope reads nothing here, so a cold run reads each file once, inside step 6 (ADV 28 Nov).
 3. Once per call: the rules of every remaining request, deduplicated by text, parameters and observations, become ONE
    `ryo_programs::LoadRequest` (one `PackSource` per module catalog, `RyoQlQuery::modules()`; `RuleSource.rule`, `.role`
-   and `.observes` with plan's types; the requests' host declarations merged by name), and `LoadUseCase::load` runs once
+   and `.observes` with plan's types; the requests' host declarations merged by name), and `Load::load` runs once
    (rows 6, 8, 13). A refused rule refuses its request (`RuleRefusal` to `LintError`): `MissingParameter` from
    `RuleRefusal::Plan(PlanError::Unplanned(PlanLoweringError::NotGiven(..)))` (programs review), otherwise `Unrunnable
-   { id, reason }` with programs' sentence. The spanned wording the tip gets by calling the SDK's `validate`
+   { id, reason }` with programs' sentence; `RuleRefusal::Plan(PlanError::Refused(..))` (plan's typed checks, which ryoql's
+   `Checked::Deferred` used to carry; DOMAIN 28 Nov) is a new refusal at load and maps to `Unrunnable` the same way. The spanned wording the tip gets by calling the SDK's `validate`
    (entry.rs:200) is made by the SDK edge, which composes validate (validate sheet decision 3) (ADV 28 Nov).
 4. Once per language per call: `ScreenUseCase::prepare` with the language's `ScreenLanguage` (its `number`) (row 19);
    once per call `ScreenUseCase::prepare_unclaimed` for the files no language claims (OWNER 28 Nov no Option: was
@@ -301,10 +302,10 @@ function and keep `Box<dyn LintUseCase>`: one indirect call per `lint` call (ADV
    through `CorpusPort::read` inside the job (SYS 28 Nov: always; step 2 never keeps bytes: it compares corpus `Stamp`s, hashes only a file whose stamp moved and drops the bytes at once, so memory never scales with the workspace, as the tip reads inside each shard's `visit`, X/check_session.rs:996; corpus review 1, cache N2) and `scan`, handing it `Handover::file()` (project's `FileHandover`, one file's intake into the job's `Handover`) as its
    `cross_file: &mut impl CrossFileSink<S>` (OWNER 28 Nov: execute's `scan` no longer returns `Carried`; a file with nothing
    that crosses calls none of the port's methods); decode the file's `FileAnswers` while the store
-   and `ScanScratch::symbols` are live (execute decision 5): one `TablePort::read` per answer table, one
+   and `ScanScratch::symbols` are live (execute decision 5): one `Tables::read` per answer table, one
    `TableRead::column` cursor per column, `ColumnRead::at` per cell, generic, no reader built per cell (the table spike's
    lesson, F8); then give that `FileHandover` to `CrossFileUseCase::receive` with the job's store and the worker's layer
-   (`ScanScratch::parts`), which packs its tables (`TablePort::pack`); `close`. What leaves the job is
+   (`ScanScratch::parts`), which packs its tables (`Tables::pack`); `close`. What leaves the job is
    plain data (findings, counters, unread) and the job's `Handover`, which holds `S::Packed` only, so nothing not `Send` leaves (ADV 28 Nov; SYS 28 Nov: table S3).
 7. Once: `CrossFileUseCase::run` over the workers' hand-overs with the same store opener `stores` (each cross-file job opens its own store; SYS 28 Nov), one `CrossFileRequest` per request with cross-file rules,
    its `project` `RequestProject::Read(population)` or `NotRead` (no rule reads a project relation) and each file a
@@ -395,7 +396,7 @@ the SDK's `query::run` and the command line's `query run` compose one the same w
 ### 5e. What stays private (and is the crate's body)
 
 The request-to-ordinal map and the per-file-version request lists; the decoding of answer tables into findings
-(subject and key columns from `Programs::emit`, Symbol cells through `DictionaryUseCase::text`); the parameter conversion
+(subject and key columns from `Programs::emit`, Symbol cells through `Lookup::text`); the parameter conversion
 to programs' `PlanConstant` (today `entry.rs:206`); the host-relation checks; the unread naming; the call-to-call state
 of decision 4; the clocks `print_measurement` prints; the tip executor's `ReportSelection` (one implementor,
 `Vec<usize>`), which becomes plain code in the report split (review D, ledger row 215); the shaping of `query run`'s
@@ -540,7 +541,7 @@ CROSSED: per request
   outbound. No inbound crate: lint answers a refused rule `Unrunnable` and the SDK edge asks validate for its spanned
   wording (today the session calls the SDK's `validate` itself, entry.rs:200, which in the tree would be an import
   between inbound crates; validate sheet decision 3). No
-  `store`: lint is generic over `S: TablePort` and the store is made by the closure the edge hands in. Outside crates:
+  `store`: lint is generic over `S: Tables` and the store is made by the closure the edge hands in. Outside crates:
   `sysinfo` (the memory adapter), `tracing` (the event); `rayon`, `blake3` and `ignore` leave lint (scheduler, cache,
   corpus). `ryoql` is imported for data only (`RyoQlQuery`, `RefusedQuery`, `ObservationName`).
 - **No layout word.** No `Table`, `cols`, `Batch`, `World`, `Live`, slot or `Rc` in a signature; answer tables stay

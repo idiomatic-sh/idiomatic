@@ -1,9 +1,10 @@
 # domain/table
 STATUS: drafted (28 Nov 2026; reviewed, not agreed). UNPROVEN until `domain/table/spike.md` records a pass.
 Revised after review.md (28 Nov): template headings and a CROSSED line, `TableFill::row` dropped (one `column` call per column, no per-row `dyn`), section 7 re-checked row by row against perf-gains.tsv with the aim-3 list, the false Asymptote claim replaced by the lock to add, the typed-cells question recorded for the spike, and the stale "no checks" notes rewritten.
-Adversarial review (28 Nov): the listing was the spike's variant A (+2.213% on dagster), so it now takes B's cursor and prepared shape and removes the three costs B left (a reader built per cell, the dedup read by cell, the writer's guessed room) with `Copy` readers that carry no shape, `TablePort::distinct` and a room on `write`; variant C must prove it (adversarial-review.md; changed passages are marked **ADV**).
-System review (28 Nov): this sheet now owns three things other sheets waited on: `TableFill::take` (the pooled column, settled once; rows 24, 25, 37), `TablePort::Packed` with `pack`/`lend` (the one sendable form of a table; rows 18, 23), and every tree call a reader or walker makes with the tree's own words moved down from the language, which breaks the language<->store cycle; `TableRead::Column` is renamed `Cursor` (section 5s; system-review.md).
+Adversarial review (28 Nov): the listing was the spike's variant A (+2.213% on dagster), so it now takes B's cursor and prepared shape and removes the three costs B left (a reader built per cell, the dedup read by cell, the writer's guessed room) with `Copy` readers that carry no shape, `Tables::distinct` and a room on `write`; variant C must prove it (adversarial-review.md; changed passages are marked **ADV**).
+System review (28 Nov): this sheet now owns three things other sheets waited on: `TableFill::take` (the pooled column, settled once; rows 24, 25, 37), `Tables::Packed` with `pack`/`lend` (the one sendable form of a table; rows 18, 23), and every tree call a reader or walker makes with the tree's own words moved down from the language, which breaks the language<->store cycle; `TableRead::Column` is renamed `Cursor` (section 5s; system-review.md).
 Made 28 Nov (owner: make it now; decision 7, system review O1): the tree is its own crate, `domain/tree`. Every tree line, word and passage that was here (5d, 5s S2, 5t, the tree rows of 7 and 11) is on `domain/tree/sheet.md` and `api.txt`; this sheet owns tables only. Typed cells (decision 4) and the packed form's price (decision 5) are settled below as Made / Measured at the gate.
+Domain pattern (28 Nov): the crate is one contract concept, `tables/`, whose interface `Tables` (was `TablePort`, its `Writer` now `+ TableFill`) the store implements, with `Shape` a value owning `column_number` and every name re-exported flat (section 5u).
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139).
 Read-only: `git show <rev>:<path>`. No checkout. Quotes are `@rev:path:line`.
@@ -54,7 +55,7 @@ agreed, and nothing here is proved: the whole part is UNPROVEN until `domain/tab
 (see decision 3 and Not checked).
 
 **The claim it starts from.** The plan's Appendix A §3.1 (`next/build/ports/stage2/contracts/PLAN.md:1061-1091`)
-drafts `TablePort`, `TableRead`, `TableWrite`, `TreeRead`, `TreeWrite` (the last two are `domain/tree`'s, Made 28 Nov). I checked each name against both
+drafts `TablePort` (`Tables` since DOMAIN 28 Nov, section 5u), `TableRead`, `TableWrite`, `TreeRead`, `TreeWrite` (the last two are `domain/tree`'s, Made 28 Nov). I checked each name against both
 revisions: `pub trait TablePort`, `pub trait TableRead` and `pub trait TableWrite` appear in **no** `.rs` file at
 either revision (`git grep -l` over `crates/ryo/*.rs` at both: no hit). So the three traits are `@new`, as the
 first draft said. `pub struct ColumnNumber` is likewise absent at both revisions: `@new` as a name, though it is
@@ -66,16 +67,19 @@ is `@new` and the word collides; see Not checked.
 ### 5a. What is handed in: the store's contract
 
 ```
-pub trait TablePort {                                                  @new
+pub trait Tables {                                                     @new (DOMAIN 28 Nov: was `Tables`)
     type Table: Clone;                               // ADV: opaque, a shared handle; a clone never copies cells
     type Reader<'t>: TableRead + Copy where Self: 't; // ADV: + Copy
     type Prepared;                                   // ADV: the spike's D2
-    type Writer: TableWrite<Table = Self::Table>;
+    type Writer: TableWrite<Table = Self::Table> + TableFill; // DOMAIN: + TableFill (section 5u)
+    type Packed: TableRead + Send + Sync + 'static;    // SYS: section 5s S3
     fn prepare(&mut self, shape: &Shape) -> Self::Prepared;                       // ADV: D2, once per step
     fn read<'t>(&self, table: &'t Self::Table) -> Self::Reader<'t> where Self: 't; // ADV: borrows the table only
     fn write(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::Writer;  // ADV: D2 plus the room
     fn distinct(&mut self, table: Self::Table) -> Self::Table;                    // ADV: rows as a set, per set
     fn release(&mut self, table: Self::Table);
+    fn pack(&mut self, table: &Self::Table) -> Self::Packed;                     // SYS: section 5s S3
+    fn lend(&mut self, packed: &Self::Packed) -> Self::Table;                    // SYS: section 5s S3
 }
 ```
 **ADV (28 Nov), why each changed line, from the failed spike (spike.md:135-146) and its code at 03bc6b2660.** These
@@ -170,7 +174,7 @@ Each line against what exists:
 - `cell()` is main's
   `pub fn cell(row: &[Value], index: ColumnIndex) -> Result<Value, RowsError> {`
   `@f4ae3bd802:crates/ryo/crates/values/src/domain/rows/service.rs:14` **without the `Result`**, because a
-  column number is checked once, by name, at prep (**ADV:** `column_number`, section 5e; the first draft said "at
+  column number is checked once, by name, at prep (**ADV:** `column_number`, `Shape::column_number` since DOMAIN 28 Nov, section 5e; the first draft said "at
   `write`", which returns no `Result`) and not per cell; and without `Value`, the 16-byte tagged cell
   (`pub enum Value {` `@f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:176`, with
   `const _: () = assert!(size_of::<Value>() == 16, "a cell is sixteen bytes");` at
@@ -274,12 +278,13 @@ lookup by name, `pub fn col(&self, name: &str) -> Result<usize, crate::check_ses
 `@2a207464c:crates/ryo/crates/executor/src/finish.rs:276` (`.col(` on 52 lines of the executor, by `git grep`, mostly
 inside the interpreter's step bodies), which leaves the table with the names: it
 becomes `pub fn column_number(shape: &Shape, name: NameText<'_>) -> Result<ColumnNumber, TableError>` (`@new` as a
-signature), and the variant carries the name, `NoSuchColumn { name: ColumnName }`.
+signature), and the variant carries the name, `NoSuchColumn { name: ColumnName }`. **DOMAIN 28 Nov:** the free function is
+the shape's own method, `Shape::column_number(&self, name: NameText<'_>)`, and `Shape` is a value (section 5u).
 
 ### 5f. How it is built
 
-Nothing, except **ADV:** `column_number`, one pure function over the logical `Shape`. No constructor. `outbound/store` implements `TablePort`; an edge
-builds the store and hands it in; callers are generic over `S: TablePort`, never `dyn`. That is the whole
+Nothing, except **ADV:** `column_number`, one pure function over the logical `Shape` (**DOMAIN:** `Shape::from` and `Shape::column_number`, the value's construction and its checked read, section 5u). No service, no constructor. `outbound/store` implements `Tables`; an edge
+builds the store and hands it in; callers are generic over `S: Tables`, never `dyn`. That is the whole
 reason the crate is in `domain` (plan §3.1: operators, in `domain`, cannot import `outbound/store`).
 
 ### 5g. What stops being public, and the counts
@@ -301,7 +306,7 @@ type and the translation between it and `CellKind`: one kind word survives, so `
 `pub struct ColumnsView<'a> {` `@f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:362`
 with `pub struct FactColumn(pub Vec<u64>);`
 `@f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:357` (replaced by
-`TablePort::Reader<'t>`, which is the store's own type and not a borrowed `&[FactColumn]`).
+`Tables::Reader<'t>`, which is the store's own type and not a borrowed `&[FactColumn]`).
 
 One crate-internal contract of main is replaced here (review.md section D, ledger "no-home" row):
 ```
@@ -323,7 +328,7 @@ Settled here once for every sheet (system-review.md S1-S3; lines tagged "SYS 28 
   row, and no fill allocates per file per column (rows 24, 25, 37). The language, the store and execute follow this
   line; execute's fill sink is the store's writer itself, so the copy of every column the adversarial review found
   (execute N7) is gone.
-- **S3, the sendable form.** `TablePort::Packed: TableRead + Send + Sync + 'static` (read in place on any thread, no store needed), `pack(&mut self, &Table) -> Packed` once per
+- **S3, the sendable form.** `Tables::Packed: TableRead + Send + Sync + 'static` (read in place on any thread, no store needed), `pack(&mut self, &Table) -> Packed` once per
   table that leaves a worker, `lend(&mut self, &Packed) -> Table` once per job per packed table. A worker's `Table`
   stays not `Send` (the store's pools are thread-local); only `Packed` crosses the scheduler. Project's `Handover`
   holds packed tables and its `run` opens one store per job; lint's `S` is not `Send` (store review S4, lint L7,
@@ -343,11 +348,51 @@ The listing's two `Option<` returns were tree reads (`decoded_of`, `property_of`
 No bare primitive, `Option` or `Arc` is left in a public line (owner: "no public contracts have plain types").
 
 - `Shape.columns: Vec<ShapeColumn>` with `ShapeColumn { name, kind }` in place of `Vec<(ColumnName, CellKind)>` (`no-bare-tuples`, V10); same order; a caller writes `ShapeColumn { name, kind }` where it wrote `(name, kind)`.
-- Rows V55 (`TablePort` has no adapter in its own crate) and V60 (its four handle traits beside it) of tm-violations.md are PENDING: logic-crate pattern; the listing keeps its shape for them.
+- Rows V55 (`TablePort` has no adapter in its own crate) and V60 (its four handle traits beside it) of tm-violations.md: resolved by the domain pattern (section 5u): `TablePort` is `Tables`, an interface of the contract concept `tables/`, not a port; the four handles are its handles under `kind-suffix` 0.2.0 and `interface-shape` 0.2.0.
 
-**Files (TM 28 Nov).** Pending: owner, 28 Nov, "for the logic only crates we need to have a tiny set of design primitives";
-this crate is one of the eight logic-only crates, whose file layout and the rows that depend on it (use-case, port, interface and
-import-direction rules, placement of types) a separate pass decides. Nothing here is placed in nu-hex folders.
+**Files (DOMAIN 28 Nov).** The concept tree (PATTERN.md; domain-interfaces.md section 1); every file is named by its
+primitive, the concept and the value are directories, and each module file beside one holds `mod` lines only:
+```
+crates/domain/idiomatic-sh-ryo-table/src/
+├── lib.rs                     `pub mod tables;` and the flat `pub use` of the 20 names on api.txt's root section
+├── tables.rs                  `pub mod interface; pub mod types; pub mod errors; pub mod shape;` `#[cfg(feature = "fixtures")] pub mod fixtures;`
+└── tables/                    contract concept: outbound/store's `Store` implements `Tables`; no service.rs
+    ├── interface.rs           Tables; its handles TableRead, ColumnRead, TableWrite, TableFill (no default bodies)
+    ├── types.rs               ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, Half, NameText, Offset,
+    │                          Position, RowCount, RowNumber, ShapeColumn
+    ├── errors.rs              TableError
+    ├── shape.rs               `pub mod value;` `#[cfg(test)] mod value_test;`
+    ├── shape/
+    │   ├── value.rs           Shape: `From<Vec<ShapeColumn>>`, `columns`, `column_number`
+    │   └── value_test.rs      main's `a_column_past_the_row_is_refused`, restated by name (section 6d)
+    ├── fixtures.rs            `pub mod contract;` and the reference store over one `Vec<CellWord>` per column
+    └── fixtures/
+        └── contract.rs        the cases every store runs (section 6d: 5 carried, `gather`/`append`/`matching` to write)
+```
+Placed by the `domain-table` entry (`idiomatic.arch/domain@0.1.0`, `contracts = ["tables"]`, `item-trait = []`; tm-entries.md
+sections 2 and 5), not by nu-hex: no `inbound/`, `outbound/`, `application/` or `domain/` folder.
+
+### 5u. Domain pattern (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107)
+The crate is one contract concept, `tables/` (domain-interfaces.md section 1; PATTERN.md). Each change on the listing, and why:
+- **`TablePort` is `Tables`.** A domain interface is named the UpperCamelCase of its concept directory, with no `Port`
+  suffix (`kind-suffix` 0.2.0, kind `concept`); a `*Port` is an outbound port with an adapter in its own crate, which this
+  is not (V55). Every call, associated type and bound is unchanged; callers rename `TablePort` to `Tables`.
+- **`Writer: TableWrite<Table = Self::Table> + TableFill`.** Perf row 12's bound: execute's fill sink is the store's
+  writer itself (section 5s S1), so a caller holding `S: Tables` fills a language's columns through `S::Writer` with no
+  second bound, and all four handles hang from `Tables` (V60: a handle is a trait another trait of the file names as an
+  associated-type or method bound, `interface-shape` 0.2.0). The store already lists `impl TableFill for WorkerWriter`.
+- **`column_number(&Shape, NameText)` is `Shape::column_number(&self, NameText)`; `Shape` is a value.** A domain crate holds
+  no public free function (`service.rs` exports only impls, and a contract concept has no service), and a `types.rs` type
+  holds no inherent method. The lookup is the shape's own behaviour, the one refusal, once per step at prep, so `Shape`
+  moves to `tables/shape/value.rs`, its field private, with `From<Vec<ShapeColumn>>` where a caller wrote
+  `Shape { columns }` and `columns()` where it read `shape.columns`. Same order, same columns, no new check.
+- **Paths.** Every line names its concept directory and primitive file (`ryo_table::tables::interface::Tables`,
+  `ryo_table::tables::types::CellWord`); `src/lib.rs` re-exports all 20 names flat (`root-declares`), so every other
+  `ryo_table::<Name>` a caller writes stays as it was. No type is added or removed beyond the two lines above.
+- **Enforcement.** The `domain` spec (tm-entries.md section 5): `idiomatic.arch/concept@0.2.0` with `is-contract`
+  (`interface.rs` + `fixtures/contract.rs`, no `service.rs`), `no-default-trait-methods`, `root-declares`,
+  `no-hex-folders`, `domain-dependencies` (table depends on no crate), `io-at-boundary`, and the workspace rule
+  `static-domain-interfaces` with `dyn-allowed = ["ryo_table::TableFill"]` (the one `dyn`, per filled column).
 
 ## 6. Proof it brings
 Short answer: **almost none carries, and the gap is the biggest risk on this sheet.** The concept's own tests
@@ -419,13 +464,13 @@ main's operators crate is the only place a table is tested as a table, and every
 | Proof | Source | Fate |
 |---|---|---|
 | `the_cell_at_a_column_is_the_value_there` | `@f4ae3bd802:.../rows/service_test.rs:18` | **carried**, restated against `TableRead::cell` (no `Result`: the "refused" twin moves to `write`) |
-| `a_column_past_the_row_is_refused` | `@f4ae3bd802:.../rows/service_test.rs:24` | **restated** (**ADV**) as a `column_number` refusal (`TableError::NoSuchColumn { name }`) at prep, since `cell` no longer returns a `Result` and `write` returns none |
+| `a_column_past_the_row_is_refused` | `@f4ae3bd802:.../rows/service_test.rs:24` | **restated** (**ADV**) as a `Shape::column_number` refusal (`TableError::NoSuchColumn { name }`) at prep, since `cell` no longer returns a `Result` and `write` returns none |
 | `file_columns_match_owned_cells_in_the_executor_namespace` | `@2a207464c:.../finish/fact_view.rs:193` | **carried**, restated: a lent reader and an owned reader answer the same `cell` and the same `column_into` for every row |
 | `reserved_cells_are_not_file_dictionary_offsets` | `@2a207464c:.../finish/fact_view.rs:181` | stays with the store (it is about the word namespace, not the table contract) |
-| `allocations_do_not_grow_with_rows_or_the_graph` | `@f4ae3bd802:crates/ryo/crates/operators/tests/allocation.rs:19` | **restated** against `TablePort::release` + `write`: a port contract test (`fixtures/contract.rs`) every store adapter runs, with `dhat` alone in its process. Without it, gain 37 has no gate |
-| the 35 operator seam tests | main `operators/.../run/use_case_test*` | belong to the operators sheet, but each must be rewritten generic over `S: TablePort` — they construct `Table { kinds, cells, count }` literals today |
+| `allocations_do_not_grow_with_rows_or_the_graph` | `@f4ae3bd802:crates/ryo/crates/operators/tests/allocation.rs:19` | **restated** against `Tables::release` + `write`: a port contract test (`fixtures/contract.rs`) every store adapter runs, with `dhat` alone in its process. Without it, gain 37 has no gate |
+| the 35 operator seam tests | main `operators/.../run/use_case_test*` | belong to the operators sheet, but each must be rewritten generic over `S: Tables` — they construct `Table { kinds, cells, count }` literals today |
 | a `gather`/`append`/`matching` case table | — | **MISSING**. Three of the five hot calls are `@new` and nothing on either side tests them |
-| `distinct` (**ADV**) | main's `distinct_rows/service_test.rs` (beside `kept_once`, not read) | **restated** against `TablePort::distinct`: first of equal rows kept, in order; the same table back when none repeats; one and two columns and wider |
+| `distinct` (**ADV**) | main's `distinct_rows/service_test.rs` (beside `kept_once`, not read) | **restated** against `Tables::distinct`: first of equal rows kept, in order; the same table back when none repeats; one and two columns and wider |
 | a reader and a cursor hold no state (**ADV**) | — | held by the compiler: `Reader<'t>: Copy`, `ColumnRead: Copy` (a reader with a `OnceCell` fails E0204); a `compile_fail` doctest states it |
 | a `TreeRead`/`TreeWrite` contract test | — | Made 28 Nov: `domain/tree`'s (its section 6 carries the tree's 11 case rows from `node_table/service_test.rs`) |
 | an acceptance feature / scenario | — | **MISSING** on both sides for the row table; main's two operator features test the operator, not the table |
@@ -451,7 +496,7 @@ or programs. What each row needs from this listing (the tsv's `depends_on_in_the
 | 25 | live; programs, store | start-up django 166.1 -> 77.6 ms, hono 37.3 -> 12.5; fastapi 0.97 -> 0.86 CPU-s | "provider columns lent without a copy" | a language fills through `TableFill::column`; **ADV:** the column crosses by value (`Vec<CellWord>`), so no copy per column remains. UNPROVEN: no spike variant routes a fill ([lent_constructor] NOT TESTED) |
 | 30 | live; operators | fixed cost a call -8.0 to -17.7%; second half -5.0 to +1.0% | "a join reads the language's base view in place (columns lent without a copy)" | the join reads through `TableRead` (`column_into`, `matching`) of whatever reader the store hands, a filled table included; no copy into a computed table first |
 | 32 | live; operators, programs | cold-list django 2.144 -> 0.961 s, then 0.419 -> 0.137 s; rows entered 369.5 M -> 0.25 M | "a row-id list borrows the language's own index" | `matching(column, key, into)` answers the rows of a key from the store's index, written into the caller's reused `Vec<RowNumber>`; the borrow itself is the store's |
-| 37 | live; store, sdk, cli | jemalloc -14 to -17%; second-half allocations -67 to -73% | "tables released on the worker that made them (per-worker pools)" | `TablePort::release`; the pool and its size classes are the store's. **ADV:** `write(&Prepared, RowCount)` carries the room each site passes today (`empty_rows(.., n)`), columns taken at `write`; the spike's guessed room cost +0.16 B. `Table: Clone` keeps the table pool (`recycle::rc`) inside the store. Variant C measures it |
+| 37 | live; store, sdk, cli | jemalloc -14 to -17%; second-half allocations -67 to -73% | "tables released on the worker that made them (per-worker pools)" | `Tables::release`; the pool and its size classes are the store's. **ADV:** `write(&Prepared, RowCount)` carries the room each site passes today (`empty_rows(.., n)`), columns taken at `write`; the spike's guessed room cost +0.16 B. `Table: Clone` keeps the table pool (`recycle::rc`) inside the store. Variant C measures it |
 | 39 | live; language, symbols | django 16.29 -> 13.93 CPU-s; native_get 229.2 M -> 12.5 M calls | "a language's reads cross as whole columns, one call per column" | `column_into` (read) and `TableFill::column` (fill), one call per column; no per-row `dyn` now that `TableFill::row` is gone |
 | 54 | live; store, scheduler | ten workers, peak down 7 to 10% (fastapi 997 -> 933 MiB, dagster 3,140 -> 2,829; SYS 28 Nov: the one-worker 1,257.5 -> 480.1 MiB is row 7's, perf-gains review) | "the store's pool budget is divided among the active workers" | nothing here: the share is the store's (`Stores::worker`), the count the scheduler's. Recorded so the row has a line on every sheet it touches |
 | 42 (**ADV**) | live; operators | django 32.68 -> 24.82 CPU-s | "a kernel prepared once per step (n-ary union, antijoin)" | the antijoin's `knock` is generic over `R: TableRead` with cursors (spike B: antijoin_kernel 0.74 -> 0.69 B against the control); its output is one `gather` into a writer of the step's `Prepared` shape with the kept count as room, or the left shared (`Table: Clone`). Union is `append` plus `distinct`, not exercised by any spike ([union] NOT TESTED, 0.98% of dagster) |
@@ -467,7 +512,7 @@ implementation, so a perf change lands in the store (rows 22, 37, 54 and the poo
 `e0d0dbb81b`, `2bb45169ab`) or in operators (rows 30, 32) without touching this listing, which is the point of the
 crate. **ADV:** with `distinct` on the port, a change to how rows are deduplicated (the tip's one/two-column hashing
 in `finish::distinct`, ksel_one's sort) lands in the store alone. **Changes that would still cross this listing:** row 22
-(store, `matching`, operators, symbols); row 18's packed table (a new associated type on `TablePort`, decision 5).
+(store, `matching`, operators, symbols); row 18's packed table (a new associated type on `Tables`, decision 5).
 Rows 25 and 37 no longer cross: the column by value and the room on `write` are now in the listing (**ADV**).
 
 ## 8. Benchmarks that cover it
@@ -518,7 +563,7 @@ a quiet window; the spike needs its own quiet window.
 |---|---|
 | the four images (`tm`, `vec`, `vec_ts`, `vec_rust`) | they call the SDK, not a table type: `ryo = { package = "idiomatic-sh-ryo-sdk", features = ["bench-hooks"] }`. Nothing in `api.txt` is named by them, so the draft cannot break them. They are the measure of "not lost" |
 | `executor/tests/image_sources.rs` | must be updated as files move, and is the check that no new crate smuggles an input into an image |
-| operators `kernels`, `graphs` | must be **restored from main** with the operators crate and rewritten generic over `S: TablePort`. Until then the kernels have no bench |
+| operators `kernels`, `graphs` | must be **restored from main** with the operators crate and rewritten generic over `S: Tables`. Until then the kernels have no bench |
 | python `fillers`, `manifest_reading` | unchanged measures; the type names in their imports change |
 | `benchmark/benches/performance/{engine,evidence,execution,linter}` | measure ports of the benchmark crate (its engine, evidence, execution and linter adapters), not tables: untouched by this sheet |
 | `core/benches/performance/{corpus,scheduler}` | the corpus and scheduler ports: untouched |
@@ -532,7 +577,7 @@ CROSSED: per cell
 (domain imports only domain, and table is first in the domain order; `domain/tree` comes second and imports it. Crossing (**ADV**, made consistent): `prepare`
 once per step; `write`, `gather`, `append`, `TableWrite::column`, `column_into`, `matching`, `distinct`, `finish`,
 `release` once per step's table (per set); `TableRead::column` once per column per set; per cell only `cell`,
-`ColumnRead::at`, always static (callers generic over `S: TablePort`), never `dyn`, and nothing is built per cell (a reader and a cursor are `Copy`). The
+`ColumnRead::at`, always static (callers generic over `S: Tables`), never `dyn`, and nothing is built per cell (a reader and a cursor are `Copy`). The
 one `dyn` is `TableFill`, crossed once per column of a fill. `check-graph.py` confirms the IMPORTS line.)
 - Layout words in signatures: the TIP's `cols: Vec<Vec<u64>>` is a layout word. A drafted interface must not expose it.
 - Crossing frequency (**ADV**): per set, except the two static per-cell reads above. The spike (spike.md:112) computes
@@ -563,20 +608,20 @@ one `dyn` is `TableFill`, crossed once per column of a fill. `check-graph.py` co
    (`population::Words`, spike finding F7); a language opens a tree with
    `pub fn builder(table: &mut NodeTable, kinds: Count) -> NodeTableBuilder<'_> {`
    `@2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:43`. The packed form is on the listing
-   since the system review (`TablePort::Packed`, `pack`, `lend`). Made 28 Nov (owner: make it now): opening a tree is
-   `ryo_tree::FileTree::writer`, inherent on the concrete tree in `domain/tree`, so no `TablePort` line opens a tree
+   since the system review (`Tables::Packed`, `pack`, `lend`). Made 28 Nov (owner: make it now): opening a tree is
+   `ryo_tree::FileTree::writer`, inherent on the concrete tree in `domain/tree`, so no `Tables` line opens a tree
    (store decision 4 (c) closed). Measured at the gate: `lend` and the packed reader inside the whole-run image, at
    +0.200% instructions or less on fastapi and dagster against build 139, and row 18's figures held (peak no more than
    1,510.0 MiB, retained answer rows no more than 58,324,039 bytes).
 6. **(ADV) Where "rows as a set" lives.** Example: main had it in operators,
    `pub fn kept_once(table: &mut Table) {` `@f4ae3bd802:crates/ryo/crates/operators/src/domain/distinct_rows/service.rs:20`;
-   this listing makes it `TablePort::distinct`. Why: written in operators over the contract it reads every cell of
+   this listing makes it `Tables::distinct`. Why: written in operators over the contract it reads every cell of
    every compared row through `cell` (the spike: +0.17 B on dagster); in the store it is today's loop over the layout.
    What we get: one definition of the concept and no per-cell crossing; operators still decide when a step is a set.
    **Recommendation:** take it (applied on the listing), confirmed by variant C.
 
 7. **(SYS) Is the tree a second crate, `domain/tree`?** Example: this listing carried two concepts, the table
-   (`TablePort`, `TableRead`, `TableWrite`, `TableFill`) and the tree of one file (`TreeRead`, `TreeWrite`, 32 calls and
+   (`Tables`, `TableRead`, `TableWrite`, `TableFill`) and the tree of one file (`TreeRead`, `TreeWrite`, 32 calls and
    the words moved from the language). Nothing in one read the other but the cell words `Position`, `Offset`, `Count`.
    Made 28 Nov (owner: make it now; owner: "just make the split now"): **split.** `domain/tree` exists, second in the
    domain order; every tree line moved there (prefix only, plus the five lines its sheet 5f names); this listing holds
