@@ -9,7 +9,12 @@ Core's old `LintUseCase` trait (541 lines with its types) has no implementor; th
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // What the crate offers, at ryo_lint::inbound::use_cases::lint::interface (TM 28 Nov). The SDK's `Linter` and `query run` call it.
@@ -19,13 +24,49 @@ pub trait LintUseCase: Send + Sync {
     /// Once per `query run`: run the queries over a folder and answer the finished table, held to a memory budget.
     fn rows(&self, request: RunRequest, memory: &dyn MemoryPort) -> Result<RunReport, LintError>;
 }
+// What goes in.
+pub struct LintRequest { source_language, root, rules: BTreeMap<RuleId, Rule>, files, hosted, corpus: Corpus, .. }
+pub struct Rule { query: RyoQlQuery, parameters, include, exclude, .. }
+pub enum Corpus { Given(Vec<CaseSource>), Disk(CorpusListing) }
+pub struct RunRequest { root, queries: Vec<RyoQlQuery>, limit: RowLimit }   // RowLimit::DEFAULT is 20
+// What comes out.
+pub struct LintReport { findings: Vec<Finding>, unread, unknowns, skipped }
+pub struct Finding { rule: RuleId, subject: Slot, key, place: Place, columns }
+pub struct RunReport { columns: Vec<Heading>, rows: Vec<Row>, unread, total, shown }
+pub enum LintError { Unrunnable { id, reason }, MissingParameter { id }, Rule { id, error }, TooLarge { .. }, .. } // 16
+```
 
+### PORTS
+
+```rust
 // What it must be handed for `rows`: how much memory there is (its own port; `outbound::memory::factory::sysinfo` is the real one).
 pub trait MemoryPort: Send + Sync {
     fn budget(&self) -> Result<MemoryBytes, MemoryError>;
     fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError>;
 }
+// Added by the surface pass (bead .115): in api.txt, not shown on this page before.
+pub trait CachePort: Send + Sync {
+    fn keep(&self, &ryo_cache::Kept) -> Result<(), ryo_cache::CacheError>;
+    fn keeps(&self) -> ryo_cache::CacheKeeping;
+    fn read(&self) -> Result<ryo_cache::Kept, ryo_cache::CacheError>;
+}
+pub trait CorpusPort: Send + Sync {
+    fn inventory(&self, ryo_corpus::CorpusListing) -> Result<ryo_corpus::CorpusInventory, ryo_corpus::CorpusError>;
+    fn observe_entry(&self, ryo_language::SourcePath<'_>) -> ryo_language::ObservedEntryState;
+    fn observed(&self, &mut Vec<ryo_language::EntryObservation>);
+    fn read(&self, &ryo_corpus::CorpusEntry) -> Result<ryo_corpus::FileVersion, ryo_corpus::CorpusError>;
+    fn stat(&self, &ryo_language::FilePath) -> Result<ryo_corpus::PathStat, ryo_corpus::CorpusError>;
+}
+pub trait PathGlobsPort: Send + Sync {
+    fn compile(&self, &[ryo_corpus::Glob]) -> Result<ryo_corpus::PathGlobs, ryo_corpus::PathGlobsError>;
+    fn parse(&self, &ryo_corpus::Glob) -> Result<(), ryo_corpus::PathGlobsError>;
+    fn select(&self, &[ryo_language::FilePath], &[&ryo_corpus::PathGlobs], &ryo_corpus::PathGlobs, &mut Vec<ryo_corpus::ListedNumber>);
+}
+```
 
+### FACTORIES (not a contract)
+
+```rust
 // How an edge builds it, once: every crate lint calls, named, in one struct.
 // `disk_corpus(root, beside)` makes a corpus over a folder; `given_corpus(files)` one over files held in memory.
 // TM 28 Nov: what is crossed once per call or request is an `Arc<dyn ..Port>` (LoadPort, ScreensPort, PopulationPort are lint's
@@ -36,19 +77,14 @@ pub trait LintEnv: Send + Sync { type Scan: ScanUseCase; type Receive: ReceiveUs
 pub struct LintPorts<E: LintEnv> { languages, load, screens, population, scan: E::Scan, receive: E::Receive,
                                    cross_file: E::CrossFile, disk_corpus, given_corpus, globs, cache, scheduler, workers }
 impl<E: LintEnv> LintUseCaseImpl<E> { pub fn new(ports: LintPorts<E>) -> Self; }   // decision 7, settled
-
-// What goes in.
-pub struct LintRequest { source_language, root, rules: BTreeMap<RuleId, Rule>, files, hosted, corpus: Corpus, .. }
-pub struct Rule { query: RyoQlQuery, parameters, include, exclude, .. }
-pub enum Corpus { Given(Vec<CaseSource>), Disk(CorpusListing) }
-pub struct RunRequest { root, queries: Vec<RyoQlQuery>, limit: RowLimit }   // RowLimit::DEFAULT is 20
-
-// What comes out.
-pub struct LintReport { findings: Vec<Finding>, unread, unknowns, skipped }
-pub struct Finding { rule: RuleId, subject: Slot, key, place: Place, columns }
-pub struct RunReport { columns: Vec<Heading>, rows: Vec<Row>, unread, total, shown }
-pub enum LintError { Unrunnable { id, reason }, MissingParameter { id }, Rule { id, error }, TooLarge { .. }, .. } // 16
 pub fn print_measurement();   // benchmark builds only: prints the `CHECK_SESSION live` line
+// Added by the surface pass (bead .115): in api.txt, not shown on this page before.
+pub fn memory::factory::sysinfo(MemoryBudget) -> impl MemoryPort;
+pub fn load::factory::programs<L: ryo_programs::Load + 'static>(L) -> impl LoadPort;
+pub fn screens::factory::screen(Box<dyn ryo_screen::PrepareScreensUseCase>) -> impl ScreensPort;
+pub fn population::factory::project(Box<dyn ryo_project::ProjectPopulationUseCase>) -> impl PopulationPort;
+pub fn cache::factory::cache<C: ryo_cache::CacheUseCase + 'static>(C) -> impl CachePort;
+pub fn path_globs::factory::path_globs<G: ryo_corpus::PathGlobsUseCase + 'static>(G) -> impl PathGlobsPort;
 ```
 
 The per-file parts are type parameters fixed at build time (no indirect call per cell); edges hold one `Box<dyn LintUseCase>`.

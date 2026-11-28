@@ -29,6 +29,14 @@
 # (no bare primitive, no `Option`), each departure from the tip said in its tag.
 
 # ---- 1. what a language implements: two traits, generic, never a trait object ----
+# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
+# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
+# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
+# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
+# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
+# under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
+
+# USE CASES
 pub trait ryo_language::inbound::use_cases::walk::interface::WalkUseCase: ryo_language::Fillers  [changed: TM 28 Nov import-directions: was `ryo_language::WalkUseCase` at the crate root; every `WalkUseCase::` line below names this path. An SDK-facing contract: src/inbound/use_cases/walk/fixtures/contract.rs beside it, so its several methods stay (use-case-methods); changed: absorbs ParseUseCase (11 methods) and FileRelations (4); no default bodies (Tastemaker rule, tip line 42)]
 pub type ryo_language::inbound::use_cases::walk::interface::WalkUseCase::Scratch: Default + Send + 'static  [perf]
 pub const ryo_language::inbound::use_cases::walk::interface::WalkUseCase::KIND_COUNT: ryo_table::Count  [changed: `Count` is the table's]
@@ -53,12 +61,6 @@ pub fn ryo_language::Fillers::notes(&mut Self::File<'_>, &ryo_tree::FileTree, ry
 pub fn ryo_language::Fillers::render(&mut Self::File<'_>, ryo_operators::RenderRequests<'_>, &mut ryo_symbols::Dictionary) -> Result<ryo_operators::RenderOutcomes, ryo_language::WalkError>  [changed: one node per call becomes main's batch (`SemanticSession::render_batch`), over the operators' render types]
 pub fn ryo_language::Fillers::spells(ryo_tree::KindBits) -> ryo_language::TextCarriage  [changed: TM 28 Nov no-bare-bool: was `-> bool`; perf]
 pub fn ryo_language::Fillers::vocabulary() -> ryo_language::WalkVocabulary  [perf]
-pub trait ryo_language::FillItem  [changed: rows generic]
-pub type ryo_language::FillItem::Relation: ryo_relations::RelationsItem  [perf]
-pub type ryo_language::FillItem::Walk: ryo_language::Fillers  [perf]
-pub fn ryo_language::FillItem::fill(&mut <Self::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<<Self::Relation as ryo_relations::RelationsItem>::Row>)  [changed: STUB 28 Nov: `Rows<Row>` names no type (E0425): the row is the item's relation's, `<Self::Relation as RelationsItem>::Row`; was `pub fn ryo_language::FillItem::fill(&mut <Self::Walk as Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<Row>)`; changed: `&mut dyn Rows<Row>` becomes generic; FileWords becomes the run's Dictionary; ADV 28 Nov: the plan's Demand reaches the body, which may leave an undemanded field at its default (perf row 3: "the language fills only the columns the rule reads")]
-pub trait ryo_language::KeyedFillItem: ryo_language::FillItem  [changed: `const KEYS` removed; the columns are `<Self::Relation as RelationsItem>::KEYS` (sheet 5e, decision 3)]
-pub fn ryo_language::KeyedFillItem::fill_key(&mut <Self::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, ryo_relations::Column, ryo_table::CellWord, &mut impl ryo_relations::Rows<<Self::Relation as ryo_relations::RelationsItem>::Row>)  [changed: STUB 28 Nov: `Rows<Row>` names no type (E0425): the row is the item's relation's, `<Self::Relation as RelationsItem>::Row`; was `pub fn ryo_language::KeyedFillItem::fill_key(&mut <Self::Walk as Fillers>::File<'_>, &mut ryo_symbols::Dictionary, ryo_relations::Column, ryo_table::CellWord, &mut impl ryo_relations::Rows<Row>)`; changed: rows generic; CellWord is the table's]
 pub trait ryo_language::FileVisit  [perf]
 pub fn ryo_language::FileVisit::visit(&mut self, ryo_language::FileFacts<'_>)  [perf]
 pub trait ryo_language::inbound::use_cases::project::interface::ProjectUseCase: Send + Sync  [changed: TM 28 Nov import-directions: was `ryo_language::ProjectUseCase` at the crate root; every `ProjectUseCase::` line below names this path; an SDK-facing contract with src/inbound/use_cases/project/fixtures/contract.rs; main]
@@ -70,29 +72,15 @@ pub fn ryo_language::inbound::use_cases::project::interface::ProjectUseCase::man
 pub fn ryo_language::inbound::use_cases::project::interface::ProjectUseCase::primary_role(&self, ryo_language::SourcePath<'_>) -> ryo_language::PrimaryFileRole  [main]
 pub fn ryo_language::inbound::use_cases::project::interface::ProjectUseCase::project_entries(&self, &ryo_language::ProjectRequest, &mut ryo_language::ProjectEntries)  [main]
 pub fn ryo_language::inbound::use_cases::project::interface::ProjectUseCase::resolve(&self, &ryo_language::ProjectRequest) -> Result<ryo_language::Resolved<Self::Derived>, ryo_language::ProjectError>  [main]
-pub trait ryo_language::ManifestItem: ryo_language::declared::Manifest  [main]
-pub type ryo_language::ManifestItem::Relation: ryo_relations::RelationsItem  [changed: STUB 28 Nov (bead .110): the tip's associated type (inbound/use_cases/project/types.rs:119), named by `reads_manifests` and `ManifestReader`; the listing had none]
-pub type ryo_language::ManifestItem::Derived: Send + Sync + 'static  [changed: STUB 28 Nov (bead .110): the tip's associated type (project/types.rs:122)]
-pub const ryo_language::ManifestItem::READER: ryo_language::ManifestReader<Self::Relation, Self::Derived>  [changed: STUB 28 Nov (bead .110): the tip's constant (project/types.rs:125), what `reads_manifests` answers]
-pub trait ryo_language::declared::Manifest  [main]
-
-# ---- 2. the author surface: macros and the one constructor (moved from the SDK; each language imports this crate alone) ----
 pub macro ryo_language::fills!  [changed: from the SDK; each key clause's column is checked at compile time against the catalog's keys; no KEYS const is written]
 pub macro ryo_language::kinds!  [changed: from ryo_relations (relations decision 5)]
 pub macro ryo_language::link!  [changed: from the SDK; one arm, `link!(name, walk: .., project: ..)`; the `parse:` part goes]
 pub macro ryo_language::reads!  [changed: from the SDK; its manifests arm (the syntax arm has no user at the tip)]
 pub macro ryo_language::selects!  [main]
-pub fn ryo_language::file_source<'a, 'f, W: ryo_language::Fillers>(&'a mut W::File<'f>) -> impl ryo_language::FactSource + 'a  [perf]
 pub fn ryo_language::fixed(&ryo_language::FixedIds, ryo_language::FixedWord) -> ryo_symbols::TextId  [changed: ADV 28 Nov: the tip's `facts::fixed(words: &FileWords, word: FixedWord) -> CellWord` (python calls it), which answers place + 1 and holds only while one language's names sit first in the dictionary; one index into the language's table, no lookup. Under symbols decision 3 (B) it stays `fixed(&FileWords, FixedWord) -> CellWord`]
 pub fn ryo_language::syntax_error_rows(&ryo_tree::FileTree, ryo_relations::FileId, &mut ryo_symbols::Dictionary, &mut impl ryo_relations::Rows<ryo_relations::syntax_error::SyntaxErrorRow>)  [changed: ADV 28 Nov: the tip's `facts::syntax_error_rows(table: &NodeTable, file, words: &mut FileWords, out: &mut dyn Rows<SyntaxErrorRow>)`, called by all nine languages and absent from the first draft; reads the tree's diagnostics, which no tree line reads yet (Needs other sheets)]
 pub fn ryo_language::filled<I: ryo_language::FillItem>(&mut <I::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<<I::Relation as ryo_relations::RelationsItem>::Row>) -> ryo_language::Fill  [changed: STUB 28 Nov: `Rows<Row>` names no type (E0425): the row is `<I::Relation as RelationsItem>::Row`; was `pub fn ryo_language::filled<I: ryo_language::FillItem>(&mut <I::Walk as Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<Row>) -> ryo_language::Fill`; changed: rows generic; Wanted becomes Demand]
 pub fn ryo_language::filled_keyed<I: ryo_language::KeyedFillItem>(&mut <I::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<<I::Relation as ryo_relations::RelationsItem>::Row>) -> ryo_language::Fill  [changed: STUB 28 Nov: `Rows<Row>` names no type (E0425): the row is `<I::Relation as RelationsItem>::Row`; was `pub fn ryo_language::filled_keyed<I: ryo_language::KeyedFillItem>(&mut <I::Walk as Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<Row>) -> ryo_language::Fill`; changed: tests a wanted key against `RelationsItem::KEYS`, not `I::KEYS`]
-pub fn ryo_language::link<W: ryo_language::WalkEngine + 'static, P: ryo_language::ProjectEngine + 'static>(ryo_relations::LanguageName, ryo_language::LanguageBuild, W, P) -> ryo_language::LanguageConnection  [changed: TM 28 Nov no-sync-in-public-api: was `link(.., Arc<dyn WalkEngine>, Arc<dyn ProjectEngine>): the engines are moved in and shared inside the connection`; changed: the SDK's hidden `link` and `walking`, one call; doc(hidden), called only by link!]
-pub struct ryo_language::NumberedWalk<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>  [changed: DOMAIN 28 Nov nu-hex 0.4.0: the value sits at src/domain/connection/numbered_walk/value.rs (+ value_test.rs, module file connection/numbered_walk.rs), no longer under connection/types/ (concept 0.2.0, PATTERN.md)]  [changed: TM 28 Nov no-inherent-impls, value-companions: a behaviour value: src/domain/connection/types/numbered_walk.rs, .../numbered_walk/value.rs, .../value_test.rs; perf]
-pub fn ryo_language::NumberedWalk::new(W) -> Self  [perf]
-impl<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase> ryo_language::WalkEngine for ryo_language::NumberedWalk<W>  [changed: was `impl NumberedVisit`; the one adapter from a walk to the engine]
-
-# ---- 3. what the engine holds: one linked language, crossed per request (metadata), per worker (open), per file (visit) ----
 pub struct ryo_language::LanguageConnection  [changed: DOMAIN 28 Nov nu-hex 0.4.0: the value sits at src/domain/connection/language_connection/value.rs (+ value_test.rs, module file connection/language_connection.rs), no longer under connection/types/ (concept 0.2.0, PATTERN.md)]  [changed: TM 28 Nov no-inherent-impls, value-companions: a behaviour value: src/domain/connection/types/language_connection.rs, .../language_connection/value.rs, .../value_test.rs; changed: core's `LanguageConnection { name, build, parse, project, walk }` moved here, `parse` folded into `walk`; replaces the SDK's `Language` and the executor's `Linked`/`Source`; fields private, made only by link!]
 pub fn ryo_language::LanguageConnection::build(&self) -> &ryo_language::LanguageBuild  [changed: the SDK's `Language::build` (main)]
 pub fn ryo_language::LanguageConnection::name(&self) -> &ryo_relations::LanguageName  [changed: the SDK's `Language::name` (main)]
@@ -104,8 +92,6 @@ pub fn ryo_language::Languages::reads(&self, ryo_language::SourcePath<'_>) -> ry
 pub fn ryo_language::Languages::skipped(&self) -> std::collections::BTreeMap<ryo_language::SkippedDirectory, Vec<&ryo_relations::LanguageName>>  [changed: Made 28 Nov (sdk decision 4): the SDK's `#[doc(hidden)]` `Languages::skipped` (types.rs:183), public here: the directory names the linked languages never read, each with the languages that declare it]
 impl core::clone::Clone for ryo_language::Languages  [changed: SYS 28 Nov: the tip's SDK `Languages` derives it; each connection holds `Arc`s, so a clone shares (sdk review A8, benchmarks)]
 impl core::clone::Clone for ryo_language::LanguageConnection  [changed: SYS 28 Nov: as `Languages`]
-pub fn ryo_language::outbound::language::factory::linked(ryo_language::Languages) -> impl ryo_language::LanguagePort  [new: TM 28 Nov extension-point-ports: the port's one adapter, `LanguageLinkedAdapter` (src/outbound/language/adapters/linked/adapter.rs, pub(crate)), built here; replaces `impl LanguagePort for Languages`; edges hold it as `Arc<dyn LanguagePort>`]
-impl<L: ryo_language::LanguagePort + ?Sized> ryo_language::LanguagePort for &L  [new: SYS 28 Nov: an edge lends its `Languages` per call instead of cloning it (validate review N2)]
 pub trait ryo_language::WalkEngine: Send + Sync  [changed: the erased twin of WalkUseCase; absorbs ParseEngine (10 methods), NumberedVisit (3), FileRelations::{declarations, uses_project}]
 pub fn ryo_language::WalkEngine::capabilities(&self) -> Vec<ryo_relations::OptionalCapability>  [perf]
 pub fn ryo_language::WalkEngine::configuration_identity(&self) -> ryo_language::ParseConfigurationIdentity<'_>  [perf]
@@ -151,8 +137,6 @@ pub fn ryo_language::LanguagePort::reads_manifest(&self, &ryo_language::FilePath
 pub fn ryo_language::LanguagePort::relations(&self) -> Result<ryo_language::RelationList, ryo_language::LanguageError>  [main]
 pub fn ryo_language::LanguagePort::supports(&self, ryo_relations::Relation) -> ryo_language::Answers  [main]
 pub fn ryo_language::LanguagePort::unknown_reasons(&self) -> ryo_language::UnknownReasons  [main]
-
-# ---- 4. the types those calls name (data only) ----
 pub struct ryo_language::ByteSlice<'a>(pub &'a [u8])  [main]
 pub struct ryo_language::Symbols  [main: one file's name table (`symbols::Symbols(SymbolsEngine)`), named at the root because the visit, the project path and corpus name it (review B1)]
 pub struct ryo_language::Bytes(pub Vec<u8>)  [changed: moved from ryo_relations (relations decision 5): the notes a language writes of a file]
@@ -305,17 +289,6 @@ pub enum ryo_language::Sample::Node(ryo_language::SampleText)  [main: ENUMS 28 N
 pub enum ryo_language::Sample::Token(ryo_language::SampleText)  [main]
 pub enum ryo_language::Sample::Unread(ryo_language::Why)  [main]
 pub fn ryo_language::checked<'n>(&'n [ryo_table::NameText<'n>]) -> Result<ryo_language::CheckedNames<'n>, ryo_language::FixedNamesError>  [changed: STUB 28 Nov: the answer's `'_` cannot be elided: the input has two lifetimes (`&` and `'static`, E0106); the tip's explicit `'n` (domain/fixed_names/service.rs:30); was `pub fn ryo_language::checked(&[ryo_table::NameText<'static>]) -> Result<ryo_language::CheckedNames<'_>, ryo_language::FixedNamesError>`; was tagged perf]
-pub mod ryo_language::contract  [changed: the SDK's `languages::contract` (the growth harness `grown`, `Growth`, `GrowthFault`, `GrowthReport`, `KeyGrowth`; the routes and frozen-row kit), behind the `fixtures` feature as today]
-pub fn ryo_language::contract::conformance(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir, &ryo_language::contract::Fixtures)  [changed: the SDK's `contract::conformance(linked: &Language, ..)`; the linked language is the one LanguageConnection]
-pub struct ryo_language::contract::ManifestDir(pub &'static str)  [changed: STUB 28 Nov: `conformance` and `conformance_with` name `contract::ManifestDir`, which no listing defined (E0425); the tip SDK's `ryo::languages::contract::ManifestDir(pub &'static str)` (sdk api.txt:731)]
-pub fn ryo_language::contract::conformance_with(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir, &ryo_language::contract::Fixtures, &dyn Fn(ryo_language::contract::FixtureText<'_>) -> Result<ryo_language::contract::ConfiguredFixture, ryo_language::contract::FixtureRefusal>)  [changed: OWNER 28 Nov no Option: the SDK's `contract::conformance_with(linked: &Language, .., configure: &dyn Fn(FixtureText) -> Result<Option<ConfiguredFixture>, FixtureRefusal>)` (sdk/src/resources/languages/contract.rs:133), whose `None` kept the linked language; the callback now answers a `ConfiguredFixture` for every text fixture (python's `select` builds one with the default settings when the fixture declares none); `conformance` no longer calls it with `|_| Ok(None)` but runs the linked language itself; python's `tests/conformance.rs` is its caller (languages listing)]
-pub struct ryo_language::contract::ConfiguredFixture  [changed: the SDK's `contract::ConfiguredFixture`, moved here with the kit]
-pub struct ryo_language::contract::Fixtures  [perf: the crate's `parse::fixtures::expected::Fixtures`, re-exported by the SDK today; the languages listing names it here]
-pub struct ryo_language::contract::FixtureRefusal(pub String)  [perf: the SDK's `languages::contract::FixtureRefusal`, moved here with the kit; why a fixture's configuration was refused]
-pub struct ryo_language::contract::FixtureText<'a>(pub &'a str)  [perf: the SDK's `languages::contract::FixtureText`, moved here with the kit; a text fixture's source, handed to the configure callback]
-pub trait ryo_language::ExpectedRow  [main]
-
-# ---- 4b. re-exported at the root for the nine languages, which import this crate alone ----
 # The sheet's decision 8 (the languages sheet's decision 4 (a)): a language crate depends on `ryo_language` only and
 # writes these names through it, as it writes `ryo::languages::*` through the SDK today (195 re-export lines). Each is
 # defined on its owner's listing and is not redefined here; a re-export is written `pub use <owner>::<Name>`.
@@ -405,13 +378,9 @@ pub use ryo_tree::PropertyId  [changed: re-exported for the nine languages (toda
 pub use ryo_table::TableFill  [changed: re-exported for the nine languages (today through the SDK's `ryo::languages`)]
 pub use ryo_tree::TreeRead  [changed: re-exported for the nine languages (today through the SDK's `ryo::languages`)]
 pub use ryo_tree::TreeWrite  [changed: re-exported for the nine languages (today through the SDK's `ryo::languages`)]
-
-# ---- 5. failures ----
 pub enum ryo_language::WalkError  [changed: one error for a file (ParseError goes); `Library` carries main's `reason`]
 pub enum ryo_language::WalkError::Library { reason: ryo_language::ToolMessage }  [changed: ParseError's variant; the tip's WalkError::Library had no reason and the adapter answered it as Unsupported]
 pub enum ryo_language::WalkError::Unsupported  [perf]
-
-# ---- 6. the author library, restated as concept methods (STUB 28 Nov, bead .110; sheet section 5u and Files) ----
 # Each tip module `ryo_language::<m>` (its free functions listed by name only, 119 lines) is a concept `src/domain/<m>/`: an
 # interface named for its directory whose methods are the module's public functions, same names and the tip's signatures
 # (2a207464c, crates/ryo/crates/language/src/<path>) with `&self` first, on a unit `<M>Service`; its types in `types.rs`,
@@ -432,7 +401,6 @@ pub fn ryo_language::domain::builders::interface::Builders::node_property_fmt(&s
 pub fn ryo_language::domain::builders::interface::Builders::table_builder<'a>(&self, &'a mut ryo_language::Elements, &'a mut ryo_language::Symbols, ryo_language::ByteSlice<'a>) -> ryo_language::TableBuilder<'a>  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::builders::table_builder`, listed by name; the tip's signature (domain/builders/service.rs:254) as a method]
 pub fn ryo_language::domain::builders::interface::Builders::token(&self, &mut ryo_language::TableBuilder<'_>, ryo_tree::KindBits, ryo_table::Offset, ryo_table::Offset)  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::builders::token`, listed by name; the tip's signature (domain/builders/service.rs:155) as a method]
 pub struct ryo_language::domain::builders::service::BuildersService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the stateless implementation]
-impl ryo_language::domain::builders::interface::Builders for ryo_language::domain::builders::service::BuildersService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
 pub use ryo_language::domain::builders::interface::Builders  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::builders::service::BuildersService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub const ryo_language::domain::decoded::constants::FLOAT_TEXT_BYTES: ryo_table::Count  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub const ryo_language::decoded::FLOAT_TEXT_BYTES` with no type; the tip's `usize` (350, decoded/constants.rs:5) as the table's `Count`]
@@ -450,7 +418,6 @@ pub fn ryo_language::domain::decoded::interface::Decoded::decoded_at<'e>(&self, 
 pub fn ryo_language::domain::decoded::interface::Decoded::exact_digits(&self, ryo_table::NameText<'_>, ryo_language::FloatBits) -> ryo_relations::Flag  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::decoded::exact_digits`, listed by name; the tip's signature (domain/decoded/service.rs:165) as a method]
 pub fn ryo_language::domain::decoded::interface::Decoded::property_at<'e>(&self, &'e ryo_language::Elements, ryo_table::Position, ryo_tree::PropertyId) -> ryo_language::DecodedText<'e>  [changed: OPTION 28 Nov (bead .114; owner: "optional is moronic"): was `-> Option<ryo_table::NameText<'e>>`; as `decoded_at` (it is `property_at(.., PropertyId(0))`): the property is not recorded at the element, or its bytes are not UTF-8; decoded/service.rs:23; before: changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::decoded::property_at`, listed by name; the tip's signature (domain/decoded/service.rs:23) as a method]
 pub struct ryo_language::domain::decoded::service::DecodedService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the stateless implementation]
-impl ryo_language::domain::decoded::interface::Decoded for ryo_language::domain::decoded::service::DecodedService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
 pub use ryo_language::domain::decoded::interface::Decoded  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::decoded::service::DecodedService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::decoded::types::FloatBits  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export]
@@ -481,7 +448,6 @@ pub fn ryo_language::domain::element_reads::interface::ElementReads::positions(&
 pub fn ryo_language::domain::element_reads::interface::ElementReads::start_at(&self, &ryo_language::Elements, ryo_table::Position) -> ryo_table::Offset  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::elements::start_at`, listed by name; the tip's signature (domain/elements/service.rs:148) as a method]
 pub fn ryo_language::domain::element_reads::interface::ElementReads::text_at(&self, &ryo_language::Elements, ryo_table::Position) -> ryo_relations::Symbol  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::elements::text_at`, listed by name; the tip's signature (domain/elements/service.rs:251) as a method]
 pub struct ryo_language::domain::element_reads::service::ElementReadsService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the stateless implementation]
-impl ryo_language::domain::element_reads::interface::ElementReads for ryo_language::domain::element_reads::service::ElementReadsService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
 pub use ryo_language::domain::element_reads::interface::ElementReads  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::element_reads::service::ElementReadsService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::element_reads::types::Children  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export]
@@ -494,13 +460,11 @@ pub fn ryo_language::domain::expansion_marks::interface::ExpansionMarks::adopt(&
 pub fn ryo_language::domain::expansion_marks::interface::ExpansionMarks::mark_expansion(&self, &mut ryo_language::TableBuilder<'_>, ryo_table::Position, ryo_table::Position, ryo_tree::ExpansionId)  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::expansions::mark_expansion`, listed by name; the tip's signature (domain/expansions/service.rs:62) as a method]
 pub fn ryo_language::domain::expansion_marks::interface::ExpansionMarks::release(&self, &mut ryo_language::TableBuilder<'_>)  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::expansions::release`, listed by name; the tip's signature (domain/expansions/service.rs:33) as a method]
 pub struct ryo_language::domain::expansion_marks::service::ExpansionMarksService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the stateless implementation]
-impl ryo_language::domain::expansion_marks::interface::ExpansionMarks for ryo_language::domain::expansion_marks::service::ExpansionMarksService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
 pub use ryo_language::domain::expansion_marks::interface::ExpansionMarks  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::expansion_marks::service::ExpansionMarksService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub trait ryo_language::domain::files::interface::Files  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the tip's module `ryo_language::files` (domain/files/service.rs) as a concept interface]
 pub fn ryo_language::domain::files::interface::Files::primary_role_from_manifests(&self, ryo_language::SourcePath<'_>, impl Iterator<Item = ryo_language::ManifestName>) -> ryo_language::PrimaryFileRole  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::files::primary_role_from_manifests`, listed by name; the tip's signature (domain/files/service.rs:5) as a method]
 pub struct ryo_language::domain::files::service::FilesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the stateless implementation]
-impl ryo_language::domain::files::interface::Files for ryo_language::domain::files::service::FilesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
 pub use ryo_language::domain::files::interface::Files  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::files::service::FilesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub struct ryo_language::domain::flow::types::BlockNumber(pub u32)  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub struct ryo_language::flow::BlockNumber`; in the concept's `types.rs`]
@@ -536,7 +500,6 @@ pub trait ryo_language::domain::flow::interface::Flow  [changed: STUB 28 Nov (be
 pub fn ryo_language::domain::flow::interface::Flow::flow_edge_word(&self, ryo_language::FlowEdgeKind) -> ryo_table::NameText<'static>  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::flow::flow_edge_word`, listed by name; the tip's signature (domain/flow/service.rs:31) as a method]
 pub fn ryo_language::domain::flow::interface::Flow::flow_step_word(&self, ryo_language::FlowStepKind) -> ryo_table::NameText<'static>  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::flow::flow_step_word`, listed by name; the tip's signature (domain/flow/service.rs:56) as a method]
 pub struct ryo_language::domain::flow::service::FlowService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the stateless implementation]
-impl ryo_language::domain::flow::interface::Flow for ryo_language::domain::flow::service::FlowService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
 pub use ryo_language::domain::flow::interface::Flow  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::flow::service::FlowService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::flow::types::BlockNumber  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export]
@@ -564,7 +527,6 @@ pub fn ryo_language::domain::keys::interface::Keys::clear_keys<Class, Word>(&sel
 pub fn ryo_language::domain::keys::interface::Keys::intern_key<Class, Word>(&self, &mut ryo_language::RetainedKeyIndex<Class, Word>, ryo_table::Position) -> ryo_table::Position where Word: core::hash::Hash + core::cmp::Eq + core::clone::Clone  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::keys::intern_key`, listed by name; the tip's signature (domain/keys/service.rs:99) as a method]
 pub fn ryo_language::domain::keys::interface::Keys::push_key_word<Class, Word>(&self, &mut ryo_language::RetainedKeyIndex<Class, Word>, Word) -> ryo_language::KeyWordPush  [changed: OPTION 28 Nov (bead .114; owner: "optional is moronic"): was `-> Option<()>`; `Option<()>` was "pushed" or "no room": `Pushed`, or `IndexPartial` (the reservation failed and the index is marked partial; typescript's `.is_none()`, python's `let _room`); keys/service.rs:72; before: changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::keys::push_key_word`, listed by name; the tip's signature (domain/keys/service.rs:72) as a method]
 pub struct ryo_language::domain::keys::service::KeysService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the stateless implementation]
-impl ryo_language::domain::keys::interface::Keys for ryo_language::domain::keys::service::KeysService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
 pub use ryo_language::domain::keys::interface::Keys  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::keys::service::KeysService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::keys::types::RetainedKeyIndex  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export]
@@ -581,7 +543,6 @@ pub fn ryo_language::domain::names::interface::Names::push_name(&self, &mut ryo_
 pub fn ryo_language::domain::names::interface::Names::push_span(&self, &mut ryo_language::Symbols, ryo_language::ByteSlice<'_>, ryo_table::Offset, ryo_table::Offset)  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::names::push_span`, listed by name; the tip's signature (domain/names/service.rs:27) as a method]
 pub fn ryo_language::domain::names::interface::Names::push_text(&self, &mut ryo_language::Symbols, ryo_table::NameText<'_>)  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::names::push_text`, listed by name; the tip's signature (domain/names/service.rs:21) as a method]
 pub struct ryo_language::domain::names::service::NamesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the stateless implementation]
-impl ryo_language::domain::names::interface::Names for ryo_language::domain::names::service::NamesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
 pub use ryo_language::domain::names::interface::Names  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::names::service::NamesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::names::types::NameStart  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export]
@@ -594,7 +555,6 @@ pub fn ryo_language::domain::notes::interface::Notes::note_of(&self, &ryo_langua
 pub fn ryo_language::domain::notes::interface::Notes::note_word(&self, &mut ryo_language::Symbols, ryo_table::CellWord)  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::notes::note_word`, listed by name; the tip's signature (domain/notes/service.rs:47) as a method]
 pub fn ryo_language::domain::notes::interface::Notes::set_note(&self, &mut ryo_language::Symbols, ryo_relations::Symbol, ryo_language::NameNote)  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::notes::set_note`, listed by name; the tip's signature (domain/notes/service.rs:24) as a method]
 pub struct ryo_language::domain::notes::service::NotesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the stateless implementation]
-impl ryo_language::domain::notes::interface::Notes for ryo_language::domain::notes::service::NotesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
 pub use ryo_language::domain::notes::interface::Notes  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::notes::service::NotesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::notes::types::Noted  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export]
@@ -603,7 +563,6 @@ pub fn ryo_language::domain::project_context::interface::ProjectContext::entries
 pub fn ryo_language::domain::project_context::interface::ProjectContext::receipt(&self, &ryo_language::ObservedEntries) -> Vec<ryo_language::EntryObservation>  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::project_context::receipt`, listed by name; the tip's signature (domain/project_context/service.rs:14) as a method]
 pub fn ryo_language::domain::project_context::interface::ProjectContext::state(&self, &ryo_language::ObservedEntries, &ryo_language::FilePath) -> ryo_language::ObservedEntryState  [changed: STUB 28 Nov (bead .110): was the root `pub fn ryo_language::entry_state(..) -> ryo_language::ObservedEntryState` (the SDK's `state as entry_state`, sdk resources/languages.rs:72) with no parameters stated; the tip's `state(entries: &ObservedEntries, path: &FilePath) -> Option<ObservedEntryState>` (project_context/service.rs:26) as a method, its `None` the `Unknown` state as the listing's answer says]
 pub struct ryo_language::domain::project_context::service::ProjectContextService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the stateless implementation]
-impl ryo_language::domain::project_context::interface::ProjectContext for ryo_language::domain::project_context::service::ProjectContextService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
 pub use ryo_language::domain::project_context::interface::ProjectContext  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::project_context::service::ProjectContextService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub struct ryo_language::domain::shapes::types::ShapeClasses<'a>  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub struct ryo_language::shapes::ShapeClasses`; in the concept's `types.rs`]
@@ -631,7 +590,6 @@ pub fn ryo_language::domain::shapes::interface::Shapes::prepare_shapes<'a, Build
 pub fn ryo_language::domain::shapes::interface::Shapes::push_shape_word(&self, &mut ryo_language::ShapeKey<'_>, ryo_language::ShapeWord)  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::shapes::push_shape_word`, listed by name; the tip's signature (domain/shapes/service.rs:171) as a method]
 pub fn ryo_language::domain::shapes::interface::Shapes::shape_class_at(&self, &ryo_language::ShapeClasses<'_>, ryo_table::Position) -> ryo_language::ShapeClass  [changed: OPTION 28 Nov (bead .114; owner: "optional is moronic"): was `-> Option<ryo_table::Position>`; as `child_class`; shapes/service.rs:143; before: changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::shapes::shape_class_at`, listed by name; the tip's signature (domain/shapes/service.rs:143) as a method]
 pub struct ryo_language::domain::shapes::service::ShapesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the stateless implementation]
-impl ryo_language::domain::shapes::interface::Shapes for ryo_language::domain::shapes::service::ShapesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
 pub use ryo_language::domain::shapes::interface::Shapes  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::shapes::service::ShapesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::shapes::types::ShapeClasses  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export]
@@ -656,7 +614,6 @@ pub fn ryo_language::domain::symbol_table::interface::SymbolTable::place_of(&sel
 pub fn ryo_language::domain::symbol_table::interface::SymbolTable::text_of<'a>(&self, &'a ryo_language::Symbols, ryo_language::ByteSlice<'a>, ryo_relations::Symbol) -> ryo_language::SymbolText<'a>  [changed: OPTION 28 Nov (bead .114; owner: "optional is moronic"): was `-> Option<ryo_table::NameText<'a>>`; `Text(NameText)`, `NoBytes` (an unknown word, or a number past the file's names: the tip's `bytes_of` `None`) or `NotUtf8`; symbols/service.rs:121; before: changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::symbols::text_of`, listed by name; the tip's signature (domain/symbols/service.rs:121) as a method]
 pub fn ryo_language::domain::symbol_table::interface::SymbolTable::vocabulary_symbol(&self, &mut ryo_language::Symbols, ryo_language::ByteSlice<'_>, ryo_tree::KindBits, ryo_table::NameText<'_>) -> ryo_relations::Symbol  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::symbols::vocabulary_symbol`, listed by name; the tip's signature (domain/symbols/service.rs:258) as a method]
 pub struct ryo_language::domain::symbol_table::service::SymbolTableService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the stateless implementation]
-impl ryo_language::domain::symbol_table::interface::SymbolTable for ryo_language::domain::symbol_table::service::SymbolTableService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
 pub use ryo_language::domain::symbol_table::interface::SymbolTable  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::symbol_table::service::SymbolTableService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::symbol_table::types::PlaceLookup  [new: OPTION 28 Nov (bead .114; owner: "optional is moronic"): flat re-export]
@@ -670,7 +627,6 @@ pub trait ryo_language::domain::targets::interface::Targets  [changed: STUB 28 N
 pub fn ryo_language::domain::targets::interface::Targets::reach_of(&self, ryo_language::WrittenTarget<'_>) -> ryo_language::TargetReach  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::targets::reach_of`, listed by name; the tip's signature (domain/targets/service.rs:62) as a method]
 pub fn ryo_language::domain::targets::interface::Targets::resolve_target(&self, ryo_language::SourcePath<'_>, ryo_language::WrittenTarget<'_>) -> ryo_language::ResolvedTarget  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::targets::resolve_target`, listed by name; the tip's signature (domain/targets/service.rs:72) as a method]
 pub struct ryo_language::domain::targets::service::TargetsService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the stateless implementation]
-impl ryo_language::domain::targets::interface::Targets for ryo_language::domain::targets::service::TargetsService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
 pub use ryo_language::domain::targets::interface::Targets  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::targets::service::TargetsService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::targets::types::ResolvedTarget  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export]
@@ -686,13 +642,59 @@ pub fn ryo_language::domain::trees::interface::Trees::lossless_leave(&self, &mut
 pub fn ryo_language::domain::trees::interface::Trees::lossless_token(&self, &mut ryo_language::Lossless<'_, '_>, ryo_tree::KindBits, ryo_table::Offset, ryo_table::Offset, &mut impl FnMut(&mut ryo_language::TableBuilder<'_>, ryo_table::Offset, ryo_table::Offset))  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::trees::lossless_token`, listed by name; the tip's signature (domain/trees/service.rs:39) as a method]
 pub fn ryo_language::domain::trees::interface::Trees::readable_text<'b>(&self, ryo_language::ByteSlice<'b>) -> ryo_language::ReadableText<'b>  [changed: STUB 28 Nov (bead .110, settling .107 phase C): was `pub fn ryo_language::trees::readable_text`, listed by name; the tip's signature (domain/trees/service.rs:93) as a method]
 pub struct ryo_language::domain::trees::service::TreesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the stateless implementation]
-impl ryo_language::domain::trees::interface::Trees for ryo_language::domain::trees::service::TreesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
 pub use ryo_language::domain::trees::interface::Trees  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::trees::service::TreesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export for the nine languages]
 pub use ryo_language::domain::trees::types::Lossless  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export]
 pub use ryo_language::domain::trees::types::ReadableText  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export]
 
+# PORTS
+pub trait ryo_language::FillItem  [changed: rows generic]
+pub type ryo_language::FillItem::Relation: ryo_relations::RelationsItem  [perf]
+pub type ryo_language::FillItem::Walk: ryo_language::Fillers  [perf]
+pub fn ryo_language::FillItem::fill(&mut <Self::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<<Self::Relation as ryo_relations::RelationsItem>::Row>)  [changed: STUB 28 Nov: `Rows<Row>` names no type (E0425): the row is the item's relation's, `<Self::Relation as RelationsItem>::Row`; was `pub fn ryo_language::FillItem::fill(&mut <Self::Walk as Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<Row>)`; changed: `&mut dyn Rows<Row>` becomes generic; FileWords becomes the run's Dictionary; ADV 28 Nov: the plan's Demand reaches the body, which may leave an undemanded field at its default (perf row 3: "the language fills only the columns the rule reads")]
+pub trait ryo_language::KeyedFillItem: ryo_language::FillItem  [changed: `const KEYS` removed; the columns are `<Self::Relation as RelationsItem>::KEYS` (sheet 5e, decision 3)]
+pub fn ryo_language::KeyedFillItem::fill_key(&mut <Self::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, ryo_relations::Column, ryo_table::CellWord, &mut impl ryo_relations::Rows<<Self::Relation as ryo_relations::RelationsItem>::Row>)  [changed: STUB 28 Nov: `Rows<Row>` names no type (E0425): the row is the item's relation's, `<Self::Relation as RelationsItem>::Row`; was `pub fn ryo_language::KeyedFillItem::fill_key(&mut <Self::Walk as Fillers>::File<'_>, &mut ryo_symbols::Dictionary, ryo_relations::Column, ryo_table::CellWord, &mut impl ryo_relations::Rows<Row>)`; changed: rows generic; CellWord is the table's]
+pub trait ryo_language::ManifestItem: ryo_language::declared::Manifest  [main]
+pub type ryo_language::ManifestItem::Relation: ryo_relations::RelationsItem  [changed: STUB 28 Nov (bead .110): the tip's associated type (inbound/use_cases/project/types.rs:119), named by `reads_manifests` and `ManifestReader`; the listing had none]
+pub type ryo_language::ManifestItem::Derived: Send + Sync + 'static  [changed: STUB 28 Nov (bead .110): the tip's associated type (project/types.rs:122)]
+pub const ryo_language::ManifestItem::READER: ryo_language::ManifestReader<Self::Relation, Self::Derived>  [changed: STUB 28 Nov (bead .110): the tip's constant (project/types.rs:125), what `reads_manifests` answers]
+pub trait ryo_language::declared::Manifest  [main]
+impl<L: ryo_language::LanguagePort + ?Sized> ryo_language::LanguagePort for &L  [new: SYS 28 Nov: an edge lends its `Languages` per call instead of cloning it (validate review N2)]
+pub mod ryo_language::contract  [changed: the SDK's `languages::contract` (the growth harness `grown`, `Growth`, `GrowthFault`, `GrowthReport`, `KeyGrowth`; the routes and frozen-row kit), behind the `fixtures` feature as today]
+pub fn ryo_language::contract::conformance(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir, &ryo_language::contract::Fixtures)  [changed: the SDK's `contract::conformance(linked: &Language, ..)`; the linked language is the one LanguageConnection]
+pub struct ryo_language::contract::ManifestDir(pub &'static str)  [changed: STUB 28 Nov: `conformance` and `conformance_with` name `contract::ManifestDir`, which no listing defined (E0425); the tip SDK's `ryo::languages::contract::ManifestDir(pub &'static str)` (sdk api.txt:731)]
+pub fn ryo_language::contract::conformance_with(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir, &ryo_language::contract::Fixtures, &dyn Fn(ryo_language::contract::FixtureText<'_>) -> Result<ryo_language::contract::ConfiguredFixture, ryo_language::contract::FixtureRefusal>)  [changed: OWNER 28 Nov no Option: the SDK's `contract::conformance_with(linked: &Language, .., configure: &dyn Fn(FixtureText) -> Result<Option<ConfiguredFixture>, FixtureRefusal>)` (sdk/src/resources/languages/contract.rs:133), whose `None` kept the linked language; the callback now answers a `ConfiguredFixture` for every text fixture (python's `select` builds one with the default settings when the fixture declares none); `conformance` no longer calls it with `|_| Ok(None)` but runs the linked language itself; python's `tests/conformance.rs` is its caller (languages listing)]
+pub struct ryo_language::contract::ConfiguredFixture  [changed: the SDK's `contract::ConfiguredFixture`, moved here with the kit]
+pub struct ryo_language::contract::Fixtures  [perf: the crate's `parse::fixtures::expected::Fixtures`, re-exported by the SDK today; the languages listing names it here]
+pub struct ryo_language::contract::FixtureRefusal(pub String)  [perf: the SDK's `languages::contract::FixtureRefusal`, moved here with the kit; why a fixture's configuration was refused]
+pub struct ryo_language::contract::FixtureText<'a>(pub &'a str)  [perf: the SDK's `languages::contract::FixtureText`, moved here with the kit; a text fixture's source, handed to the configure callback]
+pub trait ryo_language::ExpectedRow  [main]
+
+# FACTORIES (not a contract)
+pub fn ryo_language::link<W: ryo_language::WalkEngine + 'static, P: ryo_language::ProjectEngine + 'static>(ryo_relations::LanguageName, ryo_language::LanguageBuild, W, P) -> ryo_language::LanguageConnection  [changed: TM 28 Nov no-sync-in-public-api: was `link(.., Arc<dyn WalkEngine>, Arc<dyn ProjectEngine>): the engines are moved in and shared inside the connection`; changed: the SDK's hidden `link` and `walking`, one call; doc(hidden), called only by link!]
+pub struct ryo_language::NumberedWalk<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>  [changed: DOMAIN 28 Nov nu-hex 0.4.0: the value sits at src/domain/connection/numbered_walk/value.rs (+ value_test.rs, module file connection/numbered_walk.rs), no longer under connection/types/ (concept 0.2.0, PATTERN.md)]  [changed: TM 28 Nov no-inherent-impls, value-companions: a behaviour value: src/domain/connection/types/numbered_walk.rs, .../numbered_walk/value.rs, .../value_test.rs; perf]
+pub fn ryo_language::NumberedWalk::new(W) -> Self  [perf]
+impl<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase> ryo_language::WalkEngine for ryo_language::NumberedWalk<W>  [changed: was `impl NumberedVisit`; the one adapter from a walk to the engine]
+pub fn ryo_language::outbound::language::factory::linked(ryo_language::Languages) -> impl ryo_language::LanguagePort  [new: TM 28 Nov extension-point-ports: the port's one adapter, `LanguageLinkedAdapter` (src/outbound/language/adapters/linked/adapter.rs, pub(crate)), built here; replaces `impl LanguagePort for Languages`; edges hold it as `Arc<dyn LanguagePort>`]
+impl ryo_language::domain::builders::interface::Builders for ryo_language::domain::builders::service::BuildersService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
+impl ryo_language::domain::decoded::interface::Decoded for ryo_language::domain::decoded::service::DecodedService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
+impl ryo_language::domain::element_reads::interface::ElementReads for ryo_language::domain::element_reads::service::ElementReadsService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
+impl ryo_language::domain::expansion_marks::interface::ExpansionMarks for ryo_language::domain::expansion_marks::service::ExpansionMarksService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
+impl ryo_language::domain::files::interface::Files for ryo_language::domain::files::service::FilesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
+impl ryo_language::domain::flow::interface::Flow for ryo_language::domain::flow::service::FlowService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
+impl ryo_language::domain::keys::interface::Keys for ryo_language::domain::keys::service::KeysService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
+impl ryo_language::domain::names::interface::Names for ryo_language::domain::names::service::NamesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
+impl ryo_language::domain::notes::interface::Notes for ryo_language::domain::notes::service::NotesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
+impl ryo_language::domain::project_context::interface::ProjectContext for ryo_language::domain::project_context::service::ProjectContextService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
+impl ryo_language::domain::shapes::interface::Shapes for ryo_language::domain::shapes::service::ShapesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
+impl ryo_language::domain::symbol_table::interface::SymbolTable for ryo_language::domain::symbol_table::service::SymbolTableService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
+impl ryo_language::domain::targets::interface::Targets for ryo_language::domain::targets::service::TargetsService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
+impl ryo_language::domain::trees::interface::Trees for ryo_language::domain::trees::service::TreesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
+
 # NO LONGER PUBLIC
+# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+pub fn ryo_language::file_source<'a, 'f, W: ryo_language::Fillers>(&'a mut W::File<'f>) -> impl ryo_language::FactSource + 'a  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
+# Before 28 Nov (surface): items that left the public interface earlier.
 # STUB 28 Nov (bead .110): the root names of three author-library calls, now methods of their concepts (section 6)
 pub fn ryo_language::entry_state(..) -> ryo_language::ObservedEntryState  -- now `ProjectContext::state` (section 6)
 pub fn ryo_language::primary_role_from_manifests(..) -> ryo_language::PrimaryFileRole  -- now `Files::primary_role_from_manifests` (section 6)

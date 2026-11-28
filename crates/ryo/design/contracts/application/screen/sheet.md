@@ -457,6 +457,8 @@ Owner, 28 Nov: dependency injection "makes testing so much easier"; the store mu
   arguments go; the copy-out per column (`column_into` into the screen's own buffer) stays, so no reader is lent while a
   fill writes (spike F3).
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 80 before, 66 after (28 USE CASES, 32 PORTS, 6 FACTORIES). 14 lines are listed private, each with its reason. USE CASES: the two use cases and their types; `Screens::asked_first` stays (execute calls it). PORTS: `ScreenFile`, which execute's per-file view implements, with what it names. Private: `NodeSet` (and `iter`, `occupancy`), `Occupancy`, `LocatedNodes`, `LocationColumn`, `ScreenScratch::absent`/`located` and `Screens::symbols`, which no use case reaches.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

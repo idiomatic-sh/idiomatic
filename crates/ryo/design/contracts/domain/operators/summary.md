@@ -9,39 +9,28 @@ the operator by its name as text, in five separate lists. The new crate keeps on
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Four concepts,
 each a directory with one interface and its service (domain pattern, 28 Nov): `prepare/`, `run/`, `operator_catalog/`,
 `compare/`. Everything is re-exported at the root, so callers write `ryo_operators::Prepare`.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // prepare/interface.rs: the first call, once per run when rules load.
 pub trait Prepare: Sync {
     fn prepare(&self, program: &LogicalProgram<'_>, words: &mut impl Intern) -> Result<PreparedProgram, OperatorFault>;
 }
-```
-Why this shape: programs' load calls it once over the whole program; every literal, pattern and test is bound here; a
-fixture is a two-node `LogicalProgram` and a real `Dictionary`; a second backend that binds no caches gives the same plan.
-
-```rust
+// Why this shape: programs' load calls it once over the whole program; every literal, pattern and test is bound here;
+// a fixture is a two-node `LogicalProgram` and a real `Dictionary`; a second backend that binds no caches gives the
+// same plan.
 // run/interface.rs: the second call, once per emitted node per file; PlanInputs and Resources are its handles.
 pub trait Run<S: Tables>: Sync {   // DI 28 Nov: generic at the trait; the method takes the entity, never a store
     fn run(&self, plan: &PreparedProgram, node: PlanNodeId, buffers: &mut FileBuffers<S>,
            inputs: &mut impl PlanInputs, resources: &mut impl Resources) -> Result<(), OperatorFault>;
 }
-pub trait PlanInputs {   // implemented by execute (a file) and project (after the last file)
-    type Input<'a>: TableRead where Self: 'a;  type Tree: TreeRead;
-    fn fill(&mut self, relation: RelationInput, demand: &Demand);  // once per relation per file; the implementer holds the layer
-    fn facts(&self, relation: RelationInput) -> FactRows<Self::Input<'_>>;                     // once per input per step
-    fn tree(&self) -> &Self::Tree;  fn phase(&self) -> RunPhase<'_>;   // File, or AfterLastFile(AdmittedSubjects)
-    fn frontier(..); fn observation(..); fn hosted(..);
-}
-pub trait Resources { fn source(&self) -> OpenFileBytes<'_>; fn symbols(&mut self) -> &mut Dictionary; fn path(..); fn render(..); }
-```
-Why this shape: crossed once per node per file; store, inputs and resources are generics so the kernels make no
-indirect call (a `dyn` reader cost +0.7% on dagster); a fixture `PlanInputs` over fixture rows is about twenty lines;
-a row-at-a-time reference interpreter could replace it as an oracle without changing a caller.
-
-```rust
 // operator_catalog/interface.rs: reads that execute nothing.
 pub trait OperatorCatalog {
     fn operators(&self) -> &'static [OperatorName];
@@ -51,34 +40,52 @@ pub trait OperatorCatalog {
     fn word(&self, name: OperatorName) -> OperatorWord<'static>;     // was OperatorName::word
     fn find(&self, word: OperatorWord<'_>) -> OperatorLookup;        // was OperatorName::find; Named or Unknown
 }
-```
-Why this shape: what ryoql's parser (`find`, `word`), plan's typing (`shape`, `name`), describe, the SDK and Tastemaker
-(`operators`, `describe`) ask, once per operator use; the fixture is the real service (static tables); a second catalog
-could add operators behind a feature.
-
-```rust
+// Why this shape: what ryoql's parser (`find`, `word`), plan's typing (`shape`, `name`), describe, the SDK and
+// Tastemaker (`operators`, `describe`) ask, once per operator use; the fixture is the real service (static tables); a
+// second catalog could add operators behind a feature.
 // compare/interface.rs: plan's kind check, once per distinct comparison per load.
 pub trait Compare { fn bind(&self, function: Function, literal: TextBytes<'_>) -> Result<BoundComparison, OperatorFault>; }
-```
-Why this shape: a pattern is compiled once and tested against every kind word (`BoundComparison::holds`); a fixture
-answering equality only is three lines; a matcher without a regex engine could replace it for a build without `regex`.
-
-```rust
+// Why this shape: a pattern is compiled once and tested against every kind word (`BoundComparison::holds`); a fixture
+// answering equality only is three lines; a matcher without a regex engine could replace it for a build without
+// `regex`.
 // services, built once by an edge: PrepareService::new(), RunService::new(), OperatorCatalogService::new(), CompareService::new()
 // values (value.rs, private fields): LogicalProgram, PreparedProgram, FileBuffers<S>, SharedRows, BoundComparison
 impl PreparedProgram {  // read by screen, execute and programs, decided once in `prepare`
     fn call(&self, n) -> &OperatorCall;  fn inputs(&self, n) -> &[PlanNodeId];  fn gate(&self, n) -> &Gate;
     fn shape(&self, n) -> &Shape;  fn summary(&self, n) -> &StepSummary;  fn demands(&self) -> &[InputDemand];
-    fn node_kind(&self, n) -> OperatorName;  fn subject_scope(&self, n) -> SubjectScope;  fn refused(&self) -> &[RuleFault]; ..
 }
 impl<S: Tables> FileBuffers<S> { fn open(stores: &impl StoreFactory<Store = S>, share: WorkerShare) -> Self;  // the worker's store made here
                                  fn rows(&self, n) -> NodeRows<'_, S>; fn counts(&self) -> RunCounts;
-                                 fn ended(&mut self); fn store(&mut self) -> &mut S; }
 pub enum OperatorCall { Select(SelectArguments), Antijoin(..), Union(..), .. }   // 34 operators, typed arguments
 pub enum NodeRows<'b, S> { Materialized(S::Reader<'b>), Empty, Absent }
 pub enum SubjectScope { AllRows, AdmittedBy(ColumnNumber) }
 pub enum OperatorFault { Unbound, InvalidPattern { .. }, NoSuchColumn { .. }, .. }   // 21 cases, none naming another crate
 ```
+
+### PORTS
+
+```rust
+pub trait PlanInputs {   // implemented by execute (a file) and project (after the last file)
+    type Input<'a>: TableRead where Self: 'a;  type Tree: TreeRead;
+    fn fill(&mut self, relation: RelationInput, demand: &Demand);  // once per relation per file; the implementer holds the layer
+    fn facts(&self, relation: RelationInput) -> FactRows<Self::Input<'_>>;                     // once per input per step
+    fn tree(&self) -> &Self::Tree;  fn phase(&self) -> RunPhase<'_>;   // File, or AfterLastFile(AdmittedSubjects)
+    fn frontier(..); fn observation(..); fn hosted(..);
+}
+pub trait Resources { fn source(&self) -> OpenFileBytes<'_>; fn symbols(&mut self) -> &mut Dictionary; fn path(..); fn render(..); }
+// Why this shape: crossed once per node per file; store, inputs and resources are generics so the kernels make no
+// indirect call (a `dyn` reader cost +0.7% on dagster); a fixture `PlanInputs` over fixture rows is about twenty
+// lines; a row-at-a-time reference interpreter could replace it as an oracle without changing a caller.
+```
+
+### FACTORIES (not a contract)
+
+```rust
+// The types other crates' signatures name (full form in api.txt):
+// PrepareService, RunService, OperatorCatalogService, CompareService
+```
+
+Private now: 20 items leave the public surface, among them those this page showed: `BoundComparison::holds`, `FileBuffers::ended`, `PreparedProgram::node_kind`, `PreparedProgram::summary`, `SharedRows::arguments`, `StepSummary`. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
 
 `S: Tables` is the worker's memory pool for tables (the `store` crate), a type parameter so the hot path makes no
 indirect calls; no holder ever takes any of the four interfaces as `dyn`.

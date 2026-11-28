@@ -10,7 +10,12 @@ and the per-worker `bind` (`check_session.rs`), the admission (`replay/batch.rs`
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // One concept, `load/`. The interface (load/interface.rs). `lint` calls it once per lint call, never per file.
@@ -18,24 +23,13 @@ pub trait Load: Send + Sync {
     /// Once per call: prepare every rule; a rule that cannot be prepared is listed in `refused`, never an error.
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules;
 }
-// Why this shape: crossed once per call by lint and the SDK; a test gets the real service over one rule's text in
-// milliseconds; a second backend (hand back the last call's `Programs` when nothing changed) swaps in without a caller change.
-
-// Its service (load/service.rs), built once by an edge: ryoql's parse, plan's lowering and operators' preparation are
-// handed in as type parameters, so nothing is `dyn`.
-pub struct LoadService<P: Parse, L: Lower, O: Prepare>;
-impl<P: Parse, L: Lower, O: Prepare> LoadService<P, L, O> { pub fn new(parse: P, lower: L, prepare: O) -> Self; }
-impl<P: Parse, L: Lower, O: Prepare + Send> Load for LoadService<P, L, O> { .. }
-
 // What goes in: the rules as text, the host's declared relations, and what each linked language supplies.
 pub struct LoadRequest<'a> { packs: &'a [PackSource<'a>], hosted: &'a [HostedRelation], languages: &'a [LinkedLanguage] }
 pub struct RuleSource<'a> { rule: &'a RuleId, role: RuleRole, text: &'a RuleText, parameters: &'a [Parameter], .. }
 pub struct LinkedLanguage { vocabulary: KindVocabulary, supplies: Vec<RelationSupply>, declares: Vec<DeclaredRelation> }
-
 // What comes out, once per call.
 pub struct LoadedRules { programs: Programs, refused: Vec<RefusedRule> }
 pub enum RuleRefusal { Plan(PlanError), Operator(OperatorFault), UnknownRelation { name: RelationName } }
-
 // The frozen set, a value (load/programs/value.rs): built only by `load`, shared by every worker. Each read is a
 // borrowed index, no allocation. Why a value, not an interface: its only other form would be a cached or shipped
 // prepared set, which the owner rejected ("we aren't precompiling"); tests get the real one from `Load`.
@@ -43,7 +37,6 @@ impl Programs {
     /// Once per worker: the one merged plan, the frozen dictionary, the rules that loaded.
     pub fn plan(&self) -> &PreparedProgram;
     pub fn symbols(&self) -> &FrozenDictionary;
-    pub fn accepted(&self) -> &[RuleOrdinal];
     /// Per file, per enabled rule: what it reads in a file its language claims, or in a file no language claims.
     pub fn reads(&self, rule: RuleOrdinal, language: LanguageNumber) -> Result<&RuleReads, &RuleRefusal>;
     pub fn reads_unclaimed(&self, rule: RuleOrdinal) -> Result<&RuleReads, &RuleRefusal>;
@@ -57,6 +50,33 @@ impl Programs {
 }
 pub enum InputSource { Filled(Relation), Named(RelationName), Project(RelationName), Hosted(HostedNumber), Absent }
 ```
+
+### PORTS
+
+```rust
+// The types other crates' signatures name (full form in api.txt):
+// CrossingOutput
+```
+
+### FACTORIES (not a contract)
+
+```rust
+// Why this shape: crossed once per call by lint and the SDK; a test gets the real service over one rule's text in
+// milliseconds; a second backend (hand back the last call's `Programs` when nothing changed) swaps in without a caller change.
+// Its service (load/service.rs), built once by an edge: ryoql's parse, plan's lowering and operators' preparation are
+// handed in as type parameters, so nothing is `dyn`.
+pub struct LoadService<P: Parse, L: Lower, O: Prepare>;
+impl<P: Parse, L: Lower, O: Prepare> LoadService<P, L, O> { pub fn new(parse: P, lower: L, prepare: O) -> Self; }
+impl<P: Parse, L: Lower, O: Prepare + Send> Load for LoadService<P, L, O> { .. }
+// Added by the surface pass (bead .115): in api.txt, not shown on this page before.
+pub trait LoadEnv: Send + Sync {
+    type Parse: ryo_ryoql::Parse;
+    type Lower: ryo_plan::Lower;
+    type Prepare: ryo_operators::Prepare + Send;
+}
+```
+
+Private now: 1 item leaves the public surface, among them those this page showed: `Programs::accepted`. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
 
 ## The contract: what it promises
 

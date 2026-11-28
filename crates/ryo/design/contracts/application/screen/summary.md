@@ -10,7 +10,12 @@ prepared once per language and shared, with 34 public items.
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // What the crate offers: two use cases, one method each, named by their full paths (TM 28 Nov).
@@ -25,7 +30,20 @@ pub trait ScreenUseCase: Send + Sync {           // ryo_screen::inbound::use_cas
     fn screen<F: ScreenFile>(&self, screens: &Screens, rules: &[RuleOrdinal], file: &F,
                              scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);   // DI 28 Nov: no dictionary argument
 }
+// What goes in, once per language.
+pub struct ScreenLanguage<'a> { number: LanguageNumber, kinds: &'a [NameText], fields: &'a [NameText],
+                                words: SourceWords, relations: &'a [RelationOffer] }
+pub struct RelationOffer { relation: Relation, offered: Offered }
+pub struct Offered { numbered: Numbering, expands: Expansions, available: Availability, absent: Presence }  // enums, no bool
+// What comes out, per rule per file.
+pub enum Verdict { Skip, Run, Absent, Answered }
+impl ScreenScratch { fn absent(&self, rule) -> &[Presence];                    // for Absent: which carried inputs
+impl Screens { fn asked_first(&self) -> &[Relation]; fn symbols(&self) -> &FrozenDictionary; }
+```
 
+### PORTS
+
+```rust
 // What it must be handed: the file being screened (implemented by `execute`; a value trait, not a port). Per file or relation.
 pub trait ScreenFile {
     type Tree: TreeRead;
@@ -39,24 +57,18 @@ pub trait ScreenFile {
     fn any_word(&self, relation: Relation, column: ColumnNumber,
                 test: impl FnMut(TextId) -> WordMatch) -> WordScan;                     // never fills
 }
-
-// What goes in, once per language.
-pub struct ScreenLanguage<'a> { number: LanguageNumber, kinds: &'a [NameText], fields: &'a [NameText],
-                                words: SourceWords, relations: &'a [RelationOffer] }
-pub struct RelationOffer { relation: Relation, offered: Offered }
-pub struct Offered { numbered: Numbering, expands: Expansions, available: Availability, absent: Presence }  // enums, no bool
-
 // What the port answers.
 pub enum PositionWords<'a> { Projected(&'a [TextId]), NotProjected }    pub enum Facts { Rows, Unknown }
 pub enum RowsKnown { Rows, NoRows, Unknown }    pub enum WordScan { Matched, NoneMatched, Unknown }
+```
 
-// What comes out, per rule per file.
-pub enum Verdict { Skip, Run, Absent, Answered }
-impl ScreenScratch { fn absent(&self, rule) -> &[Presence];                    // for Absent: which carried inputs
-                     fn located(&self, &Screens, rule) -> impl Iterator<Item = LocatedNodes>; }
-impl Screens { fn asked_first(&self) -> &[Relation]; fn symbols(&self) -> &FrozenDictionary; }
+### FACTORIES (not a contract)
+
+```rust
 pub struct PrepareScreensUseCaseImpl;  pub struct ScreenUseCaseImpl;   // how it is built: `new()`, nothing handed in
 ```
+
+Private now: 9 items leave the public surface, among them those this page showed: `LocatedNodes`, `ScreenScratch::absent`, `ScreenScratch::located`, `Screens::symbols`. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
 
 `F: ScreenFile` is a type parameter, not a `dyn`, so the per-file calls are fixed at build time.
 

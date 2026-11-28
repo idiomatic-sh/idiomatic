@@ -299,3 +299,119 @@ START.md is regenerated: the counts are unchanged, and its footer now links PATT
   Dictionary, ..)`. It was outside this bead's five crates.
 - **Not run.** The DI prototype's tests and benchmark (di-prototype.md section 6) await the owner's go. The 80-relation
   family is still compiled for three samples.
+
+## Round 3 (surface, 28 Nov): use cases, ports, factories (bead ryo-fmx3.1.13.23.4.115)
+
+STATUS: done 28 Nov 2026, not reviewed. Owner, 28 Nov: "the ONLY contracts that we should see are the use cases"; "we also need
+to build the adapters, so there's that part of DI. but im not sure that's really a contract?"; and, on this pass, "Except
+anything that might need to be public, so you fulfill the adapters". The regenerated stubs (30 crates, 399 files, 5,406
+lines, 885 definitions, 123 impls, 260 `pub(crate)` items) type-check together with `-D warnings`: **0 errors, 0 warnings**,
+cold (the target directory removed first), 30 of 30, rustc 1.98.0, the command of section 1. The five sheet checks pass.
+Nothing is committed.
+
+### What changed
+
+- **Three sections in every api.txt.** `# USE CASES` holds the use-case traits (for a domain crate, its interface traits) and
+  the request, report, error and value types they reach. `# PORTS` holds the contract the crate needs, declared here because
+  this crate uses it, or the domain contract an outbound crate implements. Everything an implementer must build or read stays
+  with it (the owner's correction). `# FACTORIES (not a contract)` holds the wiring an edge calls: each adapter factory, each
+  service with its `new` and its impl, the `*Ports` structs, the `*Env` traits, and the test fixtures behind `fixtures`
+  that implement a port. The sorting was done by machine, from roots plus a closure over every public signature, across
+  crates. Hand decisions were added for the inherent calls a drafted caller or implementer makes on a value a use case
+  hands out (for example `FrozenDictionary::layer`, `Programs::reads`, `ScanScratch::parts`, `Shape::columns`). Each
+  summary's "The public API" is now three code blocks under those headings, and each sheet's section 5 ends with a
+  "Surface" note.
+- **Private now: 438 lines**, each under `# NO LONGER PUBLIC` with `  -- SURFACE private:` and a one-line reason, its
+  signature and old tags kept. Most are in the command line (127: everything but `resources::command`, `resources::run`
+  and the `resources` module), the languages (165: the case harness, python's walking and growth helpers),
+  relations (52), operators (44), ryoql (21) and screen (14).
+- **Ports moved to their one user** (PM rule: a port is declared by the crate that uses it, unless several unrelated crates
+  use it):
+  - `ryo_cache::CachePort` moves to `ryo_lint::CachePort`, used by lint alone. Cache offers the same calls as its use case,
+    `ryo_cache::inbound::use_cases::cache::interface::CacheUseCase`, and lint's factory
+    `outbound::cache::factory::cache(C: CacheUseCase)` wraps it.
+  - `ryo_corpus::CorpusPort` and `PathGlobsPort` move to `ryo_lint::CorpusPort` and `ryo_lint::PathGlobsPort`, used by lint
+    alone. Corpus offers `CorpusUseCase` and `PathGlobsUseCase`, and lint's factories `outbound::corpus::factory::corpus` and
+    `outbound::path_globs::factory::path_globs` wrap them.
+  - Kept where they are: `SchedulerPort` (project and lint), `LanguagePort` (project, describe, lint, validate), `Tables` and
+    `StoreFactory` (operators, execute, project), relations' `RowWriter`/`Rows`/`Term`/`RelationsItem`. validate's
+    `CheckPort`/`JudgePort`, describe's `OperatorCatalogPort`, lint's `LoadPort`/`ScreensPort`/`PopulationPort`/`MemoryPort` and
+    execute's `ProjectTables`/`CrossFileSink` were already declared by their user.
+- **Form B where its trigger holds** (PATTERN.md section 7). Each of these services holds another crate's service, so each
+  takes one environment, listed under FACTORIES:
+  - `LoadService<E: LoadEnv>` (programs: `Parse`, `Lower`, `Prepare`);
+  - `LowerService<E: LowerEnv>` (plan: `Compare`, `Catalog`, `Operators`);
+  - `SyntaxService<E: SyntaxEnv>` (ryoql: `Operators`);
+  - `CheckService<E: CheckEnv>` (ryoql: `Syntax`, `Catalog`).
+
+  `ParseService<S>` and `DescribeService<S>` hold only ryoql's own parser and stay form A.
+- **Tastemaker.** tm-entries.md 5d drafts `idiomatic.arch/env-beside-struct`. It places each `*Env` trait in the
+  `use_case.rs` or `service.rs` of the struct it parameterises: one per file, named `<stem>Env`, `Send + Sync`, associated
+  types only, and the struct's one parameter. It comes with `concept` 0.2.1 / `service-shape` 0.2.1, which admit that trait.
+  PATTERN.md's `service.rs` row and its form B row say the same.
+- **`FactSource::fill` keeps its dictionary argument**, by the brief's own condition. The `&mut Dictionary` is the worker's
+  layer, not a long-lived collaborator, and the run's operators intern into it between two fills of one visit. So by
+  PATTERN.md section 7 it stays in the worker's scratch and is lent per call. The language sheet's Surface note records why.
+- **Generator** (`checks/stub-workspace.py`). A `  -- SURFACE private:` line is written `pub(crate)` (an inherent method as
+  `pub(crate) fn`, a macro unexported) with `#[allow(dead_code)]`, because a `todo!()` body never calls it. It is re-exported
+  at most `pub(crate)`. The composition probe names the four form-B environments and builds the load and lowering services
+  from them. It also wraps `discard()`, `globset()` and `memory(..)` with lint's three new port factories.
+- **The check bites.** A probe was added by hand to the throwaway stubs and then removed:
+  - `pub fn surface_probe2() -> ryo_symbols::BodyMatch` in symbols fails: "type `BodyMatch` is more private than the item".
+  - A call of `FrozenDictionary::same` and a use of `BodyMatch::Shared` from programs fail with E0624 ("method `same` is
+    private") and E0603 ("enum `BodyMatch` is private").
+
+### Public lines per crate, before and after
+
+Before is the listing at the start of this pass; after counts only the three public sections. Lint, plan, programs and ryoql
+grew by the moved ports and the four environments.
+
+| Crate | before | after | use cases | ports | factories | private now |
+|---|---|---|---|---|---|---|
+| domain/table | 84 | 80 | 10 | 70 | 0 | 4 |
+| domain/tree | 171 | 168 | 165 | 3 | 0 | 3 |
+| domain/symbols | 37 | 31 | 31 | 0 | 0 | 6 |
+| domain/relations | 431 | 385 | 328 | 33 | 24 | 52 |
+| domain/operators | 304 | 260 | 202 | 46 | 12 | 44 |
+| domain/ryoql | 121 | 105 | 88 | 0 | 17 | 21 |
+| domain/plan | 107 | 111 | 103 | 0 | 8 | 0 |
+| domain/programs | 79 | 82 | 72 | 2 | 8 | 1 |
+| outbound/scheduler | 23 | 23 | 0 | 11 | 12 | 0 |
+| outbound/store | 59 | 59 | 0 | 59 | 0 | 0 |
+| outbound/cache | 44 | 44 | 38 | 0 | 6 | 0 |
+| outbound/language | 627 | 626 | 586 | 21 | 19 | 1 |
+| outbound/corpus | 71 | 71 | 53 | 2 | 16 | 0 |
+| application/screen | 80 | 66 | 28 | 32 | 6 | 14 |
+| application/execute | 70 | 70 | 51 | 10 | 9 | 0 |
+| application/project | 46 | 46 | 36 | 0 | 10 | 0 |
+| inbound/lint | 128 | 145 | 97 | 28 | 20 | 0 |
+| inbound/validate | 23 | 23 | 11 | 5 | 7 | 0 |
+| inbound/describe | 54 | 54 | 37 | 4 | 13 | 0 |
+| edges/sdk | 150 | 150 | 150 | 0 | 0 | 0 |
+| edges/cli | 130 | 3 | 3 | 0 | 0 | 127 |
+| languages | 208 | 48 | 0 | 0 | 48 | 165 |
+| **total** | **3,047** | **2,650** | | | | **438** |
+
+### Checks (final)
+
+| Check | Result |
+|---|---|
+| stub type-check (cold, `-D warnings`) | 0 errors, 0 warnings, 30 of 30 crates |
+| check-quotes | 1,661 quotes, 0 failures |
+| check-types | 753 types, 0 defined twice (772 before: the types that went private are no longer counted) |
+| check-graph | 22 sheets, 0 failures (no IMPORTS line changed) |
+| check-ledger | 305 declarations, 0 failures |
+| check-plain | 0 lines with a bare primitive or an `Option` |
+
+DECISIONS.md was regenerated from the summaries. Its generator reproduced the old file exactly, and the result is
+unchanged, because no surface change alters a decision or a promise. START.md was regenerated: the decision counts were
+checked against every summary and are unchanged, and its opening now names the three kinds.
+
+### Still open after round 3
+- **Large surfaces stay large by the owner's correction.** language keeps 626 public lines. They are the author library
+  and everything the nine languages must build. relations keeps 385, operators 260 and tree 168. The SDK keeps all 150: it is
+  an edge, and its resources are the product's use cases.
+- **Machine judgement.** "A drafted caller or implementer needs it" was read from the other crates' sheets and listings by
+  name. A sheet owner may still make a kept value call private, or show that a private one is needed. The stub proves only
+  that no listed line reaches a private item.
+- **table's USE CASES** holds only values that other crates' use cases name: table offers no use case of its own.

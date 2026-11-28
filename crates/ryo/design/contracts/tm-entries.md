@@ -323,3 +323,34 @@ interface and `fixtures/contract.rs` and no service: passes; (3) the same concep
 ```
 New rule text (`tastemaker/rules/static-domain-interfaces/0.1.0/rule.toml`): a `dyn` path whose last segment is a trait declared in an
 `interface.rs` of a `domain-packages` crate is a finding unless `dyn-allowed` lists it.
+
+### 5d. Where an environment trait sits (`env-beside-struct`; drafted 28 Nov, bead ryo-fmx3.1.13.23.4.115; not reviewed)
+
+PATTERN.md section 7, form B: once a service holds another crate's service or more than three collaborators, one trait
+`<Name>Env: Send + Sync` names them as associated types, and the struct takes one parameter `E: <Name>Env`. Six such traits are
+drafted. Two are on use cases: `ScanEnv` (execute) and `LintEnv` (lint), each in `use_case.rs`. Four are on domain services:
+`LoadEnv` (programs), `LowerEnv` (plan), `SyntaxEnv` and `CheckEnv` (ryoql), each in `service.rs`. Until now no rule placed them.
+`use-case-ports` 0.2.0 admits a use case's env as its one parameter. `concept@0.2.0`'s `service-shape` refuses any trait in
+`service.rs`. One shared rule places both kinds. Every domain and nu-hex crate takes it, through the domain spec and nu-hex 0.4.0.
+
+```toml
+{ rule = "idiomatic.arch/env-beside-struct", include = ["src/**/use_case.rs", "src/**/service.rs"], description = "A trait whose name ends in `Env` sits in the file of the struct it parameterises (`use_case.rs` for a use case, `service.rs` for a concept's service): at most one per file, named `<Struct stem>Env` (`ScanUseCaseImpl` -> `ScanEnv`, `LoadService` -> `LoadEnv`), `Send + Sync`, with associated types only (no method, no const), and that struct has exactly one type parameter, bounded by it at its impls. No `*Env` trait anywhere else." }
+```
+
+Rule text (`tastemaker/rules/env-beside-struct/0.1.0/rule.toml`), as RyoQL facts over the Rust provider:
+- (a) **Placement.** A finding for every `trait` whose name ends in `Env` that is declared outside a `use_case.rs` or `service.rs`.
+- (b) **One per file.** A finding when such a file declares more than one such trait.
+- (c) **Shape.** A finding when the trait's name is not the file's one `*UseCaseImpl` or `*Service` struct with that suffix replaced by
+  `Env`, when it is not bounded by `Send + Sync`, or when it declares a method or a const.
+- (d) **The struct's parameter.** A finding when that struct has a type parameter other than the one environment, or when one of its
+  `impl` blocks does not bound that parameter by the trait.
+
+New versions it needs (never edits):
+- `idiomatic.arch/concept` 0.2.0 -> 0.2.1. `service-shape` 0.2.0 -> 0.2.1 admits in `service.rs` the one trait `env-beside-struct`
+  places, and nothing else changes. The domain spec 0.1.0 takes concept 0.2.1, and its `rules` list gains
+  `env-beside-struct`, which includes `src/**/service.rs`.
+- `use-case/use-case-ports` 0.2.0 stays. Its admission of form B is checked by (d).
+
+Scenarios: (1) `src/load/service.rs` with `pub struct LoadService<E>`, `pub trait LoadEnv: Send + Sync { type Parse: Parse; .. }`
+and `impl<E: LoadEnv> Load for LoadService<E>`: passes. (2) The same trait in `src/load/types.rs`: refused (a). (3) Two `*Env`
+traits in one `use_case.rs`: refused (b). (4) `LoadEnv` with a method: refused (c). (5) `LoadService<E, X>`: refused (d).

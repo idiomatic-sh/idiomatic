@@ -413,6 +413,8 @@ Owner, 28 Nov: dependency injection "makes testing so much easier"; the store mu
   operators (`FileBuffers::open`); crossed once per job per worker; fixture: a recording factory; second backend: a columnar
   or packed store; words: no `Option`, no bare primitive.
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 84 before, 80 after (10 USE CASES, 70 PORTS, 0 FACTORIES). 4 lines are listed private, each with its reason. No use case of its own: the crate is the store contract and the vocabulary around it. `Tables` and `StoreFactory` are PORTS: the store implements them, and operators, execute and project use them, several unrelated crates, so they stay here. Everything an implementer builds or reads stays public (owner, 28 Nov: "anything that might need to be public, so you fulfill the adapters"): the reader, writer, cursor and fill traits, `Shape` and `Shape::columns` (the store reads the shape it prepares), `CellWord`, `ColumnNumber`, `RowCount`. USE CASES holds only the values other crates' use cases name (`ByteSpan`, `NameText`, `Offset`, `Position`, `Half`). Private: `Shape::column_number` and `TableError`, which no caller outside the crate needs.
+
 ## 6. Proof it brings
 Short answer: **almost none carries, and the gap is the biggest risk on this sheet.** The concept's own tests
 are 2 case rows on main and 0 at the tip; everything that really exercises a table is a test of another

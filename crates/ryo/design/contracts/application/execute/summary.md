@@ -9,7 +9,12 @@ keeps only "run one file"; the rest goes to the crates that own it.
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // What the crate offers: one use case, one method (TM 28 Nov), at ryo_execute::inbound::use_cases::scan::interface.
@@ -23,30 +28,7 @@ pub trait ScanUseCase: ScanWorkers + Send + Sync {
 // dictionary layer are made into the scratch; `close` ends them there, giving the pool's share back.
 pub trait ScanWorkers { type Store: Tables; fn open<'p>(&self, inputs: ScanInputs<'p>, share: WorkerShare) -> ScanScratch<'p, Self::Store>; }
 impl<'p, S: Tables> ScanScratch<'p, S> { pub fn close(self); pub fn store(&mut self) -> &mut S; /* lends its own store */ }
-
-// What it must be handed: a file's share of the cross-file data (implemented by `project`; a value trait, not a port).
-pub trait ProjectTables<S: Tables>: Sync {
-    /// Once per file, only when one of its rules reads a project relation.
-    /// `notes`: the bytes also sent to `CrossFileSink::notes`, empty when the language writes none.
-    fn file_tables(&self, file: FileId, notes: &Bytes, wanted: &[Relation], scratch: &mut ScanScratch<'_, S>,
-                   into: &mut Vec<RelationTable<S>>) -> Result<Vec<PartialRead>, FileRefusal>;   // the worker's scratch, not its store
-}
-
-// What it must be handed: where a file's cross-file contributions go (implemented by `project`; a value trait).
-// A file with nothing that crosses calls none of these.
-pub trait CrossFileSink<S: Tables> {
-    fn rows(&mut self, file: FileId, crossing: CrossingOutput, rows: S::Table, partial: &[PartialRead]);
-    fn none(&mut self, file: FileId, crossing: CrossingOutput, partial: &[PartialRead]);   // proved: no rows for it
-    fn notes(&mut self, file: FileId, notes: Bytes);                                         // the language's project notes
-    fn manifest(&mut self, file: FileId, text: ManifestText);                                // Cargo.toml, pyproject.toml, ...
-}
-
-// How an edge builds it, once: every long-lived collaborator goes in at `new`, the store factory among them (rule 3, form B:
-// the use case holds screen's service, so its collaborators are one environment the edge names).
-pub trait ScanEnv: Send + Sync { type Stores: StoreFactory; type Screen: ScreenUseCase; type Run: Run<<Self::Stores as StoreFactory>::Store>; }
-impl<E: ScanEnv> ScanUseCaseImpl<E> { pub fn new(screen: E::Screen, run: E::Run, stores: E::Stores) -> Self; }   // decision 7, settled
 pub struct EnabledRule { rule: RuleOrdinal, syntax: SyntaxGate, rows: RowKeeping, request: RequestPlace }   // enums, no bool
-
 // What goes in.
 pub struct ScanInputs<'p> { programs: &'p Programs, languages: &'p [ScanLanguage<'p>],
                             unclaimed: &'p Screens,   // from screen's `prepare_screens(.., Unclaimed)`
@@ -56,12 +38,40 @@ pub struct ScanFile<'f, S> { file: FileId, path: SourcePath<'f>, language: FileL
                              observe: &'f dyn FileProject,                     // called only by a language that reads the repository
                              project_tables: &'f dyn ProjectTables<S>, .. }  // called only for project relations
 pub enum FileLanguage { Claimed(LanguageNumber), Unclaimed }   // Unclaimed: only path and host rules run
-
 // What comes out, once per file.
 pub struct FileAnswers<S> { rules: Vec<RuleOutcome<S>> }   // the file's own findings only: RuleOutcome { rule, answer }
 pub enum RuleAnswer<S> { Empty { .. }, Rows { table: S::Table, .. }, Refused(FileRefusal) }
 pub struct ScanCounters { skipped, certified, evaluated, productive, empty, .., clocks: ScanClocks }
 pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
+```
+
+### PORTS
+
+```rust
+// What it must be handed: a file's share of the cross-file data (implemented by `project`; a value trait, not a port).
+pub trait ProjectTables<S: Tables>: Sync {
+    /// Once per file, only when one of its rules reads a project relation.
+    /// `notes`: the bytes also sent to `CrossFileSink::notes`, empty when the language writes none.
+    fn file_tables(&self, file: FileId, notes: &Bytes, wanted: &[Relation], scratch: &mut ScanScratch<'_, S>,
+                   into: &mut Vec<RelationTable<S>>) -> Result<Vec<PartialRead>, FileRefusal>;   // the worker's scratch, not its store
+}
+// What it must be handed: where a file's cross-file contributions go (implemented by `project`; a value trait).
+// A file with nothing that crosses calls none of these.
+pub trait CrossFileSink<S: Tables> {
+    fn rows(&mut self, file: FileId, crossing: CrossingOutput, rows: S::Table, partial: &[PartialRead]);
+    fn none(&mut self, file: FileId, crossing: CrossingOutput, partial: &[PartialRead]);   // proved: no rows for it
+    fn notes(&mut self, file: FileId, notes: Bytes);                                         // the language's project notes
+    fn manifest(&mut self, file: FileId, text: ManifestText);                                // Cargo.toml, pyproject.toml, ...
+}
+```
+
+### FACTORIES (not a contract)
+
+```rust
+// How an edge builds it, once: every long-lived collaborator goes in at `new`, the store factory among them (rule 3, form B:
+// the use case holds screen's service, so its collaborators are one environment the edge names).
+pub trait ScanEnv: Send + Sync { type Stores: StoreFactory; type Screen: ScreenUseCase; type Run: Run<<Self::Stores as StoreFactory>::Store>; }
+impl<E: ScanEnv> ScanUseCaseImpl<E> { pub fn new(screen: E::Screen, run: E::Run, stores: E::Stores) -> Self; }   // decision 7, settled
 ```
 
 `Store` (and `S` in a value's type) is the worker's memory pool for tables (the `store` crate). It is fixed when the edge

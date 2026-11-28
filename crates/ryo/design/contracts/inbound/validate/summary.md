@@ -10,7 +10,12 @@ the same call and composes the query language's check and the plan's judgement, 
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // What the crate offers. The SDK's `query::validate`, the command line's `query validate` and the
@@ -19,17 +24,8 @@ pub trait ValidateUseCase: Send + Sync {
     /// Once per query: valid, with what it uses, or refused, with why and where.
     fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError>;
 }
-
-// How an edge builds it, once: the query check (ryoql), the plan's judge (plan) and the language port.
-// TM 28 Nov: no type parameter; two ports of this crate, each with one adapter, and the language port.
-impl ValidateUseCaseImpl { pub fn new(ports: ValidatePorts) -> Self; }
-pub struct ValidatePorts { check: Arc<dyn CheckPort>, judge: Arc<dyn JudgePort>, language: Arc<dyn LanguagePort> }
-pub trait CheckPort { fn check(..) -> Result<CheckedQuery, CheckError>; fn locate(..) -> Attribution; }   // adapter: ryoql
-pub trait JudgePort { fn judge(..) -> Result<JudgedQuery, PlanError>; }                                     // adapter: plan
-
 // What goes in.
 pub struct ValidateRequest { observations: Vec<BoundObservationInput>, text: RyoQlQuery, hosted: Vec<HostedRelation> }
-
 // What comes out.
 pub struct ValidateReport { relations: Vec<RelationName>, operators: Vec<OperatorName>, steps: StepCount }
 pub enum ValidateError {
@@ -39,6 +35,25 @@ pub enum ValidateError {
 }
 // Where an unknown kind is written (ryoql's type, the one every refusal uses).
 pub enum Attribution { Located(QueryOrigin), Unlocated }
+```
+
+### PORTS
+
+```rust
+pub trait CheckPort { fn check(..) -> Result<CheckedQuery, CheckError>; fn locate(..) -> Attribution; }   // adapter: ryoql
+pub trait JudgePort { fn judge(..) -> Result<JudgedQuery, PlanError>; }                                     // adapter: plan
+```
+
+### FACTORIES (not a contract)
+
+```rust
+// How an edge builds it, once: the query check (ryoql), the plan's judge (plan) and the language port.
+// TM 28 Nov: no type parameter; two ports of this crate, each with one adapter, and the language port.
+impl ValidateUseCaseImpl { pub fn new(ports: ValidatePorts) -> Self; }
+pub struct ValidatePorts { check: Arc<dyn CheckPort>, judge: Arc<dyn JudgePort>, language: Arc<dyn LanguagePort> }
+// Added by the surface pass (bead .115): in api.txt, not shown on this page before.
+pub fn check::factory::ryoql<C: ryo_ryoql::Check + 'static>(C) -> impl CheckPort;
+pub fn judge::factory::plan<L: ryo_plan::Lower + 'static>(L) -> impl JudgePort;
 ```
 
 The three type parameters are fixed at build time. The call happens once per query, so this is for uniformity with

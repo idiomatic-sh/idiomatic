@@ -13,8 +13,13 @@ with its own copy of the front door; that moves in here.
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Four
 concepts, each a directory holding one interface and its service; `lib.rs` re-exports them flat.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // syntax/: RyoQL text to a written program.
@@ -25,10 +30,6 @@ pub trait Syntax: Send + Sync {
     fn read_fragment(&self, id: &QuerySourceId, text: QueryView<'_>) -> Result<FragmentProgram, SyntaxError>;
     fn read_root(&self, query: &RyoQlQuery) -> Result<WrittenProgram, SyntaxError>;
 }
-// Why this shape: three services call it, once per text (rule, fragment, query), never per token; a test hands Check a
-// Syntax answering one canned program; a hand-written parser could replace winnow without a caller changing.
-pub struct SyntaxService<O: OperatorCatalog>;  // new(O): the winnow parsers, operator words through O (STUB 28 Nov)
-
 // parse/: the lint path's front end (handed to `programs`).
 pub trait Parse: Send + Sync {
     /// Once per module catalog per round: one module that does not read refuses the whole catalog.
@@ -36,10 +37,6 @@ pub trait Parse: Send + Sync {
     /// Once per load: every rule's text, answered in the order given.
     fn rules(&self, rules: &[&RuleText]) -> Vec<RuleProgram>;
 }
-// Why this shape: programs' load is its one caller, per catalog and per load; a fixture answers rules from a map; a
-// parse reusing a session's parsed modules could replace it; Unread and Missing stand where an Option would.
-pub struct ParseService<S: Syntax>;           // new(S)
-
 // check/: the front checks; validate and `query run` call it.
 pub trait Check: Send + Sync {
     /// Once per request: read, link and check the query; hand on everything read so nobody parses it again.
@@ -47,20 +44,11 @@ pub trait Check: Send + Sync {
     /// At most once per request: where the query compares `kind` with a word, for an "unknown kind" refusal.
     fn locate(&self, query: &CheckedQuery, word: QueryView<'_>) -> Attribution;
 }
-// Why this shape: validate and the SDK's `query run`, once per query; a fixture answers a fixed CheckedQuery or
-// CheckError; an editor's incremental checker could replace it; Attribution stands where an Option would.
-pub struct CheckService<S: Syntax, C: ryo_relations::Catalog>;   // new(S, C): the catalog read through relations
-
 // describe/: the grammar, for `query describe`.
 pub trait Describe { fn describe(&self) -> Result<DescribeReport, DescribeError>; }
-// Why this shape: inbound/describe and the grammar help, once per request; a fixture is a one-production grammar.
-pub struct DescribeService<S: Syntax>;        // new(S)
-
 // What goes in and comes out.
 pub struct QueryRequest { text: RyoQlQuery, hosted: Vec<HostedRelation>, observations: .., modules: ParsedModules }
 pub struct CheckedQuery { source, root, modules, linked, parameters, observations, hosted, reads, operators }
-pub struct ParameterDeclaration { parameter, kind: DeclaredType, span }
-pub enum DeclaredType { Known(ParameterType), Unknown(TypeName) }  // check refuses Unknown: "no parameter type `{name}`"
 pub enum RuleText { Written(QueryText), Missing }
 pub enum RuleProgram { Parsed(SharedProgram), Unread(UnreadQuery) }   // SharedProgram: the one parse, shared, behind a private field
 pub enum Attribution { Located(QueryOrigin), Unlocated }
@@ -71,6 +59,38 @@ pub enum CheckError { Syntax{..}, UnknownRelation{..}, Type{..}, Invalid{..}, Lo
 impl From<CheckError> for RefusedQuery;   // plan's typed refusals come back as a CheckError and print the same way
 // Plus the RyoQL vocabulary moved in whole from `values` (program, syntax, tokens, bindings).
 ```
+
+### PORTS
+
+```rust
+// none
+```
+
+### FACTORIES (not a contract)
+
+```rust
+// Why this shape: three services call it, once per text (rule, fragment, query), never per token; a test hands Check a
+// Syntax answering one canned program; a hand-written parser could replace winnow without a caller changing.
+pub struct SyntaxService<O: OperatorCatalog>;  // new(O): the winnow parsers, operator words through O (STUB 28 Nov)
+// Why this shape: programs' load is its one caller, per catalog and per load; a fixture answers rules from a map; a
+// parse reusing a session's parsed modules could replace it; Unread and Missing stand where an Option would.
+pub struct ParseService<S: Syntax>;           // new(S)
+// Why this shape: validate and the SDK's `query run`, once per query; a fixture answers a fixed CheckedQuery or
+// CheckError; an editor's incremental checker could replace it; Attribution stands where an Option would.
+pub struct CheckService<S: Syntax, C: ryo_relations::Catalog>;   // new(S, C): the catalog read through relations
+// Why this shape: inbound/describe and the grammar help, once per request; a fixture is a one-production grammar.
+pub struct DescribeService<S: Syntax>;        // new(S)
+// Added by the surface pass (bead .115): in api.txt, not shown on this page before.
+pub trait SyntaxEnv: Send + Sync {
+    type Operators: ryo_operators::OperatorCatalog + Send + Sync;
+}
+pub trait CheckEnv: Send + Sync {
+    type Syntax: Syntax;
+    type Catalog: ryo_relations::Catalog + Send + Sync;
+}
+```
+
+Private now: 12 items leave the public surface, among them those this page showed: `DeclaredType`, `ParameterDeclaration`, `ParameterType`, `QueryModuleCatalog::content`, `QueryModuleCatalog::identity`, `QueryModuleCatalog::sources`, `QuerySourceId::text`, `TypeName`. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
 
 No `dyn`, no `Arc`, no port, no factory: callers hold each interface as a type parameter, so it costs nothing.
 

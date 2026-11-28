@@ -492,6 +492,8 @@ impl<E: LintEnv> LintUseCase for LintUseCaseImpl<E>
 - **Decision 7 settled: generic ports, per PATTERN.md.** The three stay static (`use-case-ports`' generic form); a `dyn`
   per cell read costs about +0.7% on dagster (table spike.md:112) against perf row 39.
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 128 before, 145 after (97 USE CASES, 28 PORTS, 20 FACTORIES). 0 lines are listed private, each with its reason. Moved in: lint now declares the ports it alone uses. These are `CachePort` (from cache), `CorpusPort` and `PathGlobsPort` (from corpus), each with the same calls, a private adapter, and a factory under FACTORIES: `outbound::cache::factory::cache`, `outbound::corpus::factory::corpus`, `outbound::path_globs::factory::path_globs`. Each wraps the adapter crate's use case. `LintPorts` holds `Arc<dyn ryo_lint::CachePort>`, `Arc<dyn ryo_lint::PathGlobsPort>` and closures answering `Box<dyn ryo_lint::CorpusPort>`. `LanguagePort` and `SchedulerPort` are not moved: several unrelated crates use them. `print_measurement` is an edge hook (FACTORIES). Nothing goes private.
+
 ## 6. Proof it brings
 
 | Proof | Source | Fate |

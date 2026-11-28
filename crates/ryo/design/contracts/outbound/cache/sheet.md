@@ -424,6 +424,8 @@ rows V12, V67 (cache's part) and V85 FIXED.
   `impl Records for RecordsService`), `records/types.rs` (`KeptKey`, `KeptRecord`, `KeptScope`, `ScopeLookup`, `RecordTruncated`, `KeyField`,
   `RecordBytes`, `RecordNumber`); values `records/{kept,key_writer,record_reader,record_writer}.rs` + `records/<name>/value.rs` + `value_test.rs`.
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 44 before, 44 after (38 USE CASES, 0 PORTS, 6 FACTORIES). 0 lines are listed private, each with its reason. Moved: the port `CachePort` leaves this crate for its one user. Lint declares `ryo_lint::CachePort` (same three calls) and an adapter over this crate. This crate now offers the calls as its use case, `ryo_cache::inbound::use_cases::cache::interface::CacheUseCase` (was `ryo_cache::CachePort`). `discard()`, `memory()` and `file(..)` are FACTORIES that answer `impl CacheUseCase`. The kept values and the record codecs (`Kept`, `KeptKey`, `KeptScope`, `KeyWriter`, `RecordReader`, `RecordWriter`, ..) stay public: lint writes and reads its records with them. Nothing goes private.
+
 ## 6. Proof it brings
 **Carried as they are, restated against `CachePort`** (one case table, `fixtures/contract.rs`, run by `file`, `memory`
 and `discard`):

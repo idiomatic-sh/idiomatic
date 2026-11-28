@@ -11,7 +11,18 @@ through the port.
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
+
+```rust
+// none
+```
+
+### PORTS
 
 ```rust
 // The port. An edge builds one; `lint` and `project` are handed it.
@@ -21,24 +32,25 @@ pub trait SchedulerPort: Send + Sync + Debug {
         -> Result<(), SchedulerError>;
 }
 /// Lets the SDK hold one `Arc<dyn SchedulerPort>` and still pass it where a `SchedulerPort` is wanted.
-
 /// Once per set: the ordered collect every caller writes today. Answers come back in job order.
 pub fn spread<J: Send, T: Send>(scheduler: &(impl SchedulerPort + ?Sized), workers: WorkerCount,
                                 jobs: Vec<J>, work: impl Fn(J) -> T + Sync) -> Result<Vec<T>, SchedulerError>;
+// The values in those calls.
+pub struct JobCount(pub u32);  pub struct JobNumber(pub u32);
+pub struct WorkerCount(pub u32);  pub struct WorkersAsked(pub usize);
+pub enum SchedulerError { Unavailable { reason: SchedulerFailure }, NoWorkers }
+```
 
+### FACTORIES (not a contract)
+
+```rust
 /// Once per run, at the edge: how many workers to start from what was asked and what the machine has.
 pub fn workers_to_start(asked: WorkersAsked, machine: WorkerCount) -> WorkerCount;
-
 /// Once per run, at the edge: build the scheduler.
 // The factories, at ryo_scheduler::outbound::scheduler::factory, one per adapter directory (TM 28 Nov).
 pub fn rayon(workers: WorkerCount) -> impl SchedulerPort;
 pub fn rayon_over<P: AsRef<rayon::ThreadPool> + Send + Sync + 'static>(pool: P) -> impl SchedulerPort;
 pub fn sequential() -> impl SchedulerPort;
-
-// The values in those calls.
-pub struct JobCount(pub u32);  pub struct JobNumber(pub u32);
-pub struct WorkerCount(pub u32);  pub struct WorkersAsked(pub usize);
-pub enum SchedulerError { Unavailable { reason: SchedulerFailure }, NoWorkers }
 ```
 
 Jobs are boxed closures (`dyn`) so the SDK can keep one scheduler without a type parameter; that costs one indirect

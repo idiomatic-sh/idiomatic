@@ -11,7 +11,12 @@ The new crate takes all of it and builds nothing of another crate's.
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // What the crate offers. The SDK and the command line each build one per request.
@@ -25,17 +30,10 @@ pub trait ListOperatorsUseCase: Send + Sync { fn list_operators(&self) -> Result
 /// Once per request: one operator, found by the word the reader typed.
 pub trait DescribeOperatorUseCase: Send + Sync {
     fn describe_operator(&self, request: DescribeOperatorRequest) -> Result<DescribeOperatorReport, DescribeOperatorError>; }
-
-// How an edge builds them: the relation pair is handed the language port, the operator pair the operators' catalog.
-impl ListRelationsUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) -> Self; }      // same for DescribeRelation
-impl ListOperatorsUseCaseImpl { pub fn new(catalog: Arc<dyn OperatorCatalogPort>) -> Self; } // same for DescribeOperator
-pub fn operators<C: OperatorCatalog + Send + Sync + 'static>(catalog: C) -> impl OperatorCatalogPort;  // the port's adapter (DOMAIN 28 Nov: generic, was Box<dyn ..>)
 // TM 28 Nov: the four use cases are named by their full paths; OperatorCatalogPort is this crate's port (adapter: operators).
-
 // What goes in.
 pub struct DescribeRelationRequest { pub name: RelationName }
 pub struct DescribeOperatorRequest { pub name: OperatorText }   // the reader's text; it may name no operator
-
 // What comes out.
 pub struct RelationSummary { pub name: RelationName, pub summary: Holds }
 pub struct RelationDescription { name, summary, pub columns: Vec<ColumnDescription>, pub languages: Vec<LanguageDescription> }
@@ -47,6 +45,22 @@ pub struct OperatorSummary { pub name: OperatorName, pub summary: Purpose }
 pub struct DescribeOperatorReport { pub operator: OperatorDescription }
 pub enum DescribeRelationError { UnknownRelation { name }, Language { reason } }   // ListRelationsError { Language(..) }
 pub enum DescribeOperatorError { UnknownOperator { name } }                        // ListOperatorsError {} never fails
+```
+
+### PORTS
+
+```rust
+// The types other crates' signatures name (full form in api.txt):
+// OperatorCatalogPort
+```
+
+### FACTORIES (not a contract)
+
+```rust
+// How an edge builds them: the relation pair is handed the language port, the operator pair the operators' catalog.
+impl ListRelationsUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) -> Self; }      // same for DescribeRelation
+impl ListOperatorsUseCaseImpl { pub fn new(catalog: Arc<dyn OperatorCatalogPort>) -> Self; } // same for DescribeOperator
+pub fn operators<C: OperatorCatalog + Send + Sync + 'static>(catalog: C) -> impl OperatorCatalogPort;  // the port's adapter (DOMAIN 28 Nov: generic, was Box<dyn ..>)
 ```
 
 The use cases hold the two ports as `Arc<dyn ..Port>` (TM 28 Nov); the operators' catalog behind the `operators` adapter is a

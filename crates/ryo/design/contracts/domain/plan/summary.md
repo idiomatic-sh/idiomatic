@@ -10,9 +10,14 @@ tests). About 5,900 lines. The new crate holds all of it as one value computed o
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. One public
 concept, `lower/`, behind one interface; five crate-private concepts do its work (expansion, typing, passes, kind check,
 partition), each behind its own `pub(crate)` trait.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // src/lower/interface.rs. `programs` calls it when rules load; `validate` and `query run` call `judge`.
@@ -24,30 +29,21 @@ pub trait Lower: Send + Sync {
     /// Once per query: its steps and headings, or why it cannot be planned.
     fn judge(&self, query: &CheckedQuery, kinds: &KindVocabularies) -> Result<JudgedQuery, PlanError>;
 }
-```
-Why this shape: its callers (programs once per load; validate and `query run` once per query) ask for exactly these three;
-crossed per load or per query, never per file; a test gets a `Lower` answering a fixed `Plan`, or the real service over
-fixture catalogs; a second backend (one plan per rule, no step sharing, as an oracle that sharing changes no finding)
-fits it unchanged; named enums replace every `Option`.
-
-```rust
-// src/lower/service.rs. How an edge builds it, once; every collaborator a type parameter, never `dyn`.
-pub struct LowerService<C: Compare, R: Catalog, O: OperatorCatalog>;
-impl LowerService<C, R, O> { pub fn new(compare: C, catalog: R, operators: O) -> Self; }
-
+// Why this shape: its callers (programs once per load; validate and `query run` once per query) ask for exactly these
+// three; crossed per load or per query, never per file; a test gets a `Lower` answering a fixed `Plan`, or the real
+// service over fixture catalogs; a second backend (one plan per rule, no step sharing, as an oracle that sharing
+// changes no finding) fits it unchanged; named enums replace every `Option`.
 // src/lower/types.rs. What goes in.
 pub struct LowerRequest<'a> { packs: &'a [PackPrograms], hosted: &'a [HostedRelation],
                               declared: &'a [DeclaredShape], kinds: &'a KindVocabularies }
 pub struct PackRule { rule: RuleId, source: QuerySourceId, program: RuleProgram, role: RuleRole }
 pub enum RuleRole { Emits, Observed }          // Observed: lowered for another rule, never reported
-
 // What comes out.
 pub struct Plan { steps: Vec<OperatorCall>, relations: Vec<RelationName>,
                   rules: Vec<PlannedRule>, unplanned: Vec<UnplannedRule> }
 pub struct PlannedRule { rule: RuleOrdinal, emit: RuleEmit, cut: RuleCut, slice: RuleSlice }
 pub struct UnplannedRule { rule: RuleOrdinal, reason: PlanError }
 pub struct JudgedQuery { steps: StepCount, headings: Vec<ColumnName> }
-
 // src/partition/types.rs. Each rule's cut, decided at load.
 pub enum RuleCut { FileLocal, ProjectOnly, Split(Cut) }
 pub struct Cut { steps: Vec<StepScope>, crossing: Vec<Crossing>, emit: StepScope }
@@ -55,10 +51,30 @@ pub struct Crossing { step: StepNumber, columns: ColumnSet, keys: Vec<CrossingKe
                       rows: CrossingRows, subject: SubjectScope }
 pub enum CrossingRows { All, KeyedBy { column, nodes: NodeDemand }, Reachable(NodeDemand), BelowAncestorDomain(StepNumber) }
 pub enum RuleSlice { Sliced(FileSlice), Unsliced }
-
 // src/lower/errors.rs
 pub enum PlanError { MissingEmit, UnknownKind(UnknownKind), Unplanned(PlanLoweringError), Refused(CheckError) }
 ```
+
+### PORTS
+
+```rust
+// none
+```
+
+### FACTORIES (not a contract)
+
+```rust
+// src/lower/service.rs. How an edge builds it, once; every collaborator a type parameter, never `dyn`.
+pub struct LowerService<C: Compare, R: Catalog, O: OperatorCatalog>;
+impl LowerService<C, R, O> { pub fn new(compare: C, catalog: R, operators: O) -> Self; }
+// Added by the surface pass (bead .115): in api.txt, not shown on this page before.
+pub trait LowerEnv: Send + Sync {
+    type Compare: ryo_operators::Compare + Send + Sync;
+    type Catalog: ryo_relations::Catalog + Send + Sync;
+    type Operators: ryo_operators::OperatorCatalog + Send + Sync;
+}
+```
+
 Why `Refused(CheckError)`: a refusal that needs an input's columns is decided in plan, by the private `typing` concept,
 and answered as ryoql's own located `CheckError` (built by `From<LocatedFault> for CheckError`), so validate and
 `query run` print the same bytes as today through ryoql's `RefusedQuery`.

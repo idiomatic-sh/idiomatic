@@ -10,19 +10,34 @@ walk again and drifts from it. All nine depend on the whole SDK. 30 files hold o
 
 ## The public API
 
+
 Everything another crate can use, the same in all nine except where marked. Simplified from `api.txt`.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
+
+```rust
+// none
+```
+
+### PORTS
+
+```rust
+// none
+```
+
+### FACTORIES (not a contract)
 
 ```rust
 // Product surface: what an edge (command line, Tastemaker, a benchmark) links.
 /// Once per run, at start-up: the language, ready to hand to the linter.
 pub fn linked() -> LanguageConnection;
-
 // Python only: the Ruff benchmark picks the Python version it parses.
 /// Once per run, at start-up, instead of `linked()`.
 pub fn linked_with_settings(settings: PythonParserSettings) -> LanguageConnection;
 pub struct PythonParserSettings { .. }  // new(PythonTargetVersion), target_version()
 pub enum PythonTargetVersion { Py37, Py38, .., Py315, Latest }
-
 // Test support, behind the `fixtures` feature, the same in all nine.
 pub mod fixtures {
     /// Once per conformance test: the hand-written rows the language must produce.
@@ -30,16 +45,17 @@ pub mod fixtures {
     /// Once per test or bench: the language's walk on its own, its type fixed at build time.
     pub fn walk() -> impl WalkUseCase;
 }
-pub mod cases { pub struct Case<I, V, E> { .. } pub fn run<I, V, E>(cases: &[Case<I, V, E>], ..); .. }  // per-module case tables
-
-// Test support for python only.
-/// Once per conformance fixture: the language for the Python version the fixture declares, or the default (Latest).
-pub fn fixtures::configuration::select(text: &str) -> Result<ConfiguredFixture, String>;
-/// Once per test: walk one file into a tree, plain (`walked`) or recording enclosing kinds (`walked_structured`).
-pub fn fixtures::walking::walked<W: WalkUseCase>(walk: &W, fixed: &FixedIds, path: &str, bytes: &[u8], ..) -> Result<(), WalkError>;
-pub fn fixtures::walking::walked_structured<W: WalkUseCase>(.., enclosing: &[KindSet], ..) -> Result<(), WalkError>;
 // .. plus walk_words, walked_rows, walked_keys, grown_source and the five manifest readers (pep621, pip, pipenv, poetry, uv).
+// Added by the surface pass (bead .115): in api.txt, not shown on this page before.
+pub fn fixtures::walk_with_settings(settings::PythonParserSettings) -> impl ryo_language::WalkUseCase;
+pub fn fixtures::contracts::pep621() -> impl ryo_language::ProjectUseCase;
+pub fn fixtures::contracts::pip() -> impl ryo_language::ProjectUseCase;
+pub fn fixtures::contracts::pipenv() -> impl ryo_language::ProjectUseCase;
+pub fn fixtures::contracts::poetry() -> impl ryo_language::ProjectUseCase;
+pub fn fixtures::contracts::uv() -> impl ryo_language::ProjectUseCase;
 ```
+
+Private now: 33 items leave the public surface, among them those this page showed: `Case`, `PythonParserSettings::target_version`, `cases`, `grown_source`, `run`, `select`, `walk_words`, `walked`, `walked_keys`, `walked_rows`, `walked_structured`. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
 
 **Where the nine differ**
 

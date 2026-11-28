@@ -254,6 +254,8 @@ Every line obeys the rules of tm-rules.md that reach this crate (`crate-validate
 - `src/outbound/check.rs`, `check/interface.rs` (`CheckPort`), `check/factory.rs` (`ryoql`), `check/adapters.rs`, `check/adapters/ryoql/adapter.rs` + `adapter_test.rs`,
   `check/fixtures/fake.rs`, `check/fixtures/contract.rs`; the same for `judge` (`JudgePort`, factory `plan`, adapter `plan`).
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 23 before, 23 after (11 USE CASES, 5 PORTS, 7 FACTORIES). 0 lines are listed private, each with its reason. USE CASES: `ValidateUseCase` and its request, report and error. PORTS: `CheckPort` and `JudgePort` (already declared here, their one user). FACTORIES: the service and the two adapter factories. Nothing goes private.
+
 ## 6. Proof it brings
 - **Restated (not carried):** main's `use_case_test.rs` (3 tests, 24 rows) and `acceptance.{feature,rs}` (2 outlines, 5
   rows), deleted at fd6122c42a, come back as seam tests over fakes of `Check` and `Lower` and

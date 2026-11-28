@@ -270,6 +270,8 @@ No `inbound/`, `outbound/`, `application/` or `domain/` folder (`no-hex-folders`
 ### 5w. Enum variants listed (ENUMS 28 Nov, bead ryo-fmx3.1.13.23.4.114)
 `ElementOrigin` lists the tip's four variants (2a207464c, relations `src/domain/elements/types.rs:11`): `File`, `Implied`, `Embedded { host: Position }`, `Expansion { call_site: Position, expansion: ExpansionId }`.
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 171 before, 168 after (165 USE CASES, 3 PORTS, 0 FACTORIES). 3 lines are listed private, each with its reason. USE CASES: `TreeRead` and `TreeWrite` with every type they reach, and the tree values the languages build (`FileTree`, `FileTreeWriter`, `KindSet`). `FileTree::default`, `writer` and `structured_writer`, and `FileTreeWriter::finished`, stay public, because execute opens the writer and a language's walk fills and ends it. Private: `FileTree::kind_codes`, `FileTree::ordinal_of`, `FileTreeWriter::classify_written_fields` (no caller outside).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

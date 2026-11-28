@@ -9,7 +9,12 @@ plus three more homes: core (`LanguagePort`, `LanguageConnection`), the SDK (`La
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // What a language implements, through `link!`. Two traits; nothing else. Both are named by their full paths
@@ -55,7 +60,134 @@ pub enum Coverage { Answers, Absent(AbsenceCause), Elsewhere }
 pub enum SourceWords { Declared { identifier: &'static dyn IdentifierTest, columns: &'static [DeclaredColumn] }, Undeclared }
 // TM 28 Nov: no bool anywhere: Expansions, LanguageNaming, ProjectUse, FillCompleteness, TextCarriage, WordForm are two-variant enums.
 pub enum FileRows { Complete, Partial(ToolMessage) }        // what `named` says of a file-scope relation
+// Added by the surface pass (bead .115): in api.txt, not shown on this page before.
+pub trait Builders {
+    fn decoded_token(&self, &mut TableBuilder<'_>, ryo_tree::KindBits, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>);
+    fn diagnose(&self, &mut TableBuilder<'_>, ryo_relations::ReportText<'_>, ryo_table::Offset, ryo_table::Offset);
+    fn enter_node(&self, &mut TableBuilder<'_>, ryo_tree::KindBits, ryo_table::Offset);
+    fn leave_node(&self, &mut TableBuilder<'_>, ryo_table::Offset);
+    fn node_property(&self, &mut TableBuilder<'_>, ryo_tree::PropertyId, ryo_table::NameText<'_>);
+    fn node_property_fmt(&self, &mut TableBuilder<'_>, ryo_tree::PropertyId, Arguments<'_>) -> Result;
+    fn table_builder<'a>(&self, &'a mut Elements, &'a mut Symbols, ByteSlice<'a>) -> TableBuilder<'a>;
+    fn token(&self, &mut TableBuilder<'_>, ryo_tree::KindBits, ryo_table::Offset, ryo_table::Offset);
+}
+pub trait Decoded {
+    fn binary64_text<'b>(&self, FloatBits, &'b mut FloatBuffer) -> ryo_table::NameText<'b>;
+    fn decoded_at<'e>(&self, &'e Elements, ryo_table::Position) -> DecodedText<'e>;
+    fn exact_digits(&self, ryo_table::NameText<'_>, FloatBits) -> ryo_relations::Flag;
+    fn property_at<'e>(&self, &'e Elements, ryo_table::Position, ryo_tree::PropertyId) -> DecodedText<'e>;
+}
+pub trait ElementReads {
+    fn children<'e>(&self, &'e Elements, ryo_table::Position) -> Children<'e>;
+    fn diagnostic_count(&self, &Elements) -> ryo_table::Count;
+    fn diagnostics<'e>(&self, &'e Elements) -> impl Iterator<Item = ryo_tree::Diagnostic<'e>> + 'e;
+    fn end_at(&self, &Elements, ryo_table::Position) -> ryo_table::Offset;
+    fn end_of(&self, &Elements) -> ryo_table::Position;
+    fn first_token_text(&self, &Elements, ryo_table::Position) -> FirstToken;
+    fn flags_at(&self, &Elements, ryo_table::Position) -> ryo_tree::Flags;
+    fn kind_at(&self, &Elements, ryo_table::Position) -> ryo_tree::KindBits;
+    fn last_at(&self, &Elements, ryo_table::Position) -> ryo_table::Position;
+    fn ordinal_at(&self, &Elements, ryo_table::Position) -> ryo_tree::ChildOrdinal;
+    fn parent_at(&self, &Elements, ryo_table::Position) -> ryo_table::Position;
+    fn positions(&self, &Elements) -> impl Iterator<Item = ryo_table::Position>;
+    fn start_at(&self, &Elements, ryo_table::Position) -> ryo_table::Offset;
+    fn text_at(&self, &Elements, ryo_table::Position) -> ryo_relations::Symbol;
+}
+pub trait ExpansionMarks {
+    fn adopt(&self, &mut TableBuilder<'_>, ryo_table::Position);
+    fn mark_expansion(&self, &mut TableBuilder<'_>, ryo_table::Position, ryo_table::Position, ryo_tree::ExpansionId);
+    fn release(&self, &mut TableBuilder<'_>);
+}
+pub trait Files {
+    fn primary_role_from_manifests(&self, SourcePath<'_>, impl Iterator<Item = ManifestName>) -> PrimaryFileRole;
+}
+pub trait Flow {
+    fn flow_edge_word(&self, FlowEdgeKind) -> ryo_table::NameText<'static>;
+    fn flow_step_word(&self, FlowStepKind) -> ryo_table::NameText<'static>;
+}
+pub trait Keys {
+    fn clear_keys<Class, Word>(&self, &mut RetainedKeyIndex<Class, Word>);
+    fn intern_key<Class, Word>(&self, &mut RetainedKeyIndex<Class, Word>, ryo_table::Position) -> ryo_table::Position where Word: Hash + Eq + Clone;
+    fn push_key_word<Class, Word>(&self, &mut RetainedKeyIndex<Class, Word>, Word) -> KeyWordPush;
+}
+pub trait Names {
+    fn begin_name(&self, &Symbols) -> NameStart;
+    fn derived_of<'s>(&self, &'s Symbols) -> &'s Bytes;
+    fn end_name(&self, &mut Symbols, ByteSlice<'_>, NameStart) -> ryo_relations::Symbol;
+    fn name_count(&self, &Symbols) -> ryo_table::Count;
+    fn places_of<'s>(&self, &'s Symbols) -> &'s [ryo_relations::NamePlace];
+    fn push_name(&self, &mut Symbols, ByteSlice<'_>, ryo_relations::Symbol);
+    fn push_span(&self, &mut Symbols, ByteSlice<'_>, ryo_table::Offset, ryo_table::Offset);
+    fn push_text(&self, &mut Symbols, ryo_table::NameText<'_>);
+}
+pub trait Notes {
+    fn has_noted_words(&self, &Symbols) -> Noted;
+    fn note_of(&self, &Symbols, ryo_relations::Symbol) -> NameNote;
+    fn note_word(&self, &mut Symbols, ryo_table::CellWord);
+    fn set_note(&self, &mut Symbols, ryo_relations::Symbol, NameNote);
+}
+pub trait ProjectContext {
+    fn entries<'o>(&self, &'o ObservedEntries) -> &'o [EntryObservation];
+    fn receipt(&self, &ObservedEntries) -> Vec<EntryObservation>;
+    fn state(&self, &ObservedEntries, &FilePath) -> ObservedEntryState;
+}
+pub trait Shapes {
+    fn child_class(&self, &ShapeKey<'_>, ryo_table::Position) -> ShapeClass;
+    fn clear_shapes(&self, &mut ShapeIndex);
+    fn prepare_shapes<'a, Build>(&self, &'a ShapeIndex, &Elements, ShapeExtent, Build) -> PreparedShapes<'a> where Build: FnMut(ryo_table::Position, &mut ShapeKey<'_>) -> ShapeStep;
+    fn push_shape_word(&self, &mut ShapeKey<'_>, ShapeWord);
+    fn shape_class_at(&self, &ShapeClasses<'_>, ryo_table::Position) -> ShapeClass;
+}
+pub trait SymbolTable {
+    fn clear_symbols(&self, &mut Symbols);
+    fn intern_derived(&self, &mut Symbols, ByteSlice<'_>, ryo_table::NameText<'_>) -> ryo_relations::Symbol;
+    fn place_of(&self, ryo_relations::Name, &[ryo_relations::NamePlace], &Symbols) -> PlaceLookup;
+    fn text_of<'a>(&self, &'a Symbols, ByteSlice<'a>, ryo_relations::Symbol) -> SymbolText<'a>;
+    fn vocabulary_symbol(&self, &mut Symbols, ByteSlice<'_>, ryo_tree::KindBits, ryo_table::NameText<'_>) -> ryo_relations::Symbol;
+}
+pub trait Targets {
+    fn reach_of(&self, WrittenTarget<'_>) -> TargetReach;
+    fn resolve_target(&self, SourcePath<'_>, WrittenTarget<'_>) -> ResolvedTarget;
+}
+pub trait Trees {
+    fn fill_to(&self, &mut Lossless<'_, '_>, ryo_table::Offset, &mut impl FnMut(&mut TableBuilder<'_>, ryo_table::Offset, ryo_table::Offset));
+    fn lossless_decoded_token(&self, &mut Lossless<'_, '_>, ryo_tree::KindBits, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>, &mut impl FnMut(&mut TableBuilder<'_>, ryo_table::Offset, ryo_table::Offset));
+    fn lossless_enter(&self, &mut Lossless<'_, '_>, ryo_tree::KindBits, ryo_table::Offset, &mut impl FnMut(&mut TableBuilder<'_>, ryo_table::Offset, ryo_table::Offset));
+    fn lossless_leave(&self, &mut Lossless<'_, '_>, ryo_table::Offset, &mut impl FnMut(&mut TableBuilder<'_>, ryo_table::Offset, ryo_table::Offset));
+    fn lossless_token(&self, &mut Lossless<'_, '_>, ryo_tree::KindBits, ryo_table::Offset, ryo_table::Offset, &mut impl FnMut(&mut TableBuilder<'_>, ryo_table::Offset, ryo_table::Offset));
+    fn readable_text<'b>(&self, ByteSlice<'b>) -> ReadableText<'b>;
+}
 ```
+
+### PORTS
+
+```rust
+// Added by the surface pass (bead .115): in api.txt, not shown on this page before.
+pub trait FillItem {
+    type Relation: ryo_relations::RelationsItem;
+    type Walk: Fillers;
+    fn fill(&mut <Self::Walk as Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<<Self::Relation as ryo_relations::RelationsItem>::Row>);
+}
+pub trait KeyedFillItem: FillItem {
+    fn fill_key(&mut <Self::Walk as Fillers>::File<'_>, &mut ryo_symbols::Dictionary, ryo_relations::Column, ryo_table::CellWord, &mut impl ryo_relations::Rows<<Self::Relation as ryo_relations::RelationsItem>::Row>);
+}
+pub trait ManifestItem: declared::Manifest {
+    type Relation: ryo_relations::RelationsItem;
+    type Derived: Send + Sync + 'static;
+    const READER: ManifestReader<Self::Relation, Self::Derived>;
+}
+pub trait declared::Manifest { .. }
+pub trait ExpectedRow { .. }
+```
+
+### FACTORIES (not a contract)
+
+```rust
+// Added by the surface pass (bead .115): in api.txt, not shown on this page before.
+pub fn link<W: WalkEngine + 'static, P: ProjectEngine + 'static>(ryo_relations::LanguageName, LanguageBuild, W, P) -> LanguageConnection;
+```
+
+Private now: 1 item leaves the public surface. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
 
 `impl Rows<Row>` is generic, not `dyn`, so a row costs no indirect call. Also public, unchanged: the author library
 (118 items) and 78 re-exports, so a language imports this crate alone. A parser failure is `WalkError::Library { reason }`.

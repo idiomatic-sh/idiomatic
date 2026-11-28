@@ -11,8 +11,13 @@ concepts behind interfaces and one contract, each a directory (`catalog/`, `desc
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Every
 `ryo_relations::Name` path a caller writes today still works: `src/lib.rs` re-exports each item flat.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // catalog/: what a query and a plan read. CatalogService is a unit struct (Clone + Copy + Default).
@@ -27,11 +32,9 @@ pub trait Catalog {
     // .. name, column_name, kinds, kind, key_columns, kind_column, relation_of, scope_of, number_of,
     //    covers_own_tree_for, host_cell_kind (18 in all)
 }
-```
-Why this shape: ryoql, plan, programs and validate ask these, once per relation per load; each is a `match` that inlines, a
-test hands in a two-relation fixture instead of the 80, and a second catalog could add a request's hosted relations.
-
-```rust
+// Why this shape: ryoql, plan, programs and validate ask these, once per relation per load; each is a `match` that
+// inlines, a test hands in a two-relation fixture instead of the 80, and a second catalog could add a request's hosted
+// relations.
 // description/: what is said of a relation. DescriptionService.
 pub trait Description {
     fn summary(&self, r: Relation) -> Holds;
@@ -39,24 +42,17 @@ pub trait Description {
     fn capability_relation(&self, c: OptionalCapability) -> Relation;
     // .. folder_of, class_of, provenance_of, needs_notes, is_declaring, vocabulary_of, kind_name (10 in all)
 }
-```
-Why this shape: describe and the SDK read the words, language and programs the promise, per request or at link; a
-localised description could replace it with the same facts in other words.
-
-```rust
-// terms/: what a Symbol cell stands for. TermsService.
-pub trait Term: Copy { .. }                                        // handle: the closed word sets implement it
+// Why this shape: describe and the SDK read the words, language and programs the promise, per request or at link; a
+// localised description could replace it with the same facts in other words.
 pub trait Terms {
     fn symbol_meaning(&self, s: Symbol) -> SymbolMeaning;          // Name | Word(text) | Unknown(reason) | Unassigned
     fn term_symbol<T: Term>(&self, term: T) -> Symbol;
     fn unknown_symbol(&self, reason: UnknownReason) -> Symbol;
     // .. is_term, declared_terms, words_of, owner_of, reason_name (8 in all)
 }
-```
-Why this shape: languages write term and unknown symbols, operators and lint read a cell's meaning; per cell, but a unit
-service's two subtractions and a `match` inline. A language could extend the closed words above the shared blocks.
-
-```rust
+// Why this shape: languages write term and unknown symbols, operators and lint read a cell's meaning; per cell, but a
+// unit service's two subtractions and a `match` inline. A language could extend the closed words above the shared
+// blocks.
 // cells/: a typed cell as a table word, and node ids. CellsService.
 pub trait Cells {
     fn to_bits(&self, v: Value) -> CellWord;   fn from_bits(&self, k: CellKind, w: CellWord) -> Value;
@@ -64,15 +60,18 @@ pub trait Cells {
     // .. node_file, node_position, diagnostic_id, location (7 in all)
 }
 pub enum Value { .. }  pub struct FileId(pub u32);  pub struct NodeId(pub u64);  pub struct Symbol(pub u32);  ..
+// Why this shape: the languages and the kernels convert per cell, inlined; a node id with a wider position half for
+// very large files could sit beside today's 32/32 split.
 ```
-Why this shape: the languages and the kernels convert per cell, inlined; a node id with a wider position half for very
-large files could sit beside today's 32/32 split.
+
+### PORTS
 
 ```rust
+// terms/: what a Symbol cell stands for. TermsService.
+pub trait Term: Copy { .. }                                        // handle: the closed word sets implement it
 // row_writer/: the contract a language's filler writes to; outbound/language implements it. No service.
 pub trait Rows<Row> { fn write(&mut self, row: Row); fn partial(..); fn partial_at(..); }   // handle
 pub trait RowWriter: Rows<..Row> for every row type of the catalog {}
-
 // catalog/collections/relations/: one sealed item per relation; a language is generic over it, never `dyn`.
 pub trait RelationsItem: Sealed + 'static {
     type Row; type Column: Copy; type Words: AsRef<[CellWord]>;
@@ -83,6 +82,16 @@ pub trait RelationsItem: Sealed + 'static {
 }
 macro each_relation!; macro relation_row!; ..   // + per relation: a unit type, a row struct, a column enum, a macro
 ```
+
+### FACTORIES (not a contract)
+
+```rust
+// The types other crates' signatures name (full form in api.txt):
+// CatalogService, DescriptionService, TermsService, CellsService
+```
+
+Private now: 29 items leave the public surface, among them those this page showed: `relation_row`. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
+
 Why this shape: every filler writes typed rows once per row, statically (`W: RowWriter`); a list sink is the test fixture
 and the contract's cases (`row_writer/fixtures/contract.rs`) hold every writer, the store's column writer included.
 

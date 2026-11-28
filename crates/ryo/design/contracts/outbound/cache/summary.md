@@ -10,11 +10,16 @@ behind an interface; the whole-session store is not carried.
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // What an edge hands `lint`: one interface every store implements.
-pub trait CachePort: Send + Sync {
+pub trait CacheUseCase: Send + Sync {
     /// Once per lint call, first: does this store keep anything? If not, `lint` makes no key and reads nothing.
     fn keeps(&self) -> CacheKeeping;                       // Keeps | Discards
     /// Once per lint call: the whole store as a value. Nothing kept, another build's or a damaged store reads empty.
@@ -22,8 +27,7 @@ pub trait CachePort: Send + Sync {
     /// Once per lint call, at the end: write it all, atomically, on disk before it returns; unchanged writes nothing.
     fn keep(&self, kept: &Kept) -> Result<(), CacheError>;
 }
-impl<C: CachePort + ?Sized> CachePort for Box<C> { .. }   // so the SDK can pick a store at run time
-
+impl<C: CacheUseCase + ?Sized> CacheUseCase for Box<C> { .. }   // so the SDK can pick a store at run time
 impl Kept {
     /// Once per request: did the last run keep this request's scope?
     pub fn find(&self, key: &KeptKey) -> ScopeLookup<'_>;
@@ -34,23 +38,31 @@ pub enum ScopeLookup<'k> { Found(&'k KeptScope), Missing }
 pub struct KeptScope { pub whole: KeptRecord, pub files: BTreeMap<KeptKey, KeptRecord> }
 pub struct KeptKey(pub [u8; 16]);
 pub struct KeptRecord(pub Box<[u8]>);                     // bytes; what they say is lint's
-
 // Keys: the one way a key is made (once per request, once per file).
 impl KeyWriter { pub fn new() -> Self; pub fn field(&mut self, bytes: KeyField<'_>); pub fn key(self) -> KeptKey; }
-
 // Records: the one way a record is written and read (per finding field).
 impl RecordWriter { pub fn new() -> Self; pub fn number(&mut self, n: RecordNumber); pub fn bytes(&mut self, b: RecordBytes<'_>);
                     pub fn record(self) -> KeptRecord; }
 impl<'r> RecordReader<'r> { pub fn new(record: &'r KeptRecord) -> Self;
                             pub fn number(&mut self) -> Result<RecordNumber, RecordTruncated>;
                             pub fn bytes(&mut self) -> Result<&'r [u8], RecordTruncated>; }
+pub enum CacheError { Unreadable { .. }, Unwritable { .. } }
+```
 
+### PORTS
+
+```rust
+// none
+```
+
+### FACTORIES (not a contract)
+
+```rust
 // How an edge builds one, once.
 // The factories, at ryo_cache::outbound::cache::factory (TM 28 Nov: no flat factory; only an edge calls them).
-pub fn file(at: CacheLocation) -> impl CachePort;         // CacheLocation { directory, build }
-pub fn memory() -> impl CachePort;
-pub fn discard() -> impl CachePort;
-pub enum CacheError { Unreadable { .. }, Unwritable { .. } }
+pub fn file(at: CacheLocation) -> impl CacheUseCase;         // CacheLocation { directory, build }
+pub fn memory() -> impl CacheUseCase;
+pub fn discard() -> impl CacheUseCase;
 ```
 
 ## The contract: what it promises

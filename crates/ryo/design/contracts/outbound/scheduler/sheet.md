@@ -279,6 +279,8 @@ rows V65 and V67 (scheduler's part) FIXED.
   `FakeOutcome`), `scheduler/fixtures/contract.rs`.
 - `src/application/jobs.rs`, `jobs/service.rs` (+ `service_test.rs`): `spread` (over the port, so an application service, not domain) and `workers_to_start`.
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 23 before, 23 after (0 USE CASES, 11 PORTS, 12 FACTORIES). 0 lines are listed private, each with its reason. PORTS: `SchedulerPort` stays here: project and lint use it, two unrelated crates (and the SDK), so it is not moved to one of them. `spread`, the free call over the port that execute, lint and the store use, goes with it. FACTORIES: the three adapter factories, `workers_to_start` (the edges size the pool with it) and the two fakes behind `fixtures` (a caller's test injects them). Nothing goes private.
+
 ## 6. Proof it brings
 | Test | Source | Fate |
 |---|---|---|

@@ -369,6 +369,8 @@ The composition (5a) changes in three places; `composition_test.rs` of the stub 
   private `struct SdkLint; impl LintEnv for SdkLint { type Scan = Ex; type Receive = Rv; type CrossFile = Cf; }`.
 Only this edge (and the command line) names `ryo_store::Stores`; no library crate does.
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 150 before, 150 after (150 USE CASES, 0 PORTS, 0 FACTORIES). 0 lines are listed private, each with its reason. The SDK is an edge. Its resources (`Linter`, `query`, `operator`, `relation`, `languages`) are the product's use cases for a Ryo user, so every listed line stays public under USE CASES. It declares no port, and its composition (sheet 5a) is private. Its wiring now passes the four form-B environments (load, lowering, parser, checker) and wraps cache and corpus with lint's three new port factories. The composition probe in `checks/stub-workspace.py` writes this wiring.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

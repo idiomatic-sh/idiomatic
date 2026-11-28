@@ -10,11 +10,16 @@ The memory adapter (files given as text) and both fakes were deleted for having 
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // The files: implemented by the disk adapter and the memory adapter.
-pub trait CorpusPort: Send + Sync {
+pub trait CorpusUseCase: Send + Sync {
     /// Once per request: the files it covers. A listed request makes no disk call at all.
     fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError>;
     /// Once per file version, inside the worker that scans it: the bytes, shared, with their stamp.
@@ -26,9 +31,8 @@ pub trait CorpusPort: Send + Sync {
     /// Once per run, for the kept store: every path `observe_entry` asked the disk about.
     fn observed(&self, into: &mut Vec<EntryObservation>);
 }
-
 // Path globs: which listed files a rule covers.
-pub trait PathGlobsPort: Send + Sync {   // a port with one adapter, globset (TM 28 Nov)
+pub trait PathGlobsUseCase: Send + Sync {   // a port with one adapter, globset (TM 28 Nov)
     /// Once per rule: compile its globs.
     fn compile(&self, globs: &[Glob]) -> Result<PathGlobs, PathGlobsError>;
     /// Once per glob a request names: refuse a bad one early.
@@ -36,13 +40,6 @@ pub trait PathGlobsPort: Send + Sync {   // a port with one adapter, globset (TM
     /// Once per distinct (listing, include, exclude): the places of the chosen files in the sorted listing.
     fn select(&self, listing: &[FilePath], all_of: &[&PathGlobs], none_of: &PathGlobs, into: &mut Vec<ListedNumber>);
 }
-
-// How an edge builds them, once per root per call.
-// The factories, at ryo_corpus::outbound::{corpus,path_globs}::factory; only an edge calls them.
-pub fn ignore(root: RootPath, beside: Vec<CorpusFile>, skipped: SkippedDirectories) -> impl CorpusPort;
-pub fn memory(files: Vec<CorpusFile>, inventory: GivenProjectInventory) -> impl CorpusPort;
-pub fn globset() -> impl PathGlobsPort;
-
 // What goes in and comes out.
 pub enum CorpusListing { Walked, Listed(Vec<FilePath>) }
 pub enum CorpusEntry { Listed(FilePath), Stamped(StampedEntry) }   // a listed path nothing looked at, or one with a stamp
@@ -55,9 +52,26 @@ pub enum CorpusError { Missing { path, reason }, Unreadable { .. }, Unstable { .
 pub struct Glob;  pub struct PathGlobs;  pub enum PathGlobsError { Refused { glob, reason } }   // Glob made only by TryFrom<GlobText>, in schemas.rs
 ```
 
+### PORTS
+
+```rust
+// The types other crates' signatures name (full form in api.txt):
+// check
+```
+
+### FACTORIES (not a contract)
+
+```rust
+// How an edge builds them, once per root per call.
+// The factories, at ryo_corpus::outbound::{corpus,path_globs}::factory; only an edge calls them.
+pub fn ignore(root: RootPath, beside: Vec<CorpusFile>, skipped: SkippedDirectories) -> impl CorpusUseCase;
+pub fn memory(files: Vec<CorpusFile>, inventory: GivenProjectInventory) -> impl CorpusUseCase;
+pub fn globset() -> impl PathGlobsUseCase;
+```
+
 ## The contract: what it promises
 
-1. **One place touches source files.** Every read, stat and existence check of a source file goes through `CorpusPort`;
+1. **One place touches source files.** Every read, stat and existence check of a source file goes through `CorpusUseCase`;
    nothing else in the run opens one.
 2. **No disk call it does not need.** A listed request is listed with no disk call; a file's absence, executable bit and
    refusal text all come from its one read (keeps today's drop in stat calls, 119,444 to 57,985).

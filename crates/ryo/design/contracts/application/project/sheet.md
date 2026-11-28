@@ -588,6 +588,8 @@ Owner, 28 Nov: dependency injection "makes testing so much easier"; the store mu
   `Programs::symbols()`, which the separate `Lookup` was).
 - The population's `ProjectTables::file_tables` receives the worker's scratch from execute (no store argument).
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 46 before, 46 after (36 USE CASES, 0 PORTS, 10 FACTORIES). 0 lines are listed private, each with its reason. USE CASES: the three use cases, the hand-over calls lint makes (`Handover::new`, `Handover::file`, `ProjectPopulation::per_file`), and project's impls of execute's two ports. FACTORIES: the three services. Nothing goes private.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

@@ -11,9 +11,14 @@ shape (`facts/types.rs` 377 lines, `facts/service.rs` 341): 11 more public items
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Two concepts,
 each a directory holding one interface (`interface.rs`) and its implementation (`service.rs`); the root re-exports every
 name flat, so callers write `ryo_symbols::Lookup`, `ryo_symbols::TextId`.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // lookup/interface.rs. Reading. Both the frozen dictionary and a worker's layer answer these.
@@ -27,7 +32,6 @@ pub trait Lookup {
 }
 // Why this shape: screen, operators' kernels, lint and the languages only read; taken as `&impl Lookup`, so the
 // per-probe call is static and inlines; two backends already answer it (frozen, layered).
-
 // intern/interface.rs. Adding. Only a worker's layer can add.
 pub trait Intern: Lookup {
     /// Per new text: the text's number, adding the text if it is new.
@@ -38,35 +42,40 @@ pub trait Intern: Lookup {
 }
 // Why this shape: operators' Prepare, the languages' fillers, execute and programs' load add texts; a second
 // backend (a per-file arena that forgets its additions) could replace the layer without changing a caller.
-
 // lookup/service.rs: impl Lookup for FrozenDictionary; impl Lookup for Dictionary.
 // intern/service.rs: impl Intern for Dictionary.
-
 // lookup/frozen_dictionary/value.rs. Built once at load, then read by every worker at once. Cloning shares it.
 impl FrozenDictionary {
     /// Once per worker: a layer for the worker's own additions over this frozen dictionary.
     pub fn layer(&self) -> Dictionary;
-    /// When a layer arrives from elsewhere: same frozen dictionary, so low numbers need no translation?
-    pub fn same(&self, other: &FrozenDictionary) -> BodyMatch;
 }
-
 // intern/dictionary/value.rs. One worker's layer: the frozen base plus its own texts, numbered after the base.
 impl Dictionary {
-    /// Any time: the frozen dictionary underneath.
-    pub fn base(&self) -> &FrozenDictionary;
     /// Between sets: forget this layer's own texts; their numbers will be given to other texts.
     pub fn clear(&mut self);
     /// Once per set (load, a worker's end): turn the layer into the next frozen dictionary.
     pub fn freeze(self) -> FrozenDictionary;
 }
-
 // lookup/types.rs
 pub struct TextId(pub u32);              // a text's number in the dictionary that gave it
 pub struct TextBytes<'a>(pub &'a [u8]);  // a text's bytes (need not be UTF-8)
 pub struct TextCount(pub u32);
 pub enum TextLookup { Found(TextId), Missing }   // `find`: held under this number, or not held at all
-pub enum BodyMatch { Shared, Separate }          // `same`: one body, or two
 ```
+
+### PORTS
+
+```rust
+// none
+```
+
+### FACTORIES (not a contract)
+
+```rust
+// none
+```
+
+Private now: 3 items leave the public surface, among them those this page showed: `BodyMatch`, `Dictionary::base`, `FrozenDictionary::same`. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
 
 No `dyn`: callers take `&impl Lookup` / `&mut impl Intern` or name a value, so every call can be inlined. The traits are
 not sealed: a test fixture or a second backend implements the same trait.

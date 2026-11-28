@@ -29,17 +29,18 @@
 # DOMAIN 28 Nov (bead .107, phase B): domain-interfaces.md section 7 and design-ryoql-lowering.md applied: `LowerUseCase` is the concept interface `Lower` (`src/lower/interface.rs`), `LowerUseCaseImpl<C>` is `LowerService<C, R, O>`; `judge` answers `JudgedQuery`; `PlanError::Refused` carries ryoql's `CheckError` for a typed refusal (the private `typing` concept decides it); `PackRule` gains `source`. 72 listing lines (70 + `JudgedQuery` + `PlanError::Refused`), then 34 root re-exports (106 in all). Lines say "DOMAIN 28 Nov".
 
 # ---- the calls it offers: one concept interface, crossed once per request (or once per query) ----
+# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
+# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
+# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
+# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
+# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
+# under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
+
+# USE CASES
 pub trait ryo_plan::lower::interface::Lower: Send + Sync  [changed: DOMAIN 28 Nov: was `ryo_plan::LowerUseCase` (V19, V36: a concept's interface named for its directory, several methods allowed; no `*UseCase` in a domain crate); the tip's free functions `lowered`, `mark_through`, `passed` (plan_lowering/service.rs), the executor's `query_batch`/`finish_plan` (lower.rs), the cut (finish/partition.rs) and the kind check (kind_check/service.rs) made one interface; ADV: three methods, the kind check folded into `lower`]
 pub fn ryo_plan::lower::interface::Lower::judge(&self, &ryo_ryoql::CheckedQuery, &ryo_relations::KindVocabularies) -> Result<ryo_plan::JudgedQuery, ryo_plan::PlanError>  [changed: DOMAIN 28 Nov: was `LowerUseCase::judge(..) -> Result<ryo_operators::StepCount, ryo_plan::PlanError>` with the precondition "never a `Deferred` observation": design-ryoql-lowering.md: answers `JudgedQuery` (steps and headings), no precondition (the `Deferred` branch is gone with ryoql's older lowering), observations lowered as bound inputs typed by their declared columns, a typed refusal is `PlanError::Refused`; reads `CheckedQuery.parameters`, `.observations` and `.hosted`, no ryoql private; the plan half of the tip's `TypecheckUseCase::typecheck_kinds` with `keeper::lowered_plan` (ryoql decision 2); the `ValidateReport` is assembled by inbound/validate (decision 3); an empty vocabulary asks no word (typecheck use_case.rs:147)]
 pub fn ryo_plan::lower::interface::Lower::logical<T>(&self, &ryo_plan::Plan, impl FnOnce(&ryo_operators::LogicalProgram<'_>) -> T) -> T  [changed: STUB 28 Nov: the result parameter renamed `R` -> `T`: `LowerService<C, R, O>`'s impl already binds `R` (the catalog), so the method as listed cannot be written in that impl (E0403); was `pub fn ryo_plan::lower::interface::Lower::logical<R>(&self, &ryo_plan::Plan, impl FnOnce(&ryo_operators::LogicalProgram<'_>) -> R) -> R`; changed: DOMAIN 28 Nov: was `LowerUseCase::logical`; the program operators' `Prepare::prepare` takes, written once from the plan and its cuts (operators sheet: "the program the `plan` crate writes"); replaces the logical half of the executor's `from_typed(Arc<FinishPlan>) -> Plan`; ADV: continuation form, because a `LogicalNode<'p>` borrows input lists the `Plan` does not own; one logical node per (step, scope) pair]
 pub fn ryo_plan::lower::interface::Lower::lower(&self, ryo_plan::LowerRequest<'_>) -> ryo_plan::Plan  [changed: DOMAIN 28 Nov: was `LowerUseCase::lower`; the typed checks run here too (one path: a rule refused by type is `UnplannedRule { reason: PlanError::Refused(..) }`); `lowered(pack, PlanningStage::Expanded)` then `mark_through(.., Axes)` in one call, the stage private; literals interned across the load inside (the executor's `SharedPlanData`); each planned rule's cut computed here, when rules load, not in the executor's admission (decision 1); ADV: every pack of the load in one call (one StepNumber space), the declared bases' shapes and the kind check (the tip's `kinds::unknown`) inside]
-
-# ---- how it is built: what an edge calls ----
-impl<C: ryo_operators::Compare + Send + Sync, R: ryo_relations::Catalog + Send + Sync, O: ryo_operators::OperatorCatalog + Send + Sync> ryo_plan::Lower for ryo_plan::lower::service::LowerService<C, R, O>  [changed: DOMAIN 28 Nov: was `impl<C: ryo_operators::CompareUseCase + Send + Sync> ryo_plan::LowerUseCase for ryo_plan::LowerUseCaseImpl<C>` (V44: collaborators as type parameters are the domain spec's `service-shape`); each bound Send + Sync for the trait's supertraits]
-pub struct ryo_plan::lower::service::LowerService<C: ryo_operators::Compare, R: ryo_relations::Catalog, O: ryo_operators::OperatorCatalog>  [changed: DOMAIN 28 Nov: was `ryo_plan::LowerUseCaseImpl<C: ryo_operators::CompareUseCase>`: relations' catalog (was free functions, now its `Catalog` interface) and operators' catalog (the `shape` typing and the cut read) are held as type parameters, as the comparisons are]
-pub fn ryo_plan::lower::service::LowerService::new(C, R, O) -> Self  [changed: DOMAIN 28 Nov: was `LowerUseCaseImpl::new(C)`; the comparisons the kind check makes, the relation catalog and the operator catalog are handed in, as main's `first_unknown` took a `PatternMatcher`; generic, not dyn]
-
-# ---- what it takes: the load's packs and what the cut and the kind check need (plain data, public fields) ----
 pub struct ryo_plan::lower::types::ContextObservation { pub name: ryo_ryoql::ObservationName, pub columns: Vec<ryo_table::ColumnName>, pub producers: Vec<ryo_plan::ObservationProducer> }  [changed: `ColumnName` is the table's (was values::descriptions'); `ObservationName` is ryoql's (ryoql decision 5)]
 pub struct ryo_plan::lower::types::ContextTable { pub relation: ryo_relations::RelationName, pub columns: Vec<ryo_table::ColumnName>, pub rows: Vec<Vec<ryo_plan::ContextCell>> }  [changed: TM 28 Nov no-bare-text: was `rows: Vec<Vec<Box<str>>>`; changed: `ColumnName` is the table's]
 pub struct ryo_plan::lower::types::ContextCell(pub Box<str>)  [new: TM 28 Nov no-bare-text: one cell of a context table, as the host gave it]
@@ -57,8 +58,6 @@ pub struct ryo_plan::lower::rule_id::errors::RuleIdSchemaError  [changed: moved 
 pub enum ryo_plan::lower::types::RuleRole  [new]
 pub enum ryo_plan::lower::types::RuleRole::Emits  [new]
 pub enum ryo_plan::lower::types::RuleRole::Observed  [new: a producer whose output another rule observes; lowered, never emitted; replaces the executor's `plan.rules.retain(..)` between the stages]
-
-# ---- what it gives: the plan (plain data, public fields) ----
 pub enum ryo_plan::partition::types::CrossingRows  [changed: OWNER 28 Nov no Option: was `Crossing.{domain: Option<NodeDomain>, ancestor: Option<StepNumber>, reach: Option<NodeDemand>}`: the tip's three maps `Partition::{domains, ancestor_domains, reach}` (partition.rs:37-39) each require every cross-file reader of the input to be a different operator form (demand.rs:93-135, 296-354, 358-404, 541-), so at most one holds per input, and readers take `domains` before `reach` (pairs.rs:410, contribution.rs:100-103): one choice of which rows of the input can cross]
 pub enum ryo_plan::partition::types::CrossingRows::All  [changed: OWNER 28 Nov no Option: was all three `None`: no bound proved, every row of the input crosses]
 pub enum ryo_plan::partition::types::CrossingRows::BelowAncestorDomain(ryo_operators::StepNumber)  [changed: OWNER 28 Nov no Option: was `ancestor: Some(step)`: every cross-file reader is an ancestor axis over this edge relation whose domain is that file-local step; only edges below its nodes cross (`ancestor_domains`, demand.rs:93)]
@@ -92,8 +91,6 @@ pub struct ryo_plan::lower::types::PlanEmit { pub step: ryo_operators::StepNumbe
 pub struct ryo_plan::lower::types::PlannedRule { pub rule: ryo_operators::RuleOrdinal, pub emit: ryo_plan::RuleEmit, pub cut: ryo_plan::RuleCut, pub slice: ryo_plan::RuleSlice }  [changed: OWNER 28 Nov no Option: was `slice: Option<FileSlice>`; + `cut` (decision 1); ADV: `rule` is the ordinal operators and programs key by (the `RuleId` stays on `PackRule`); + `slice`]
 pub struct ryo_plan::lower::types::UnknownKind { pub word: ryo_relations::KindWord, pub languages: Vec<ryo_relations::LanguageName> }  [changed: the executor's `Refusal::UnknownKind { word, languages }` and main's `UnknownKind { rule, word, origin }`: the rule is the caller's, the origin is ryoql's `CheckUseCase::locate`]
 pub struct ryo_plan::lower::types::UnplannedRule { pub rule: ryo_operators::RuleOrdinal, pub reason: ryo_plan::PlanError }  [changed: tip `{ rule, reason: UnplannedReason(Box<str>), ungiven: Option<Box<str>> }`: the sentence and `ungiven` were both made from the error, now kept typed; ADV: `rule` by ordinal; `reason` is `PlanError` so an unknown kind found in `lower` is a refusal here]
-
-# ---- failures ----
 impl core::fmt::Display for ryo_plan::lower::types::WrittenText  [perf]
 pub enum ryo_plan::lower::errors::PlanError  [new: the executor's `Refusal` cases the lowering makes ("unplanned query ..", "missing query emit", `MissingParameter`, `UnknownKind`) and keeper's `String`; Display texts unchanged; ADV: `lower` writes `Unplanned` and `UnknownKind` into `Plan.unplanned`; `MissingEmit` is the caller's for `RuleEmit::Unwritten` (the tip's lowering never writes it, expansion/service.rs:129; kept, a designed case)]
 pub enum ryo_plan::lower::errors::PlanError::MissingEmit  [new: "missing query emit"]
@@ -110,13 +107,10 @@ pub enum ryo_plan::lower::types::PlanLoweringError::UnknownStep(ryo_plan::Writte
 pub enum ryo_plan::lower::types::PlanLoweringError::UnnamedColumn  [perf]
 pub enum ryo_plan::lower::types::PlanLoweringError::Unread(ryo_plan::WrittenText)  [perf]
 pub struct ryo_plan::lower::types::WrittenText(pub Box<str>)  [perf]
-
-# ---- the root: `src/lib.rs` re-exports each item flat (PATTERN.md section 2: "the flat `pub use` of what the listing names") ----
 pub use ryo_plan::lower::errors::PlanError  [new: DOMAIN 28 Nov: root re-export of `src/lower/errors.rs`]
 pub use ryo_plan::lower::interface::Lower  [new: DOMAIN 28 Nov: root re-export of `src/lower/interface.rs`]
 pub use ryo_plan::lower::rule_id::errors::RuleIdSchemaError  [new: DOMAIN 28 Nov: root re-export of `src/lower/rule_id/errors.rs`]
 pub use ryo_plan::lower::rule_id::value::RuleId  [new: DOMAIN 28 Nov: root re-export of `src/lower/rule_id/value.rs`]
-pub use ryo_plan::lower::service::LowerService  [new: DOMAIN 28 Nov: root re-export of `src/lower/service.rs`]
 pub use ryo_plan::lower::types::ContextCell  [new: DOMAIN 28 Nov: root re-export of `src/lower/types.rs`]
 pub use ryo_plan::lower::types::ContextObservation  [new: DOMAIN 28 Nov: root re-export of `src/lower/types.rs`]
 pub use ryo_plan::lower::types::ContextTable  [new: DOMAIN 28 Nov: root re-export of `src/lower/types.rs`]
@@ -147,7 +141,22 @@ pub use ryo_plan::partition::types::NodeDemand  [new: DOMAIN 28 Nov: root re-exp
 pub use ryo_plan::partition::types::RuleCut  [new: DOMAIN 28 Nov: root re-export of `src/partition/types.rs`]
 pub use ryo_plan::partition::types::RuleSlice  [new: DOMAIN 28 Nov: root re-export of `src/partition/types.rs`]
 
+# PORTS
+# none: this crate needs no port
+
+# FACTORIES (not a contract)
+impl<E: ryo_plan::lower::service::LowerEnv> ryo_plan::Lower for ryo_plan::lower::service::LowerService<E>  [changed: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment; was `impl<C: ryo_operators::Compare + Send + Sync, R: ryo_relations::Catalog + Send + Sync, O: ryo_operators::OperatorCatalog + Send + Sync> ryo_plan::Lower for ryo_plan::lower::service::LowerService<C, R, O>`]  [changed: DOMAIN 28 Nov: was `impl<C: ryo_operators::CompareUseCase + Send + Sync> ryo_plan::LowerUseCase for ryo_plan::LowerUseCaseImpl<C>` (V44: collaborators as type parameters are the domain spec's `service-shape`); each bound Send + Sync for the trait's supertraits]
+pub struct ryo_plan::lower::service::LowerService<E>  [changed: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment (no bound on the struct; the impls state `E: LowerEnv`); was `pub struct ryo_plan::lower::service::LowerService<C: ryo_operators::Compare, R: ryo_relations::Catalog, O: ryo_operators::OperatorCatalog>`]  [changed: DOMAIN 28 Nov: was `ryo_plan::LowerUseCaseImpl<C: ryo_operators::CompareUseCase>`: relations' catalog (was free functions, now its `Catalog` interface) and operators' catalog (the `shape` typing and the cut read) are held as type parameters, as the comparisons are]
+pub fn ryo_plan::lower::service::LowerService::new(E::Compare, E::Catalog, E::Operators) -> Self where E: ryo_plan::lower::service::LowerEnv  [changed: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment; was `pub fn ryo_plan::lower::service::LowerService::new(C, R, O) -> Self`]  [changed: DOMAIN 28 Nov: was `LowerUseCaseImpl::new(C)`; the comparisons the kind check makes, the relation catalog and the operator catalog are handed in, as main's `first_unknown` took a `PatternMatcher`; generic, not dyn]
+pub use ryo_plan::lower::service::LowerService  [new: DOMAIN 28 Nov: root re-export of `src/lower/service.rs`]
+pub trait ryo_plan::lower::service::LowerEnv: Send + Sync  [new: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the lowering service's environment, beside the struct it parameterises (`src/lower/service.rs`, tm-entries.md env-beside-struct)]
+pub type ryo_plan::lower::service::LowerEnv::Compare: ryo_operators::Compare + Send + Sync  [new: SURFACE 28 Nov (bead .115): was the parameter `C`]
+pub type ryo_plan::lower::service::LowerEnv::Catalog: ryo_relations::Catalog + Send + Sync  [new: SURFACE 28 Nov (bead .115): was the parameter `R`]
+pub type ryo_plan::lower::service::LowerEnv::Operators: ryo_operators::OperatorCatalog + Send + Sync  [new: SURFACE 28 Nov (bead .115): was the parameter `O`]
+
 # NO LONGER PUBLIC
+# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+# Before 28 Nov (surface): items that left the public interface earlier.
 # DOMAIN 28 Nov (bead .107): renamed by the domain pattern (domain-interfaces.md section 0)
 pub trait ryo_plan::LowerUseCase  -- DOMAIN 28 Nov: now `ryo_plan::lower::interface::Lower` (V19, V36)
 pub struct ryo_plan::LowerUseCaseImpl<C>  -- DOMAIN 28 Nov: now `ryo_plan::lower::service::LowerService<C, R, O>`, `new(C, R, O)` (V44)

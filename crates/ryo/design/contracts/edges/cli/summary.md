@@ -10,7 +10,12 @@ builds all six itself, as the released version did.
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // Called by the binary's `main`, once per run.
@@ -18,33 +23,22 @@ Everything another crate can use. Simplified from `api.txt`, which is the exact 
 pub fn run(here: RootPath, machine: WorkerCount) -> ExitCode;   // TM 28 Nov: no bare type anywhere in the command line
 /// Once per run (and by the contract tests): the whole command tree.
 pub fn command() -> clap::Command;
-/// Once per run: what every command is handed (roots, store folder, skipped folders, format, thread count).
-pub fn edge_at(start: RootPath, here: RootPath, machine: WorkerCount, format: Format) -> Edge;
-
-// One per command, six in all, same shape: e.g. `query run`, `relation describe`.
-/// Once per run: build the use case, call it once, print its answer.
-pub fn run(arguments: RunArguments, edge: &Edge) -> Outcome;
-
-// How a command ends.
-pub enum Outcome { Success, Failure, Error }
-pub trait Remedy { fn next(&self) -> Next; }          // every error says what to do next
-pub enum Next { Fix(RemedyText), Run(RemedyText), Report }
-
-// Printing, once per run.
-pub enum Format { Terminal, Markdown, Json, Quiet }
-pub fn present(format: Format, answer: &impl Encoded, outcome: Outcome) -> Outcome;
-pub fn fail(error: &(impl Error + Remedy), outcome: Outcome) -> Outcome;
-/// Once per run: the progress line, drawn or not.
-pub fn layer<S>() -> ProgressLine<impl Layer<S>>;
-pub enum ProgressLine<L> { Drawn(L), Silent }         // Silent: stderr is not a terminal, or --quiet
-
-// `--timings`, once per run.
-pub enum Timings { Off, Tree, Chrome, Phases }
-pub fn install(timings: Timings, started: Instant) -> Result<TimingsGuard, SetGlobalDefaultError>;
-
-// Test support only (feature `fixtures`): the one list of languages this build links.
-pub fn linked() -> Languages;
+// SURFACE 28 Nov: the six commands, the edge, the outcome and the output formats are the command line's own, private.
 ```
+
+### PORTS
+
+```rust
+// none
+```
+
+### FACTORIES (not a contract)
+
+```rust
+// none
+```
+
+Private now: 66 items leave the public surface, among them those this page showed: `Edge`, `Encoded`, `Format`, `FormatSwitch::format`, `Next`, `Outcome`, `Outcome::code`, `ProgressLine`, `Remedy`, `Remedy::next`, `RemedyText`, `RunArguments`, `Timings`, `TimingsGuard`, `TimingsTree::print`, `command`, `describe`, `edge`, `edge_at`, `fail`, `install`, `layer`, `linked`, `list`, `outcome`, `present`, `progress`, `query`, `quiet`, `relation`, `run`, `timings`, `written`. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
 
 No crate may import this one, so these items exist only for its own binary and its own tests. Their shape is written
 by the shared Tastemaker spec for command lines, which Tastemaker's and Asymptote's command lines also follow.

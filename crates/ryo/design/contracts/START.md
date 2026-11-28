@@ -1,6 +1,6 @@
 # Ryo crate contracts: start here
 
-Read in this order. Each page is one crate (23 since 28 Nov: `domain/tree` split out of `domain/table`): what it does, its public API, its promises, how they're enforced, and your decisions.
+Read in this order. Each page is one crate (23 since 28 Nov: `domain/tree` split out of `domain/table`): what it does, its public API, its promises, how they're enforced, and your decisions. Since 28 Nov (surface, bead .115) each public API is shown as three kinds: USE CASES (the contract the crate offers), PORTS (the contract it needs or implements) and FACTORIES (not a contract: the wiring an edge calls); everything else is private.
 
 | # | Crate | What it does | Decisions | Page |
 |---|---|---|---|---|

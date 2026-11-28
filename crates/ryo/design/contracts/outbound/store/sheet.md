@@ -376,6 +376,8 @@ Owner, 28 Nov: dependency injection "makes testing so much easier"; the store mu
   one run budget and its pools, never a second budget.
 - The imports are `table` alone (section 9): the scheduler was imported for `WorkerCount` alone (decision 6 is no longer asked).
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 59 before, 59 after (0 USE CASES, 59 PORTS, 0 FACTORIES). 0 lines are listed private, each with its reason. PORTS: everything public is the domain contract the store implements (`ryo_table::Tables`, `TableRead`, `TableWrite`, `TableFill`, `ColumnRead`, `StoreFactory`), with the types an implementation names. FACTORIES: `Stores::new`, which the edge calls once and injects. Nothing goes private.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

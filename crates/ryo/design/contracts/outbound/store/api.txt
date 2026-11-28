@@ -32,6 +32,17 @@
 # (a clone shares the run's budget), so each service that opens worker stores holds its own handle. IMPORTS is `table`.
 
 # ---- how it is built: the edge builds `Stores` once; each worker takes its own `Store` on its own thread ----
+# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
+# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
+# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
+# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
+# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
+# under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
+
+# USE CASES
+# none: this crate offers no use case of its own
+
+# PORTS
 pub struct ryo_store::Stores  [changed: main's `FactsPort: Send + Sync` (execution_runtime outbound/facts/interface.rs:12), the one value an edge builds and every worker opens its handle from, made concrete; at the tip nothing: the share is set inside the executor's file job (check_session/worker.rs:194). Send + Sync]
 pub fn ryo_store::Stores::new() -> ryo_store::Stores  [changed: ADV 28 Nov: main's `facts::factory::memory() -> impl FactsPort`; takes nothing, since the count the share divides by is the active workers of each job, not the run's (S3)]
 impl ryo_table::StoreFactory for ryo_store::Stores  [new: DI 28 Nov (bead .114, PATTERN.md rule 3): the edge hands `Stores` to each service that opens per-worker stores (execute's scan, project's cross-file), at `new`]
@@ -59,15 +70,11 @@ pub fn ryo_store::Store::lend(&mut self, &ryo_store::PackedTable) -> ryo_store::
 pub struct ryo_store::PackedTable  [changed: SYS 28 Nov: the tip's `population::Words` / `StoredWords` / `SharedBlock` (finish/population.rs), the third layout (table spike finding F7), opaque; Send + Sync]
 impl ryo_table::TableRead for ryo_store::PackedTable  [new: SYS 28 Nov: Cursor<'c> = ryo_store::WorkerColumn<'c>, whose `Words` arm already reads packed words (the tip's `fact_view::Column::Words`); read in place, no unpacking]
 pub type ryo_store::PackedTable::Cursor<'c> = ryo_store::WorkerColumn<'c> where Self: 'c  [changed: STUB 28 Nov: `Cursor` was only in the tag's words (E0046 without it)]
-
-# ---- a table: opaque, no field and no inherent method ----
 pub struct ryo_store::WorkerTable  [changed: ADV 28 Nov: the tip's `finish::Table { pub names, pub tys, pub cols, pub n }` with every field made private, behind one shared handle (the tip's `Rc<Table>` from `recycle::rc`); its inner also holds what was the file's beside it: the lent column cache (`ColumnCache`, packet.rs:80) and each column's index, built on the first `matching` (`fact_list`, finish.rs:1019); main's `values::rows::Table { pub kinds, pub cells, pub count }` is the table sheet's]
 impl core::clone::Clone for ryo_store::WorkerTable  [changed: ADV 28 Nov: the table listing's `Table: Clone`; a clone shares, never copies cells; the tip's callers hold `Rc<Table>`]
 pub fn ryo_store::WorkerTable::clone(&self) -> ryo_store::WorkerTable  [changed: ADV 28 Nov]
 impl core::ops::drop::Drop for ryo_store::WorkerTable  [perf: `impl Drop for Table` returns the columns to the pool (`release`) and the list of columns to `recycle::give_cols`; the last clone only]
 pub fn ryo_store::WorkerTable::drop(&mut self)  [perf]
-
-# ---- reading: one reader for a computed table and for a table a language filled ----
 pub struct ryo_store::WorkerReader<'t>  [changed: ADV 28 Nov: the tip's `fact_view::Fact<'a> { Owned(&Table), Lent { rows, columns, kinds } }` and `fact_view::Columns<'a>`, made opaque: one pointer to the table's inner; it holds no cache, index or shape (a `Copy` type cannot own a `OnceCell`, E0204), so building one per cell costs a register copy (spike F8)]
 impl core::clone::Clone for ryo_store::WorkerReader<'_>  [changed: ADV 28 Nov: the tip's `Fact` derives `Clone, Copy` (fact_view.rs:149)]
 impl core::marker::Copy for ryo_store::WorkerReader<'_>  [changed: ADV 28 Nov: the table listing's `Reader<'t>: TableRead + Copy`]
@@ -84,8 +91,6 @@ impl core::clone::Clone for ryo_store::WorkerColumn<'_>  [perf]
 impl core::marker::Copy for ryo_store::WorkerColumn<'_>  [perf: the table listing's `ColumnRead: Copy`]
 impl ryo_table::ColumnRead for ryo_store::WorkerColumn<'_>  [new]
 pub fn ryo_store::WorkerColumn::at(&self, ryo_table::RowNumber) -> ryo_table::CellWord  [changed: `fact_view::Column::at(self, row: usize) -> u64`]
-
-# ---- writing: one writer for a computed table and for a language's fill ----
 pub struct ryo_store::WorkerWriter  [new]
 impl ryo_table::TableWrite for ryo_store::WorkerWriter  [new: Table = ryo_store::WorkerTable]
 pub type ryo_store::WorkerWriter::Table = ryo_store::WorkerTable  [changed: STUB 28 Nov: `Table` was only in the tag's words (E0046 without it)]
@@ -98,18 +103,18 @@ impl ryo_table::TableFill for ryo_store::WorkerWriter  [changed: the language's 
 pub fn ryo_store::WorkerWriter::column(&mut self, Vec<ryo_table::CellWord>)  [changed: ADV 28 Nov: the table listing's by-value column, adopted without a copy; a concrete caller with `TableWrite` also in scope names the trait (E0034)]
 pub fn ryo_store::WorkerWriter::take(&mut self) -> Vec<ryo_table::CellWord>  [changed: SYS 28 Nov: the table listing's `TableFill::take` (system review S1): the next column of this `PreparedShape`'s spare, cleared, room kept; the tip's `Packet::spare` per relation (packet.rs:157, :231), kept across a worker's files; an undemanded column is never taken, so it stays empty; the row count is a demanded column's]
 
-# ---- failures ----
+# FACTORIES (not a contract)
+# none: an edge builds nothing here
+
 # None of its own. A shape the store cannot honour is the table listing's `TableError` at `write`; nothing in the
 # store fails per cell or per row. Running out of memory is the allocator's abort, as today.
-
-# ---- D1 and D2: no longer conditional (ADV 28 Nov): the table listing took both after the spike; their lines are above
 # (`WorkerColumn`, `WorkerReader::column`, `PreparedShape`, `Store::prepare`, `write(&PreparedShape, RowCount)`).
-
-# ---- crate-internal contracts (ledger: pub(crate) traits; not public) ----
 # pub(crate) trait Poolable  [main: operators kept_room/types.rs:79, `fits`, `held`, `emptied`; restated over the tip's size-class pool]
 # pub(crate) trait KeptRoom  [main: operators kept_room/types.rs:14, `kept`; the room a worker's buffer keeps past a file]
 
 # NO LONGER PUBLIC
+# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+# Before 28 Nov (surface): items that left the public interface earlier.
 # On main (f4ae3bd802), the store's designed port, `execution_runtime::outbound::facts` (2,908 lines with tests), has 23
 # public items: 3 traits with 9 methods, 7 types, 1 error enum, 3 factory functions. Deleted at the tip by 861c7de10e
 # (26 Nov). Their fates (ledger):

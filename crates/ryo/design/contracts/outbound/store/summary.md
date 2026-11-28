@@ -10,8 +10,19 @@ column pool). The new crate puts all of it behind the table traits, with every f
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. The traits
 are the `table` crate's; this crate implements them and adds no trait of its own.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
+
+```rust
+// none
+```
+
+### PORTS
 
 ```rust
 impl Stores { pub fn new() -> Stores; }                     // once per run, at the edge; `Clone`: a clone shares the budget
@@ -33,6 +44,12 @@ impl Tables for Store {      // Table = WorkerTable, Reader = WorkerReader, Writ
 impl TableRead for WorkerReader<'_> { fn rows(..); fn kind(..); fn cell(..); fn column(..); fn matching(..); .. } // per cell
 impl TableWrite for WorkerWriter { fn row(..); fn column(..); fn gather(..); fn append(..); fn finish(self) -> WorkerTable; }
 impl TableFill for WorkerWriter { fn take(&mut self) -> Vec<CellWord>; fn column(&mut self, c: Vec<CellWord>); } // per filled column
+```
+
+### FACTORIES (not a contract)
+
+```rust
+// none
 ```
 
 A `WorkerTable` and everything made from it stay on the worker that made them; only `Stores` and `PackedTable` cross

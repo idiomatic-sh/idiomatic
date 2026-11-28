@@ -341,6 +341,8 @@ Owner, 28 Nov: dependency injection "makes testing so much easier"; the store mu
 `stores` field and the closure `move |active| stores.worker(active)` goes; the lint use case is
 `LintUseCaseImpl<CliLint>` over the command's private `LintEnv` marker. Only the edges name `Stores`.
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 130 before, 3 after (3 USE CASES, 0 PORTS, 0 FACTORIES). 127 lines are listed private, each with its reason. USE CASES: only `resources::command()` and `resources::run(..)`, which the binary's `main` and the cli spec's contract tests call (plus `pub mod resources`). Every other item is private: the six command modules, `Edge`, `edge_at`, `Outcome`, the output formats, progress, timings and the remedies. No other crate imports ryo_cli (import-directions), and its binary and tests reach them in the crate. Its compositions change as the SDK's do.
+
 ## 6. Proof it brings
 
 - **Carried as they are** (path changes only): the unit tests of `outcome` (4), `output` and its parts (22),

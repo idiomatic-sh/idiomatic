@@ -10,7 +10,12 @@ the wiring and the public names. Most of its 739 public items (the language-auth
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // The linter: two calls only (owner, 24 Nov).
@@ -20,14 +25,12 @@ impl Linter {
     /// Once per round of work: lint every request; one answer per request, in order.
     pub fn lint(&self, requests: Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>;
 }
-
 // The caller's own choices: the only types defined here besides `Linter` and `RunError`.
 #[non_exhaustive] pub enum Cache { None, At(PathBuf) }   // no kept cache, or one kept in this directory
 pub struct Workers(pub NonZeroUsize);
 pub struct WorkerPool(..);                                // opaque: a scheduler and its worker count
 impl From<Workers> for WorkerPool;                        // start our own pool of this size
 impl WorkerPool { pub fn over(scheduler: Arc<dyn SchedulerPort>, workers: WorkerCount) -> Self; }  // the caller's own pool (TM 28 Nov)
-
 // The query and catalog calls, each composed once per call.
 /// Once per `ryo query run`: one query over a project, answered as a table.
 pub fn query::run(languages: Languages, pool: &WorkerPool, memory: MemoryBudget, request: RunRequest)
@@ -43,12 +46,23 @@ pub fn relation::describe(languages: Languages, request: DescribeRelationRequest
     -> Result<DescribeRelationReport, DescribeRelationError>;
 #[non_exhaustive] pub enum RunError { Evaluate { .. }, Io { what: Port, .. }, Language { .. },
     MemoryBudgetExceeded { .. }, PathNotText { .. }, Query { .. }, TooLarge { .. } }
-
 // Every other name a user writes is re-exported from its one owner, at today's paths (117 names).
 pub use ryo_lint::{LintRequest, LintReport, LintError, Rule, Finding, Corpus, ..};   // as ryo::linter::*
 pub use ryo_validate::{ValidateRequest, ValidateReport, ValidateError};               // as ryo::query::*
 pub use ryo_describe::{ColumnWords, RelationReadability, ..};                       // as ryo::relation::*
 pub use ryo_ryoql::{RyoQlQuery, Attribution, ..}; pub use ryo_plan::RuleId; // ..
+```
+
+### PORTS
+
+```rust
+// none
+```
+
+### FACTORIES (not a contract)
+
+```rust
+// none
 ```
 
 ## The contract: what it promises

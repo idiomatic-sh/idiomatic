@@ -7,10 +7,22 @@ public as `cols`, touched on 206 lines in 35 files), and `fact_view.rs` (214 lin
 The file's syntax tree, which this crate also held until 28 Nov, is `domain/tree` (the owner: "just make the split now").
 
 ## The public API
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Domain pattern
 (28 Nov): one contract concept, `tables/` (`interface.rs`, `types.rs`, `errors.rs`, the value `shape/value.rs`, and
 `fixtures/contract.rs`; no `service.rs`, because the store implements it); `lib.rs` re-exports every name flat, so callers
 write `ryo_table::Tables`, `ryo_table::CellWord` as before.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
+
+```rust
+// The types other crates' signatures name (full form in api.txt):
+// ByteSpan, Half, NameText, Offset, Position
+```
+
+### PORTS
 
 ```rust
 // tables/interface.rs: what the store must offer (implemented by `store`, handed in by an edge).
@@ -30,12 +42,9 @@ pub trait Tables {
     /// Once per table leaving its worker; `lend` once per job on the worker receiving it.
     fn pack(&mut self, table: &Self::Table) -> Self::Packed;  fn lend(&mut self, packed: &Self::Packed) -> Self::Table;
 }
-```
-Why this shape: crossed once per step or per table, per cell only through the `Copy` handles, statically (measured:
-0.07% faster on fastapi, 0.29% on dagster); a test gets the reference store over plain columns; a packed read-only store
-could replace the pooled one without a caller changing.
-
-```rust
+// Why this shape: crossed once per step or per table, per cell only through the `Copy` handles, statically (measured:
+// 0.07% faster on fastapi, 0.29% on dagster); a test gets the reference store over plain columns; a packed read-only
+// store could replace the pooled one without a caller changing.
 // Its handles, in the same file (traits `Tables` names, so they need no directory of their own).
 pub trait TableRead {    // per set, except `cell` and a cursor's `at`, which are per cell and never fail
     fn column(&self, column: ColumnNumber) -> Self::Cursor<'_>;   // a cursor: once per column per set
@@ -53,24 +62,29 @@ pub trait TableWrite {   // per set: whole rows, columns, selections
 pub trait TableFill {    // the one `dyn` sink, a language's fill; once per column
     fn take(&mut self) -> Vec<CellWord>;  fn column(&mut self, cells: Vec<CellWord>);   // borrow, fill, hand back
 }
-```
-```rust
 // store_factory/interface.rs (DI 28 Nov, PATTERN.md rule 3): what a service is handed at `new` to open one store per worker.
 pub trait StoreFactory: Sync {           // implemented by `store` (`Stores`); a test hands a fixture factory
     type Store: Tables;                  // no `Send`: a store never leaves the worker that opened it
     fn worker(&self, share: WorkerShare) -> Self::Store;   // once per job per worker, on that worker's thread
 }
 pub struct WorkerShare(pub Count);       // the job's active workers, which share the run's table memory
-```
-Why this shape: reads and writes per set, `cell`/`at` the only per-cell calls and both inlined; `Copy` handles cannot
-hide state; `TableFill` is object safe because the language boundary cannot be generic, and it is crossed per column.
-
-```rust
+// Why this shape: reads and writes per set, `cell`/`at` the only per-cell calls and both inlined; `Copy` handles
+// cannot hide state; `TableFill` is object safe because the language boundary cannot be generic, and it is crossed per
+// column.
 // tables/shape/value.rs: a step's column list, and the one refusal.
 pub struct Shape { columns: Vec<ShapeColumn> }       // From<Vec<ShapeColumn>>, columns()
 impl Shape { pub fn column_number(&self, name: NameText<'_>) -> Result<ColumnNumber, TableError>; }  // once per step, at prep
 // tables/types.rs: plain data.  pub struct ShapeColumn { pub name: ColumnName, pub kind: CellKind }  pub struct CellWord(pub u64);  ...
 ```
+
+### FACTORIES (not a contract)
+
+```rust
+// none
+```
+
+Private now: 2 items leave the public surface, among them those this page showed: `Shape::column_number`, `TableError`. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
+
 Why this shape: the lookup by name is the shape's own behaviour, so the shape is a value that owns it, and a reader
 never needs names.
 

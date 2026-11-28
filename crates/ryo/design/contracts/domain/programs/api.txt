@@ -25,15 +25,16 @@
 # `Programs` a value with its reads in `load/programs/value.rs` (V81). No type is added or dropped.
 
 # ---- the interface it offers (load/interface.rs; once per lint call, never per file) ----
+# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
+# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
+# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
+# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
+# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
+# under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
+
+# USE CASES
 pub trait ryo_programs::load::interface::Load: Send + Sync  [changed: DOMAIN 28 Nov: was `ryo_programs::LoadUseCase` (V20: no `*UseCase` in a domain crate; a concept's interface is named for its directory); before: changed: build 133's `LoadUseCase` (engine) kept; main's two calls `CompileRulesUseCase` and `PrepareUseCase` (execution) are this one call]
 pub fn ryo_programs::load::interface::Load::load(&self, ryo_programs::load::types::LoadRequest<'_>) -> ryo_programs::load::types::LoadedRules  [changed: DOMAIN 28 Nov: was `ryo_programs::LoadUseCase::load`, same signature; before: changed: 133 `load(source: LoadSource<'_>, kinds: &KindVocabulary) -> Result<LoadedRules, LoadError>` without the encoded-pack source (owner: "we aren't shipping rule packs"), with every linked language instead of one, and infallible: every failure is one rule's, in `refused`]
-
-# ---- its service (load/service.rs): what an edge builds, once; the three domain interfaces it calls once per load are handed in, generic ----
-impl<P: ryo_ryoql::Parse, L: ryo_plan::Lower, O: ryo_operators::Prepare + Send> ryo_programs::load::interface::Load for ryo_programs::load::service::LoadService<P, L, O>  [changed: DOMAIN 28 Nov: was `impl<P: ryo_ryoql::ParseUseCase + Send + Sync, L: ryo_plan::LowerUseCase, O: ryo_operators::PrepareUseCase + Send> LoadUseCase for LoadUseCaseImpl<P, L, O>` (V45: collaborators as type parameters bounded by domain interfaces, concept 0.2.0 `service-shape`); ryoql's `Parse` is now `Send + Sync`, so `P` needs no extra bound; operators' `Prepare` is still `Sync` only, so `O: Send` stays; before: new; ADV: the impl states the bounds `Load: Send + Sync` needs]
-pub fn ryo_programs::load::service::LoadService::new(P, L, O) -> Self  [changed: DOMAIN 28 Nov: was `LoadUseCaseImpl::new(P, L, O)`, the service's factory; before: changed: 133 `LoadUseCaseImpl::new()` held its own lowering; main `CompileRulesUseCaseImpl::new(Arc<dyn QueryLanguagePort>, Arc<dyn DigestPort>)` and `PrepareUseCaseImpl::new(Arc<dyn OperatorsPort>)`; here parse, lower and prepare are handed in, fixed at compile time]
-pub struct ryo_programs::load::service::LoadService<P, L, O>  [changed: DOMAIN 28 Nov: was `ryo_programs::LoadUseCaseImpl<P, L, O>` (`*UseCaseImpl` becomes `<Dir>Service`); before: changed: 133 `LoadUseCaseImpl`; main `CompileRulesUseCaseImpl` + `PrepareUseCaseImpl`]
-
-# ---- what a caller hands in: the rules, the host's declared relations and the linked languages, as data ----
 pub struct ryo_programs::load::types::DeclaredRelation { pub name: ryo_relations::RelationName, pub shape: ryo_table::Shape }  [changed: DOMAIN 28 Nov: was `ryo_programs::DeclaredRelation` (flat), now in `load/types.rs`; before: changed: the tip's `source::FileRelation` a language declares (`Source::declarations`), read per worker in `bind`; ADV: UNPROVEN (names ryo_table::Shape)]
 pub struct ryo_programs::load::types::LanguageNumber(pub u32)  [changed: DOMAIN 28 Nov: was `ryo_programs::LanguageNumber` (flat), now in `load/types.rs`; before: new]
 pub struct ryo_programs::load::types::LinkedLanguage { pub vocabulary: ryo_relations::KindVocabulary, pub supplies: Vec<ryo_programs::load::types::RelationSupply>, pub declares: Vec<ryo_programs::load::types::DeclaredRelation> }  [changed: DOMAIN 28 Nov: was `ryo_programs::LinkedLanguage` (flat), now in `load/types.rs`; before: changed: TM 28 Nov no-bare-tuples: was `pub supplies: Vec<(ryo_relations::Relation, ryo_programs::Supply)>`; new: the load's data about one linked language; outbound/language fills it from its connection (decision 5)]
@@ -48,8 +49,6 @@ pub enum ryo_programs::load::types::Supply::Filled  [changed: DOMAIN 28 Nov: was
 pub enum ryo_programs::load::types::Supply::Tree  [changed: DOMAIN 28 Nov: was `ryo_programs::Supply` (flat), now in `load/types.rs`; before: new]
 pub enum ryo_programs::load::types::Supply::Unavailable  [changed: DOMAIN 28 Nov: was `ryo_programs::Supply` (flat), now in `load/types.rs`; before: new]
 pub struct ryo_programs::load::types::RelationSupply { pub relation: ryo_relations::Relation, pub supply: ryo_programs::load::types::Supply }  [changed: DOMAIN 28 Nov: was `ryo_programs::RelationSupply` (flat), now in `load/types.rs`; before: new: TM 28 Nov no-bare-tuples: how one linked language supplies one relation, was `(Relation, Supply)`]
-
-# ---- what a load answers ----
 impl core::error::Error for ryo_programs::load::types::RuleRefusal  [changed: DOMAIN 28 Nov: was `ryo_programs::RuleRefusal` (flat), now in `load/types.rs`; before: changed: the tip's `impl std::error::Error for Refusal`]
 impl core::fmt::Debug for ryo_programs::load::types::RuleRefusal  [changed: STUB 28 Nov: `Error` needs `Debug` (E0277)]
 impl core::fmt::Display for ryo_programs::load::types::RuleRefusal  [changed: DOMAIN 28 Nov: was `ryo_programs::RuleRefusal` (flat), now in `load/types.rs`; before: changed: the tip's `Refusal` sentences, verbatim (byte identity of refusal text); ADV: `Plan` writes plan's `PlanError` text, which holds the sentences once]
@@ -59,11 +58,8 @@ pub enum ryo_programs::load::types::RuleRefusal::Plan(ryo_plan::PlanError)  [cha
 pub enum ryo_programs::load::types::RuleRefusal::UnknownRelation { name: ryo_relations::RelationName }  [changed: DOMAIN 28 Nov: was `ryo_programs::RuleRefusal` (flat), now in `load/types.rs`; before: changed: the tip's `UnknownRelation { name: String }`, per language (answered through `Programs::reads`)]
 pub struct ryo_programs::load::types::LoadedRules { pub programs: ryo_programs::load::programs::value::Programs, pub refused: Vec<ryo_programs::load::types::RefusedRule> }  [changed: DOMAIN 28 Nov: was `ryo_programs::LoadedRules` (flat), now in `load/types.rs`; before: changed: 133 `LoadedRules { programs, refused, matched }` without `matched` (no statistics)]
 pub struct ryo_programs::load::types::RefusedRule { pub rule: ryo_operators::RuleOrdinal, pub refusal: ryo_programs::load::types::RuleRefusal }  [changed: DOMAIN 28 Nov: was `ryo_programs::RefusedRule` (flat), now in `load/types.rs`; before: changed: 133 `RefusedRule { rule: SelectedRuleOrdinal, refusal: LoadRefusal }`]
-
-# ---- the prepared set: opaque, built only by load, Send + Sync, one copy read by every worker ----
 impl core::clone::Clone for ryo_programs::load::programs::value::Programs  [changed: DOMAIN 28 Nov: was `ryo_programs::Programs` (flat), now in `load/programs/value.rs`; before: new]
 impl core::fmt::Debug for ryo_programs::load::programs::value::Programs  [changed: DOMAIN 28 Nov: was `ryo_programs::Programs` (flat), now in `load/programs/value.rs`; before: 133]
-pub fn ryo_programs::load::programs::value::Programs::accepted(&self) -> &[ryo_operators::RuleOrdinal]  [changed: DOMAIN 28 Nov: was `ryo_programs::Programs` (flat), now in `load/programs/value.rs`; before: changed: 133 `EnginePort::accepted(&self, programs: &Programs) -> Vec<SelectedRuleOrdinal>` as a borrowed read on the set]
 pub fn ryo_programs::load::programs::value::Programs::crossings(&self, ryo_operators::RuleOrdinal) -> &[ryo_programs::load::types::BoundCrossing]  [changed: DOMAIN 28 Nov: was `ryo_programs::Programs` (flat), now in `load/programs/value.rs`; before: changed: ADV: the program half of the tip's `Bound.filters` (crossing keys interned per worker, `run.sym(w)`), `Bound.projections` and `Bound.outputs` (`Registry::identify`, per worker per visit); one entry per `Cut.crossing` of `cut(rule)`, in order, empty for `RuleCut::Whole`]
 pub fn ryo_programs::load::programs::value::Programs::cut(&self, ryo_operators::RuleOrdinal) -> &ryo_plan::RuleCut  [changed: DOMAIN 28 Nov: was `ryo_programs::Programs` (flat), now in `load/programs/value.rs`; before: new]
 pub fn ryo_programs::load::programs::value::Programs::emit(&self, ryo_operators::RuleOrdinal) -> &ryo_programs::load::types::BoundEmit  [changed: DOMAIN 28 Nov: was `ryo_programs::Programs` (flat), now in `load/programs/value.rs`; before: changed: 133 `EnginePort::columns(&self, &Programs) -> Vec<RuleColumns>` and the tip's `Plan.emits`; the columns themselves are `PreparedProgram::shape(emit.node)`, not a second copy]
@@ -77,7 +73,6 @@ pub struct ryo_programs::load::programs::value::Programs  [changed: DOMAIN 28 No
 pub struct ryo_programs::load::types::BoundCrossing { pub output: ryo_programs::load::types::CrossingOutput, pub keys: Box<[ryo_programs::load::types::BoundKey]> }  [changed: DOMAIN 28 Nov: was `ryo_programs::BoundCrossing` (flat), now in `load/types.rs`; before: new: ADV: one crossing of a rule's cut, bound when rules load]
 pub struct ryo_programs::load::types::BoundEmit { pub node: ryo_operators::PlanNodeId, pub subject: ryo_table::ColumnNumber, pub key: Box<[ryo_table::ColumnNumber]> }  [changed: DOMAIN 28 Nov: was `ryo_programs::BoundEmit` (flat), now in `load/types.rs`; before: changed: one entry of the tip's `emits: Vec<(String, usize, String, Vec<String>)>`, the subject and key named by column number, not by text; named `BoundEmit` (review B3) because plan's `RuleEmit` is the written-or-not emit of the plan, a different concept; ADV: UNPROVEN (names ryo_table::ColumnNumber)]
 pub struct ryo_programs::load::types::BoundKey { pub column: ryo_table::ColumnNumber, pub word: ryo_symbols::TextId }  [changed: DOMAIN 28 Nov: was `ryo_programs::BoundKey` (flat), now in `load/types.rs`; before: changed: ADV: one `(usize, u64)` of the tip's `Bound.filters`, the word interned into the load's dictionary before it is frozen instead of into each worker's `Run`; UNPROVEN (names ryo_table::ColumnNumber)]
-pub struct ryo_programs::load::types::CrossingOutput(pub u32)  [changed: DOMAIN 28 Nov: was `ryo_programs::CrossingOutput` (flat), now in `load/types.rs`; before: changed: ADV: the tip's `Registry::identify` number: crossings of different rules that carry equal rows share it, so a file hands one copy up (project api.txt:104 sends `identify` here)]
 pub struct ryo_programs::load::types::FilledRead { pub relation: ryo_relations::Relation, pub demand: ryo_operators::Demand }  [changed: DOMAIN 28 Nov: was `ryo_programs::FilledRead` (flat), now in `load/types.rs`; before: new]
 pub struct ryo_programs::load::types::RuleReads { pub filled: Box<[ryo_programs::load::types::FilledRead]>, pub declared: Box<[ryo_relations::RelationName]>, pub tree: Box<[ryo_programs::load::types::TreeNeed]>, pub hosted: Box<[ryo_operators::HostedNumber]> }  [changed: DOMAIN 28 Nov: was `ryo_programs::RuleReads` (flat), now in `load/types.rs`; before: new: `hosted` lists the host relations the rule reads, its producers' included; a rule reading none is request-invariant, which is what main's `ProducerPartitions` answered (ledger row 72); ADV: the tip's `executable` and `lines` are `filled` entries for `FilesystemExecutable` and `FilesystemLineCount`]
 pub enum ryo_programs::load::types::InputSource  [changed: DOMAIN 28 Nov: was `ryo_programs::InputSource` (flat), now in `load/types.rs`; before: new: SYS 28 Nov: where one plan input's rows come from in one language]
@@ -92,15 +87,11 @@ pub enum ryo_programs::load::types::TreeNeed::Render  [changed: DOMAIN 28 Nov: w
 pub enum ryo_programs::load::types::TreeNeed::Words  [changed: DOMAIN 28 Nov: was `ryo_programs::TreeNeed` (flat), now in `load/types.rs`; before: changed: the tip's `Bound.projects_words`]
 # Programs is Send + Sync and its Clone shares; auto traits are not listed by the generator, so a compile-time assertion
 # holds them (sheet section 6, "missing").
-
-# ---- the root (src/lib.rs): the flat re-export of every item above, nothing of its own (domain spec `domain-root`, `root-declares`) ----
 pub use ryo_programs::load::interface::Load  [new: DOMAIN 28 Nov: the root re-export; callers keep naming `ryo_programs::Load`]
-pub use ryo_programs::load::service::LoadService  [new: DOMAIN 28 Nov: the root re-export; callers keep naming `ryo_programs::LoadService`]
 pub use ryo_programs::load::programs::value::Programs  [new: DOMAIN 28 Nov: the root re-export; callers keep naming `ryo_programs::Programs`]
 pub use ryo_programs::load::types::BoundCrossing  [new: DOMAIN 28 Nov: the root re-export; callers keep naming `ryo_programs::BoundCrossing`]
 pub use ryo_programs::load::types::BoundEmit  [new: DOMAIN 28 Nov: the root re-export; callers keep naming `ryo_programs::BoundEmit`]
 pub use ryo_programs::load::types::BoundKey  [new: DOMAIN 28 Nov: the root re-export; callers keep naming `ryo_programs::BoundKey`]
-pub use ryo_programs::load::types::CrossingOutput  [new: DOMAIN 28 Nov: the root re-export; callers keep naming `ryo_programs::CrossingOutput`]
 pub use ryo_programs::load::types::DeclaredRelation  [new: DOMAIN 28 Nov: the root re-export; callers keep naming `ryo_programs::DeclaredRelation`]
 pub use ryo_programs::load::types::FilledRead  [new: DOMAIN 28 Nov: the root re-export; callers keep naming `ryo_programs::FilledRead`]
 pub use ryo_programs::load::types::InputSource  [new: DOMAIN 28 Nov: the root re-export; callers keep naming `ryo_programs::InputSource`]
@@ -118,13 +109,29 @@ pub use ryo_programs::load::types::RuleSource  [new: DOMAIN 28 Nov: the root re-
 pub use ryo_programs::load::types::Supply  [new: DOMAIN 28 Nov: the root re-export; callers keep naming `ryo_programs::Supply`]
 pub use ryo_programs::load::types::TreeNeed  [new: DOMAIN 28 Nov: the root re-export; callers keep naming `ryo_programs::TreeNeed`]
 
-# ---- failures ----
+# PORTS
+pub struct ryo_programs::load::types::CrossingOutput(pub u32)  [changed: DOMAIN 28 Nov: was `ryo_programs::CrossingOutput` (flat), now in `load/types.rs`; before: changed: ADV: the tip's `Registry::identify` number: crossings of different rules that carry equal rows share it, so a file hands one copy up (project api.txt:104 sends `identify` here)]
+pub use ryo_programs::load::types::CrossingOutput  [new: DOMAIN 28 Nov: the root re-export; callers keep naming `ryo_programs::CrossingOutput`]
+
+# FACTORIES (not a contract)
+impl<E: ryo_programs::load::service::LoadEnv> ryo_programs::load::interface::Load for ryo_programs::load::service::LoadService<E>  [changed: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment; was `impl<P: ryo_ryoql::Parse, L: ryo_plan::Lower, O: ryo_operators::Prepare + Send> ryo_programs::load::interface::Load for ryo_programs::load::service::LoadService<P, L, O>`]  [changed: DOMAIN 28 Nov: was `impl<P: ryo_ryoql::ParseUseCase + Send + Sync, L: ryo_plan::LowerUseCase, O: ryo_operators::PrepareUseCase + Send> LoadUseCase for LoadUseCaseImpl<P, L, O>` (V45: collaborators as type parameters bounded by domain interfaces, concept 0.2.0 `service-shape`); ryoql's `Parse` is now `Send + Sync`, so `P` needs no extra bound; operators' `Prepare` is still `Sync` only, so `O: Send` stays; before: new; ADV: the impl states the bounds `Load: Send + Sync` needs]
+pub fn ryo_programs::load::service::LoadService::new(E::Parse, E::Lower, E::Prepare) -> Self where E: ryo_programs::load::service::LoadEnv  [changed: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment; every collaborator still goes in at `new`; was `pub fn ryo_programs::load::service::LoadService::new(P, L, O) -> Self`]  [changed: DOMAIN 28 Nov: was `LoadUseCaseImpl::new(P, L, O)`, the service's factory; before: changed: 133 `LoadUseCaseImpl::new()` held its own lowering; main `CompileRulesUseCaseImpl::new(Arc<dyn QueryLanguagePort>, Arc<dyn DigestPort>)` and `PrepareUseCaseImpl::new(Arc<dyn OperatorsPort>)`; here parse, lower and prepare are handed in, fixed at compile time]
+pub struct ryo_programs::load::service::LoadService<E>  [changed: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment (no bound on the struct; the impls state `E: LoadEnv`); was `pub struct ryo_programs::load::service::LoadService<P, L, O>`]  [changed: DOMAIN 28 Nov: was `ryo_programs::LoadUseCaseImpl<P, L, O>` (`*UseCaseImpl` becomes `<Dir>Service`); before: changed: 133 `LoadUseCaseImpl`; main `CompileRulesUseCaseImpl` + `PrepareUseCaseImpl`]
+pub use ryo_programs::load::service::LoadService  [new: DOMAIN 28 Nov: the root re-export; callers keep naming `ryo_programs::LoadService`]
+pub trait ryo_programs::load::service::LoadEnv: Send + Sync  [new: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the load service's environment, beside the struct it parameterises (`src/load/service.rs`, tm-entries.md env-beside-struct); the edge names one marker type that implements it, a test its own]
+pub type ryo_programs::load::service::LoadEnv::Parse: ryo_ryoql::Parse  [new: SURFACE 28 Nov (bead .115): was the parameter `P: ryo_ryoql::Parse`]
+pub type ryo_programs::load::service::LoadEnv::Lower: ryo_plan::Lower  [new: SURFACE 28 Nov (bead .115): was the parameter `L: ryo_plan::Lower`]
+pub type ryo_programs::load::service::LoadEnv::Prepare: ryo_operators::Prepare + Send  [new: SURFACE 28 Nov (bead .115): was the parameter `O: ryo_operators::Prepare + Send`]
+
 # `load` has no error. Every way a rule fails is a `RuleRefusal` in `refused` (or, for one language, from `reads`), as
 # 133 said of its own load ("A rule that cannot be loaded is not an error: it is in `refused`"). 133's whole-load errors
 # were the pack's three (gone with the pack) and `Vocabulary` (a language's fixed names), which the tip checks where the
 # language is linked (`CheckedNames`), not here (sheet decision 5, section 11).
 
 # NO LONGER PUBLIC
+# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+pub fn ryo_programs::load::programs::value::Programs::accepted(&self) -> &[ryo_operators::RuleOrdinal]  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it  [changed: DOMAIN 28 Nov: was `ryo_programs::Programs` (flat), now in `load/programs/value.rs`; before: changed: 133 `EnginePort::accepted(&self, programs: &Programs) -> Vec<SelectedRuleOrdinal>` as a borrowed read on the set]
+# Before 28 Nov (surface): items that left the public interface earlier.
 # On the perf tip (2a207464c): 42 public items of the executor are this concept (sheet section 5g). All stop being public;
 # what they did is `load` or a `Programs` read, or it leaves for the crate named:
 pub struct ryo_executor::lower::ReadPack { pub typed, pub programs }  -- the hand-back of an optional `Arc<FinishPlan>` in a `RefCell` inside load; gone  [was: a `RefCell<Option<Arc<FinishPlan>>>` field]

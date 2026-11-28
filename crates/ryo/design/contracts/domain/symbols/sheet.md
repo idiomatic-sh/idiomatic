@@ -386,6 +386,8 @@ No `constants.rs` (no literal: the width is `u32` in the newtypes), no `errors.r
 `fixtures.rs` (a caller's fixture is the real value, `FrozenDictionary::default().layer()` and a few interns: pure and
 cheap, PATTERN.md test 3). The layout (`hashbrown::HashTable`, the byte buffer) is private to the two `value.rs` files.
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 37 before, 31 after (31 USE CASES, 0 PORTS, 0 FACTORIES). 6 lines are listed private, each with its reason. USE CASES: `Lookup` and `Intern` and their four types. The values that implement them stay public, with the three calls other crates make: `FrozenDictionary::layer` (execute, programs and the languages, once per worker), `Dictionary::clear` (a language, per file), `Dictionary::freeze` (programs' load, project's cross-file start). Private: `FrozenDictionary::same`, `Dictionary::base`, `BodyMatch` (no drafted caller outside).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

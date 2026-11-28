@@ -376,6 +376,8 @@ with named payloads where the tip had bare ones: `Other(NodeId)` (was `u64`), `T
 String)`), `Unknown(UnknownReason)` (was `u8`), `Span(ByteSpan)` (was `(Offset, Offset)`), `Number(Integer)` (was `i64`),
 `Flag(Flag)` (was `bool`), all through `ryo_language`'s re-exports.
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 208 before, 48 after (0 USE CASES, 0 PORTS, 48 FACTORIES). 165 lines are listed private, each with its reason. FACTORIES only: each language's `linked()` (python's `linked_with_settings` and its settings), and the test fixtures that implement the language contract, behind `fixtures` (`fixtures::walk`, `expected`, python's `walk_with_settings` and `fixtures::contracts::*`), as the owner asked (28 Nov: fixtures that implement a use case or port stay public). Each language implements the walk and project use cases privately. Private: each crate's own case harness (`cases`), python's `grown`, `walking` and `configuration::select` helpers (its own tests reach them in the crate).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

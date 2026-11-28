@@ -18,6 +18,11 @@ listings give types only); the impl generics a listing leaves implicit (`impl De
 collection templates (`<module>`, `<Relation>`, `<relation>`, `<Variant>`, `<Column>`, `<manifest relation>`), instantiated with
 the sample relations SAMPLES; a name of another crate reached through a dependency's root re-export (`ryo_tree::FileTree`
 written in a language crate, which imports only `ryo_language`, becomes `ryo_language::FileTree`).
+SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115): a line under `# NO LONGER PUBLIC` that carries `  -- SURFACE private:` is an item that
+is still in the crate but no longer public; it is written `pub(crate)` (its inherent method `pub(crate) fn`, its macro
+unexported), with `#[allow(dead_code)]` because a stub body never calls it, and re-exported at most `pub(crate)`. So the check
+proves that no other crate reaches a private item (E0603) and that no public signature names one (E0446,
+`private_interfaces` and `private_bounds` under -D warnings).
 The SDK stub's test target also holds COMPOSITION: the SDK's wiring (sheet 5a) as types, each bound it needs asserted.
 Re-run (stub-compile.md has the full command; the shell guard wants every package named with -p, not --workspace):
 STUB_LOCK=<crates/ryo/Cargo.lock at 2a207464c> python3 checks/stub-workspace.py, then in OUT:
@@ -136,6 +141,7 @@ class Crate:
         s.files = {}           # item name -> module path from the sheet's Files paragraph
         s.hidden = 0
         s.flat = False
+        s.priv_uses = set()    # re-exports of private items: written `pub(crate) use` (SURFACE 28 Nov)
 
 class Def:
     def __init__(s, kind, path, gen="", body="", bounds="", where="", attrs=""):
@@ -149,6 +155,7 @@ class Def:
         s.inherent = []        # inherent methods: Method
         s.inh_consts = []      # inherent consts: (name, type)
         s.mod = path.split("::")[1:-1]
+        s.private = False
 
 class Impl:
     def __init__(s, crate, gen, trait, self_ty, where, line):
@@ -160,10 +167,18 @@ class Method:
     def __init__(s, name, gen, params, ret, where, const=False):
         s.name, s.gen, s.params, s.ret, s.where, s.const = name, gen, params, ret, where, const
 
+PRIV = set()       # (path of the listing, line number) of a private item (SURFACE 28 Nov)
+def is_priv(c, n): return (c.listing, n) in PRIV
+
 def read_listing(path):
     out = []
+    gone = False
     for n, raw in enumerate(open(path, errors="replace"), 1):
-        if raw.startswith("# NO LONGER PUBLIC"): break
+        if raw.startswith("# NO LONGER PUBLIC"): gone = True; continue
+        if gone:
+            if "  -- SURFACE private:" in raw and not raw.startswith("#"):
+                out.append((n, raw.split("  -- SURFACE private:")[0].rstrip())); PRIV.add((path, n))
+            continue
         line = raw.rstrip("\n")
         if not line.strip() or (line.lstrip().startswith("#") and not line.lstrip().startswith("#[")): continue
         if "  -- " in line: continue                       # an item the listing marks dropped
@@ -233,10 +248,12 @@ def load():
                     indent_owner = owner
                     if owner == lib: mine.append((n, b))
                 c = Crate(folder, "idiomatic-sh-ryo-" + lang, lib, sheet, mine)
+                c.listing = os.path.join(d, "api.txt")
                 crates.append(c); bylib[lib] = c
             continue
         m = re.match(r"#\s*(\S+)\s+library\s+(\S+)", head)
         c = Crate(folder, m.group(1), m.group(2), sheet, lines)
+        c.listing = os.path.join(d, "api.txt")
         header = "".join(l for l in open(os.path.join(d, "api.txt")) if l.startswith("#"))[:20000]
         c.flat = bool(re.search(r"re-exports every (listed )?(item|one)[^.]*flat", header.replace("\n#", " ")))
         crates.append(c); bylib[c.lib] = c
@@ -346,6 +363,7 @@ def first_pass(c):
             if rest.startswith("where"): where = rest[5:].strip()
         d = Def(kind, path, gen, body, bounds, where, attrs)
         d.line = n
+        d.private = is_priv(c, n)
         c.defs[path] = d; c.byname[d.name].append(d)
 
 def second_pass(c, crates_by_lib):
@@ -363,10 +381,12 @@ def second_pass(c, crates_by_lib):
         m = re.match(r"^pub mod (" + PATH_RE + r")$", b)
         if m: c.mods.add(tuple(m.group(1).split("::")[1:])); continue
         m = re.match(r"^(?:pub )?macro (" + PATH_RE + r")!$", b)
-        if m: c.macros.append(m.group(1).split("::")[-1]); continue
+        if m: c.macros.append((m.group(1).split("::")[-1], is_priv(c, n))); continue
         m = re.match(r"^pub use (.+)$", b)
         if m:
-            parse_use(c, m.group(1).strip()); continue
+            parse_use(c, m.group(1).strip())
+            if is_priv(c, n): c.priv_uses.add(len(c.uses) - 1)
+            continue
         m = re.match(r"^pub (struct|enum|trait|union) (" + PATH_RE + r")(.*)$", b)
         if m:
             kind, path, rest = m.groups()
@@ -395,8 +415,8 @@ def second_pass(c, crates_by_lib):
             owner = "::".join(path.split("::")[:-1]); name = path.split("::")[-1]
             d = resolve_owner(c, owner)
             if d is not None and d.kind == "trait": d.consts.append((name, ty))
-            elif d is not None: d.inh_consts.append((name, ty))
-            else: c.consts.append((path.split("::")[1:-1], name, ty))
+            elif d is not None: d.inh_consts.append((name, ty, is_priv(c, n)))
+            else: c.consts.append((path.split("::")[1:-1], name, ty, is_priv(c, n)))
             continue
         m = re.match(r"^pub type (" + PATH_RE + r")(.*)$", b)
         if m:
@@ -418,7 +438,7 @@ def second_pass(c, crates_by_lib):
                     im = next((i for i in reversed(c.impls) if getattr(i, "self_def", None) is d and i.trait), None)
                 im.assoc.append((name, gen, rest[1:].strip()))
             else:
-                c.free.append((path.split("::")[1:-1], f"pub type {name}{gen} {rest};"))
+                c.free.append((path.split("::")[1:-1], f"{vis(is_priv(c, n))}type {name}{gen} {rest};"))
             continue
         m = re.match(r"^pub (" + PATH_RE + r")(.*)$", b)
         if m:
@@ -495,6 +515,7 @@ def add_fn(c, rest, const, cur, n):
     owner = "::".join(segs[:-1]); name = segs[-1]
     d = resolve_owner(c, owner) if segs[-2][:1].isupper() else None
     meth = Method(name, gen, params, ret, where, const)
+    meth.private = is_priv(c, n)
     if d is None:
         if segs[-2][:1].isupper(): raise SystemExit(f"{c.lib}: line {n}: no owner for {path}")
         c.free.append((segs[1:-1], meth)); return
@@ -540,10 +561,14 @@ def params_code(params):
         else: out.append(f"_a{k}: {p}"); k += 1
     return ", ".join(out)
 
+ALLOW = "#[allow(dead_code)] "   # a private item a todo!() body never calls (SURFACE 28 Nov)
+def vis(private): return (ALLOW + "pub(crate) ") if private else "pub "
+
 def sig(m, pub=True):
     w = f" where {m.where}" if m.where else ""
     r = f" -> {m.ret}" if m.ret else ""
-    return f"{'pub ' if pub else ''}{'const ' if m.const else ''}fn {m.name}{m.gen}({params_code(m.params)}){r}{w}"
+    v = vis(getattr(m, "private", False)) if pub else ""
+    return f"{v}{'const ' if m.const else ''}fn {m.name}{m.gen}({params_code(m.params)}){r}{w}"
 
 def body_for(c, ret, mod):
     """a body: todo!(), or a stand-in value when the return is `impl Trait`"""
@@ -579,7 +604,7 @@ def emit_trait(c, d):
     sup = f": {d.bounds}" if d.bounds else ""
     w = f" where {d.where}" if d.where else ""
     if "sealed::Sealed" in d.bounds: lines.append("pub(crate) mod sealed { pub trait Sealed {} }")
-    lines.append(f"{d.attrs + ' ' if d.attrs else ''}pub trait {d.name}{d.gen}{sup}{w} {{")
+    lines.append(f"{d.attrs + ' ' if d.attrs else ''}{vis(d.private)}trait {d.name}{d.gen}{sup}{w} {{")
     for name, gen, bounds, where in d.assoc:
         lines.append(f"    type {name}{gen}{': ' + bounds if bounds else ''}{' where ' + where if where else ''};")
     for name, ty in d.consts:
@@ -600,35 +625,35 @@ def phantom(gen):
 
 def emit_struct(c, d):
     w = f" where {d.where}" if d.where else ""
-    a = (d.attrs + " ") if d.attrs else ""
+    a = ((d.attrs + " ") if d.attrs else "") + (ALLOW if d.private else "")
     if d.body.startswith("{"):
         inner = d.body[1:-1].strip()
-        if inner == "..": return f"{a}pub struct {d.name}{d.gen}{w} {{ _private: {phantom(d.gen)} }}"
+        if inner == "..": return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ _private: {phantom(d.gen)} }}"
         fields = split_top(inner)
         out = []
         for f in fields:
             if ":" not in f: out.append(f"{f.strip()}: FieldTypeNotStated")   # a field with no type: the compiler refuses it
             else: out.append(f.strip())
-        return f"{a}pub struct {d.name}{d.gen}{w} {{ {', '.join(out)} }}"
+        return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ {', '.join(out)} }}"
     if d.body.startswith("("):
-        return f"{a}pub struct {d.name}{d.gen}{d.body}{w};"
+        return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{d.body}{w};"
     if d.fields:
-        return f"{a}pub struct {d.name}{d.gen}{w} {{ {', '.join('pub ' + n + ': ' + t for n, t in d.fields)}, _private: {phantom(d.gen)} }}"
-    return f"{a}pub struct {d.name}{d.gen}{w} {{ _private: {phantom(d.gen)} }}"
+        return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ {', '.join('pub ' + n + ': ' + t for n, t in d.fields)}, _private: {phantom(d.gen)} }}"
+    return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ _private: {phantom(d.gen)} }}"
 
 def emit_enum(c, d):
     w = f" where {d.where}" if d.where else ""
-    a = (d.attrs + " ") if d.attrs else ""
+    a = ((d.attrs + " ") if d.attrs else "") + (ALLOW if d.private else "")
     vs = []
     for v, p in d.variants:
         vs.append(f"    {v}{(' ' if p.startswith('{') else '') + p if p else ''},")
-    return f"{a}pub enum {d.name}{d.gen}{w} {{\n" + "\n".join(vs) + "\n}" if vs else f"{a}pub enum {d.name}{d.gen}{w} {{}}"
+    return f"{a}{'pub(crate) ' if d.private else 'pub '}enum {d.name}{d.gen}{w} {{\n" + "\n".join(vs) + "\n}" if vs else f"{a}{'pub(crate) ' if d.private else 'pub '}enum {d.name}{d.gen}{w} {{}}"
 
 def emit_inherent(c, d):
     if not d.inherent and not d.inh_consts: return ""
     lines = [f"impl{gen_decl(d.gen)} {d.name}{gen_args(d.gen)} {{"]
-    for name, ty in d.inh_consts:
-        lines.append(f"    pub const {name}: {ty} = {synth(c, ty)};")
+    for name, ty, pr in d.inh_consts:
+        lines.append(f"    {vis(pr)}const {name}: {ty} = {synth(c, ty)};")
     for m in d.inherent:
         lines.append(f"    {sig(m)} {body_for(c, m.ret, d.mod)}")
     lines.append("}")
@@ -792,7 +817,7 @@ def build(crates):
         moved = []
         for d in list(c.defs.values()):
             mod = place(c, d)
-            if mod != d.mod: moved.append((mod, d.name))
+            if mod != d.mod: moved.append((mod, d.name, d.private))
             d.mod = mod
             if d.kind == "trait": code = emit_trait(c, d)
             elif d.kind == "struct": code = emit_struct(c, d)
@@ -808,8 +833,8 @@ def build(crates):
             if isinstance(item, Method):
                 c.modcode[tuple(mod)].append(rewrite(c, f"{sig(item)} {body_for(c, item.ret, mod)}"))
             else: c.modcode[tuple(mod)].append(rewrite(c, item))
-        for mod, name, ty in c.consts:
-            c.modcode[tuple(mod)].append(rewrite(c, f"pub const {name}: {ty} = {synth(c, ty)};"))
+        for mod, name, ty, pr in c.consts:
+            c.modcode[tuple(mod)].append(rewrite(c, f"{vis(pr)}const {name}: {ty} = {synth(c, ty)};"))
         i = 0
         while i < len(c.standins):
             mod, name, traits = c.standins[i]
@@ -817,29 +842,34 @@ def build(crates):
             i += 1
         for mod in c.stand_in_fn:
             c.modcode[mod].append("fn stand_in<T>() -> T { todo!() }")
-        for name in c.macros:
-            c.modcode[()].append(f"#[macro_export]\nmacro_rules! {name} {{ ($($t:tt)*) => {{}}; }}")
+        for name, pr in c.macros:
+            c.modcode[()].append((f"#[allow(unused_macros)]\n" if pr else "#[macro_export]\n") + f"macro_rules! {name} {{ ($($t:tt)*) => {{}}; }}")
         # root re-exports: listed ones, then the flat items placed in a module by the Files paragraph
         seen = set()
-        for mod, target, alias in c.uses:
+        for ui, (mod, target, alias) in enumerate(c.uses):
             t = target.rstrip("!")
             if t.split("::")[0] == c.lib: t = "crate::" + t.split("::", 1)[1]
             nm = alias or t.split("::")[-1]
             key = (tuple(mod), nm)
             if key in seen: continue
             seen.add(key)
-            c.modcode[tuple(mod)].append(f"pub use {t}{' as ' + alias if alias else ''};")
+            use = "#[allow(unused_imports)] pub(crate) use" if ui in c.priv_uses else "pub use"
+            c.modcode[tuple(mod)].append(f"{use} {t}{' as ' + alias if alias else ''};")
         if c.flat:   # the header's "src/lib.rs re-exports every item flat"
             for d in c.defs.values():
                 if d.mod and ((), d.name) not in seen:
-                    seen.add(((), d.name)); c.modcode[()].append(f"pub use crate::{'::'.join(d.mod)}::{d.name};")
-            for mod, name, ty in c.consts:
+                    # a private item keeps its in-crate root name, unexported (SURFACE 28 Nov)
+                    use = "#[allow(unused_imports)] pub(crate) use" if d.private else "pub use"
+                    seen.add(((), d.name)); c.modcode[()].append(f"{use} crate::{'::'.join(d.mod)}::{d.name};")
+            for mod, name, ty, pr in c.consts:
                 if mod and ((), name) not in seen:
-                    seen.add(((), name)); c.modcode[()].append(f"pub use crate::{'::'.join(mod)}::{name};")
-        for mod, name in moved:
+                    use = "#[allow(unused_imports)] pub(crate) use" if pr else "pub use"
+                    seen.add(((), name)); c.modcode[()].append(f"{use} crate::{'::'.join(mod)}::{name};")
+        for mod, name, pr in moved:
             if ((), name) not in seen and mod:
                 seen.add(((), name))
-                c.modcode[()].append(f"pub use crate::{'::'.join(mod)}::{name};")
+                use = "#[allow(unused_imports)] pub(crate) use" if pr else "pub use"
+                c.modcode[()].append(f"{use} crate::{'::'.join(mod)}::{name};")
 
 def write(crates):
     if os.path.exists(OUT): shutil.rmtree(OUT)
@@ -880,10 +910,28 @@ def write(crates):
 COMPOSITION = """//! The SDK's composition (sheet 5a) as types: each bound `Linter::new` and the query/validate calls need, asserted.
 //! DI 28 Nov (bead .114, PATTERN.md rule 3): the store factory (`ryo_store::Stores`) goes in at `new` (scan, cross-file);
 //! the scan and lint use cases take one environment each (form B), named here, at the edge, as the SDK names them.
-type Syn = ryo_ryoql::SyntaxService<ryo_operators::OperatorCatalogService>;
-type Ld = ryo_programs::LoadService<ryo_ryoql::ParseService<Syn>, Lw, ryo_operators::PrepareService>;
-type Lw = ryo_plan::LowerService<ryo_operators::CompareService, ryo_relations::CatalogService, ryo_operators::OperatorCatalogService>;
-type Ck = ryo_ryoql::CheckService<Syn, ryo_relations::CatalogService>;
+//! SURFACE 28 Nov (bead .115, PATTERN.md section 7): the parser, the checker, the lowering and the load service hold other
+//! crates' services, so each takes one environment (form B); the edge names the four marker types below.
+struct SynEnv;
+impl ryo_ryoql::syntax::service::SyntaxEnv for SynEnv { type Operators = ryo_operators::OperatorCatalogService; }
+type Syn = ryo_ryoql::SyntaxService<SynEnv>;
+struct LwEnv;
+impl ryo_plan::lower::service::LowerEnv for LwEnv {
+    type Compare = ryo_operators::CompareService;
+    type Catalog = ryo_relations::CatalogService;
+    type Operators = ryo_operators::OperatorCatalogService;
+}
+type Lw = ryo_plan::LowerService<LwEnv>;
+struct LdEnv;
+impl ryo_programs::load::service::LoadEnv for LdEnv {
+    type Parse = ryo_ryoql::ParseService<Syn>;
+    type Lower = Lw;
+    type Prepare = ryo_operators::PrepareService;
+}
+type Ld = ryo_programs::LoadService<LdEnv>;
+struct CkEnv;
+impl ryo_ryoql::check::service::CheckEnv for CkEnv { type Syntax = Syn; type Catalog = ryo_relations::CatalogService; }
+type Ck = ryo_ryoql::CheckService<CkEnv>;
 type Stores = ryo_store::Stores;
 type Store = ryo_store::Store;
 struct ScanEnv;
@@ -972,6 +1020,17 @@ fn the_composition_type_checks() {
     let _judge_port = ryo_validate::outbound::judge::factory::plan::<Lw>;
     let _operator_port = ryo_describe::outbound::operator_catalog::factory::operators::<ryo_operators::OperatorCatalogService>;
     let _new = Lint::new;
+    // SURFACE 28 Nov (bead .115): lint declares the cache, corpus and path-globs ports; the edge wraps the adapter crates'
+    // use cases with lint's factories
+    let _cache_port = ryo_lint::outbound::cache::factory::cache(ryo_cache::outbound::cache::factory::discard());
+    let _globs_port = ryo_lint::outbound::path_globs::factory::path_globs(ryo_corpus::outbound::path_globs::factory::globset());
+    let _corpus_port = |files: Vec<ryo_corpus::CorpusFile>, given: ryo_language::GivenProjectInventory|
+        ryo_lint::outbound::corpus::factory::corpus(ryo_corpus::outbound::corpus::factory::memory(files, given));
+    let _wired: (ryo_programs::LoadService<LdEnv>, ryo_plan::LowerService<LwEnv>) = (
+        ryo_programs::LoadService::new(ryo_ryoql::ParseService::new(Syn::new(ryo_operators::OperatorCatalogService::new())),
+            Lw::new(ryo_operators::CompareService::new(), <ryo_relations::CatalogService as Default>::default(), ryo_operators::OperatorCatalogService::new()),
+            ryo_operators::PrepareService::new()),
+        Lw::new(ryo_operators::CompareService::new(), <ryo_relations::CatalogService as Default>::default(), ryo_operators::OperatorCatalogService::new()));
 }
 """
 
@@ -1002,7 +1061,8 @@ def main():
                 c.impls.append(im)
     for c in crates:
         REEXPORT[c.lib] = {}
-        for mod, target, alias in c.uses:
+        for ui, (mod, target, alias) in enumerate(c.uses):
+            if ui in c.priv_uses: continue
             if not mod: REEXPORT[c.lib][(alias or target.rstrip("!").split("::")[-1])] = target.rstrip("!")
         for d in c.defs.values():
             REEXPORT[c.lib].setdefault(d.name, d.path)

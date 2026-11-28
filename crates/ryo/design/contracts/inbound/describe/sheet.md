@@ -449,6 +449,8 @@ rows V11, V23, V46-V49 FIXED; V72 is owner decision 4.
 ### 5w. Enum variants listed (ENUMS 28 Nov, bead ryo-fmx3.1.13.23.4.114)
 `ListOperatorsError` is written `{}`: no variant on purpose, as the tip's `pub enum ListOperatorsError {}` (core `list_operators/errors.rs:5`); listing the operators cannot fail, and the SDK's pinned `ryo::operator::list() -> Result<.., ListOperatorsError>` keeps its name.
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 54 before, 54 after (37 USE CASES, 4 PORTS, 13 FACTORIES). 0 lines are listed private, each with its reason. USE CASES: the four use cases and their types. PORTS: `OperatorCatalogPort` (already declared here). FACTORIES: the four services and the operator-catalog factory. Nothing goes private.
+
 ## 6. Proof it brings
 
 | Proof | Source (both revisions) | Fate |

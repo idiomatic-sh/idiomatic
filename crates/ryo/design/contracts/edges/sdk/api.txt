@@ -26,12 +26,18 @@
 # TM 28 Nov (bead .104): no `From<Arc<rayon ThreadPool>>` (no-sync-in-public-api, client-at-adapter; V69): Tastemaker builds `ryo_scheduler::outbound::scheduler::factory::rayon_over(pool)` in its composition and hands it with `WorkerPool::over`; `GlobSchemaError` is corpus' `PathGlobsError`; `RunError`'s fields typed (owner: no exemption in errors); the compositions behind `Linter::new`, `query::*`, `operator::*`, `relation::*` name use-case structs and factories by their full paths (named-here block below). The SDK's direct dependencies on domain and application crates (V88) are named by its allowlist entry (tm-entries.md). Files: sheet section 5t.
 
 # ---- linter: the two calls (owner, 24 Nov: "i want to extrmeleyu limit the methodd we can call on it") ----
+# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
+# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
+# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
+# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
+# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
+# under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
+
+# USE CASES
 pub struct ryo::linter::Linter  [changed: the tip's `Linter(LinterLintEngine)` (scheduler, workers, cache, languages, skipped, a session number into a thread-local map) holds instead, privately, the one composed `ryo_lint::LintUseCaseImpl<..>`; ADV: the closures and the `impl Trait` factories cannot be named in a field, so the corpus factories, the store opener and `refuse` are boxed `dyn Fn + Send + Sync`; OWNER 28 Nov no Option: was one corpus factory over `Option<&RootPath>`, now two, `disk(&RootPath, ..)` and `given(..)`, and `refuse` (withdrawn by SYS) no longer answers `Option<RefusedQuery>` (sheet 5s); the cache `Box<dyn CachePort>`, the scheduler `Arc<dyn SchedulerPort>` (sheet 5a), each crossed per call, request or job, never per file; `Send + Sync`]
 pub fn ryo::linter::Linter::lint(&self, Vec<ryo::linter::LintRequest>) -> Vec<Result<ryo::linter::LintReport, ryo::linter::LintError>>  [perf]
 pub fn ryo::linter::Linter::new(ryo::linter::Languages, ryo::linter::WorkerPool, ryo::linter::Cache) -> Self  [perf]
 impl core::fmt::Debug for ryo::linter::Linter  [perf: ADV: written by hand, a boxed closure is not `Debug`]
-
-# ---- linter: the edge's own composition choices (defined here) ----
 #[non_exhaustive] pub enum ryo::linter::Cache  [perf]
 pub ryo::linter::Cache::At(std::path::PathBuf)  [perf]
 pub ryo::linter::Cache::None  [perf]
@@ -39,8 +45,6 @@ pub struct ryo::linter::WorkerPool  [perf: ADV: the tip's `WorkerPool(Arc<dyn Sc
 impl core::convert::From<ryo::linter::Workers> for ryo::linter::WorkerPool  [perf: ADV: `ryo_scheduler::rayon(workers_to_start(asked, machine))`, as the tip's `build_pool`]
 pub fn ryo::linter::WorkerPool::over(std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount) -> Self  [new: TM 28 Nov no-sync-in-public-api: a scheduler the caller composed (Tastemaker's own pool through `rayon_over`), held as the tip's `WorkerPool(Arc<dyn SchedulerPort>, WorkerCount)`; `Arc<dyn ..Port>` is the one `Arc` the rule admits]
 pub struct ryo::linter::Workers(pub core::num::NonZeroUsize)  [main]
-
-# ---- linter: re-exported from inbound/lint (its listing defines fields and variants) ----
 pub use ryo::linter::CaseSource = ryo_lint::CaseSource  [perf]
 pub use ryo::linter::Cell = ryo_lint::Cell  [changed: `Cell::Span` carries the table's `ByteSpan` (lint listing); UNPROVEN]
 pub use ryo::linter::Corpus = ryo_lint::Corpus  [perf]
@@ -84,8 +88,6 @@ pub use ryo::linter::SourceText = ryo_lint::SourceText  [perf]
 pub use ryo::linter::Unknown = ryo_lint::Unknown  [perf]
 pub use ryo::linter::Unread = ryo_lint::Unread  [perf]
 pub use ryo::linter::Unreadable = ryo_lint::Unreadable  [perf]
-
-# ---- linter: re-exported from the concept that defines a type the lint types carry ----
 pub use ryo::linter::CellKind = ryo_table::CellKind  [changed: replaces the SDK's own `ObservationKind` (six variants, one per `CellKind`, joined by `From<ObservationKind> for CellKind`); UNPROVEN]
 pub use ryo::linter::ColumnName = ryo_table::ColumnName  [changed: replaces the SDK's `relation::types::ColumnName` and `ObservationColumnName`; UNPROVEN]
 pub use ryo::linter::ExecutablePermission = ryo_corpus::ExecutablePermission  [changed: the tip SDK's own copy goes; corpus' (the same four variants; lint's `CaseSource` carries it); was written `ryo_lint::ExecutablePermission`, which no listing defines (review B1)]
@@ -106,23 +108,15 @@ pub use ryo::linter::ProjectSearchScope = ryo_language::ProjectSearchScope  [cha
 pub use ryo::linter::ProviderFault = ryo_execute::ProviderFault  [changed: replaces the SDK's `ProviderCode` (the same four variants; lint listing)]
 pub use ryo::linter::RuleId = ryo_plan::RuleId  [changed: moved from the SDK's lint types; its `TryFrom<&str>` refusing blank text moves with it (sheet decision 5)]
 pub use ryo::linter::RuleIdSchemaError = ryo_plan::RuleIdSchemaError  [changed: moved from the SDK's lint schemas; added to the plan listing in the review round (sheet decision 5)]
-
-# ---- linter: measurement for the benchmark images (feature `bench-hooks` only; never in a product build) ----
 pub use ryo::linter::print_measurement = ryo_lint::print_measurement  [changed: the tip's `ryo::linter::print_measurement`, defined in the SDK's session (`lint/session.rs`); defined in inbound/lint, which counts what it prints; the second path `ryo::linter::lint::session::print_measurement` goes]
-
-# ---- languages: what a user names to link the languages a program carries (sheet decision 4) ----
 pub use ryo::languages::LanguageConnection = ryo_language::LanguageConnection  [changed: replaces the SDK's `Language` (a language's `linked()` returns it; outbound/language listing)]
 pub use ryo::languages::LanguageName = ryo_relations::LanguageName  [changed: ADV: the SDK's `LanguageName`, one definition on the relations listing (relations api.txt:190), not outbound/language's]
 pub use ryo::languages::Recognition = ryo_language::Recognition  [main]
 pub use ryo::languages::PrimaryFileRole = ryo_language::PrimaryFileRole  [main: SYS 28 Nov: the benchmarks' images name it (benchmarks A3a)]
 pub use ryo::languages::SourcePath = ryo_language::SourcePath  [main: SYS 28 Nov: the benchmarks' images name it (benchmarks A3a)]
-
-# ---- query: the three calls ----
 pub fn ryo::query::describe() -> Result<ryo::query::DescribeReport, ryo::query::DescribeError>  [perf]
 pub fn ryo::query::run(ryo::linter::Languages, &ryo::linter::WorkerPool, ryo::linter::MemoryBudget, ryo::query::RunRequest) -> Result<ryo::query::RunReport, ryo::query::RunError>  [perf]
 pub fn ryo::query::validate(&ryo::linter::Languages, ryo::query::ValidateRequest) -> Result<ryo::query::ValidateReport, ryo::query::ValidateError>  [perf]
-
-# ---- query run: the table is inbound/lint's (review B8), re-exported under the names users write; the error is the edge's ----
 pub use ryo::query::Heading = ryo_lint::Heading  [changed: the tip's SDK-defined `query::Heading`, moved to inbound/lint with the shaping (review B8)]
 pub use ryo::query::Row = ryo_lint::Row  [changed: the tip's SDK-defined `query::Row`, moved to inbound/lint (review B8)]
 pub use ryo::query::RunReport = ryo_lint::RunReport  [changed: the tip's SDK-defined `query::RunReport`, moved to inbound/lint, which answers it from `LintUseCase::rows`; `total` and `shown` are the table's `RowCount(pub usize)`, not the SDK's own `RowCount(pub u64)`; UNPROVEN (review B8)]
@@ -135,8 +129,6 @@ pub ryo::query::RunError::MemoryBudgetExceeded { used: ryo::linter::MemoryBytes,
 pub ryo::query::RunError::PathNotText { path: std::path::PathBuf }  [perf]
 pub ryo::query::RunError::Query { reason: ryo::linter::Message }  [changed: TM 28 Nov no-bare-text, no-bare-integers (errors: owner, no exemption): was `reason: String`; perf]
 pub ryo::query::RunError::TooLarge { size: ryo::linter::FileSize, budget: ryo::linter::FileSize }  [changed: TM 28 Nov no-bare-text, no-bare-integers (errors: owner, no exemption): was `size: u64, budget: u64`; perf]
-
-# ---- query: re-exported from the crate that defines each ----
 pub use ryo::query::BoundObservationInput = ryo_ryoql::BoundObservationInput  [changed: moved from the SDK's observation types (ryoql listing)]
 pub use ryo::query::ObservationBindingName = ryo_ryoql::ObservationBindingName  [changed: SYS 28 Nov: a field type of `BoundObservationInput`, now ryoql's one definition (benchmarks A3b)]
 pub use ryo::query::ObservationColumn = ryo_ryoql::ObservationColumn  [changed: SYS 28 Nov: as `ObservationBindingName`]
@@ -158,8 +150,6 @@ pub use ryo::query::StepCount = ryo_operators::StepCount  [changed: moved from t
 pub use ryo::query::ValidateError = ryo_validate::ValidateError  [changed: the SDK's 7-variant mirror of ryoql's `CheckError` goes; validate's `{ Refused, Uncompilable, UnknownKind }` (its listing; sheet decision 1)]
 pub use ryo::query::ValidateReport = ryo_validate::ValidateReport  [changed: the SDK's copy goes; validate's (its listing)]
 pub use ryo::query::ValidateRequest = ryo_validate::ValidateRequest  [changed: the SDK's `{ observations, query, hosted: Vec<HostDeclaration> }` goes; validate's `{ observations, text, hosted: Vec<HostedRelation> }` (its listing)]
-
-# ---- operator: the two calls; each type re-exported under the name its definer gives it (ADV: describe adv X4; sheet 5c) ----
 pub fn ryo::operator::describe(ryo::operator::DescribeOperatorRequest) -> Result<ryo::operator::DescribeOperatorReport, ryo::operator::DescribeOperatorError>  [changed: ADV: the tip's `describe(DescribeRequest) -> Result<DescribeReport, DescribeError>`, written with inbound/describe's names; the request's `name` is text (describe listing)]
 pub fn ryo::operator::list() -> Result<ryo::operator::ListOperatorsReport, ryo::operator::ListOperatorsError>  [changed: ADV: the tip's `list() -> Result<ListReport, ListError>`, written with inbound/describe's names]
 pub use ryo::operator::DescribeOperatorError = ryo_describe::DescribeOperatorError  [changed: ADV: the tip SDK's `operator::DescribeError`]
@@ -178,8 +168,6 @@ pub use ryo::operator::OperatorName = ryo_operators::OperatorName  [changed: ADV
 pub use ryo::operator::OperatorSummary = ryo_describe::OperatorSummary  [changed: ADV: the tip SDK's; `name` is the typed `OperatorName`]
 pub use ryo::operator::OptionLine = ryo_operators::OptionLine  [changed: ADV: the tip SDK's `operator::Choice`, which no listing defines; the operators' name]
 pub use ryo::operator::Purpose = ryo_operators::Purpose  [changed: ADV: the tip SDK's; the operators']
-
-# ---- relation: the two calls; each type re-exported under the name its definer gives it (ADV: sheet 5c) ----
 pub fn ryo::relation::describe(ryo::linter::Languages, ryo::relation::DescribeRelationRequest) -> Result<ryo::relation::DescribeRelationReport, ryo::relation::DescribeRelationError>  [changed: ADV: the tip's `describe(Languages, DescribeRequest) -> Result<DescribeReport, DescribeError>`, written with inbound/describe's names]
 pub fn ryo::relation::list() -> Result<ryo::relation::ListRelationsReport, ryo::relation::ListRelationsError>  [changed: ADV: the tip's `list() -> Result<ListReport, ListError>`, written with inbound/describe's names]
 pub use ryo::relation::AbsenceReason = ryo_describe::AbsenceReason  [changed: ADV: the tip SDK's `relation::Reason`, which no listing defines]
@@ -199,7 +187,12 @@ pub use ryo::relation::RelationReadability = ryo_describe::RelationReadability  
 pub use ryo::relation::RelationSummary = ryo_describe::RelationSummary  [changed: ADV: the tip SDK's]
 pub use ryo::relation::UnknownName = ryo_relations::UnknownName  [changed: ADV: the tip SDK's; the relations']
 
-# ---- named here, owned by another sheet (not defined in this crate; listed so check-types can find the owner) ----
+# PORTS
+# none: this crate needs no port
+
+# FACTORIES (not a contract)
+# none: an edge builds nothing here
+
 # TM 28 Nov: use-case traits and structs by their full paths, factories at `<crate>::outbound::<port>::factory::<adapter>`.
 # ryo_lint::{inbound::use_cases::lint::{interface::LintUseCase, use_case::{LintUseCaseImpl, LintPorts}}, LoadPort, ScreensPort, PopulationPort,
 #   outbound::{load::factory::programs, screens::factory::screen, population::factory::project, memory::factory::sysinfo}, MemoryPort,
@@ -234,6 +227,8 @@ pub use ryo::relation::UnknownName = ryo_relations::UnknownName  [changed: ADV: 
 impl core::convert::From<alloc::sync::Arc<rayon_core::thread_pool::ThreadPool>> for ryo::linter::WorkerPool  -- TM 28 Nov no-sync-in-public-api, client-at-adapter: dropped (SDK decision 2): Tastemaker builds `ryo_scheduler::outbound::scheduler::factory::rayon_over(pool)` and hands it with `WorkerPool::over`
 
 # NO LONGER PUBLIC
+# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+# Before 28 Nov (surface): items that left the public interface earlier.
 # On main (f4ae3bd802): 675 named items (sheet 5g). Gone, besides what the tip had already dropped:
 pub fn ryo::linter::lint(Languages, &WorkerPool, MemoryBudget, Cache, LintRequest) -> Result<LintReport, LintError>  -- gone at the tip (owner, 24 Nov)
 pub fn ryo::linter::lint_with(&Linter, LintRequest) -> Result<LintReport, LintError>  -- same

@@ -10,7 +10,12 @@ helpers), the release and repeat bookkeeping (`replay/readers.rs`, `closed_worke
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // What the crate offers: three use cases, one method each (TM 28 Nov), at ryo_project::inbound::use_cases::<dir>::interface.
@@ -31,20 +36,13 @@ pub trait CrossFileUseCase: Send + Sync {
     fn cross_file(&self, run: CrossFileRun<'_, Self::Store>, handed: Handovers<Self::Store>)
         -> Result<CrossFileAnswers<Self::Store>, CrossFileError>;
 }
-
 // The hand-over: one per worker; one intake per file, given to execute's `scan` as its `CrossFileSink`.
 impl<S: Tables> Handover<S> { pub fn new(programs: &Programs) -> Self; pub fn file(&mut self) -> FileHandover<'_, S>; }
 impl<S: Tables> ryo_execute::CrossFileSink<S> for FileHandover<'_, S> { /* rows, none, notes, manifest */ }
 pub struct Handovers<S>(pub Vec<Handover<S>>);
-
 // The project's facts: lent to each file through execute's port; may this rule read them per file?
 impl<S: Tables> ryo_execute::ProjectTables<S> for ProjectPopulation<'_> { /* file_tables */ }
 impl ProjectPopulation<'_> { pub fn per_file(&self, rule: RuleOrdinal) -> ProjectReach; }   // PerFile | WholeProject
-
-// How an edge builds it, once: the language (project facts), the scheduler (cross-file jobs) and the store factory.
-impl<F: StoreFactory> CrossFileUseCaseImpl<F> { pub fn new(language: Arc<dyn LanguagePort>, scheduler: Arc<dyn SchedulerPort>, stores: F) -> Self; }
-impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) -> Self; }   impl ReceiveUseCaseImpl { pub fn new() -> Self; }
-
 // What goes in.
 pub struct ProjectInputs<'a> { inventory: &'a [FilePath], observe: &'a (dyn FileProject + Sync) }
 pub struct CrossFileRun<'r, S> { programs: &'r Programs, requests: &'r [CrossFileRequest<'r, S>],
@@ -53,11 +51,24 @@ pub struct CrossFileRequest<'r, S> { project: RequestProject<'r>, rules: &'r [Ru
                                      files: &'r [RequestFile<'r>], hosted: &'r [S::Table] }
 pub enum RequestProject<'r> { Read(&'r ProjectPopulation<'r>), NotRead }
 pub enum RequestFile<'r> { Read { file: FileId, version: &'r FileVersion }, Unread(FileId) }
-
 // What comes out, once per run.
 pub struct CrossFileAnswers<S> { rules: Vec<CrossFileAnswer<S>>, words: FrozenDictionary, unread: Box<[Refused]> }
 pub struct CrossFileAnswer<S> { request: RequestNumber, rule: RuleOrdinal, answer: RuleAnswer<S>, skipped, partial_files, unknown }
 pub enum CrossFileError { WorkersFailed }
+```
+
+### PORTS
+
+```rust
+// none
+```
+
+### FACTORIES (not a contract)
+
+```rust
+// How an edge builds it, once: the language (project facts), the scheduler (cross-file jobs) and the store factory.
+impl<F: StoreFactory> CrossFileUseCaseImpl<F> { pub fn new(language: Arc<dyn LanguagePort>, scheduler: Arc<dyn SchedulerPort>, stores: F) -> Self; }
+impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) -> Self; }   impl ReceiveUseCaseImpl { pub fn new() -> Self; }
 ```
 
 `S: Tables` is the worker's memory pool for tables (the `store` crate). What crosses between workers is packed

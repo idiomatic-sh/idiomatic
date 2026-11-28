@@ -9,7 +9,12 @@ tree's raw columns (`file_version.rs`). Split out of `table` on 28 Nov by the ow
 
 ## The public API
 
+
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+
+### USE CASES
 
 ```rust
 // Concept tree_read/ (interface.rs). Reading a tree: per node, always static. 22 reads.
@@ -26,7 +31,6 @@ pub trait TreeRead {
 // Why this shape: operators (through PlanInputs::Tree), execute, the screen and the fillers ask exactly these; crossed
 // per set, per element only where static dispatch inlines; the test fixture is the real tree; a second backend could read
 // a warm run's kept bytes in place.
-
 // Concept tree_write/ (interface.rs). Writing a tree: one pass, per element parsed. 12 writes.
 pub trait TreeWrite {
     fn enter_node(&mut self, kind: KindBits, field: FieldCode, start: Offset);
@@ -35,7 +39,6 @@ pub trait TreeWrite {
 }
 // Why this shape: the nine walks call it once per element, statically; a test hands a recorder (tree_write/fixtures.rs);
 // a second backend could keep only the kinds present, for a screen.
-
 // The values (value.rs), each implementing its concept's interface in that concept's service.rs. Send + Sync.
 impl FileTree {                                                      // tree_read/file_tree/value.rs
     pub fn default() -> FileTree;                                    // once per worker
@@ -48,6 +51,21 @@ pub enum ElementForm { Node, Token }
 pub enum TokenText<'a> { Decoded(NameText<'a>), AsWritten }
 pub enum PropertyText<'a> { Recorded(NameText<'a>), Unrecorded }
 ```
+
+### PORTS
+
+```rust
+// The types other crates' signatures name (full form in api.txt):
+// NodeColumn
+```
+
+### FACTORIES (not a contract)
+
+```rust
+// none
+```
+
+Private now: 3 items leave the public surface. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
 
 `Position`, `Offset`, `ByteSpan`, `Count` and `NameText` are the `table` crate's cell words; everything else above is
 defined here once and re-exported flat at the root, so callers still write `ryo_tree::TreeRead`, `ryo_tree::FileTree`.

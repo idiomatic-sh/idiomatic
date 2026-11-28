@@ -634,6 +634,8 @@ impl<E: ScanEnv> ScanUseCaseImpl<E> { pub fn new(screen: E::Screen, run: E::Run,
 - **Decision 7 settled: generic ports, per PATTERN.md.** The screen and the run stay static (`use-case-ports`' generic
   form): a `dyn` per cell read would cost about +0.7% on dagster (table spike.md:112) against perf row 39.
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 70 before, 70 after (51 USE CASES, 10 PORTS, 9 FACTORIES). 0 lines are listed private, each with its reason. USE CASES: `ScanUseCase` and `ScanWorkers`, with the scratch's calls its callers make (`ScanScratch::close`, `store`, `symbols`, `parts`; `FileAnswers::clear`). PORTS: `ProjectTables` and `CrossFileSink`, declared here because execute uses them, implemented by project. FACTORIES: `ScanUseCaseImpl`, its `new`, its impls and `ScanEnv`. Nothing goes private.
+
 ## 6. Proof it brings
 
 | Proof | Source | Fate |

@@ -674,6 +674,8 @@ Owner, 28 Nov: dependency injection "makes testing so much easier"; the store mu
 (the tip's `plan_parts::types::WholeNumber`, moved beside it) and `FractionNumber(pub u64)` (a fraction's bits).
 `PlanConstant::Absent` is the tip's named case for a parameter its caller did not give, not an `Option`.
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 304 before, 260 after (202 USE CASES, 46 PORTS, 12 FACTORIES). 44 lines are listed private, each with its reason. USE CASES: `Prepare`, `Run`, `OperatorCatalog`, `Compare` and the values they hand out, with the calls other crates make on them (`PreparedProgram::demands`, `call`, `inputs`, `refused`, `subject_scope`, `gate`, `shape`; the `LogicalProgram` calls plan makes to build it; `FileBuffers::open`, `counts`, `rows`, `store`). PORTS: `PlanInputs` and `Resources`, which execute and project implement. FACTORIES: the four services and their `new`. Private: the comparison expression types, `RowsArguments`, `StepSummary`, `NodeTotal`, `StepTest`, `ColumnOrigin`, `RowFailure` and seven value helpers (`rule_demands`, `node_count`, `node_kind`, `summary`, `ended`, `arguments`, `holds`).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

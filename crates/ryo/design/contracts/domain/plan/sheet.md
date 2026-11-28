@@ -539,6 +539,8 @@ crates/domain/idiomatic-sh-ryo-plan/src/
 ```
 No nu-hex folder (`no-hex-folders`); no `dyn` (`static-domain-interfaces`); every interface without default bodies.
 
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 107 before, 111 after (103 USE CASES, 0 PORTS, 8 FACTORIES). 0 lines are listed private, each with its reason. USE CASES: `Lower` and everything it reaches; nothing goes private. Form B (PATTERN.md section 7): `LowerService` holds three other crates' services (operators' compare and catalog, relations' catalog), so it is `LowerService<E: LowerEnv>` with `Compare`, `Catalog`, `Operators`; `new(E::Compare, E::Catalog, E::Operators)`. `LowerEnv` is wiring, under FACTORIES.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
