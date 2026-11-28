@@ -305,7 +305,7 @@ pub const ryo_relations::cells::constants::CROSS_FILE: ryo_relations::WorkerNumb
 pub const ryo_relations::cells::constants::CROSS_PLACE: ryo_relations::PlaceNumber  [changed: TM 28 Nov no-bare-integers: was `u32 (1 << 31, the place bit of a name that left its file)`; main]
 pub enum ryo_relations::cells::types::Origin  [main]
 pub struct ryo_relations::cells::types::Name { pub hash: ryo_relations::TextHash, pub place: ryo_relations::PlaceNumber }  [main]
-pub struct ryo_relations::cells::types::NamePlace { pub origin, pub file, pub start, pub end }  [main]
+pub struct ryo_relations::cells::types::NamePlace { pub origin: ryo_relations::Origin, pub file: ryo_relations::FileId, pub start: ryo_table::Offset, pub end: ryo_table::Offset }  [changed: STUB 28 Nov: the four fields had no types (not Rust); the tip's (relations/src/domain/relations/types.rs:105-111), `Offset` now the table's; was `pub struct ryo_relations::cells::types::NamePlace { pub origin, pub file, pub start, pub end }`; was tagged main]
 pub struct ryo_relations::cells::types::PlaceNumber(pub u32)  [main]
 pub struct ryo_relations::cells::types::TextHash(pub u64)  [main]
 pub struct ryo_relations::cells::types::WorkerNumber(pub u32)  [main]

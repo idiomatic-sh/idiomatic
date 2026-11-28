@@ -29,7 +29,7 @@ A trait name that is neither (`TreeRead`, `TableRead`, `RelationsItem`) is kept:
 | `PlanUseCaseImpl`, `RunUseCaseImpl`, `CatalogUseCaseImpl`, `CompareUseCaseImpl` | `PrepareService`, `RunService`, `OperatorCatalogService`, `CompareService` (each `new()`) | operators |
 | `OperatorCall::name`, `OperatorName::word`, `OperatorName::find` | `OperatorCatalog::name`, `::word`, `::find` | operators |
 | `CheckUseCase`, `ParseUseCase`, `DescribeUseCase`, `SyntaxPort` | `Check`, `Parse` (now `Send + Sync`), `Describe`, `Syntax` | ryoql |
-| `CheckUseCaseImpl::new(Arc<dyn SyntaxPort>, Arc<dyn CatalogPort>)` etc.; `syntax::winnow()` | `CheckService::new(S, C)`, `ParseService::new(S)`, `DescribeService::new(S)`; `SyntaxService::new()` | ryoql |
+| `CheckUseCaseImpl::new(Arc<dyn SyntaxPort>, Arc<dyn CatalogPort>)` etc.; `syntax::winnow()` | `CheckService::new(S, C)`, `ParseService::new(S)`, `DescribeService::new(S)`; `SyntaxService::new(O)` (STUB 28 Nov) | ryoql |
 | `CatalogPort`, `catalog::language()`, `Relations`, `CatalogError`, `CheckError::Catalog` | removed: `CheckService<S, C: ryo_relations::Catalog>` reads the catalog through relations' interface | ryoql |
 | `LowerUseCase`, `LowerUseCaseImpl<C>::new(C)` | `Lower`, `LowerService<C, R, O>::new(C, R, O)` | plan |
 | `LoadUseCase`, `LoadUseCaseImpl<P, L, O>` | `Load`, `LoadService<P, L, O>` | programs |
@@ -436,7 +436,7 @@ src/
 ├── syntax.rs
 ├── syntax/
 │   ├── interface.rs              Syntax
-│   ├── service.rs                SyntaxService (the winnow parsers: grammar-lists-every-parser's `parsers`)
+│   ├── service.rs                SyntaxService<O: OperatorCatalog> (the winnow parsers: grammar-lists-every-parser's `parsers`; STUB 28 Nov: operator words through O)
 │   ├── service_test.rs
 │   ├── constants.rs              the GRAMMAR rows (grammar-lists-every-parser's `grammar`)
 │   ├── types.rs                  WrittenProgram, FragmentProgram, ParsedQueryBundle, Grammar, Production, ProductionForm,
@@ -668,7 +668,7 @@ Listing changes: `LoadUseCase` -> `Load` (V20); `LoadUseCaseImpl<P, L, O>` -> `L
 | V61 | tree | `TreeRead`, `TreeWrite`: each the interface of its own concept (`tree_read/`, `tree_write/`), implemented in its `service.rs` |
 | V62 | operators | `PlanInputs`, `Resources`: handles of `Run` (its method's bounds), in `run/interface.rs`; execute and project implement them |
 | V66 | outbound/store | not an adapter: `ryo_table::Tables` is a domain contract, so the store implements it as a concept of its own domain (`src/domain/tables/` with `value.rs` = `Store` and the handles' values, `service.rs` = `impl ryo_table::Tables for Store`); names kept; the store's phase applies it |
-| V67 (rest) | ryoql | no factory: `syntax::winnow()` -> `SyntaxService::new()`; `catalog::language()` removed with `CatalogPort` |
+| V67 (rest) | ryoql | no factory: `syntax::winnow()` -> `SyntaxService::new(O)` (STUB 28 Nov); `catalog::language()` removed with `CatalogPort` |
 | V73 (rest) | plan | `RuleId`'s `TryFrom<WrittenText>` in `lower/rule_id/value.rs` (with `RuleIdSchemaError` beside it) |
 | V74 (rest) | ryoql | `TryFrom<QueryText> for RyoQlQuery`, `QueryModuleSource::try_new`, `RyoQlQuery::with_modules`, `QueryModuleCatalog::try_new` in their `value.rs` |
 | V80 | operators | `BoundComparison`, `FileBuffers`, `LogicalProgram`, `PreparedProgram` (PhysicalPlan), `SharedRows`: values; `OperatorCall::name`, `OperatorName::{word, find}`: `OperatorCatalog` methods |

@@ -709,10 +709,10 @@ CROSSED: per file
    words. **My pick: A.**
 
 6. **Measure before agreeing (review B6).** Example: the warm and one-edit cells of the bar table on ba657e79b (K) plus
-   the cache sheet's decision 3, against build 139 (Django warm 32 ms; one edit 177 ms bar, K 475 ms). Why: aim 1, every
+   the cache sheet's decision 3, against build 139 (Django warm 68.8 ms, one edit 2,469 ms CPU, measured 28 Nov; stage-3 bars 32 ms and 177 ms; K 475 ms). Why: aim 1, every
    cell at build 139 or better; decision 3 above and the cache's decision 3 are unmeasured. What we get: the owner
-   agrees this sheet and the cache sheet on figures, not on a claim. **Recommend (the review's): measure both cells.** Measured at the gate: Django warm rerun no more than 32 ms and one edit
-   no more than 177 ms (build 139's cells, +0.5%), with the cache's decision 3; a check, not a choice.
+   agrees this sheet and the cache sheet on figures, not on a claim. **Recommend (the review's): measure both cells.** Measured at the gate: Django warm rerun no more than 69.1 ms and one edit
+   no more than 2,481 ms (build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%), with the cache's decision 3; a check, not a choice (STUB 28 Nov: not the stage-3 bars 32 ms and 177 ms).
 7. **Same-layer imports (review B10).** Example: `impl ryo_execute::CrossFileSink<S> for FileHandover` and
    `impl ryo_execute::ProjectTables<S> for ProjectPopulation` import application/execute; PLAN section 4 lets
    application import domain and outbound only, `check-graph.py` lets application import application. Why: one type

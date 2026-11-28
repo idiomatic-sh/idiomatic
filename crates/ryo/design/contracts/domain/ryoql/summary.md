@@ -27,7 +27,7 @@ pub trait Syntax: Send + Sync {
 }
 // Why this shape: three services call it, once per text (rule, fragment, query), never per token; a test hands Check a
 // Syntax answering one canned program; a hand-written parser could replace winnow without a caller changing.
-pub struct SyntaxService;                     // new(): the winnow parsers
+pub struct SyntaxService<O: OperatorCatalog>;  // new(O): the winnow parsers, operator words through O (STUB 28 Nov)
 
 // parse/: the lint path's front end (handed to `programs`).
 pub trait Parse: Send + Sync {

@@ -240,7 +240,7 @@ ProjectOnly}`). Corrections to Appendix A
 ```
 pub trait Lower: Send + Sync {  @new
 fn lower(&self, request: LowerRequest<'_>) -> Plan;  @new
-fn logical<R>(&self, plan: &Plan, then: impl FnOnce(&LogicalProgram<'_>) -> R) -> R;  @new
+fn logical<T>(&self, plan: &Plan, then: impl FnOnce(&LogicalProgram<'_>) -> T) -> T;  @new  [changed: STUB 28 Nov: `R` -> `T`, LowerService binds `R`]
 fn judge(&self, query: &CheckedQuery, kinds: &KindVocabularies) -> Result<JudgedQuery, PlanError>;  @new
 pub struct LowerRequest<'a> { pub packs: &'a [PackPrograms], pub hosted: &'a [HostedRelation], pub declared: &'a [DeclaredShape], pub kinds: &'a KindVocabularies }  @new
 ```

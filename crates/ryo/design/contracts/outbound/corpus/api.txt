@@ -69,6 +69,7 @@ impl core::fmt::Display for ryo_corpus::Glob  [perf: ADV: the tip SDK's (the tex
 impl core::fmt::Display for ryo_corpus::PathGlobsError  [changed: TM 28 Nov schema-confined: was `Display for GlobSchemaError`; perf: ADV: the tip SDK's message "`{glob}` is not a glob: {reason}", with `std::error::Error`]
 pub struct ryo_corpus::InputReadFailure(pub Box<str>)  [main]
 impl core::convert::TryFrom<ryo_corpus::GlobText> for ryo_corpus::Glob  [changed: TM 28 Nov no-bare-text, validation-at-edges: was `TryFrom<&str>, now written in src/outbound/path_globs/schemas.rs`; perf: the tip SDK's `impl TryFrom<&str> for Glob` with `type Error = GlobSchemaError`, which parses the text as a path glob]
+pub type ryo_corpus::Glob::Error = ryo_corpus::PathGlobsError  [changed: STUB 28 Nov: `TryFrom` needs its `Error` type (E0046); the tip's `GlobSchemaError` is this crate's `PathGlobsError` (sdk api.txt TM 28 Nov line)]
 pub struct ryo_corpus::ListedNumber(pub u32)  [new]
 pub struct ryo_corpus::Nanoseconds(pub u64)  [main]
 pub struct ryo_corpus::PathGlobs  [changed: opaque; the tip SDK's `PathFilter { Literals, Patterns { set, prefixes } }` and main's `GlobsMatcher { matches: Arc<dyn Matching> }` as one value]

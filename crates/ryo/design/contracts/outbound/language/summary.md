@@ -24,7 +24,7 @@ pub trait WalkUseCase: Fillers {
 }
 pub trait Fillers: Send + Sync + 'static {
     /// At most once per relation per file, when a rule first reads it (one per catalog relation, generated).
-    fn <relation>(file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<Row>) -> Fill;
+    fn <relation>(file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<<Relation>Row>) -> Fill;  // STUB 28 Nov: the relation's own row
     /// Once per run: does this language answer the relation, never, or does another part?
     fn coverage(relation: Relation) -> Coverage;
 }

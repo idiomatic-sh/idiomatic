@@ -1,0 +1,983 @@
+#!/usr/bin/env python3
+"""stub-workspace.py [CONTRACTS_DIR] [OUT_DIR]: writes a throwaway Cargo workspace that transcribes every crate's api.txt
+into Rust (bead ryo-fmx3.1.13.23.4.110), so `cargo check` proves the drafted contracts compile together.
+
+One crate per listing, named and libbed as the listing's header says (`# idiomatic-sh-ryo-table  library ryo_table`); the
+languages listing gives nine crates (`ryo_css` .. `ryo_typescript`). Dependencies are exactly the sheet's `IMPORTS:` line
+plus the external crates the sheet or the listing names, at the versions of crates/ryo/Cargo.toml at 2a207464c. Each item
+sits at its listed path (`ryo_table::tables::interface::Tables` -> src/tables/interface.rs); an item listed flat at the
+root (`ryo_execute::ScanFile`) sits in the file the sheet's `Files` paragraph names for it, else in src/lib.rs, and is
+re-exported at the root. Traits get their methods with no default bodies; structs and enums their fields and variants
+(an opaque one a private marker field); functions and methods `todo!()` bodies; `-> impl Trait` returns a private
+stand-in that implements the trait the same way. A trait impl the listing names without its methods gets the trait's
+methods copied (the listings do not repeat them); an associated type is never invented for a listed impl.
+
+Notation only (not contract defects, normalised here): rustdoc's canonical paths (`alloc::vec::Vec`,
+`core::ops::function::Fn`, `std::sync::mutex::Mutex`, `rayon_core::thread_pool::ThreadPool`); parameter names (the
+listings give types only); the impl generics a listing leaves implicit (`impl Debug for X<A, B>` -> `impl<A, B>`); the
+collection templates (`<module>`, `<Relation>`, `<relation>`, `<Variant>`, `<manifest relation>`), instantiated with
+the sample relations SAMPLES; a name of another crate reached through a dependency's root re-export (`ryo_tree::FileTree`
+written in a language crate, which imports only `ryo_language`, becomes `ryo_language::FileTree`).
+The SDK stub's test target also holds COMPOSITION: the SDK's wiring (sheet 5a) as types, each bound it needs asserted.
+Re-run (stub-compile.md has the full command; the shell guard wants every package named with -p, not --workspace):
+STUB_LOCK=<crates/ryo/Cargo.lock at 2a207464c> python3 checks/stub-workspace.py, then in OUT:
+RUSTFLAGS='-D warnings' cargo check -p <each of the 30 packages> --all-targets --offline
+--target-dir /workspaces/idiomatic-check-target/ryo-contract-stubs"""
+import os, re, sys, shutil, collections
+
+ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = sys.argv[2] if len(sys.argv) > 2 else "/workspaces/idiomatic-target/ryo-contract-stubs"
+LOCK = os.environ.get("STUB_LOCK")  # crates/ryo/Cargo.lock at 2a207464c, copied in when given
+FOLDERS = ["domain/table", "domain/tree", "domain/symbols", "domain/relations", "domain/operators", "domain/ryoql",
+           "domain/plan", "domain/programs", "outbound/scheduler", "outbound/store", "outbound/cache",
+           "outbound/language", "outbound/corpus", "application/screen", "application/execute", "application/project",
+           "inbound/lint", "inbound/validate", "inbound/describe", "edges/sdk", "edges/cli", "languages"]
+LANGUAGES = ["css", "go", "html", "json", "markdown", "python", "rust", "toml", "typescript"]
+# crates/ryo/Cargo.toml [workspace.dependencies] at 2a207464c (tracing-subscriber pinned to its Cargo.lock version)
+EXTERNAL = {"rayon": '"=1.12.0"', "blake3": '"=1.8.6"', "hashbrown": '"=0.17.1"', "rustc-hash": '"=2.1.3"',
+            "thiserror": '"=2.0.20"', "clap": '{ version = "=4.6.6", features = ["color", "derive", "wrap_help"] }',
+            "tracing": '"=0.1.44"', "globset": '"=0.4.18"', "ignore": '"=0.4.33"', "regex": '"=1.13.1"',
+            "tracing-subscriber": '{ version = "=0.3.23", default-features = false, features = ["fmt", "registry", "std"] }',
+            "sysinfo": '{ version = "=0.39.6", default-features = false, features = ["system"] }'}
+# (module, Item, item) of the relation collection's sample members; `package` is a manifest relation
+SAMPLES = [("syntax_child", "SyntaxChild"), ("syntax_error", "SyntaxError"), ("package", "Package")]
+FILLED_SAMPLE, MANIFEST_SAMPLE = SAMPLES[0], SAMPLES[2]
+NOTATION = [(r"\balloc::boxed::Box\b", "Box"), (r"\balloc::vec::Vec\b", "Vec"), (r"\balloc::string::String\b", "String"),
+            (r"\balloc::sync::Arc\b", "std::sync::Arc"), (r"\bcore::result::Result\b", "Result"),
+            (r"\bcore::option::Option\b", "Option"), (r"\bcore::ops::function::", "core::ops::"),
+            (r"\bcore::ops::drop::Drop\b", "core::ops::Drop"), (r"\bstd::sync::mutex::Mutex\b", "std::sync::Mutex"),
+            (r"\brayon_core::thread_pool::ThreadPool\b", "rayon::ThreadPool")]
+STD_METHODS = {"Clone": ["fn clone(&self) -> Self"], "Default": ["fn default() -> Self"],
+               "Debug": ["fn fmt(&self, _f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result"],
+               "Display": ["fn fmt(&self, _f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result"],
+               "Drop": ["fn drop(&mut self)"], "Copy": [], "Eq": [], "Error": [], "Send": [], "Sync": [],
+               "PartialEq": ["fn eq(&self, _other: &Self) -> bool"], "Hash": ["fn hash<H: core::hash::Hasher>(&self, _state: &mut H)"],
+               "AsRef": ["fn as_ref(&self) -> &str"]}
+STD_IMPLS = set(STD_METHODS) | {"From", "TryFrom"}
+
+# ------------------------------------------------------------------ text helpers
+def norm(s):
+    for a, b in NOTATION: s = re.sub(a, b, s)
+    return s
+
+def balanced(s, i):
+    """s[i] opens ( [ { or <; return the index after its match. `->` is not an angle."""
+    pairs = {"(": ")", "[": "]", "{": "}", "<": ">"}
+    stack = []
+    j = i
+    while j < len(s):
+        c = s[j]
+        if c == "-" and j + 1 < len(s) and s[j + 1] == ">": j += 2; continue
+        if c in pairs: stack.append(pairs[c])
+        elif c in ")]}>":
+            if stack and stack[-1] == c: stack.pop()
+            if not stack: return j + 1
+        j += 1
+    return len(s)
+
+def split_top(s, sep=","):
+    out, depth, cur, j = [], 0, "", 0
+    while j < len(s):
+        c = s[j]
+        if c == "-" and s[j:j + 2] == "->": cur += "->"; j += 2; continue
+        if c in "([{<": depth += 1
+        elif c in ")]}>": depth -= 1
+        if c == sep and depth == 0: out.append(cur.strip()); cur = ""
+        else: cur += c
+        j += 1
+    if cur.strip(): out.append(cur.strip())
+    return out
+
+def find_top(s, word):
+    """index of `word` at depth 0 (word-bounded), or -1"""
+    depth, j = 0, 0
+    while j < len(s):
+        c = s[j]
+        if c == "-" and s[j:j + 2] == "->": j += 2; continue
+        if c in "([{<": depth += 1
+        elif c in ")]}>": depth -= 1
+        elif depth == 0 and s.startswith(word, j) and (j == 0 or not (s[j - 1].isalnum() or s[j - 1] == "_")) \
+                and (j + len(word) >= len(s) or not (s[j + len(word)].isalnum() or s[j + len(word)] == "_")):
+            return j
+        j += 1
+    return -1
+
+def gen_names(gen):
+    """'<'a, S: Tables + 'b, D = ()>' -> ["'a", "S", "D"]"""
+    if not gen: return []
+    return [re.split(r"[:=]", p)[0].strip() for p in split_top(gen[1:-1])]
+
+def gen_decl(gen):
+    """impl-header form of a generics list: defaults removed"""
+    if not gen: return ""
+    return "<" + ", ".join(re.split(r"\s*=\s*", p)[0] for p in split_top(gen[1:-1])) + ">"
+
+def gen_args(gen):
+    names = gen_names(gen)
+    return "<" + ", ".join(names) + ">" if names else ""
+
+PATH_RE = r"[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*"
+
+def camel(snake): return "".join(w.capitalize() for w in snake.split("_"))
+
+# ------------------------------------------------------------------ crates and their listings
+class Crate:
+    def __init__(s, folder, pkg, lib, sheet, lines):
+        s.folder, s.pkg, s.lib, s.sheet, s.lines = folder, pkg, lib, sheet, lines
+        s.deps, s.external = [], set()
+        s.defs = {}            # full path -> Def
+        s.byname = collections.defaultdict(list)
+        s.impls = []           # Impl
+        s.free = []            # (modpath, code)
+        s.uses = []            # (modpath, target, alias)
+        s.mods = set()
+        s.macros = []
+        s.consts = []
+        s.files = {}           # item name -> module path from the sheet's Files paragraph
+        s.hidden = 0
+        s.flat = False
+
+class Def:
+    def __init__(s, kind, path, gen="", body="", bounds="", where="", attrs=""):
+        s.kind, s.path, s.gen, s.body, s.bounds, s.where, s.attrs = kind, path, gen, body, bounds, where, attrs
+        s.name = path.split("::")[-1]
+        s.variants = []        # (name, payload)
+        s.fields = []          # (name, type)  for public-api style field lines
+        s.methods = []         # trait methods: (name, gen, params, ret, where, selfkind)
+        s.assoc = []           # trait associated types: (name, gen, bounds, where)
+        s.consts = []          # trait consts: (name, type)
+        s.inherent = []        # inherent methods: Method
+        s.inh_consts = []      # inherent consts: (name, type)
+        s.mod = path.split("::")[1:-1]
+
+class Impl:
+    def __init__(s, crate, gen, trait, self_ty, where, line):
+        s.crate, s.gen, s.trait, s.self_ty, s.where, s.line = crate, gen, trait, self_ty, where, line
+        s.methods, s.assoc, s.consts = [], [], []
+        s.mod = []
+
+class Method:
+    def __init__(s, name, gen, params, ret, where, const=False):
+        s.name, s.gen, s.params, s.ret, s.where, s.const = name, gen, params, ret, where, const
+
+def read_listing(path):
+    out = []
+    for n, raw in enumerate(open(path, errors="replace"), 1):
+        if raw.startswith("# NO LONGER PUBLIC"): break
+        line = raw.rstrip("\n")
+        if not line.strip() or (line.lstrip().startswith("#") and not line.lstrip().startswith("#[")): continue
+        if "  -- " in line: continue                       # an item the listing marks dropped
+        body = re.split(r"  \[", line, maxsplit=1)[0].rstrip()
+        out.append((n, body))
+    return out
+
+def imports_of(sheet):
+    text = open(sheet, errors="replace").read()
+    m = re.search(r"^\s*-?\s*\**IMPORTS:?\**\s*:?\s*(.+)$", text, re.M)
+    body = re.sub(r"\(.*?\)", "", m.group(1)).replace("`", "")
+    if re.match(r"\s*none\b", body, re.I): return []
+    return [re.sub(r"[^a-z_]", "", w.strip().split("/")[-1].lower()) for w in re.split(r"[,;]", body) if w.strip()]
+
+def files_map(sheet, lib):
+    """item name -> module path, from the sheet's **Files paragraph (TM/DOMAIN 28 Nov): the last non-test `x.rs` path
+    named before a backticked UpperCamel name. Relative paths resolve against the last full path that has their first
+    directory."""
+    text = open(sheet, errors="replace").read()
+    m = re.search(r"^\*\*Files.*?(?=^#{2,} |\Z)", text, re.M | re.S)
+    if not m: return {}
+    para = m.group(0)
+    full, last, out = [], None, {}
+    for tok in re.finditer(r"`([^`]+)`", para):
+        t = tok.group(1).strip()
+        if re.fullmatch(r"[A-Za-z0-9_./{}, +-]+\.rs", t) and "{" not in t and "+" not in t:
+            p = t
+            if not p.startswith("src/"):
+                first = p.split("/")[0]
+                base = None
+                for f in reversed(full):
+                    parts = f.split("/")
+                    if "/" in p and first in parts[:-1]:
+                        base = "/".join(parts[:parts.index(first)]) + "/" + p; break
+                if base is None and full and "/" not in p:
+                    base = "/".join(full[-1].split("/")[:-1]) + "/" + p
+                if base is None: continue
+                p = base
+            full.append(p)
+            if not re.search(r"_test\.rs$|/fixtures/|fixtures\.rs$", p): last = p
+            continue
+        n = re.fullmatch(r"(?:" + lib + r"::)?([A-Z][A-Za-z0-9_]*)(?:<.*>)?", t)
+        if n and last and n.group(1) not in out:
+            mod = last[len("src/"):-len(".rs")].split("/")
+            if mod == ["lib"]: mod = []
+            out[n.group(1)] = mod
+    return out
+
+def load():
+    crates, bylib = [], {}
+    for folder in FOLDERS:
+        d = os.path.join(ROOT, folder)
+        lines = read_listing(os.path.join(d, "api.txt"))
+        head = open(os.path.join(d, "api.txt")).readline()
+        sheet = os.path.join(d, "sheet.md")
+        if folder == "languages":
+            for lang in LANGUAGES:
+                lib = "ryo_" + lang
+                mine = []
+                indent_owner = None
+                for n, b in lines:
+                    if b.startswith("    ") and indent_owner == lib: mine.append((n, b)); continue
+                    m = re.search(r"\b(ryo_[a-z]+)::", b)
+                    owner = None
+                    mm = re.match(r"^(?:pub(?: const)? (?:fn|struct|enum|mod|const|trait|type|use) |impl\S* )(ryo_[a-z_]+)::", b)
+                    if mm: owner = mm.group(1)
+                    indent_owner = owner
+                    if owner == lib: mine.append((n, b))
+                c = Crate(folder, "idiomatic-sh-ryo-" + lang, lib, sheet, mine)
+                crates.append(c); bylib[lib] = c
+            continue
+        m = re.match(r"#\s*(\S+)\s+library\s+(\S+)", head)
+        c = Crate(folder, m.group(1), m.group(2), sheet, lines)
+        header = "".join(l for l in open(os.path.join(d, "api.txt")) if l.startswith("#"))[:20000]
+        c.flat = bool(re.search(r"re-exports every (listed )?(item|one)[^.]*flat", header.replace("\n#", " ")))
+        crates.append(c); bylib[c.lib] = c
+    byfolder = {c.folder.split("/")[-1]: c for c in crates if c.folder != "languages"}
+    for c in crates:
+        deps = imports_of(c.sheet)
+        for d in deps:
+            if d == "languages":
+                c.deps += [bylib["ryo_" + l] for l in LANGUAGES]
+            elif d in byfolder: c.deps.append(byfolder[d])
+        text = open(c.sheet, errors="replace").read() + "\n".join(b for _, b in c.lines)
+        for ext in EXTERNAL:
+            w = ext.replace("-", "_")
+            if re.search(r"`" + re.escape(ext) + r"`|`" + re.escape(w) + r"`|\b" + re.escape(w) + r"::", text):
+                c.external.add(ext)
+        if re.search(r"\brayon_core::", text): c.external.add("rayon")
+        c.files = files_map(c.sheet, c.lib) if c.folder != "languages" else {}
+    return crates, bylib
+
+# ------------------------------------------------------------------ templates
+def expand_templates(c, n, b):
+    """the collection's template lines, one per sample member (notation, see the docstring)"""
+    if "<manifest relation>" in b:
+        mod, item = MANIFEST_SAMPLE
+        b = b.replace("<manifest relation>", mod).replace("ManifestReader<Item,", f"ManifestReader<ryo_relations::{mod}::{item},")
+        return [(n, b)]
+    if "(the 80-relation family)" in b and b.startswith("pub use "):
+        out = []
+        for mod, item in SAMPLES:
+            for suffix in ("", "Row", "Column"): out.append((n, f"pub use ryo_relations::{mod}::{item}{suffix}"))
+        return out
+    if "Rows<Row> for every row type of the catalog" in b:
+        rows = " + ".join(f"Rows<ryo_relations::{mod}::{item}Row>" for mod, item in SAMPLES)
+        return [(n, b.replace("Rows<Row> for every row type of the catalog", rows))]
+    if "Fillers::<relation>" in b:
+        mod, item = FILLED_SAMPLE
+        return [(n, b.replace("<relation>", mod).replace("Rows<Row>", f"Rows<ryo_relations::{mod}::{item}Row>"))]
+    if not re.search(r"<module>|<Relation>|<relation>|<Variant>", b): return [(n, b)]
+    out = []
+    for mod, item in SAMPLES:
+        x = b.replace("<module>", mod).replace("<Relation>", item).replace("<relation>", mod).replace("<Variant>", item)
+        x = x.replace("{ one pub field per column }", "{ pub parent: ryo_relations::NodeId, pub child: ryo_relations::NodeId }")
+        out.append((n, x))
+    return out
+
+# ------------------------------------------------------------------ parsing
+def resolve_owner(c, owner_path):
+    """the Def an `owner::name` line hangs from, or None for a module"""
+    if owner_path in c.defs: return c.defs[owner_path]
+    name = owner_path.split("::")[-1]
+    if not name[:1].isupper(): return None
+    cands = c.byname.get(name, [])
+    if len(cands) == 1: return cands[0]
+    for d in cands:
+        if d.path.endswith(owner_path.split("::", 1)[-1]): return d
+    return cands[0] if cands else None
+
+def parse_fn(rest):
+    """`PATH<G>(P) -> R where W` -> (path, gen, params, ret, where)"""
+    m = re.match(PATH_RE, rest)
+    path = m.group(0); i = m.end(); gen = ""
+    if i < len(rest) and rest[i] == "<":
+        e = balanced(rest, i); gen = rest[i:e]; i = e
+    params = []
+    if i < len(rest) and rest[i] == "(":
+        e = balanced(rest, i); params = split_top(rest[i + 1:e - 1]); i = e
+    tail = rest[i:].strip(); ret = ""; where = ""
+    w = find_top(tail, "where")
+    if w >= 0: where = tail[w + 5:].strip(); tail = tail[:w].strip()
+    if tail.startswith("->"): ret = tail[2:].strip()
+    return path, gen, params, ret, where
+
+def first_pass(c):
+    """definitions (struct, enum, trait, type alias defs) so owners resolve"""
+    exp = []
+    for n, b in c.lines:
+        exp += expand_templates(c, n, norm(b))
+    c.lines = exp
+    for n, b in c.lines:
+        attrs = ""
+        a = re.match(r"^(#\[[^\]]*\]\s*)+", b)
+        if a: attrs = a.group(0).strip(); b = b[a.end():]
+        m = re.match(r"^pub (struct|enum|trait|union) (" + PATH_RE + r")(.*)$", b)
+        if not m: continue
+        kind, path, rest = m.groups()
+        if rest.startswith("::"): continue                                        # grouped variants
+        segs = path.split("::")
+        parent = "::".join(segs[:-1])
+        pd = c.defs.get(parent) or (resolve_owner(c, parent) if segs[-2][:1].isupper() else None)
+        if kind == "enum" and segs[-2][:1].isupper() and pd is not None: continue   # a variant
+        if path.endswith("::{") or "{" in segs[-1]: continue
+        gen = ""
+        rest = rest.strip()
+        if rest.startswith("<"):
+            e = balanced(rest, 0); gen = rest[:e]; rest = rest[e:].strip()
+        body, bounds, where = "", "", ""
+        if kind == "trait":
+            w = find_top(rest, "where")
+            if w >= 0: where = rest[w + 5:].strip(); rest = rest[:w].strip()
+            if rest.startswith(":"): bounds = rest[1:].strip()
+        else:
+            if rest.startswith("{") or rest.startswith("("):
+                e = balanced(rest, 0); body = rest[:e]; rest = rest[e:].strip()
+            if rest.startswith("where"): where = rest[5:].strip()
+        d = Def(kind, path, gen, body, bounds, where, attrs)
+        d.line = n
+        c.defs[path] = d; c.byname[d.name].append(d)
+
+def second_pass(c, crates_by_lib):
+    cur = None   # the open impl
+    for n, b in c.lines:
+        attrs = ""
+        a = re.match(r"^(#\[[^\]]*\]\s*)+", b)
+        if a: attrs = a.group(0).strip(); b = b[a.end():]
+        if b.startswith("    ") and not b.strip().startswith("pub"):
+            # an indented variant (languages listing)
+            if c._last_enum is not None: c._last_enum.variants.append((b.strip(), ""))
+            continue
+        if b.startswith("impl"):
+            cur = parse_impl(c, b, n); continue
+        m = re.match(r"^pub mod (" + PATH_RE + r")$", b)
+        if m: c.mods.add(tuple(m.group(1).split("::")[1:])); continue
+        m = re.match(r"^(?:pub )?macro (" + PATH_RE + r")!$", b)
+        if m: c.macros.append(m.group(1).split("::")[-1]); continue
+        m = re.match(r"^pub use (.+)$", b)
+        if m:
+            parse_use(c, m.group(1).strip()); continue
+        m = re.match(r"^pub (struct|enum|trait|union) (" + PATH_RE + r")(.*)$", b)
+        if m:
+            kind, path, rest = m.groups()
+            g = re.match(r"^::\{(.*)\}$", rest.strip())
+            if g:
+                d = resolve_owner(c, path)
+                for v in split_top(g.group(1)): d.variants.append((v.strip(), ""))
+                continue
+            if path in c.defs and c.defs[path].line == n:
+                c._last_enum = c.defs[path] if kind == "enum" else None
+                continue
+            if kind == "enum": add_variant(c, path, rest.strip(), n); continue
+        m = re.match(r"^pub (?:enum )?(" + PATH_RE + r")::\{(.*)\}$", b)
+        if m:
+            d = resolve_owner(c, m.group(1))
+            for v in split_top(m.group(2)): d.variants.append((v.strip(), ""))
+            continue
+        if re.match(r"^pub (const fn|fn|const) " + PATH_RE + r"$", b):
+            UNSTATED.append(f"{c.lib}: line {n}: {b}"); continue                    # listed by name, no signature
+        m = re.match(r"^pub (const fn|fn) (.+)$", b)
+        if m:
+            add_fn(c, m.group(2), m.group(1) == "const fn", cur, n); continue
+        m = re.match(r"^pub const (" + PATH_RE + r"): (.+)$", b)
+        if m:
+            path, ty = m.groups()
+            owner = "::".join(path.split("::")[:-1]); name = path.split("::")[-1]
+            d = resolve_owner(c, owner)
+            if d is not None and d.kind == "trait": d.consts.append((name, ty))
+            elif d is not None: d.inh_consts.append((name, ty))
+            else: c.consts.append((path.split("::")[1:-1], name, ty))
+            continue
+        m = re.match(r"^pub type (" + PATH_RE + r")(.*)$", b)
+        if m:
+            path, rest = m.groups()
+            owner = "::".join(path.split("::")[:-1]); name = path.split("::")[-1]
+            d = resolve_owner(c, owner)
+            rest = rest.strip(); gen = ""
+            if rest.startswith("<"):
+                e = balanced(rest, 0); gen = rest[:e]; rest = rest[e:].strip()
+            if d is not None and d.kind == "trait":
+                where = ""
+                w = find_top(rest, "where")
+                if w >= 0: where = rest[w + 5:].strip(); rest = rest[:w].strip()
+                bounds = rest[1:].strip() if rest.startswith(":") else ""
+                d.assoc.append((name, gen, bounds, where))
+            elif d is not None and rest.startswith("="):
+                im = cur if cur is not None and cur.self_def is d else None
+                if im is None:
+                    im = next((i for i in reversed(c.impls) if getattr(i, "self_def", None) is d and i.trait), None)
+                im.assoc.append((name, gen, rest[1:].strip()))
+            else:
+                c.free.append((path.split("::")[1:-1], f"pub type {name}{gen} {rest};"))
+            continue
+        m = re.match(r"^pub (" + PATH_RE + r")(.*)$", b)
+        if m:
+            path, rest = m.groups()
+            segs = path.split("::")
+            rest = rest.strip()
+            if rest.startswith(":") and not rest.startswith("::"):
+                # a field line: Owner::field: T, or Enum::Variant::field: T
+                owner = "::".join(segs[:-1]); fname = segs[-1]
+                d = resolve_owner(c, owner)
+                if d is not None and d.kind in ("struct", "union"):
+                    d.fields.append((fname, rest[1:].strip())); continue
+                ed = resolve_owner(c, "::".join(segs[:-2]))
+                vname = segs[-2]
+                for i, (v, p) in enumerate(ed.variants):
+                    if v == vname:
+                        inner = p[1:-1].strip() if p.startswith("{") else ""
+                        ed.variants[i] = (v, "{ " + (inner + ", " if inner else "") + f"{fname}: {rest[1:].strip()}" + " }")
+                continue
+            add_variant(c, path, rest, n); continue
+        raise SystemExit(f"{c.lib}: line {n}: not understood: {b[:160]}")
+
+def add_variant(c, path, rest, n):
+    segs = path.split("::")
+    d = resolve_owner(c, "::".join(segs[:-1]))
+    if d is None: raise SystemExit(f"{c.lib}: line {n}: no enum for variant {path}")
+    d.variants.append((segs[-1], rest))
+
+def parse_use(c, body):
+    m = re.match(r"^(" + PATH_RE + r")\s*=\s*(.+)$", body)
+    if m:  # sdk form: `pub use ryo::linter::Name = ryo_lint::Name`
+        place = m.group(1).split("::"); target = m.group(2).strip()
+        alias = place[-1] if place[-1] != target.split("::")[-1].rstrip("!") else ""
+        c.uses.append((place[1:-1], target, alias)); return
+    m = re.match(r"^(" + PATH_RE + r"!?)\s+as\s+([A-Za-z_0-9]+)$", body)
+    if m:
+        c.uses.append(([], m.group(1), m.group(2))); return
+    c.uses.append(([], body, ""))
+
+def parse_impl(c, b, n):
+    rest = b[4:]
+    gen = ""
+    if rest.startswith("<"):
+        e = balanced(rest, 0); gen = rest[:e]; rest = rest[e:]
+    rest = rest.strip()
+    where = ""
+    w = find_top(rest, "where")
+    if w >= 0: where = rest[w + 5:].strip(); rest = rest[:w].strip()
+    f = find_top(rest, "for")
+    if f >= 0: trait, self_ty = rest[:f].strip(), rest[f + 3:].strip()
+    else: trait, self_ty = "", rest
+    selves = [self_ty]
+    g = re.match(r"^(" + PATH_RE + r")::\{(.*)\}$", self_ty)
+    if g: selves = [g.group(1) + "::" + x.strip() for x in split_top(g.group(2))]
+    first = None
+    for s in selves:
+        im = Impl(c, gen, trait, s, where, n)
+        base = re.match(PATH_RE, s)
+        base = base.group(0) if base else ""
+        im.self_def = resolve_owner(c, base) if base.startswith(c.lib + "::") else None
+        if im.self_def is not None and not gen:
+            # implicit generics (`impl Debug for X<A, B>`): the struct's own parameters
+            args = re.search(r"<(.*)>$", s)
+            if args and any(re.fullmatch(r"[A-Z][A-Za-z0-9]*", a.strip()) for a in split_top(args.group(1))):
+                im.gen = gen_decl(im.self_def.gen)
+        im.mod = im.self_def.mod if im.self_def is not None else []
+        c.impls.append(im)
+        first = first or im
+    return first
+
+def add_fn(c, rest, const, cur, n):
+    path, gen, params, ret, where = parse_fn(rest)
+    segs = path.split("::")
+    owner = "::".join(segs[:-1]); name = segs[-1]
+    d = resolve_owner(c, owner) if segs[-2][:1].isupper() else None
+    meth = Method(name, gen, params, ret, where, const)
+    if d is None:
+        if segs[-2][:1].isupper(): raise SystemExit(f"{c.lib}: line {n}: no owner for {path}")
+        c.free.append((segs[1:-1], meth)); return
+    if d.kind == "trait":
+        d.methods.append(meth); return
+    # a method of a type: the open impl for that type if its trait has the method, else inherent
+    if cur is not None and getattr(cur, "self_def", None) is d and cur.trait:
+        tm = trait_method_names(c, cur.trait)
+        if tm is None or name in tm:
+            cur.methods.append(meth); return
+    d.inherent.append(meth)
+
+UNSTATED = []
+TRAITS = {}   # trait name -> (crate, Def), filled after the first passes
+
+def trait_def(c, trait):
+    base = re.match(PATH_RE, trait).group(0)
+    name = base.split("::")[-1]
+    lib = base.split("::")[0]
+    if lib == c.lib or lib == "crate":
+        d = resolve_owner(c, base)
+        if d is not None and d.kind == "trait": return d
+    for key in ((lib, name),):
+        if key in TRAITS: return TRAITS[key]
+    cands = [v for (l, nm), v in TRAITS.items() if nm == name]
+    return cands[0] if len(cands) == 1 else None
+
+def trait_method_names(c, trait):
+    name = re.match(PATH_RE, trait).group(0).split("::")[-1]
+    if name in STD_METHODS or name in ("From", "TryFrom"):
+        return {re.match(r"fn (\w+)", m).group(1) for m in STD_METHODS.get(name, [])} | ({"from"} if name == "From" else set()) | ({"try_from"} if name == "TryFrom" else set())
+    d = trait_def(c, trait)
+    return {m.name for m in d.methods} if d else None
+
+# ------------------------------------------------------------------ emitting
+def params_code(params):
+    out = []
+    k = 0
+    for p in params:
+        p = p.strip()
+        if p in ("self", "mut self") or re.fullmatch(r"&('\w+ )?(mut )?self", p): out.append(p); continue
+        if p == "..": out.append("..")   # unstated parameters: the compiler refuses them
+        else: out.append(f"_a{k}: {p}"); k += 1
+    return ", ".join(out)
+
+def sig(m, pub=True):
+    w = f" where {m.where}" if m.where else ""
+    r = f" -> {m.ret}" if m.ret else ""
+    return f"{'pub ' if pub else ''}{'const ' if m.const else ''}fn {m.name}{m.gen}({params_code(m.params)}){r}{w}"
+
+def body_for(c, ret, mod):
+    """a body: todo!(), or a stand-in value when the return is `impl Trait`"""
+    if ret and re.search(r"\bimpl\s", ret):
+        return "{ " + standin_value(c, ret, mod) + " }"
+    return "{ todo!() }"
+
+def standin_value(c, ret, mod):
+    ret = ret.strip()
+    m = re.match(r"^impl\s+(.*)$", ret)
+    if not m:
+        # an `impl Trait` inside another type, e.g. ProgressLine<impl Layer<S>>
+        # an `impl Trait` of another crate inside a type: that crate's own stand-in type
+        concrete = re.sub(r"impl tracing_subscriber::Layer<[^>]*>", "tracing_subscriber::layer::Identity", ret)
+        if concrete != ret and "impl " not in concrete:
+            c.stand_in_fn.add(tuple(mod))
+            return f"stand_in::<{concrete}>()"
+        return "todo!()"
+    bounds = [b.strip() for b in split_top(m.group(1), "+")]
+    for b in bounds:
+        it = re.match(r"^(?:core::iter::|std::iter::)?Iterator<Item\s*=\s*(.*)>$", b)
+        if it: return f"core::iter::empty::<{it.group(1)}>()"
+        it = re.match(r"^IntoIterator<Item\s*=\s*(.*)>$", b)
+        if it: return f"core::iter::empty::<{it.group(1)}>()"
+    traits = [b for b in bounds if not b.startswith("'") and b not in ("Send", "Sync", "Copy", "Clone")]
+    c.hidden += 1
+    name = f"StandIn{c.hidden}"
+    c.standins.append((mod, name, traits))
+    return name
+
+def emit_trait(c, d):
+    lines = []
+    sup = f": {d.bounds}" if d.bounds else ""
+    w = f" where {d.where}" if d.where else ""
+    if "sealed::Sealed" in d.bounds: lines.append("pub(crate) mod sealed { pub trait Sealed {} }")
+    lines.append(f"{d.attrs + ' ' if d.attrs else ''}pub trait {d.name}{d.gen}{sup}{w} {{")
+    for name, gen, bounds, where in d.assoc:
+        lines.append(f"    type {name}{gen}{': ' + bounds if bounds else ''}{' where ' + where if where else ''};")
+    for name, ty in d.consts:
+        lines.append(f"    const {name}: {ty};")
+    for m in d.methods:
+        lines.append(f"    {sig(m, pub=False)};")
+    lines.append("}")
+    return "\n".join(lines)
+
+def phantom(gen):
+    names = gen_names(gen)
+    if not names: return "()"
+    parts = []
+    for nm in names:
+        parts.append(f"&{nm} ()" if nm.startswith("'") else nm)
+    return f"core::marker::PhantomData<({', '.join(parts)},)>" if len(parts) == 1 and parts[0].startswith("&") else \
+        ("(" + ", ".join(f"core::marker::PhantomData<{p}>" if p.startswith("&") else p for p in parts) + ("," if len(parts) == 1 else "") + ")")
+
+def emit_struct(c, d):
+    w = f" where {d.where}" if d.where else ""
+    a = (d.attrs + " ") if d.attrs else ""
+    if d.body.startswith("{"):
+        inner = d.body[1:-1].strip()
+        if inner == "..": return f"{a}pub struct {d.name}{d.gen}{w} {{ _private: {phantom(d.gen)} }}"
+        fields = split_top(inner)
+        out = []
+        for f in fields:
+            if ":" not in f: out.append(f"{f.strip()}: FieldTypeNotStated")   # a field with no type: the compiler refuses it
+            else: out.append(f.strip())
+        return f"{a}pub struct {d.name}{d.gen}{w} {{ {', '.join(out)} }}"
+    if d.body.startswith("("):
+        return f"{a}pub struct {d.name}{d.gen}{d.body}{w};"
+    if d.fields:
+        return f"{a}pub struct {d.name}{d.gen}{w} {{ {', '.join('pub ' + n + ': ' + t for n, t in d.fields)}, _private: {phantom(d.gen)} }}"
+    return f"{a}pub struct {d.name}{d.gen}{w} {{ _private: {phantom(d.gen)} }}"
+
+def emit_enum(c, d):
+    w = f" where {d.where}" if d.where else ""
+    a = (d.attrs + " ") if d.attrs else ""
+    vs = []
+    for v, p in d.variants:
+        vs.append(f"    {v}{(' ' if p.startswith('{') else '') + p if p else ''},")
+    return f"{a}pub enum {d.name}{d.gen}{w} {{\n" + "\n".join(vs) + "\n}" if vs else f"{a}pub enum {d.name}{d.gen}{w} {{}}"
+
+def emit_inherent(c, d):
+    if not d.inherent and not d.inh_consts: return ""
+    lines = [f"impl{gen_decl(d.gen)} {d.name}{gen_args(d.gen)} {{"]
+    for name, ty in d.inh_consts:
+        lines.append(f"    pub const {name}: {ty} = {synth(c, ty)};")
+    for m in d.inherent:
+        lines.append(f"    {sig(m)} {body_for(c, m.ret, d.mod)}")
+    lines.append("}")
+    return "\n".join(lines)
+
+def impl_method_code(c, im, m, mod):
+    return f"    {sig(m, pub=False)} {body_for(c, m.ret, mod)}"
+
+def emit_impl(c, im):
+    tname = re.match(PATH_RE, im.trait).group(0).split("::")[-1] if im.trait else ""
+    w = f" where {im.where}" if im.where else ""
+    head = f"impl{im.gen} {im.trait + ' for ' if im.trait else ''}{im.self_ty}{w} {{"
+    lines = [head]
+    listed = {m.name for m in im.methods}
+    for name, gen, ty in im.assoc:
+        lines.append(f"    type {name}{gen} = {ty};")
+    if tname in STD_METHODS or tname in ("From", "TryFrom"):
+        for m in im.methods: lines.append(impl_method_code(c, im, m, im.mod))
+        for s in STD_METHODS.get(tname, []):
+            if re.match(r"fn (\w+)", s).group(1) not in listed: lines.append(f"    {s} {{ todo!() }}")
+        if tname == "From" and "from" not in listed:
+            arg = re.search(r"From<(.*)>$", im.trait).group(1)
+            lines.append(f"    fn from(_a0: {arg}) -> Self {{ todo!() }}")
+        if tname == "TryFrom" and "try_from" not in listed:
+            arg = re.search(r"TryFrom<(.*)>$", im.trait).group(1)
+            lines.append(f"    fn try_from(_a0: {arg}) -> Result<Self, Self::Error> {{ todo!() }}")
+        if tname == "Drop" and "drop" in listed:
+            lines = [l.replace("fn drop(&mut self) { todo!() }", "fn drop(&mut self) {}") for l in lines]
+        if tname == "Drop": lines = [l.replace("fn drop(&mut self) { todo!() }", "fn drop(&mut self) {}") for l in lines]
+    else:
+        td = trait_def(c, im.trait)
+        for m in im.methods: lines.append(impl_method_code(c, im, m, im.mod))
+        if td is not None:
+            for m in td.methods:
+                if m.name not in listed:
+                    lines.append(f"    {sig(rewrite_method(c, m), pub=False)} {body_for(c, rewrite_ret(c, m.ret), im.mod)}")
+            for name, ty in td.consts:
+                if name not in {n for n, *_ in im.consts}:
+                    lines.append(f"    const {name}: {rewrite(c, ty)} = {synth(c, ty)};")
+    lines.append("}")
+    if "sealed::Sealed" in (trait_def(c, im.trait).bounds if im.trait and trait_def(c, im.trait) else ""):
+        lines.append(f"impl{im.gen} crate::{sealed_path(c, im.trait)}::sealed::Sealed for {im.self_ty} {{}}")
+    return "\n".join(lines)
+
+def sealed_path(c, trait):
+    d = trait_def(c, trait)
+    return "::".join(d.path.split("::")[1:-1])
+
+REEXPORT = {}   # lib -> {name: defining path}
+
+def rewrite(c, text):
+    """`ryo_x::...::Name` of a crate this one does not depend on -> a dependency's root re-export of Name"""
+    deps = {d.lib for d in c.deps} | {c.lib}
+    def sub(m):
+        lib, rest = m.group(1), m.group(2)
+        if lib in deps or lib not in REEXPORT: return m.group(0)
+        name = rest.split("::")[-1]
+        for d in c.deps:
+            tgt = REEXPORT.get(d.lib, {}).get(name)
+            if tgt and tgt.split("::")[0] == lib: return f"{d.lib}::{name}"   # the dependency re-exports that crate's name
+        return m.group(0)
+    return re.sub(r"\b(ryo_[a-z_]+|ryo)::((?:[a-z_][a-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*)", sub, text)
+
+def rewrite_method(c, m):
+    return Method(m.name, rewrite(c, m.gen), [rewrite(c, p) for p in m.params], rewrite(c, m.ret), rewrite(c, m.where), m.const)
+
+def rewrite_ret(c, r): return rewrite(c, r)
+
+def synth(c, ty, depth=0):
+    """a constant expression of type `ty` (for a `pub const`), else a panic the compiler evaluates lazily"""
+    ty = ty.strip()
+    if depth > 6: return "todo!()"
+    if re.fullmatch(r"[ui](8|16|32|64|128|size)", ty): return "0"
+    if ty in ("f32", "f64"): return "0.0"
+    if ty == "bool": return "false"
+    if ty == "char": return "'a'"
+    if re.fullmatch(r"&('\w+ )?str", ty): return '""'
+    if re.match(r"^&('\w+ )?\[", ty): return "&[]"
+    m = re.fullmatch(r"\[(.*);\s*(\d+)\]", ty)
+    if m: return "[" + ", ".join(synth(c, m.group(1), depth + 1) for _ in range(int(m.group(2)))) + "]"
+    m = re.match(PATH_RE, ty)
+    if not m: return "todo!()"
+    base = m.group(0); args = ty[m.end():]
+    lib = base.split("::")[0]
+    owner = None
+    if lib == c.lib or lib == "Self": owner = (c, resolve_owner(c, base))
+    elif lib in BYLIB: owner = (BYLIB[lib], resolve_owner(BYLIB[lib], base) or reexported(lib, base))
+    if owner is None or owner[1] is None:
+        if base in ("Vec", "std::vec::Vec"): return "Vec::new()"
+        return "todo!()"
+    oc, d = owner
+    if isinstance(d, tuple): oc, d = d
+    if d.kind == "struct":
+        if d.body.startswith("("):
+            inner = split_top(d.body[1:-1])
+            if all(x.startswith("pub ") for x in inner):
+                return f"{base}(" + ", ".join(synth(oc, x[4:], depth + 1) for x in inner) + ")"
+        if d.body.startswith("{") and d.body[1:-1].strip() != "..":
+            fs = split_top(d.body[1:-1])
+            if all(f.startswith("pub ") and ":" in f for f in fs):
+                return f"{base} {{ " + ", ".join(f"{f[4:].split(':')[0].strip()}: {synth(oc, f.split(':', 1)[1], depth + 1)}" for f in fs) + " }"
+        if not d.body and not d.fields and oc is c and not d.gen:
+            return f"{base} {{ _private: () }}"
+        return "todo!()"
+    if d.kind == "enum":
+        for v, p in d.variants:
+            if not p: return f"{base}::{v}"
+        return "todo!()"
+    return "todo!()"
+
+def reexported(lib, base):
+    name = base.split("::")[-1]
+    tgt = REEXPORT.get(lib, {}).get(name)
+    if not tgt: return None
+    tl = tgt.split("::")[0]
+    if tl in BYLIB:
+        d = resolve_owner(BYLIB[tl], tgt)
+        return (BYLIB[tl], d) if d else None
+    return None
+
+def emit_standin(c, mod, name, traits):
+    lines = [f"#[derive(Debug)]\nstruct {name};"]
+    for t in traits:
+        td = trait_def(c, t)
+        lines.append(f"impl {t} for {name} {{")
+        if td is not None:
+            for an, gen, bounds, where in td.assoc:
+                lines.append(f"    type {an}{gen} = {assoc_standin(c, bounds)}{' where ' + where if where else ''};")
+            for cn, ty in td.consts:
+                lines.append(f"    const {cn}: {rewrite(c, ty)} = {synth(c, rewrite(c, ty))};")
+            for m in td.methods:
+                rm = rewrite_method(c, m)
+                lines.append(f"    {sig(rm, pub=False)} {body_for(c, rm.ret, mod)}")
+            # supertraits of the crate's own vocabulary
+            for sup in split_top(td.bounds, "+"):
+                sup = sup.strip()
+                sd = trait_def(c, sup) if sup and not sup.startswith("'") and sup not in ("Send", "Sync", "Debug") and "Sealed" not in sup else None
+                if sd is not None and sup not in traits:
+                    traits.append(rewrite(c, sup if "::" in sup else td.path.rsplit("::", 1)[0] + "::" + sup))
+        lines.append("}")
+    return "\n".join(lines)
+
+def assoc_standin(c, bounds):
+    bs = [b.strip() for b in split_top(bounds, "+")] if bounds else []
+    for b in bs:
+        it = re.match(r"^(?:core::iter::)?Iterator<Item\s*=\s*(.*)>$", b)
+        if it: return f"core::iter::Empty<{it.group(1)}>"
+    return "()"
+
+# ------------------------------------------------------------------ module tree and files
+def place(c, d):
+    """module path of a definition: its listed path, or for a root item the sheet's Files entry"""
+    if d.mod: return d.mod
+    return c.files.get(d.name, [])
+
+def build(crates):
+    for c in crates:
+        c.standins = []
+        c.stand_in_fn = set()
+        c.modcode = collections.defaultdict(list)
+        moved = []
+        for d in list(c.defs.values()):
+            mod = place(c, d)
+            if mod != d.mod: moved.append((mod, d.name))
+            d.mod = mod
+            if d.kind == "trait": code = emit_trait(c, d)
+            elif d.kind == "struct": code = emit_struct(c, d)
+            elif d.kind == "enum": code = emit_enum(c, d)
+            else: code = f"pub union {d.name} {{}}"
+            c.modcode[tuple(mod)].append(rewrite(c, code))
+            inh = emit_inherent(c, d)
+            if inh: c.modcode[tuple(mod)].append(rewrite(c, inh))
+        for im in c.impls:
+            if im.self_def is not None: im.mod = im.self_def.mod
+            c.modcode[tuple(im.mod)].append(rewrite(c, emit_impl(c, im)))
+        for mod, item in c.free:
+            if isinstance(item, Method):
+                c.modcode[tuple(mod)].append(rewrite(c, f"{sig(item)} {body_for(c, item.ret, mod)}"))
+            else: c.modcode[tuple(mod)].append(rewrite(c, item))
+        for mod, name, ty in c.consts:
+            c.modcode[tuple(mod)].append(rewrite(c, f"pub const {name}: {ty} = {synth(c, ty)};"))
+        i = 0
+        while i < len(c.standins):
+            mod, name, traits = c.standins[i]
+            c.modcode[tuple(mod)].append(rewrite(c, emit_standin(c, mod, name, traits)))
+            i += 1
+        for mod in c.stand_in_fn:
+            c.modcode[mod].append("fn stand_in<T>() -> T { todo!() }")
+        for name in c.macros:
+            c.modcode[()].append(f"#[macro_export]\nmacro_rules! {name} {{ ($($t:tt)*) => {{}}; }}")
+        # root re-exports: listed ones, then the flat items placed in a module by the Files paragraph
+        seen = set()
+        for mod, target, alias in c.uses:
+            t = target.rstrip("!")
+            if t.split("::")[0] == c.lib: t = "crate::" + t.split("::", 1)[1]
+            nm = alias or t.split("::")[-1]
+            key = (tuple(mod), nm)
+            if key in seen: continue
+            seen.add(key)
+            c.modcode[tuple(mod)].append(f"pub use {t}{' as ' + alias if alias else ''};")
+        if c.flat:   # the header's "src/lib.rs re-exports every item flat"
+            for d in c.defs.values():
+                if d.mod and ((), d.name) not in seen:
+                    seen.add(((), d.name)); c.modcode[()].append(f"pub use crate::{'::'.join(d.mod)}::{d.name};")
+            for mod, name, ty in c.consts:
+                if mod and ((), name) not in seen:
+                    seen.add(((), name)); c.modcode[()].append(f"pub use crate::{'::'.join(mod)}::{name};")
+        for mod, name in moved:
+            if ((), name) not in seen and mod:
+                seen.add(((), name))
+                c.modcode[()].append(f"pub use crate::{'::'.join(mod)}::{name};")
+
+def write(crates):
+    if os.path.exists(OUT): shutil.rmtree(OUT)
+    os.makedirs(OUT)
+    members = []
+    for c in crates:
+        cdir = os.path.join(OUT, c.pkg); members.append(c.pkg)
+        os.makedirs(os.path.join(cdir, "src"))
+        deps = [f'{d.pkg} = {{ path = "../{d.pkg}" }}' for d in c.deps]
+        deps += [f"{e} = {EXTERNAL[e]}" for e in sorted(c.external)]
+        open(os.path.join(cdir, "Cargo.toml"), "w").write(
+            f'[package]\nname = "{c.pkg}"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n[lib]\nname = "{c.lib}"\npath = "src/lib.rs"\n\n[dependencies]\n' + "\n".join(deps) + "\n")
+        mods = set(c.modcode) | set(c.mods)
+        allmods = set()
+        for m in mods:
+            for k in range(len(m) + 1): allmods.add(tuple(m[:k]))
+        for m in sorted(allmods):
+            kids = sorted({x[len(m)] for x in allmods if len(x) == len(m) + 1 and x[:len(m)] == m})
+            text = []
+            if m == ():
+                text.append(f"//! {c.pkg}: a stub transcription of {c.folder}/api.txt (bead ryo-fmx3.1.13.23.4.110); throwaway.")
+                text.append(f"extern crate self as {c.lib};")
+            text += [f"pub mod {k};" for k in kids]
+            if m == () and c.lib == "ryo":
+                text.append("#[cfg(test)]\nmod composition_test;")
+                open(os.path.join(cdir, "src", "composition_test.rs"), "w").write(COMPOSITION)
+            text += c.modcode.get(m, [])
+            path = os.path.join(cdir, "src", *m[:-1], (m[-1] + ".rs") if m else "lib.rs")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w").write("\n".join(text) + "\n")
+    open(os.path.join(OUT, "Cargo.toml"), "w").write(
+        '[workspace]\nresolver = "3"\nmembers = [\n' + "".join(f'    "{m}",\n' for m in members) + "]\n")
+    if LOCK and os.path.exists(LOCK): shutil.copy(LOCK, os.path.join(OUT, "Cargo.lock"))
+
+
+# The SDK's composition (edges/sdk sheet 5a, `Linter::new`), as a type-level probe in the SDK stub's test target: each
+# use case and service wired from the listings' types, each bound the composing call needs asserted. Bodies are never run.
+COMPOSITION = """//! The SDK's composition (sheet 5a) as types: each bound `Linter::new` and the query/validate calls need, asserted.
+type Syn = ryo_ryoql::SyntaxService<ryo_operators::OperatorCatalogService>;
+type Ld = ryo_programs::LoadService<ryo_ryoql::ParseService<Syn>, Lw, ryo_operators::PrepareService>;
+type Lw = ryo_plan::LowerService<ryo_operators::CompareService, ryo_relations::CatalogService, ryo_operators::OperatorCatalogService>;
+type Ck = ryo_ryoql::CheckService<Syn, ryo_relations::CatalogService>;
+type Ex = ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl<ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl, ryo_operators::RunService>;
+type Rv = ryo_project::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl;
+type Cf = ryo_project::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl;
+type St = Box<dyn Fn(ryo_scheduler::WorkerCount) -> ryo_store::Store + Send + Sync>;
+type Lint = ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<Ex, Rv, Cf, St>;
+fn lint<T: ryo_lint::inbound::use_cases::lint::interface::LintUseCase>() {}
+fn load<T: ryo_programs::Load + 'static>() {}
+fn lower<T: ryo_plan::Lower + 'static>() {}
+fn check<T: ryo_ryoql::Check + 'static>() {}
+fn describe<T: ryo_ryoql::Describe>() {}
+fn scan<T: ryo_execute::inbound::use_cases::scan::interface::ScanUseCase>() {}
+fn tables<T: ryo_table::Tables>() {}
+fn operators<T: ryo_operators::OperatorCatalog + Send + Sync + 'static>() {}
+fn shared<T: Send + Sync>() {}
+fn describe_operator<T: ryo_describe::inbound::use_cases::describe_operator::interface::DescribeOperatorUseCase>() {}
+fn describe_relation<T: ryo_describe::inbound::use_cases::describe_relation::interface::DescribeRelationUseCase>() {}
+fn list_operators<T: ryo_describe::inbound::use_cases::list_operators::interface::ListOperatorsUseCase>() {}
+fn list_relations<T: ryo_describe::inbound::use_cases::list_relations::interface::ListRelationsUseCase>() {}
+fn validate<T: ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase>() {}
+type Store = ryo_store::Store;
+// lint's per-file and cross-file calls, as its use case makes them: scan with project's hand-over as the sink, then
+// receive and the cross-file run over the same store type
+fn per_file(ex: &Ex, file: ryo_execute::ScanFile<'_, Store>, scratch: &mut ryo_execute::ScanScratch<'_, Store>,
+            answers: &mut ryo_execute::FileAnswers<Store>, handover: &mut ryo_project::Handover<Store>) {
+    use ryo_execute::inbound::use_cases::scan::interface::ScanUseCase as _;
+    let mut sink = handover.file();
+    let _counters = ex.scan(file, scratch, answers, &mut sink);
+}
+fn receive(rv: &Rv, handover: ryo_project::FileHandover<'_, Store>, store: &mut Store, programs: &ryo_programs::Programs) {
+    use ryo_project::inbound::use_cases::receive::interface::ReceiveUseCase as _;
+    rv.receive(handover, store, programs.symbols());
+}
+fn cross(cf: &Cf, run: ryo_project::CrossFileRun<'_, Store>, handovers: ryo_project::Handovers<Store>, stores: &St) {
+    use ryo_project::inbound::use_cases::cross_file::interface::CrossFileUseCase as _;
+    let _answers = cf.cross_file(run, handovers, stores);
+}
+#[test]
+fn the_composition_type_checks() {
+    let _per_file: fn(&Ex, ryo_execute::ScanFile<'_, Store>, &mut ryo_execute::ScanScratch<'_, Store>, &mut ryo_execute::FileAnswers<Store>, &mut ryo_project::Handover<Store>) = per_file;
+    let _receive: fn(&Rv, ryo_project::FileHandover<'_, Store>, &mut Store, &ryo_programs::Programs) = receive;
+    let _cross: fn(&Cf, ryo_project::CrossFileRun<'_, Store>, ryo_project::Handovers<Store>, &St) = cross;
+    lint::<Lint>();
+    load::<Ld>();
+    lower::<Lw>();
+    check::<Ck>();
+    describe::<ryo_ryoql::DescribeService<Syn>>();
+    scan::<Ex>();
+    tables::<ryo_store::Store>();
+    operators::<ryo_operators::OperatorCatalogService>();
+    shared::<Lint>();
+    describe_operator::<ryo_describe::inbound::use_cases::describe_operator::use_case::DescribeOperatorUseCaseImpl>();
+    describe_relation::<ryo_describe::inbound::use_cases::describe_relation::use_case::DescribeRelationUseCaseImpl>();
+    list_operators::<ryo_describe::inbound::use_cases::list_operators::use_case::ListOperatorsUseCaseImpl>();
+    list_relations::<ryo_describe::inbound::use_cases::list_relations::use_case::ListRelationsUseCaseImpl>();
+    validate::<ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl>();
+    let _load_port = ryo_lint::outbound::load::factory::programs::<Ld>;
+    let _check_port = ryo_validate::outbound::check::factory::ryoql::<Ck>;
+    let _judge_port = ryo_validate::outbound::judge::factory::plan::<Lw>;
+    let _operator_port = ryo_describe::outbound::operator_catalog::factory::operators::<ryo_operators::OperatorCatalogService>;
+    let _new = Lint::new;
+}
+"""
+
+BYLIB = {}
+def main():
+    global BYLIB
+    crates, bylib = load()
+    BYLIB = bylib
+    for c in crates:
+        c._last_enum = None
+        first_pass(c)
+    for c in crates:
+        for d in c.defs.values():
+            if d.kind == "trait": TRAITS[(c.lib, d.name)] = d
+    for c in crates:
+        second_pass(c, bylib)
+    for c in crates:
+        if c.lib == "ryo_relations":
+            # the collection pattern (item.rs: `impl RelationsItem for <Relation>`), instantiated for the samples
+            for mod, item in SAMPLES:
+                base = f"ryo_relations::catalog::collections::relations::{mod}::item::"
+                col = c.defs.get(base + item + "Column")
+                if col is not None: col.attrs = "#[derive(Clone, Copy)]"
+                im = Impl(c, "", "ryo_relations::RelationsItem", base + item, "", 0)
+                im.self_def = c.defs.get(base + item)
+                im.assoc = [("Column", "", base + item + "Column"), ("Row", "", base + item + "Row"),
+                            ("Words", "", "[ryo_table::CellWord; 2]")]
+                c.impls.append(im)
+    for c in crates:
+        REEXPORT[c.lib] = {}
+        for mod, target, alias in c.uses:
+            if not mod: REEXPORT[c.lib][(alias or target.rstrip("!").split("::")[-1])] = target.rstrip("!")
+        for d in c.defs.values():
+            REEXPORT[c.lib].setdefault(d.name, d.path)
+    build(crates)
+    write(crates)
+    for u in UNSTATED: print("unstated: " + u, file=sys.stderr)
+    print(f"stub-workspace: {len(crates)} crates, {sum(len(c.defs) for c in crates)} definitions, "
+          f"{sum(len(c.impls) for c in crates)} impls -> {OUT}", file=sys.stderr)
+
+if __name__ == "__main__":
+    main()

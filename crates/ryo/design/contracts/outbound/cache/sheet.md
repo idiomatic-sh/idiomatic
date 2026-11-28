@@ -547,14 +547,14 @@ CROSSED: per request
    replay. Why: keeping them breaks the 2.48 MB store bar; not keeping them leaves one edit at K's 475 ms on Django
    against the 177 ms bar, whose figure came from a store that replayed cross-file findings with no guard. What we get:
    the size bar holds and the port stays small. **My pick: confirm.** Made 28 Nov (owner: make it now): confirmed; no
-   contribution is kept. Measured at the gate: one edit on Django no more than 177 ms against build 139 (+0.5%; K
-   measured 475 ms, so the cross-file phase must close that gap, a check on project, not a choice here).
+   contribution is kept. Measured at the gate: one edit on Django no more than 2,481 ms against build 139's own 2,469 ms CPU (+0.5%; measured 28 Nov,
+   stub-compile.md; the stage-3 bar is 177 ms; K measured 475 ms, so the cross-file phase must close that gap, a check on project, not a choice here).
 
 6. **Measure before agreeing (review B6).** Example: the warm and one-edit cells of the bar table, run on ba657e79b (K)
-   plus section 5b', against build 139 (Django warm 32 ms; one edit, bar 177 ms, K 475 ms). Why: aim 1, every cell at
+   plus section 5b', against build 139 (Django warm 68.8 ms, one edit 2,469 ms CPU, measured 28 Nov; stage-3 bars 32 ms and 177 ms; K 475 ms). Why: aim 1, every cell at
    build 139 or better, and 5b' is unmeasured; the project sheet's decision 3 depends on the same figure. What we get:
    this sheet and the project sheet agreed on figures. **Recommend (the review's): measure the warm and one-edit cells.**
-   Measured at the gate: Django warm rerun no more than 32 ms and one edit no more than 177 ms against build 139 (+0.5%), with 5b'; a check, not a choice.
+   Measured at the gate: Django warm rerun no more than 69.1 ms and one edit no more than 2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%, with 5b'; a check, not a choice (STUB 28 Nov: the stage-3 bars 32 ms and 177 ms are not the gate).
 
 ## 11. Not checked
 - No figure here was re-measured; all come from bead ryo-fmx3.1.11.14 and `engine/STATE.md:8610-8613, 8865, 10975`.

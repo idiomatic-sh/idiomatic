@@ -20,7 +20,7 @@ pub trait Lower: Send + Sync {
     /// Once per request: every pack in, one plan out, each rule's typed checks, cut and kind check inside.
     fn lower(&self, request: LowerRequest<'_>) -> Plan;
     /// Once per request: write the program operators binds, and hand it to `then`.
-    fn logical<R>(&self, plan: &Plan, then: impl FnOnce(&LogicalProgram<'_>) -> R) -> R;
+    fn logical<T>(&self, plan: &Plan, then: impl FnOnce(&LogicalProgram<'_>) -> T) -> T;  // STUB 28 Nov: `R` -> `T` (LowerService binds `R`)
     /// Once per query: its steps and headings, or why it cannot be planned.
     fn judge(&self, query: &CheckedQuery, kinds: &KindVocabularies) -> Result<JudgedQuery, PlanError>;
 }

@@ -1,0 +1,9 @@
+[package]
+name = "execute"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+# Only the contract. Never `store`: not even as a dev-dependency (the tests inject a fixture).
+[dependencies]
+table = { path = "../table" }

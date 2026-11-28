@@ -51,6 +51,8 @@ pub enum ryo_validate::ValidateError::Refused { error: ryo_ryoql::RefusedQuery }
 pub enum ryo_validate::ValidateError::Uncompilable { error: ryo_ryoql::RefusedQuery }  [main: built on main, never built on the tip (fd6122c42a); filled again from plan's `PlanError::Unplanned` and `MissingEmit` (decision 2); adv: made by ryoql's `From<CheckError>` from `CheckError::Invalid` over the whole root text, so no table type is named]
 pub enum ryo_validate::ValidateError::UnknownKind { reason: ryo_ryoql::RefusalMessage, origin: ryo_ryoql::Attribution }  [changed: TM 28 Nov no-bare-text (errors: owner, no exemption): was `reason: String`; changed: OWNER 28 Nov no Option: was `origin: Option<QueryOrigin>`; now ryoql's `Attribution`: `Located(QueryOrigin)` when the word is compared with `kind` in exactly one place and that place is in a module, `Unlocated` when it is written nowhere, more than once, or in the root (tip location.rs `located`), which the SDK prints over the whole text; filled from plan's `PlanError::UnknownKind` (its Display is `reason`) and ryoql's `Check::locate` (the `origin`, which ryoql's listing now answers as `Attribution`)]
 impl std::error::Error for ryo_validate::ValidateError  [main]
+impl core::fmt::Debug for ryo_validate::ValidateError  [changed: STUB 28 Nov: `Error` needs `Debug` (E0277)]
+impl core::fmt::Display for ryo_validate::ValidateError  [changed: STUB 28 Nov: `Error` needs `Display` (E0277)]
 
 # NO LONGER PUBLIC
 # The concept's items on main and the tip live under `ryo_core::inbound::use_cases::validate` (5 items) and

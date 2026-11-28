@@ -356,7 +356,7 @@ store listing has no `Option` in a public line.
 - **V66** (tm-violations.md, resolved by domain-interfaces.md section 9): `ryo_table::Tables` is a domain contract, not a port, so
   the store is not an adapter: it implements it as a concept of its own domain, names kept.
 - **nu-hex 0.4.0** (PM 28 Nov, tm-entries.md 5b): `src/domain/tables/` is the implementing side of table's contract concept. It
-  has no `interface.rs` of its own (its interface is `ryo_table::Tables`, so `nu-hex-store` lists it in `implements`): `service.rs`
+  has no `interface.rs` of its own (its interface is `ryo_table::Tables`, so `nu-hex-store` lists it in `implements` as `{ concept = "tables", crate = "ryo_table", interface = "Tables" }`, nu-hex 0.4.0's table form; STUB 28 Nov, bead .110: settled, and the impl with its four associated types `Table = WorkerTable`, `Reader<'t> = WorkerReader<'t>`, `Prepared = PreparedShape`, `Writer = WorkerWriter` type-checks in the stub workspace): `service.rs`
   holds `impl ryo_table::Tables for Store` and the handle impls (`TableRead`, `ColumnRead`, `TableWrite`, `TableFill` for the
   worker values); values `tables/{stores,store,prepared_shape,worker_table,worker_reader,worker_column,worker_writer,packed_table}.rs`
   + `tables/<name>/value.rs` + `value_test.rs` (V87: the inherent calls `Stores::new`, `Stores::worker`, `Store::drop` sit in their

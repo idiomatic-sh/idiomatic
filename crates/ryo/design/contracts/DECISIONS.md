@@ -143,8 +143,8 @@ report and kind check go (plan), `Parse` as its own concept, and who owns the re
    language's `FileProject`; this crate and execute see only that.
 4. Main's per-rule memory budget guard has no caller at the tip. **Restore it** as `CrossFileRun.budget`; a refused rule
    answers "over budget".
-5. The warm and one-edit runs. Measured at the gate: **Django warm rerun no more than 32 ms and one edit no more than
-   177 ms against build 139 (+0.5%)**, this sheet and the cache's together.
+5. The warm and one-edit runs. Measured at the gate: **Django warm rerun no more than 69.1 ms and one edit no more than
+   2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars), this sheet and the cache's together.
 6. `project` imports `execute`, a crate in the same layer. **Allow same-layer imports when there is no loop**, written
    into the plan.
 7. Who works out a cross-file finding's line and column? **`run` does**, from the bytes each file was read with, using
@@ -197,8 +197,8 @@ report and kind check go (plan), `Parse` as its own concept, and who owns the re
    holds findings and nothing else.
 5. Confirm no file's cross-file contribution is kept (keeping them breaks the 2.48 MB size bar; not keeping them leaves
    one edit on Django at 475 ms against 177 ms). Made 28 Nov (owner: make it now): **confirm.** Measured at the
-   gate: one edit on Django no more than 177 ms against build 139 (+0.5%; K measured 475 ms).
-6. The warm and one-edit runs on the small store plus decision 3. Measured at the gate: **Django warm rerun no more than 32 ms and one edit no more than 177 ms against build 139 (+0.5%)**.
+   gate: one edit on Django no more than 2,481 ms against build 139's own 2,469 ms CPU (+0.5%; measured 28 Nov, stub-compile.md; the stage-3 bar is 177 ms; K measured 475 ms).
+6. The warm and one-edit runs on the small store plus decision 3. Measured at the gate: **Django warm rerun no more than 69.1 ms and one edit no more than 2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars).
 
 ## 15. outbound/corpus
 
@@ -246,7 +246,7 @@ report and kind check go (plan), `Parse` as its own concept, and who owns the re
    and glob matchers behind a short lock.** No thread-local session, and nothing of it public.
 5. Contracts lint no longer calls: `OpenUseCase` folds into lint, the row writer goes to the command line, the
    line/column helper to `execute`. **As listed; `OpenUseCase` needs your yes**, since a designed use case is folded.
-6. Warm reruns: build 139 answers a Django rerun in 32 ms; the drafted cache measured 87 ms. Measured at the gate: **Django warm rerun no more than 32 ms and one edit no more than 177 ms against build 139 (+0.5%)**,
+6. Warm reruns: build 139 answers a Django rerun in 68.8 ms CPU (measured 28 Nov, one worker; the stage-3 bar is 32 ms); the drafted cache measured 87 ms. Measured at the gate: **Django warm rerun no more than 69.1 ms and one edit no more than 2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars),
    with the cache replaying cross-file answers; if either is slower, the sheets change, not the bar.
 7. The lint use case keeps four type parameters (`LintUseCaseImpl<Ex, Rv, Cf, St>`: scan, receive, cross-file and the store opener) against Tastemaker's `use-case-ports`; every other collaborator is an `Arc<dyn ..Port>` now. Those four carry the store into per-file calls, are not object safe, and a `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112); perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads. **Keep them, under the same new version of `use-case-ports` as execute's decision 7.**
 

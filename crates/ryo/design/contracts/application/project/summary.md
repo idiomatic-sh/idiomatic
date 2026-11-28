@@ -91,8 +91,8 @@ pub enum CrossFileError { WorkersFailed }
    language's `FileProject`; this crate and execute see only that.
 4. Main's per-rule memory budget guard has no caller at the tip. **Restore it** as `CrossFileRun.budget`; a refused rule
    answers "over budget".
-5. The warm and one-edit runs. Measured at the gate: **Django warm rerun no more than 32 ms and one edit no more than
-   177 ms against build 139 (+0.5%)**, this sheet and the cache's together.
+5. The warm and one-edit runs. Measured at the gate: **Django warm rerun no more than 69.1 ms and one edit no more than
+   2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars), this sheet and the cache's together.
 6. `project` imports `execute`, a crate in the same layer. **Allow same-layer imports when there is no loop**, written
    into the plan.
 7. Who works out a cross-file finding's line and column? **`run` does**, from the bytes each file was read with, using

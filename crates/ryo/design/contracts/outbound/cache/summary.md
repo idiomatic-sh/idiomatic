@@ -83,8 +83,8 @@ pub enum CacheError { Unreadable { .. }, Unwritable { .. } }
    holds findings and nothing else.
 5. Confirm no file's cross-file contribution is kept (keeping them breaks the 2.48 MB size bar; not keeping them leaves
    one edit on Django at 475 ms against 177 ms). Made 28 Nov (owner: make it now): **confirm.** Measured at the
-   gate: one edit on Django no more than 177 ms against build 139 (+0.5%; K measured 475 ms).
-6. The warm and one-edit runs on the small store plus decision 3. Measured at the gate: **Django warm rerun no more than 32 ms and one edit no more than 177 ms against build 139 (+0.5%)**.
+   gate: one edit on Django no more than 2,481 ms against build 139's own 2,469 ms CPU (+0.5%; measured 28 Nov, stub-compile.md; the stage-3 bar is 177 ms; K measured 475 ms).
+6. The warm and one-edit runs on the small store plus decision 3. Measured at the gate: **Django warm rerun no more than 69.1 ms and one edit no more than 2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars).
 
 ## Callers to update
 

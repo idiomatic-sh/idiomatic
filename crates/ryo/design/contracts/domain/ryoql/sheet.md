@@ -215,7 +215,7 @@ Applied from PATTERN.md, domain-interfaces.md section 6 and design-ryoql-lowerin
   the syntax is not an outside system but this crate's own grammar, so it is a concept beside the others. Methods unchanged.
 - **Services, generic.** `CheckUseCaseImpl::new(Arc<dyn SyntaxPort>, Arc<dyn CatalogPort>)` -> `CheckService<S: Syntax, C:
   ryo_relations::Catalog>::new(S, C)`; `ParseUseCaseImpl`/`DescribeUseCaseImpl` -> `ParseService<S>`/`DescribeService<S>`
-  (`new(S)`); the factory `syntax::winnow()` -> `SyntaxService::new()` (V67: no factory). Each service carries one
+  (`new(S)`); the factory `syntax::winnow()` -> `SyntaxService::new(O)` (V67: no factory; STUB 28 Nov: the operator catalog as a type parameter). Each service carries one
   `impl <Interface> for <Dir>Service` line. Why: callers take an interface as a type parameter (static-domain-interfaces);
   the `dyn` was free (one call per text, section 9) but it is the one pattern, and no `Arc` is left in a public line.
 - **`CatalogPort`, its adapter `catalog::language()`, `Relations`, `CatalogError`, `CheckError::Catalog` removed.** The adapter
@@ -311,10 +311,10 @@ path with `QueryRequest.modules` (decision 4). `CatalogPort` has one adapter tha
 it reads ryo's own catalog, not a language, and could be renamed (not proposed: no caller reads the name).
 
 ### 5d. How it is built
-[DOMAIN 28 Nov: superseded by 5p. Edges call `CheckService::new(SyntaxService::new(), catalog)` (`catalog` relations' `CatalogService`),
-`ParseService::new(SyntaxService::new())`, `DescribeService::new(SyntaxService::new())`; `SyntaxService` is stateless, so each
+[DOMAIN 28 Nov: superseded by 5p. Edges call `CheckService::new(SyntaxService::new(OperatorCatalogService::new()), catalog)` (STUB 28 Nov) (`catalog` relations' `CatalogService`),
+`ParseService::new(SyntaxService::new(OperatorCatalogService::new()))`, `DescribeService::new(SyntaxService::new(OperatorCatalogService::new()))` (STUB 28 Nov); `SyntaxService` holds only its unit catalog, so each
 service owns one; no `Arc<dyn ..>`.] Before:
-Edges call `SyntaxService::new()` and pass relations' unit `CatalogService` (DOMAIN 28 Nov: no `catalog::language()`), then `CheckService::new(syntax, catalog)`,
+Edges call `SyntaxService::new(OperatorCatalogService::new())` (STUB 28 Nov) and pass relations' unit `CatalogService` (DOMAIN 28 Nov: no `catalog::language()`), then `CheckService::new(syntax, catalog)`,
 `ParseService::new(syntax)`, `DescribeService::new(syntax)`, as they do today for the first and last. The
 executor stops calling the factory (`lower.rs:27`, `query.rs:87`): it is handed a `Parse` ("only edges call
 factories"). Constructors keep main's `Arc<dyn ..>`: every call is per request (section 9), none per file or row.
@@ -379,7 +379,7 @@ Names other sheets used and no listing defined; each now has its line, all moved
   the SDK import them (benchmarks A3b). IMPORTS gains `table` (`ColumnName`, `CellKind`).
 - `QuerySpan { start: ByteOffset, end: ByteOffset }`, `ByteOffset(pub usize)` (validate B2); `Check: Send +
   Sync` (validate B5).
-- The parser names operators through `OperatorCatalog::find`/`word` on operators' unit `OperatorCatalogService`, which the stateless `SyntaxService` uses (DOMAIN 28 Nov; was `ryo_operators::OperatorName::find`/`word`) (describe adv 4; OWNER 28 Nov no Option,
+- The parser names operators through `OperatorCatalog::find`/`word` on the catalog `SyntaxService<O: OperatorCatalog>` holds as a type parameter (STUB 28 Nov, bead .110: was a fixed `OperatorCatalogService` inside the stateless `SyntaxService`; edges pass operators' unit `OperatorCatalogService`) (DOMAIN 28 Nov; was `ryo_operators::OperatorName::find`/`word`) (describe adv 4; OWNER 28 Nov no Option,
   reconcile: `find` answers `OperatorLookup::{Named(name), Unknown}`, the parser's "unknown operator" on `Unknown`, where
   `named` answered an `Option`); query_language's
   private `operator_name`/`operator_named` go.
@@ -408,7 +408,7 @@ crates/domain/idiomatic-sh-ryo-ryoql/src/
 ├── syntax.rs
 ├── syntax/
 │   ├── interface.rs              Syntax
-│   ├── service.rs                SyntaxService, impl Syntax (the winnow parsers: grammar-lists-every-parser's `parsers`)
+│   ├── service.rs                SyntaxService<O: OperatorCatalog>, impl Syntax (the winnow parsers: grammar-lists-every-parser's `parsers`; STUB 28 Nov: operator words through O)
 │   ├── service_test.rs
 │   ├── constants.rs              the GRAMMAR rows (grammar-lists-every-parser's `grammar`)
 │   ├── types.rs                  WrittenProgram, FragmentProgram, ParsedQueryBundle, Grammar, Production, ProductionForm,

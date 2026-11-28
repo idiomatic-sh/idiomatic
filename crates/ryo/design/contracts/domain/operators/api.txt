@@ -37,6 +37,7 @@ pub fn ryo_operators::prepare::interface::Prepare::prepare(&self, &ryo_operators
 # -- how it is built: an edge calls these, once --
 pub struct ryo_operators::prepare::service::PrepareService  [changed: DOMAIN 28 Nov: was `ryo_operators::PlanUseCaseImpl`; the concept's `<Dir>Service` in `prepare/service.rs`; main]
 pub fn ryo_operators::prepare::service::PrepareService::new() -> Self  [changed: DOMAIN 28 Nov: was `ryo_operators::PlanUseCaseImpl::new`; the concept's `<Dir>Service` in `prepare/service.rs`; main]
+impl ryo_operators::Prepare for ryo_operators::prepare::service::PrepareService  [changed: STUB 28 Nov: the service's impl of its interface was not listed, so nothing said `PrepareService: Prepare`; programs' `LoadService<P, L, O: Prepare + Send>` and the SDK's composition need it (E0277 in the composition probe)]
 # -- what `prepare` takes: the program the `plan` crate writes --
 pub enum ryo_operators::prepare::types::PlanInput<'p>  [changed: main's four variants (`Copy`, no lifetime); `Relation` carries this crate's number, not the catalog's `Relation`; `Tree` and `Hosted` added]
 pub enum ryo_operators::prepare::types::PlanInput::Frontier(ryo_operators::FrontierPlace)  [main]
@@ -118,6 +119,7 @@ pub fn ryo_operators::run::interface::Run::run<S: ryo_table::Tables>(&self, &ryo
 # -- how it is built: an edge calls these, once --
 pub struct ryo_operators::run::service::RunService  [changed: DOMAIN 28 Nov: was `ryo_operators::RunUseCaseImpl`; the concept's `<Dir>Service` in `run/service.rs`; main]
 pub fn ryo_operators::run::service::RunService::new() -> Self  [changed: DOMAIN 28 Nov: was `ryo_operators::RunUseCaseImpl::new`; the concept's `<Dir>Service` in `run/service.rs`; changed: main's `new(matching: Arc<dyn MatchingPort>)` loses its port: the `regex` crate is a plain dependency of the operators that search text ("we do not colocate by mechanism")]
+impl ryo_operators::Run for ryo_operators::run::service::RunService  [changed: STUB 28 Nov: the service's impl of its interface was not listed; execute's `ScanUseCaseImpl<Sc, R: Run + Send>` and the SDK's composition need `RunService: Run` (E0277 in the composition probe)]
 # -- what `prepare` takes: the program the `plan` crate writes --
 pub enum ryo_operators::run::types::RunPhase<'a>  [changed: OWNER 28 Nov no Option: was `RunPhase` (SYS 28 Nov, no lifetime) beside `PlanInputs::subjects() -> Option<&[CellWord]>`; the cross-file phase carries its admitted subjects, so a file's run has none to give and is never asked]
 pub enum ryo_operators::run::types::RunPhase::File  [new: SYS 28 Nov: a file's run (execute's inputs)]
@@ -185,6 +187,7 @@ pub fn ryo_operators::operator_catalog::interface::OperatorCatalog::word(&self, 
 # -- how it is built: an edge calls these, once --
 pub struct ryo_operators::operator_catalog::service::OperatorCatalogService  [changed: DOMAIN 28 Nov: was `ryo_operators::CatalogUseCaseImpl`; the concept's `<Dir>Service` in `operator_catalog/service.rs`; changed: tip `MetadataUseCaseImpl` in execution]
 pub fn ryo_operators::operator_catalog::service::OperatorCatalogService::new() -> Self  [changed: DOMAIN 28 Nov: was `ryo_operators::CatalogUseCaseImpl::new`; the concept's `<Dir>Service` in `operator_catalog/service.rs`; changed: same]
+impl ryo_operators::OperatorCatalog for ryo_operators::operator_catalog::service::OperatorCatalogService  [changed: STUB 28 Nov: the service's impl of its interface was not listed; plan's `LowerService<.., O: OperatorCatalog>`, ryoql's `SyntaxService<O>` and describe's `operators<C: OperatorCatalog>` factory need it (E0277 in the composition probe)]
 # -- what `prepare` takes: the program the `plan` crate writes --
 pub struct ryo_operators::operator_catalog::types::ParameterName(pub Box<str>)  [changed: SYS 28 Nov: moved here from programs (one definition): ryoql's `PlanParameter`, plan's `RuleContext.parameters`, programs, lint and the SDK all name it, and operators is the lowest crate all of them import (ryoql review, plan review, programs review V-e)]
 # -- one operator call: ONE list of the operators (replaces five) --
@@ -313,6 +316,7 @@ pub fn ryo_operators::compare::bound_comparison::value::BoundComparison::holds(&
 # -- how it is built: an edge calls these, once --
 pub struct ryo_operators::compare::service::CompareService  [changed: DOMAIN 28 Nov: was `ryo_operators::CompareUseCaseImpl`; the concept's `<Dir>Service` in `compare/service.rs`; new]
 pub fn ryo_operators::compare::service::CompareService::new() -> Self  [changed: DOMAIN 28 Nov: was `ryo_operators::CompareUseCaseImpl::new`; the concept's `<Dir>Service` in `compare/service.rs`; new]
+impl ryo_operators::Compare for ryo_operators::compare::service::CompareService  [changed: STUB 28 Nov: the service's impl of its interface was not listed; plan's `LowerService<C: Compare, ..>` needs it (E0277 in the composition probe)]
 # -- what a `where` or `extend` holds: expressions and functions --
 pub enum ryo_operators::compare::types::Comparator  [perf]
 pub enum ryo_operators::compare::types::Expression  [changed: tip `PlanExpression` (11 variants) moved and renamed; `Call` names a `Function`, never a text]

@@ -515,7 +515,13 @@ reaches interning, 28 Nov).
   is a concept under nu-hex 0.4.0: `interface.rs` named for its directory (`Words`, `Targets`, `Shapes`, `Names`, ..) whose methods are the
   module's public functions, same names, on a unit `<Dir>Service` in `service.rs`; its types and values as above. The flat re-exports
   carry the interfaces and services; the nine languages call the methods (as relations' `Terms`). The 119 author-library listing lines
-  (section 4b) are restated as those methods when this listing is regenerated at the build (DOMAIN 28 Nov).
+  (section 4b) are restated as those methods when this listing is regenerated at the build (DOMAIN 28 Nov). STUB 28 Nov (bead .110):
+  done in api.txt section 6: 14 concepts (`builders`, `decoded`, `element_reads`, `expansion_marks`, `files`, `flow`, `keys`, `names`,
+  `notes`, `project_context`, `shapes`, `symbol_table`, `targets`, `trees`), 69 methods with the tip's signatures and `&self` first,
+  explicit lifetimes where an answer borrows a parameter other than `&self`; `elements`, `expansions` and `symbols` are renamed
+  directories because their interface may not take the name of the value `Elements`, relations' `Expansions` (now re-exported for
+  the languages' `includes_expansions`) or the root `Symbols`; the tip's duplicates of root and tree types are those types; the
+  root `entry_state`, `primary_role_from_manifests`, `search_roots` are now methods; ten methods keep the tip's `Option`.
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
