@@ -60,7 +60,8 @@ One section per crate, copied from its one-page summary. My pick is in bold. Say
 ## 5. domain/operators
 
 1. Is `run` generic over the store, with the store living in the worker's buffers? **Yes**: no table type in the
-   contract, no indirect call per input, tables freed on the worker that made them.
+   contract, no indirect call per input, tables freed on the worker that made them. (DI 28 Nov: generic at the trait,
+   `Run<S>`, so no method names the store; the buffers open the store from the injected factory.)
 2. Are the two calls the whole contract, with shape, gate and screening as reads of the prepared plan? **Yes**, plus
    the catalog and one compare call for plan's kind check, which execute nothing.
 3. The `derived` crate (ordering and views for three operators). **Fold it into those operators**, carrying its three
@@ -131,7 +132,7 @@ report and kind check go (plan), `Parse` as its own concept, and who owns the re
    `execute`'s output)? **Yes**, written into the plan's import rules.
 6. Running a rule and filling facts both need the worker's memory pool. **One pool, lent back and forth**: two pools
    would split the memory budget.
-7. The scan use case holds the screen and the run as type parameters (`ScanUseCaseImpl<Sc, R>`), against Tastemaker's `use-case-ports` (a use case holds each collaborator as `Arc<dyn ..Port>`). Both are called per file and are generic over the store, so a `dyn` would put an indirect call on every cell read: about +0.7% on dagster by the table spike (spike.md:112), and perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads. **Keep the type parameters; a new version of `use-case-ports` admits a parameter bounded by a use case whose methods are generic over the store (the store is data, and data stays static).**
+7. The scan use case holds the screen and the run as type parameters, against Tastemaker's `use-case-ports` (a use case holds each collaborator as `Arc<dyn ..Port>`). Settled 28 Nov (DI, bead .114): **generic ports, per PATTERN.md** (rule 3: collaborators injected at `new` as generic parameters; this one, holding screen's service, takes one environment `ScanUseCaseImpl<E: ScanEnv>` with the store factory in it). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112), and perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it.
 
 ## 11. application/project
 
@@ -173,14 +174,15 @@ report and kind check go (plan), `Parse` as its own concept, and who owns the re
 1. The `table` crate lacked two lines the store needed: open and close a tree, and a per-worker maker. Made 28 Nov
    (owner: make it now): **the tree is `domain/tree`'s, opened by `FileTree::writer` (no port line); the per-worker
    maker is the opener closure lint and project already take (`Fn(WorkerCount) -> S`), no trait.** The store holds no
-   tree.
+   tree. DI 28 Nov (bead .114; owner: dependency injection "makes testing so much easier"): the maker part is superseded:
+   **the maker is the table's `StoreFactory`, which `Stores` implements, injected at `new`** (PATTERN.md rule 3).
 2. Who measures process memory (`MemoryPort`)? **`lint`, not the store**: the store owns one thing, tables.
 3. Where the pools live. Made 28 Nov (owner: make it now): **thread-local inside the store, as today's measured code.**
    No disk-spill store is built; the contract test takes the adapter as a parameter, as main's did.
 4. A language's file words are translated on every read today. Made 28 Nov (owner: make it now): **the `symbols`
    sheet's fix (the language writes the run's words)**, so the store drops the translation and never imports `symbols`.
-5. The store imports `scheduler`'s `WorkerCount`, one outbound crate importing another. **Allow same-layer imports
-   when there is no loop**, rather than define the count twice.
+5. The store imported `scheduler`'s `WorkerCount`, one outbound crate importing another. Settled 28 Nov (DI, bead
+   .114): **no longer asked**: `worker` takes the table's `WorkerShare`, and the store imports `table` only.
 6. Every table line rests on the speed measurement. Measured at the gate: **instructions in this crate no more than
    +0.2% on fastapi and dagster against build 139** (variant C ran: -0.068% / -0.294%, marked invalid by its noise
    bound), with `pack`/`lend` inside the same image.
@@ -248,7 +250,7 @@ report and kind check go (plan), `Parse` as its own concept, and who owns the re
    line/column helper to `execute`. **As listed; `OpenUseCase` needs your yes**, since a designed use case is folded.
 6. Warm reruns: build 139 answers a Django rerun in 68.8 ms CPU (measured 28 Nov, one worker; the stage-3 bar is 32 ms); the drafted cache measured 87 ms. Measured at the gate: **Django warm rerun no more than 69.1 ms and one edit no more than 2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars),
    with the cache replaying cross-file answers; if either is slower, the sheets change, not the bar.
-7. The lint use case keeps four type parameters (`LintUseCaseImpl<Ex, Rv, Cf, St>`: scan, receive, cross-file and the store opener) against Tastemaker's `use-case-ports`; every other collaborator is an `Arc<dyn ..Port>` now. Those four carry the store into per-file calls, are not object safe, and a `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112); perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads. **Keep them, under the same new version of `use-case-ports` as execute's decision 7.**
+7. The lint use case keeps its scan, receive and cross-file use cases generic against Tastemaker's `use-case-ports`; every other collaborator is an `Arc<dyn ..Port>`. Settled 28 Nov (DI, bead .114): **generic ports, per PATTERN.md** (rule 3, form B: one environment `LintUseCaseImpl<E: LintEnv>`; the store opener `St` goes, since the factory is injected into scan and cross-file). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112); perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it.
 
 ## 18. inbound/validate
 

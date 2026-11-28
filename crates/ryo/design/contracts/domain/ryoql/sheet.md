@@ -454,6 +454,9 @@ the front's private parts (binding, checking, expanding, linking, remapping, roo
 private functions of `check/service.rs` or, where one outgrows a file, a private sibling concept; that split is the builder's.
 Rows V21, V37, V38, V67, V74, V82 of tm-violations.md, PENDING above, are resolved by this pattern (domain-interfaces.md section 9).
 
+### 5w. Enum variants listed (ENUMS 28 Nov, bead ryo-fmx3.1.13.23.4.114)
+`ParameterType` (7) and `RefusedKind` (`Syntax`, `UnknownRelation`, `Type`, `Invalid`; `Catalog` went with `CheckError::Catalog`) list the tip's variants (2a207464c, values `query_bindings/types.rs:59`, `program/types.rs:201`). `DescribeError` is written `{}`: it has no variant on purpose, as the tip's `pub enum DescribeError {}`; `describe` cannot fail and the SDK's pinned `ryo::query::describe() -> Result<.., DescribeError>` keeps the name Tastemaker names.
+
 ## 6. Proof it brings
 - **Carried as they are:** syntax 3 tests / 28 rows and the winnow adapter's tests; catalog 3 / 3; describe 1 and its
   scenario; the front's harnesses (binding, checking 2, expanding 2, linking 2, remapping 2, rooting, validation 2,

@@ -3,11 +3,12 @@
 STATUS: drafted 28 Nov 2026, bead ryo-fmx3.1.13.23.4.107 phase A; not reviewed. Owner, 28 Nov: "i want us to have a pattern
 everywhere"; "file names are design primitives"; "sitting the logic behind an interface (trait) IS a good idea".
 Applied per crate in `domain-interfaces.md`; the spec that enforces it is drafted in `tm-entries.md` section 5.
+DI 28 Nov (bead ryo-fmx3.1.13.23.4.114): rule 3 is the injection rule (section 7), taken from di-prototype.md section 6.
 
 ## 1. The rule in four lines
 1. Logic is a **concept**: a directory holding one interface (`interface.rs`) and its implementation (`service.rs`).
 2. Every file is named by its **primitive** (the table below). Concepts, values and items are **directories**; no file carries a concept's name except Rust's module file `<dir>.rs` beside its directory, which holds only `mod` lines.
-3. Callers take an interface as a **generic parameter** (`impl Trait`, `T: Trait`), never `dyn` on a hot path, so the interface costs nothing at run time; fixtures implement the same trait for tests.
+3. **Dependencies are injected at construction** (section 7; DI 28 Nov). A service takes its long-lived collaborators in `new` and holds each as a generic parameter bounded by its interface (A); once it holds another crate's service or more than three collaborators, one environment trait `E: <Name>Env` names them (B); `dyn` only at a boundary crossed once per call or per file (C). Per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch. A method takes only the entity it acts on; only edges name concrete types; tests inject a fixture of the same interface.
 4. A domain crate is only concepts. Application, outbound and inbound crates are the same concepts plus use cases, ports and adapters (nu-hex), because they touch the outside.
 
 ## 2. The primitives (files)
@@ -81,8 +82,39 @@ Every crate also carries `idiomatic.arch/crate` and its `internal-package-allowl
 5. **Words.** No `Option`, no bare primitive, no layout word (`cols`, `cells`, `Vec<Vec<u64>>`) in any signature.
 
 ## 6. Generic, never `dyn` on a hot path
-- A caller holds an interface as a type parameter: `fn run<S: Tables>(.., buffers: &mut FileBuffers<S>, inputs: &mut impl PlanInputs, ..)`;
-  a service holds its collaborators the same way: `pub struct LowerService<C: Compare, R: Catalog, O: OperatorCatalog>`.
+- A caller holds an interface as a type parameter: `fn run(.., buffers: &mut FileBuffers<S>, inputs: &mut impl PlanInputs, ..)` on
+  `Run<S: Tables>`; a service holds its collaborators the same way: `pub struct LowerService<C: Compare, R: Catalog, O: OperatorCatalog>`.
 - `dyn` only where a sheet records the crossing as per column or per request and names it: `&mut dyn TableFill`, one call per
   filled column, at the language boundary. Everything else is static; a `dyn` reader cost +0.7% on dagster (table spike).
 - No interface method has a default body, so adding a method breaks every implementer until it answers (`no-default-trait-methods`).
+
+## 7. Injection (DI 28 Nov, bead ryo-fmx3.1.13.23.4.114; from di-prototype.md section 6)
+Owner, 28 Nov: dependency injection "makes testing so much easier"; the store must be swappable without contract changes.
+The prototype (`di-prototype/`, compile only) measured the three shapes; this is the rule it recommends, now applied to
+execute, project, screen, lint and the operators' run inputs.
+
+| form | when | how | example |
+|---|---|---|---|
+| **A** generic parameters (default) | a service with up to three long-lived collaborators, none another crate's service | each goes in at `new` and is held as a type parameter bounded by its interface; no bound on the struct, the impls state it | `CrossFileUseCaseImpl<F>::new(language, scheduler, stores: F)`, `LowerService<C, R, O>` |
+| **B** one environment trait | a service holding another crate's service, or more than three collaborators | `<Name>Env: Send + Sync` names the collaborators as associated types; the service has one parameter `E: <Name>Env`; the trait sits beside the struct it parameterises (`use_case.rs`); the edge names one marker type that implements it, a test its own | `ScanUseCaseImpl<E: ScanEnv>` (`Stores`, `Screen`, `Run`), `LintUseCaseImpl<E: LintEnv>` (`Scan`, `Receive`, `CrossFile`) |
+| **C** `dyn` | a boundary crossed once per call or per file, or a type unknown at build time | `Arc<dyn <Name>Port>` (or `&mut dyn`) | `Arc<dyn SchedulerPort>`, `Arc<dyn LanguagePort>`, `&mut dyn TableFill` |
+
+- **Per-worker state comes from a factory.** A worker's store and its dictionary layer are never held by a service and
+  never passed as an argument: the service holds a `Sync` factory (`ryo_table::StoreFactory`, injected at `new`) and makes
+  them on the worker's thread into the worker's scratch (`ScanWorkers::open(inputs, share) -> ScanScratch`,
+  `FileBuffers::open(&stores, share)`). The store asks no `Send`, so the compiler keeps it on that worker.
+- **Methods take only the entity.** A method takes what it acts on (the file, the hand-over, the run) and, on a per-worker
+  path, the worker's scratch; never a store, a factory or a dictionary layer as an argument of their own, and no method is
+  generic over the store (`scan` has no `<S: Tables>`: the store type is fixed by the factory the edge injects, `Self::Store`,
+  or by a trait's own parameter, `Run<S>`, `ReceiveUseCase<S>`). Constructors (`new`, `open`) are where dependencies go in.
+  A scratch may lend its own state to its owner (`ScanScratch::store`, `parts`).
+- **Only edges name concrete types.** `ryo_store::Stores`, the `Env` marker types and the services' concrete parameters
+  appear in the SDK's and the command line's compositions alone; a library crate never depends on an implementation of
+  its own collaborators, not even as a dev-dependency.
+- **Generic ports on hot paths.** A collaborator called per file or per cell is form A or B, never `dyn`: a `dyn TableRead`
+  cost +0.28% on fastapi and +0.67% on dagster (table spike), over the gate's +0.2%. Tastemaker's `use-case-ports` in its
+  generic form (tm-entries.md section 4: a type parameter bounded by a use-case trait or a domain interface) admits it;
+  execute's and lint's decision 7 are settled by this rule.
+- **Testing.** A test builds the service with fixtures of the same interfaces (`ScanUseCaseImpl::<TestEnv>::new(fake_screen,
+  fake_run, RecordingStores)`), opens a worker, runs the call, and reads what the fixture recorded: seven lines in the
+  prototype, the same for A and B.

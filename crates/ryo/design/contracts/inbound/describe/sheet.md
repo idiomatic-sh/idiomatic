@@ -446,6 +446,9 @@ rows V11, V23, V46-V49 FIXED; V72 is owner decision 4.
   `DescriptionService`, `impl Description for DescriptionService`), `description/types.rs`: `ColumnWords`, `RelationReadability`, `AbsenceReason`,
   `ColumnDescription`, `ColumnKind`, `LanguageDescription`, `OperatorSummary`, `RelationDescription`, `RelationSummary`, `OperatorText`, `LanguageFailure`.
 
+### 5w. Enum variants listed (ENUMS 28 Nov, bead ryo-fmx3.1.13.23.4.114)
+`ListOperatorsError` is written `{}`: no variant on purpose, as the tip's `pub enum ListOperatorsError {}` (core `list_operators/errors.rs:5`); listing the operators cannot fail, and the SDK's pinned `ryo::operator::list() -> Result<.., ListOperatorsError>` keeps its name.
+
 ## 6. Proof it brings
 
 | Proof | Source (both revisions) | Fate |

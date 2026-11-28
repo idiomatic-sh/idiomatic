@@ -30,6 +30,9 @@
 # the rest of the tree's words, one home each; `tree_write` imports them from `tree_read`.
 # Test support (not public API, under the `fixtures` feature): `tree_write/fixtures.rs`, a recording `TreeWrite` that
 # pushes each call into a list so a walk's test asserts the calls, not the columns.
+# ENUMS 28 Nov (bead ryo-fmx3.1.13.23.4.114): every enum this listing named with no variant now lists its variants,
+# taken from the code at 2a207464c (the source path and line are in each first variant's tag); payloads are named
+# (no bare primitive, no `Option`), each departure from the tip said in its tag.
 
 # ---- reading a tree (concept `tree_read/`, `interface.rs`): per node, always static (callers are generic over `impl TreeRead` or name `FileTree`) ----
 pub trait ryo_tree::tree_read::interface::TreeRead  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead`; new]
@@ -141,6 +144,10 @@ pub enum ryo_tree::tree_read::types::ElementForm  [changed: DOMAIN 28 Nov: was `
 pub enum ryo_tree::tree_read::types::ElementForm::Node  [changed: DOMAIN 28 Nov: was `ryo_tree::ElementForm::Node`; new: an element the parser opened and closed (`enter_node` .. `leave_node`); the file's nodes come before its tokens]
 pub enum ryo_tree::tree_read::types::ElementForm::Token  [changed: DOMAIN 28 Nov: was `ryo_tree::ElementForm::Token`; new: written text of the source, a leaf of any kind (`token`, `decoded_token`); a node of the same kind is not one]
 pub enum ryo_tree::tree_read::types::ElementOrigin  [changed: DOMAIN 28 Nov: was `ryo_tree::ElementOrigin`; Made 28 Nov: moved from the relations listing (held there, its adv A2); variants as the tip's (elements/types.rs): `File`, `Implied`, `Embedded { host: Position }`, `Expansion { call_site: Position, expansion: ExpansionId }`]
+pub enum ryo_tree::tree_read::types::ElementOrigin::File  [perf: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/elements/types.rs:11]
+pub enum ryo_tree::tree_read::types::ElementOrigin::Implied  [perf]
+pub enum ryo_tree::tree_read::types::ElementOrigin::Embedded { host: ryo_table::Position }  [perf]
+pub enum ryo_tree::tree_read::types::ElementOrigin::Expansion { call_site: ryo_table::Position, expansion: ryo_tree::ExpansionId }  [perf]
 pub enum ryo_tree::tree_read::types::EmbeddedMapping  [changed: DOMAIN 28 Nov: was `ryo_tree::EmbeddedMapping`; Made 28 Nov: moved from the relations listing (held there, its adv A2); named by `EmbeddedText.mapping`]
 pub enum ryo_tree::tree_read::types::EmbeddedMapping::Exact(ryo_table::Offset)  [changed: DOMAIN 28 Nov: was `ryo_tree::EmbeddedMapping::Exact`; perf]
 pub enum ryo_tree::tree_read::types::EmbeddedMapping::WholeHost  [changed: DOMAIN 28 Nov: was `ryo_tree::EmbeddedMapping::WholeHost`; perf]

@@ -493,6 +493,9 @@ crates/domain/idiomatic-sh-ryo-relations/src/
 No `errors.rs` (every lookup is total), no value directory (no type guards an invariant), no `item-trait` (the items implement
 this crate's own `RelationsItem`). The seal's compile-fail test (section 6) sits in `tests/ui/` of this crate.
 
+### 5w. Enum variants listed (ENUMS 28 Nov, bead ryo-fmx3.1.13.23.4.114)
+`AbsenceCause`, `DeclarationKind` (22), `DependencyKind`, `DependencyOrigin`, `MappingKind`, `Optionality`, `ParameterKind`, `ValueKind`, `Vocabulary` (`Open`, `Closed(WordBlock)`), `WordBlock`, `Wordness`, `Locatedness`, `Value` (`Node(NodeId)`, `Symbol(Symbol)`, `Name(Name)`, `File(FileId)`, `Span(ByteSpan)`, `Number(Integer)`, `Flag(Flag)`) and `Origin` (`Source`, `Derived(WorkerNumber)`) list the tip's variants (2a207464c, relations `src/domain/...`; path and line in each first variant's tag). The 80 column enums (`<Relation>Column`) are one template line: one unit variant per column, the row's field in UpperCamel, in the row's order (`relation_row!`); the stub check instantiates it for its sample relations.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

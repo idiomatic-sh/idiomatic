@@ -354,7 +354,11 @@ No bare primitive, `Option` or `Arc` is left in a public line (owner: "no public
 primitive, the concept and the value are directories, and each module file beside one holds `mod` lines only:
 ```
 crates/domain/idiomatic-sh-ryo-table/src/
-├── lib.rs                     `pub mod tables;` and the flat `pub use` of the 20 names on api.txt's root section
+├── lib.rs                     `pub mod tables; pub mod store_factory;` and the flat `pub use` of the 22 names on api.txt's root section
+├── store_factory.rs           `pub mod interface; pub mod types;` (DI 28 Nov, section 5j)
+├── store_factory/             contract concept: outbound/store's `Stores` implements `StoreFactory`; no service.rs
+│   ├── interface.rs           StoreFactory (`type Store: Tables`, `worker`)
+│   └── types.rs               WorkerShare
 ├── tables.rs                  `pub mod interface; pub mod types; pub mod errors; pub mod shape;` `#[cfg(feature = "fixtures")] pub mod fixtures;`
 └── tables/                    contract concept: outbound/store's `Store` implements `Tables`; no service.rs
     ├── interface.rs           Tables; its handles TableRead, ColumnRead, TableWrite, TableFill (no default bodies)
@@ -369,7 +373,7 @@ crates/domain/idiomatic-sh-ryo-table/src/
     └── fixtures/
         └── contract.rs        the cases every store runs (section 6d: 5 carried, `gather`/`append`/`matching` to write)
 ```
-Placed by the `domain-table` entry (`idiomatic.arch/domain@0.1.0`, `contracts = ["tables"]`, `item-trait = []`; tm-entries.md
+Placed by the `domain-table` entry (`idiomatic.arch/domain@0.1.0`, `contracts = ["tables"]` (DI 28 Nov: and `"store_factory"`), `item-trait = []`; tm-entries.md
 sections 2 and 5), not by nu-hex: no `inbound/`, `outbound/`, `application/` or `domain/` folder.
 
 ### 5u. Domain pattern (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107)
@@ -393,6 +397,21 @@ The crate is one contract concept, `tables/` (domain-interfaces.md section 1; PA
   (`interface.rs` + `fixtures/contract.rs`, no `service.rs`), `no-default-trait-methods`, `root-declares`,
   `no-hex-folders`, `domain-dependencies` (table depends on no crate), `io-at-boundary`, and the workspace rule
   `static-domain-interfaces` with `dyn-allowed = ["ryo_table::TableFill"]` (the one `dyn`, per filled column).
+
+### 5j. Injection (DI 28 Nov, bead ryo-fmx3.1.13.23.4.114; PATTERN.md rule 3)
+Owner, 28 Nov: dependency injection "makes testing so much easier"; the store must be swappable without contract changes. PATTERN.md rule 3: long-lived collaborators go in at `new` as generic parameters (A), one environment trait once a service holds another crate's service or more than three (B), `dyn` only at a boundary crossed once per call or file (C); per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch; a method takes only the entity; only edges name concrete types. Every changed api.txt line is tagged `[changed: DI 28 Nov: ..]` with its old text.
+
+- **A second contract concept, `store_factory/`** (`src/store_factory/interface.rs`, `src/store_factory/types.rs`; no
+  `service.rs`: outbound/store implements it). `StoreFactory: Sync` with `type Store: Tables` and
+  `worker(&self, WorkerShare) -> Self::Store`; `WorkerShare(pub Count)` is the job's active workers (the table's word,
+  since a domain crate cannot name the scheduler's `WorkerCount`). It replaces the opener closure `Fn(WorkerCount) -> S`
+  lint held and project took per call (store decision 1's "no trait", superseded).
+- **Why a trait and not the closure.** A service holding a factory names the store through it (`F::Store`), so no method
+  needs `<S: Tables>`; a test injects a fixture factory the same way (the DI prototype's `RecordingStore`, di-prototype.md
+  section 3); `Store` asks no `Send`, so the compiler keeps each store on the worker that opened it (the prototype's E0277 probe).
+- **Five interface tests** (section 5 of PATTERN.md): callers execute (`ScanEnv::Stores`), project (`CrossFileUseCaseImpl<F>`),
+  operators (`FileBuffers::open`); crossed once per job per worker; fixture: a recording factory; second backend: a columnar
+  or packed store; words: no `Option`, no bare primitive.
 
 ## 6. Proof it brings
 Short answer: **almost none carries, and the gap is the biggest risk on this sheet.** The concept's own tests

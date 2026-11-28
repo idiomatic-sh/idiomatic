@@ -23,7 +23,7 @@ pub enum ScreenTarget<'a> { Claimed(&'a ScreenLanguage<'a>), Unclaimed }
 pub trait ScreenUseCase: Send + Sync {           // ryo_screen::inbound::use_cases::screen::interface
     /// Once per file: one verdict per rule of the file, written into `verdicts`.
     fn screen<F: ScreenFile>(&self, screens: &Screens, rules: &[RuleOrdinal], file: &F,
-                                 words: &mut Dictionary, scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
+                             scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);   // DI 28 Nov: no dictionary argument
 }
 
 // What it must be handed: the file being screened (implemented by `execute`; a value trait, not a port). Per file or relation.
@@ -34,8 +34,8 @@ pub trait ScreenFile {
     fn complete(&self) -> Completeness;            // which projections the language says are complete
     fn read_in_part(&self) -> &[Relation];         // relations only partly read; never fills
     fn rows_known(&self, relation: Relation) -> RowsKnown;                         // never fills
-    fn column_into(&self, relation: Relation, column: ColumnNumber, words: &mut Dictionary,
-                   out: &mut Vec<CellWord>) -> Facts;                              // fills on first ask
+    fn column_into(&self, relation: Relation, column: ColumnNumber,
+                   out: &mut Vec<CellWord>) -> Facts;   // fills on first ask, into the worker's layer the file holds
     fn any_word(&self, relation: Relation, column: ColumnNumber,
                 test: impl FnMut(TextId) -> WordMatch) -> WordScan;                     // never fills
 }
@@ -93,6 +93,8 @@ pub struct PrepareScreensUseCaseImpl;  pub struct ScreenUseCaseImpl;   // how it
    into the plan's import rules.
 
 ## Callers to update
+
+Applied 28 Nov (DI, bead .114): execute's per-file view, which implements `ScreenFile` over the worker's scratch, holds the worker's dictionary layer; `screen` and `column_into` no longer take it (PATTERN.md rule 3: per-worker state lives in the worker's scratch).
 
 Applied 28 Nov (reconcile). programs: `reads`/`reads_unclaimed`, `input`/`input_unclaimed` (already; `FileLanguage` stays execute's, not moved to programs); language: `source_words -> SourceWords` (already); lint step 4: `prepare_unclaimed` for unclaimed files, L6 `coverage`; execute: `ScanInputs.unclaimed` from `prepare_unclaimed`, the port answering `PositionWords`/`RowsKnown`/`WordScan`.
 

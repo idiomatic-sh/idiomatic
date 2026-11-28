@@ -523,6 +523,33 @@ reaches interning, 28 Nov).
   the languages' `includes_expansions`) or the root `Symbols`; the tip's duplicates of root and tree types are those types; the
   root `entry_state`, `primary_role_from_manifests`, `search_roots` are now methods; ten methods keep the tip's `Option`.
 
+### 5v. No Option in the author library (OPTION 28 Nov, bead ryo-fmx3.1.13.23.4.114)
+Owner, 28 Nov: "optional is moronic"; "every time that you find an optional tease it apart fo more specific methods". The
+ten methods of section 6 that kept the tip's `Option` are taken apart (api.txt lines tagged `OPTION 28 Nov`):
+
+| method (tip) | answer now | the tip's `None`, named |
+|---|---|---|
+| `decoded_at`, `property_at` (decoded/service.rs:17, :23) | `DecodedText<'e>`: `Text(NameText)` | `Unrecorded` (no value at the element), `NotUtf8` (bytes not text) |
+| `first_token_text` (elements/service.rs:257) | `FirstToken`: `Text(Symbol)` | `NoToken` |
+| `push_key_word` (keys/service.rs:72) | `KeyWordPush`: `Pushed` | `IndexPartial` (no room; the index keys no class) |
+| `child_class`, `shape_class_at` (shapes/service.rs:202, :143) | `ShapeClass`: `Class(Position)` | `Unclassed` |
+| `prepare_shapes` (shapes/service.rs:63) | `PreparedShapes<'a>`: `Ready(ShapeClasses)` | `IncompleteSyntax`, `Partial` |
+| `place_of` (symbols/service.rs:100) | `PlaceLookup`: `Found(NamePlace)` | `NoCrossFilePlace`, `NoFilePlace` |
+| `text_of` (symbols/service.rs:121) | `SymbolText<'a>`: `Text(NameText)` | `NoBytes`, `NotUtf8` |
+| `search_roots` (project_context/service.rs:46) | goes (NO LONGER PUBLIC) | it only unwrapped `ProjectSearchScope`, already `Undeclared` / `Declared(roots)` |
+
+Each enum sits in its concept's `types.rs` (symbol_table gains one) and is re-exported flat. The callers are the
+languages' (languages sheet 5v). With this, no public line of any listing names `Option` (check-plain now flags it).
+
+### 5w. Enum variants listed (ENUMS 28 Nov, bead .114)
+Nineteen enums were listed bare; each lists the tip's variants now (2a207464c, path and line in its first variant's tag):
+`FieldRequest`, `NoteRequest`, `Spelling`, `SyntaxCompleteness`, `ObservedEntryState`, `PrimaryFileRole`, `ProjectError`,
+`ProjectSearchScope`, `LanguageError`, `ManifestReading`, `FixedNamesError`, `Sample`, and the library's `FlowEdgeKind`,
+`FlowStepKind`, `ShapeWord`, `Noted`, `ShapeExtent`, `ShapeStep`, `TargetReach`. Payloads are named: `Spelling::LastSegment`
+holds the new `SegmentSeparator(pub char)` (the tip's bare `char`), `LanguageError`'s reasons are `ToolMessage` (the tip's
+`String`), and `ShapeWord`'s two-word variants are struct variants (`Child { field: FieldCode, child: Position }`, `Token
+{ kind, text }`, `Property { property, text }`).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

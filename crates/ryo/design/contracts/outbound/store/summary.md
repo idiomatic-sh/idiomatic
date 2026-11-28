@@ -14,9 +14,11 @@ Everything another crate can use. Simplified from `api.txt`, which is the exact 
 are the `table` crate's; this crate implements them and adds no trait of its own.
 
 ```rust
-impl Stores {
-    pub fn new() -> Stores;                                   // once per run, at the edge
-    pub fn worker(&self, active: WorkerCount) -> Store;       // once per job per worker: its share of the pool
+impl Stores { pub fn new() -> Stores; }                     // once per run, at the edge; `Clone`: a clone shares the budget
+// DI 28 Nov: the table's factory contract; the edge injects `Stores` at `new` into scan and cross-file, which open stores.
+impl StoreFactory for Stores {
+    type Store = Store;
+    fn worker(&self, share: WorkerShare) -> Store;            // once per job per worker, on its thread: its share of the pool
 }
 // A worker's memory pool for tables. Dropping it gives the share back.
 impl Tables for Store {      // Table = WorkerTable, Reader = WorkerReader, Writer = WorkerWriter, Packed = PackedTable
@@ -53,7 +55,7 @@ threads.
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `store` may depend on exactly 2 crates (`table`, `scheduler`) plus `rustc-hash`; any other import fails to build. Which types may cross threads is checked too. | every build |
+| Rust compiler and `Cargo.toml` | `store` may depend on exactly 1 crate (`table`; DI 28 Nov: `scheduler` goes) plus `rustc-hash`; any other import fails to build. Which types may cross threads is checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-store` and `nu-hex-store` (an outbound crate imports domain crates and, if decision 5 holds, other outbound crates). | pre-commit and CI |
 | Contract tests in the crate | The store contract test every store adapter runs: rows read back, a released table is gone, a new file sees nothing of the last, a steady file loop allocates nothing. Plus main's 4 room and 7 pool rows, lent and owned columns answer alike. New: the per-worker share, free readers, a packing round trip, which types are `Send`, the layout unreachable. | `cargo test` |
@@ -64,19 +66,22 @@ threads.
 1. The `table` crate lacked two lines the store needed: open and close a tree, and a per-worker maker. Made 28 Nov
    (owner: make it now): **the tree is `domain/tree`'s, opened by `FileTree::writer` (no port line); the per-worker
    maker is the opener closure lint and project already take (`Fn(WorkerCount) -> S`), no trait.** The store holds no
-   tree.
+   tree. DI 28 Nov (bead .114; owner: dependency injection "makes testing so much easier"): the maker part is superseded:
+   **the maker is the table's `StoreFactory`, which `Stores` implements, injected at `new`** (PATTERN.md rule 3).
 2. Who measures process memory (`MemoryPort`)? **`lint`, not the store**: the store owns one thing, tables.
 3. Where the pools live. Made 28 Nov (owner: make it now): **thread-local inside the store, as today's measured code.**
    No disk-spill store is built; the contract test takes the adapter as a parameter, as main's did.
 4. A language's file words are translated on every read today. Made 28 Nov (owner: make it now): **the `symbols`
    sheet's fix (the language writes the run's words)**, so the store drops the translation and never imports `symbols`.
-5. The store imports `scheduler`'s `WorkerCount`, one outbound crate importing another. **Allow same-layer imports
-   when there is no loop**, rather than define the count twice.
+5. The store imported `scheduler`'s `WorkerCount`, one outbound crate importing another. Settled 28 Nov (DI, bead
+   .114): **no longer asked**: `worker` takes the table's `WorkerShare`, and the store imports `table` only.
 6. Every table line rests on the speed measurement. Measured at the gate: **instructions in this crate no more than
    +0.2% on fastapi and dagster against build 139** (variant C ran: -0.068% / -0.294%, marked invalid by its noise
    bound), with `pack`/`lend` inside the same image.
 
 ## Callers to update
+
+Applied 28 Nov (DI, bead .114): the SDK and the command line hand `Stores::new()` (and a clone) to `ScanUseCaseImpl::new` and `CrossFileUseCaseImpl::new`; nothing else calls `worker`.
 
 Applied 28 Nov (the split): the tree section left for `domain/tree`; the language, languages and execute name `ryo_tree::FileTree`. At the build: the `decoded_of` and `property_of` call lines in the html, python and typescript walkers and the screen's `decoded_of` read match on the enum (`domain/tree`).
 

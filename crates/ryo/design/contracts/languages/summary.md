@@ -86,6 +86,8 @@ pub fn fixtures::walking::walked_structured<W: WalkUseCase>(.., enclosing: &[Kin
 
 ## Callers to update
 
+Applied 28 Nov (OPTION, bead .114): at the build, the call sites of `decoded_at`, `property_at`, `first_token_text`, `push_key_word`, `child_class`, `prepare_shapes`, `shape_class_at`, `text_of` match the named answers, and python's project contract matches `ProjectSearchScope` itself (`search_roots` goes); sheet 5v lists each file. ENUMS: `cases::{Word, Selection}` and python's `Seen` list their variants (sheet 5w).
+
 Applied 28 Nov (reconcile). outbound/language section 4 lists `contract::conformance_with` with `FixtureText` and `FixtureRefusal`, its callback answering `Result<ConfiguredFixture, FixtureRefusal>`.
 
 Applied 28 Nov (domain reconcile): `Lookup::text`; relations' free functions are called as methods through the language's re-exported `Catalog`/`Cells`/`Terms` and their services.

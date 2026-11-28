@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """check-plain.py [CONTRACTS_DIR]: prints one line per bare primitive (str, String, the integers, the floats, bool, char,
-a tuple, &[u8]) in any public signature or field of any api.txt: owner, 28 Nov, "no public contracts have plain types".
+a tuple, &[u8]) and every `Option<..>` in any public signature or field of any api.txt: owner, 28 Nov, "no public
+contracts have plain types" and "optional is moronic" (the Option check added 28 Nov, bead ryo-fmx3.1.13.23.4.114).
 Skipped: the `# NO LONGER PUBLIC` section (to the end of the file), comment lines, the tag after two spaces and `[`, and a
 newtype definition `pub struct X(pub T)` (one field), which is where a primitive is given its name. The unit type `()` is
 not a tuple. Prints nothing and exits 0 when every listing is clean."""
@@ -9,6 +10,7 @@ ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.
 PRIM = re.compile(r"(?<![A-Za-z0-9_:])(str|String|bool|char|u8|u16|u32|u64|u128|usize|i8|i16|i32|i64|i128|isize|f32|f64)(?![A-Za-z0-9_]|::)")
 NEWTYPE = re.compile(r"^pub struct [A-Za-z0-9_:]+(<[^()]*>)?\(pub [^,()]+(\([^()]*\))?[^,()]*\)(\s+where .*)?$")
 ITEM = re.compile(r"^(pub(\([a-z ]+\))? |impl)")
+OPTION = re.compile(r"(?<![A-Za-z0-9_])(?:(?:core|std)::option::)?Option\s*<")
 
 def strip(line):
     body = line.rstrip("\n")
@@ -71,12 +73,15 @@ def check(path, rel):
         body = strip(raw)
         if not ITEM.match(body) and not re.match(r"^pub ", body): continue
         if re.match(r"^pub (use|mod) ", body): continue
-        if NEWTYPE.match(body): continue
+        if NEWTYPE.match(body):
+            if OPTION.search(body): out.append(f"{rel}:{n}: Option: {body[:160]}")
+            continue
         if re.match(r"^impl\b.*\bfor\b", body) and re.search(r"core::fmt::(Display|Debug)|Clone|Copy|Default|Drop|Eq\b|Hash\b|Ord\b|Send\b|Sync\b", body.split(" for ")[0]):
             continue
         plain = re.sub(r"\b(?:alloc|std|core)::(?:string|boxed|vec|primitive)::", "", body)
         hits = [m.group(1) for m in PRIM.finditer(plain)]
         hits += tuples(body)
+        hits += ["Option"] * bool(OPTION.search(body))
         if hits: out.append(f"{rel}:{n}: {', '.join(dict.fromkeys(hits))}: {body[:160]}")
     return out
 
@@ -86,5 +91,5 @@ for dirpath, _, files in sorted(os.walk(ROOT)):
     p = os.path.join(dirpath, "api.txt")
     lines += check(p, os.path.relpath(p, ROOT))
 for l in lines: print(l)
-print(f"check-plain: {len(lines)} lines with a bare primitive", file=sys.stderr)
+print(f"check-plain: {len(lines)} lines with a bare primitive or an Option", file=sys.stderr)
 sys.exit(1 if lines else 0)

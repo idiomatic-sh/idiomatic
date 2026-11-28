@@ -586,7 +586,7 @@ rows V1, V15, V31, V56, V57, V77 FIXED; V42 is owner decision 7.
 - **No bare bool or tuple** (V1): `EnabledRule { syntax: SyntaxGate, rows: RowKeeping, .. }`, `ScanFile.naming: ryo_language::LanguageNaming` (the language's word for the tip's `explicit` flag),
   `file_tables(.., &mut Vec<RelationTable<S>>)`, `FileAnswers.rules: Vec<RuleOutcome<S>>`, `ScanScratch::parts -> ScratchParts<'_, S>`.
 - **Behaviour values** (V77): `ScanScratch` (`open`, `close`, `store`, `symbols`, `parts`) and `FileAnswers` (`clear`).
-- **Kept against `use-case-ports`** (V42, owner decision 7): `ScanUseCaseImpl<Sc, R>` keeps its two type parameters. The screen and
+- **Kept against `use-case-ports`** (V42, owner decision 7; settled 28 Nov as generic ports, per PATTERN.md rule 3, section 5j: now `ScanUseCaseImpl<E: ScanEnv>`): `ScanUseCaseImpl<Sc, R>` kept its two type parameters. The screen and
   the run are called per file and are generic over the store `S: Tables`, so neither trait is object safe and an `Arc<dyn ..Port>`
   would need a `dyn` per cell read; the table spike computes about +0.7% on dagster for that (domain/table/spike.md:112), and perf row 39
   (native reads as columns, django 16.29 -> 13.93 CPU-s) rests on static per-cell reads.
@@ -604,6 +604,35 @@ rows V1, V15, V31, V56, V57, V77 FIXED; V42 is owner decision 7.
   `RuleOutcome`, `PartialRead`, `PartialCause`, `ProviderFault`, `ScratchParts`; values `scanning/scan_scratch.rs` + `scan_scratch/value.rs`
   + `scan_scratch/value_test.rs` (`ScanScratch`), the same for `file_answers` (`FileAnswers`) and `file_inputs` (`FileInputs`);
   `scanning/errors.rs`: `FileRefusal`.
+
+### 5j. Injection (DI 28 Nov, bead ryo-fmx3.1.13.23.4.114; PATTERN.md rule 3)
+Owner, 28 Nov: dependency injection "makes testing so much easier"; the store must be swappable without contract changes. PATTERN.md rule 3: long-lived collaborators go in at `new` as generic parameters (A), one environment trait once a service holds another crate's service or more than three (B), `dyn` only at a boundary crossed once per call or file (C); per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch; a method takes only the entity; only edges name concrete types. Every changed api.txt line is tagged `[changed: DI 28 Nov: ..]` with its old text.
+
+```
+pub trait ScanUseCase: ScanWorkers + Send + Sync {
+    fn scan<X: CrossFileSink<Self::Store>>(&self, ScanFile<'_, Self::Store>, &mut ScanScratch<'_, Self::Store>,
+                                           &mut FileAnswers<Self::Store>, &mut X) -> Result<ScanCounters, ScanError>;
+}
+pub trait ScanWorkers { type Store: Tables; fn open<'p>(&self, ScanInputs<'p>, WorkerShare) -> ScanScratch<'p, Self::Store>; }
+pub trait ScanEnv: Send + Sync {
+    type Stores: StoreFactory + Send; type Screen: ScreenUseCase; type Run: Run<<Self::Stores as StoreFactory>::Store> + Send + Sync;
+}
+impl<E: ScanEnv> ScanUseCaseImpl<E> { pub fn new(screen: E::Screen, run: E::Run, stores: E::Stores) -> Self; }
+```
+- **Form B.** The use case holds another crate's service (screen's) and the operators' run beside the factory, so its
+  collaborators are one environment `E: ScanEnv` (`src/inbound/use_cases/scan/use_case.rs`, beside the struct). The edge
+  names one marker type that implements it; a test names its own (`type Stores = RecordingStores`), as the DI
+  prototype's `TestEnv` (7 lines plus 6, di-prototype.md section 3).
+- **The factory opens the worker.** `ScanWorkers::open(&self, inputs, share)` (the use case's handle, a supertrait, so
+  `ScanUseCase` keeps one method) makes the worker's store (`E::Stores::worker(share)`), its `FileBuffers` and its
+  dictionary layer into the scratch on the worker's thread; `ScanScratch::open(ScanInputs, S)` goes, and `close(self)`
+  hands nothing back. `store()`, `symbols()` and `parts()` still lend the scratch's own state to its owner (lint makes
+  the request's host tables and reads the answers through them).
+- **No method takes a store.** `scan` loses `<S: Tables>` (the store is `Self::Store`); `ProjectTables::file_tables`
+  takes the worker's `ScanScratch` in place of `&mut S`. Every `S` left is a value's own parameter (`ScanFile<'f, S>`,
+  `FileAnswers<S>`, `RuleAnswer<S>`), fixed by the factory the edge injects.
+- **Decision 7 settled: generic ports, per PATTERN.md.** The screen and the run stay static (`use-case-ports`' generic
+  form): a `dyn` per cell read would cost about +0.7% on dagster (table spike.md:112) against perf row 39.
 
 ## 6. Proof it brings
 

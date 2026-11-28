@@ -350,6 +350,32 @@ Every line obeys the rules of tm-rules.md that reach the nine crates (one `crate
 - `src/outbound/syntax/adapters/<parser>/adapter.rs` (+ `factory.rs`): the parser library behind the walk (`client-at-adapter`).
 - `src/fixtures.rs`, `src/fixtures/*.rs` (feature `fixtures`): the test support above; `src/cases.rs`: the case-table harness.
 
+### 5v. Callers of the author library's named answers (OPTION 28 Nov, bead ryo-fmx3.1.13.23.4.114)
+The language's author library answers named enums where the tip answered `Option` (outbound/language sheet 5v). The
+languages' call sites at the tip, by `git grep` at 2a207464c, change at the build as follows:
+- python `inbound/contracts/project/contract.rs` (2 calls of `languages::search_roots(&request.search_scope)`): match
+  `ProjectSearchScope::Undeclared` / `Declared(roots)` directly (`search_roots` goes).
+- python `domain/shape_facts/service.rs` (4) and `domain/key_facts/service.rs` (1) `push_key_word`: the answer is
+  `KeyWordPush`; python ignores it today (`let _room`), which stays a `let _ =` of a named value. typescript
+  `domain/shapes/service.rs` tests `.is_none()`: now `== KeyWordPush::IndexPartial`.
+- typescript `domain/syntax/reading.rs` (`decoded_at`, `property_at`, `text_of`), rust `domain/shapes/service.rs`,
+  `numeric_literals/service.rs`, `fact_extraction/service.rs`, `relations/.../string_literal/item.rs` (`decoded_at`,
+  `property_at`): match `DecodedText::{Text, Unrecorded, NotUtf8}`; the `?` early returns become a match that
+  returns the same refusal for both non-text cases.
+- rust `domain/syntax/service.rs` (`first_token_text`): `FirstToken::{Text, NoToken}`; rust `domain/shapes/service.rs`
+  (`prepare_shapes`, `child_class`) and `relations/.../expression_shape/item.rs` (`shape_class_at`): `PreparedShapes`,
+  `ShapeClass`.
+- `text_of` in rust (`imports/service.rs`, `file_view/service.rs`), python and typescript fixtures (`fixtures/projects.rs`,
+  `file_rows_test.rs`): `SymbolText::{Text, NoBytes, NotUtf8}`.
+No listing line of the nine changes for this (their listings name none of these calls).
+
+### 5w. Enum variants listed (ENUMS 28 Nov, bead .114)
+Each language's `cases::Word` (`Succeeds`, `Refuses`, `Fails`, `Rejects`) and, in go, markdown, python, rust and toml,
+`cases::Selection` (`Matches`, `Differs`) list main's variants. python's `fixtures::walking::Seen` lists the tip's nine,
+with named payloads where the tip had bare ones: `Other(NodeId)` (was `u64`), `Text(SeenText)` (new `SeenText(pub
+String)`), `Unknown(UnknownReason)` (was `u8`), `Span(ByteSpan)` (was `(Offset, Offset)`), `Number(Integer)` (was `i64`),
+`Flag(Flag)` (was `bool`), all through `ryo_language`'s re-exports.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

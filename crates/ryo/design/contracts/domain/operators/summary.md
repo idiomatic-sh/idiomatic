@@ -24,13 +24,13 @@ fixture is a two-node `LogicalProgram` and a real `Dictionary`; a second backend
 
 ```rust
 // run/interface.rs: the second call, once per emitted node per file; PlanInputs and Resources are its handles.
-pub trait Run: Sync {
-    fn run<S: Tables>(&self, plan: &PreparedProgram, node: PlanNodeId, buffers: &mut FileBuffers<S>,
-                      inputs: &mut impl PlanInputs, resources: &mut impl Resources) -> Result<(), OperatorFault>;
+pub trait Run<S: Tables>: Sync {   // DI 28 Nov: generic at the trait; the method takes the entity, never a store
+    fn run(&self, plan: &PreparedProgram, node: PlanNodeId, buffers: &mut FileBuffers<S>,
+           inputs: &mut impl PlanInputs, resources: &mut impl Resources) -> Result<(), OperatorFault>;
 }
 pub trait PlanInputs {   // implemented by execute (a file) and project (after the last file)
     type Input<'a>: TableRead where Self: 'a;  type Tree: TreeRead;
-    fn fill(&mut self, relation: RelationInput, demand: &Demand, dictionary: &mut Dictionary);  // once per relation per file
+    fn fill(&mut self, relation: RelationInput, demand: &Demand);  // once per relation per file; the implementer holds the layer
     fn facts(&self, relation: RelationInput) -> FactRows<Self::Input<'_>>;                     // once per input per step
     fn tree(&self) -> &Self::Tree;  fn phase(&self) -> RunPhase<'_>;   // File, or AfterLastFile(AdmittedSubjects)
     fn frontier(..); fn observation(..); fn hosted(..);
@@ -71,8 +71,9 @@ impl PreparedProgram {  // read by screen, execute and programs, decided once in
     fn shape(&self, n) -> &Shape;  fn summary(&self, n) -> &StepSummary;  fn demands(&self) -> &[InputDemand];
     fn node_kind(&self, n) -> OperatorName;  fn subject_scope(&self, n) -> SubjectScope;  fn refused(&self) -> &[RuleFault]; ..
 }
-impl<S: Tables> FileBuffers<S> { fn new(store: S) -> Self; fn rows(&self, n) -> NodeRows<'_, S>; fn counts(&self) -> RunCounts;
-                                 fn ended(&mut self); fn store(&mut self) -> &mut S; fn into_store(self) -> S; }
+impl<S: Tables> FileBuffers<S> { fn open(stores: &impl StoreFactory<Store = S>, share: WorkerShare) -> Self;  // the worker's store made here
+                                 fn rows(&self, n) -> NodeRows<'_, S>; fn counts(&self) -> RunCounts;
+                                 fn ended(&mut self); fn store(&mut self) -> &mut S; }
 pub enum OperatorCall { Select(SelectArguments), Antijoin(..), Union(..), .. }   // 34 operators, typed arguments
 pub enum NodeRows<'b, S> { Materialized(S::Reader<'b>), Empty, Absent }
 pub enum SubjectScope { AllRows, AdmittedBy(ColumnNumber) }
@@ -92,8 +93,8 @@ indirect calls; no holder ever takes any of the four interfaces as `dyn`.
    plan said it needs.
 4. **One definition per operator.** Its name, arguments, columns, screening summary and code live in one item directory
    (`operator_catalog/collections/operators/<name>/`); no operator is ever chosen by matching text.
-5. **Memory stays on its worker.** Tables are made in the store handed to `FileBuffers::new` and given back by
-   `into_store`; nothing is read or kept outside the call.
+5. **Memory stays on its worker.** Tables are made in the store `FileBuffers::open` makes, on the worker's thread, from
+   the factory the opening service holds (DI 28 Nov); the store ends with the buffers; nothing is read or kept outside the call.
 
 ## How it's enforced
 
@@ -108,7 +109,8 @@ indirect calls; no holder ever takes any of the four interfaces as `dyn`.
 ## Your decisions (my pick in bold)
 
 1. Is `run` generic over the store, with the store living in the worker's buffers? **Yes**: no table type in the
-   contract, no indirect call per input, tables freed on the worker that made them.
+   contract, no indirect call per input, tables freed on the worker that made them. (DI 28 Nov: generic at the trait,
+   `Run<S>`, so no method names the store; the buffers open the store from the injected factory.)
 2. Are the two calls the whole contract, with shape, gate and screening as reads of the prepared plan? **Yes**, plus
    the catalog and one compare call for plan's kind check, which execute nothing.
 3. The `derived` crate (ordering and views for three operators). **Fold it into those operators**, carrying its three
@@ -120,6 +122,8 @@ Settled and dropped from this list: the `prepare`/`PreparedProgram` rename, `Nod
 replaced by the tree input (all made 28 Nov), and the interface names, services and catalog methods (domain pattern).
 
 ## Callers to update
+
+Applied 28 Nov (DI, bead .114): execute's `ScanEnv::Run` is `Run<<Stores as StoreFactory>::Store>`; execute and project open `FileBuffers` from the factory they hold (`FileBuffers::open(&stores, share)`); their `PlanInputs` hold the worker's dictionary layer (no argument to `fill`).
 
 Applied 28 Nov (domain reconcile): `Run`, `Prepare`, `OperatorCatalog`, `Compare` and the four `*Service`s in execute, project, describe (the factory now takes a generic `C: OperatorCatalog`, and its port gains `word`), validate, cli, sdk (re-exports `ryo::operator::{OperatorCatalog, OperatorCatalogService}`), ryoql (the parser reads words through `OperatorCatalogService`) and plan.
 

@@ -267,6 +267,9 @@ crates/domain/idiomatic-sh-ryo-tree/src/
 ```
 No `inbound/`, `outbound/`, `application/` or `domain/` folder (`no-hex-folders`); no `errors.rs` (nothing fails).
 
+### 5w. Enum variants listed (ENUMS 28 Nov, bead ryo-fmx3.1.13.23.4.114)
+`ElementOrigin` lists the tip's four variants (2a207464c, relations `src/domain/elements/types.rs:11`): `File`, `Implied`, `Embedded { host: Position }`, `Expansion { call_site: Position, expansion: ExpansionId }`.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

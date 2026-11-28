@@ -227,7 +227,7 @@ pub use ryo::relation::UnknownName = ryo_relations::UnknownName  [changed: ADV: 
 # ryo_corpus::{outbound::corpus::factory::{ignore, memory}, outbound::path_globs::factory::globset, PathGlobsPort, PathGlobsError, Glob,
 #   ExecutablePermission, CorpusListing, CorpusFile, SkippedDirectories, FileSize}                            outbound/corpus
 # ryo_cache::{CachePort, outbound::cache::factory::{discard, file}, CacheLocation, CacheDirectory, BuildIdentity}   outbound/cache
-# ryo_store::{Stores, Store}: `Stores::new()`, `Stores::worker(WorkerCount)`                                   outbound/store
+# ryo_store::{Stores, Store}: `Stores::new()`, handed to the scan's and the cross-file's `new` (DI 28 Nov: the `StoreFactory`; no `worker` call here)                                   outbound/store
 # ryo_scheduler::{SchedulerPort, outbound::scheduler::factory::{rayon, rayon_over}, WorkerCount, WorkersAsked, workers_to_start}
 #                                                                                                             outbound/scheduler (held as `Arc<dyn SchedulerPort>`)
 # TM 28 Nov (bead .104): moved out of the public listing

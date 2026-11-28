@@ -19,14 +19,17 @@ pub trait ProjectPopulationUseCase: Send + Sync {
     /// Once per project per run, before the first file: the project's own facts, lent to each file's visit.
     fn project_population<'a>(&'a self, programs: &'a Programs, inputs: ProjectInputs<'a>) -> ProjectPopulation<'a>;
 }
-pub trait ReceiveUseCase: Send + Sync {
-    /// Once per file, after `scan`: pack what the file sent and keep it in the worker's hand-over.
-    fn receive<S: Tables>(&self, file: FileHandover<'_, S>, store: &mut S, words: &impl Lookup);
+// DI 28 Nov (PATTERN.md rule 3): no method takes a store or is generic over one.
+pub trait ReceiveUseCase<S: Tables>: Send + Sync {
+    /// Once per file, after `scan`: pack what the file sent into the worker's store and keep it in its hand-over.
+    fn receive(&self, file: FileHandover<'_, S>, scratch: &mut ScanScratch<'_, S>);   // the worker's scratch: store and layer
 }
 pub trait CrossFileUseCase: Send + Sync {
-    /// Once per run, after the last file: run every request's cross-file rules over all the hand-overs.
-    fn cross_file<S: Tables, St: Fn(WorkerCount) -> S + Sync>(&self, run: CrossFileRun<'_, S>, handed: Handovers<S>,
-                                                           stores: &St) -> Result<CrossFileAnswers<S>, CrossFileError>;
+    type Store: Tables;   // the store of the factory injected at `new`
+    /// Once per run, after the last file: run every request's cross-file rules over all the hand-overs; each job
+    /// opens its own stores from that factory, on its own thread.
+    fn cross_file(&self, run: CrossFileRun<'_, Self::Store>, handed: Handovers<Self::Store>)
+        -> Result<CrossFileAnswers<Self::Store>, CrossFileError>;
 }
 
 // The hand-over: one per worker; one intake per file, given to execute's `scan` as its `CrossFileSink`.
@@ -38,8 +41,8 @@ pub struct Handovers<S>(pub Vec<Handover<S>>);
 impl<S: Tables> ryo_execute::ProjectTables<S> for ProjectPopulation<'_> { /* file_tables */ }
 impl ProjectPopulation<'_> { pub fn per_file(&self, rule: RuleOrdinal) -> ProjectReach; }   // PerFile | WholeProject
 
-// How an edge builds it, once: the language (project facts) and the scheduler (cross-file jobs).
-impl CrossFileUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>, scheduler: Arc<dyn SchedulerPort>) -> Self; }
+// How an edge builds it, once: the language (project facts), the scheduler (cross-file jobs) and the store factory.
+impl<F: StoreFactory> CrossFileUseCaseImpl<F> { pub fn new(language: Arc<dyn LanguagePort>, scheduler: Arc<dyn SchedulerPort>, stores: F) -> Self; }
 impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) -> Self; }   impl ReceiveUseCaseImpl { pub fn new() -> Self; }
 
 // What goes in.
@@ -101,6 +104,8 @@ pub enum CrossFileError { WorkersFailed }
    make it now): **not carried**; no listing has a line for it.
 
 ## Callers to update
+
+Applied 28 Nov (DI, bead .114): lint calls `receive(handover, &mut scratch)` and `cross_file(run, handovers)` (no store, no opener); execute's `ProjectTables::file_tables` hands the worker's `ScanScratch`; the SDK and the command line pass a clone of their `Stores` to `CrossFileUseCaseImpl::new`.
 
 Applied 28 Nov (reconcile). lint steps 6-7: `Handover::file()` handed to `scan` as its `CrossFileSink`, then `receive(handover, store, words)`; `CrossFileRequest` with `RequestProject`/`RequestFile`; `observe` always given. corpus 5b: the bridge over every request's corpus value is its `FileProject` (no memo-less second one). execute sheet: `CrossFileSink`/`FileHandover` throughout. screen: `CrossFileSink::none` (already).
 

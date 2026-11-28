@@ -447,6 +447,16 @@ rows V3, V17, V33, V52, V58, V79 of tm-violations.md.
   for `screen_scratch` (`ScreenScratch`) and `screens` (`Screens`).
 - No error type: neither use case can fail (no `errors.rs`).
 
+### 5j. Injection (DI 28 Nov, bead ryo-fmx3.1.13.23.4.114; PATTERN.md rule 3)
+Owner, 28 Nov: dependency injection "makes testing so much easier"; the store must be swappable without contract changes. PATTERN.md rule 3: long-lived collaborators go in at `new` as generic parameters (A), one environment trait once a service holds another crate's service or more than three (B), `dyn` only at a boundary crossed once per call or file (C); per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch; a method takes only the entity; only edges name concrete types. Every changed api.txt line is tagged `[changed: DI 28 Nov: ..]` with its old text.
+
+- Screen never took a store. It took the worker's dictionary layer as an argument (`screen(.., &mut Dictionary, ..)`,
+  `ScreenFile::column_into(.., &mut Dictionary, ..)`, the ADV correction that threaded it as the tip threads `&mut FileWords`).
+  Under rule 3 that layer is per-worker state in the worker's scratch: execute's per-file view, which implements
+  `ScreenFile` over the scratch and already fills on first use behind `&self`, holds it and interns into it. Both
+  arguments go; the copy-out per column (`column_into` into the screen's own buffer) stays, so no reader is lent while a
+  fill writes (spike F3).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

@@ -655,6 +655,25 @@ Applied from domain-interfaces.md section 5 and `PATTERN.md`; the listing's chan
   `O: Prepare`, plan's `O: OperatorCatalog`, `C: Compare`); `static-domain-interfaces` refuses a `dyn` of any of them. The
   one `dyn` of a catalog today, describe's `Box<dyn ryo_operators::CatalogUseCase>`, is now a generic `C: OperatorCatalog` (applied 28 Nov, describe sheet 5u).
 
+### 5j. Injection (DI 28 Nov, bead ryo-fmx3.1.13.23.4.114; PATTERN.md rule 3)
+Owner, 28 Nov: dependency injection "makes testing so much easier"; the store must be swappable without contract changes. PATTERN.md rule 3: long-lived collaborators go in at `new` as generic parameters (A), one environment trait once a service holds another crate's service or more than three (B), `dyn` only at a boundary crossed once per call or file (C); per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch; a method takes only the entity; only edges name concrete types. Every changed api.txt line is tagged `[changed: DI 28 Nov: ..]` with its old text.
+
+- `Run<S: Tables>: Sync` is generic at the trait; `run(&self, &PreparedProgram, PlanNodeId, &mut FileBuffers<S>, &mut impl
+  PlanInputs, &mut impl Resources)` has no method-level `<S>`; `impl<S: Tables> Run<S> for RunService` (still a unit service).
+- `FileBuffers::open(&impl StoreFactory<Store = S>, WorkerShare) -> Self` makes the worker's store on its thread from the
+  factory the opening service holds (execute's scan, project's cross-file); `FileBuffers::new(S)` and `into_store` go (NO
+  LONGER PUBLIC): the store ends with the buffers, on the worker that made them.
+- `PlanInputs::fill(&mut self, RelationInput, &Demand)` no longer takes `&mut Dictionary`: the worker's layer is per-worker
+  state its implementer holds (execute's per-file inputs over the scratch; project's phase inputs); `Resources::symbols`
+  lends the same layer to the operators that intern.
+
+### 5w. Enum variants listed (ENUMS 28 Nov, bead .114)
+`Comparator` (6), `PlanConstant` (5) and `PlanNumber` (2) list the tip's variants (2a207464c,
+`values/src/domain/finish_plans/expressions/types.rs:144, :190, :244`). Their payloads add four types the listing lacked:
+`ConstantEntry { key: ConstantEntryKey, value: PlanConstant }`, `ConstantEntryKey(pub Box<str>)`, `WholeNumber(pub i64)`
+(the tip's `plan_parts::types::WholeNumber`, moved beside it) and `FractionNumber(pub u64)` (a fraction's bits).
+`PlanConstant::Absent` is the tip's named case for a parameter its caller did not give, not an `Option`.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

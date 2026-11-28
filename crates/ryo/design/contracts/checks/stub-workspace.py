@@ -15,7 +15,7 @@ methods copied (the listings do not repeat them); an associated type is never in
 Notation only (not contract defects, normalised here): rustdoc's canonical paths (`alloc::vec::Vec`,
 `core::ops::function::Fn`, `std::sync::mutex::Mutex`, `rayon_core::thread_pool::ThreadPool`); parameter names (the
 listings give types only); the impl generics a listing leaves implicit (`impl Debug for X<A, B>` -> `impl<A, B>`); the
-collection templates (`<module>`, `<Relation>`, `<relation>`, `<Variant>`, `<manifest relation>`), instantiated with
+collection templates (`<module>`, `<Relation>`, `<relation>`, `<Variant>`, `<Column>`, `<manifest relation>`), instantiated with
 the sample relations SAMPLES; a name of another crate reached through a dependency's root re-export (`ryo_tree::FileTree`
 written in a language crate, which imports only `ryo_language`, becomes `ryo_language::FileTree`).
 The SDK stub's test target also holds COMPOSITION: the SDK's wiring (sheet 5a) as types, each bound it needs asserted.
@@ -274,11 +274,14 @@ def expand_templates(c, n, b):
     if "Fillers::<relation>" in b:
         mod, item = FILLED_SAMPLE
         return [(n, b.replace("<relation>", mod).replace("Rows<Row>", f"Rows<ryo_relations::{mod}::{item}Row>"))]
-    if not re.search(r"<module>|<Relation>|<relation>|<Variant>", b): return [(n, b)]
+    if not re.search(r"<module>|<Relation>|<relation>|<Variant>|<Column>", b): return [(n, b)]
     out = []
     for mod, item in SAMPLES:
         x = b.replace("<module>", mod).replace("<Relation>", item).replace("<relation>", mod).replace("<Variant>", item)
         x = x.replace("{ one pub field per column }", "{ pub parent: ryo_relations::NodeId, pub child: ryo_relations::NodeId }")
+        if "<Column>" in x:   # the column enum's one variant per column (ENUMS 28 Nov): the sample row's two columns
+            out += [(n, x.replace("<Column>", col)) for col in ("Parent", "Child")]
+            continue
         out.append((n, x))
     return out
 
@@ -875,22 +878,38 @@ def write(crates):
 # The SDK's composition (edges/sdk sheet 5a, `Linter::new`), as a type-level probe in the SDK stub's test target: each
 # use case and service wired from the listings' types, each bound the composing call needs asserted. Bodies are never run.
 COMPOSITION = """//! The SDK's composition (sheet 5a) as types: each bound `Linter::new` and the query/validate calls need, asserted.
+//! DI 28 Nov (bead .114, PATTERN.md rule 3): the store factory (`ryo_store::Stores`) goes in at `new` (scan, cross-file);
+//! the scan and lint use cases take one environment each (form B), named here, at the edge, as the SDK names them.
 type Syn = ryo_ryoql::SyntaxService<ryo_operators::OperatorCatalogService>;
 type Ld = ryo_programs::LoadService<ryo_ryoql::ParseService<Syn>, Lw, ryo_operators::PrepareService>;
 type Lw = ryo_plan::LowerService<ryo_operators::CompareService, ryo_relations::CatalogService, ryo_operators::OperatorCatalogService>;
 type Ck = ryo_ryoql::CheckService<Syn, ryo_relations::CatalogService>;
-type Ex = ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl<ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl, ryo_operators::RunService>;
+type Stores = ryo_store::Stores;
+type Store = ryo_store::Store;
+struct ScanEnv;
+impl ryo_execute::inbound::use_cases::scan::use_case::ScanEnv for ScanEnv {
+    type Stores = Stores;
+    type Screen = ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl;
+    type Run = ryo_operators::RunService;
+}
+type Ex = ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl<ScanEnv>;
 type Rv = ryo_project::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl;
-type Cf = ryo_project::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl;
-type St = Box<dyn Fn(ryo_scheduler::WorkerCount) -> ryo_store::Store + Send + Sync>;
-type Lint = ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<Ex, Rv, Cf, St>;
+type Cf = ryo_project::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl<Stores>;
+struct LintEnv;
+impl ryo_lint::inbound::use_cases::lint::use_case::LintEnv for LintEnv {
+    type Scan = Ex;
+    type Receive = Rv;
+    type CrossFile = Cf;
+}
+type Lint = ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<LintEnv>;
 fn lint<T: ryo_lint::inbound::use_cases::lint::interface::LintUseCase>() {}
 fn load<T: ryo_programs::Load + 'static>() {}
 fn lower<T: ryo_plan::Lower + 'static>() {}
 fn check<T: ryo_ryoql::Check + 'static>() {}
 fn describe<T: ryo_ryoql::Describe>() {}
-fn scan<T: ryo_execute::inbound::use_cases::scan::interface::ScanUseCase>() {}
+fn scan<T: ryo_execute::inbound::use_cases::scan::interface::ScanUseCase<Store = Store>>() {}
 fn tables<T: ryo_table::Tables>() {}
+fn factory<T: ryo_table::StoreFactory<Store = Store> + Clone + Send + Sync>() {}
 fn operators<T: ryo_operators::OperatorCatalog + Send + Sync + 'static>() {}
 fn shared<T: Send + Sync>() {}
 fn describe_operator<T: ryo_describe::inbound::use_cases::describe_operator::interface::DescribeOperatorUseCase>() {}
@@ -898,37 +917,51 @@ fn describe_relation<T: ryo_describe::inbound::use_cases::describe_relation::int
 fn list_operators<T: ryo_describe::inbound::use_cases::list_operators::interface::ListOperatorsUseCase>() {}
 fn list_relations<T: ryo_describe::inbound::use_cases::list_relations::interface::ListRelationsUseCase>() {}
 fn validate<T: ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase>() {}
-type Store = ryo_store::Store;
-// lint's per-file and cross-file calls, as its use case makes them: scan with project's hand-over as the sink, then
-// receive and the cross-file run over the same store type
-fn per_file(ex: &Ex, file: ryo_execute::ScanFile<'_, Store>, scratch: &mut ryo_execute::ScanScratch<'_, Store>,
+// the edge's wiring: the factory handed to the two use cases that open worker stores, at `new`
+fn wire(screen: ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl, languages: std::sync::Arc<dyn ryo_language::LanguagePort>,
+        scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>) -> (Ex, Cf) {
+    let stores = ryo_store::Stores::new();
+    let scan = Ex::new(screen, ryo_operators::RunService::new(), stores.clone());
+    let cross_file = Cf::new(languages, scheduler, stores);
+    (scan, cross_file)
+}
+// lint's per-worker and per-file calls, as its use case makes them: open the worker's scratch from the injected factory,
+// scan with project's hand-over as the sink, then receive into the same scratch; after the last file the cross-file run
+fn per_worker(ex: &Ex, inputs: ryo_execute::ScanInputs<'_>, share: ryo_table::WorkerShare) {
+    use ryo_execute::inbound::use_cases::scan::interface::ScanWorkers as _;
+    let scratch: ryo_execute::ScanScratch<'_, Store> = ex.open(inputs, share);
+    scratch.close();
+}
+fn per_file(ex: &Ex, rv: &Rv, file: ryo_execute::ScanFile<'_, Store>, scratch: &mut ryo_execute::ScanScratch<'_, Store>,
             answers: &mut ryo_execute::FileAnswers<Store>, handover: &mut ryo_project::Handover<Store>) {
     use ryo_execute::inbound::use_cases::scan::interface::ScanUseCase as _;
+    use ryo_project::inbound::use_cases::receive::interface::ReceiveUseCase as _;
     let mut sink = handover.file();
     let _counters = ex.scan(file, scratch, answers, &mut sink);
+    rv.receive(sink, scratch);
 }
-fn receive(rv: &Rv, handover: ryo_project::FileHandover<'_, Store>, store: &mut Store, programs: &ryo_programs::Programs) {
-    use ryo_project::inbound::use_cases::receive::interface::ReceiveUseCase as _;
-    rv.receive(handover, store, programs.symbols());
-}
-fn cross(cf: &Cf, run: ryo_project::CrossFileRun<'_, Store>, handovers: ryo_project::Handovers<Store>, stores: &St) {
+fn cross(cf: &Cf, run: ryo_project::CrossFileRun<'_, Store>, handovers: ryo_project::Handovers<Store>) {
     use ryo_project::inbound::use_cases::cross_file::interface::CrossFileUseCase as _;
-    let _answers = cf.cross_file(run, handovers, stores);
+    let _answers = cf.cross_file(run, handovers);
 }
 #[test]
 fn the_composition_type_checks() {
-    let _per_file: fn(&Ex, ryo_execute::ScanFile<'_, Store>, &mut ryo_execute::ScanScratch<'_, Store>, &mut ryo_execute::FileAnswers<Store>, &mut ryo_project::Handover<Store>) = per_file;
-    let _receive: fn(&Rv, ryo_project::FileHandover<'_, Store>, &mut Store, &ryo_programs::Programs) = receive;
-    let _cross: fn(&Cf, ryo_project::CrossFileRun<'_, Store>, ryo_project::Handovers<Store>, &St) = cross;
+    let _wire: fn(ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl, std::sync::Arc<dyn ryo_language::LanguagePort>, std::sync::Arc<dyn ryo_scheduler::SchedulerPort>) -> (Ex, Cf) = wire;
+    let _per_worker: fn(&Ex, ryo_execute::ScanInputs<'_>, ryo_table::WorkerShare) = per_worker;
+    let _per_file: fn(&Ex, &Rv, ryo_execute::ScanFile<'_, Store>, &mut ryo_execute::ScanScratch<'_, Store>, &mut ryo_execute::FileAnswers<Store>, &mut ryo_project::Handover<Store>) = per_file;
+    let _cross: fn(&Cf, ryo_project::CrossFileRun<'_, Store>, ryo_project::Handovers<Store>) = cross;
     lint::<Lint>();
     load::<Ld>();
     lower::<Lw>();
     check::<Ck>();
     describe::<ryo_ryoql::DescribeService<Syn>>();
     scan::<Ex>();
-    tables::<ryo_store::Store>();
+    tables::<Store>();
+    factory::<Stores>();
     operators::<ryo_operators::OperatorCatalogService>();
     shared::<Lint>();
+    shared::<Ex>();
+    shared::<Cf>();
     describe_operator::<ryo_describe::inbound::use_cases::describe_operator::use_case::DescribeOperatorUseCaseImpl>();
     describe_relation::<ryo_describe::inbound::use_cases::describe_relation::use_case::DescribeRelationUseCaseImpl>();
     list_operators::<ryo_describe::inbound::use_cases::list_operators::use_case::ListOperatorsUseCaseImpl>();

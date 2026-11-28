@@ -366,6 +366,16 @@ store listing has no `Option` in a public line.
   fixture = the table contract's reference store, which `fixtures/contract.rs` runs beside this one; second backend = the packed
   read-only form (`PackedTable`); no `Option`, no bare primitive.
 
+### 5j. Injection (DI 28 Nov, bead ryo-fmx3.1.13.23.4.114; PATTERN.md rule 3)
+Owner, 28 Nov: dependency injection "makes testing so much easier"; the store must be swappable without contract changes. PATTERN.md rule 3: long-lived collaborators go in at `new` as generic parameters (A), one environment trait once a service holds another crate's service or more than three (B), `dyn` only at a boundary crossed once per call or file (C); per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch; a method takes only the entity; only edges name concrete types. Every changed api.txt line is tagged `[changed: DI 28 Nov: ..]` with its old text.
+
+- `impl ryo_table::StoreFactory for Stores` (`type Store = Store`): `worker(&self, ryo_table::WorkerShare) -> Store`
+  replaces the inherent `worker(&self, ryo_scheduler::WorkerCount)`; the share is still the job's active workers (store adv
+  S3, perf row 54), now in the table's word.
+- `impl Clone for Stores`: two services hold the factory (execute's scan and project's cross-file); a clone shares the
+  one run budget and its pools, never a second budget.
+- The imports are `table` alone (section 9): the scheduler was imported for `WorkerCount` alone (decision 6 is no longer asked).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
@@ -419,9 +429,9 @@ store, symbols and execute unless decision 5 removes it.
 | the facts bench (main only: `execution_runtime/benches/performance/facts/bench.rs`, `read_keep_and_finish`, 113 lines) | main's store adapters back to back (memory, spill in a directory, spill in the temporary one): two workers fill a few files, keep words, finish | gone at the tip (`861c7de10e`). **Restored** as the store's bench: two workers fill, read, release and pack a few files' tables through `Stores`/`Store`; with a spill adapter (decision 3) it again chooses the fastest by measurement. It times the store alone, which nothing at the tip does |
 
 ## 9. Checks
-IMPORTS: table, scheduler
+IMPORTS: table
 CROSSED: per cell
-(`scheduler` is outbound to outbound: decision 6. No `symbols`: decision 5, Made 28 Nov.)
+(DI 28 Nov, bead .114: `scheduler` goes: `Stores::worker` takes the table's `WorkerShare` (it implements `ryo_table::StoreFactory`), so decision 6 (the same-layer import) is no longer asked. No `symbols`: decision 5, Made 28 Nov.)
 - **Directions.** outbound imports domain and outbound: `table` (the traits it implements and their types) and
   `scheduler` (`WorkerCount`, `pub struct WorkerCount(pub u32);`
   `@2a207464c:crates/ryo/crates/core/src/outbound/scheduler/types.rs:14`, the scheduler's word for the count; the

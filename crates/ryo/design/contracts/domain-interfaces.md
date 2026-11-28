@@ -39,12 +39,13 @@ rename their imports and bounds only; no signature of theirs changes shape. Two 
 `pub use ryo_symbols::{DictionaryUseCase, InternUseCase}` becomes `pub use ryo_symbols::{Intern, Lookup}` (V27, V30), and
 the SDK's `reexports` list is regenerated from the edited listings.
 
-## 1. domain/table (one contract concept)
+## 1. domain/table (two contract concepts: `tables`, and `store_factory` since DI 28 Nov)
 
 ```
 src/
 ├── lib.rs
 ├── tables.rs
+├── store_factory/                contract (DI 28 Nov, bead .114, PATTERN.md section 7): `StoreFactory` (`type Store: Tables`, `worker(WorkerShare)`), implemented by outbound/store's Stores; no service.rs
 └── tables/                       contract: implemented by outbound/store's Store; no service.rs
     ├── interface.rs              Tables; handles TableRead, ColumnRead, TableWrite, TableFill
     ├── types.rs                  ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, Half, NameText, Offset,

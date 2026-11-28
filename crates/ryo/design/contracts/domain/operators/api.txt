@@ -19,6 +19,12 @@
 # Option": `named` -> `find -> OperatorLookup`, `subjects` folded into `RunPhase::AfterLastFile(AdmittedSubjects)`,
 # `subject` -> `subject_scope -> SubjectScope`, `node_kind` answers `OperatorName`.
 # TM 28 Nov (bead .104): no bare primitive, tuple or `Arc` in a public line: `StepCount` is defined here (plan and execute name it here), `OperatorWord` is an operator's written word, the three tuples of `PreparedProgram` are `InputDemand` and `RuleFault`, `OperatorCall::Rows` holds the opaque `SharedRows`. The use-case and placement rows are settled by DOMAIN 28 Nov below.
+# ENUMS 28 Nov (bead ryo-fmx3.1.13.23.4.114): every enum this listing named with no variant now lists its variants,
+# taken from the code at 2a207464c (the source path and line are in each first variant's tag); payloads are named
+# (no bare primitive, no `Option`), each departure from the tip said in its tag.
+# DI 28 Nov (bead .114, PATTERN.md rule 3): the run's inputs take no store: `Run<S>` is generic at the trait (no method-level `<S: Tables>`),
+# `FileBuffers::open` makes the worker's store from the injected factory (`into_store` goes), and `PlanInputs::fill` no longer
+# takes the worker's dictionary layer (its implementer holds it).
 
 # DOMAIN 28 Nov (bead ryo-fmx3.1.13.23.4.107 phase B; domain-interfaces.md section 5, PATTERN.md): four concepts, each a
 # directory with one interface (`interface.rs`) and its service (`service.rs`): `prepare/` (`Prepare`), `run/` (`Run`, with its
@@ -114,12 +120,12 @@ pub struct ryo_operators::prepare::types::StepSummary { pub gate: ryo_operators:
 
 # ======== run/ : the second call, once per node per file; its handles, its buffers, what it is handed ========
 # -- the two calls --
-pub trait ryo_operators::run::interface::Run: Sync  [changed: DOMAIN 28 Nov: was `ryo_operators::RunUseCase`; named for `run/` (kind-suffix 0.2.0; V18); main]
-pub fn ryo_operators::run::interface::Run::run<S: ryo_table::Tables>(&self, &ryo_operators::PreparedProgram, ryo_operators::PlanNodeId, &mut ryo_operators::FileBuffers<S>, &mut impl ryo_operators::PlanInputs, &mut impl ryo_operators::Resources) -> Result<(), ryo_operators::OperatorFault>  [changed: DOMAIN 28 Nov: was `ryo_operators::RunUseCase::run`; named for `run/` (kind-suffix 0.2.0; V18); was `TablePort` -> `ryo_table::Tables` (table's rename); changed: ADV 28 Nov: main's `&mut FileBuffers, &dyn PlanInputs, &mut dyn Resources` become generic (no `dyn` on the hot path), the buffers carry the worker's store, and the inputs are `&mut` so `run` can fill a relation on first use (`PlanInputs::fill`) before a kernel reads it; it still pulls: it makes only what `node` reads, every producer of a node before that node's kernel (gate input first, re-checking the `Gate` after each), and stops at the first empty gate]
+pub trait ryo_operators::run::interface::Run<S: ryo_table::Tables>: Sync  [changed: DI 28 Nov (bead .114, PATTERN.md rule 3): generic over the store at the trait, not the method: `run` takes the file's buffers (which hold the worker's store) and names no store of its own; `RunService` implements it for every store; was `pub trait ryo_operators::run::interface::Run: Sync`; before: changed: DOMAIN 28 Nov: was `ryo_operators::RunUseCase`; named for `run/` (kind-suffix 0.2.0; V18); main]
+pub fn ryo_operators::run::interface::Run::run(&self, &ryo_operators::PreparedProgram, ryo_operators::PlanNodeId, &mut ryo_operators::FileBuffers<S>, &mut impl ryo_operators::PlanInputs, &mut impl ryo_operators::Resources) -> Result<(), ryo_operators::OperatorFault>  [changed: DI 28 Nov (bead .114, PATTERN.md rule 3): no method-level `<S: Tables>`: `S` is `Run<S>`'s; the inputs are the entity (the program, the node, the file's buffers, the file's inputs and resources); was `pub fn ryo_operators::run::interface::Run::run<S: ryo_table::Tables>(&self, &ryo_operators::PreparedProgram, ryo_operators::PlanNodeId, &mut ryo_operators::FileBuffers<S>, &mut impl ryo_operators::PlanInputs, &mut impl ryo_operators::Resources) -> Result<(), ryo_operators::OperatorFault>`; before: changed: DOMAIN 28 Nov: was `ryo_operators::RunUseCase::run`; named for `run/` (kind-suffix 0.2.0; V18); was `TablePort` -> `ryo_table::Tables` (table's rename); changed: ADV 28 Nov: main's `&mut FileBuffers, &dyn PlanInputs, &mut dyn Resources` become generic (no `dyn` on the hot path), the buffers carry the worker's store, and the inputs are `&mut` so `run` can fill a relation on first use (`PlanInputs::fill`) before a kernel reads it; it still pulls: it makes only what `node` reads, every producer of a node before that node's kernel (gate input first, re-checking the `Gate` after each), and stops at the first empty gate]
 # -- how it is built: an edge calls these, once --
 pub struct ryo_operators::run::service::RunService  [changed: DOMAIN 28 Nov: was `ryo_operators::RunUseCaseImpl`; the concept's `<Dir>Service` in `run/service.rs`; main]
 pub fn ryo_operators::run::service::RunService::new() -> Self  [changed: DOMAIN 28 Nov: was `ryo_operators::RunUseCaseImpl::new`; the concept's `<Dir>Service` in `run/service.rs`; changed: main's `new(matching: Arc<dyn MatchingPort>)` loses its port: the `regex` crate is a plain dependency of the operators that search text ("we do not colocate by mechanism")]
-impl ryo_operators::Run for ryo_operators::run::service::RunService  [changed: STUB 28 Nov: the service's impl of its interface was not listed; execute's `ScanUseCaseImpl<Sc, R: Run + Send>` and the SDK's composition need `RunService: Run` (E0277 in the composition probe)]
+impl<S: ryo_table::Tables> ryo_operators::Run<S> for ryo_operators::run::service::RunService  [changed: DI 28 Nov (bead .114, PATTERN.md rule 3): `RunService` stays a unit service and runs over any store; was `impl ryo_operators::Run for ryo_operators::run::service::RunService`; before: changed: STUB 28 Nov: the service's impl of its interface was not listed; execute's `ScanUseCaseImpl<Sc, R: Run + Send>` and the SDK's composition need `RunService: Run` (E0277 in the composition probe)]
 # -- what `prepare` takes: the program the `plan` crate writes --
 pub enum ryo_operators::run::types::RunPhase<'a>  [changed: OWNER 28 Nov no Option: was `RunPhase` (SYS 28 Nov, no lifetime) beside `PlanInputs::subjects() -> Option<&[CellWord]>`; the cross-file phase carries its admitted subjects, so a file's run has none to give and is never asked]
 pub enum ryo_operators::run::types::RunPhase::File  [new: SYS 28 Nov: a file's run (execute's inputs)]
@@ -132,7 +138,7 @@ pub trait ryo_operators::run::interface::PlanInputs  [main]
 pub type ryo_operators::run::interface::PlanInputs::Input<'a>: ryo_table::TableRead where Self: 'a  [new: SYS 28 Nov: renamed from `Rows` (shared vocabulary B2), so `Rows` stays the relations trait; a lent relation, a carried input and a host's rows are all read through one table contract; the reader is the implementor's]
 pub type ryo_operators::run::interface::PlanInputs::Tree: ryo_tree::TreeRead  [new]
 pub fn ryo_operators::run::interface::PlanInputs::facts(&self, ryo_operators::RelationInput) -> ryo_operators::FactRows<Self::Input<'_>>  [changed: ADV 28 Nov: main `facts(&self, relation: Relation) -> FactRows<'_>`; a read of a relation `fill` already filled in this file (Refused if the language refused it); called once per kernel run per input and the reader held for the run, never per row or cell (table spike F8: a reader built per cell cost about 28 Ir each, +0.9 B on dagster)]
-pub fn ryo_operators::run::interface::PlanInputs::fill(&mut self, ryo_operators::RelationInput, &ryo_operators::Demand, &mut ryo_symbols::Dictionary)  [new: ADV 28 Nov: fill on first use (perf row 12) made a call of its own: `run` calls it at most once per relation per file, before the first kernel that reads the relation, with the plan's demand for it (`PreparedProgram::demands`); split from `facts` because a lazy fill behind `facts(&self)` needs interior mutability over the language and over the dictionary `Resources::symbols` also lends (a `RefCell` on the hot interning path); the dictionary is the language's own fill argument (`FactSource::fill`)]
+pub fn ryo_operators::run::interface::PlanInputs::fill(&mut self, ryo_operators::RelationInput, &ryo_operators::Demand)  [changed: DI 28 Nov (bead .114, PATTERN.md rule 3): the worker's dictionary layer is per-worker state, held by the implementer (execute's per-file inputs over the worker's scratch, project's phase inputs), never passed beside the entity; `Resources::symbols` lends the same layer to the operators that intern; was `pub fn ryo_operators::run::interface::PlanInputs::fill(&mut self, ryo_operators::RelationInput, &ryo_operators::Demand, &mut ryo_symbols::Dictionary)`; before: new: ADV 28 Nov: fill on first use (perf row 12) made a call of its own: `run` calls it at most once per relation per file, before the first kernel that reads the relation, with the plan's demand for it (`PreparedProgram::demands`); split from `facts` because a lazy fill behind `facts(&self)` needs interior mutability over the language and over the dictionary `Resources::symbols` also lends (a `RefCell` on the hot interning path); the dictionary is the language's own fill argument (`FactSource::fill`)]
 pub fn ryo_operators::run::interface::PlanInputs::frontier(&self, ryo_operators::FrontierPlace) -> ryo_operators::HeldRows<Self::Input<'_>>  [changed: main returned `HeldRows<'_>` over the row `Table`]
 pub fn ryo_operators::run::interface::PlanInputs::hosted(&self, ryo_operators::HostedNumber) -> ryo_operators::HeldRows<Self::Input<'_>>  [changed: same]
 pub fn ryo_operators::run::interface::PlanInputs::observation(&self, ryo_operators::BoundObservationPlace) -> ryo_operators::HeldRows<Self::Input<'_>>  [changed: same]
@@ -169,8 +175,7 @@ pub enum ryo_operators::run::types::NodeRows::Empty  [new: ADV 28 Nov: the node 
 pub enum ryo_operators::run::types::NodeRows::Materialized(S::Reader<'b>)  [changed: same; the reader is built once per `rows` call: a caller holds it for its loop, never calls `rows` per row]
 pub fn ryo_operators::run::file_buffers::value::FileBuffers::ended(&mut self)  [main: ADV 28 Nov: releases the file's node tables into the store and resets per-file indexes; keeps what spans files on the worker: constant nodes (the tip's `Exec::run_memo`), bound-test answer pages keyed by `TextId` (the worker's dictionary is not cleared per file, execute sheet section 5), each node's `S::Prepared` (`TablePort::prepare`)]
 pub fn ryo_operators::run::file_buffers::value::FileBuffers::counts(&self) -> ryo_operators::RunCounts  [new: SYS 28 Nov: the open file's counts, read by execute before `ended()` (execute B4)]
-pub fn ryo_operators::run::file_buffers::value::FileBuffers::into_store(self) -> S  [new: ADV 28 Nov: execute's `ScanUseCase::close(..) -> S` gives the worker's store back; with the store inside the buffers nothing else can]
-pub fn ryo_operators::run::file_buffers::value::FileBuffers::new(S) -> Self  [changed: main `Default`; the worker's store moves in, so a table is made and released on one worker (perf row 37)]
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::open(&impl ryo_table::StoreFactory<Store = S>, ryo_table::WorkerShare) -> Self  [changed: DI 28 Nov (bead .114, PATTERN.md rule 3): the worker's store is made here, on the worker's thread, from the factory the opening service holds (execute's scan, project's cross-file); was the store moved in; was `pub fn ryo_operators::run::file_buffers::value::FileBuffers::new(S) -> Self`; before: changed: main `Default`; the worker's store moves in, so a table is made and released on one worker (perf row 37)]
 pub fn ryo_operators::run::file_buffers::value::FileBuffers::rows(&self, ryo_operators::PlanNodeId) -> ryo_operators::NodeRows<'_, S>  [changed: ADV 28 Nov: see `NodeRows`; a node's rows stay until `ended()` (as the tip's `File::memo`): `run` cannot release after a "last reader" because which rules run in a file is the screen's per-file answer, which the plan does not hold (main made the caller say it, `FileBuffers::used`/`unread`, file_buffers/value.rs:241, 270)]
 pub fn ryo_operators::run::file_buffers::value::FileBuffers::store(&mut self) -> &mut S  [new: ADV 28 Nov: execute's `ScanScratch::store` (host tables, located answer tables, their release) reaches the worker's store here; a reader borrows the table, not the store (table listing, ADV 28 Nov), so a caller may write while it reads a node's rows]
 pub struct ryo_operators::run::file_buffers::value::FileBuffers<S: ryo_table::Tables>  [changed: DOMAIN 28 Nov: was `TablePort` -> `ryo_table::Tables` (table's rename); changed: generic over the store; fields private as on main; main's ten public methods and five counter types go behind `run` (NO LONGER PUBLIC)]
@@ -319,6 +324,12 @@ pub fn ryo_operators::compare::service::CompareService::new() -> Self  [changed:
 impl ryo_operators::Compare for ryo_operators::compare::service::CompareService  [changed: STUB 28 Nov: the service's impl of its interface was not listed; plan's `LowerService<C: Compare, ..>` needs it (E0277 in the composition probe)]
 # -- what a `where` or `extend` holds: expressions and functions --
 pub enum ryo_operators::compare::types::Comparator  [perf]
+pub enum ryo_operators::compare::types::Comparator::Equal  [perf: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs:144]
+pub enum ryo_operators::compare::types::Comparator::NotEqual  [perf]
+pub enum ryo_operators::compare::types::Comparator::Less  [perf]
+pub enum ryo_operators::compare::types::Comparator::LessOrEqual  [perf]
+pub enum ryo_operators::compare::types::Comparator::Greater  [perf]
+pub enum ryo_operators::compare::types::Comparator::GreaterOrEqual  [perf]
 pub enum ryo_operators::compare::types::Expression  [changed: tip `PlanExpression` (11 variants) moved and renamed; `Call` names a `Function`, never a text]
 pub enum ryo_operators::compare::types::Expression::And(ryo_operators::ExpressionPair)  [perf]
 pub enum ryo_operators::compare::types::Expression::Call(ryo_operators::FunctionCall)  [changed: see `FunctionCall`]
@@ -347,7 +358,14 @@ pub enum ryo_operators::compare::types::Function::Pascal  [main]
 pub enum ryo_operators::compare::types::Function::Snake  [main]
 pub enum ryo_operators::compare::types::Function::StartsWith  [changed: main `Test::StartsWith`; tip "starts_with"]
 pub enum ryo_operators::compare::types::PlanConstant  [perf]
+pub enum ryo_operators::compare::types::PlanConstant::Text(ryo_operators::LiteralText)  [perf: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs:190]
+pub enum ryo_operators::compare::types::PlanConstant::Number(ryo_operators::PlanNumber)  [perf]
+pub enum ryo_operators::compare::types::PlanConstant::List(Vec<ryo_operators::PlanConstant>)  [perf]
+pub enum ryo_operators::compare::types::PlanConstant::Map(Vec<ryo_operators::ConstantEntry>)  [changed: ENUMS 28 Nov (bead .114): a map, its entries in the order the query wrote them]
+pub enum ryo_operators::compare::types::PlanConstant::Absent  [changed: ENUMS 28 Nov (bead .114): the tip's: a parameter its caller did not give (a named case of the constant, not an `Option`)]
 pub enum ryo_operators::compare::types::PlanNumber  [perf]
+pub enum ryo_operators::compare::types::PlanNumber::Whole(ryo_operators::WholeNumber)  [perf: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs:244]
+pub enum ryo_operators::compare::types::PlanNumber::Fraction(ryo_operators::FractionNumber)  [perf]
 pub enum ryo_operators::compare::types::PredicateOutcome  [main]
 pub enum ryo_operators::compare::types::PredicateOutcome::Fails  [main]
 pub enum ryo_operators::compare::types::PredicateOutcome::Holds  [main]
@@ -355,6 +373,10 @@ pub struct ryo_operators::compare::types::ColumnReference  [changed: ADV 28 Nov:
 pub struct ryo_operators::compare::types::ExpressionPair  [perf]
 pub struct ryo_operators::compare::types::FunctionCall { pub function: ryo_operators::Function, pub arguments: Vec<ryo_operators::Expression> }  [changed: tip `FunctionCall` names `FunctionName(pub Box<str>)`]
 pub struct ryo_operators::compare::types::LiteralText(pub Box<str>)  [main]
+pub struct ryo_operators::compare::types::ConstantEntry { pub key: ryo_operators::ConstantEntryKey, pub value: ryo_operators::PlanConstant }  [perf: ENUMS 28 Nov (bead .114): what `PlanConstant::Map` holds, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs:214)]
+pub struct ryo_operators::compare::types::ConstantEntryKey(pub Box<str>)  [perf: ENUMS 28 Nov (bead .114): the key of a constant map's entry, the tip's (expressions/types.rs:229)]
+pub struct ryo_operators::compare::types::FractionNumber(pub u64)  [perf: ENUMS 28 Nov (bead .114): a number with a fraction held as its bits, what `PlanNumber::Fraction` holds, the tip's (expressions/types.rs:261)]
+pub struct ryo_operators::compare::types::WholeNumber(pub i64)  [perf: ENUMS 28 Nov (bead .114): what `PlanNumber::Whole` holds, the tip's `plan_parts::types::WholeNumber` (2a207464c:crates/ryo/crates/values/src/domain/plan_parts/types.rs:72), moved beside it]
 pub struct ryo_operators::compare::types::RowComparison  [perf]
 
 # ---- crate-internal: NOT public; listed so two builders build the same shape (sheet 5c, 5u) ----
@@ -382,6 +404,8 @@ pub struct ryo_operators::compare::types::RowComparison  [perf]
 #       pub(crate) KeptRoom, Poolable (main: the pool is the store's, table sheet 5a).
 
 # NO LONGER PUBLIC
+# DI 28 Nov (bead .114, PATTERN.md rule 3): replaced by the injected store factory and the worker's scratch
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::into_store(self) -> S  -- DI 28 Nov (bead .114, PATTERN.md rule 3): the store ends with the buffers on the worker that made it (execute's `ScanScratch::close` drops it); nothing hands a store back
 pub trait ryo_operators::PrepareUseCase  -- DOMAIN 28 Nov: renamed; replaced-by `ryo_operators::Prepare` (prepare/interface.rs)
 pub trait ryo_operators::RunUseCase  -- DOMAIN 28 Nov: renamed; replaced-by `ryo_operators::Run` (run/interface.rs)
 pub trait ryo_operators::CatalogUseCase  -- DOMAIN 28 Nov: renamed; replaced-by `ryo_operators::OperatorCatalog` (operator_catalog/interface.rs)

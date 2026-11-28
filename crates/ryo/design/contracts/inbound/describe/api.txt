@@ -26,6 +26,9 @@
 # types and 2 functions in values::descriptions that move in (sheet section 5f). Of the 35: 15 as on main, 4 moved
 # from values unchanged, 15 changed, 1 new (`ColumnWords`). DOMAIN 28 Nov: +1 port method, `OperatorCatalogPort::word`.
 # TM 28 Nov (bead .104): the four use cases at their full paths (import-directions); the operator pair holds this crate's `OperatorCatalogPort` (adapter `operators`, over `ryo_operators::OperatorCatalog`) and the relation pair the language port, each as `Arc<dyn ..Port>` with no type parameter (use-case-ports); the request and errors typed (`OperatorWord`, `RelationName`, `LanguageFailure`). hex-cohesion (V72) is owner decision 4. Files: sheet section 5t.
+# ENUMS 28 Nov (bead ryo-fmx3.1.13.23.4.114): every enum this listing named with no variant now lists its variants,
+# taken from the code at 2a207464c (the source path and line are in each first variant's tag); payloads are named
+# (no bare primitive, no `Option`), each departure from the tip said in its tag.
 
 # ---- the calls it offers ----
 pub trait ryo_describe::inbound::use_cases::describe_operator::interface::DescribeOperatorUseCase: Send + Sync  [changed: TM 28 Nov import-directions: was `ryo_describe::DescribeOperatorUseCase at the root`; main]
@@ -90,7 +93,7 @@ pub enum ryo_describe::DescribeRelationError  [main]
 pub enum ryo_describe::DescribeRelationError::Language { reason: ryo_describe::LanguageFailure }  [changed: TM 28 Nov no-bare-text (errors: owner, no exemption): was `reason: String`; main]
 pub enum ryo_describe::DescribeRelationError::UnknownRelation { name: ryo_relations::RelationName }  [changed: TM 28 Nov no-bare-text (errors: owner, no exemption): was `name: String`; main]
 pub struct ryo_describe::LanguageFailure(pub Box<str>)  [new: TM 28 Nov no-bare-text: a linked language's refusal, as text]
-pub enum ryo_describe::ListOperatorsError  [main]
+pub enum ryo_describe::ListOperatorsError {}  [changed: ENUMS 28 Nov (bead .114): written `{}`: no variant on purpose, as the tip's `pub enum .. {}` (2a207464c:crates/ryo/crates/core/src/inbound/use_cases/list_operators/errors.rs:5); the call cannot fail and the SDK's pinned `Result` keeps its name; before: main]
 pub enum ryo_describe::ListRelationsError  [main]
 pub enum ryo_describe::ListRelationsError::Language(ryo_language::LanguageError)  [changed: core's `LanguageError` is outbound/language's (moved there from core)]
 

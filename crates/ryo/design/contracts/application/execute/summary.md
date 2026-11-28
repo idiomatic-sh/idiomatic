@@ -13,20 +13,23 @@ Everything another crate can use. Simplified from `api.txt`, which is the exact 
 
 ```rust
 // What the crate offers: one use case, one method (TM 28 Nov), at ryo_execute::inbound::use_cases::scan::interface.
-pub trait ScanUseCase: Send + Sync {
+// DI 28 Nov (PATTERN.md rule 3): no method takes the store or is generic over it; `Store` is the injected factory's.
+pub trait ScanUseCase: ScanWorkers + Send + Sync {
     /// Once per file: screen it, run the rules that survive, return its findings and what it carries cross-file.
-    fn scan<S: Tables, X: CrossFileSink<S>>(&self, file: ScanFile<'_, S>, scratch: &mut ScanScratch<'_, S>,
-                          findings: &mut FileAnswers<S>, cross_file: &mut X) -> Result<ScanCounters, ScanError>;
+    fn scan<X: CrossFileSink<Self::Store>>(&self, file: ScanFile<'_, Self::Store>, scratch: &mut ScanScratch<'_, Self::Store>,
+                                           findings: &mut FileAnswers<Self::Store>, cross_file: &mut X) -> Result<ScanCounters, ScanError>;
 }
-// Once per worker: the scratch opens from the rules prepared once for every worker, and closes giving the pool back.
-impl<'p, S: Tables> ScanScratch<'p, S> { pub fn open(inputs: ScanInputs<'p>, store: S) -> Self; pub fn close(self) -> S; }
+// Its handle: once per worker, on that worker's thread, the worker's store (from the injected factory), buffers and
+// dictionary layer are made into the scratch; `close` ends them there, giving the pool's share back.
+pub trait ScanWorkers { type Store: Tables; fn open<'p>(&self, inputs: ScanInputs<'p>, share: WorkerShare) -> ScanScratch<'p, Self::Store>; }
+impl<'p, S: Tables> ScanScratch<'p, S> { pub fn close(self); pub fn store(&mut self) -> &mut S; /* lends its own store */ }
 
 // What it must be handed: a file's share of the cross-file data (implemented by `project`; a value trait, not a port).
 pub trait ProjectTables<S: Tables>: Sync {
     /// Once per file, only when one of its rules reads a project relation.
     /// `notes`: the bytes also sent to `CrossFileSink::notes`, empty when the language writes none.
-    fn file_tables(&self, file: FileId, notes: &Bytes, wanted: &[Relation], store: &mut S,
-                   into: &mut Vec<RelationTable<S>>) -> Result<Vec<PartialRead>, FileRefusal>;
+    fn file_tables(&self, file: FileId, notes: &Bytes, wanted: &[Relation], scratch: &mut ScanScratch<'_, S>,
+                   into: &mut Vec<RelationTable<S>>) -> Result<Vec<PartialRead>, FileRefusal>;   // the worker's scratch, not its store
 }
 
 // What it must be handed: where a file's cross-file contributions go (implemented by `project`; a value trait).
@@ -38,8 +41,10 @@ pub trait CrossFileSink<S: Tables> {
     fn manifest(&mut self, file: FileId, text: ManifestText);                                // Cargo.toml, pyproject.toml, ...
 }
 
-// How an edge builds it, once.
-impl ScanUseCaseImpl<Sc: ScreenUseCase, R: Run> { pub fn new(screen: Sc, run: R) -> Self; }   // generic: decision 7
+// How an edge builds it, once: every long-lived collaborator goes in at `new`, the store factory among them (rule 3, form B:
+// the use case holds screen's service, so its collaborators are one environment the edge names).
+pub trait ScanEnv: Send + Sync { type Stores: StoreFactory; type Screen: ScreenUseCase; type Run: Run<<Self::Stores as StoreFactory>::Store>; }
+impl<E: ScanEnv> ScanUseCaseImpl<E> { pub fn new(screen: E::Screen, run: E::Run, stores: E::Stores) -> Self; }   // decision 7, settled
 pub struct EnabledRule { rule: RuleOrdinal, syntax: SyntaxGate, rows: RowKeeping, request: RequestPlace }   // enums, no bool
 
 // What goes in.
@@ -59,18 +64,19 @@ pub struct ScanCounters { skipped, certified, evaluated, productive, empty, .., 
 pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
 ```
 
-`S: Tables` is the worker's memory pool for tables (the `store` crate). It is a type parameter rather than a
-`dyn` object so the compiler fixes it at build time and the hot path makes no indirect calls.
+`Store` (and `S` in a value's type) is the worker's memory pool for tables (the `store` crate). It is fixed when the edge
+builds the use case, by the factory it injects (`ryo_store::Stores`, or a test's fixture factory), not passed to any call; it
+stays a type, never a `dyn` object, so the hot path makes no indirect calls.
 
 ## The contract: what it promises
 
 1. **One file in, one answer out.** `scan` reads the file once and returns all its findings in one value. There is
    no callback per found row. What the cross-file phase needs goes to `CrossFileSink` during the same read.
 2. **Nothing is prepared per worker.** `open` only reads the shared prepared rules; it never compiles, binds or
-   copies them.
+   copies them. It makes only the worker's own state (its store, from the injected factory, and its dictionary layer).
 3. **Each fact is filled at most once per file**, and only if a rule or the screen actually reads it.
-4. **Memory stays on its worker.** Tables are made in the pool passed to `open`, and the pool comes back from
-   `close`.
+4. **Memory stays on its worker.** Tables are made in the worker's store, which `open` makes on that worker's thread
+   from the injected factory and `close` ends there; no call hands a store in or out (DI 28 Nov).
 5. **Nothing is optional.** Every input is always handed; a part a file does not need is simply not called.
 6. **It touches nothing outside.** No disk reads (the caller passes the file's bytes in), no cross-file state, no
    kept cache, no threads.
@@ -99,9 +105,11 @@ pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
    `execute`'s output)? **Yes**, written into the plan's import rules.
 6. Running a rule and filling facts both need the worker's memory pool. **One pool, lent back and forth**: two pools
    would split the memory budget.
-7. The scan use case holds the screen and the run as type parameters (`ScanUseCaseImpl<Sc, R>`), against Tastemaker's `use-case-ports` (a use case holds each collaborator as `Arc<dyn ..Port>`). Both are called per file and are generic over the store, so a `dyn` would put an indirect call on every cell read: about +0.7% on dagster by the table spike (spike.md:112), and perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads. **Keep the type parameters; a new version of `use-case-ports` admits a parameter bounded by a use case whose methods are generic over the store (the store is data, and data stays static).**
+7. The scan use case holds the screen and the run as type parameters, against Tastemaker's `use-case-ports` (a use case holds each collaborator as `Arc<dyn ..Port>`). Settled 28 Nov (DI, bead .114): **generic ports, per PATTERN.md** (rule 3: collaborators injected at `new` as generic parameters; this one, holding screen's service, takes one environment `ScanUseCaseImpl<E: ScanEnv>` with the store factory in it). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112), and perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it.
 
 ## Callers to update
+
+Applied 28 Nov (DI, bead .114): lint opens each worker with `scan.open(inputs, WorkerShare)` (no store of its own), project's `receive` and `ProjectTables::file_tables` take the worker's `ScanScratch`; the SDK and the command line pass `Stores::new()` to `ScanUseCaseImpl::new` through their `ScanEnv`.
 
 Applied 28 Nov (reconcile). project: `ProjectTables::file_tables` takes the file's notes as `&Bytes` (the bytes sent to `CrossFileSink::notes`; was `&FileNotes`), `ProjectInputs.observe` plain; language: `NumberedReader::visit`, `NamedRequest.project` take `&dyn FileProject` (already on its listing); lint step 5: every `ScanFile` gets a `FileLanguage`, `observe` and `project_tables`.
 

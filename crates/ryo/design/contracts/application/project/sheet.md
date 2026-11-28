@@ -574,6 +574,20 @@ rows V2, V16, V32, V43, V78 FIXED.
   `handover/value.rs` + `handover/value_test.rs` (`Handover`). The directory was `handover/`; renamed `carry/` so the interface does not
   take the name of the value `Handover` (DOMAIN 28 Nov).
 
+### 5j. Injection (DI 28 Nov, bead ryo-fmx3.1.13.23.4.114; PATTERN.md rule 3)
+Owner, 28 Nov: dependency injection "makes testing so much easier"; the store must be swappable without contract changes. PATTERN.md rule 3: long-lived collaborators go in at `new` as generic parameters (A), one environment trait once a service holds another crate's service or more than three (B), `dyn` only at a boundary crossed once per call or file (C); per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch; a method takes only the entity; only edges name concrete types. Every changed api.txt line is tagged `[changed: DI 28 Nov: ..]` with its old text.
+
+- `cross_file(&self, CrossFileRun<'_, Self::Store>, Handovers<Self::Store>)`: the opener argument (`&St`, `St: Fn(WorkerCount)
+  -> S + Sync`) and the method's `<S, St>` go; `CrossFileUseCase` gains `type Store: Tables`, and
+  `CrossFileUseCaseImpl<F>::new(language, scheduler, stores: F)` holds the factory (form A: one generic parameter; the two
+  ports stay `Arc<dyn ..Port>`, crossed per project or job batch). Each cross-file job opens its stores from it on its own
+  thread with the job's active workers as the `WorkerShare` (`FileBuffers::open(&self.stores, share)`).
+- `ReceiveUseCase<S: Tables>` is generic at the trait (its impl holds nothing and serves any store), and `receive(&self,
+  FileHandover<'_, S>, &mut ryo_execute::ScanScratch<'_, S>)` takes the worker's scratch in place of `&mut S` and
+  `&impl Lookup`: it packs into the scratch's store and reads names through the scratch's layer (a layer over
+  `Programs::symbols()`, which the separate `Lookup` was).
+- The population's `ProjectTables::file_tables` receives the worker's scratch from execute (no store argument).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

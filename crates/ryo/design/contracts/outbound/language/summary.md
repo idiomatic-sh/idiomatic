@@ -97,6 +97,8 @@ pub enum FileRows { Complete, Partial(ToolMessage) }        // what `named` says
 
 ## Callers to update
 
+Applied 28 Nov (OPTION, bead .114; owner: "optional is moronic"): the author library's last ten `Option` answers are named enums (`DecodedText`, `FirstToken`, `KeyWordPush`, `ShapeClass`, `PreparedShapes`, `PlaceLookup`, `SymbolText`) and `search_roots` goes (callers match `ProjectSearchScope`); the languages' call sites are listed in the languages sheet 5v. ENUMS: the 19 enums listed bare list their variants (sheet 5w).
+
 Applied 28 Nov (reconcile). lint L6: `coverage` (`Absent(_)` absent, `Absent(NotYetRead)` not available) and `SourceWords`; corpus 11: `FileProject::search_scope`; languages 5b: the six `source_words` answer `SourceWords::Undeclared`, `Fillers::absent` is `coverage` (`Elsewhere`, `Answers`, `Absent`).
 
 Applied 28 Nov (domain reconcile): `pub use ryo_symbols::{Intern, Lookup}`, `pub use ryo_relations::{Catalog, CatalogService, Cells, CellsService, Terms, TermsService}`; `connection/` (`Connection`) and the author-library modules take the concept shape (nu-hex 0.4.0).

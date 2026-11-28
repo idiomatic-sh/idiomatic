@@ -453,7 +453,7 @@ tm-entries.md): rows V24 and V67 (lint's part) FIXED, V50 in part (decision 7), 
   `ryo_lint::outbound::{load,screens,population}::factory::*`), and the language, globs, cache and scheduler ports of their crates;
   the two corpus factories are boxed (`Box<dyn Fn(..) -> Box<dyn CorpusPort>>`: one corpus per distinct root and file set of a call,
   corpus review C2). Ten type parameters become four.
-- **Kept against `use-case-ports`** (decision 7): `Ex` (scan), `Rv` (receive), `Cf` (cross-file) and `St` (the store opener) carry the
+- **Kept against `use-case-ports`** (decision 7; settled 28 Nov as generic ports, per PATTERN.md rule 3, section 5j: now `LintUseCaseImpl<E: LintEnv>`, `St` gone): `Ex` (scan), `Rv` (receive), `Cf` (cross-file) and `St` (the store opener) carried the
   store `S` into per-file calls; none is object safe, and a `dyn` per cell read costs about +0.7% on dagster (table spike.md:112)
   against perf row 39. Same decision as execute's 7.
 - **No flat factory** (V67): `ryo_lint::outbound::memory::factory::sysinfo`.
@@ -470,6 +470,27 @@ tm-entries.md): rows V24 and V67 (lint's part) FIXED, V50 in part (decision 7), 
   `memory/factory.rs` (`sysinfo`), `memory/adapters/sysinfo/adapter.rs` + `adapter_test.rs`, `memory/fixtures/fake.rs`, `memory/fixtures/contract.rs`.
 - `src/outbound/{load,screens,population}.rs`, each with `interface.rs`, `factory.rs`, `adapters.rs`, `adapters/<callee>/adapter.rs` + `adapter_test.rs`
   (`programs`, `screen`, `project`), `fixtures/fake.rs`, `fixtures/contract.rs`.
+
+### 5j. Injection (DI 28 Nov, bead ryo-fmx3.1.13.23.4.114; PATTERN.md rule 3)
+Owner, 28 Nov: dependency injection "makes testing so much easier"; the store must be swappable without contract changes. PATTERN.md rule 3: long-lived collaborators go in at `new` as generic parameters (A), one environment trait once a service holds another crate's service or more than three (B), `dyn` only at a boundary crossed once per call or file (C); per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch; a method takes only the entity; only edges name concrete types. Every changed api.txt line is tagged `[changed: DI 28 Nov: ..]` with its old text.
+
+```
+pub trait LintEnv: Send + Sync {
+    type Scan: ScanUseCase;
+    type Receive: ReceiveUseCase<<Self::Scan as ScanWorkers>::Store>;
+    type CrossFile: CrossFileUseCase<Store = <Self::Scan as ScanWorkers>::Store>;
+}
+pub struct LintPorts<E: LintEnv> { .., scan: E::Scan, receive: E::Receive, cross_file: E::CrossFile, .., workers }   // no `stores`
+impl<E: LintEnv> LintUseCase for LintUseCaseImpl<E>
+```
+- **Form B.** Lint holds three other crates' services; they are one environment, `LintUseCaseImpl<E: LintEnv>`, beside
+  the struct in `use_case.rs`. Every other collaborator stays `Arc<dyn ..Port>` (form C: crossed per call, request or job).
+- **No store, no opener.** `St` and the `stores` field go: the factory is injected into the scan use case (`ScanEnv::Stores`)
+  and the cross-file use case (`CrossFileUseCaseImpl<F>`). Per job and worker, lint calls `scan.open(inputs,
+  WorkerShare(active))`, makes the request's host tables through `scratch.parts()`, then per file `scan.scan(..)` and
+  `receive.receive(handover.file(), &mut scratch)`; after the last file `cross_file.cross_file(run, handovers)`.
+- **Decision 7 settled: generic ports, per PATTERN.md.** The three stay static (`use-case-ports`' generic form); a `dyn`
+  per cell read costs about +0.7% on dagster (table spike.md:112) against perf row 39.
 
 ## 6. Proof it brings
 
@@ -625,7 +646,7 @@ CROSSED: per request
    cross-file rules only if the cache replays their answers on a full scope hit (cache decision 3). Why: aim 1, every
    cell at build 139 or better. What we get: the review makes cache decision 3 part of the draft, and lint is written to
    it (on a full scope hit, the cross-file phase is not entered; section 7 row 14). **Review's recommendation, which this
-   draft follows: if a cell is worse than build 139, the sheets change, not the bar.** Measured at the gate: Django warm rerun no more than 32 ms and one edit no more than 177 ms against build 139 (+0.5%),
+   draft follows: if a cell is worse than build 139, the sheets change, not the bar.** Measured at the gate: Django warm rerun no more than 69.1 ms and one edit no more than 2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, stub-compile.md section 4; 32 ms and 177 ms are the stage-3 bars; corrected 28 Nov, bead .114, as the summary and DECISIONS.md already read) (+0.5%),
    with cache decision 3.
 
 ## 11. Not checked

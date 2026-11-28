@@ -177,7 +177,7 @@ or an `impl Trait` return on stable Rust:
 - `Ld` = `LoadService<ParseService<SyntaxService>, LowerService<CompareService, CatalogService, OperatorCatalogService>, PrepareService>`
   (programs over ryoql, plan, operators; `ParseService::new(SyntaxService::new())`, `LowerService::new(CompareService::new(),
   ryo_relations::CatalogService, OperatorCatalogService::new())`; DOMAIN 28 Nov: every collaborator a type parameter, no `Arc<dyn ..>`);
-- `Sc` = `Screen`; `Ex` = `ScanUseCaseImpl<Screen, RunService>`;
+- `Sc` = `Screen`; `Ex` = `ScanUseCaseImpl<Screen, RunService>` (DI 28 Nov, 5j: `ScanUseCaseImpl<SdkScan>`, the store factory in its environment);
 - `Pj` = `CrossFileUseCaseImpl<Languages, Arc<dyn SchedulerPort>>` (a second `Languages`: needs `Clone`, below);
 - `Cf` = two boxed closures (OWNER 28 Nov no Option, 5s), `Co` = `ryo_corpus::CorpusAdapter`: `disk_corpus` over
   `factory::ignore` (skipping the languages' `skips()` and the cache directory beneath the root, main's `store_skip`)
@@ -185,7 +185,7 @@ or an `impl Trait` return on stable Rust:
   `Given`; the lint listing still writes `(&RootPath, CorpusListing, Vec<CorpusFile>)`, review B7);
 - `Gl` = the matcher `factory::globset()` makes, once corpus names its type (it returns `impl PathGlobsUseCase` today);
 - `Ca` = `Box<dyn CachePort>` (5b); `Sd` = `Arc<dyn SchedulerPort>`, the pool's (5b);
-- `St` = `Box<dyn Fn(WorkerCount) -> Store + Send + Sync>`, `S` = `ryo_store::Store`: `Stores::new()` built once and
+- `St` (DI 28 Nov, 5j: gone; `Stores::new()` goes to the scan's and the cross-file's `new`) = `Box<dyn Fn(WorkerCount) -> Store + Send + Sync>`, `S` = `ryo_store::Store`: `Stores::new()` built once and
   handed as `move |active| stores.worker(active)`, called by lint in each job with the workers active in it (store adv
   S3, perf row 54; the lint listing still writes `St: Fn() -> S` and `S: Send`, which the store refuses by design);
 - `Rf`: withdrawn (SYS 28 Nov: no `refuse` part on lint, 5s; OWNER 28 Nov no Option: it was
@@ -354,6 +354,20 @@ Every line obeys the rules of tm-rules.md that reach this crate (`crate-sdk`, th
 - `src/resources/languages.rs` (re-exports); `src/resources/query.rs`, `resources/query/{run,validate,describe}/entry.rs` + `composition.rs`, `resources/query/run/errors.rs`
   (`RunError`); `src/resources/operator.rs`, `resources/operator/{describe,list}/entry.rs` + `composition.rs`; `src/resources/relation.rs`,
   `resources/relation/{describe,list}/entry.rs` + `composition.rs`.
+
+### 5j. Injection (DI 28 Nov, bead ryo-fmx3.1.13.23.4.114; PATTERN.md rule 3)
+Owner, 28 Nov: dependency injection "makes testing so much easier"; the store must be swappable without contract changes. PATTERN.md rule 3: long-lived collaborators go in at `new` as generic parameters (A), one environment trait once a service holds another crate's service or more than three (B), `dyn` only at a boundary crossed once per call or file (C); per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch; a method takes only the entity; only edges name concrete types. Every changed api.txt line is tagged `[changed: DI 28 Nov: ..]` with its old text.
+
+The composition (5a) changes in three places; `composition_test.rs` of the stub check (checks/stub-workspace.py) writes it out:
+- `Ex` = `ScanUseCaseImpl<SdkScan>`, where the SDK's private `struct SdkScan; impl ScanEnv for SdkScan { type Stores =
+  ryo_store::Stores; type Screen = ScreenUseCaseImpl; type Run = RunService; }`, built as
+  `ScanUseCaseImpl::new(ScreenUseCaseImpl::new(), RunService::new(), stores.clone())`.
+- `Cf` = `CrossFileUseCaseImpl<ryo_store::Stores>`, built as `CrossFileUseCaseImpl::new(languages, Arc::clone(&scheduler), stores)`;
+  `Rv` = `ReceiveUseCaseImpl::new()`.
+- `St` goes: `stores = ryo_store::Stores::new()` is made once in `Linter::new` and passed to the two `new`s above (a clone
+  shares the one budget); `LintPorts` has no `stores` field. The lint use case is `LintUseCaseImpl<SdkLint>` with the
+  private `struct SdkLint; impl LintEnv for SdkLint { type Scan = Ex; type Receive = Rv; type CrossFile = Cf; }`.
+Only this edge (and the command line) names `ryo_store::Stores`; no library crate does.
 
 ## 6. Proof it brings
 | Proof | Source | Fate |

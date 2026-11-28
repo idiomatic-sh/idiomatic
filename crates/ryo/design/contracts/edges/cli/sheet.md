@@ -215,8 +215,8 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   `languages` the one list (decision 4); `load` = `ryo_programs::LoadService::new(ParseService::new(SyntaxService::new()),
   LowerService::new(CompareService::new(), ryo_relations::CatalogService, OperatorCatalogService::new()), PrepareService::new())`
   (DOMAIN 28 Nov: the domain crates' services, each collaborator a type parameter); `screen` = `ryo_screen::Screen::default()`;
-  `scan` = `ryo_execute::ScanUseCaseImpl::new(Screen::default(), RunService::new())`; `cross_file` =
-  `ryo_project::CrossFileUseCaseImpl::new(languages, Arc::clone(&scheduler))`; `disk_corpus` = the closure
+  `scan` = `ryo_execute::ScanUseCaseImpl::new(Screen::default(), RunService::new(), stores.clone())`; `cross_file` =
+  `ryo_project::CrossFileUseCaseImpl::new(languages, Arc::clone(&scheduler), stores)` (DI 28 Nov, 5j: the factory at `new`); `disk_corpus` = the closure
   `move |root, given| ryo_corpus::factory::ignore(root.clone(), given, skipped.clone())` and `given_corpus` =
   `move |given| ryo_corpus::factory::memory(given, GivenProjectInventory::default())` (OWNER 28 Nov no Option,
   reconcile: lint's two named factories in place of one `corpus` closure over `Option<&RootPath>` with two match arms;
@@ -235,7 +235,7 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   Arc::new(scheduler::factory::rayon(started)),  @f4ae3bd802:crates/ryo/cli/src/resources/query/run/composition.rs:84
   &ryo_sdk::linter::WorkerPool::from(ryo_sdk::linter::Workers(workers)),  @2a207464c:crates/ryo/cli/src/resources/query/run/command.rs:52
   ```
-  `workers` = `workers_to_start(WorkersAsked(0), edge.machine)`; `stores` = `move |active| stores.worker(active)` over
+  `workers` = `workers_to_start(WorkersAsked(0), edge.machine)`; (DI 28 Nov, 5j: no `stores` field now) `stores` was `move |active| stores.worker(active)` over
   one `ryo_store::Stores::new()` (it takes nothing: lint hands each job's active worker count, store review S3, perf
   row 54; lint's `St: Fn(WorkerCount) -> S`, as its adversarial review left it). `composition.rs` returns
   `impl LintUseCase` built inside one function, so no closure type is named (lint review: edges may also box it;
@@ -331,6 +331,15 @@ Tastemaker allowed are typed, and V67's flat factories are gone from its composi
   `src/output/dry_run.rs` (`DryRunSwitch`, `DryRun`, `planned`), `src/output/progress.rs`, `src/output/schemas.rs` (+ test).
 - `src/timings.rs` (`Timings`, `TimingsArgs`, `TimingsGuard`, `TimingsTree`, `install`, `install_with_events`, `EventName`).
 - `src/languages.rs` (`linked`: the one file that names the nine languages, `no-language-names`' exception), `src/cases.rs` (the case harness).
+
+### 5j. Injection (DI 28 Nov, bead ryo-fmx3.1.13.23.4.114; PATTERN.md rule 3)
+Owner, 28 Nov: dependency injection "makes testing so much easier"; the store must be swappable without contract changes. PATTERN.md rule 3: long-lived collaborators go in at `new` as generic parameters (A), one environment trait once a service holds another crate's service or more than three (B), `dyn` only at a boundary crossed once per call or file (C); per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch; a method takes only the entity; only edges name concrete types. Every changed api.txt line is tagged `[changed: DI 28 Nov: ..]` with its old text.
+
+`query run`'s `composition.rs` composes as the SDK now does (SDK sheet 5j): one `ryo_store::Stores::new()` passed to
+`ScanUseCaseImpl::new(ScreenUseCaseImpl::new(), RunService::new(), stores.clone())` (through the command's private
+`ScanEnv` marker) and to `CrossFileUseCaseImpl::new(languages, Arc::clone(&scheduler), stores)`; `LintPorts` loses its
+`stores` field and the closure `move |active| stores.worker(active)` goes; the lint use case is
+`LintUseCaseImpl<CliLint>` over the command's private `LintEnv` marker. Only the edges name `Stores`.
 
 ## 6. Proof it brings
 

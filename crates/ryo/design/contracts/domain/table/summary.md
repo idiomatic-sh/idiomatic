@@ -54,6 +54,14 @@ pub trait TableFill {    // the one `dyn` sink, a language's fill; once per colu
     fn take(&mut self) -> Vec<CellWord>;  fn column(&mut self, cells: Vec<CellWord>);   // borrow, fill, hand back
 }
 ```
+```rust
+// store_factory/interface.rs (DI 28 Nov, PATTERN.md rule 3): what a service is handed at `new` to open one store per worker.
+pub trait StoreFactory: Sync {           // implemented by `store` (`Stores`); a test hands a fixture factory
+    type Store: Tables;                  // no `Send`: a store never leaves the worker that opened it
+    fn worker(&self, share: WorkerShare) -> Self::Store;   // once per job per worker, on that worker's thread
+}
+pub struct WorkerShare(pub Count);       // the job's active workers, which share the run's table memory
+```
 Why this shape: reads and writes per set, `cell`/`at` the only per-cell calls and both inlined; `Copy` handles cannot
 hide state; `TableFill` is object safe because the language boundary cannot be generic, and it is crossed per column.
 
@@ -75,6 +83,9 @@ never needs names.
 3. **Nothing is built per cell.** Readers and cursors are `Copy`, so one with hidden state does not compile.
 4. **A column name is checked once, at prep.** `Shape::column_number` is the only call that can refuse; reads never fail.
 5. **Memory stays on its worker.** Only a `Packed` table crosses threads; a worker's tables go back to its own pool.
+6. **The store is injected, never passed.** A service is handed a `StoreFactory` at `new` and opens each worker's store
+   in that worker's scratch; no call of another crate takes a store or is generic over one (DI 28 Nov), so a second
+   store (columnar, packed) swaps in at the edge with no contract change.
 
 ## How it's enforced
 
@@ -102,6 +113,8 @@ never needs names.
 (The interface's name, its file layout and `column_number`'s home are settled by the domain pattern, PM 28 Nov; not yours to decide.)
 
 ## Callers to update
+
+Applied 28 Nov (DI, bead .114): `store` implements `StoreFactory` (`Stores::worker(WorkerShare)`); execute (`ScanEnv::Stores`), project (`CrossFileUseCaseImpl<F>`) and operators (`FileBuffers::open`) take it; lint no longer holds an opener.
 
 Applied 28 Nov (domain reconcile): `TablePort` -> `Tables` (bounds, calls and the `<Writer: TableFill>` bound dropped) in execute, project, screen, lint, store (its `impl ryo_table::Tables for Store`, V66), cli, operators, plan, relations, tree and the shared pages; `column_number` and `Shape { columns }` had no caller outside this crate.
 

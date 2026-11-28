@@ -29,10 +29,13 @@ pub trait MemoryPort: Send + Sync {
 // How an edge builds it, once: every crate lint calls, named, in one struct.
 // `disk_corpus(root, beside)` makes a corpus over a folder; `given_corpus(files)` one over files held in memory.
 // TM 28 Nov: what is crossed once per call or request is an `Arc<dyn ..Port>` (LoadPort, ScreensPort, PopulationPort are lint's
-// own, one adapter each); scan, receive, cross_file and stores carry the store per file and stay type parameters (decision 7).
-pub struct LintPorts<Ex, Rv, Cf, St> { languages, load, screens, population, scan: Ex, receive: Rv, cross_file: Cf,
-                                       disk_corpus, given_corpus, globs, cache, scheduler, workers, stores: St }
-impl LintUseCaseImpl<Ex, Rv, Cf, St> { pub fn new(ports: LintPorts<Ex, Rv, Cf, St>) -> Self; }
+// own, one adapter each). DI 28 Nov (PATTERN.md rule 3, form B): the three use cases lint holds are one environment the edge
+// names; lint holds no store and no opener: the factory is injected into scan and cross-file, which open the worker stores.
+pub trait LintEnv: Send + Sync { type Scan: ScanUseCase; type Receive: ReceiveUseCase<..the scan's Store..>;
+                                 type CrossFile: CrossFileUseCase<Store = ..the scan's Store..>; }
+pub struct LintPorts<E: LintEnv> { languages, load, screens, population, scan: E::Scan, receive: E::Receive,
+                                   cross_file: E::CrossFile, disk_corpus, given_corpus, globs, cache, scheduler, workers }
+impl<E: LintEnv> LintUseCaseImpl<E> { pub fn new(ports: LintPorts<E>) -> Self; }   // decision 7, settled
 
 // What goes in.
 pub struct LintRequest { source_language, root, rules: BTreeMap<RuleId, Rule>, files, hosted, corpus: Corpus, .. }
@@ -58,7 +61,9 @@ The per-file parts are type parameters fixed at build time (no indirect call per
 3. **The cache is asked first.** A request whose files and rules are all kept is answered without loading or running
    anything; whatever the cache should keep is on disk before `lint` returns.
 4. **Each file is read once per call, inside its worker**, and no bytes are held between steps: memory follows the
-   files being worked on, not the workspace. What crosses files goes to `project` during that one read.
+   files being worked on, not the workspace. What crosses files goes to `project` during that one read. Each worker's
+   store is opened by the scan use case from its injected factory (`scan.open(inputs, share)`, the share being the
+   job's active workers); lint never holds or passes a store.
 5. **No hidden shared state.** No thread-local session, no "run on the owner thread"; two callers on one linter run
    side by side, and a call made from inside another scheduler job does not deadlock.
 6. **Rules in `rows` are numbered by their query's place, from 1**, so an edge can find and word a refused rule.
@@ -86,11 +91,13 @@ The per-file parts are type parameters fixed at build time (no indirect call per
    and glob matchers behind a short lock.** No thread-local session, and nothing of it public.
 5. Contracts lint no longer calls: `OpenUseCase` folds into lint, the row writer goes to the command line, the
    line/column helper to `execute`. **As listed; `OpenUseCase` needs your yes**, since a designed use case is folded.
-6. Warm reruns: build 139 answers a Django rerun in 32 ms; the drafted cache measured 87 ms. Measured at the gate: **Django warm rerun no more than 32 ms and one edit no more than 177 ms against build 139 (+0.5%)**,
+6. Warm reruns: build 139 answers a Django rerun in 68.8 ms CPU (measured 28 Nov, one worker; the stage-3 bar is 32 ms); the drafted cache measured 87 ms. Measured at the gate: **Django warm rerun no more than 69.1 ms and one edit no more than 2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars),
    with the cache replaying cross-file answers; if either is slower, the sheets change, not the bar.
-7. The lint use case keeps four type parameters (`LintUseCaseImpl<Ex, Rv, Cf, St>`: scan, receive, cross-file and the store opener) against Tastemaker's `use-case-ports`; every other collaborator is an `Arc<dyn ..Port>` now. Those four carry the store into per-file calls, are not object safe, and a `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112); perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads. **Keep them, under the same new version of `use-case-ports` as execute's decision 7.**
+7. The lint use case keeps its scan, receive and cross-file use cases generic against Tastemaker's `use-case-ports`; every other collaborator is an `Arc<dyn ..Port>`. Settled 28 Nov (DI, bead .114): **generic ports, per PATTERN.md** (rule 3, form B: one environment `LintUseCaseImpl<E: LintEnv>`; the store opener `St` goes, since the factory is injected into scan and cross-file). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112); perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it.
 
 ## Callers to update
+
+Applied 28 Nov (DI, bead .114): the SDK's and the command line's compositions name a `LintEnv` marker type over their `ScanUseCaseImpl<ScanEnv>`, `ReceiveUseCaseImpl` and `CrossFileUseCaseImpl<Stores>`, and pass `Stores::new()` to the scan's and the cross-file's `new` (no `stores` field in `LintPorts`).
 
 Applied 28 Nov (reconcile). sdk 5 and 5s: `disk_corpus`/`given_corpus` (lint's names kept); cli 5: `disk_corpus` over `factory::ignore`, `given_corpus` over `factory::memory`, no `Some`/`None` arms.
 
