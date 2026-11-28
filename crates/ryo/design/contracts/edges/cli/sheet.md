@@ -213,7 +213,7 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   where `lint` is a `ryo_lint::LintUseCaseImpl` the command's own `composition.rs` builds from `ryo_lint::LintParts`,
   ADV: field by field (every type fixed at compile time, no `dyn` but ryoql's two ports, crossed per parse):
   `languages` the one list (decision 4); `load` = `ryo_programs::LoadUseCaseImpl::new(ParseUseCaseImpl::new(winnow),
-  LowerUseCaseImpl::new(CompareUseCaseImpl::new()), PlanUseCaseImpl::new())`; `screen` = `ryo_screen::Screen::default()`;
+  LowerUseCaseImpl::new(CompareUseCaseImpl::new()), PrepareUseCaseImpl::new())`; `screen` = `ryo_screen::Screen::default()`;
   `scan` = `ryo_execute::ScanUseCaseImpl::new(Screen::default(), RunUseCaseImpl::new())`; `cross_file` =
   `ryo_project::CrossFileUseCaseImpl::new(languages, Arc::clone(&scheduler))`; `disk_corpus` = the closure
   `move |root, given| ryo_corpus::factory::ignore(root.clone(), given, skipped.clone())` and `given_corpus` =
@@ -421,9 +421,9 @@ CROSSED: per request
    one `connections()` building `ryo_language::Languages`, the skips read from each connection's walk engine
    (`WalkEngine::skips`, outbound/language api.txt line 95), one test-support function `linked()`. My pick: one list;
    `build.rs`'s generated text changes with it. ADV: `LanguagePort` is implemented for `Languages` only, and `query run`
-   hands a port to lint (`LintParts.languages`), project and validate; until the language listing adds
-   `impl LanguagePort for Arc<L>` (as scheduler has for `Arc<P>`; Needs other sheets) the composition calls
-   `connections()` once per consumer, three times per `query run`, once per process.
+   hands a port to lint (`LintParts.languages`), project and validate; the language listing has
+   `impl LanguagePort for Arc<L>` and `for &L` (SYS 28 Nov), so the composition calls `connections()` once per process
+   and shares the list.
 6. **ADV: `ryo_lint::LintError` keeps the SDK's `#[non_exhaustive]`, or not.** Example: the tip's
    `impl Remedy for ryo_sdk::query::RunError` ends in `_ => Next::Report` (remedy.rs:96) because `RunError` is
    `#[non_exhaustive]` (sdk query/run/errors.rs:7); the SDK's `LintError` is too (lint/errors.rs:10), and the SDK
@@ -440,8 +440,8 @@ CROSSED: per request
    ```
    Why: what they prove is lint's behaviour through the SDK's call, not the command line's ("tests live in the owning
    crate"). What we get by keeping: no spec change, no move during the build; the cost is a dev-dependency on the SDK.
-   My pick: keep them here for this build, restated only where they name `linked_sdk`; move them to the SDK afterwards
-   if the owner wants the rule applied.
+   My pick: keep them here, restated only where they name `linked_sdk`. Made 28 Nov (owner: make it now): they stay in
+   the command line (no spec change, no move); nothing is moved afterwards.
 
 ## 11. Not checked
 

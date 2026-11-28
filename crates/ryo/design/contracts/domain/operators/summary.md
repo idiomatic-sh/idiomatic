@@ -13,19 +13,19 @@ Everything another crate can use. Simplified from `api.txt`, which is the exact 
 
 ```rust
 // The contract is these two calls.
-pub trait PlanUseCase: Sync {
+pub trait PrepareUseCase: Sync {
     /// Once per run, when rules load: bind every literal, pattern and test, and prepare each step.
-    fn plan(&self, program: &LogicalProgram<'_>, words: &mut impl InternUseCase) -> Result<PhysicalPlan, OperatorFault>;
+    fn plan(&self, program: &LogicalProgram<'_>, words: &mut impl InternUseCase) -> Result<PreparedProgram, OperatorFault>;
 }
 pub trait RunUseCase: Sync {
     /// Once per emitted node per file: make that node's rows, making only the steps it reads, stopping at an empty gate.
-    fn run<S: TablePort>(&self, plan: &PhysicalPlan, node: PlanNodeId, buffers: &mut FileBuffers<S>,
+    fn run<S: TablePort>(&self, plan: &PreparedProgram, node: PlanNodeId, buffers: &mut FileBuffers<S>,
                          inputs: &mut impl PlanInputs, resources: &mut impl Resources) -> Result<(), OperatorFault>;
 }
 // Reads beside them that execute nothing.
 pub trait CatalogUseCase { fn operators(..); fn describe(..); fn shape(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault>; }
 pub trait CompareUseCase { fn bind(&self, f: Function, literal: TextBytes) -> Result<BoundComparison, OperatorFault>; }  // ryoql's kind check
-impl PhysicalPlan {  // read by screen, execute and programs, decided once in `plan`
+impl PreparedProgram {  // read by screen, execute and programs, decided once in `plan`
     fn call(&self, n) -> &OperatorCall;  fn inputs(&self, n) -> &[PlanNodeId];  fn gate(&self, n) -> &Gate;
     fn shape(&self, n) -> &Shape;  fn summary(&self, n) -> &StepSummary;  fn demands(&self) -> &[(RelationInput, Demand)];
     fn node_kind(&self, n) -> OperatorName;  fn subject_scope(&self, n) -> SubjectScope;  fn refused(&self) -> &[..]; ..
@@ -70,7 +70,7 @@ indirect calls; `PlanInputs` and `Resources` are generics for the same reason.
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `operators` may depend on exactly 2 crates (`table`, `symbols`); any other import fails to build. Thread-safety of the shared plan and the fixed store type are checked too. | every build |
+| Rust compiler and `Cargo.toml` | `operators` may depend on exactly 3 crates (`table`, `tree`, `symbols`); any other import fails to build. Thread-safety of the shared plan and the fixed store type are checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-operators` and `nu-hex-operators` (inside: `inbound` → `domain`, no `outbound`, never back). | pre-commit and CI |
 | Contract tests in the crate | The 2 plan and 2 run scenarios; 171 run case rows, 70 comparison rows and the surviving physical-plan rows (of 136); the allocation test; 8 `compile_fail` tests that keep each kernel private; the catalog test (34 names); 17 function, rank and words rows. 8 operators still have no test on either side. | `cargo test` |
@@ -83,13 +83,13 @@ indirect calls; `PlanInputs` and `Resources` are generics for the same reason.
 2. Are the two calls the whole contract, with shape, gate and screening as reads of the prepared plan? **Yes**, plus
    the catalog (describe) and one compare call for ryoql's kind check, which execute nothing.
 3. The first call is `plan`, beside a crate also called `plan`. **Rename to `PrepareUseCase::prepare` and
-   `PreparedProgram`**; the listing keeps today's names until you say.
+   `PreparedProgram`**. Made 28 Nov (owner: make it now): renamed on every listing.
 4. The `derived` crate (ordering and views for three operators). **Fold it into those operators**, carrying its three
    promises as tests; the fault gets two typed cases instead of naming another crate.
-5. Operators no longer import the relation catalog; the `plan` crate numbers relations. **Move the tree's column list
-   down into `table`** so it exists once; if `table` declines, keep a copy here.
-6. `PlanInputs::roots`: nothing in the new design reads it; the tree input gives the same rows. **Replace it with the
-   tree input** and drop `project`'s empty version.
+5. Operators no longer import the relation catalog; the `plan` crate numbers relations. Made 28 Nov (owner: make it
+   now): **the tree's column list (`NodeColumn`) moved down into `domain/tree`** beside `TreeRead`; no copy here.
+6. `PlanInputs::roots`: nothing in the new design reads it; the tree input gives the same rows. Made 28 Nov (owner:
+   make it now): **replaced by the tree input**; `roots`, `Candidates` and `project`'s empty version are gone.
 
 ## Callers to update
 

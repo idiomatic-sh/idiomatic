@@ -3,13 +3,15 @@ STATUS: drafted (28 Nov 2026; reviewed, not agreed). UNPROVEN until `domain/tabl
 Revised after review.md (28 Nov): template headings and a CROSSED line, `TableFill::row` dropped (one `column` call per column, no per-row `dyn`), section 7 re-checked row by row against perf-gains.tsv with the aim-3 list, the false Asymptote claim replaced by the lock to add, the typed-cells question recorded for the spike, and the stale "no checks" notes rewritten.
 Adversarial review (28 Nov): the listing was the spike's variant A (+2.213% on dagster), so it now takes B's cursor and prepared shape and removes the three costs B left (a reader built per cell, the dedup read by cell, the writer's guessed room) with `Copy` readers that carry no shape, `TablePort::distinct` and a room on `write`; variant C must prove it (adversarial-review.md; changed passages are marked **ADV**).
 System review (28 Nov): this sheet now owns three things other sheets waited on: `TableFill::take` (the pooled column, settled once; rows 24, 25, 37), `TablePort::Packed` with `pack`/`lend` (the one sendable form of a table; rows 18, 23), and every tree call a reader or walker makes with the tree's own words moved down from the language, which breaks the language<->store cycle; `TableRead::Column` is renamed `Cursor` (section 5s; system-review.md).
+Made 28 Nov (owner: make it now; decision 7, system review O1): the tree is its own crate, `domain/tree`. Every tree line, word and passage that was here (5d, 5s S2, 5t, the tree rows of 7 and 11) is on `domain/tree/sheet.md` and `api.txt`; this sheet owns tables only. Typed cells (decision 4) and the packed form's price (decision 5) are settled below as Made / Measured at the gate.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139).
 Read-only: `git show <rev>:<path>`. No checkout. Quotes are `@rev:path:line`.
 
 ## 1. Owns
 What a table is, in logical words only: its columns, their kinds, its rows, and its cells.
-(One thing. It does not own how cells are laid out; that is the store's job.)
+(One thing. It does not own how cells are laid out; that is the store's job. It does not own a file's syntax tree:
+that is `domain/tree`, Made 28 Nov.)
 
 ## 2. On main (f4ae3bd802)
 The row table is the concept's current home.
@@ -46,14 +48,13 @@ The computed table is a column table, and it is in the proof-of-concept crate.
   (section 8a).
 
 ## 5. The drafted public interface
-The listing is `domain/table/api.txt` beside this sheet (**ADV:** 70 `pub` lines above `# NO LONGER PUBLIC`, 62 before
-the adversarial review counted the same way; the earlier "47" counted another way; review.md had dropped `TableFill::row`;
-OWNER 28 Nov no Option added six lines, section 5t). This part explains every line of it that is changed or new. Nothing here is
+The listing is `domain/table/api.txt` beside this sheet (Made 28 Nov: 54 `pub` lines above `# NO LONGER PUBLIC`, after
+the tree's 54 moved to `domain/tree/api.txt`; 108 before the split, counted the same way). This part explains every line of it that is changed or new. Nothing here is
 agreed, and nothing here is proved: the whole part is UNPROVEN until `domain/table/spike.md` records a pass
 (see decision 3 and Not checked).
 
 **The claim it starts from.** The plan's Appendix A §3.1 (`next/build/ports/stage2/contracts/PLAN.md:1061-1091`)
-drafts `TablePort`, `TableRead`, `TableWrite`, `TreeRead`, `TreeWrite`. I checked each name against both
+drafts `TablePort`, `TableRead`, `TableWrite`, `TreeRead`, `TreeWrite` (the last two are `domain/tree`'s, Made 28 Nov). I checked each name against both
 revisions: `pub trait TablePort`, `pub trait TableRead` and `pub trait TableWrite` appear in **no** `.rs` file at
 either revision (`git grep -l` over `crates/ryo/*.rs` at both: no hit). So the three traits are `@new`, as the
 first draft said. `pub struct ColumnNumber` is likewise absent at both revisions: `@new` as a name, though it is
@@ -163,7 +164,7 @@ Each line against what exists:
   `@03bc6b2660:crates/ryo/crates/executor/src/finish/table_store.rs:163`, finding F1), and caching a shape on the reader
   is what cost the spike a reader per cell. Kinds are the tip's `pub fn ty(self, column: usize) -> Ty {`
   `@2a207464c:crates/ryo/crates/executor/src/finish/fact_view.rs:166`; names and width come from the step's shape (the
-  operators listing's `PhysicalPlan::shape`), read once at prep, as variant B already did for ksel_one's width.
+  operators listing's `PreparedProgram::shape`), read once at prep, as variant B already did for ksel_one's width.
 - `rows()` replaces `pub n: usize,` `@2a207464c:crates/ryo/crates/executor/src/finish.rs:152`, typed as main's
   `pub struct RowCount(pub usize);` `@f4ae3bd802:crates/ryo/crates/values/src/domain/rows/types.rs:7`.
 - `cell()` is main's
@@ -238,51 +239,10 @@ object-safe: today the filled column is handed over whole, `pub struct FilledCol
 `@2a207464c:crates/ryo/crates/language/src/domain/facts/types.rs:277`, and `&[CellWord]` would copy every filled column
 once, against perf row 25 ("provider columns lent without a copy"; store decision 4 (h)).
 
-### 5d. The tree: `TreeRead`, `TreeWrite`
-
-These two are the only drafted traits whose every method is a live call, so they are tagged `[perf]` in
-api.txt, not `[new]`. Today they are free functions over a nominal type:
-`pub struct NodeTable(pub(crate) NodeTableEngine);`
-`@2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:31` and
-`pub struct NodeTableBuilder<'a>(pub(crate) BuilderState<'a>);`
-`@2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:287`. Reading, each becoming a
-`TreeRead` method (the `table: &NodeTable` first parameter becomes `&self`):
-```
-pub fn kind_of(table: &NodeTable, id: Position) -> KindBits {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:945
-pub fn parent_of(table: &NodeTable, id: Position) -> Position {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:965
-pub fn span_of(table: &NodeTable, id: Position) -> ByteSpan {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:989
-pub fn field_of(table: &NodeTable, id: Position) -> FieldCode {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1021
-pub fn subtree_end_of(table: &NodeTable, id: Position) -> Position {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1070
-pub fn children_of(table: &NodeTable, id: Position) -> &[Position] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1095
-pub fn ids_of_kind(table: &NodeTable, kind: KindBits) -> &[Position] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1125
-pub fn ids_of_field(table: &NodeTable, field: FieldCode) -> &[Position] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1155
-pub fn node_count(table: &NodeTable) -> Count {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1306
-pub fn element_count(table: &NodeTable) -> Count {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1327
-```
-Writing, each becoming a `TreeWrite` method:
-```
-pub fn enter_node(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:295
-pub fn leave_node(builder: &mut NodeTableBuilder<'_>, end: Offset) {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:381
-pub fn token(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:496
-pub fn node_property(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:619
-pub fn diagnose(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:705
-```
-and the pair that opens and closes a build, which the drafted traits do NOT carry (an open question):
-```
-pub fn builder(table: &mut NodeTable, kinds: Count) -> NodeTableBuilder<'_> {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:43
-pub fn finished<'b>(builder: &'b mut NodeTableBuilder<'_>) -> &'b NodeTable {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:862
-```
-**Finding:** the tip's `node_table` service is 1,578 lines with 42 `pub fn`, and the draft names 15 of them.
-The other 27 (`ordinal_of`, `kind_codes`, `field_codes`, `parent_ids`, `starts`, `ends`, `kinds_present`,
-`decoded_of`, `property_of`, `implied_of`, `acceptance_of`, `syntax_error_count`, `own_end`, `is_token`,
-`embedded_segments`, `classify_fields`, `classify_written_fields`, `embed`, `enter_implied_node`,
-`enter_unlocated_node`, `decoded_token`, `node_property_fmt`, `diagnose_with_metadata`,
-`set_syntax_acceptance`, `structured`, `text_of` and `builder`/`finished` above) have no line in the draft.
-Several are plainly layout (`kind_codes`, `parent_ids`, `starts`, `ends` hand out `&[u16]` / `&[u32]`
-directly). Whether the tree belongs on this sheet at all, or is a second concept, is for the owner; this
-sheet keeps the plan's claim and records the gap. Note also that `node_table` does not exist on main:
-`crates/ryo/crates/language/src/domain/node_table/service.rs` is absent at `f4ae3bd802` (`git show` fails:
-`fatal: path ... does not exist in 'f4ae3bd802'`), so every `TreeRead`/`TreeWrite` line is a tip-only quote.
+### 5d. The tree: moved to `domain/tree`
+Made 28 Nov (owner: make it now; decision 7): `TreeRead`, `TreeWrite`, their quotes from the tip's `node_table` service,
+the 27 calls the first draft left without a line, and `builder`/`finished` are explained on `domain/tree/sheet.md`
+(sections 5a-5c), where every one of the 42 tip functions now has a fate.
 
 ### 5e. The types that cross it
 
@@ -300,11 +260,9 @@ so a selection list is a `Vec<RowNumber>` and no gather widens it: the spike wid
 copy, finding F2, store decision 4 (f));
 `ColumnNumber` is main's `pub struct ColumnIndex(pub u32);`
 `@f4ae3bd802:crates/ryo/crates/values/src/domain/plan_parts/types.rs:54` moved out of `values::plan_parts`
-and renamed. `Count`, `KindBits`, `Offset`, `Position`, `PropertyId` are main's verbatim at
-`@f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:58,42,24,28,377`. `FieldCode` is
-main's `pub struct FieldId(pub u16);`
-`@f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:372` renamed to the word the tip's
-tree service already uses. `ByteSpan` is main's
+and renamed. `Count`, `Offset`, `Position` are main's verbatim at
+`@f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:58,24,28` (`KindBits`, `PropertyId` and
+`FieldCode` are tree words and moved to `domain/tree`, Made 28 Nov). `ByteSpan` is main's
 `pub struct Span {` `@f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:167` renamed, so
 that `Span` the cell kind and `ByteSpan` the tree's stretch are not one word. `Shape` and `ColumnName` and
 `NameText` are `@new`. `NameText` is this listing's by review.md B2 (one word for a borrowed name text; the relations,
@@ -352,10 +310,9 @@ pub(crate) trait RepresentationsItem: Sync {  @f4ae3bd802:crates/ryo/crates/exec
 (main's cell, row and bulk reads of a table model) is replaced by `TableRead` (`cell`, `column`, `column_into`, `matching`):
 fate `replaced-by: ryo_table::TableRead`.
 
-**Typed cells are not on this listing, on purpose, until the spike decides** (review.md section B, "Typed cells").
-`Value`, `to_bits`/`from_bits`, `NodeId`, `FileId`, `Integer`, `Flag` and the cross-file `Name` stay on the relations
-listing as a marked group with no home; this listing reads and writes `CellWord`s and a column's `CellKind` only.
-Decision 4 records the question and the review's recommendation.
+**Typed cells are not on this listing** (Made 28 Nov, decision 4). `Value`, `to_bits`/`from_bits`, `NodeId`, `FileId`,
+`Integer`, `Flag` and the cross-file `Name` are the relations listing's (`Half`, one half of a `CellWord`, is here: relations decision 5); this listing reads and writes
+`CellWord`s and a column's `CellKind` only.
 
 ### 5s. System review (SYS 28 Nov)
 Settled here once for every sheet (system-review.md S1-S3; lines tagged "SYS 28 Nov" in api.txt):
@@ -371,63 +328,15 @@ Settled here once for every sheet (system-review.md S1-S3; lines tagged "SYS 28 
   stays not `Send` (the store's pools are thread-local); only `Packed` crosses the scheduler. Project's `Handover`
   holds packed tables and its `run` opens one store per job; lint's `S` is not `Send` (store review S4, lint L7,
   project V2). This is the carrier of row 18 (retained answer rows 329,091,157 -> 58,324,039 bytes; the tip's
-  `population::Words`, finding F7) and of row 23's shared population. UNPROVEN until variant C prices `lend`.
-- **S2, the tree.** One owner for the tree's contract: this listing (`TreeRead`, `TreeWrite` and their words); the
-  store owns the layout (`FileTree`, `FileTreeWriter`, concrete, implementing both, with every call also inherent).
-  Calls added, quoted from the tip:
-pub fn decoded_of(table: &NodeTable, id: Position) -> Option<NameText<'_>> {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1360
-pub fn embedded_segments(table: &NodeTable) -> impl Iterator<Item = EmbeddedSpan> + '_ {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1550
-pub fn implied_of(table: &NodeTable, id: Position) -> Implied {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1413
-pub fn is_token(table: &NodeTable, id: Position) -> bool {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1513
-pub fn kinds_present(table: &NodeTable) -> &KindsPresent {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1285
-pub fn own_end(table: &NodeTable) -> Position {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1481
-pub fn property_of(table: &NodeTable, id: Position, property: PropertyId) -> Option<NameText<'_>> {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1384
-pub fn starts(table: &NodeTable) -> &[u32] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1245
-pub fn ends(table: &NodeTable) -> &[u32] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1265
-pub fn syntax_error_count(table: &NodeTable) -> Count {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1451
-pub fn decoded_token(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:523
-pub fn diagnose_with_metadata(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:743
-pub fn embed(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:828
-pub fn enter_unlocated_node(builder: &mut NodeTableBuilder<'_>, kind: KindBits, field: FieldCode) {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:353
-pub fn node_property_fmt(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:653
-pub fn set_syntax_acceptance(builder: &mut NodeTableBuilder<'_>, acceptance: SyntaxAcceptance) {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:774
-  `starts`/`ends` become `starting_at`/`ending_at(Offset) -> &[Position]` (the probes execute's file version builds,
-  `by_start`/`by_end`, now inside the store's tree), so no raw column crosses. `classify_written_fields` (a closure
-  over the concrete tree, go only), `kind_codes` (a raw `&[u16]`) and `ordinal_of` (answers relations' `ChildOrdinal`)
-  stay inherent on the store's tree: their callers name the concrete `ryo_store::FileTree`. The words moved down
-  from the language with the tree, so the store imports no language type and the cycle (store S6, store decision 1)
-  is gone:
-pub enum Implied {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:192
-pub struct KindsPresent(pub Vec<PresenceWord>);  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:221
-pub struct EmbeddedRoot(pub Position);  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:246
-pub struct EmbeddedText<'a> {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:262
-pub struct EmbeddedSpan {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:384
-pub struct DiagnosticCode(pub &'static str);  @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/types.rs:31
-pub enum DiagnosticPhase {  @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/types.rs:35
-pub enum TreeImpact {  @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/types.rs:44
-pub struct DiagnosticMetadata {  @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/types.rs:58
-pub enum SyntaxAcceptance {  @2a207464c:crates/ryo/crates/language/src/domain/elements/types.rs:100
-  `Diagnostic<'a>` is new: what `syntax_error_rows` read from the store's private `diagnostics` field. `TreeRead` has
-  generic methods now (`embedded_segments`, `diagnostics`), so it is used statically only (every caller is already
-  generic or concrete: operators' `PlanInputs::Tree: TreeRead`, execute and the screen over the store's `FileTree`).
-  Whether the tree half becomes its own crate is decision 7.
+  `population::Words`, finding F7) and of row 23's shared population. Measured at the gate: `lend` priced in the
+  whole-run image (decision 5's bar).
+- **S2, the tree.** Made 28 Nov (owner: make it now): the tree's contract, its calls and its words, which S2 put here,
+  are `domain/tree`'s (decision 7; `domain/tree/sheet.md` 5a-5f).
 - **Rename (shared vocabulary B2).** `TableRead::Column<'c>` is `TableRead::Cursor<'c>`.
 
 ### 5t. No Option (OWNER 28 Nov)
-Owner: "every time that you find an optional tease it apart fo more specific methods. optional should not be a
-configuration ocnern like that" / "optional is moronic". The listing had two `Option<` in its public lines, both tree
-reads quoted above, each a sorted-records lookup that answers `None` for "nothing recorded". Each now names its two
-cases (api.txt lines tagged `[changed: OWNER 28 Nov no Option: ..]`; six lines added, the two enums and their variants):
-- `decoded_of(&self, Position) -> TokenText<'_>`, `enum TokenText<'a> { Decoded(NameText<'a>), AsWritten }`. `Decoded`
-  is the text the parser's library gave the token (written by `decoded_token`, e.g. an escaped string); `AsWritten`
-  (was `None`) means the token's text is its source bytes at `span_of`. Most callers already treat `None` that way:
-  `node_table::decoded_of(file.table, *token).unwrap_or_else(|| written(file, *token))` (python
-  `literal_expression/composition.rs:56`, `raw_format/composition.rs:40`, `shape_facts/service.rs:246` at 2a207464c).
-- `property_of(&self, Position, PropertyId) -> PropertyText<'_>`, `enum PropertyText<'a> { Recorded(NameText<'a>),
-  Unrecorded }`. `Recorded` is a property the parser wrote with `node_property`/`node_property_fmt`; `Unrecorded` (was
-  `None`) means no such property on the node. Callers read it as `""` (html `file_view/service.rs:37`, `:44`) or as a
-  flag that is off (typescript `bindings/service.rs:149`).
-The store's inherent copies of both calls (outbound/store api.txt) must follow; recorded in summary.md, "Callers to update".
+The listing's two `Option<` returns were tree reads (`decoded_of`, `property_of`); their named answers `TokenText` and
+`PropertyText` moved with them to `domain/tree` (its sheet 5e). The table listing has no `Option` in a public line.
 
 ## 6. Proof it brings
 Short answer: **almost none carries, and the gap is the biggest risk on this sheet.** The concept's own tests
@@ -507,7 +416,7 @@ main's operators crate is the only place a table is tested as a table, and every
 | a `gather`/`append`/`matching` case table | — | **MISSING**. Three of the five hot calls are `@new` and nothing on either side tests them |
 | `distinct` (**ADV**) | main's `distinct_rows/service_test.rs` (beside `kept_once`, not read) | **restated** against `TablePort::distinct`: first of equal rows kept, in order; the same table back when none repeats; one and two columns and wider |
 | a reader and a cursor hold no state (**ADV**) | — | held by the compiler: `Reader<'t>: Copy`, `ColumnRead: Copy` (a reader with a `OnceCell` fails E0204); a `compile_fail` doctest states it |
-| a `TreeRead`/`TreeWrite` contract test | — | **MISSING**. The tip's `node_table` has tests nowhere in the 1,578-line service file (no `#[test]` in it) |
+| a `TreeRead`/`TreeWrite` contract test | — | Made 28 Nov: `domain/tree`'s (its section 6 carries the tree's 11 case rows from `node_table/service_test.rs`) |
 | an acceptance feature / scenario | — | **MISSING** on both sides for the row table; main's two operator features test the operator, not the table |
 | a `compile_fail` doctest that the layout cannot be reached | — | **MISSING**, and it is the check that makes "no layout word" (section 9) hold by machine rather than by review. Precedent: `pub struct ShapeIndex(pub(super) ...)` is held that way (`compile_fail,E0616` at `@f4ae3bd802:crates/ryo/crates/language/src/domain/shapes/types.rs:13`) |
 
@@ -531,7 +440,6 @@ or programs. What each row needs from this listing (the tsv's `depends_on_in_the
 | 25 | live; programs, store | start-up django 166.1 -> 77.6 ms, hono 37.3 -> 12.5; fastapi 0.97 -> 0.86 CPU-s | "provider columns lent without a copy" | a language fills through `TableFill::column`; **ADV:** the column crosses by value (`Vec<CellWord>`), so no copy per column remains. UNPROVEN: no spike variant routes a fill ([lent_constructor] NOT TESTED) |
 | 30 | live; operators | fixed cost a call -8.0 to -17.7%; second half -5.0 to +1.0% | "a join reads the language's base view in place (columns lent without a copy)" | the join reads through `TableRead` (`column_into`, `matching`) of whatever reader the store hands, a filled table included; no copy into a computed table first |
 | 32 | live; operators, programs | cold-list django 2.144 -> 0.961 s, then 0.419 -> 0.137 s; rows entered 369.5 M -> 0.25 M | "a row-id list borrows the language's own index" | `matching(column, key, into)` answers the rows of a key from the store's index, written into the caller's reused `Vec<RowNumber>`; the borrow itself is the store's |
-| 33 | live; languages/python, store | first half django 1.826 -> 0.703, dagster 3.878 -> 1.560 | "the tree writer takes nodes in one pass (child ids by parent)" | `TreeWrite` (`enter_node`, `token`, `leave_node`) is the one-pass writer, the tip's calls unchanged; implemented by the store's `FileTreeWriter` |
 | 37 | live; store, sdk, cli | jemalloc -14 to -17%; second-half allocations -67 to -73% | "tables released on the worker that made them (per-worker pools)" | `TablePort::release`; the pool and its size classes are the store's. **ADV:** `write(&Prepared, RowCount)` carries the room each site passes today (`empty_rows(.., n)`), columns taken at `write`; the spike's guessed room cost +0.16 B. `Table: Clone` keeps the table pool (`recycle::rc`) inside the store. Variant C measures it |
 | 39 | live; language, symbols | django 16.29 -> 13.93 CPU-s; native_get 229.2 M -> 12.5 M calls | "a language's reads cross as whole columns, one call per column" | `column_into` (read) and `TableFill::column` (fill), one call per column; no per-row `dyn` now that `TableFill::row` is gone |
 | 54 | live; store, scheduler | ten workers, peak down 7 to 10% (fastapi 997 -> 933 MiB, dagster 3,140 -> 2,829; SYS 28 Nov: the one-worker 1,257.5 -> 480.1 MiB is row 7's, perf-gains review) | "the store's pool budget is divided among the active workers" | nothing here: the share is the store's (`Stores::worker`), the count the scheduler's. Recorded so the row has a line on every sheet it touches |
@@ -540,6 +448,8 @@ or programs. What each row needs from this listing (the tsv's `depends_on_in_the
 
 Room for gains not yet had: none of the parked rows (13) needs a table line; the shared prepared plan holds a `Shape`
 per step, which the store may prepare once (D2, store sheet section 5).
+
+Row 33 (the tree writer's one pass) is `domain/tree`'s since the split (Made 28 Nov; its sheet section 7).
 
 **Aim 3: past changes that would have landed inside this crate alone under the draft.** None: this crate has no
 implementation, so a perf change lands in the store (rows 22, 37, 54 and the pool commits `712f78c3bd`, `7ba74b8bb1`,
@@ -608,43 +518,45 @@ a quiet window; the spike needs its own quiet window.
 ## 9. Checks
 IMPORTS: none
 CROSSED: per cell
-(domain imports only domain, and table is first in the domain order. Crossing (**ADV**, made consistent): `prepare`
+(domain imports only domain, and table is first in the domain order; `domain/tree` comes second and imports it. Crossing (**ADV**, made consistent): `prepare`
 once per step; `write`, `gather`, `append`, `TableWrite::column`, `column_into`, `matching`, `distinct`, `finish`,
 `release` once per step's table (per set); `TableRead::column` once per column per set; per cell only `cell`,
-`ColumnRead::at`, the `TreeRead` reads, and `TreeWrite` per tree element, always static (callers generic over
-`S: TablePort` / `impl TreeRead`), never `dyn`, and nothing is built per cell (a reader and a cursor are `Copy`). The
+`ColumnRead::at`, always static (callers generic over `S: TablePort`), never `dyn`, and nothing is built per cell (a reader and a cursor are `Copy`). The
 one `dyn` is `TableFill`, crossed once per column of a fill. `check-graph.py` confirms the IMPORTS line.)
 - Layout words in signatures: the TIP's `cols: Vec<Vec<u64>>` is a layout word. A drafted interface must not expose it.
 - Crossing frequency (**ADV**): per set, except the two static per-cell reads above. The spike (spike.md:112) computes
   that a `dyn` on them would add about +0.7% on dagster, so `TableRead` keeps its GAT (not object-safe) on purpose.
-  Unproven until variant C passes.
+  Measured at the gate: the whole listing, variant C's lines plus `pack`/`lend`, at +0.200% instructions or less on
+  fastapi and dagster against build 139.
 
 ## 10. Decisions for the owner
 1. **Table layout in the interface.** The TIP exposes `cols` publicly; MAIN exposes `cells` publicly.
    Proposal: neither. The store is handed in; the interface is logical only. Example: `executor/src/finish.rs:148`.
 2. **Whether `table` is a crate in domain.** Plan §3.1 says yes, because operators (domain) cannot import the store.
 3. **The spike.** The table contract is unproven until the spike passes (+0.2% instructions or less). **ADV:** it
-   failed (A +2.213%, B +0.494% on dagster; fastapi not counted). The listing now carries B's two changes and the three
-   that remove what B left; variant C, specified in adversarial-review.md ("What the third spike variant must prove"),
-   is the next measurement. Recommendation: run C before any sheet that names `ryo_table` is agreed.
-4. **Typed cells: where `Value` and its encodings live** (review.md section B, "Typed cells"; owner to decide with the
-   spike). Example:
+   failed (A +2.213%, B +0.494% on dagster; fastapi not counted). The listing carries B's two changes and the three
+   that remove what B left; variant C ran (spike-c.md: -0.068% fastapi, -0.294% dagster against build 139, marked
+   INVALID by its fastapi noise bound). Measured at the gate: the whole listing (variant C's lines plus `pack`/`lend`)
+   at +0.200% instructions or less on fastapi and dagster against build 139, same findings; a check, not a choice.
+4. **Typed cells: where `Value` and its encodings live.** Example:
    pub fn to_bits(value: Value) -> Bits {  @2a207464c:crates/ryo/crates/relations/src/domain/relations/service.rs:253
-   and `from_bits` are called by the language crate and by python, rust and typescript to encode a typed cell; this listing makes `Value` non-public and
-   reads `CellWord` plus the column's `CellKind`. Why: one definition of how a node, file, span, number or flag is
-   written as a word, and no 16-byte tagged cell in a hot path. What we get if they move here: the encoding beside
-   `CellKind` and `CellWord` (the relations and store sheets' pick). **Review's recommendation, which this draft
-   follows:** decide with the table spike; until then they stay on the relations listing as a marked group with no
-   home (relations api.txt, "typed cells"), and nothing on this listing names them.
+   and `from_bits` are called by the language crate and by python, rust and typescript to encode a typed cell; this
+   listing reads `CellWord` plus the column's `CellKind` only. Made 28 Nov (owner: make it now): **the typed cells
+   (`Value`, `to_bits`/`from_bits`, `FileId`, `NodeId`, the cross-file `Name`) stay on the relations listing**,
+   final, as relations decision 3 picks. Why this way: the spike that was to decide it measured no typed cell, every
+   listing already names `ryo_relations::FileId`/`NodeId`, and this crate stays "logical words only": `CellWord` and
+   `CellKind`. The earlier summary pick ("here, as the relations and store sheets pick") read a relations pick that
+   relations no longer makes.
 5. **(ADV) Two live properties with no line: a packed table that leaves the worker, and opening a tree.** Example:
-   row 18 (answers leave a file as packed tables; peak 1,845.1 -> 1,510.0 MiB) and the project's carried populations
-   need the store's packed form (`population::Words`, the third layout, spike finding F7); a language opens a tree with
+   row 18 (answers leave a file as packed tables; peak 1,845.1 -> 1,510.0 MiB) needs the store's packed form
+   (`population::Words`, spike finding F7); a language opens a tree with
    `pub fn builder(table: &mut NodeTable, kinds: Count) -> NodeTableBuilder<'_> {`
-   `@2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:43`, which no trait here carries. Why it
-   matters: without them a generic caller must name `ryo_store` (review.md B10). **Recommendation:** add both to
-   `TablePort` as the store sheet's decision 4 (c), (d) draft them (`type Packed: Send + Sync`, `pack`, a reader over
-   it; `type Tree`, `type TreeWriter<'t>`, `tree`, `finished`), and price the packed reader with the same per-cell
-   rule (a `Copy` reader, cursors per column) in the variant after C; not added now, because neither is measured.
+   `@2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:43`. The packed form is on the listing
+   since the system review (`TablePort::Packed`, `pack`, `lend`). Made 28 Nov (owner: make it now): opening a tree is
+   `ryo_tree::FileTree::writer`, inherent on the concrete tree in `domain/tree`, so no `TablePort` line opens a tree
+   (store decision 4 (c) closed). Measured at the gate: `lend` and the packed reader inside the whole-run image, at
+   +0.200% instructions or less on fastapi and dagster against build 139, and row 18's figures held (peak no more than
+   1,510.0 MiB, retained answer rows no more than 58,324,039 bytes).
 6. **(ADV) Where "rows as a set" lives.** Example: main had it in operators,
    `pub fn kept_once(table: &mut Table) {` `@f4ae3bd802:crates/ryo/crates/operators/src/domain/distinct_rows/service.rs:20`;
    this listing makes it `TablePort::distinct`. Why: written in operators over the contract it reads every cell of
@@ -652,14 +564,13 @@ one `dyn` is `TableFill`, crossed once per column of a fill. `check-graph.py` co
    What we get: one definition of the concept and no per-cell crossing; operators still decide when a step is a set.
    **Recommendation:** take it (applied on the listing), confirmed by variant C.
 
-7. **(SYS) Is the tree a second crate, `domain/tree`?** Example: this listing now carries two concepts, the table
-   (`TablePort`, `TableRead`, `TableWrite`, `TableFill`) and the tree of one file (`TreeRead`, `TreeWrite` with 27
-   calls and 11 words moved from the language, section 5s). Nothing in one reads the other: no tree call names a
-   table type and no table call names a tree word except `Position`, `Offset`, `Count`. Why: aim 3 (a perf change to
-   the tree's indexes should not reopen the table contract variant C is proving) and "one thing" per sheet. What we
-   get: `ryo_tree` beside `ryo_table` in `domain`, imported by store, language, operators, screen and execute; the
-   move is a prefix change on these lines, no signature changes. Pick: **yes, split**, at the build, after variant C
-   decides the table half.
+7. **(SYS) Is the tree a second crate, `domain/tree`?** Example: this listing carried two concepts, the table
+   (`TablePort`, `TableRead`, `TableWrite`, `TableFill`) and the tree of one file (`TreeRead`, `TreeWrite`, 32 calls and
+   the words moved from the language). Nothing in one read the other but the cell words `Position`, `Offset`, `Count`.
+   Made 28 Nov (owner: make it now; owner: "just make the split now"): **split.** `domain/tree` exists, second in the
+   domain order; every tree line moved there (prefix only, plus the five lines its sheet 5f names); this listing holds
+   tables only. The cell words `Position`, `Offset`, `ByteSpan`, `Count`, `NameText` stay here; `KindBits`, `FieldCode`,
+   `PropertyId` moved with the tree.
 
 ## 11. Not checked
 Carried from the first draft, plus what this pass added. Nothing below is a claim; each line is a thing a
@@ -705,18 +616,11 @@ later pass must settle.
   C uses two reader types, as B did; the store sheet must say which it builds.
 - `Shape` the drafted type collides with `ShapeIndex`/`ShapeClasses`/`ShapeKey` in `language`
   (`@f4ae3bd802:crates/ryo/crates/language/src/domain/shapes/types.rs:21`), a different concept (a file's
-  expression-shape index). Whether the word is free is for the owner; not checked against the tastemaker
-  naming rules.
-- `TreeRead`/`TreeWrite` name 15 of the 42 `pub fn` in the tip's
-  `crates/ryo/crates/language/src/domain/node_table/service.rs` (1,578 lines). The other 27 have no fate on
-  this sheet, and four of them (`kind_codes`, `field_codes`, `parent_ids`, `starts`, `ends`) hand out raw
-  `&[u16]`/`&[u32]` slices, which is layout. Whether the tree is this crate's second concept or a crate of
-  its own is **not settled**, and `builder`/`finished` (opening and closing a build) have no drafted line.
-- `node_table` does not exist on main, so the whole tree half of the draft rests on tip-only quotes. What
-  main's equivalent is (`language/src/domain/elements/service.rs` has 36 `pub fn` including `kind_at`,
-  `parent_at`, `children`, `end_at`, `element_count`, over `pub struct Elements` at
-  `@f4ae3bd802:crates/ryo/crates/language/src/domain/elements/types.rs:114`) and whether `TreeRead` should be
-  drafted from it instead is not checked.
+  expression-shape index). Made 28 Nov (owner: make it now): `ryo_table::Shape` keeps the name: no drafted listing
+  defines another type named `Shape` (the language's are `ShapeIndex`, `ShapeClasses`, `ShapeKey`), and `check-types.py`
+  finds it once. Not checked against the Tastemaker naming rules.
+- The tree's open items (the 42 `node_table` functions, main's `Elements`) moved to `domain/tree/sheet.md` section 11
+  with the split (Made 28 Nov); every one of the 42 now has a fate there.
 - The counts in section 5g: the "26 public items" at the tip is a mechanical count of
   `^pub (struct|enum|fn|trait|type|const)` and `^    pub fn ` within `finish.rs:90-300`, a range I chose by
   reading. A different range gives a different number; nobody has agreed where the table concept ends in that
@@ -741,7 +645,8 @@ later pass must settle.
 - Store decision 4 asks this listing for further lines ((b) a prepared shape with the row hint, (c) opening and
   closing a tree, (d) a sendable packed table, (e) `Table: Clone` as a shared handle, (g) a per-worker maker, (h)
   `TableFill::column` by value, and `RowNumber(pub u32)`). **ADV:** taken now: (a) D1, (b) as `prepare` plus the room
-  on `write`, (e), (h) and `RowNumber(pub u32)`. Not taken: (c) and (d), decision 5; (g), because a per-worker store is
+  on `write`, (e), (h) and `RowNumber(pub u32)`; (d) taken by the system review. Made 28 Nov: (c) closed by the split
+  (`ryo_tree::FileTree::writer`); (g) not taken, because a per-worker store is
   made by the edge's factory closure (`Fn() -> S`, the pattern review.md B7 gives lint's corpus), which needs no trait.
 - **ADV, not checked:** the 157 lines naming `.names` and 117 naming `.tys` in the tip's executor (`git grep -c`) were not
   sorted into "a table's" and "a step schema's"; removing `shape()` from the reader assumes every name read can come

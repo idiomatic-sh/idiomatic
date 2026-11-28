@@ -80,7 +80,7 @@ pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `execute` may depend on exactly 9 crates (`table`, `symbols`, `relations`, `operators`, `programs`, `screen`, `language`, `corpus`, `store`); any other import fails to build. Thread-safety (`Send`/`Sync`) and the fixed pool type are checked too. | every build |
+| Rust compiler and `Cargo.toml` | `execute` may depend on exactly 9 crates (`table`, `tree`, `symbols`, `relations`, `operators`, `programs`, `screen`, `language`, `corpus`); any other import fails to build. Thread-safety (`Send`/`Sync`) and the fixed pool type are checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-execute` and `nu-hex-execute` (inside: `inbound` → `application` → `domain`/`outbound`, never back); `layer-order` (application never imports inbound or edges). | pre-commit and CI |
 | Contract tests in the crate | (a) the language is asked once per file; (b) a fact is filled at most once per file, and never if unread; (c) `open` binds nothing. Plus the restated boundary tests from main (149 there) and the 22 scan scenarios from build 133. | `cargo test` |
@@ -92,8 +92,8 @@ pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
    **It asks**: that keeps "one file" in one crate.
 2. Who gives a file its share of the cross-file data? **`project`, through `ProjectTablesPort` above**, so one crate
    builds that data once.
-3. Findings stay as tables in the worker's memory pool rather than a separate packed format. **Yes**, checked against
-   today's memory figures at the build.
+3. Findings stay as tables in the worker's memory pool rather than a separate packed format. Made 28 Nov (owner: make it now): **yes.** Measured at
+   the gate: row 18 on dagster, peak and retained answer bytes no worse than build 139 (58,324,039 bytes retained).
 4. Main's per-step counting interface (`ObserverPort`; nothing reads it on the perf branch): **drop the per-step
    part, keep per-file counts** in `ScanCounters`.
 5. May crates in the same layer import each other when there's no loop (`execute` calls `screen`; `project` reads

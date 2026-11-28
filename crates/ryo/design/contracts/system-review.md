@@ -11,13 +11,17 @@ sheet carries a "System review (28 Nov)" STATUS line. Checks after the edits: qu
 **O1. The tree of one file becomes its own crate, `domain/tree`** (table sheet decision 7). Example: the table listing
 now holds the table (`TablePort`, `TableRead`, `TableWrite`, `TableFill`) and, after this review, the tree:
 ```
-pub fn ryo_table::TreeRead::implied_of(&self, Position) -> Implied          // execute
-pub fn ryo_table::TreeWrite::set_syntax_acceptance(&mut self, SyntaxAcceptance)  // python walk.rs:114
+pub fn ryo_tree::TreeRead::implied_of(&self, Position) -> Implied          // execute
+pub fn ryo_tree::TreeWrite::set_syntax_acceptance(&mut self, SyntaxAcceptance)  // python walk.rs:114
 ```
 27 tree calls and 11 words moved down from the language. Why: aim 3 (a perf change to the tree's indexes must not
 reopen the contract variant C is proving) and "one thing" per crate; nothing in one names the other but `Position`,
 `Offset`, `Count`. What we get: `ryo_tree` beside `ryo_table`, a prefix change on these lines, no signature change.
-Pick: **split, at the build, once variant C has decided the table half.**
+Pick: **split, at the build, once variant C has decided the table half.** Made 28 Nov (owner: "can you find other
+instances of this. just make the split now"; bead ryo-fmx3.1.13.23.4.105): **split now.** `domain/tree` exists (sheet,
+api.txt, summary), second in the domain order; it also holds the concrete `FileTree`/`FileTreeWriter`/`KindSet` (from the
+store), `KindBits`/`FieldCode`/`PropertyId` (from the table), the eleven held tree words and `ChildOrdinal` (from
+relations). The language and execute import `tree` and no longer `store`; the store imports `table, scheduler`.
 
 **O2. The edges row allows re-exports of the types an inbound request or report names** (sdk sheet decision 7).
 Example: `pub use ryo::linter::CorpusListing = ryo_corpus::CorpusListing;` (needed to write
@@ -29,13 +33,15 @@ concept, users' names unchanged. Pick: **widen the row** (check-graph.py already
 **O3. `PlanInputs::roots` goes; `queued_walk` reads the tree input** (operators sheet decision 6, unchanged). Example:
 `fn roots(&self, root: PlanNodeId) -> Candidates<'_>;` (main physical_plan/types.rs:132) has no `PlanInput` variant
 and no operator of the draft reads it. Why: a call no plan can produce is a half-way state. What we get: the tree is
-one input (`PlanInputs::tree`), read in place. Pick: **replace by `PlanInput::Tree`** (ledger fate replaced-by).
+one input (`PlanInputs::tree`), read in place. Pick: **replace by `PlanInput::Tree`** (ledger fate replaced-by). Made 28 Nov (owner: make it now): replaced;
+`roots` and `Candidates` are under operators' `# NO LONGER PUBLIC`.
 
 **O4. Project's `Reuse` (a node result seeded across requests, project P4) is not carried until measured.** Example:
 the tip's `exec.run_memo[i] = Some(table)` (session.rs:217); `FileBuffers` has no entry for it. Why: no perf-gains row
 measures it alone; carrying it means a seeding call on operators' `FileBuffers` that only it would use. What we get:
 a smaller operators surface; the subject restriction (row 23's measured half, 29.3 -> 3.6 CPU-s) IS carried.
-Pick: **not carried now; a perf bead measures it after the build.**
+Pick: **not carried now; a perf bead measures it after the build.** Made 28 Nov (owner: make it now): not carried;
+no listing has a line for it.
 
 ## Blocking findings, fixed (where)
 
@@ -58,7 +64,7 @@ S3. **No `Send` form of a table** (lint L7, store S4, project V2, scheduler A2, 
 store opener `&St` instead of `&mut [S]` and drops every `Send` bound; lint passes the same opener; no `Store` ever
 leaves its thread. Row 18 has a carrier. (table, store, project, lint, sdk)
 
-S4. **Operators' missing accessors.** `PhysicalPlan::call`/`inputs` (screen A4; carrier of row 35), `refused` and
+S4. **Operators' missing accessors.** `PreparedProgram::call`/`inputs` (screen A4; carrier of row 35), `refused` and
 `rule_demands` (programs V4/V5), `subject_scope` -> `SubjectScope` + `RunPhase::AfterLastFile(AdmittedSubjects)` (row 23; OWNER 28 Nov no Option: were
 `subject` and `PlanInputs::subjects` returning `Option`), `PlanInputs::phase` with `RunPhase` (the tip's
 `after_last_file`, project V6), `FileBuffers::counts` -> `RunCounts` outside `profile` (execute B4),
@@ -109,10 +115,10 @@ row 7's) corrected in table, store, scheduler, sdk, programs, plan, execute, val
 (a) `ryo query run`, one Python file: cli `run(RunArguments, &Edge)` -> composes `LintUseCaseImpl` (cache `discard()`,
 `Stores::new()`) -> `LintUseCase::rows(RunRequest, &dyn MemoryPort)` -> ryoql `ParseUseCase::modules` + `CheckUseCase
 ::check` -> `CheckedQuery` -> programs `LoadUseCase::load` (plan `lower` -> `Plan`; `logical` -> operators
-`PlanUseCase::plan` -> `PhysicalPlan`) -> `Programs` (frozen, Sync) -> screen `prepare(&Programs, &ScreenLanguage)`
+`PrepareUseCase::prepare` -> `PreparedProgram`) -> `Programs` (frozen, Sync) -> screen `prepare(&Programs, &ScreenLanguage)`
 -> `Screens` -> scheduler job: `stores(active)` -> `S`; execute `open(ScanInputs, S)` -> `ScanScratch`; per file
 `scan(ScanFile, &mut ScanScratch, &mut FileAnswers<S>)`: language `WalkEngine::open` -> `NumberedReader::visit`
-into `&mut FileTree` -> operators `run(&PhysicalPlan, node, &mut FileBuffers<S>, &mut impl PlanInputs, ..)`; fill on
+into `&mut FileTree` -> operators `run(&PreparedProgram, node, &mut FileBuffers<S>, &mut impl PlanInputs, ..)`; fill on
 first use `FactSource::fill(.., &Demand, &mut Dictionary, &mut dyn TableFill)` with `take`/`column` -> answers as
 `S::Table` -> lint decodes via `parts()` -> `RunReport`. Breaks found: S1, S2, S4, S5, S12; all fixed.
 
@@ -148,15 +154,22 @@ internals) and the tree (O1).
 
 ## Still open (not settled by this review)
 
-- Variant C must price `TablePort::lend` and the packed reader, beside D1/D2 (rows 5, 25, 33 rest on UNPROVEN lines).
-- Row 18 for a file's own answers: lint's decoded findings must be no larger than the tip's packed answer rows
-  (58,324,039 bytes retained); measured at the build.
-- Benchmarks A2: tm replay receipts hash the executor's row format; re-seeded once at the build.
-- Operators: an early stop inside a kernel outside its gate (select_kernel.rs band) is not measured.
-- Execute: two requests over different roots listing the same file still scan it twice (as today).
-- Language decision 6 (`&mut dyn RowWriter` for project rows), symbols decision 3 (per-worker layer), describe item 3
-  (`RelationAnswer` fields), corpus N3 (a directory-population proof) stay on their sheets.
-- Choices left to a builder that remain: how project's `PlanInputs::Input` wraps `&S::Packed`; the cross-file
-  threshold (private to `run`, P5). Everything else named in "Needs other sheets" has a line.
+Updated 28 Nov (owner: make it now; bead ryo-fmx3.1.13.23.4.105): every item below is now Made or Measured at the gate.
+- Measured at the gate: `TablePort::lend` and the packed reader, inside the whole-run image, +0.200% instructions or
+  less on fastapi and dagster against build 139 (table decision 5; row 33 is `domain/tree`'s and outside it).
+- Measured at the gate: row 18 for a file's own answers: lint's decoded findings no larger than the tip's packed answer
+  rows (58,324,039 bytes retained) on dagster.
+- Benchmarks A2: the rebuilt byte form must equal build 139's receipts; a mismatch re-takes them once as one recorded
+  change (benchmarks decision 2: a rule, not a choice).
+- Measured at the gate: an early stop inside a kernel outside its gate (select_kernel.rs band) holds when the select
+  cells are no more than +0.5% CPU against build 139 (django select 16.73 s, row 43).
+- Made: two requests over different roots that list the same file scan it twice, as today (execute 5s).
+- Made: language decision 6 (`&mut dyn RowWriter` kept; measured at the gate on the warm and one-edit cells), symbols
+  decision 3 (one dictionary; measured at the gate), describe item 3 (`RelationAnswer` and `Absence` fields written on
+  the language listing). Corpus N3 (a directory-population proof) is a test on its sheet, not a choice.
+- Choices left to a builder that remain: none. Made 28 Nov: project's jobs `lend` each packed input once and read it
+  through `S::Reader` (project 5s); the cross-file threshold is the tip's, written on project api.txt (more than one
+  worker, at least 128 works, more than one rule group, batch.rs:766). Everything else named in "Needs other sheets"
+  has a line.
 - Not done: a line-by-line trace of every call inside each crate (only the crate-boundary hand-offs of the three
   paths); the Tastemaker adapter's every call site. Subagents were blocked by a hook, so this was one serial pass.

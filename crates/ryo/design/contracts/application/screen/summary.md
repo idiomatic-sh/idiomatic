@@ -70,7 +70,7 @@ pub struct Screen;   // how it is built: a plain value with `Default`, nothing h
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `screen` may depend on exactly 7 crates (`table`, `symbols`, `relations`, `operators`, `plan`, `programs`, `language`); any other import fails to build. A compile-time assertion holds `Screens: Send + Sync`. | every build |
+| Rust compiler and `Cargo.toml` | `screen` may depend on exactly 8 crates (`table`, `tree`, `symbols`, `relations`, `operators`, `plan`, `programs`, `language`); any other import fails to build. A compile-time assertion holds `Screens: Send + Sync`. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-screen` and `nu-hex-screen` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
 | Contract tests in the crate | 7 tests carried from today (4 content-screen tests, partial reads, reserved words, the empty word). To write, as none exist today: forcing every verdict to `Run` gives the same findings; `Answered` rows equal evaluated rows; the port's guards (`Unknown` and partial reads never give `Skip`; the three probes never fill); a clause word and a file word share one number; two workers share one `Screens`. | `cargo test` |
@@ -80,8 +80,8 @@ pub struct Screen;   // how it is built: a plain value with `Default`, nothing h
 
 1. Where does each operator's "can this produce rows" meaning live? **In the operators crate (`Gate` and the step
    summary); the screen keeps only its language-aware part**, so a new operator is screened from its own folder.
-2. May the screen answer a rule itself ("exactly these nodes") rather than only filter? **Yes, keep it**, and write
-   the missing test that its rows equal the evaluated rows before the build.
+2. May the screen answer a rule itself ("exactly these nodes") rather than only filter? Made 28 Nov (owner: make it now): **yes, keep it**,
+   with the missing test that its rows equal the evaluated rows written in the same landing.
 3. Prepare once per language and share it across workers, rather than once per worker? **Yes.**
 4. One `screen` call per file with fills on demand, rather than two calls with a fill in between? **One call.**
 5. "Does this rule apply to this file at all" (rejected syntax): **stays in `execute`**, not here.

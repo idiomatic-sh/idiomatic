@@ -373,7 +373,8 @@ Restated (ADV; the first draft said none): no benchmark test names an engine typ
 harness's tests, `benchmark_contracts`, the three linter benches' tests and the images are edited for the SDK's renames
 of part 5 (e) (`FilePath` 319 lines in 108 files, `ProducerSelection` 34, `CellKind` 40, `ColumnName` 16,
 `HostedRelation`/`HostedColumn` 12, `LanguageConnection` 4, `ValidateRequest.text` 2): mechanical, the assertions
-unchanged; the Ruff bench's `authored_queries_test` waits on the observation input's fields (part 5 (e)).
+unchanged; the Ruff bench's `authored_queries_test` names the observation input's fields, which ryoql's listing now writes out
+(`BoundObservationInput`, SYS 28 Nov; part 5 (e)).
 The three named failures (the harness's `measure_corpus` and the two Ruff `succeeds` below) are **not** carried as
 known. My first draft carried them "compared by name" (PLAN.md section 9); the review (B9) rules that out (the owner's
 rule: no record-as-known; fix the code): each is fixed before the build, or the owner rules on it (decision 6):
@@ -452,8 +453,9 @@ This is the inventory sheet; every other sheet's part 8 points here. Where a she
   `tests/allocation.rs` as its own. Derives: `Languages: Clone` and `LanguageConnection: Clone` are listed.
 - Rows 55-57 have tool rows (counters, Python CPU, Callgrind).
 - Open, A2: the tm replay receipts hash the executor's answer-row format; under the draft answers leave a job as lint's
-  findings and hand-overs as the store's `PackedTable`, so a receipt hashed over the old row format changes once. The
-  receipts are re-seeded at the build (one change, recorded), not kept byte-identical.
+  findings and hand-overs as the store's `PackedTable`, so a receipt hashed over the old row format changes once. Made 28 Nov
+  (benchmarks decision 2): the byte form is rebuilt from the SDK's findings; where it cannot match, the receipts are
+  re-taken once, as one recorded change.
 
 ## 9. Checks
 IMPORTS: sdk, python, typescript, rust (the linter benches and the images; the `tm` image also the other six languages and Tastemaker); `tools/` sits outside the tree's directions; (ADV) a language's provider benches also language (its own contract), and the micro-benches their own crate

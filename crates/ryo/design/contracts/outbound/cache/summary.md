@@ -81,8 +81,9 @@ pub enum CacheError { Unreadable { .. }, Unwritable { .. } }
 4. Records are plain bytes the cache frames, and `lint` decides what they say. **Bytes**, with the test that the store
    holds findings and nothing else.
 5. Confirm no file's cross-file contribution is kept (keeping them breaks the 2.48 MB size bar; not keeping them leaves
-   one edit on Django at 475 ms against 177 ms). **Confirm**; the one-edit run is later work on the cross-file phase.
-6. **Measure the warm and one-edit runs on the small store plus decision 3 before agreeing** this sheet.
+   one edit on Django at 475 ms against 177 ms). Made 28 Nov (owner: make it now): **confirm.** Measured at the
+   gate: one edit on Django no more than 177 ms against build 139 (+0.5%; K measured 475 ms).
+6. The warm and one-edit runs on the small store plus decision 3. Measured at the gate: **Django warm rerun no more than 32 ms and one edit no more than 177 ms against build 139 (+0.5%)**.
 
 ## Callers to update
 

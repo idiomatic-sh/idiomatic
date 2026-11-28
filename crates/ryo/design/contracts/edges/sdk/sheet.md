@@ -174,7 +174,7 @@ re-exports from whom, or how `Linter` holds the composed use case; this part doe
 verbatim. What changes is inside: `Linter` holds one `ryo_lint::LintUseCaseImpl<..>` built in `new`. (ADV) Its field
 is a private type alias the SDK writes out, because `Linter` is not generic and a struct field cannot name a closure
 or an `impl Trait` return on stable Rust:
-- `Ld` = `LoadUseCaseImpl<ParseUseCaseImpl, LowerUseCaseImpl<CompareUseCaseImpl>, PlanUseCaseImpl>` (programs over
+- `Ld` = `LoadUseCaseImpl<ParseUseCaseImpl, LowerUseCaseImpl<CompareUseCaseImpl>, PrepareUseCaseImpl>` (programs over
   ryoql, plan, operators; `ParseUseCaseImpl::new(Arc::new(syntax::winnow()))`);
 - `Sc` = `Screen`; `Ex` = `ScanUseCaseImpl<Screen, RunUseCaseImpl>`;
 - `Pj` = `CrossFileUseCaseImpl<Languages, Arc<dyn SchedulerPort>>` (a second `Languages`: needs `Clone`, below);
@@ -421,16 +421,16 @@ CROSSED: per request
    edge where the cache directory is known. **Pick: a factory in `LintParts`.** Settled: review B7 adopts it and the
    lint listing now has `corpus: Cf` with `Cf: Fn(&RootPath, CorpusListing, Vec<CorpusFile>) -> Co`. (ADV) Since
    then corpus moved the listing to `inventory` and gave both factories one return, `CorpusAdapter`; a `Given` request
-   needs `factory::memory` with a `GivenProjectInventory` that lint's signature does not pass. The SDK's closure covers
-   both factories; its exact arguments wait on lint (adversarial-review.md, Needs other sheets 1).
+   needs `factory::memory` with a `GivenProjectInventory` that lint's signature does not pass. The SDK's closures cover
+   both factories; lint's listing names them (`disk_corpus: Cd`, `given_corpus: Cg`; SYS 28 Nov, S7).
 4. **What `ryo::languages` keeps.** Example: Tastemaker's command line calls `linked().reads(&scenario) !=
    ryo::languages::Recognition::Declines` (`create/composition.rs:45`) and `linked().skipped()`; the benchmark calls
    `language.primary_role(ryo::languages::SourcePath(..))`. `reads` and `skipped` are `#[doc(hidden)]` inherent
    methods of the SDK's `Languages`, which moves to outbound/language, whose listing does not carry them. Why: an
    inherent method can only live with its type. What we get: users link languages through three names
    (`LanguageConnection`, `LanguageName`, `Recognition`) and the language crate owns everything about a language.
-   **Pick: `reads` and `skipped` become public methods of `ryo_language::Languages` (a change for the language
-   sheet); `SourcePath` and `PrimaryFileRole` are not re-exported, and the benchmark asks `LanguageConnection` through
+   **Pick: `reads` and `skipped` become public methods of `ryo_language::Languages`** (Made 28 Nov: on the language
+   listing); `SourcePath` and `PrimaryFileRole` are not re-exported, and the benchmark asks `LanguageConnection` through
    a method the language sheet names, or depends on the language contract as a tool may.**
 5. **One home for query text and for the checked names.** Example: `RyoQlQuery::try_from`, `RyoQlQuery::with_modules`,
    `QueryModuleCatalog::try_new` and `QueryModuleSource::try_new` are called by all three linter benchmarks, the lint
@@ -473,9 +473,9 @@ CROSSED: per request
   `RyoQlQuerySchemaError` goes (ryoql api.txt:100).
 - Which of main's 29 lint-entry case rows and 20 fixtures have no successor among the tip's 42 integration tests: the
   rows were listed, not matched one by one.
-- (ADV) The concrete type of `Linter`'s field is written out in 5a. Still open: `Gl` until corpus names
-  `globset()`'s type; `Cf`'s argument list, `St`'s `WorkerCount` and the `refuse` part until lint lists them;
-  `Languages: Clone` until the language listing says so (adversarial-review.md, Needs other sheets). A private enum over
+- (ADV) The concrete type of `Linter`'s field is written out in 5a. Met by the system review (S7): `Gl` is
+  `Box<dyn PathGlobsUseCase>` (corpus forwards it through `Box<P>`); `Cf`, `St`'s `WorkerCount` are on lint's listing and
+  the spanned refusal is composed by validate (no `refuse` part); `Languages: Clone` is on the language listing. A private enum over
   `discard` and `file` cannot be written (two opaque types); the cache is `Box<dyn CachePort>`.
 - How `edges-apart` passes while the command line's `Cargo.toml` names the SDK.
 - The SDK's README and doctests were not read; the `idiomatic.arch/sdk` spec's re-export allowlist (tip line 124) was

@@ -6,7 +6,7 @@ and how each relation's rows come about. Pure data and compile-time code; it run
 **Where that code is today.** The crate `crates/ryo/crates/relations`: about 9,800 Rust lines without tests, one
 folder per relation, its only dependency `strum`. It also holds things that are not the catalog (cell layout words,
 notes buffers, tree words) only because it depended on nothing. The new crate keeps the catalog, sends the layout
-words to `table` and the notes words to `language`, and holds the tree words until a sheet takes them.
+words to `table`, the notes words to `language` and the tree words to `tree` (28 Nov).
 
 ## The public API
 
@@ -70,7 +70,7 @@ No type parameter on the crate: a caller names the functions or is generic over 
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `relations` may depend on exactly 1 crate (`table`); any other import fails to build. The seal and the fixed item types are checked too. | every build |
+| Rust compiler and `Cargo.toml` | `relations` may depend on exactly 2 crates (`table`, `tree`); any other import fails to build. The seal and the fixed item types are checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-relations` and `nu-hex-relations`; `catalog-lists-every-item`; `no-default-trait-methods`; `local-dependency-allowlist` (must list `table`). | pre-commit and CI |
 | Contract tests in the crate | 80 item tests (81 rows, `words` per relation); catalog 14 rows; relations 8; terms 8; answers 1; the capability round trip, restored; the seal's compile-fail test, moved here; about 34 doctests. To add: `is_key` equals today's 13-column list, and a column only in `KEYS` is not a key. | `cargo test` |
@@ -79,15 +79,16 @@ No type parameter on the crate: a caller names the functions or is generic over 
 ## Your decisions (my pick in bold)
 
 1. Cell layout words (`CellKind`, `CellWord`, `ByteSpan`, `Position`, ..) and `NameText` are defined in three
-   places. **Move those 12 to `table`; keep `Symbol`, `NO_SYMBOL`, `TextHash`, `Rows` and `RowWriter` here.**
+   places. **Move those 12 down (to `table`; `KindBits`, `FieldCode`, `PropertyId` to `tree`, Made 28 Nov); keep `Symbol`,
+   `NO_SYMBOL`, `TextHash`, `Rows` and `RowWriter` here.**
 2. How rows come about (form, extent, size, keys) is catalog knowledge, which a plan needs when rules load.
    **Keep it all here; derive `is_key` from the form, never from `KEYS`** (that would mark 11 shared columns unique).
-3. The typed cells (`Value`, `FileId`, `NodeId`, the cross-file `Name`, ..) were waiting on the table spike, which
-   failed. **Own them here, as today**; they can move to `table` later as one group.
+3. The typed cells (`Value`, `FileId`, `NodeId`, the cross-file `Name`, ..) were waiting on the table spike. Made 28 Nov
+   (owner: make it now): **own them here, final**; the table keeps `CellWord` and `CellKind` only.
 4. `capability_relation` and `is_declaring` were deleted at the tip because nothing called them. **Restore both from
    main**, with the round-trip test.
-5. Twelve tree words (`Flags`, `Extent`, `Expanded`, ..) are not the catalog but no sheet takes them. **Hold them here,
-   public, until the table's tree half lists them.**
+5. Twelve tree words (`Flags`, `Extent`, `Expanded`, ..) are not the catalog. Made 28 Nov (owner: make it now):
+   **eleven and `ChildOrdinal` to `domain/tree`; `Half` (half a cell word) to `table`.** This crate imports `tree`.
 6. Every public `Option` is gone: eleven lines became named answers (`FactForm` carries extent and size;
    `RelationLookup`, `ColumnLookup`, `KindColumn`, `RelationPromise`, `SymbolMeaning`). **Take them as drafted.**
 

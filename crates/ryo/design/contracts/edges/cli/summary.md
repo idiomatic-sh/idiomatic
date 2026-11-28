@@ -78,8 +78,8 @@ by the shared Tastemaker spec for command lines, which Tastemaker's and Asymptot
    new spec version for all three command lines? The review says cut; I said keep. **You decide.** The progress line's
    two named cases (above, in place of "maybe a layer") need that new spec version too.
 3. One language list in place of three generated ones. **One list.**
-4. The replay suite (61 tests) proves lint through the SDK, not the command line. **Keep it here for this build**,
-   move it to the SDK afterwards if you want the "tests live in the owning crate" rule applied.
+4. The replay suite (61 tests) proves lint through the SDK, not the command line. Made 28 Nov (owner: make it now): **keep it
+   here**, restated only where it names `linked_sdk`; no later move.
 5. Lint's error type stays open to new variants (for SDK users), so the command line keeps one catch-all "report it"
    arm. **Keep it open**; a test names every variant known today.
 

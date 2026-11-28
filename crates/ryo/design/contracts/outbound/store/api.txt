@@ -15,18 +15,19 @@
 # WorkerReader, WorkerColumn, WorkerWriter and PreparedShape are NOT Send: a table is made,
 # read and released on the worker that made it, and a Store restores its share on the thread that set it (the tip's
 # thread-local pools, finish.rs:155-207). A caller bound `S: TablePort + Send` refuses this store (ADV 28 Nov, S4).
-# SYS 28 Nov: `PackedTable` is Send + Sync (the one form that crosses the scheduler, table S3); `FileTree` and `FileTreeWriter`
-# are Send + Sync (plain columns cleared between files, no `Rc` or `Cell`, as the tip's `NodeTable`), so a language's
-# `Fillers::File<'f>: Send` holding `&FileTree` and project's `FileProject: Sync` hold (languages A2, project V2).
+# SYS 28 Nov: `PackedTable` is Send + Sync (the one form that crosses the scheduler, table S3).
 # STATUS: UNPROVEN until domain/table/spike.md records a pass (<= +0.2% instructions; variant B failed, variant C not
 # run); revised after review.md (28 Nov); not agreed by the owner. Imports `scheduler` (outbound to outbound): review
 # B10, sheet decision 6.
 # Adversarial review (28 Nov): the impl lines restated against the revised table listing (prepare, read on the table,
 # write with room, distinct, Clone, Copy readers, D1/D2 unconditional), the share taken per job from the active workers,
-# the tree marked conditional on its precondition; changed lines say "ADV" (adversarial-review.md).
-# Decisions that change this listing: sheet section 10, decisions 1 (the tree), 4 (table-contract additions) and
-# 5 (translation of a language's words).
-# System review (28 Nov): the tree lines are unconditional (the tree's words moved to the table listing; the cycle is gone); `FileTree` is Send + Sync; every tree call the walkers, execute and the screen make is listed; `take` and `PackedTable` with `pack`/`lend` implement the table listing's S1 and S3; lines say "SYS 28 Nov".
+# changed lines say "ADV" (adversarial-review.md).
+# Decisions that change this listing: sheet section 10, decisions 4 (table-contract additions) and 5 (translation of a
+# language's words).
+# System review (28 Nov): `take` and `PackedTable` with `pack`/`lend` implement the table listing's S1 and S3; lines say "SYS 28 Nov".
+# Made 28 Nov (owner: make it now; store decision 1, table decision 5, system review O1): the store holds no tree. The tree
+# section that was here (`FileTree`, `FileTreeWriter`, `KindSet`, 52 lines) is on domain/tree/api.txt, defined there only;
+# the store implements no tree trait. IMPORTS is `table, scheduler`: relations was imported only for the tree's words.
 
 # ---- how it is built: the edge builds `Stores` once; each worker takes its own `Store` on its own thread ----
 pub struct ryo_store::Stores  [changed: main's `FactsPort: Send + Sync` (execution_runtime outbound/facts/interface.rs:12), the one value an edge builds and every worker opens its handle from, made concrete; at the tip nothing: the share is set inside the executor's file job (check_session/worker.rs:194). Send + Sync]
@@ -84,59 +85,6 @@ impl ryo_table::TableFill for ryo_store::WorkerWriter  [changed: the language's 
 pub fn ryo_store::WorkerWriter::column(&mut self, Vec<ryo_table::CellWord>)  [changed: ADV 28 Nov: the table listing's by-value column, adopted without a copy; a concrete caller with `TableWrite` also in scope names the trait (E0034)]
 pub fn ryo_store::WorkerWriter::take(&mut self) -> Vec<ryo_table::CellWord>  [changed: SYS 28 Nov: the table listing's `TableFill::take` (system review S1): the next column of this `PreparedShape`'s spare, cleared, room kept; the tip's `Packet::spare` per relation (packet.rs:157, :231), kept across a worker's files; an undemanded column is never taken, so it stays empty; the row count is a demanded column's]
 
-# ---- the tree of one file (decision 1: the tree's layout moves here from the language contract) ----
-# SYS 28 Nov: UNCONDITIONAL (system review S2). The tree's own types moved below this crate (table listing, tree half): the language's
-# `Diagnostics`, `DiagnosticMetadata`, `DiagnosticPhase`, `TreeImpact`, `DecodedProperty`, `OpenNode`, `SyntaxAcceptance`
-# (node_table/types.rs:7-8, service.rs:14) and relations' `EmbeddedMapping`, `Bytes`, `Span`, `ChildOrdinal` on the table
-# listing; relations' words are imported from relations (IMPORTS: table, relations, scheduler). No cycle remains. The probes by start
-# and end (`FileVersion.by_start`/`by_end`) live inside `FileTree` and need decision 4 (j); `by_line` needs the source's
-# line starts and stays with execute's file version.
-pub struct ryo_store::FileTree  [changed: the language's `NodeTable(pub(crate) NodeTableEngine)` (language/src/domain/node_table/types.rs:31), moved; its columns cleared between files, never reallocated]
-impl core::default::Default for ryo_store::FileTree  [perf: `NodeTable` derives `Default` and every language starts from `NodeTable::default()`]
-pub fn ryo_store::FileTree::default() -> ryo_store::FileTree  [perf]
-pub fn ryo_store::FileTree::structured_writer(&mut self, ryo_table::Count, &[ryo_store::KindSet]) -> ryo_store::FileTreeWriter<'_>  [perf: `node_table::service::structured(table, kinds, enclosing: &[KindSet]) -> NodeTableBuilder<'_>`, a writer that also records, for each kind set, the nearest enclosing element of a kind in it; its one caller is python's walk fixture]
-pub fn ryo_store::FileTree::writer(&mut self, ryo_table::Count) -> ryo_store::FileTreeWriter<'_>  [changed: `node_table::service::builder(table: &mut NodeTable, kinds: Count) -> NodeTableBuilder<'_>`; moves onto `TablePort` if decision 4 (c) is taken]
-impl ryo_table::TreeRead for ryo_store::FileTree  [new]
-pub fn ryo_store::FileTree::children_of(&self, ryo_table::Position) -> &[ryo_table::Position]  [perf]
-pub fn ryo_store::FileTree::element_count(&self) -> ryo_table::Count  [perf]
-pub fn ryo_store::FileTree::field_of(&self, ryo_table::Position) -> ryo_table::FieldCode  [perf]
-pub fn ryo_store::FileTree::ids_of_field(&self, ryo_table::FieldCode) -> &[ryo_table::Position]  [perf]
-pub fn ryo_store::FileTree::ids_of_kind(&self, ryo_table::KindBits) -> &[ryo_table::Position]  [perf]
-pub fn ryo_store::FileTree::kind_of(&self, ryo_table::Position) -> ryo_table::KindBits  [perf]
-pub fn ryo_store::FileTree::node_count(&self) -> ryo_table::Count  [perf]
-pub fn ryo_store::FileTree::parent_of(&self, ryo_table::Position) -> ryo_table::Position  [perf]
-pub fn ryo_store::FileTree::span_of(&self, ryo_table::Position) -> ryo_table::ByteSpan  [perf]
-pub fn ryo_store::FileTree::subtree_end_of(&self, ryo_table::Position) -> ryo_table::Position  [perf]
-pub fn ryo_store::FileTree::decoded_of(&self, ryo_table::Position) -> ryo_table::TokenText<'_>  [changed: OWNER 28 Nov no Option: was `-> Option<ryo_table::NameText<'_>>`, `None` meaning the token reads as written (callers then read the source at `span_of`); now the table listing's `TokenText { Decoded(NameText), AsWritten }`; SYS 28 Nov: service.rs:1360, a binary search over the tree's sorted decoded records]
-pub fn ryo_store::FileTree::diagnostics(&self) -> impl Iterator<Item = ryo_table::Diagnostic<'_>> + '_  [new: SYS 28 Nov: the tree's `diagnostics` column as data]
-pub fn ryo_store::FileTree::embedded_segments(&self) -> impl Iterator<Item = ryo_table::EmbeddedSpan> + '_  [perf: SYS 28 Nov]
-pub fn ryo_store::FileTree::ending_at(&self, ryo_table::Offset) -> &[ryo_table::Position]  [changed: SYS 28 Nov: execute's `FileVersion.by_end`, inside the tree (decision 4 (j) taken)]
-pub fn ryo_store::FileTree::implied_of(&self, ryo_table::Position) -> ryo_table::Implied  [perf: SYS 28 Nov]
-pub fn ryo_store::FileTree::is_token(&self, ryo_table::Position) -> bool  [perf: SYS 28 Nov]
-pub fn ryo_store::FileTree::kind_codes(&self) -> &[u16]  [perf: SYS 28 Nov: inherent only (a raw column; the language's adapter is its one caller)]
-pub fn ryo_store::FileTree::kinds_present(&self) -> &ryo_table::KindsPresent  [perf: SYS 28 Nov]
-pub fn ryo_store::FileTree::ordinal_of(&self, ryo_table::Position) -> ryo_relations::ChildOrdinal  [perf: SYS 28 Nov: inherent only (the table crate cannot name relations' `ChildOrdinal`)]
-pub fn ryo_store::FileTree::own_end(&self) -> ryo_table::Position  [perf: SYS 28 Nov]
-pub fn ryo_store::FileTree::property_of(&self, ryo_table::Position, ryo_table::PropertyId) -> ryo_table::PropertyText<'_>  [changed: OWNER 28 Nov no Option: was `-> Option<ryo_table::NameText<'_>>`, `None` meaning the parser recorded no such property on the node; now the table listing's `PropertyText { Recorded(NameText), Unrecorded }`; SYS 28 Nov: service.rs:1384, a binary search over the tree's sorted property records]
-pub fn ryo_store::FileTree::starting_at(&self, ryo_table::Offset) -> &[ryo_table::Position]  [changed: SYS 28 Nov: execute's `FileVersion.by_start`, inside the tree]
-pub fn ryo_store::FileTree::syntax_error_count(&self) -> ryo_table::Count  [perf: SYS 28 Nov]
-pub struct ryo_store::FileTreeWriter<'t>  [changed: the language's `NodeTableBuilder<'a>(pub(crate) BuilderState<'a>)` (node_table/types.rs:287), moved]
-pub struct ryo_store::KindSet(pub [u64; 4])  [perf: the language's `node_table::types::KindSet` (node_table/types.rs:97), "a set of kind codes below 256, one bit a code: the kinds an enclosing column looks for"; moved with the tree it configures (review B1 asked the language listing for it: there it would make the store import the language, a cycle; sheet 5); re-exported by the language listing]
-pub fn ryo_store::FileTreeWriter::finished(&mut self) -> &ryo_store::FileTree  [changed: `node_table::service::finished(builder: &mut NodeTableBuilder<'_>) -> &NodeTable`; moves onto `TablePort` if decision 4 (c) is taken]
-impl ryo_table::TreeWrite for ryo_store::FileTreeWriter<'_>  [new]
-pub fn ryo_store::FileTreeWriter::diagnose(&mut self, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>)  [perf]
-pub fn ryo_store::FileTreeWriter::enter_node(&mut self, ryo_table::KindBits, ryo_table::FieldCode, ryo_table::Offset)  [perf]
-pub fn ryo_store::FileTreeWriter::leave_node(&mut self, ryo_table::Offset)  [perf]
-pub fn ryo_store::FileTreeWriter::node_property(&mut self, ryo_table::PropertyId, ryo_table::NameText<'_>)  [perf]
-pub fn ryo_store::FileTreeWriter::token(&mut self, ryo_table::KindBits, ryo_table::FieldCode, ryo_table::Offset, ryo_table::Offset)  [perf]
-pub fn ryo_store::FileTreeWriter::classify_written_fields(&mut self, impl Fn(&ryo_store::FileTree, ryo_table::Position) -> ryo_table::FieldCode)  [perf: SYS 28 Nov: inherent only (go contract.rs:80)]
-pub fn ryo_store::FileTreeWriter::decoded_token(&mut self, ryo_table::KindBits, ryo_table::FieldCode, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>)  [perf: SYS 28 Nov]
-pub fn ryo_store::FileTreeWriter::diagnose_with_metadata(&mut self, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>, ryo_table::DiagnosticMetadata)  [perf: SYS 28 Nov]
-pub fn ryo_store::FileTreeWriter::embed(&mut self, ryo_table::Position, ryo_table::EmbeddedText<'_>) -> ryo_table::EmbeddedRoot  [perf: SYS 28 Nov]
-pub fn ryo_store::FileTreeWriter::enter_unlocated_node(&mut self, ryo_table::KindBits, ryo_table::FieldCode)  [perf: SYS 28 Nov]
-pub fn ryo_store::FileTreeWriter::node_property_fmt(&mut self, ryo_table::PropertyId, std::fmt::Arguments<'_>) -> std::fmt::Result  [perf: SYS 28 Nov]
-pub fn ryo_store::FileTreeWriter::set_syntax_acceptance(&mut self, ryo_table::SyntaxAcceptance)  [perf: SYS 28 Nov]
-
 # ---- failures ----
 # None of its own. A shape the store cannot honour is the table listing's `TableError` at `write`; nothing in the
 # store fails per cell or per row. Running out of memory is the allocator's abort, as today.
@@ -176,10 +124,9 @@ pub fn ryo_executor::finish::recycle::{rows_with, recycle_rows, no_rows}  -- row
 pub enum ryo_executor::finish::fact_view::{Column, Columns, Fact} / struct ColumnCache / fn cached  -- `Fact`/`Columns` become `WorkerReader`, `Column` becomes `WorkerColumn`; `ColumnCache` moves into the filled table's inner (ADV 28 Nov)
 pub struct ryo_executor::reader_run::packet::Packet { pub spare, .. }  -- the per-relation spare columns go inside the store, per `PreparedShape`, reached by `TableFill::take` (pending, decision 4 (i)); the rest of `Packet` is execute's (ADV 28 Nov)
 pub trait ryo_executor::finish::fact_view::FileFacts  -- the binding of a filled table is execute's; the table it binds is a `WorkerTable`
-pub struct ryo_executor::finish::file_version::FileVersion { pub table, pub kind, pub start, pub end, pub parent, pub field, pub by_start, pub by_end, pub by_line, .. }  -- the raw tree columns and the tree's indexes go inside `FileTree`; the source bytes, file number and caches of a version are execute's
+pub struct ryo_executor::finish::file_version::FileVersion { pub table, pub kind, pub start, pub end, pub parent, pub field, pub by_start, pub by_end, pub by_line, .. }  -- the raw tree columns and the tree's indexes go inside `ryo_tree::FileTree`; the source bytes, file number and caches of a version are execute's
 pub enum ryo_executor::finish::population::Words / struct StoredWords / StoredValues / type BlockBytes / struct ColumnBlock<C> / type Block / type WorkerBlock / struct SharedBlock / enum Piece  -- the packed, sendable form of a table that leaves a file: the store's, private, reached through decision 4 (d); `CarriedBlock`, `CarriedSchemas` and `LocalSchemas` (a packed table's form and its shapes while it crosses workers) go with it; the read side of `Population` (many packed tables read as one, `matching_rows`, `full`) is decision 4 (d) too; which files contribute and when a population is released are application/project's, and `SharedWords` is symbols'
-pub struct ryo_language::domain::node_table::types::NodeTable / NodeTableBuilder  -- become `FileTree` / `FileTreeWriter`
-pub fn ryo_language::domain::node_table::service::* (42 functions)  -- 15 become trait methods and `builder`/`finished` the two inherent tree calls above; `kind_codes`, `field_codes`, `parent_ids`, `starts`, `ends` hand out raw columns and become private; the other 20 wait on the table sheet's tree half (sheet section 11)
+# `ryo_language::domain::node_table` (NodeTable, NodeTableBuilder, 42 functions): fates on domain/tree/api.txt (Made 28 Nov).
 pub struct ryo_language::domain::facts::types::{FilledColumns, FilledColumn}  -- replaced by `WorkerWriter` as `TableFill`
 # Kept where they are (not this crate's): `ryo_executor::finish::inline_key::{Key, List, INLINE}` (a grouping key for
 # operators' maps), `ryo_executor::finish::FileBufs` and the thread-local `SPARE`/`SPARE_BUFS` (per-file buffers:

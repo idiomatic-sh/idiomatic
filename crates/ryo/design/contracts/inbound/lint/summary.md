@@ -78,14 +78,14 @@ The parts are type parameters fixed at build time (no indirect call per file); e
 2. `query run` needs the same run as lint but prints a table. **A second call, `rows`, that returns the finished
    table**, with the memory budget passed to that call only; the SDK's `Linter` still shows only `new` and `lint`.
 3. Today an identical later call is answered from a short list of past answers: a second cache, whose hashing cost
-   about 600 million instructions to reuse 205 of 46,831 calls. **Drop it**, unless the Tastemaker check, measured at
-   one and ten workers, gets more than 0.5% slower; then it comes back, private to lint.
+   about 600 million instructions to reuse 205 of 46,831 calls. Made 28 Nov (owner: make it now): **drop it.** Measured
+   at the gate: the Tastemaker check at one and ten workers no more than 0.5% slower than build 139.
 4. What one call keeps for the next. **Kept answers live in the cache; lint privately keeps the last prepared rules
    and glob matchers behind a short lock.** No thread-local session, and nothing of it public.
 5. Contracts lint no longer calls: `OpenUseCase` folds into lint, the row writer goes to the command line, the
    line/column helper to `execute`. **As listed; `OpenUseCase` needs your yes**, since a designed use case is folded.
-6. Warm reruns: build 139 answers a Django rerun in 32 ms; the drafted cache measured 87 ms. **Measure the warm and
-   one-edit cases with the cache replaying cross-file answers first; if either is slower, the sheets change, not the bar.**
+6. Warm reruns: build 139 answers a Django rerun in 32 ms; the drafted cache measured 87 ms. Measured at the gate: **Django warm rerun no more than 32 ms and one edit no more than 177 ms against build 139 (+0.5%)**,
+   with the cache replaying cross-file answers; if either is slower, the sheets change, not the bar.
 
 ## Callers to update
 

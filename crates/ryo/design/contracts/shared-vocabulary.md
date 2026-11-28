@@ -37,7 +37,7 @@ twice, none named without a definition).
 | `QuerySpan { start, end }`, `ByteOffset` | domain/ryoql | listed without fields | validate builds `RefusedQuery` from them |
 | `TablePort::Packed`, `pack`, `lend` | domain/table (store: `PackedTable`) | no line | the one `Send` form of a table (store S4, lint L7, project V2; perf row 18) |
 | `TableFill::take` | domain/table | pending on the store | the pooled column (rows 24, 25, 37) |
-| `Implied`, `KindsPresent`, `EmbeddedSpan`, `EmbeddedText`, `EmbeddedRoot`, `SyntaxAcceptance`, `DiagnosticCode`, `DiagnosticMetadata`, `DiagnosticPhase`, `TreeImpact`, `Diagnostic` | domain/table (tree half) | the language, unlisted | the store's tree needed them: the language<->store cycle |
+| `Implied`, `KindsPresent`, `EmbeddedSpan`, `EmbeddedText`, `EmbeddedRoot`, `SyntaxAcceptance`, `DiagnosticCode`, `DiagnosticMetadata`, `DiagnosticPhase`, `TreeImpact`, `Diagnostic` | domain/tree (Made 28 Nov; was the table's tree half) | the language, unlisted | the store's tree needed them: the language<->store cycle |
 | `InputSource`, `Programs::input` | domain/programs | no line | the input -> relation map execute reads |
 | `RunPhase`, `RunCounts` | domain/operators | no line | the cross-file frame; counts outside `profile` |
 | `ScanClocks`, `ThreadSeconds`, `RequestPlace` | application/execute | no line | phase clocks for the benchmarks; per-request host tables |
@@ -68,8 +68,8 @@ user may import it" was checked against the directions and each user's IMPORTS l
 | `Count` | domain/table | 4 | relations, store, language, languages (re-export) | yes | a count of items |
 | `NameText` | domain/table | 4 | relations, screen, language, store | yes | a name's text, borrowed |
 | `Shape` | domain/table | 4 | operators, plan, programs, store | yes | a table's column names and kinds |
-| `TreeRead` | domain/table | 4 | operators, screen, language, store | yes | reading a file's tree; the store's `FileTree` implements it |
-| `FieldCode` | domain/table | 3 | relations, language, store | yes | a tree field's number (main's `FieldId`) |
+| `TreeRead` | domain/tree | 4 | operators, screen, language, execute | yes | reading a file's tree; `ryo_tree::FileTree` implements it |
+| `FieldCode` | domain/tree | 3 | relations, language, tree | yes | a tree field's number (main's `FieldId`) |
 | `RowCount` | domain/table | 3 | store, lint, sdk | yes | how many rows |
 | `TableFill` | domain/table | 3 | language, store, lint | yes | a writer a language fills once per column |
 | `ColumnRead` | domain/table | 1 | store | yes | NEW in the adversarial round: the column cursor, `Copy`, read per cell statically |
@@ -92,7 +92,7 @@ user may import it" was checked against the directions and each user's IMPORTS l
 | `Languages` | outbound/language | 3 | lint, sdk, cli | yes | the linked languages |
 | `RootPath` | outbound/language | 3 | corpus, lint, cli | yes | a project's root |
 | `SourcePath` | outbound/language | 3 | screen, execute, corpus | yes | a file's path, borrowed |
-| `FileTree` | outbound/store | 2 | language, languages (re-export) | yes | a file's tree during a run (the one name: settles `Tree`/`FileTree`) |
+| `FileTree` | domain/tree | 2 | language, languages (re-export) | yes | a file's tree during a run (the one name: settles `Tree`/`FileTree`) |
 | `Prepared` (associated) | domain/table (`TablePort::Prepared`) | through `TablePort` | store implements it as `PreparedShape` | yes | NEW: a step's shape in the store's form, made once per step |
 | `WorkerCount` | outbound/scheduler | 3 | store, lint, cli | yes | how many workers |
 
@@ -136,8 +136,8 @@ concept that two listings define under two names. These are the "defined twice" 
 |---|---|---|---|
 | `Symbol` | `ryo_relations::Symbol(u32)`: one file's name number (main, the SDK; the language names it) | the run's text number | settled: symbols owns `ryo_symbols::TextId`; the crate keeps the name `symbols` |
 | `ProjectUseCase` | `ryo_language::ProjectUseCase`: a language's project facts | the cross-file phase | settled: `ryo_project::CrossFileUseCase` (the crate stays `project`) |
-| `PlanUseCase::plan` | `ryo_operators::PlanUseCase`: operators preparing a plan (programs holds `O: PlanUseCase`) | the crate `plan` (`ryo_plan::LowerUseCase`) | NOT settled: the rename to `prepare` was not taken; the operators sheet's contract is still "`PlanUseCase::plan`, `RunUseCase::run`" |
-| `Tree` / `FileTree` | `ryo_screen::ScreenFilePort::Tree` and `ryo_operators::PlanInputs::Tree` (associated types, bound to `TreeRead`) | `ryo_store::FileTree` (the store's tree) | settled: the concept is `ryo_table::TreeRead`, the one implementation `ryo_store::FileTree`; the two associated `Tree` types name it |
+| `PlanUseCase::plan` | `ryo_operators::PrepareUseCase::prepare` (Made 28 Nov: renamed from `PlanUseCase::plan`; `PhysicalPlan` is `PreparedProgram`) | the crate `plan` (`ryo_plan::LowerUseCase`) | settled 28 Nov (operators decision 3, owner: make it now): the operators contract is `PrepareUseCase::prepare`, `RunUseCase::run` |
+| `Tree` / `FileTree` | `ryo_screen::ScreenFilePort::Tree` and `ryo_operators::PlanInputs::Tree` (associated types, bound to `TreeRead`) | `ryo_tree::FileTree` (domain/tree) | settled: the concept is `ryo_tree::TreeRead`, the one implementation `ryo_tree::FileTree`; the two associated `Tree` types name it |
 | `Column` | `ryo_relations::Column` (a catalog column) and `RelationsItem::Column` | `ryo_table::TableRead::Column<'c>` (the column cursor, a `ColumnRead`) | NEW: rename the table's associated type to `Cursor<'c>` (table sheet) |
 | `ColumnRead` | the tip's `finish_plans::expressions::ColumnRead` (an expression's column) | `ryo_table::ColumnRead` (the cursor) | settled: operators renamed its type to `ColumnReference` |
 | `Rows` | `ryo_relations::Rows` (the trait a filler writes rows through) | `ryo_operators::PlanInputs::Rows<'a>: TableRead` (a lent table's reader) | NEW: rename the operators associated type to `Input<'a>` (operators sheet) |

@@ -80,18 +80,19 @@ pub enum CrossFileError { WorkersFailed }
 1. The language contract already has a `ProjectUseCase` (a language reading its manifests). **Rename this crate
    `cross_file`**; its trait is already `CrossFileUseCase`.
 2. Carried rows are never kept between runs; on an unchanged rerun the last cross-file answers are replayed and this
-   phase is not entered. **Yes, as reworded**, measured first (decision 5).
+   phase is not entered. **Yes, as reworded.** Measured at the gate (decision 5).
 3. The disk lookups for the project (today's `Environment`, `Authority`) **move to the corpus crate**, offered as the
    language's `FileProject`; this crate and execute see only that.
 4. Main's per-rule memory budget guard has no caller at the tip. **Restore it** as `CrossFileRun.budget`; a refused rule
    answers "over budget".
-5. **Measure the warm and one-edit runs before agreeing** this sheet and the cache's.
+5. The warm and one-edit runs. Measured at the gate: **Django warm rerun no more than 32 ms and one edit no more than
+   177 ms against build 139 (+0.5%)**, this sheet and the cache's together.
 6. `project` imports `execute`, a crate in the same layer. **Allow same-layer imports when there is no loop**, written
    into the plan.
 7. Who works out a cross-file finding's line and column? **`run` does**, from the bytes each file was read with, using
    locate code shared with execute.
-8. The tip's reuse of one rule's intermediate result in another (no measured gain of its own): **not carried now**; a
-   perf bead measures it after the build.
+8. The tip's reuse of one rule's intermediate result in another (no measured gain of its own): Made 28 Nov (owner:
+   make it now): **not carried**; no listing has a line for it.
 
 ## Callers to update
 

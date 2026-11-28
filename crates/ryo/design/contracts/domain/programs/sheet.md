@@ -5,12 +5,12 @@ Adversarial review (28 Nov): load could not be built from plan's and operators' 
 per-rule refusals, relation numbering, several packs), so rule identity, observations and load-time refusals now use
 plan's types, `reads` covers an unclaimed file, the cut's keys and shared outputs are bound at load (`crossings`), and
 the calls load needs from plan and operators are listed in `adversarial-review.md`. Lines it changed are marked [ADV].
-System review (28 Nov): the input -> relation map is listed (`Programs::input` -> `InputSource`, resolved once at load from `Plan.relations[n]`), `ParameterName` is operators' one definition, and plan's per-rule faults and demands come from operators' `PhysicalPlan::refused`/`rule_demands`.
+System review (28 Nov): the input -> relation map is listed (`Programs::input` -> `InputSource`, resolved once at load from `Plan.relations[n]`), `ParameterName` is operators' one definition, and plan's per-rule faults and demands come from operators' `PreparedProgram::refused`/`rule_demands`.
 
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. "X" below is `crates/ryo/crates/executor/src` at TIP.
 Every quote is one line, two spaces, `@rev:path:line`; section 11 gives how many were re-checked and how.
 Types borrowed from other sheets: `table` (`Shape`, `ColumnNumber`), `symbols` (`FrozenDictionary`), `relations`
-(`Relation`, `RelationName`, `HostedRelation`), `operators` (`PlanUseCase`, `PhysicalPlan`, `RuleOrdinal`, `PlanNodeId`,
+(`Relation`, `RelationName`, `HostedRelation`), `operators` (`PrepareUseCase`, `PreparedProgram`, `RuleOrdinal`, `PlanNodeId`,
 `Demand`, `PlanConstant`, `OperatorFault`), `ryoql` (`ParseUseCase`, `FragmentText`, `RuleText`, `ObservationName`).
 From `plan`: `LowerUseCase`, `RuleCut`, and [ADV] `RuleId`, `RuleRole`, `ContextObservation`, `PlanError`. Lines naming
 `ryo_table` types are UNPROVEN: the table spike failed (COMMON item 2) [ADV]. One language's kind vocabulary is
@@ -214,10 +214,10 @@ variants and 5 impl lines [ADV: was 29 and 13; OWNER 28 Nov no Option: was 31, `
 pub trait LoadUseCase: Send + Sync {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/load/interface.rs:23
 kinds: &KindVocabulary,  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/load/interface.rs:33
 ```
-- `Programs::reads(&self) -> &FactDemand` (plan-wide) would duplicate operators' `PhysicalPlan::demands()` and cannot
+- `Programs::reads(&self) -> &FactDemand` (plan-wide) would duplicate operators' `PreparedProgram::demands()` and cannot
   say what ONE file needs. Corrected: `reads(rule, language)`, per rule, so execute ORs the reads of the rules screen
   lets through (the tip's per-file `fact_mask` OR).
-- `columns(&self) -> &[RuleColumns]` would duplicate operators' `PhysicalPlan::shape(node)`. Corrected: `emit(rule)`
+- `columns(&self) -> &[RuleColumns]` would duplicate operators' `PreparedProgram::shape(node)`. Corrected: `emit(rule)`
   gives the node; its shape is operators'.
 - `file_local(rule) -> bool`: kept as plan's `RuleCut` (`Whole` or `Split(Cut)`) behind `cut(rule)`, since the cut is
   plan's (Appendix A 3.6).
@@ -227,9 +227,9 @@ kinds: &KindVocabulary,  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cas
 pub trait LoadUseCase: Send + Sync {                                       @new (B133's trait, changed)
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules;
 }
-pub struct LoadUseCaseImpl<P, L, O>;                                       // P: ryoql ParseUseCase, L: plan LowerUseCase, O: operators PlanUseCase
+pub struct LoadUseCaseImpl<P, L, O>;                                       // P: ryoql ParseUseCase, L: plan LowerUseCase, O: operators PrepareUseCase
 impl<P, L, O> LoadUseCaseImpl<P, L, O> { pub fn new(parse: P, lower: L, plan: O) -> Self; }
-// [ADV] impl LoadUseCase for it needs P: Send + Sync and O: Send: ryoql's ParseUseCase states neither, operators' PlanUseCase only Sync
+// [ADV] impl LoadUseCase for it needs P: Send + Sync and O: Send: ryoql's ParseUseCase states neither, operators' PrepareUseCase only Sync
 ```
 B133's trait and its answer, quoted:
 ```
@@ -254,12 +254,13 @@ copies each pack's texts once: a few hundred strings per call, off every per-fil
 over every pack, building plan's `PackRule { rule, program, role }` from `RuleSource.rule`/`.role` and plan's
 `RuleContext` from the rules' `parameters` and `observes`; `LowerUseCase::logical(&plan)`; a `Dictionary` from
 `FrozenDictionary::default().layer()`, the linked languages' `KindVocabulary.fixed` reserved first, then
-`PlanUseCase::plan(&logical, &mut dictionary)`; each `CrossingKey.text` of every cut interned (`crossings`); `freeze`.
+`PrepareUseCase::prepare(&logical, &mut dictionary)`; each `CrossingKey.text` of every cut interned (`crossings`); `freeze`.
 What load needs from those calls that their sheets do not yet give (adversarial-review.md, "Needs other sheets"):
 plan's `lower` over several packs into one plan; `unknown_kind` per rule, not per plan; `logical` saying which
 `Relation` each `RelationInput` is and that a plan step's number is its `PlanNodeId` and a rule's position its
 `RuleOrdinal`; operators' `plan` naming the rules a fault refuses instead of failing the whole load, and a per-rule
-(or per-node) demand read beside the plan-wide `demands()`. Until they exist the load is not buildable as one call.
+(or per-node) demand read beside the plan-wide `demands()`. All of them are listed since the system review (S4, S5;
+`PreparedProgram::refused`, `rule_demands`, `Programs::input`), so the load is buildable as one call.
 - **Infallible.** Every failure is one rule's (`refused`) or one rule's on one language (`reads` answers `Err`). B133's
   whole-load errors were the pack's three (the pack is gone: "we aren't shipping rule packs, w'er enot precompliing")
   and `Vocabulary` (a language's fixed names), which the tip checks where the language is linked (`CheckedNames` in
@@ -329,7 +330,7 @@ impl Programs {
     pub fn input(&self, input: RelationInput, language: LanguageNumber) -> InputSource;   // [SYS] a claimed file
     pub fn input_unclaimed(&self, input: RelationInput) -> InputSource;                    // a file no language claims
     pub fn crossings(&self, rule: RuleOrdinal) -> &[BoundCrossing];          // [ADV] one per Cut.crossing; keys as TextId
-    pub fn plan(&self) -> &PhysicalPlan;                                      // one plan, every rule an emit node
+    pub fn plan(&self) -> &PreparedProgram;                                      // one plan, every rule an emit node
     pub fn symbols(&self) -> &FrozenDictionary;                                  // a worker takes layer()
 }
 ```
@@ -344,7 +345,7 @@ fn columns(&self, programs: &Programs) -> Vec<RuleColumns>;  @f0219b3b3:crates/r
   133's execution_runtime port; the benchmark crate's `EnginePort`, ledger rows 27 and 187, is a different trait and
   belongs to the benchmarks sheet: review sections C and D.)
 - `emit` replaces `EnginePort::columns` (above) and one entry of the tip's `emits` tuple (`finish.rs:494`, above), whose subject and keys are column NAMES as text, looked up per emit.
-- `plan`: ONE `PhysicalPlan` for the load. The tip lowers the batch as one plan, splits it into per-query subsets
+- `plan`: ONE `PreparedProgram` for the load. The tip lowers the batch as one plan, splits it into per-query subsets
   (`lower.rs:194-203`) and re-merges the bound subsets per visit (`check_session.rs:951-989`). The draft never splits:
   equal steps are one node for every rule (rows 8, 20), and execute's pull-based `run` makes only what the file's
   enabled emits read, so a rule screen skips costs nothing.
@@ -407,7 +408,7 @@ let outputs = registry.identify(&projections, cut);  @2a207464c:crates/ryo/crate
   a file no language claims is `input_unclaimed(RelationInput)`, which never answers `Named` (no language declares
   anything for it).] Execute's private `PlanInputs` answers `facts`/`fill` from
   it (execute B5).
-- Faults per rule and demands per rule (V4, V5) read operators' new `PhysicalPlan::refused` and `rule_demands`.
+- Faults per rule and demands per rule (V4, V5) read operators' new `PreparedProgram::refused` and `rule_demands`.
 - `ParameterName` is `ryo_operators::ParameterName` (one definition); `Parameter.name` names it.
 
 ## 6. Proof it brings
@@ -432,10 +433,10 @@ From `perf-gains.tsv` (57 rows since the perf-gains review, SYS 28 Nov; read at 
 |---|---|---|---|
 | 1 | whole pack lowered in one call; partition indexes closed readers once (start-up 341.3 -> 317.9 ms) | live | `load` takes every pack of the call and calls plan's `lower` once; the cut is computed once inside it and read through `cut(rule)`, never per source or per file |
 | 8 | pack lowered once per request (lowering and parsing 888 -> 586 M instructions) | live | one lowering per load; each rule is an emit node of the one plan, not its own lowered plan; no group-of-two threshold, no observation exclusion (`check_session.rs:317, 327`). [ADV] At risk as drafted: plan's `lower` takes ONE `PackPrograms` (plan api.txt `lower`), so a call with two module catalogs gets two lowerings and two plans that `Programs::plan()` cannot hold; needs plan's `lower` over every pack (the tip already merges across catalogs, per visit, `check_session.rs:951-989`) |
-| 13 | many workers: plan, constants, patterns, symbol tables frozen once (ten cores fastapi 3.619 -> 1.380 CPU-s, 838 -> 387 MiB) | parked:89d13a19e | `Programs` is `Send + Sync` with no `Rc`, lock or lazy cell; it holds operators' `PhysicalPlan` (prepared kernels, bound tests, patterns) and `FrozenDictionary`; per-language `reads` made at load, so a worker binds nothing (today `check_session.rs:979`, per worker per visit). [ADV] The first draft left the cut's filter words, projections and `identify` to execute, which sends them back here: per worker they are the same bind under another name; now `crossings`, bound at load. Risk not in this crate: one plan over every language's rules means a worker's `FileBuffers` spans all of them; its per-file reset must cost the nodes a file touched, not the plan's node count (needs operators) |
+| 13 | many workers: plan, constants, patterns, symbol tables frozen once (ten cores fastapi 3.619 -> 1.380 CPU-s, 838 -> 387 MiB) | parked:89d13a19e | `Programs` is `Send + Sync` with no `Rc`, lock or lazy cell; it holds operators' `PreparedProgram` (prepared kernels, bound tests, patterns) and `FrozenDictionary`; per-language `reads` made at load, so a worker binds nothing (today `check_session.rs:979`, per worker per visit). [ADV] The first draft left the cut's filter words, projections and `identify` to execute, which sends them back here: per worker they are the same bind under another name; now `crossings`, bound at load. Risk not in this crate: one plan over every language's rules means a worker's `FileBuffers` spans all of them; its per-file reset must cost the nodes a file touched, not the plan's node count (needs operators) |
 | 25 | executor bound from the typed plan, no JSON plan (start-up django 166.1 -> 77.6 ms) | live | load calls operators' `plan` on the lowered plan in process; no text, JSON or encoded plan between lowering and run; no `LoadSource::Pack` |
 | 32 | filters compiled at plan load (cold-list 2.144 -> 0.137 s) | live | done by operators' `plan` inside load, once per node of the merged plan |
-| 41 | per-node data flat at plan load (django 26.49 -> 18.14) | live | the same: `PhysicalPlan` is built complete in load (the tip fills `args` and `frames` lazily, `finish.rs:486, 491`) |
+| 41 | per-node data flat at plan load (django 26.49 -> 18.14) | live | the same: `PreparedProgram` is built complete in load (the tip fills `args` and `frames` lazily, `finish.rs:486, 491`) |
 | 46 | build 133's engine: table form, needs, rule preparation (prep 2.29 -> 1.59) | lost | its `LoadUseCase`, `LoadedRules`, `RefusedRule`, opaque `Programs` are restored (changed) |
 | 48 | fused engine: compiled program cached (compile was 62% of a one-file run) | lost | not carried as a cache (decision 1); its point, compile not repeated per file, is kept by one load per call |
 | 49 | requirement cache per prepared program and reader (requirement programs 5,110 -> 552) | live | `Programs` is fixed and the linked languages are known at load, so screen computes requirements once per (load, language) into its frozen screens; nothing is cached lazily per reader |
@@ -498,7 +499,7 @@ CROSSED: per request
    language)` made once; a worker binds nothing. **Recommend: at load, with the linked languages in the request.**
 3. **One merged plan for the load, or a plan per rule.** Example: `lower.rs:194-203` splits the one lowered plan into
    renumbered per-query plans; `shared.rs:42-54` merges them back per visit. Why: split-then-merge costs start-up and
-   per-visit preparation and keeps two plan shapes. What we get: one `PhysicalPlan`, every rule an emit node, equal
+   per-visit preparation and keeps two plan shapes. What we get: one `PreparedProgram`, every rule an emit node, equal
    steps one node (rows 8, 20). Risk: a merged node shared by a file-local rule and a cross-file rule must be cut per
    rule (plan sheet: `Cut` is per planned rule, its `steps` index the one plan). **Recommend: one merged plan.** The
    review (B4) settles the plan's side the same way: plan offers no per-rule subset and keeps `SharedSteps` private.
@@ -523,10 +524,11 @@ CROSSED: per request
    `LoadRequest.hosted` is one list. Why: `HostedNumber` must mean one declaration for every rule of the load. What we
    get: one load per call in the common case. **Recommend: `hosted` is the union of the call's declarations by name;
    two requests declaring one name with different columns are loaded separately (lint loads once per distinct
-   declaration set); measure how often the Tastemaker check does this before building more.**
+   declaration set).** Made 28 Nov (owner: make it now): both paths are built as written (union by name; a separate load
+   per distinct declaration set); nothing waits on counting how often the Tastemaker check splits.
 7. **[ADV] One plan across module catalogs.** Example: plan's `lower(&PackPrograms, ..)` takes one catalog; the tip
    lowers per catalog (`Schedule::prepare_many`) and re-merges every needed program per visit
-   (`check_session.rs:951-989`). Why: one `PhysicalPlan` per load is what lets every worker share one frozen set
+   (`check_session.rs:951-989`). Why: one `PreparedProgram` per load is what lets every worker share one frozen set
    (row 13) and execute run one plan. What we get: equal steps across catalogs are one node. **Recommend: plan's
    `lower` takes every pack of the load and returns one plan; fragment names are scoped by pack inside plan. The
    other way, one `Programs` per catalog, multiplies screens, buffers and ordinals per call.**

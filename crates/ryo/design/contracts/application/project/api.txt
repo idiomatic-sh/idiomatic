@@ -74,7 +74,7 @@ pub enum ryo_project::CrossFileError::WorkersFailed  [new: the scheduler refused
 # ---- crate-internal: NOT public; listed so two builders build the same shape (sheet 5d) ----
 # impl ryo_operators::PlanInputs for (private) PhaseInputs   frontier(FrontierPlace) -> HeldRows<reader over the joined
 #                                     hand-over>; facts(..) for project relations only; hosted(..); observation(..);
-#                                     roots(..) -> Candidates(&[]) and an empty tree: no file is open     [main: inputs/service.rs:31]
+#                                     an empty tree: no file is open (Made 28 Nov: `roots` is gone, operators decision 6)     [main: inputs/service.rs:31]
 # impl ryo_operators::Resources for (private) PhaseResources                                              [main: inputs/service.rs:67]
 # (private) the joined input of one cut input: the files' carried tables in file order, read by key through
 #           `TableRead::matching`, made whole once only when an operator needs the whole table           [perf: Population]

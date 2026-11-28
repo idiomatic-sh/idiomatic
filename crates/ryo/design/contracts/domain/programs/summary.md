@@ -19,7 +19,7 @@ pub trait LoadUseCase: Send + Sync {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules;
 }
 // How an edge builds it, once: ryoql's parse, plan's lowering and operators' planning are handed in.
-impl LoadUseCaseImpl<P: ParseUseCase, L: LowerUseCase, O: PlanUseCase> { pub fn new(parse: P, lower: L, plan: O) -> Self; }
+impl LoadUseCaseImpl<P: ParseUseCase, L: LowerUseCase, O: PrepareUseCase> { pub fn new(parse: P, lower: L, plan: O) -> Self; }
 
 // What goes in: the rules as text, the host's declared relations, and what each linked language supplies.
 pub struct LoadRequest<'a> { packs: &'a [PackSource<'a>], hosted: &'a [HostedRelation], languages: &'a [LinkedLanguage] }
@@ -33,7 +33,7 @@ pub enum RuleRefusal { Plan(PlanError), Operator(OperatorFault), UnknownRelation
 // The frozen set: built only by `load`, shared by every worker. Each read is a borrowed index, no allocation.
 impl Programs {
     /// Once per worker: the one merged plan, the frozen dictionary, the rules that loaded.
-    pub fn plan(&self) -> &PhysicalPlan;
+    pub fn plan(&self) -> &PreparedProgram;
     pub fn symbols(&self) -> &FrozenDictionary;
     pub fn accepted(&self) -> &[RuleOrdinal];
     /// Per file, per enabled rule: what it reads in a file its language claims, or in a file no language claims.
@@ -81,8 +81,8 @@ pub enum InputSource { Filled(Relation), Named(RelationName), Project(RelationNa
    start-up today)? **Yes.**
 4. Who owns the facts a load needs about a language? **programs owns them as data; the language crate answers them
    once, when linked, with this value**, so a language is never described twice.
-5. Requests in one call that declare host relations differently? **Merge declarations by name; load separately only
-   when one name has two shapes; measure how often that happens first.**
+5. Requests in one call that declare host relations differently? Made 28 Nov (owner: make it now): **merge
+   declarations by name; load separately only when one name has two shapes.** Both paths are built.
 6. One plan across module catalogs, so equal steps from two catalogs are one? **Yes: plan lowers every pack into one.**
 
 ## Callers to update

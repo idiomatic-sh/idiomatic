@@ -512,15 +512,15 @@ CROSSED: per request
    Example: the tip's frontier blocks are 48.9 of fastapi's 53 MB (bead) and they are what made one edit cheap to
    replay. Why: keeping them breaks the 2.48 MB store bar; not keeping them leaves one edit at K's 475 ms on Django
    against the 177 ms bar, whose figure came from a store that replayed cross-file findings with no guard. What we get:
-   the size bar holds and the port stays small; the one-edit cell becomes the cross-file phase's stage 3 work. **My
-   pick: confirm.**
+   the size bar holds and the port stays small. **My pick: confirm.** Made 28 Nov (owner: make it now): confirmed; no
+   contribution is kept. Measured at the gate: one edit on Django no more than 177 ms against build 139 (+0.5%; K
+   measured 475 ms, so the cross-file phase must close that gap, a check on project, not a choice here).
 
 6. **Measure before agreeing (review B6).** Example: the warm and one-edit cells of the bar table, run on ba657e79b (K)
    plus section 5b', against build 139 (Django warm 32 ms; one edit, bar 177 ms, K 475 ms). Why: aim 1, every cell at
    build 139 or better, and 5b' is unmeasured; the project sheet's decision 3 depends on the same figure. What we get:
-   this sheet and the project sheet agreed on figures. **Recommend (the review's): measure the warm and one-edit cells
-   on ba657e79b plus 5b' before either sheet is agreed.** The one-edit cell is expected to stay above its bar (decision
-   5); the measurement says by how much.
+   this sheet and the project sheet agreed on figures. **Recommend (the review's): measure the warm and one-edit cells.**
+   Measured at the gate: Django warm rerun no more than 32 ms and one edit no more than 177 ms against build 139 (+0.5%), with 5b'; a check, not a choice.
 
 ## 11. Not checked
 - No figure here was re-measured; all come from bead ryo-fmx3.1.11.14 and `engine/STATE.md:8610-8613, 8865, 10975`.

@@ -444,7 +444,7 @@ CROSSED: per request
    half-way state the owner must rule on**, the same objection it makes to plan's two plan shapes (B4), so this is
    yours. Two consequences found in the review round narrow the choice: (a) B8 makes lint's `rows` answer the finished
    `query run` table, and the headings of that table are the output columns of the rule's emit, which operators'
-   `PhysicalPlan::shape(emit node)` already gives; so the one production reader of `Checked::Lowered.headings` (the
+   `PreparedProgram::shape(emit node)` already gives; so the one production reader of `Checked::Lowered.headings` (the
    SDK's `query/run/schemas.rs:26`) goes, and the older lowering is left with one job only, the 33 spanned type
    refusals; (b) deleting it in this build means the plan's lowering gains spans on its 8 `PlanLoweringError` cases and
    the refusals are proved byte-identical on the validate and typecheck suites before the 5,625 lines go, in the same
@@ -517,5 +517,5 @@ CROSSED: per request
   (the catalog through `RyoQlQuery::modules`). Details in adversarial-review.md.
 - Whether programs' load spans one request or one round of the Tastemaker check (row 17) is programs'; the split
   `modules`/`rules` keeps row 8 either way [adv].
-- Whether `PhysicalPlan::shape(emit node)` gives exactly the headings `Checked::Lowered.headings` gives today (column
+- Whether `PreparedProgram::shape(emit node)` gives exactly the headings `Checked::Lowered.headings` gives today (column
   names and order for every Ruff, Oxlint and Clippy rule) is not checked; decision 1 (a) assumes it.

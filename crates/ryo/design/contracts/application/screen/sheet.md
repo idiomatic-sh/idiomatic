@@ -7,13 +7,13 @@ copies out per column (`column_into`, `any_word`, `read_in_part`), `screen` thre
 `prepare` freezes its words into `Screens::symbols()`; `located` takes `&Screens`; `words()` is per position;
 decision 1 follows the operators listing. Findings and the needs on other sheets: `adversarial-review.md`. Lines it
 changed are marked [ADV].
-System review (28 Nov): every item it needed from other sheets is now listed (operators `PhysicalPlan::call`/`inputs`, so row 35 has its carrier; plan's step = node numbering; the four tree reads on `TreeRead`; execute's `ScreenFilePort` not generic), so `prepare` has typed steps; this listing is unchanged.
+System review (28 Nov): every item it needed from other sheets is now listed (operators `PreparedProgram::call`/`inputs`, so row 35 has its carrier; plan's step = node numbering; the four tree reads on `TreeRead`; execute's `ScreenFilePort` not generic), so `prepare` has typed steps; this listing is unchanged.
 
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. Every quote is one line, two spaces,
 `@rev:path:line`; all were re-checked with `git show "REV:PATH" | sed -n 'Np'` (section 11 gives the count).
 "X" below is `crates/ryo/crates/executor/src` at TIP; "CS" is `X/check_session`.
-Lines of `api.txt` that name a table type (`TreeRead`, `Position`, `NameText`, `CellWord`, `ColumnNumber`) are
-UNPROVEN until `domain/table/spike.md` records a pass. [ADV] The spike FAILED (variant B +0.49% on dagster against
+Lines of `api.txt` that name a table type (`Position`, `NameText`, `CellWord`, `ColumnNumber`; `TreeRead` is
+`domain/tree`'s since 28 Nov) are UNPROVEN until `domain/table/spike.md` records a pass. [ADV] The spike FAILED (variant B +0.49% on dagster against
 +0.2%); since the port no longer names `TablePort`, no line of this listing depends on the lent reader the spike measured.
 
 ## 1. Owns
@@ -213,7 +213,7 @@ through the lint images.
 - **Lost that should not have been:** `PresenceMask` / `InputMask` / `RowFailure`: a designed per-operator contract
   ("Which inputs must have a row in a file for an operation to answer any row there") deleted because nothing read
   it, while the tip re-derived the same knowledge a third time in `Builder::step` (`pair_summary.rs:1335-1622`).
-  [ADV] Its home is operators' drafted `Gate` (`AllOf`/`AnyOf`/`Never`, `PhysicalPlan::gate`), read by this crate at
+  [ADV] Its home is operators' drafted `Gate` (`AllOf`/`AnyOf`/`Never`, `PreparedProgram::gate`), read by this crate at
   `prepare` (decision 1).
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
@@ -298,7 +298,7 @@ pub trait ScreenUseCase: Send + Sync {                                          
   `BoundSummary::bind` (the content clauses) and `Atoms::bind`. [ADV] Words are bound once, into a layer of
   `Programs::symbols()` that `prepare` freezes and keeps as `Screens::symbols()`, instead of `run.sym` per worker; each
   rule's reads come from `Programs::reads(rule, language.number)` (in `prepare_unclaimed`, `Programs::reads_unclaimed(rule)`). It reads each program's emit and cut from
-  `Programs` and the steps from `Programs::plan()`: `PhysicalPlan::{gate, summary}` for the operator's part and, a need
+  `Programs` and the steps from `Programs::plan()`: `PreparedProgram::{gate, summary}` for the operator's part and, a need
   on the operators sheet [ADV], each node's call and inputs (`Builder::step` takes the typed step and its inputs'
   summaries, `pair_summary.rs:1335-1341`). Infallible, as `prepare_plans` is today. [OWNER] `prepare_unclaimed` is the
   same for files no language claims: no kinds, fields or source words, every file relation available, each rule's
@@ -388,13 +388,13 @@ On main, the three `presence` items leave `execution_domain` for `domain/operato
 | draft | **34** (+17 variants, +3 impls) [OWNER: was 30, +9, +3; ADV: was 29, +10, +3] | |
 
 ### 5s. System review (SYS 28 Nov)
-- Item 1 met: `PhysicalPlan::call(PlanNodeId) -> &OperatorCall` and `inputs(PlanNodeId) -> &[PlanNodeId]` (operators);
+- Item 1 met: `PreparedProgram::call(PlanNodeId) -> &OperatorCall` and `inputs(PlanNodeId) -> &[PlanNodeId]` (operators);
   row 35 (pairs asked django 175,831 -> 111,944) has its carrier.
 - Item 3 met: plan promises step n = `PlanNodeId(n)` and `RelationInput(n)` = `Plan.relations[n]`; a crossing's
   file-local origin steps are named by `Crossing.rows: CrossingRows::{KeyedBy { column, nodes }, Reachable(nodes),
   BelowAncestorDomain(step), All}` (plan listing; OWNER 28 Nov no Option, reconcile: were the optional
   `Crossing.domain`/`ancestor`/`reach`).
-- Item 4 met: `kinds_present`, `decoded_of`, `embedded_segments`, `starting_at`/`ending_at` on `TreeRead` (table).
+- Item 4 met: `kinds_present`, `decoded_of`, `embedded_segments`, `starting_at`/`ending_at` on `TreeRead` (`domain/tree`).
 - Item 2 (execute): `ScreenFilePort` is named without `<S>` in the execute listing; `open` layers the worker's
   dictionary from `Screens::symbols()`.
 - Programs' review asked whether `prepare` needs `&FrozenDictionary` beside `&Programs`: it does not take one
@@ -426,7 +426,7 @@ Every row of `perf-gains.tsv` whose crate column names `application/screen` (10 
 | 26 | exact keyed probes; frozen emptiness bit; entry tests cached | probes +4.00% dagster | lost | nothing to keep; the screen keeps deciding from what the producer reports at run time: `rows_known` and `facts` |
 | 28 | pair decisions for TypeScript and Rust | hono 19,716 -> 4,196 pairs; 1.176 -> 1.021 | live | `ScreenLanguage` is data from the language contract; no language-specific path; `first::SYNTAX`/`CHILD` are catalog names read through `ryo_relations` |
 | 29 | first-half tests ordered by cost | Django 9.93 -> 8.91 | live | the order is fixed inside `Screens` at `prepare` (`cost::arrange`, a fixed price per family); `screen` never looks a cost up |
-| 35 | step summaries decide pairs | Django 11.60 -> 9.10; preparation 1.0-1.4 -> 0.045-0.05 CPU-s | live | `prepare` reads the steps of the one plan `Programs::plan()` (shared by `PlanNodeId`): `PhysicalPlan::{gate, summary}` for the operator's part. [ADV] **At risk until operators lends each node's call and inputs**: `PhysicalPlan` lends neither today (operators api.txt:250-255), and `Builder::step` needs both (`pair_summary.rs:1335-1341`) |
+| 35 | step summaries decide pairs | Django 11.60 -> 9.10; preparation 1.0-1.4 -> 0.045-0.05 CPU-s | live | `prepare` reads the steps of the one plan `Programs::plan()` (shared by `PlanNodeId`): `PreparedProgram::{gate, summary}` for the operator's part. [ADV] **At risk until operators lends each node's call and inputs**: `PreparedProgram` lends neither today (operators api.txt:250-255), and `Builder::step` needs both (`pair_summary.rs:1335-1341`) |
 | 38 | empty-run propagation | Django 16.28 -> 14.34 | live | **execute's, not this crate's** (`X/finish/emptyprop.rs`, `known.rs`); `Verdict::Run` puts no constraint on it |
 | 46 | engine in `crates/engine`: needs, skip terms | Django 36.0 -> 19.9 | lost | B133's scan contract promised "every program whose anchor occurs in the file runs"; that promise is this crate's `screen` |
 | 49 | requirement cache per prepared program and reader | requirement programs 5,110 -> 552 | live | the content clauses are computed inside `prepare`, once per program and language, and live in `Screens`; no `Mutex` on the program |
@@ -470,11 +470,11 @@ project-layout and permission witnesses: the screen side is here, the rows come 
 - No micro-benchmark of the screen exists on either side; none is proposed (the images are the measure).
 
 ## 9. Checks
-IMPORTS: table, symbols, relations, operators, plan, programs, language
+IMPORTS: table, tree, symbols, relations, operators, plan, programs, language
 CROSSED: per file
-- Directions: application may import domain and outbound. `table`, `symbols`, `relations`, `operators`, `plan`,
-  `programs` are domain; `language` is outbound. It imports neither `execute` nor `project` (screen < execute <
-  project). In the public signatures `table`, `symbols`, `relations`, `operators` (`RuleOrdinal`), `programs` and
+- Directions: application may import domain and outbound. `table`, `tree` (Made 28 Nov: `TreeRead`), `symbols`,
+  `relations`, `operators`, `plan`, `programs` are domain; `language` is outbound. It imports neither `execute` nor `project` (screen < execute <
+  project). In the public signatures `table`, `tree`, `symbols`, `relations`, `operators` (`RuleOrdinal`), `programs` and
   `language` appear; `plan` is used inside (the plan's step types), as is each operator's screening meaning.
 - Same-layer import (review B10): execute imports this crate, an application -> application edge PLAN section 4 does
   not allow and `check-graph.py`'s MAY does. The draft assumes the owner ratifies "same-layer imports allowed when
@@ -487,9 +487,9 @@ CROSSED: per file
   but the witness walks call `parent_of` / `children_of` per node, as every tree kernel does; the type is fixed at
   compile time (`F: ScreenFilePort` [ADV: no `S`]), so no call is virtual. [ADV] Fact cells cross one column per
   call into the screen's `Vec` (`column_into`), or are scanned in place by `any_word`; no reader is lent.
-- `TreeRead` as drafted on the table sheet lacks four reads the screen makes today: `kinds_present` (one set of the
-  kinds in the file, `pair_skip.rs:390`), `decoded_of`, `embedded_segments`, and `starts`/`ends` (`first.rs:49`;
-  `span_of` per node can replace this one). A need on the table sheet.
+- `TreeRead` (now `domain/tree`'s, Made 28 Nov) carries the four reads the screen makes today: `kinds_present` (one set
+  of the kinds in the file, `pair_skip.rs:390`), `decoded_of`, `embedded_segments`, and `starting_at`/`ending_at` for
+  `starts`/`ends` (`first.rs:49`). Met (item 4).
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
 1. **Where each operator's screening meaning lives.** Example: `Builder::step` (`X/pair_summary.rs:1335-1622`)
@@ -498,14 +498,14 @@ CROSSED: per file
    read by nobody and deleted at `c46607e439`. Why: one definition per operator; the operators crate (domain) cannot
    import the screen (application), so the description must be an operators type the screen interprets. What we
    get: a new operator is screened by declaring its meaning in its own folder. [ADV: options restated against the
-   operators listing, which already drafts `PhysicalPlan::{gate, summary}` with `Gate { AllOf, AnyOf, Never }` and
+   operators listing, which already drafts `PreparedProgram::{gate, summary}` with `Gate { AllOf, AnyOf, Never }` and
    `StepSummary { gate, columns: [ColumnOrigin] }`, and rejects a per-operator `Screening` because the tip's `Builder`
    is language-aware (operators sheet 5a(3))]. Options: (a) the screen keeps its own switch over every step;
    (b) operators exports main's `PresenceMask` only (loses the column and text tracking that rows 21 and 35 rely on);
    (c) operators' `Gate` (main's `PresenceMask` restored) and `StepSummary` carry the operator's part, and the screen
    keeps its witness algebra (`Domain`, `Need`) and the language-aware arms (selects over kinds, fields, words,
    patterns) private, reading each node's typed call and inputs from the plan. (c) needs operators to add
-   `PhysicalPlan::call(node)` and `PhysicalPlan::inputs(node)` (adversarial-review.md, needs other sheets 1).
+   `PreparedProgram::call(node)` and `PreparedProgram::inputs(node)` (adversarial-review.md, needs other sheets 1).
    **Recommend (c).**
 2. **Whether the screen may answer a rule.** Example: `exact_locations` (`CS/pairs.rs:371`) feeds
    `publish_locations` (`X/check_session.rs:1305`), so a rule is answered from the tree without evaluation. Why: with
@@ -513,7 +513,8 @@ CROSSED: per file
    it: the certified pairs are never evaluated (the rows trace counts 387 of 7,379 pairs certified on one run,
    `discovery-inputs/rows-trace.md:90`); the cost is a second way to make rows, with no test today. **Recommend:
    keep `Verdict::Answered`, the screen gives the nodes and execute writes the rows; add the missing case table
-   (section 6) before the build.**
+   (section 6) with the crate.** Made 28 Nov (owner: make it now): kept; the case table (answered rows equal the
+   evaluated rows) is one of this crate's contract tests, written in the same landing.
 3. **Prepared once and shared by every worker.** Example: `Retained` lives in each shard's `ReaderState`
    (`X/check_session.rs:846`) and `Program` holds a `RefCell` (`pair_summary.rs:110`), so it is neither `Send` nor
    shared; clause words are bound by `run.sym` per worker (`X/check_session.rs:966`). Why: parked row 13 (many

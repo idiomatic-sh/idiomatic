@@ -349,15 +349,15 @@ operator's part (gate and column lineage) moves here; (4) `tree()` belongs in `P
 
 ### 5b. The two calls
 ```
-pub fn ryo_operators::PlanUseCase::plan(&self, &LogicalProgram<'_>, &mut impl InternUseCase) -> Result<PhysicalPlan, OperatorFault>  @new
-pub fn ryo_operators::RunUseCase::run<S: TablePort>(&self, &PhysicalPlan, PlanNodeId, &mut FileBuffers<S>, &mut impl PlanInputs, &mut impl Resources) -> Result<(), OperatorFault>  (ADV) @new
+pub fn ryo_operators::PrepareUseCase::prepare(&self, &LogicalProgram<'_>, &mut impl InternUseCase) -> Result<PreparedProgram, OperatorFault>  @new
+pub fn ryo_operators::RunUseCase::run<S: TablePort>(&self, &PreparedProgram, PlanNodeId, &mut FileBuffers<S>, &mut impl PlanInputs, &mut impl Resources) -> Result<(), OperatorFault>  (ADV) @new
 ```
 - `plan` gains the dictionary because the gains that matter most here are "bound once when rules load": literal
   globs compiled once (row 21), symbol tests bound once (22), equijoins bound at plan load (30), filters compiled at
   plan load (32), per-node data flat at plan load (41). On the tip these happen lazily on first use inside `Exec`
   (`ksel_prep`, `schemas`, `union_preps`, `antijoin_preps`, all `Rc`), which is why a prepared program cannot be
   shared by workers (426 `Rc` sites; ten-worker prep 1.637 s against 0.351 s). In the draft `plan` does all of it,
-  once per request, and `PhysicalPlan` is `Send + Sync`. The answer caches of bound tests (`Bound::answer` pages)
+  once per request, and `PreparedProgram` is `Send + Sync`. The answer caches of bound tests (`Bound::answer` pages)
   are mutable, so they live in `FileBuffers` (per worker), keyed by the plan's test number.
 - (ADV) `run` keeps main's five arguments and main's meaning: make `node`'s rows for the open file, pulling only what
   it reads. Pulling happens BETWEEN kernels, not inside one: `run` makes a node's producers depth first before the
@@ -423,7 +423,7 @@ functions are a second collection, `FunctionsItem { NAME, kinds, bind (in plan),
   `OPERATORS` does.
 - `StepNumber` (review B1: plan names it, nobody defined it) is the tip's `StepNumber(pub usize)` from
   `values::finish_plans::arguments`, moved with the argument types that name their inputs by it. It is the place of a
-  step in the `plan` crate's step list; `PlanNodeId` is the node of the program `plan` hands to `PlanUseCase::plan`.
+  step in the `plan` crate's step list; `PlanNodeId` is the node of the program `plan` hands to `PrepareUseCase::prepare`.
   Whether `logical` maps them one to one (then one of the two goes) is in section 11.
 - The description types (review B1: describe names `Purpose`, defined nowhere): `OperatorDescription` gets its fields,
   and `Purpose`, `FieldDescription`, `FieldName`, `FieldRequirement`, `OptionLine`, `Example` move with it from
@@ -436,7 +436,7 @@ functions are a second collection, `FunctionsItem { NAME, kinds, bind (in plan),
   shape of every input, relations and held rows included (`Base`'s one input is its relation).
 - (ADV) `LogicalProgram::input(PlanInput, Shape)` is new: this crate no longer reads the catalog (decision 5), so
   `plan` cannot know a relation's, a frontier's, an observation's or a host relation's columns unless the program
-  declares them; without it `PhysicalPlan::shape` is not computable for any node reading a relation. `RelationInput`
+  declares them; without it `PreparedProgram::shape` is not computable for any node reading a relation. `RelationInput`
   is the place in the relation list the `plan` crate writes beside the program; plan keeps the number -> catalog
   `Relation` map, which execute needs to call the language's fill (needs domain/plan and domain/programs).
 - `PlanInput` gains `Tree(TreeInput)` and `Hosted`; `Relation` carries `RelationInput(u32)`, a number `plan` gives,
@@ -464,7 +464,7 @@ functions are a second collection, `FunctionsItem { NAME, kinds, bind (in plan),
   per-file `Symbol` stays in relations). `path(CellWord)` names what main's `Texts::paths` and the tip's `Run::paths`
   hold; `render` keeps main's batch (one crossing per set; the tip calls `p.render` once per row, `finish.rs:2359`).
   It also replaces main's `SemanticLookup::render_batch` (ledger row 71).
-- `PhysicalPlan` gains five reads: `shape(node)` (the tip's `Exec::schema`, computed once), `gate(node)`,
+- `PreparedProgram` gains five reads: `shape(node)` (the tip's `Exec::schema`, computed once), `gate(node)`,
   `summary(node)` (screening reads the operator's part here, so `application/screen` never matches operator names),
   `demands()` (what the program needs of each relation, so `execute` fills only that) and `node_kind -> OperatorName`.
 - (OWNER 28 Nov, no Option) Every `Option` in a public line is teased apart into named cases, read at TIP:
@@ -474,11 +474,11 @@ functions are a second collection, `FunctionsItem { NAME, kinds, bind (in plan),
   - `PlanInputs::subjects() -> Option<&[CellWord]>` goes. It answered `None` exactly when `phase()` answered `File`,
     so the two calls were one fact told twice. `phase() -> RunPhase<'_>` with `RunPhase::File` and
     `RunPhase::AfterLastFile(AdmittedSubjects<'a>)`: a file's run has no subjects to give and nothing asks it for them.
-  - `PhysicalPlan::subject(node) -> Option<ColumnNumber>` becomes `subject_scope(node) -> SubjectScope { AllRows,
+  - `PreparedProgram::subject(node) -> Option<ColumnNumber>` becomes `subject_scope(node) -> SubjectScope { AllRows,
     AdmittedBy(ColumnNumber) }`. The tip keeps a `Use` per node (`Unseen`, `Whole`, `File(col)`,
     `subject_scope.rs:8-13`) and restricts only `File(col)` (`:154`); `Unseen` and `Whole` both keep every row, so
     they are one case, `AllRows`.
-  - `PhysicalPlan::node_kind(node) -> Option<OperatorName>` answers `OperatorName`. Main's `None` was only a node id
+  - `PreparedProgram::node_kind(node) -> Option<OperatorName>` answers `OperatorName`. Main's `None` was only a node id
     out of range (`physical_plan/value.rs:48`); a `PlanNodeId` comes from the program, so like `call`, `gate` and
     `shape` it always answers.
 - (ADV) `StepSummary { gate, fails, columns, tests }` is the screen sheet's decision 1(c) "Screening" description.
@@ -509,12 +509,12 @@ functions are a second collection, `FunctionsItem { NAME, kinds, bind (in plan),
 ```
     let regex = (test == Test::Matches).then(|| matching.compile_regex(RegexSource(word)));  @2a207464c:crates/ryo/crates/query_language/src/domain/kind_check/service.rs:117
 ```
-- Built by an edge: `PlanUseCaseImpl::new()`, `RunUseCaseImpl::new()` (no `MatchingPort` any more),
+- Built by an edge: `PrepareUseCaseImpl::new()`, `RunUseCaseImpl::new()` (no `MatchingPort` any more),
   `CatalogUseCaseImpl::new()`, `CompareUseCaseImpl::new()`.
 
 ### 5e. What it imports, and from whom
-`ryo_table`: `TablePort`, `TableRead`, `TreeRead`, `Shape`, `ColumnNumber`, `RowNumber`, `RowCount`, `CellWord`,
-`Position`. `ryo_symbols`: `InternUseCase`, `Dictionary` (ADV), `TextId`, `TextBytes`. Nothing else in Ryo. Outside:
+`ryo_table`: `TablePort`, `TableRead`, `Shape`, `ColumnNumber`, `RowNumber`, `RowCount`, `CellWord`, `Position`.
+`ryo_tree` (Made 28 Nov: the tree is its own domain crate): `TreeRead`. `ryo_symbols`: `InternUseCase`, `Dictionary` (ADV), `TextId`, `TextBytes`. Nothing else in Ryo. Outside:
 `regex` (or `regex-automata`, as matching used), `globset` is NOT needed (text globs are matching's own interpreter,
 `domain/globbing`, 759 lines with tests at the tip, moving here), `heck` (case makers), `hashbrown`, `rustc-hash`, `num-bigint`,
 `unicode-width`, `thiserror` (main's list minus the Ryo crates).
@@ -532,7 +532,7 @@ buffers, fault, expressions}`; no `outbound` (no port: the store and the inputs 
   re-checks after each producer; views are read in place, never made whole (row 30); filters and equijoins are bound
   at `plan` (rows 30, 32, 41); a pushed scalar test (row 16) stays a select source. Open: an early stop inside a kernel
   outside its gate (select_kernel.rs band) is not measured (section 11).
-- **Accessors (SYS 28 Nov).** `PhysicalPlan::call`/`inputs` (screen A4; carrier of row 35); `refused`/`rule_demands`
+- **Accessors (SYS 28 Nov).** `PreparedProgram::call`/`inputs` (screen A4; carrier of row 35); `refused`/`rule_demands`
   (programs V4/V5); `subject_scope` and the admitted subjects (row 23's subject restriction, plan's
   `Crossing.subject`); `PlanInputs::phase` with `RunPhase` (project V6, the tip's `after_last_file`), whose
   `AfterLastFile` carries `AdmittedSubjects` (OWNER 28 Nov, replacing `subjects()`); `FileBuffers::counts` with
@@ -586,22 +586,22 @@ named (12, 20, 25, 37, 38) and 47 (lost) for room. Figures are the TSV's.
 | 36 | live | keyed path deleted: every step made whole (django 13.02 -> 11.98) | `finish.rs` `make_`, `File::memo` | (ADV) `run` makes a node whole once per file and keeps it until `ended()`; no keyed or demand-driven evaluation crosses `run` or `fill` (`Demand::Key` is a plan constant; `fill` once per relation per file). The narrow keyed read that came back (`finish/keyed.rs`, `Exec::probe`; TSV row 36) is an index over an input made before the kernel, inside it |
 | 42 | live | union and antijoin kernels; the step clock stops calling the system (32.68 -> 24.82) | `union_kernel.rs`, `antijoin_kernel.rs` | `Prepared` per node at `plan`; scratch in `FileBuffers`; counters only under the `profile` feature (no system call per step in a product build) |
 | 43 | live | two select kernels (17.30 -> 16.73 s, little) | `select_kernel.rs` | `Prepared` per node at `plan` |
-| 41 | live (crate column: execute, programs) | known-empty before the step bracket; per-node data flat at plan load (26.49 -> 18.14) | `known.rs`, `frame.rs`, `finish.rs:1735-1751` | `Gate` computed in `plan`, checked by `run` before any set-up; flat per-node data in `PhysicalPlan` (built complete, no `OnceLock`) |
+| 41 | live (crate column: execute, programs) | known-empty before the step bracket; per-node data flat at plan load (26.49 -> 18.14) | `known.rs`, `frame.rs`, `finish.rs:1735-1751` | `Gate` computed in `plan`, checked by `run` before any set-up; flat per-node data in `PreparedProgram` (built complete, no `OnceLock`) |
 | 12 | live (language, execute) | fill on first use (not measured) | `Provider::fill` | `PlanInputs::facts(relation, &Demand)` is a pull: called the first time a kernel reads the relation in the file, told what is wanted |
 | 20 | live (plan, execute) | one shared plan; step results reused per file version (64.064 -> 52.952) | `check_session/shared.rs`, `File::memo` | with one pack plan (plan sheet, review B4) equal steps are one node, made once per file and read by every rule's emit; constant nodes kept across files in `FileBuffers` (the tip's `Exec::run_memo`) |
 | 25 | live (programs, store) | bound from the typed plan, no JSON plan; provider columns lent (django start-up 166.1 -> 77.6 ms) | `plan_load.rs` `from_typed` | `plan` takes the typed `LogicalProgram` in process (no codec in any signature); lent columns through `PlanInputs::Rows` |
-| 37 | live (store, sdk, cli) | pools for columns, tables, per-file buffers; allocator in the binary (-14 to -17%) | `finish.rs:155-275` pools | the store moves into `FileBuffers` and its tables are released on that worker (`ended()`, `into_store()`); the allocator is the binary's. (ADV) A first-draft `write(&Shape)` from `PhysicalPlan::shape` per output table copied names and kinds each time (spike A: +1.2 B, 755,324 writes on dagster); the kernels write from each node's `S::Prepared`, made once per worker and kept in `FileBuffers`, with the room they expect (`write(&Prepared, RowCount)`, the table listing's revision) |
+| 37 | live (store, sdk, cli) | pools for columns, tables, per-file buffers; allocator in the binary (-14 to -17%) | `finish.rs:155-275` pools | the store moves into `FileBuffers` and its tables are released on that worker (`ended()`, `into_store()`); the allocator is the binary's. (ADV) A first-draft `write(&Shape)` from `PreparedProgram::shape` per output table copied names and kinds each time (spike A: +1.2 B, 755,324 writes on dagster); the kernels write from each node's `S::Prepared`, made once per worker and kept in `FileBuffers`, with the room they expect (`write(&Prepared, RowCount)`, the table listing's revision) |
 | 38 | live (execute, screen) | empty-run propagation (django 16.28 -> 14.34) | `known.rs`, `frame.rs` | `Gate` per node, propagated by `run` over the plan per file, the gate input made first and re-checked after each input (ADV); a node known empty is not entered and makes no table (`NodeRows::Empty`, the tip's shared `empty_rc`) |
 | 47 | lost | old engine stages: release after last reader, per-file guards | - | (ADV) room: release after the last reader needs the file's enabled rules, which `run` is not told (main's `used`/`unread`); the draft releases at `ended()` as the tip does; the `Gate` per file is kept |
 
 (ADV) **The table spike's lesson, applied.** Through this interface the measured costs sit in three places, each now barred on the sheet (5c): a reader built per cell (`facts`/`rows` return a reader by value: called once per input per kernel run, F8, +0.9 B on dagster when per cell), `TableRead::cell` in a sort comparator or row loop (the dedup, +0.17 B; column cursor D1 or `column_into` once), and a shape copied per output table (+1.2 B in A; the store's prepared shape per node, D2). None of the three needs a new public item here; D1, D2 and F8 reached the table listing in its own adversarial revision (28 Nov), unproven until its next variant measures them.
 
-Made room for: 13 (parked: plan, constants, patterns and symbol tables frozen once and shared: `PhysicalPlan: Send +
+Made room for: 13 (parked: plan, constants, patterns and symbol tables frozen once and shared: `PreparedProgram: Send +
 Sync`, `plan` interns before the dictionary is frozen).
 
 **Aim 3: which recorded changes would land inside this crate alone under the draft.** Alone: 30, 34, 36, 42, 43 (each
 is one operator's `prepare` and `kernel`), 38 and the second half of 41 (the `Gate` and flat per-node data are
-`PhysicalPlan`'s), 32's compile half. Still crossing: 16 (plan writes the pushed condition, the select kernel takes
+`PreparedProgram`'s), 32's compile half. Still crossing: 16 (plan writes the pushed condition, the select kernel takes
 it); 12 (`PlanInputs::facts` here, execute, screen's `ScreenFilePort::facts`, language's fill); 21 (here, symbols'
 `TextId`, screen reads the bound test); 22 (store's indexes, table's `matching`, here, symbols); 32's borrowed index
 (table, store); 13 (programs, symbols, here, screen, store, scheduler); 35 (plan's step identity, `StepSummary` here,
@@ -611,7 +611,7 @@ split (a fill is the language's, a dictionary is symbols'); 16 crosses only thro
 ## 8. Benchmarks that cover it
 | Benchmark | Names today | After the draft |
 |---|---|---|
-| operators `kernels`, `graphs` (main only: `operators/benches/performance/{kernels,graphs}/bench.rs`) | `ryo_values::domain::rows::types::{RowCount, Table}`, `PlanUseCaseImpl`, `RunUseCaseImpl` | restored; build inputs through a test store; call `plan` and `run` only. Today nothing at the tip benches a kernel (table sheet 8a) |
+| operators `kernels`, `graphs` (main only: `operators/benches/performance/{kernels,graphs}/bench.rs`) | `ryo_values::domain::rows::types::{RowCount, Table}`, `PrepareUseCaseImpl`, `RunUseCaseImpl` | restored; build inputs through a test store; call `plan` and `run` only. Today nothing at the tip benches a kernel (table sheet 8a) |
 | the lint images `vec`, `vec_ts`, `vec_rust` (`executor/benches/lint_image`) and the `tm` check | the SDK only | unchanged; the measure of "not lost" (the whole bar table against the kept build-139 images) |
 | per-operator CPU split (STEP-COSTS: select 64.8%, antijoin 13.0, union 7.9) | `pub use ryo_values::profile as operators;` and `profile::leave(start, kind: &str, ..)`, keyed by the text name | main's `NodeCounters` keyed by `OperatorName`, crate-internal (review C); exported only under the non-default `profile` cargo feature (`FileBuffers::take_counters`), so the split tool keeps working and no product build carries a clock per step (row 42) |
 | Ruff, Clippy, Oxlint case suites and parity | the SDK | unchanged |
@@ -621,9 +621,9 @@ pub fn leave(start: ThreadTime, kind: &str, rows: usize, ran: bool) {  @2a207464
 ```
 
 ## 9. Checks
-IMPORTS: table, symbols
+IMPORTS: table, tree, symbols
 CROSSED: per step
-- Directions: domain imports only domain; `table`, `symbols` < `operators`. Not `relations` (decision 5), not
+- Directions: domain imports only domain; `table`, `tree`, `symbols` < `operators`. Not `relations` (decision 5), not
   `language` (main imported it for `Elements`, `RenderRequest`, `RenderOutcome`: all restated or replaced), not
   `values` (dissolved: its operator types move here), not `matching` (broken apart), not `derived` (decision 4).
   `ryoql` and `plan` import this crate (ryoql for `Function`/`Expression` and `CompareUseCase`; plan to write
@@ -635,11 +635,11 @@ CROSSED: per step
   input per kernel run, never per row or cell; `Resources::render` per set; `symbols()` per kernel run (hot interning
   stays per row inside the kernel, as on the tip; the call is static dispatch).
 - (ADV) Generics, not `dyn`: `S: TablePort`, `impl PlanInputs`, `impl Resources`, `impl InternUseCase`, and
-  `KernelRun<'_, S, I, R>` inside; `PlanUseCase` and `RunUseCase` are not object-safe (generic methods), and no sheet
+  `KernelRun<'_, S, I, R>` inside; `PrepareUseCase` and `RunUseCase` are not object-safe (generic methods), and no sheet
   holds either as `dyn`.
 - Review criteria: 2 (one path: the three `VEC_OLD_*` paths and the text switch go), 3 (kernels private, sealed by
   visibility, `compile_fail` carried), 4 (seam tests by the two calls), 6 (one list of operators, one of functions),
-  11 (no per-row crossing), 19 (the draft adds `CompareUseCase`, `CatalogUseCase::shape` and five `PhysicalPlan` reads; each has a named
+  11 (no per-row crossing), 19 (the draft adds `CompareUseCase`, `CatalogUseCase::shape` and five `PreparedProgram` reads; each has a named
   caller: ryoql, plan, screen, execute).
 
 ## 10. Decisions for the owner
@@ -652,13 +652,14 @@ CROSSED: per step
 2. **The two calls are the contract; screening, shape and needs are reads of the plan, not more calls.** Example:
    the tip computes a node's columns in `Exec::schema` (`:1348`) and its screening in `Builder::step`
    (`pair_summary.rs:1335`), each a second switch. Why: "i thought we had a simple contract?". What we get: one
-   operator definition; `screen` and `execute` read `PhysicalPlan::{summary, gate, shape, demands}` decided once at
+   operator definition; `screen` and `execute` read `PreparedProgram::{summary, gate, shape, demands}` decided once at
    load. The language-aware part of screening stays in `screen`. Pick: this, plus `CatalogUseCase` (moved, 2
    methods, plus `shape` for the plan's cut) and `CompareUseCase` (1 method, for ryoql's kind check) as reads that execute nothing.
-3. **The name of the first call beside a crate called `plan`.** Example: `PlanUseCase::plan` (`plan/interface.rs:39`)
+3. **The name of the first call beside a crate called `plan`.** Example: main's `PlanUseCase::plan` (`plan/interface.rs:39`)
    makes a `PhysicalPlan` out of what the `plan` crate made. Why: two "plans" for two things. What we get: no
-   ambiguity in imports and logs. Pick: rename to `PrepareUseCase::prepare` (and `PhysicalPlan` to
-   `PreparedProgram`); the listing keeps main's names until you say.
+   ambiguity in imports and logs. Pick: rename to `PrepareUseCase::prepare` (and `PhysicalPlan` to `PreparedProgram`).
+   Made 28 Nov (owner: make it now): **renamed** on every listing and sheet (`PrepareUseCase::prepare`,
+   `PrepareUseCaseImpl`, `PreparedProgram`); sections 2-4 keep main's names, which they quote.
 4. **The fault, and `derived`.** Example: `Derived(ryo_derived::domain::fault::types::DerivedFault)` and
    `Pattern(ryo_matching::..::MatchingError)` (`contract/types.rs:69, 76`); the tip refuses with
    `Refusal::Other(String)` texts ("operator {other} not in the step set", "regex {p}: {e}"). Why: a fault that names
@@ -676,10 +677,9 @@ CROSSED: per step
 5. **Operators do not import `relations`.** Example: main's `PlanInputs::facts(relation: Relation)` and main deciding
    "is this the tree?" from the catalog; the tip's `Native::{Tree, Child, Location, Token, Fact}` (`finish.rs:540`).
    Why: "why do operators depend on rewlations idgi". What we get: `plan` numbers relations (`RelationInput`) and says
-   which are the tree and which tree column each reads (`TreeInput`, `TreeColumn`). Cost: `TreeColumn` restates the
-   catalog's `NodeColumn` (10 variants); one definition per concept says it should live once, so pick: move
-   `NodeColumn` down to `table` beside `TreeRead` (it names `TreeRead`'s accessors) and import it here; if the table
-   sheet declines, this sheet keeps `TreeColumn`.
+   which are the tree and which tree column each reads (`TreeInput`). Made 28 Nov (owner: make it now): the catalog's
+   `NodeColumn` (10 variants) moved down beside `TreeRead`, which is now `domain/tree`, and `TreeInput.columns` names
+   `ryo_tree::NodeColumn`; `TreeColumn` (its restatement) is gone. One definition, no relations import.
 
 6. (ADV) **`PlanInputs::roots` and `Candidates`.** Example: main's `fn roots(&self, root: PlanNodeId) -> Candidates<'_>;`
    (`physical_plan/types.rs:132`), read by main's scan_roots and queued_walk kernels (`kernels/scan_roots/item.rs:44`,
@@ -688,7 +688,8 @@ CROSSED: per step
    `TreeRead::ids_of_kind`, so keeping it is a second path to the same rows, and dropping it removes a designed
    contract, which only you decide. What we get by replacing it: one way to read a tree relation; project's no-op impl
    goes. Pick: replace by `PlanInput::Tree` (fate "replaced-by" in the ledger, `queued_walk`'s roots become its tree
-   input); kept in the listing, marked, until you say.
+   input). Made 28 Nov (owner: make it now; system review O3): **replaced**: `roots` and `Candidates` are under
+   `# NO LONGER PUBLIC` with that fate, and project's `Candidates(&[])` no-op is gone.
 
 ## 11. Not checked
 - The argument structs' fields: names only; the 37 tip types are said to move unchanged, not compared field by field

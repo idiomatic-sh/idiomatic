@@ -3,7 +3,7 @@
 the directions, and on an import of a crate with no sheet."""
 import os, re, sys
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ORDER = {"domain": ["table", "symbols", "relations", "operators", "ryoql", "plan", "programs"],
+ORDER = {"domain": ["table", "tree", "symbols", "relations", "operators", "ryoql", "plan", "programs"],
          "application": ["screen", "execute", "project"]}
 MAY = {"domain": {"domain"}, "outbound": {"domain", "outbound"}, "languages": {"domain", "outbound"},
        "application": {"domain", "outbound", "application"}, "inbound": {"domain", "outbound", "application"},

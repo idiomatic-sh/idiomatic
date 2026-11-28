@@ -9,9 +9,13 @@
 # Adversarial review (28 Nov): the spike's failed variant B is taken (D1 cursor, D2 prepared shape) and the three costs
 # it left are removed in the contract: readers are `Copy` with no shape, `distinct` is one call per set, and `write`
 # takes the room; lines changed by it say "ADV" in their tag (adversarial-review.md). Variant C must prove them.
-# Not agreed by the owner. Typed cells (`Value`, `to_bits`, `from_bits`, `NodeId`, `FileId`) are NOT here until the spike
-# decides (sheet decision 4); they stay on the relations listing as a marked group with no home.
-# System review (28 Nov): `TableFill::take` (pooled column), `TablePort::Packed` + `pack` + `lend` (sendable form), the tree calls of language L5 / languages A1 / execute B9 / screen A4 and the tree's words moved from the language (the cycle), `TableRead::Cursor`; lines say "SYS 28 Nov" (system-review.md).
+# Not agreed by the owner. Typed cells (`Value`, `to_bits`, `from_bits`, `NodeId`, `FileId`) are NOT here: Made 28 Nov
+# (owner: make it now; sheet decision 4), they are the relations listing's, final.
+# System review (28 Nov): `TableFill::take` (pooled column), `TablePort::Packed` + `pack` + `lend` (sendable form), `TableRead::Cursor`; lines say "SYS 28 Nov" (system-review.md).
+# Made 28 Nov (owner: make it now; sheet decision 7, system review O1): the tree is its own crate. Every tree line that was
+# here (`TreeRead`, `TreeWrite`, their 32 calls, and the tree's words `TokenText`, `PropertyText`, `Diagnostic*`, `Embedded*`,
+# `Implied`, `KindsPresent`, `SyntaxAcceptance`, `TreeImpact`, `KindBits`, `FieldCode`, `PropertyId`) is on domain/tree/api.txt,
+# defined there only. This listing keeps the cell words both crates name: `Position`, `Offset`, `ByteSpan`, `Count`, `NameText`.
 
 # ---- the store's contract: what another crate hands in ----
 pub trait ryo_table::TablePort  [new]
@@ -58,42 +62,6 @@ pub fn ryo_table::TableFill::take(&mut self) -> Vec<ryo_table::CellWord>  [new: 
 # ---- a column's number, from the logical shape: the one refusal ----
 pub fn ryo_table::column_number(&ryo_table::Shape, ryo_table::NameText<'_>) -> Result<ryo_table::ColumnNumber, ryo_table::TableError>  [changed: ADV 28 Nov: the tip's `Table::col(&self, name: &str) -> Result<usize, Refusal>` (called on 52 lines of the executor, mostly per step run in the interpreter), moved from the table to the step's shape since a reader carries no names; gives `TableError` its producer]
 
-# ---- the tree every file has: the second table of this crate ----
-pub trait ryo_table::TreeRead  [new]
-pub fn ryo_table::TreeRead::children_of(&self, ryo_table::Position) -> &[ryo_table::Position]  [perf]
-pub fn ryo_table::TreeRead::element_count(&self) -> ryo_table::Count  [perf]
-pub fn ryo_table::TreeRead::field_of(&self, ryo_table::Position) -> ryo_table::FieldCode  [perf]
-pub fn ryo_table::TreeRead::ids_of_field(&self, ryo_table::FieldCode) -> &[ryo_table::Position]  [perf]
-pub fn ryo_table::TreeRead::ids_of_kind(&self, ryo_table::KindBits) -> &[ryo_table::Position]  [perf]
-pub fn ryo_table::TreeRead::kind_of(&self, ryo_table::Position) -> ryo_table::KindBits  [perf]
-pub fn ryo_table::TreeRead::node_count(&self) -> ryo_table::Count  [perf]
-pub fn ryo_table::TreeRead::parent_of(&self, ryo_table::Position) -> ryo_table::Position  [perf]
-pub fn ryo_table::TreeRead::span_of(&self, ryo_table::Position) -> ryo_table::ByteSpan  [perf]
-pub fn ryo_table::TreeRead::subtree_end_of(&self, ryo_table::Position) -> ryo_table::Position  [perf]
-pub fn ryo_table::TreeRead::decoded_of(&self, ryo_table::Position) -> ryo_table::TokenText<'_>  [changed: OWNER 28 Nov no Option: was `-> Option<NameText<'_>>`, `None` meaning the token reads as written (most callers then read the source, `unwrap_or_else(|| written(..))`); SYS 28 Nov: `node_table::service::decoded_of` (service.rs:1360); read by the screen (A4) and 11 walker call lines (language review L5)]
-pub fn ryo_table::TreeRead::embedded_segments(&self) -> impl Iterator<Item = ryo_table::EmbeddedSpan> + '_  [perf: SYS 28 Nov: service.rs:1550; read by the screen; a generic method, so `TreeRead` is used statically only, never `dyn` (as every caller already is)]
-pub fn ryo_table::TreeRead::ending_at(&self, ryo_table::Offset) -> &[ryo_table::Position]  [new: SYS 28 Nov: the tip's `FileVersion.by_end` probe over `ends(table)` (service.rs:1265), an index inside the store's tree, so no raw `&[u32]` column crosses (store decision 4 (j); screen A4)]
-pub fn ryo_table::TreeRead::implied_of(&self, ryo_table::Position) -> ryo_table::Implied  [perf: SYS 28 Nov: service.rs:1413; read by execute (execute review B9)]
-pub fn ryo_table::TreeRead::is_token(&self, ryo_table::Position) -> bool  [perf: SYS 28 Nov: service.rs:1513; 31 walker call lines]
-pub fn ryo_table::TreeRead::kinds_present(&self) -> &ryo_table::KindsPresent  [perf: SYS 28 Nov: service.rs:1285; read by the screen and one walker]
-pub fn ryo_table::TreeRead::own_end(&self) -> ryo_table::Position  [perf: SYS 28 Nov: service.rs:1481; read by execute (B9) and the walkers]
-pub fn ryo_table::TreeRead::property_of(&self, ryo_table::Position, ryo_table::PropertyId) -> ryo_table::PropertyText<'_>  [changed: OWNER 28 Nov no Option: was `-> Option<NameText<'_>>`, `None` meaning the parser recorded no such property on the node; SYS 28 Nov: service.rs:1384; 8 call lines (html, python, typescript)]
-pub fn ryo_table::TreeRead::starting_at(&self, ryo_table::Offset) -> &[ryo_table::Position]  [new: SYS 28 Nov: the tip's `FileVersion.by_start` probe over `starts(table)` (service.rs:1245); see `ending_at`]
-pub fn ryo_table::TreeRead::syntax_error_count(&self) -> ryo_table::Count  [perf: SYS 28 Nov: service.rs:1451; the `completeness` answer of seven languages' fillers]
-pub fn ryo_table::TreeRead::diagnostics(&self) -> impl Iterator<Item = ryo_table::Diagnostic<'_>> + '_  [new: SYS 28 Nov: what `syntax_error_rows` reads as `table.0.diagnostics` (language facts/service.rs:323), as data, so the language reads no store field]
-pub trait ryo_table::TreeWrite  [new]
-pub fn ryo_table::TreeWrite::diagnose(&mut self, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>)  [perf]
-pub fn ryo_table::TreeWrite::enter_node(&mut self, ryo_table::KindBits, ryo_table::FieldCode, ryo_table::Offset)  [perf]
-pub fn ryo_table::TreeWrite::leave_node(&mut self, ryo_table::Offset)  [perf]
-pub fn ryo_table::TreeWrite::node_property(&mut self, ryo_table::PropertyId, ryo_table::NameText<'_>)  [perf]
-pub fn ryo_table::TreeWrite::token(&mut self, ryo_table::KindBits, ryo_table::FieldCode, ryo_table::Offset, ryo_table::Offset)  [perf]
-pub fn ryo_table::TreeWrite::decoded_token(&mut self, ryo_table::KindBits, ryo_table::FieldCode, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>)  [perf: SYS 28 Nov: service.rs:523]
-pub fn ryo_table::TreeWrite::diagnose_with_metadata(&mut self, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>, ryo_table::DiagnosticMetadata)  [perf: SYS 28 Nov: service.rs:743; python walk.rs:32, :53 (row 33's walker)]
-pub fn ryo_table::TreeWrite::embed(&mut self, ryo_table::Position, ryo_table::EmbeddedText<'_>) -> ryo_table::EmbeddedRoot  [perf: SYS 28 Nov: service.rs:828; python embedded.rs:121]
-pub fn ryo_table::TreeWrite::enter_unlocated_node(&mut self, ryo_table::KindBits, ryo_table::FieldCode)  [perf: SYS 28 Nov: service.rs:353; html output.rs:39]
-pub fn ryo_table::TreeWrite::node_property_fmt(&mut self, ryo_table::PropertyId, std::fmt::Arguments<'_>) -> std::fmt::Result  [perf: SYS 28 Nov: service.rs:653]
-pub fn ryo_table::TreeWrite::set_syntax_acceptance(&mut self, ryo_table::SyntaxAcceptance)  [perf: SYS 28 Nov: service.rs:774; python walk.rs:114]
-# SYS 28 Nov: `classify_written_fields(impl Fn(&NodeTable, Position) -> FieldCode)` (service.rs:914, go contract.rs:80) `kind_codes` (service.rs:1183, a raw `&[u16]`) and `ordinal_of` (service.rs:1045, answers relations' `ChildOrdinal`, which this crate cannot name) stay inherent on the store's `FileTreeWriter`/`FileTree`: their one caller names the concrete tree.
 
 # ---- the types that cross the contract (data only; no constructor, no inherent impl) ----
 pub struct ryo_table::ByteSpan { pub start: ryo_table::Offset, pub end: ryo_table::Offset }  [changed: main's `Span { start: Offset, end: Offset }` renamed so `Span` the cell kind and `ByteSpan` the tree's stretch are not one word]
@@ -105,35 +73,16 @@ pub enum ryo_table::CellKind::Span  [main]
 pub enum ryo_table::CellKind::Number  [main]
 pub enum ryo_table::CellKind::Flag  [main]
 pub struct ryo_table::CellWord(pub u64)  [perf]
-pub struct ryo_table::Diagnostic<'a> { pub start: ryo_table::Offset, pub end: ryo_table::Offset, pub message: ryo_table::NameText<'a>, pub metadata: ryo_table::DiagnosticMetadata }  [new: SYS 28 Nov: one recorded diagnostic of a tree, read by `TreeRead::diagnostics`]
-pub struct ryo_table::DiagnosticCode(pub &'static str)  [perf: SYS 28 Nov: moved from the language (diagnostics/types.rs:31) with the tree, so the store imports no language type]
-pub struct ryo_table::DiagnosticMetadata  [perf: SYS 28 Nov: moved from the language (diagnostics/types.rs:58); fields as the tip's]
-pub enum ryo_table::DiagnosticPhase  [perf: SYS 28 Nov: moved from the language (diagnostics/types.rs:35)]
-pub struct ryo_table::EmbeddedRoot(pub ryo_table::Position)  [perf: SYS 28 Nov: moved from the language (node_table/types.rs:246)]
-pub struct ryo_table::EmbeddedSpan  [perf: SYS 28 Nov: moved from the language (node_table/types.rs:384); fields as the tip's]
-pub struct ryo_table::EmbeddedText<'a>  [perf: SYS 28 Nov: moved from the language (node_table/types.rs:262); fields as the tip's]
-pub enum ryo_table::Implied  [perf: SYS 28 Nov: moved from the language (node_table/types.rs:192)]
-pub struct ryo_table::KindsPresent  [perf: SYS 28 Nov: the language's `KindsPresent(pub Vec<PresenceWord>)` (node_table/types.rs:221), its field private here (a layout word)]
-pub enum ryo_table::SyntaxAcceptance  [perf: SYS 28 Nov: moved from the language (elements/types.rs:100)]
-pub enum ryo_table::TreeImpact  [perf: SYS 28 Nov: moved from the language (diagnostics/types.rs:44)]
 pub struct ryo_table::ColumnName(pub Box<str>)  [changed: today the tip carries a table's column names as `pub type Names = Rc<Vec<String>>`, a shared list of bare `String`; the name becomes a type]
 pub struct ryo_table::ColumnNumber(pub u32)  [changed: main's `ColumnIndex(pub u32)`, moved out of `values::plan_parts` and renamed]
 pub struct ryo_table::Count(pub usize)  [main]
-pub struct ryo_table::FieldCode(pub u16)  [changed: main's `FieldId(pub u16)` renamed to the word the tip's tree service uses]
-pub struct ryo_table::KindBits(pub u16)  [main]
+pub struct ryo_table::Half(pub u32)  [changed: Made 28 Nov (owner: make it now; relations decision 5's pick, "`Half` to the table"): one half (high or low 32 bits) of a `CellWord`, read by the language's words service (words/service.rs:66-72 at the tip); moved from the relations listing, where it was held]
 pub struct ryo_table::NameText<'a>(pub &'a str)  [new]
 pub struct ryo_table::Offset(pub u32)  [main]
 pub struct ryo_table::Position(pub u32)  [main]
-pub enum ryo_table::PropertyText<'a>  [new: OWNER 28 Nov no Option: what `property_of` answers, in place of `Option<NameText>`]
-pub enum ryo_table::PropertyText::Recorded(ryo_table::NameText<'a>)  [new: OWNER 28 Nov no Option: the parser recorded the property on the node (`node_property`, `node_property_fmt`); its text]
-pub enum ryo_table::PropertyText::Unrecorded  [new: OWNER 28 Nov no Option: no such property on the node (was `None`); html reads it as "", typescript as a flag that is off]
-pub struct ryo_table::PropertyId(pub u16)  [main]
 pub struct ryo_table::RowCount(pub usize)  [main]
 pub struct ryo_table::RowNumber(pub u32)  [changed: ADV 28 Nov: main's `RowIndex(pub usize)` renamed and narrowed to the tip's `u32` row lists (`sel: &[u32]`, `Index.rows: Vec<u32>`), so a selection list is a `Vec<RowNumber>` and no gather widens it (spike F2, store decision 4 (f))]
 pub struct ryo_table::Shape { pub columns: Vec<(ryo_table::ColumnName, ryo_table::CellKind)> }  [new]
-pub enum ryo_table::TokenText<'a>  [new: OWNER 28 Nov no Option: what `decoded_of` answers, in place of `Option<NameText>`]
-pub enum ryo_table::TokenText::Decoded(ryo_table::NameText<'a>)  [new: OWNER 28 Nov no Option: the parser's library decoded the token (`decoded_token`, e.g. an escaped string); the decoded text]
-pub enum ryo_table::TokenText::AsWritten  [new: OWNER 28 Nov no Option: the token's text is its source bytes at `span_of` (was `None`)]
 
 # ---- failures ----
 pub enum ryo_table::TableError  [changed: main's `RowsError`, one variant, renamed and kept]

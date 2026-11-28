@@ -179,7 +179,7 @@ pub const fn ryo_cli::cases::selects(bool) -> ryo_cli::cases::Selection  [perf]
 #               Impls, requests, reports and errors}                         inbound/describe (drafted)
 # ryo_language::LanguagePort (implemented by Languages); ryo_operators::CatalogUseCaseImpl   composed by query validate and the operator commands
 # ryo_programs::LoadUseCaseImpl; ryo_ryoql::{CheckUseCaseImpl (validate's part only, ADV), ParseUseCaseImpl, syntax::winnow, catalog::language};
-# ryo_plan::{LowerUseCaseImpl, RuleId}; ryo_operators::{PlanUseCaseImpl, RunUseCaseImpl, CompareUseCaseImpl};
+# ryo_plan::{LowerUseCaseImpl, RuleId}; ryo_operators::{PrepareUseCaseImpl, RunUseCaseImpl, CompareUseCaseImpl};
 # ryo_screen::Screen; ryo_execute::ScanUseCaseImpl; ryo_project::CrossFileUseCaseImpl   (drafted; composed by query run only)
 # ryo_relations::{location, Locatedness, UNLOCATED}; ryo_table::ByteSpan      domain/relations, domain/table (private use in output)
 # the nine languages' `linked() -> ryo_language::LanguageConnection`          languages sheet (drafted)

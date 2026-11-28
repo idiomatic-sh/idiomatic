@@ -323,7 +323,7 @@ and the language sheet said (relations sheet section 11).
 |---|---|---|
 | main | 0 run-dictionary items; 5 that serve a cell's text (`Resources::{texts, intern, mint}`, `Texts`, `symbol_text`) | leave or go |
 | tip, executor | 25 | 9 map onto the draft, 16 leave for other crates |
-| tip, language `facts` | 11 | 10 map onto the draft if decision 3 (A) is taken (`base_count` -> `base().count()`, `base_changed` -> `same`) **[adv]**; `fixed` stays in language |
+| tip, language `facts` | 11 | 10 map onto the draft (decision 3 (A), Made 28 Nov) (`base_count` -> `base().count()`, `base_changed` -> `same`) **[adv]**; `fixed` stays in language |
 | draft | **18** (+5 impl lines, 2 variants) **[adv]**, OWNER 28 Nov `TextLookup` | |
 
 ## 6. Proof it brings
@@ -361,7 +361,7 @@ caller changes. The dictionary half of `90d6196bbe` (22 Nov, the word cache) and
 one byte buffer with a `HashTable<u32>`): the layout is private, so a change of representation stays here.
 **Would still cross:** row 13 (programs, symbols, operators, screen, store, scheduler, by nature: a frozen prepared set
 is several crates' state); rows 21 and 22 (the binding is operators', the screen's test screen's, the index the
-store's); row 39's translation (`fcac638588`: execute and language) unless decision 3 removes it.
+store's); row 39's translation (`fcac638588`: execute and language) is removed by decision 3 (Made 28 Nov).
 
 ## 8. Benchmarks that cover it
 - No benchmark names the run dictionary. It is exercised end to end by the lint images (`vec`, `vec_ts`,
@@ -406,7 +406,8 @@ CROSSED: per cell
    (`X/finish/cold_text.rs:68`) goes with the rewrite. Why: two concepts under one word is the confusion the plan
    already hit. **Recommend (c).** Applied in this revision: `TextId`, `TextBytes`, `TextCount`, `Dictionary`,
    `FrozenDictionary`, `DictionaryUseCase`, `InternUseCase`; the crate name stays `symbols` as the review writes
-   `ryo_symbols::TextId`. Whether the crate itself is renamed `dictionary` is left to the owner (no other sheet asks).
+   `ryo_symbols::TextId`. Made 28 Nov (owner: make it now): the crate keeps the name `symbols` (no other sheet asks for
+   a rename).
 2. **The frozen shareable form.** Examples: (A) the parked snapshot, copied into every worker
    (`finisher/worker.rs:102-103` at `b4210de05c`); (B) a frozen base read by all plus a layer per worker, as the
    tip's `BaseWords`/`FileWords` already do (`facts/types.rs:193,223`); (C) no run dictionary at all, main's
@@ -424,8 +425,11 @@ CROSSED: per cell
    carry `TextId`s; `fixed` becomes a per-language `[TextId]` table built at link; the 11 language items and the
    executor's 9 become this crate's 17. Cost: each text occurrence probes the worker's table rather than a small
    per-file one, unmeasured. (B) the language keeps `FileWords`/`CellWord` as its own type and execute translates as
-   today (`packet.rs:108-116`); this crate's items serve the run only. **Recommend A, gated on Python (four repos),
-   TypeScript, Rust and Tastemaker with no regression on any; B if A loses. Never the merged type with translation.**
+   today (`packet.rs:108-116`); this crate's items serve the run only. **Recommend A. Never the merged type with translation.**
+   Made 28 Nov (owner: make it now): **A** is the design every listing follows (the language interns into the worker's
+   layer; no per-file layer, no translation, the store never imports `symbols`). Measured at the gate: Python (four
+   repos), TypeScript, Rust and Tastemaker CPU no more than +0.5% against build 139; a miss is a perf bead on the
+   intern probe, never a switch to B by the builder.
 4. **Is `mint` still needed?** Example: on main every implementation answers `mint` as `intern`
    (`file_pass/service.rs:306`, `project_pass/.../inputs/service.rs:77`; the fixture records which was called but
    makes the same text). The tip has one call (`Run::sym`). **Recommend: drop `mint`.**

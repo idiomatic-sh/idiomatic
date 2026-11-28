@@ -224,7 +224,7 @@ the `LowerUseCase` impl line, `LowerRequest`, `DeclaredShape`, `FileSlice`, `Nod
 ProjectOnly}`). Corrections to Appendix A
 §3.6 (`PLAN.md:1223-1237`):
 - `FinishPlan.needs: Vec<Demand>` is dropped: what a plan reads of each relation is operators'
-  `PhysicalPlan::demands()` (operators api.txt), computed in operators' `plan`; a second copy here would be two
+  `PreparedProgram::demands()` (operators api.txt), computed in operators' `plan`; a second copy here would be two
   definitions of one concept. The plan's column use (`readers/service.rs:166`) stays private to the passes.
 - `FinishPlan.cut` becomes one `Cut` per planned rule (`PlannedRule.cut`), because the tip computes it per program and
   its subtree-class rule depends on the whole program (`file_steps_by` takes the plan's single subtree-class step).
@@ -274,7 +274,7 @@ pub struct LowerRequest<'a> { pub packs: &'a [PackPrograms], pub hosted: &'a [Ho
   exclusion over the program's readers, :63-97), so a step two rules cut differently becomes two nodes, and every
   other shared step stays one node (gain 20). It replaces the logical half of
   `pub fn from_typed(plan: Arc<FinishPlan>) -> Plan {  @2a207464c:crates/ryo/crates/executor/src/finish/plan_load.rs:51`;
-  the physical half is operators' `PlanUseCase::plan`, and binding it for workers is programs'.
+  the physical half is operators' `PrepareUseCase::prepare`, and binding it for workers is programs'.
 - (ADV) **The kind check is inside `lower`** (no `unknown_kind` method). The draft's `unknown_kind(&Plan)` ran over
   the one pack plan and could not say which rule wrote the word; the tip runs it once per program
   (`check_session.rs:131`). Now `lower` walks each rule's reached steps once, finds its first word no language of
@@ -320,7 +320,7 @@ pub enum RuleSlice { Sliced(FileSlice), Unsliced }  @new
 - `Crossing.subject: ryo_operators::SubjectScope` replaces `Option<ColumnNumber>`: `AdmittedBy(column)` when every
   reachable use keeps that file-subject column (the tip's `Use::File`), `AllRows` otherwise (`Use::Whole`, `Use::Unseen`;
   subject_scope.rs:8-13). Reconcile (28 Nov): this sheet first drafted its own `CrossingSubject { ByFile, Whole }`
-  beside operators' `SubjectScope { AdmittedBy, AllRows }`, the same fact per crossing that `PhysicalPlan::subject_scope`
+  beside operators' `SubjectScope { AdmittedBy, AllRows }`, the same fact per crossing that `PreparedProgram::subject_scope`
   answers per node; one concept, one type, so the crossing holds operators' (this crate imports operators, never the
   reverse) and `plan` copies it onto the node unchanged.
 - `PlannedRule.slice: RuleSlice` replaces `Option<FileSlice>`: `Sliced` when the held relations can be read as each
@@ -391,7 +391,7 @@ starts from is `PlannedRule.slice`.
   emit", `MissingParameter`) and keeper's `String`, with the same texts (review criterion 7: byte identity).
 - `SharedSteps` stays private inside `lower` (review B4): equal steps are hash-consed once there (`numbering::interned`)
   and no caller merges plans again; the tip's second use, the per-reader re-merge (`check_session/shared.rs:52`), goes
-  with programs' one `PhysicalPlan`.
+  with programs' one `PreparedProgram`.
 - `RuleCut` (review B1: programs names it) replaces `Option<Cut>` on `PlannedRule`. (ADV) Its cases are `FileLocal`,
   `ProjectOnly` and `Split(Cut)` (5c), replacing the first draft's `Whole`. It is a named choice instead of an `Option`
   (and it answers the nominal-type worry of section 11).
@@ -554,7 +554,8 @@ CROSSED: per request
    select and axis; (b) operators adds a per-call read beside `CatalogUseCase::shape`, e.g. "the columns of input i
    this call reads", from each `OperatorsItem::needs`. What we get: (a) no new operators surface, and an operator
    change can need a plan change; (b) one more operators method, and the cut follows each operator's own `needs`.
-   **Recommend (a) now, because the passes already need it; move to (b) when a second crate needs the same fact.**
+   **Recommend (a), because the passes already need it.** Made 28 Nov (owner: make it now): **(a)**: plan matches the
+   typed `OperatorCall` variants it needs (select, axis, antijoin, the joins); no per-call read is added to operators.
 
 ## 11. Not checked
 - (ADV) Needs other sheets (adversarial-review.md, "Needs other sheets"). **operators:** `OperatorCall::inputs` and a

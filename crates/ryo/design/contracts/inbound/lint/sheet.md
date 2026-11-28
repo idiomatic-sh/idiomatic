@@ -436,8 +436,8 @@ table from the decoded findings.
   `Absent(NotYetRead)`; `source_words` answers `SourceWords` (`Undeclared` in place of `None`).
 - **Row 18.** Answers are decoded inside the job while the worker's dictionary layer is live (execute decision 5), into
   findings that hold words and positions only, never the 16-byte tagged cell; hand-overs and cross-file answers are
-  the store's packed form. Whether the findings are as small as the tip's packed answer rows (58,324,039 bytes
-  retained on the measured run) is measured at the build (open).
+  the store's packed form. Measured at the gate: the findings no larger than the tip's packed answer rows (58,324,039 bytes
+  retained on the measured run, dagster).
 
 ## 6. Proof it brings
 
@@ -561,9 +561,9 @@ CROSSED: per request
    later call from memory (entry.rs:103, 529-556); row 10 measured +600 M instructions of hashing for 205 reused calls out
    of 46,831. Why: it is a second cache beside the kept store, keyed by its own `CallKey`. What we get by dropping it: one
    cache (`CachePort`), keys computed once per rule text. Risk: the Tastemaker check or the case suites may have leaned on
-   it; the check's bar (5 s) is the measure. **Recommend: drop it. Done when: the Tastemaker check is measured on build
-   139 and on the draft in one quiet window (CPU and wall, one and ten workers) and no cell is worse by more than 0.5%;
-   otherwise the memo returns inside lint, private (review C; section 7 row 10).**
+   it; the check's bar (5 s) is the measure. **Recommend: drop it.** Made 28 Nov (owner: make it now): dropped. Measured at the gate:
+   the Tastemaker check on build 139 and on the draft in one quiet window (CPU and wall, one and ten workers), no cell
+   worse by more than 0.5%; a miss is a perf bead, not a memo the builder restores (review C; section 7 row 10).
 4. **What one call leaves for the next.** Example: the tip keeps a `Live` session per linter in a thread-local map
    (entry.rs:4) with the `Batch`, the prepared programs, the file versions, the glob filters and the memo, and runs the
    whole call on the pool's owner thread to reach it. Why: the SDK promises that "every lint over it shares its session
@@ -593,8 +593,8 @@ CROSSED: per request
    cross-file rules only if the cache replays their answers on a full scope hit (cache decision 3). Why: aim 1, every
    cell at build 139 or better. What we get: the review makes cache decision 3 part of the draft, and lint is written to
    it (on a full scope hit, the cross-file phase is not entered; section 7 row 14). **Review's recommendation, which this
-   draft follows: measure the warm and one-edit cells on ba657e79b plus cache decision 3 before you agree this sheet or
-   the cache and project sheets; if a cell is worse than build 139, the sheets change, not the bar.**
+   draft follows: if a cell is worse than build 139, the sheets change, not the bar.** Measured at the gate: Django warm rerun no more than 32 ms and one edit no more than 177 ms against build 139 (+0.5%),
+   with cache decision 3.
 
 ## 11. Not checked
 

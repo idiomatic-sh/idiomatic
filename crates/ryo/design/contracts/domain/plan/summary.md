@@ -41,7 +41,7 @@ pub struct Cut { steps: Vec<StepScope>, crossing: Vec<Crossing>, emit: StepScope
 pub struct Crossing { step: StepNumber, columns: ColumnSet, keys: Vec<CrossingKey>,
                       rows: CrossingRows, subject: SubjectScope }
 pub enum CrossingRows { All, KeyedBy { column, nodes: NodeDemand }, Reachable(NodeDemand), BelowAncestorDomain(StepNumber) }
-// `subject`: operators' `SubjectScope { AdmittedBy(ColumnNumber), AllRows }`, the same type `PhysicalPlan` answers
+// `subject`: operators' `SubjectScope { AdmittedBy(ColumnNumber), AllRows }`, the same type `PreparedProgram` answers
 pub enum RuleSlice { Sliced(FileSlice), Unsliced }
 pub struct UnplannedRule { rule: RuleOrdinal, reason: PlanError }
 pub enum PlanError { MissingEmit, UnknownKind(UnknownKind), Unplanned(PlanLoweringError) }
@@ -83,8 +83,8 @@ the call is fixed at build time; every method runs once per request, so speed do
    assembles the report** from the query check and this count. The kind word lists move down to `relations`.
 4. Which old tests come back? **Main's 20 kind-check rows and 8 cut rows, restated against the new plan, plus a new
    test of the cut; main's tests of its deleted optimizer are recorded as not carried.**
-5. The cut must know which columns each reader reads (a filter, a tree step, an anti-join). **Plan matches those few
-   operator kinds itself for now**, as its passes already do; move it into operators when a second crate needs it.
+5. The cut must know which columns each reader reads (a filter, a tree step, an anti-join). Made 28 Nov (owner: make it now): **plan matches
+   those few operator kinds itself**, as its passes already do; operators gains no per-call read for it.
 
 ## Callers to update
 

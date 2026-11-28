@@ -206,18 +206,18 @@ pub use ryo::relation::UnknownName = ryo_relations::UnknownName  [changed: ADV: 
 # ryo_ryoql::{RyoQlQuery (today's QueryBundle), QueryModuleCatalog, QueryModuleSource, CatalogContent, QueryBundleError,
 #   ObservationName}                                                                                          domain/ryoql (drafted; added in the review round: decision 5)
 # ryo_plan::{LowerUseCaseImpl, RuleId, StepCount}; RuleIdSchemaError                                          domain/plan (drafted)
-# ryo_operators::{CompareUseCaseImpl, PlanUseCaseImpl, RunUseCaseImpl, CatalogUseCaseImpl, OperatorName, OperatorDescription,
+# ryo_operators::{CompareUseCaseImpl, PrepareUseCaseImpl, RunUseCaseImpl, CatalogUseCaseImpl, OperatorName, OperatorDescription,
 #   Purpose, Example, FieldDescription, FieldName, FieldRequirement, OptionLine}                             domain/operators (drafted; ADV)
 # ryo_relations::{RelationName, HostedRelation, HostedColumn, HostRelationName, HostColumnName, HostKind, LanguageName, Holds,
 #   KindWord, UnknownName}                                                                                    domain/relations (drafted; ADV: all on its listing now)
 # ryo_table::{CellKind, ColumnName, RowCount, ByteSpan}                                                       domain/table (drafted; UNPROVEN)
 # ryo_screen::Screen; ryo_execute::{ScanUseCaseImpl, ProviderFault}; ryo_project::CrossFileUseCaseImpl         application/* (drafted)
 # ryo_language::{Languages, LanguageConnection, Recognition, ProjectSearchScope, FilePath, RootPath, LanguagePort, SkippedDirectory}; Languages::{reads, skipped}
-#                                                                                                             outbound/language (drafted; reads and skipped NOT on its listing: decision 4;
-#                                                                                                             ADV: `Clone` for Languages NOT on its listing: adversarial-review.md)
+#                                                                                                             outbound/language (drafted; Made 28 Nov: reads and skipped on its listing, decision 4;
+#                                                                                                             SYS 28 Nov: `Clone` for Languages is on its listing)
 # ryo_corpus::{factory::ignore, factory::memory, factory::globset, CorpusAdapter, Glob, ExecutablePermission, CorpusListing,
-#   CorpusFile, SkippedDirectories}; GlobSchemaError                                                         outbound/corpus (drafted; ADV: globset's
-#                                                                                                             type is opaque, so `Gl` cannot be named yet: adversarial-review.md)
+#   CorpusFile, SkippedDirectories}; GlobSchemaError                                                         outbound/corpus (drafted; SYS 28 Nov: `Gl` is
+#                                                                                                             `Box<dyn PathGlobsUseCase>`, corpus forwards `Box<P>`)
 # ryo_cache::{CachePort, discard, file, CacheLocation, CacheDirectory, BuildIdentity}                         outbound/cache (drafted; ADV: boxed
 #                                                                                                             through its forwarding impl)
 # ryo_store::{Stores, Store}: `Stores::new()`, `Stores::worker(WorkerCount)`                                   outbound/store (drafted; ADV: per-job share)

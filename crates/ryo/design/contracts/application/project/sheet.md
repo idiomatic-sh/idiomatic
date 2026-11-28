@@ -3,7 +3,7 @@ STATUS: drafted (28 Nov; reviewed in review.md, not agreed)
 Revised after review.md (28 Nov): decision 3 now reads "no carried row crosses the cache; on a full scope hit the cross-file phase is not entered" with the warm and one-edit measurement as an owner decision (B6), execute's per-file refusal is `FileRefusal`, the symbols types take their revised names (`FrozenDictionary`, `DictionaryUseCase`), and the aim-3 list and the B10 decision are added.
 Adversarial review (28 Nov): `run` is once per lint call over every request with each request's files, `receive` takes the worker's store, the Send/Sync bounds and the per-request route (`per_file`) are restored, and the gaps only other sheets can close (execute's port, operators' cross-file frame, the store's sendable and joined tables) are listed in adversarial-review.md; changed lines are marked "ADV".
 Owner (28 Nov, "optional is moronic"): no `Option` in a public line (section 5o). `receive` takes this crate's `FileHandover`, which implements execute's `CrossFilePort` (rows, none, notes, manifest) in place of execute's `Carried<S>`; a request's project and files and the project observation are named cases.
-System review (28 Nov): the Send contradiction is settled once on the table sheet (S3): hand-overs and cross-file answers are `S::Packed`, `run` opens one store per job from lint's opener, and no store crosses a thread; row 23's subject restriction has its lines (plan `Crossing.subject`, operators `PhysicalPlan::subject` + `PlanInputs::subjects`); the cross-file frame is `PlanInputs::phase`; `Reuse` (P4) stays open.
+System review (28 Nov): the Send contradiction is settled once on the table sheet (S3): hand-overs and cross-file answers are `S::Packed`, `run` opens one store per job from lint's opener, and no store crosses a thread; row 23's subject restriction has its lines (plan `Crossing.subject`, operators `PreparedProgram::subject` + `PlanInputs::subjects`); the cross-file frame is `PlanInputs::phase`; `Reuse` (P4) stays open.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). B133 = f0219b3b3, cited
 only for the designed `engine` contract that existed on neither side. All reads through `git -C
@@ -512,12 +512,13 @@ Left as is: `ProjectPopulation::per_file -> bool` is a yes/no about a rule, not 
 - **Send (V2, decision 2; store S4; lint L7).** Settled on the table sheet: `TablePort::Packed: TableRead + Send + Sync`.
   `receive` packs each carried table on the worker (`pack`, once per table, as the tip's `World::carry` copies it once
   into a `CarriedBlock`); `Handover<S>` and `CrossFileAnswers<S>` hold packed tables; `run` takes `&St` (`St:
-  Fn(WorkerCount) -> S + Sync`) and each cross-file job opens its own store; joined inputs are read in place through
-  `PlanInputs::Input` or lent per job with `lend`. Decision 2 is answered: (R3a) is taken in the packed form.
+  Fn(WorkerCount) -> S + Sync`) and each cross-file job opens its own store. Made 28 Nov (owner: make it now): each job
+  lends every packed input it reads once (`TablePort::lend`, in place where the layout allows) and reads it through
+  `S::Reader<'a>`, the same `PlanInputs::Input` execute uses; there is no `&S::Packed` input type. Decision 2 is answered: (R3a) is taken in the packed form.
 - **Row 23's subject restriction (P3).** Plan's `Crossing.subject` (at load, operators' `SubjectScope`) -> operators'
-  `PhysicalPlan::subject_scope -> SubjectScope::{AdmittedBy(column), AllRows}`; the phase inputs answer
+  `PreparedProgram::subject_scope -> SubjectScope::{AdmittedBy(column), AllRows}`; the phase inputs answer
   `PlanInputs::phase()` with `RunPhase::AfterLastFile(AdmittedSubjects(..))`, the admitted file subjects; `run` restricts
-  an `AdmittedBy` node (OWNER 28 Nov no Option, reconcile: were `PhysicalPlan::subject -> Option<ColumnNumber>`,
+  an `AdmittedBy` node (OWNER 28 Nov no Option, reconcile: were `PreparedProgram::subject -> Option<ColumnNumber>`,
   `PlanInputs::subjects() -> Option<&[CellWord]>` and plan's `Crossing.subject: Option<ColumnNumber>`). The tip's
   run-time plan walk (`subject_scope.rs`) is not carried.
 - **Cross-file frame (V6).** Operators' `PlanInputs::phase()`; `PhaseInputs` answers `RunPhase::AfterLastFile(AdmittedSubjects)`.
@@ -636,7 +637,7 @@ CROSSED: per file
    spill adapter. Why: the store pools columns per thread and the plan releases a table on the worker that made it; carried
    tables break that. What we get: one way, owned by the store. **My pick:** a finished table can be frozen into a
    read-only, `Send + Sync` table any worker reads (the tip's sharing path, no copy), added to the table contract
-   before its spike, with the spill adapter as a store adapter later. ADV: no longer optional: `receive` and `run` are
+   before its spike. Made 28 Nov: no spill adapter is built (store decision 3). ADV: no longer optional: `receive` and `run` are
    drafted with `S::Table: Send + Sync`, and without a store that meets it the multi-worker path does not compile.
 3. **No carried row crosses the cache; on a full scope hit the cross-file phase is not entered** (reworded by review
    B6). Example: `world.restore_frontier(slot, parts)` (`stored.rs:1160`) refills `World` from the kept store; those
@@ -663,8 +664,8 @@ CROSSED: per file
 6. **Measure before agreeing (review B6).** Example: the warm and one-edit cells of the bar table on ba657e79b (K) plus
    the cache sheet's decision 3, against build 139 (Django warm 32 ms; one edit 177 ms bar, K 475 ms). Why: aim 1, every
    cell at build 139 or better; decision 3 above and the cache's decision 3 are unmeasured. What we get: the owner
-   agrees this sheet and the cache sheet on figures, not on a claim. **Recommend (the review's): measure both cells on
-   ba657e79b plus cache decision 3 before either sheet is agreed.**
+   agrees this sheet and the cache sheet on figures, not on a claim. **Recommend (the review's): measure both cells.** Measured at the gate: Django warm rerun no more than 32 ms and one edit
+   no more than 177 ms (build 139's cells, +0.5%), with the cache's decision 3; a check, not a choice.
 7. **Same-layer imports (review B10).** Example: `impl ryo_execute::CrossFilePort<S> for FileHandover` and
    `impl ryo_execute::ProjectTablesPort<S> for ProjectPopulation` import application/execute; PLAN section 4 lets
    application import domain and outbound only, `check-graph.py` lets application import application. Why: one type
@@ -683,7 +684,8 @@ CROSSED: per file
    carrying it adds a seeding call to operators that only this would use. What we get: a smaller operators surface;
    row 23's measured subject restriction is carried (plan `Crossing.subject`, operators `subject_scope` and
    `RunPhase::AfterLastFile(AdmittedSubjects)`). Pick:
-   **not carried now; a perf bead measures it after the build** (system-review.md O4).
+   **not carried** (system-review.md O4). Made 28 Nov (owner: make it now): `Reuse` is not on any listing; nothing of
+   it is built.
 
 ## 11. Not checked
 - Nothing was compiled or run. The draft's signatures are not type-checked: `ProjectPopulation<'a>` borrowing both

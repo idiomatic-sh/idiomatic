@@ -80,7 +80,7 @@ pub lower_symbols: FxHashMap<u32, u32>  -- the `lower` function's cache: domain/
 pub fn ryo_executor::finish::Run::lower_symbol(&mut self, u32) -> u32  -- same: domain/operators
 pub kind_sym: Vec<u32>  -- a language code -> run number table built by interning: application/execute's run state
 pub field_sym: Vec<u32>  -- same
-pub base_word_sym: Vec<u32>  -- same (the translation cache of gain 39); gone if decision 3 lets languages intern into the layer
+pub base_word_sym: Vec<u32>  -- same (the translation cache of gain 39); gone: languages intern into the layer (decision 3, Made 28 Nov)
 pub link_sym: [u32; 3]  -- same
 pub fn ryo_executor::finish::Run::links(&mut self)  -- three `intern` calls by application/execute
 pub public_word_ids: Rc<FxHashMap<u32, u32>>  -- the published-term remap: application/execute
@@ -92,8 +92,8 @@ pub answer_words  -- answers get a `FrozenDictionary` of only the texts they nam
 pub struct ryo_executor::finish::answer::Words { pub symbols, pub paths, pub path_ids }  -- same
 pub fn ryo_executor::finish::answer::Words::symbol(&mut self, &Run, u32) -> Result<&Arc<str>, Refusal>  -- `DictionaryUseCase::text` on the frozen dictionary
 pub fn ryo_executor::finish::answer::Words::path(&mut self, &str) -> Result<u32, Refusal>  -- paths: not this dictionary
-# The language's eleven (ryo_language::domain::facts), if decision 3 (A) is taken; under (B) they stay the language's own
-# type and the run keeps a translation (adversarial 28 Nov: never one type with two numberings):
+# The language's eleven (ryo_language::domain::facts): decision 3 (A), Made 28 Nov, so they map onto this crate
+# (adversarial 28 Nov: never one type with two numberings):
 pub struct ryo_language::domain::facts::types::BaseWords  -- `FrozenDictionary`
 pub struct ryo_language::domain::facts::types::FileWords  -- `Dictionary` (the SDK's `pub use ryo::languages::FileWords` follows)
 pub fn ryo_language::domain::facts::service::base_words(CheckedNames<'_>, &[NameText<'_>]) -> BaseWords  -- interning the fixed names then `freeze`; the fixed-name check stays in language

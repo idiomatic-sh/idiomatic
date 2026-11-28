@@ -85,13 +85,14 @@ No type parameters and no `dyn`: both dictionaries are concrete types, so every 
 ## Your decisions (my pick in bold)
 
 1. The types are already renamed (`TextId`, `Dictionary`, `FrozenDictionary`) so they no longer clash with a file's
-   own `Symbol`. Rename the crate to `dictionary` too? **Keep `symbols`**: no other crate asks.
+   own `Symbol`. Rename the crate to `dictionary` too? Made 28 Nov (owner: make it now): **keep `symbols`**: no other
+   crate asks.
 2. How workers share it: copy a snapshot into each worker (the parked many-worker work, which lost its gain to the
    copy), or one frozen dictionary read by all plus a small layer per worker? **Frozen plus a layer per worker**: the
    language already works this way and it is tested.
 3. One dictionary for languages and the run, or two? Today each language keeps its own and the executor translates
-   every file's words. **One: a language adds straight into the worker's layer**, kept only if it is no slower on
-   Python, TypeScript, Rust and Tastemaker; otherwise keep the two and today's translation.
+   every file's words. Made 28 Nov (owner: make it now): **one: a language adds straight into the worker's
+   layer.** Measured at the gate: CPU no more than +0.5% against build 139 on Python, TypeScript, Rust and Tastemaker.
 4. The old engine had two calls, "intern" and "mint", that always did the same thing. **Drop `mint`.**
 5. What findings keep after a worker ends. Today: a lock-guarded store written while workers run. **A small frozen
    dictionary of only the texts the kept findings name**: no lock, and memory does not grow with the workspace.

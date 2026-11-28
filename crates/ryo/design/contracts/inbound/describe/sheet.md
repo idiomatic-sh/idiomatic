@@ -384,8 +384,8 @@ pub(crate) fn operator_named(text: &str) -> Option<QueryOperator> {  @2a207464c:
 .find(|description| description.name == request.name)  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/describe_operator/use_case.rs:30
 ```
   With `OperatorDescription.name` and `OperatorSummary.name` typed, `describe_operator` and every edge need
-  `OperatorName::word` (to match the reader's text, and to print `ryo operator list` byte for byte). The operators sheet must add both
-  (moved from those two functions, so the word exists once); until it does this crate cannot be built.
+  `OperatorName::word` (to match the reader's text, and to print `ryo operator list` byte for byte). The operators listing has both
+  (`OperatorName::word`, `find -> OperatorLookup`; SYS 28 Nov), so the word exists once.
 - The two `pub(crate)` helpers stay crate-private here: `resolve` (core's `relation_lookup`) and `summarize` /
   `describe` (from `values`, public there today, private here: their one caller each is in this crate).
 
@@ -495,7 +495,8 @@ A reader asking `ryo operator describe sort` hands text that names no operator; 
 (`UnknownOperator`), so it cannot already be the enum.
 Why: "one definition per concept": the written name appears in this crate's request and summary, in
 `OperatorDescription.name`, and in the SDK's `ryo::query::OperatorName`.
-What we get: the draft uses `Box<str>` for now, so nothing is defined twice.
+What we get: the request carries the reader's text (`Box<str>`, which may name no operator), and every answer names
+the operators listing's `OperatorName`; nothing is defined twice.
 **My pick:** the operators sheet adds the written name to its listing (then `OperatorName::named(&str) ->
 Option<OperatorName>`, now `find(&str) -> OperatorLookup`, with its inverse `word`), and this crate uses `word`. Then `describe_operator` looks up by name in one call
 instead of describing all 34 operators to find one (the tip's loop, harmless at 34). **Settled by the review** (section

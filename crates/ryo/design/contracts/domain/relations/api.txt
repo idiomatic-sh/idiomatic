@@ -7,15 +7,15 @@
 # `ryo_relations::domain::{relations, catalog, terms, labels, answers, *_kind}::...`. The modules stay nu-hex inside.
 # No layout word appears in any signature: `FactColumn`, `ColumnsView`, `Vec<u64>` and `Bits` are absent on purpose
 # (sheet section 9; sheet decision 1).
-# Types named from other sheets (never redefined here): ryo_table::{CellKind, CellWord, Count, KindBits, Offset,
-# Position, PropertyId, FieldCode, ByteSpan, NameText} (domain/table/api.txt, UNPROVEN until domain/table/spike.md
+# Types named from other sheets (never redefined here): ryo_table::{CellKind, CellWord, Count, Offset, Position,
+# ByteSpan, NameText} and ryo_tree::ChildOrdinal (Made 28 Nov: domain/tree/api.txt) (domain/table/api.txt, UNPROVEN until domain/table/spike.md
 # passes). Nothing of ryo_symbols: by review.md B2 the per-file `Symbol` and `NO_SYMBOL` stay here, `NameText` is the
 # table's, `TextHash` stays here with the cross-file name; the symbols crate's `TextId` is the run's number, another concept.
 # STATUS: drafted, revised after review.md (28 Nov). Not agreed by the owner. Lines naming a ryo_table type are UNPROVEN
 # until the table spike passes (it recorded FAIL on 28 Nov; this crate names only the table's data types, none of its traits).
 # ADVERSARIAL REVIEW 28 Nov (adversarial-review.md): lines whose tag says "adv" were changed by it. `is_key` keeps its
 # meaning (unique, not "promised a fill by key"); `columns` answers a static slice (no allocation per call); the typed
-# cells and the tree words are held here, public, instead of having no home; `const fn` restored where main has it.
+# cells are held here, public, instead of having no home (Made 28 Nov: the held tree words moved to domain/tree); `const fn` restored where main has it.
 # OWNER 28 Nov (no Option): no public line answers or holds an `Option`. Eleven were teased apart into named answers
 # (lines tagged "OWNER 28 Nov no Option"); the replaced lines are under NO LONGER PUBLIC, group 6.
 
@@ -27,7 +27,7 @@ pub type ryo_relations::RelationsItem::Words: AsRef<[ryo_table::CellWord]>  [cha
 pub const ryo_relations::RelationsItem::CLASS: ryo_relations::Class  [main]
 pub const ryo_relations::RelationsItem::FORM: ryo_relations::FactForm  [changed: OWNER 28 Nov no Option: was `FORM` plus `EXTENT: Option<NodeExtent>` (some only for the 4 node tables) and `SIZE: Option<RelationSize>` (some only for the 76 filled relations); the item macro already pairs them, so the extent rides in `FactForm::NodeTable` and the size in `FactForm::Filled`]
 pub const ryo_relations::RelationsItem::KEYS: &'static [ryo_relations::Column]  [perf]
-pub const ryo_relations::RelationsItem::NODE_COLUMNS: &'static [(Self::Column, ryo_relations::NodeColumn)]  [perf]
+pub const ryo_relations::RelationsItem::NODE_COLUMNS: &'static [(Self::Column, ryo_tree::NodeColumn)]  [perf: Made 28 Nov: `NodeColumn` is `domain/tree`'s (operators decision 5)]
 pub const ryo_relations::RelationsItem::NOTES: ryo_relations::RelationNotes  [main]
 pub const ryo_relations::RelationsItem::SCOPE: ryo_relations::RowScope  [main]
 pub fn ryo_relations::RelationsItem::columns() -> &'static [Self::Column]  [changed: adv P1: today `Vec<Self::Column>`, a heap allocation per call; a static slice as `kinds()` already is (no caller outside the crate)]
@@ -112,8 +112,6 @@ pub enum ryo_relations::FilledKey::Whole  [perf]
 pub enum ryo_relations::KindColumn  [new: OWNER 28 Nov no Option: what `kind_column` answers]
 pub enum ryo_relations::KindColumn::Kinded(ryo_relations::Column)  [new: same]
 pub enum ryo_relations::KindColumn::Unkinded  [new: same]
-pub enum ryo_relations::NodeColumn  [perf]
-pub enum ryo_relations::NodeColumn::{Id, Kind, Parent, Field, Ordinal, Start, End, Span, File, Text}  [perf]
 pub enum ryo_relations::NodeExtent  [perf]
 pub enum ryo_relations::NodeExtent::Embedded  [perf]
 pub enum ryo_relations::NodeExtent::Own  [perf]
@@ -177,7 +175,6 @@ pub enum ryo_relations::ValueKind  [main]
 pub enum ryo_relations::Vocabulary  [main]
 pub enum ryo_relations::WordBlock  [main]
 pub enum ryo_relations::Wordness  [main]
-pub struct ryo_relations::ChildOrdinal(pub u32)  [main]
 pub struct ryo_relations::ReasonName(pub &'static str)  [main]
 pub struct ryo_relations::UnknownName { .. }  [main]
 pub struct ryo_relations::UnknownReason(pub u8)  [main]
@@ -237,7 +234,7 @@ pub const ryo_relations::DIAGNOSTIC_BASE: u32  [main]
 pub const ryo_relations::NO_FILE: ryo_relations::FileId  [main]
 pub const ryo_relations::NO_SPAN: ryo_table::ByteSpan  [changed: today a `Span`; the table renames it `ByteSpan`]
 pub const ryo_relations::UNLOCATED: &str  [main]
-pub fn ryo_relations::diagnostic_id(ryo_relations::FileId, ryo_relations::ChildOrdinal) -> ryo_relations::NodeId  [main]
+pub fn ryo_relations::diagnostic_id(ryo_relations::FileId, ryo_tree::ChildOrdinal) -> ryo_relations::NodeId  [changed: Made 28 Nov: `ChildOrdinal` moved to domain/tree (what the tree's `ordinal_of` answers); this crate imports it]
 pub fn ryo_relations::from_bits(ryo_table::CellKind, ryo_table::CellWord) -> ryo_relations::Value  [changed: `Bits` is the table's `CellWord`]
 pub fn ryo_relations::location(ryo_table::ByteSpan) -> ryo_relations::Locatedness  [changed: `Span` is the table's `ByteSpan`]
 pub fn ryo_relations::node_file(ryo_relations::NodeId) -> ryo_relations::FileId  [main]
@@ -263,24 +260,6 @@ pub struct ryo_relations::NamePlace { pub origin, pub file, pub start, pub end }
 pub struct ryo_relations::PlaceNumber(pub u32)  [main]
 pub struct ryo_relations::TextHash(pub u64)  [main]
 pub struct ryo_relations::WorkerNumber(pub u32)  [main]
-
-# ---- the tree's words: HELD HERE, public, until a sheet takes them (adv A2; decision 5) ----
-# Was "leaves, no home" under NO LONGER PUBLIC. No listing defines them, and at the tip they are named by language
-# (domain/builders/service.rs:20 and the elements service), the SDK's re-exports, the executor (`EmbeddedMapping`,
-# `Expanded`) and the python, rust and typescript crates: dropping them breaks those callers. They are not the catalog;
-# decision 5 proposes the table's tree half (or outbound/language), and the lines move when that sheet lists them.
-pub const ryo_relations::IMPLIED: ryo_relations::Flags  [changed: adv A2: held here (was no home)]
-pub const ryo_relations::KIND_LIMIT: usize  [changed: adv A2: held here (was no home); no code caller outside the crate, kept as declared]
-pub const ryo_relations::NO_FIELD: ryo_table::FieldCode  [changed: adv A2: held here (was no home); today a `FieldId`, the table's `FieldCode`]
-pub const ryo_relations::TOKEN: ryo_relations::Flags  [changed: adv A2: held here (was no home)]
-pub enum ryo_relations::ElementOrigin  [changed: adv A2: held here (was no home)]
-pub enum ryo_relations::EmbeddedMapping  [changed: adv A2: held here (was no home)]
-pub struct ryo_relations::EmbeddedSource  [changed: adv A2: held here (was no home)]
-pub struct ryo_relations::ExpansionId(pub u32)  [changed: adv A2: held here (was no home)]
-pub struct ryo_relations::Expanded  [changed: adv A2: held here (was no home); the SDK re-exports it as `ExpandedPosition`]
-pub struct ryo_relations::Extent(pub u32)  [changed: adv A2: held here (was no home)]
-pub struct ryo_relations::Flags(pub u16)  [changed: adv A2: held here (was no home)]
-pub struct ryo_relations::Half(pub u32)  [changed: adv A2: held here (was no home); read by language's words service]
 
 # ---- one generated family per relation: listed as ONE item, not hand surface (review.md section C) ----
 # `relation_row!` and the item macros generate, for each of the 80 relations, a unit type, a row struct with one pub field
@@ -318,19 +297,21 @@ pub const ryo_relations::domain::relations::service::ALL: &[Relation]  -- the sa
 pub enum ryo_relations::domain::relations::types::CellKind  -- `ryo_table::CellKind` [main] on the table listing
 pub struct ryo_relations::domain::relations::types::Bits(pub u64)  -- the same concept as `ryo_table::CellWord(pub u64)`; one word survives
 pub struct ryo_relations::domain::relations::types::Count(pub usize)  -- `ryo_table::Count`
-pub struct ryo_relations::domain::relations::types::KindBits(pub u16)  -- `ryo_table::KindBits`
+pub struct ryo_relations::domain::relations::types::KindBits(pub u16)  -- `ryo_tree::KindBits` (Made 28 Nov: a tree word, on domain/tree)
 pub struct ryo_relations::domain::relations::types::Offset(pub u32)  -- `ryo_table::Offset`
 pub struct ryo_relations::domain::relations::types::Position(pub u32)  -- `ryo_table::Position`
-pub struct ryo_relations::domain::relations::types::PropertyId(pub u16)  -- `ryo_table::PropertyId`
-pub struct ryo_relations::domain::relations::types::FieldId(pub u16)  -- `ryo_table::FieldCode` (renamed on the table listing)
+pub struct ryo_relations::domain::relations::types::PropertyId(pub u16)  -- `ryo_tree::PropertyId` (Made 28 Nov: on domain/tree)
+pub struct ryo_relations::domain::relations::types::FieldId(pub u16)  -- `ryo_tree::FieldCode` (renamed; Made 28 Nov: on domain/tree)
 pub struct ryo_relations::domain::relations::types::Span { pub start, pub end }  -- `ryo_table::ByteSpan` (renamed on the table listing)
 pub struct ryo_relations::domain::relations::types::FactColumn(pub Vec<u64>)  -- layout; on the table listing's NO LONGER PUBLIC
 pub struct ryo_relations::domain::relations::types::ColumnsView<'a> { pub kinds, pub columns }  -- layout; replaced by `TablePort::Reader<'t>` on the table listing
 # 3. Review B2 (the first draft sent all four to domain/symbols; withdrawn): `Symbol`, `NO_SYMBOL` and `TextHash` stay
 # here (listed above); only `NameText` leaves:
 pub struct ryo_relations::domain::terms::types::NameText<'a>(pub &'a str)  -- `ryo_table::NameText` (the table listing owns the name)
-# 4. Leaves the catalog: three have a line on the language listing; one is replaced by the store's private form. The twelve
-# tree words that were listed here with no home are held above, public (adv A2; decision 5):
+# 4. Leaves the catalog: three have a line on the language listing; one is replaced by the store's private form. Of the
+# twelve tree words held here (adv A2; decision 5), eleven moved to domain/tree on 28 Nov (`IMPLIED`, `KIND_LIMIT`,
+# `NO_FIELD`, `TOKEN`, `ElementOrigin`, `EmbeddedMapping`, `EmbeddedSource`, `ExpansionId`, `Expanded`, `Extent`, `Flags`),
+# with `ChildOrdinal`; `Half` (one half of a cell word) moved to domain/table beside `CellWord` (decision 5's pick):
 macro ryo_relations::kinds!  -- a language's kind numbering over `strum` enums: MOVED to `ryo_language::kinds!` (defined on the language listing)
 pub struct ryo_relations::domain::relations::types::Bytes(pub Vec<u8>)  -- "the notes a language writes of a file": MOVED to `ryo_language::Bytes` (defined on the language listing)
 pub struct ryo_relations::domain::relations::types::Words(pub Vec<u64>)  -- "values written as numbers so they can leave a file": no caller at the tip; its live concept is the store's packed form, private there (store sheet 5)

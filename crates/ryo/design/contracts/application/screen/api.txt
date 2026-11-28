@@ -9,8 +9,8 @@
 # write rows, gate rule applicability or carry anything across files (sheet section 1, decisions 2 and 5).
 # No layout word appears in any signature: bit masks (`&[u64]`, `Rc<Vec<u64>>`), `NodeTable`, `FactColumn`, `FilledColumns`
 # and the run dictionary's maps are absent on purpose (sheet section 9).
-# STATUS: drafted 28 Nov 2026. Not agreed. Lines that name a table type (TreeRead, Position, NameText, CellWord,
-# ColumnNumber) are UNPROVEN: the table spike FAILED (domain/table/spike.md) and COMMON item 2 marks them until it passes.
+# STATUS: drafted 28 Nov 2026. Not agreed. Lines that name a table type (Position, NameText, CellWord, ColumnNumber;
+# `ryo_tree::TreeRead` is domain/tree's since 28 Nov) are UNPROVEN: the table spike FAILED (domain/table/spike.md) and COMMON item 2 marks them until it passes.
 # Adversarial review (28 Nov): the file port lent store readers it could not lend while filling, so it now copies out
 # per column, takes the worker's Dictionary as an argument and states partial reads; the screen's own words go into
 # Screens::symbols(); see adversarial-review.md. Lines changed by it carry "ADV" in their tag.
@@ -24,7 +24,7 @@
 # OWNER 28 Nov, no Option: the four `Option`s are gone: `prepare_unclaimed` for files no language claims (was
 # `ScreenLanguage.number: None` and `words: None`), `PositionWords` for `words()`, `RowsKnown` for `rows_known`, `WordScan`
 # for `any_word`. Programs' `reads`/`input` still take `Option<LanguageNumber>`: a caller to update (summary.md).
-# System review (28 Nov): operators lends `PhysicalPlan::call`/`inputs` (A4, row 35), plan promises step n = `PlanNodeId(n)` (item 3), the tree reads are on `TreeRead` (item 4); nothing in this listing changed.
+# System review (28 Nov): operators lends `PreparedProgram::call`/`inputs` (A4, row 35), plan promises step n = `PlanNodeId(n)` (item 3), the tree reads are on `TreeRead` (item 4); nothing in this listing changed.
 
 # ---- the calls it offers ----
 pub trait ryo_screen::ScreenUseCase: Send + Sync  [new]
@@ -34,7 +34,7 @@ pub fn ryo_screen::ScreenUseCase::screen<F: ryo_screen::ScreenFilePort>(&self, &
 
 # ---- what must be handed in: the file, per file (implemented by application/execute) ----
 pub trait ryo_screen::ScreenFilePort  [new; ADV: no store parameter: nothing it hands out borrows the store, so a fill on first use can write while the screen holds earlier columns]
-pub type ryo_screen::ScreenFilePort::Tree: ryo_table::TreeRead  [changed: the tip's `tree: &l::NodeTable` read through `node_table` free functions; ADV: execute's is `ryo_store::FileTree` (store api.txt:65); UNPROVEN (names TreeRead)]
+pub type ryo_screen::ScreenFilePort::Tree: ryo_tree::TreeRead  [changed: the tip's `tree: &l::NodeTable` read through `node_table` free functions; ADV: execute's is `ryo_tree::FileTree` (store api.txt:65); UNPROVEN (names TreeRead)]
 pub fn ryo_screen::ScreenFilePort::any_word(&self, ryo_relations::Relation, ryo_table::ColumnNumber, impl FnMut(ryo_symbols::TextId) -> bool) -> ryo_screen::WordScan  [changed: OWNER 28 Nov no Option: was `-> Option<bool>`; `Matched`/`NoneMatched` for `Some(true)`/`Some(false)`, `Unknown` for `None`; ADV: the packet's `any_symbol(relation, column, .., matches)` (CS/pairs.rs:246): an early-exit scan of a filled Symbol column with no copy, for the symbol predicates of `asked_first`; `Unknown` when the relation is not filled, is read in part or the column is not Symbol; never fills; UNPROVEN (names ColumnNumber)]
 pub fn ryo_screen::ScreenFilePort::column_into(&self, ryo_relations::Relation, ryo_table::ColumnNumber, &mut ryo_symbols::Dictionary, &mut Vec<ryo_table::CellWord>) -> ryo_screen::Facts  [changed: ADV: was `facts(&self, Relation) -> Facts<S::Reader<'_>>`, which cannot be implemented (a lent reader borrows the store while the next fill writes it; spike F3). The tip's `read` closure handed to `selected_columns` (`packet.columns`, `host_executable`, `Layout::witness_columns`) copied a relation's columns into the screen's buffer; now one column per call, into the screen's own `Vec`. Fills the relation on its first call (perf row 12). Node cells arrive as this file's `Position`, Symbol cells as `TextId`s of the given `Dictionary` (the tip's `packet.columns` strip and re-intern, packet.rs:364, :376-386); UNPROVEN (names ColumnNumber, CellWord)]
 pub fn ryo_screen::ScreenFilePort::complete(&self) -> ryo_screen::Completeness  [changed: the `Demand { kinds, fields, words }` the driver builds from `numbered_complete`, `projects_fields`, `projects_words` for `Projection::populate`]
@@ -92,7 +92,7 @@ pub struct ryo_screen::Screen  [new]
 impl core::default::Default for ryo_screen::Screen  [new]
 impl ryo_screen::ScreenUseCase for ryo_screen::Screen  [new]
 # Nothing is handed in at construction. ADV: the operator's part of screening is read from the plan at `prepare`
-# (`PhysicalPlan::{gate, summary}`, plus each node's call and inputs: SYS 28 Nov: listed now, `PhysicalPlan::call`/`inputs`;
+# (`PreparedProgram::{gate, summary}`, plus each node's call and inputs: SYS 28 Nov: listed now, `PreparedProgram::call`/`inputs`;
 # a `Crossing.step` n is `PlanNodeId(n)` (plan's numbering promise)); the language-aware part stays private here (sheet decision 1).
 # SYS 28 Nov: the four tree reads (`kinds_present`, `decoded_of`, `embedded_segments`, `starting_at`/`ending_at`) are on `TreeRead`.
 # The file port is a generic parameter of `screen`, fixed at compile time; no `dyn`.

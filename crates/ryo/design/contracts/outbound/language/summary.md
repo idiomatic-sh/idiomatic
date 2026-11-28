@@ -70,7 +70,7 @@ pub enum FileRows { Complete, Partial(ToolMessage) }        // what `named` says
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `language` may depend on exactly 5 crates (`table`, `symbols`, `relations`, `operators`, `store`); any other import fails to build. The nine languages may depend on this crate only. | every build |
+| Rust compiler and `Cargo.toml` | `language` may depend on exactly 5 crates (`table`, `tree`, `symbols`, `relations`, `operators`); any other import fails to build. The nine languages may depend on this crate only. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-language` and `nu-hex-language`; `no-default-trait-methods` (no default bodies); `collection-members` (`FillItem`, `ManifestItem`); the compile-fail case count and the allocation-test template. | pre-commit and CI |
 | Contract tests in the crate | The walk feature (8 scenarios), parse (2, restated on the walk) and project (1); routes against frozen rows (4) and frozen (3); 7 compiler cases (4 restored from main); the allocation test, restored. Five to write: a parser failure is `Library`; a fill writes only demanded columns; no column allocates in steady state; fixed ids agree across workers; a key clause on an undeclared column fails to compile. | `cargo test` |
@@ -78,12 +78,17 @@ pub enum FileRows { Complete, Partial(ToolMessage) }        // what `named` says
 
 ## Your decisions (my pick in bold)
 
-1. One per-file contract, one linked language (go today builds its walk twice)? **Yes**; keep "named" relations for now.
-2. Whose type is the tree? **The store's, named here and handed in**; generics through nine languages cost too much.
-3. Keys stated once, read from the catalog? **Yes**; don't yet force go, rust and typescript to add key bodies.
+1. One per-file contract, one linked language (go today builds its walk twice)? **Yes**. Made 28 Nov (owner: make it
+   now): **"named" relations are kept** (a designed contract is not removed for having no user today).
+2. Whose type is the tree? Made 28 Nov (owner: make it now): **`domain/tree`'s `FileTree`, named here and handed in**;
+   generics through nine languages cost too much, and the language no longer imports the store.
+3. Keys stated once, read from the catalog? **Yes**. Made 28 Nov (owner: make it now): **key bodies are not required**
+   (go, rust and typescript have none; no engine code asks a key).
 4. Accept one `dyn` call per file and one per relation fill (nine languages in one run-time list)? **Yes**.
-5. Project rows still cross one `dyn` call each. **Keep only if the warm and one-edit benchmarks show no cost.**
-6. May the language import the store (same layer, no loop)? **Yes**, written into the plan's import rules.
+5. Project rows still cross one `dyn` call each. Made 28 Nov (owner: make it now): **keep `dyn RowWriter`**. Measured
+   at the gate: the warm and one-edit cells no more than +0.5% CPU against build 139.
+6. May the language import the store (same layer, no loop)? Made 28 Nov (owner: make it now): **no longer asked**:
+   the tree is a domain crate, so the language imports no outbound crate.
 7. The nine languages import this crate alone, through 78 re-exports? **Yes**.
 8. `walk_file`, `buffers`, `project_structure` serve only the kit and tests. **Replace with `open` then `visit`.**
 

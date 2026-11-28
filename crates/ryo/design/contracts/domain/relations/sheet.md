@@ -8,6 +8,8 @@ where main has it. **[adv]** (findings in `adversarial-review.md`; changed lines
 api.txt's tags.)
 System review (28 Nov): `Value` stays here (the table listing's NO LONGER PUBLIC line now points at decision 2); the held tree words `ChildOrdinal`, `EmbeddedMapping`, `NO_FIELD` stay here and the store imports them (the store's IMPORTS gains relations), the language-owned tree words moved to the table listing; row 56 is carried by catalog relations kept unchanged.
 
+Made 28 Nov (owner: make it now; bead ryo-fmx3.1.13.23.4.105): the tree is `domain/tree`. The eleven tree words held here (`IMPLIED`, `KIND_LIMIT`, `NO_FIELD`, `TOKEN`, `ElementOrigin`, `EmbeddedMapping`, `EmbeddedSource`, `ExpansionId`, `Expanded`, `Extent`, `Flags`) and `ChildOrdinal` moved there; `Half` moved to the table beside `CellWord`; the typed cells stay here, final (decisions 2 and 5). IMPORTS: table, tree; the store no longer imports this crate.
+
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). Read only through
 `git -C /workspaces/idiomatic-public-benchmark show|grep|ls-tree|log|diff`. A quote is one line, two spaces, `@rev:path:line`.
 Paths without a root are under `crates/ryo/crates/relations/src/` (`R/` below). Lines naming a `ryo_table` type are
@@ -327,7 +329,7 @@ needs to pass demand down when rules load (rows-trace causes 4 and 6). Who reads
 **[adv]** (717 + 2 restored = 719 = 462 + 241 + 12 + 0 + 3 + 1.) The listing's 475 are those 462 plus the 13 shared
 names moved in from `values` and the SDK (review B1). The earlier "16 leave, no home yet" is gone: twelve of them (the
 tree words) are named today by language, the SDK, the executor and three language crates, and no listing defines them,
-so they are held here, public, until a sheet takes them (decision 5). Before the review: 447 stayed, 11 left to the table and 4 to symbols; B2 keeps
+so they were held here, public (decision 5); Made 28 Nov they moved to `domain/tree` (`Half` to the table). Before the review: 447 stayed, 11 left to the table and 4 to symbols; B2 keeps
 `Symbol`, `NO_SYMBOL` and `TextHash` here and sends `NameText` to the table. Private: the 240 per-relation `constants::{name, summary,
 column_name}` (no caller outside the crate at either revision; every caller uses `name`, `summary`, `column_name`)
 and `ALL` (`        pub const ALL: &[Relation] = &[`
@@ -453,11 +455,11 @@ The bars this crate answers for: none directly. It must not add a run-time cost:
 `match`, and the engine must stop looking relations up by text per file (section 9).
 
 ## 9. Checks
-IMPORTS: table
+IMPORTS: table, tree
 CROSSED: per row
-- **Imports.** Today none (Cargo: `strum` only; Tastemaker line 27 allows no sibling). Drafted: `table`, below
+- **Imports.** Today none (Cargo: `strum` only; Tastemaker line 27 allows no sibling). Drafted: `table` and `tree` (Made 28 Nov: `ChildOrdinal` in `diagnostic_id`), below
   `relations` in the agreed order. The first draft also imported `symbols`; after review B2 nothing here names a
-  symbols type. The Tastemaker allowlist (tip line 27) must list `table`.
+  symbols type. The Tastemaker allowlist (tip line 27) must list `table` and `tree`.
 - **Layout words in signatures.** Removed from this crate: `FactColumn(pub Vec<u64>)`, `ColumnsView`, `Bits`.
   `FactForm::NodeTable` names the tree (a logical thing every file has), not a layout. `FilledKey`'s doc says "how
   the engine indexes" a relation; its variants are logical (unique, many, whole); the doc wording is decision 2.
@@ -503,7 +505,8 @@ number (not the run's: review B2), so it stays.
 Why: three crates now define the same things, and the table listing already claims these names.
 What we get: one definition each, and this crate imports `table`, below it. Also one word for a
 column's name: today `values::descriptions::ColumnName`, this crate's `NameRef`, and the table listing's `ColumnName`.
-**My pick:** move the 12 items listed in 5e to the table (the 11 layout words and `NameText`); keep `Symbol`,
+**My pick:** move the 12 items listed in 5e down (the 11 layout words and `NameText`): to the table, except `KindBits`,
+`FieldCode` and `PropertyId`, which are tree words and are `domain/tree`'s (Made 28 Nov, owner: make it now); keep `Symbol`,
 `NO_SYMBOL` and `TextHash` here, as review B2 resolves (the first draft sent them to symbols); `Rows<Row>` and
 `RowWriter` stay here (they name the catalog's row types, and the table sheet agrees); the table listing's `ColumnName`
 and `values`' are made one, owned by the table.
@@ -525,9 +528,8 @@ cross-file `Name`). The review said decide with the table spike. **[adv]** The s
 in the executor's per-cell reads, not in these types), so that decision will not come from it, and a group with no home
 cannot be built. **Recommendation, applied in api.txt: they are owned here**, as today: the generated row structs and
 `Rows::partial_at` hold them, so they must sit in this crate or below, and the execute, project, screen, language and
-programs listings already name them `ryo_relations::*`. The owner may still move them to the table beside `CellKind` and
-`CellWord` (table sheet decision 4) once a table contract passes; that is one move of a closed group, inside these two
-crates.
+programs listings already name them `ryo_relations::*`. Made 28 Nov (owner: make it now): **they stay here, final** (table sheet decision 4 agrees); the
+cross-file name cell (`Name`, `NamePlace`, `PlaceNumber`, `Origin`, `WorkerNumber`, `CROSS_FILE`, `CROSS_PLACE`) with them.
 
 **3. One sealed trait plus `all()`: does it serve every caller?**
 Example: the language crate is generic over `R: RelationsItem`; the plan, describe and RyoQL call `columns(relation)`
@@ -555,20 +557,17 @@ type goes with it, by his word.
 Example: `Flags`, `TOKEN`, `IMPLIED`, `NO_FIELD`, `KIND_LIMIT`, `Extent` and the five `elements` types (a file's tree
 and its embedded segments); `kinds!` (a language's kind numbering over `strum` enums,
 `macro_rules! kinds {`  `@2a207464c:crates/ryo/crates/relations/src/domain/kinds/service.rs:13`); `Bytes`, `Words`,
-`Half`, `NameNote` (notes and buffers). Also the cross-file name cell `Name` with `NamePlace`, `PlaceNumber`,
-`Origin`, `WorkerNumber`, `CROSS_FILE`, `CROSS_PLACE`, kept here for now.
-Why: they sit here because this crate depended on nothing, so everything could import it; "we do not colocate by
+`Half`, `NameNote` (notes and buffers); the cross-file name cell `Name` with `NamePlace`, `PlaceNumber`, `Origin`,
+`WorkerNumber`, `CROSS_FILE`, `CROSS_PLACE`.
+Why: they sat here because this crate depended on nothing, so everything could import it; "we do not colocate by
 mechanism". What we get: a catalog that owns one thing.
-**My pick:** tree words to the table's tree half (beside `KindBits`, `FieldCode`), or to `outbound/language` if the
-owner splits the tree out of `table`; `Half` to the table. Done in this revision: `kinds!`, `Bytes`, `NameNote` have
-their lines on the language listing; `Words` has no caller at the tip and its concept is the store's private packed
-form (store sheet 5). **Withdrawn:** the cross-file name no longer goes to `symbols` (the symbols sheet does not take
-it: the run's dictionary is another concept); it stays with the typed cells, decided with the table spike (decision 2).
-**[adv]** The tree words, `Half` and the elements types (12 items) are **held here, public**, in their own group of
-api.txt, until the table sheet's tree half (or outbound/language) lists them; they were "no home" rows that a builder
-could not implement without breaking language (`domain/builders/service.rs:20`), the SDK's re-exports, the executor
-(`EmbeddedMapping`, `Expanded`) and the python, rust and typescript crates. `ledger.tsv` and `INDEX.md` record them as
-"held in relations" instead of "no home".
+**My pick, made 28 Nov (owner: make it now):** the tree words to the tree, which is now its own crate, `domain/tree`
+(the pick named "the table's tree half ... or outbound/language if the owner splits the tree out of `table`"; the
+owner split it into domain): `IMPLIED`, `KIND_LIMIT` (now `Count`, not `usize`), `NO_FIELD`, `TOKEN`, `ElementOrigin`,
+`EmbeddedMapping`, `EmbeddedSource`, `ExpansionId`, `Expanded`, `Extent`, `Flags`, with `ChildOrdinal`; `Half` to the
+table beside `CellWord`. Earlier in this revision: `kinds!`, `Bytes`, `NameNote` have their lines on the language
+listing; `Words` has no caller at the tip and its concept is the store's private packed form (store sheet 5). The
+cross-file name stays here with the typed cells (decision 2, made). Nothing is held any more.
 
 ## 11. Not checked
 - ~~Whether `is_key`'s 13 columns equal what the items declare.~~ **[adv]** Checked by reading every item's `form`,
