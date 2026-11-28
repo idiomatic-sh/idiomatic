@@ -4,39 +4,84 @@
 hands back that file's findings in one go.
 
 **Where that code is today.** Mostly one function, `visit` in the executor (`check_session.rs`): 790 lines, 17
-parameters. It also prepares rules, screens them, writes cross-file state and reads files from disk. In the new crate
-`execute` keeps only "run one file"; the rest goes to the crates that own it.
+parameters. It also prepares rules, screens them, writes cross-file state and reads files from disk. The new crate
+keeps only "run one file"; the rest goes to the crates that own it.
 
-**What other crates call.** Three calls, used by `lint` on each worker:
+## The public API
 
-| Call | When | What it does |
+Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
+
+```rust
+// What the crate offers. `lint` calls it on each worker.
+pub trait ScanUseCase: Send + Sync {
+    /// Once per worker: set up scratch space from the rules prepared once for every worker.
+    fn open<'p, S: TablePort>(&self, inputs: ScanInputs<'p>, store: S) -> ScanScratch<'p, S>;
+    /// Once per file: screen it, run the rules that survive, return its findings and what it carries cross-file.
+    fn scan<S: TablePort>(&self, file: ScanFile<'_, S>, scratch: &mut ScanScratch<'_, S>,
+                          out: &mut FileAnswers<S>) -> Result<ScanCounters, ScanError>;
+    /// Once per worker, at the end: give the worker's memory pool back.
+    fn close<S: TablePort>(&self, scratch: ScanScratch<'_, S>) -> S;
+}
+
+// What it must be handed: a file's share of the cross-file data (implemented by `project`).
+pub trait ProjectTablesPort<S: TablePort>: Sync {
+    fn file_tables(&self, file: FileId, notes: &FileNotes, wanted: &[Relation], store: &mut S,
+                   into: &mut Vec<(Relation, S::Table)>) -> Result<Vec<PartialRead>, FileRefusal>;
+}
+
+// How an edge builds it, once.
+impl ScanUseCaseImpl<Sc: ScreenUseCase, R: RunUseCase> { pub fn new(screen: Sc, run: R) -> Self; }
+
+// What goes in.
+pub struct ScanInputs<'p> { programs: &'p Programs, languages: &'p [ScanLanguage<'p>], paths: &'p [SourcePath<'p>], .. }
+pub struct ScanFile<'f, S> { file: FileId, path: SourcePath<'f>, read: Result<&'f FileVersion, CorpusError>,
+                             rules: EnabledRules<'f>, hosted: .., .. }
+
+// What comes out, once per file.
+pub struct FileAnswers<S> { rules: Vec<(RuleOrdinal, RuleAnswer<S>)>, carried: Option<Carried<S>> }
+pub enum RuleAnswer<S> { Empty { .. }, Rows { table: S::Table, .. }, Refused(FileRefusal) }
+pub struct ScanCounters { skipped, certified, evaluated, productive, empty, .., clocks: ScanClocks }
+pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
+```
+
+`S: TablePort` is the worker's memory pool for tables (the `store` crate). It is a type parameter rather than a
+`dyn` object so the compiler fixes it at build time and the hot path makes no indirect calls.
+
+## The contract: what it promises
+
+1. **One file in, one answer out.** `scan` reads the file once and returns all its findings in one value. There is
+   no callback per found row.
+2. **Nothing is prepared per worker.** `open` only reads the shared prepared rules; it never compiles, binds or
+   copies them.
+3. **Each fact is filled at most once per file**, and only if a rule or the screen actually reads it.
+4. **Memory stays on its worker.** Tables are made in the pool passed to `open`, and the pool comes back from
+   `close`.
+5. **It touches nothing outside.** No disk reads (the caller passes the file's bytes in), no cross-file state, no
+   kept cache, no threads.
+
+## How it's enforced
+
+| Check | What it catches | When |
 |---|---|---|
-| `open` | once per worker | sets up that worker's scratch space from the shared, already-prepared rules |
-| `scan` | once per file | screens the file, runs the surviving rules, returns the file's findings and what it hands to the cross-file phase |
-| `close` | once per worker, at the end | gives the worker's memory pool back |
+| Rust compiler and `Cargo.toml` | `execute` may depend on exactly 9 crates (`table`, `symbols`, `relations`, `operators`, `programs`, `screen`, `language`, `corpus`, `store`); any other import fails to build. Thread-safety (`Send`/`Sync`) and the fixed pool type are checked too. | every build |
+| The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
+| Tastemaker rules | `crate-execute` and `nu-hex-execute` (inside: `inbound` → `application` → `domain`/`outbound`, never back); `layer-order` (application never imports inbound or edges). | pre-commit and CI |
+| Contract tests in the crate | (a) the language is asked once per file; (b) a fact is filled at most once per file, and never if unread; (c) `open` binds nothing. Plus the restated boundary tests from main (149 there) and the 22 scan scenarios from build 133. | `cargo test` |
+| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse; instructions in this crate no more than 0.2% worse. | once, at the end of the build |
 
-**What changes from today**
-- Rules are prepared once for all workers, not again by every worker. On ten cores that took fastapi from 3.62 to
-  1.38 CPU-seconds when it was tried on a parked branch.
-- Findings come back once per file, not once per found row.
-- It no longer reads files from disk (that's `corpus`) or writes cross-file state (that's `project`).
+## Your decisions (my pick in bold)
 
-**Speed it must keep.** One parse per file, one fill of each fact per file, steps shared between rules made once per
-file, memory released on the worker that used it. Each is listed with its measurement on the full sheet, section 7.
-
-**Your decisions** (my pick in bold)
 1. Should `execute` ask the language for the file itself, or be handed a file the language already opened?
    **It asks**: that keeps "one file" in one crate.
-2. Who gives a file its share of the cross-file data? **`project`, through a small interface `execute` defines**, so
-   one crate builds that data once.
-3. Findings stay as tables in the worker's memory pool, not a separate packed format. **Yes**, checked against
+2. Who gives a file its share of the cross-file data? **`project`, through `ProjectTablesPort` above**, so one crate
+   builds that data once.
+3. Findings stay as tables in the worker's memory pool rather than a separate packed format. **Yes**, checked against
    today's memory figures at the build.
-4. Main's per-step counting interface (`ObserverPort`, nothing reads it on the perf branch): **drop the per-step
-   part, keep per-file counts.**
-5. Crates in the same layer may import each other when there's no loop (`execute` calls `screen`; `project` reads
-   `execute`'s output). **Allow it**, and write it into the plan's import rules.
-6. How the worker's memory pool is shared between running a rule and filling facts. **One pool, lent back and forth**:
-   two pools would split the memory budget.
+4. Main's per-step counting interface (`ObserverPort`; nothing reads it on the perf branch): **drop the per-step
+   part, keep per-file counts** in `ScanCounters`.
+5. May crates in the same layer import each other when there's no loop (`execute` calls `screen`; `project` reads
+   `execute`'s output)? **Yes**, written into the plan's import rules.
+6. Running a rule and filling facts both need the worker's memory pool. **One pool, lent back and forth**: two pools
+   would split the memory budget.
 
-**Not finished.** Nothing here is measured yet except the table contract it relies on (it passed). The full detail
-for a builder is `sheet.md` (730 lines) and `api.txt` (169); you don't need to read those to decide.
+**Full detail for a builder:** `sheet.md` (730 lines) and `api.txt` (169 lines). You don't need them to decide.
