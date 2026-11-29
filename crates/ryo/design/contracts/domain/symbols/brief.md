@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 # Work order: domain/symbols (bead ryo-fmx3.1.13.23.4.111)
 
 ```
@@ -43,9 +43,9 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
 8. DO NOT: add `mint`, `lowered`, `hash`, `TextHash` or any item not on api.txt; seal Lookup/Intern; give either a default
    body or a dyn use; answer Option anywhere; return the empty text for a foreign id; copy the frozen dictionary into a
    worker; remove a contract.
-BLOCKED ON OWNER: DECISIONS.md 3.2 (frozen dictionary plus a layer per worker)
-BLOCKED ON OWNER: DECISIONS.md 3.4 (drop mint)
-BLOCKED ON OWNER: DECISIONS.md 3.5 (answers keep a frozen dictionary of only the texts they name)
+DECIDED: DECISIONS.md 3.2, accepted 29 Nov (owner: accept all picks for now): frozen dictionary plus a layer per worker
+DECIDED: DECISIONS.md 3.4, accepted 29 Nov (owner: accept all picks for now): drop mint
+DECIDED: DECISIONS.md 3.5, accepted 29 Nov (owner: accept all picks for now): answers keep a frozen dictionary of only the texts they name
 ```
 
 `$SHEETS` is `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts`. Paths in moves.tsv are in

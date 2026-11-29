@@ -65,18 +65,24 @@ by the shared Tastemaker spec for command lines, which Tastemaker's and Asymptot
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. Should the command line build `query run` itself, or call the SDK as it does today? **Build it here**, as the
    released version did: the rule says the two edges share nothing. The cost: a change to lint's parts is made in
    both edges.
+   Accepted 29 Nov (owner: accept all picks for now): the command line builds `query run` itself, as the released version did.
 2. Where `query run`'s table is shaped. Settled by review B8: **lint's `rows` answers the finished report**; the command line prints.
 3. Keep all 59 items the shared spec writes, or cut to the 3 the program needs (`run`, `command`, `edge_at`) with a
    new spec version for all three command lines? The review says cut; I said keep. **You decide.** The progress line's
    two named cases (above, in place of "maybe a layer") need that new spec version too.
+   Accepted 29 Nov (owner: accept all picks for now): keep the surface the cli spec writes (the sheet's own pick: no new `idiomatic.arch/cli` version for this build).
 4. One language list in place of three generated ones. **One list.**
+   Accepted 29 Nov (owner: accept all picks for now): one language list.
 5. The replay suite (61 tests) proves lint through the SDK, not the command line. Made 28 Nov (owner: make it now): **keep it
    here**, restated only where it names `linked_sdk`; no later move.
 6. Lint's error type stays open to new variants (for SDK users), so the command line keeps one catch-all "report it"
    arm. **Keep it open**; a test names every variant known today.
+   Accepted 29 Nov (owner: accept all picks for now): `LintError` stays open (`#[non_exhaustive]`); one catch-all arm; a test names every variant known today.
 
 ## Callers to update
 

@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 # edges/cli: the work order (bead ryo-fmx3.1.13.23.4.111)
 
 ```
@@ -26,10 +26,10 @@ CRATE: crates/ryo/crates/edges/idiomatic-sh-ryo
    git grep -nE 'ryo_sdk|ryo_core|ryo_values|linked_sdk|linked_connections|RowSinkPort' -- crates/ryo/crates/edges/idiomatic-sh-ryo/src   prints nothing
    git diff --no-index --exit-code <(git show 2a207464c:crates/ryo/cli/src/resources/query/run/command_test/frozen/index.txt) crates/ryo/crates/edges/idiomatic-sh-ryo/src/resources/query/run/command_test/frozen/index.txt   exits 0
 8. DO NOT: depend on the SDK outside [dev-dependencies]; shape query run's table here (lint's rows answers it); keep a second language list; make an item public beyond api.txt; restore the commands bench; skip or ignore a test.
-BLOCKED ON OWNER: DECISIONS.md 21.1 (the command line composes query run itself, as the released version did)
-BLOCKED ON OWNER: DECISIONS.md 21.3 (cut to the 3 items with a new idiomatic.arch/cli version for all three command lines; api.txt is written cut, so it needs that version)
-BLOCKED ON OWNER: DECISIONS.md 21.4 (one language list)
-BLOCKED ON OWNER: DECISIONS.md 21.6 (LintError stays #[non_exhaustive]; one catch-all arm in remedy.rs)
+DECIDED: DECISIONS.md 21.1, accepted 29 Nov (owner: accept all picks for now): the command line composes query run itself, as the released version did
+DECIDED: DECISIONS.md 21.3, accepted 29 Nov (owner: accept all picks for now): keep the surface the cli spec writes, as api.txt lists it (the sheet's own pick; the decision had no bold pick); cut no new idiomatic.arch/cli version in this build
+DECIDED: DECISIONS.md 21.4, accepted 29 Nov (owner: accept all picks for now): one language list
+DECIDED: DECISIONS.md 21.6, accepted 29 Nov (owner: accept all picks for now): LintError stays #[non_exhaustive]; one catch-all arm in remedy.rs
 ```
 
 $CONTRACTS = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts. Decisions 2 (lint's rows answers the table, review B8) and 5 (the replay suite stays here, made 28 Nov) are settled. Moves and tests are written to the recommendations.

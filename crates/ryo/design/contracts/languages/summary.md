@@ -92,14 +92,21 @@ Private now: 33 items leave the public surface, among them those this page showe
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. Move all nine onto the one contract, dropping `ParseContract`? Go builds its walk twice today; python's two copies
    disagree on "uses the project". **Yes, all nine in the same landing as the language contract.**
+   Accepted 29 Nov (owner: accept all picks for now): all nine languages move onto the one contract, `ParseContract` dropped, in the same landing as the language contract.
 2. Take `walk()` off the product surface (python, typescript and rust have it; its only callers are doctests and a bench
    nothing builds) and give every language `fixtures::walk()`? **Yes**: one way to link a language.
+   Accepted 29 Nov (owner: accept all picks for now): `walk()` leaves the product surface; every language gets `fixtures::walk()`.
 3. Bring back what the old-reader removal deleted by mistake: the allocation test and the per-language read bench, in all nine.
    **Yes, re-pointed at the walk as go's already is**, plus python's and typescript's extra bench workloads.
+   Accepted 29 Nov (owner: accept all picks for now): the allocation test and the per-language read bench come back in all nine, re-pointed at the walk, plus python's and typescript's extra workloads.
 4. One dependency: **`ryo_language` re-exports the words a language writes**, so the nine import it alone.
+   Accepted 29 Nov (owner: accept all picks for now): `ryo_language` re-exports the words a language writes.
 5. Delete the 96 comment-only files during the move (two are wrongly named as the home of measured gains)? **Yes.**
+   Accepted 29 Nov (owner: accept all picks for now): the 96 comment-only files are deleted during the move.
 
 ## Callers to update
 

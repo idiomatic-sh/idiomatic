@@ -213,6 +213,8 @@ Private now: 1 item leaves the public surface. Each is listed with its reason un
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. One per-file contract, one linked language (go today builds its walk twice)? **Yes**. Made 28 Nov (owner: make it
    now): **"named" relations are kept** (a designed contract is not removed for having no user today).
 2. Whose type is the tree? Made 28 Nov (owner: make it now): **`domain/tree`'s `FileTree`, named here and handed in**;
@@ -220,13 +222,17 @@ Private now: 1 item leaves the public surface. Each is listed with its reason un
 3. Keys stated once, read from the catalog? **Yes**. Made 28 Nov (owner: make it now): **key bodies are not required**
    (go, rust and typescript have none; no engine code asks a key).
 4. One "what is wanted" type: **operators' `Demand` and render types, named here, not redefined**.
+   Accepted 29 Nov (owner: accept all picks for now): one "what is wanted" type: operators' `Demand` and render types, named here, not redefined.
 5. Accept one `dyn` call per file and one per relation fill (nine languages in one run-time list)? **Yes**.
+   Accepted 29 Nov (owner: accept all picks for now): one `dyn` call per file and one per relation fill is accepted (nine languages in one run-time list).
 6. Project rows still cross one `dyn` call each. Made 28 Nov (owner: make it now): **keep `dyn RowWriter`**. Measured
    at the gate: the warm and one-edit cells no more than +0.5% CPU against build 139.
 7. May the language import the store (same layer, no loop)? Made 28 Nov (owner: make it now): **no longer asked**:
    the tree is a domain crate, so the language imports no outbound crate.
 8. The nine languages import this crate alone, through 78 re-exports? **Yes**.
+   Accepted 29 Nov (owner: accept all picks for now): the nine languages import this crate alone, through its re-exports.
 9. `walk_file`, `buffers`, `project_structure` serve only the kit and tests. **Replace with `open` then `visit`.**
+   Accepted 29 Nov (owner: accept all picks for now): `walk_file`, `buffers` and `project_structure` are replaced by `open` then `visit`.
 
 ## Callers to update
 

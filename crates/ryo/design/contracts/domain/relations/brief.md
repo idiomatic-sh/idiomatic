@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 # Work order: domain/relations (bead ryo-fmx3.1.13.23.4.111)
 
 ```
@@ -59,9 +59,9 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
 8. DO NOT: add a public item not on api.txt; read KEYS in is_key; answer Option from any public call; make a catalog call
    dyn; let any function allocate per call on a row path; drop a [perf] declaration (FORM, NODE_COLUMNS, KEYS, key_columns,
    declared_terms) for having no caller; keep a public free function (every one is a method); remove a contract.
-BLOCKED ON OWNER: DECISIONS.md 4.1 (the 12 layout words and NameText move down; Symbol, NO_SYMBOL, TextHash, Rows, RowWriter stay; DECISIONS.md 4.1, sheet decision 1)
-BLOCKED ON OWNER: DECISIONS.md 4.2 (form, extent, size, keys stay here; is_key derived from the form, never KEYS; DECISIONS.md 4.2, sheet decision 2)
-BLOCKED ON OWNER: DECISIONS.md 4.3 (restore capability_relation and is_declaring from main with the round-trip row; DECISIONS.md 4.3, sheet decision 4)
+DECIDED: DECISIONS.md 4.1, accepted 29 Nov (owner: accept all picks for now): the 12 layout words and NameText move down; Symbol, NO_SYMBOL, TextHash, Rows, RowWriter stay; DECISIONS.md 4.1, sheet decision 1
+DECIDED: DECISIONS.md 4.2, accepted 29 Nov (owner: accept all picks for now): form, extent, size, keys stay here; is_key derived from the form, never KEYS; DECISIONS.md 4.2, sheet decision 2
+DECIDED: DECISIONS.md 4.3, accepted 29 Nov (owner: accept all picks for now): restore capability_relation and is_declaring from main with the round-trip row; DECISIONS.md 4.3, sheet decision 4
 ```
 
 `$SHEETS` is `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts`. Paths in moves.tsv are in

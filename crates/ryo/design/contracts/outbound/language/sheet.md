@@ -676,6 +676,7 @@ the columns a rule reads (row 3). What we get: the plan's demand reaches the fil
 (section B, "`Demand`, `ColumnSet`, render types"):** they stay owned by operators (the plan writes demand; this crate
 already imports operators). The language names the operators' types (no redefinition) and keeps the `operators`
 import. The first draft's proposal to move them down to `relations` is withdrawn.
+   Accepted 29 Nov (owner: accept all picks for now): one "what is wanted" type: operators' `Demand` and render types, named here, not redefined.
 
 **5. The two `dyn` crossings that remain.**
 Example: today a fill crosses three `dyn` calls and one more per row (`fillers/types.rs:222`). The draft keeps one
@@ -684,6 +685,7 @@ rule says per file or per set, with the type fixed at compile time; nine languag
 fixed at compile time without the edge enumerating them as a closed type. What we get: no per-row or per-cell `dyn`.
 **My pick, made 28 Nov (owner: make it now):** accept the two. The column copy is gone: the fill hands each column over
 by value from the store's spare (`TableFill::take`/`column`, table S1).
+   Accepted 29 Nov (owner: accept all picks for now): one `dyn` call per file and one per relation fill is accepted (nine languages in one run-time list).
 
 **6. The project path still writes rows through `dyn RowWriter`.**
 Example: `ProjectUseCase::file_rows(.., out: &mut dyn RowWriter)`, `ProjectEngine::project(.., &mut dyn RowWriter)`
@@ -704,6 +706,7 @@ Made 28 Nov (owner: make it now): **no longer arises**: the tree is `domain/tree
 B10 asks the languages sheet to fix its IMPORTS line or say so). Example: a filler names `languages::Annotates`,
 `Count`, `FileWords`, `NodeTableBuilder` today through the SDK. What we get: `IMPORTS: language` holds for the nine;
 api.txt section 4b re-exports the 78 names (the 80-relation family as one line; ADV: 41 added, 5c). **My pick:** yes, as drafted.
+   Accepted 29 Nov (owner: accept all picks for now): the nine languages import this crate alone, through its re-exports.
 
 **9. Designed members replaced although the engine never calls them** (ADV, the owner's rule: a designed contract is
 not removed on dead-code evidence without asking). Example: `WalkEngine::walk_file` and `buffers` (d7d834affd, "a
@@ -713,6 +716,7 @@ python's contract test, not by the executor; `NumberedFacts::project_structure` 
 tree answers `project_structure`; the kit and the tests are restated on them; (b) keep `walk_file` on `WalkEngine` as
 a one-file convenience over `open` + `visit`. Why: two ways to walk one file is the duplicate decision 1 removes. What
 we get with (a): one per-file entry for the engine and the kit alike. **My pick:** (a).
+   Accepted 29 Nov (owner: accept all picks for now): `walk_file`, `buffers` and `project_structure` are replaced by `open` then `visit`.
 
 ## 11. Not checked
 - `kind_names` (from `ParseUseCase`) equal to `Fillers::vocabulary().kinds` in all nine languages: assumed from go's

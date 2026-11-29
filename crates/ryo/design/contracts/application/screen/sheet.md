@@ -619,6 +619,7 @@ CROSSED: per file
    patterns) private, reading each node's typed call and inputs from the plan. (c) needs operators to add
    `PreparedProgram::call(node)` and `PreparedProgram::inputs(node)` (adversarial-review.md, needs other sheets 1).
    **Recommend (c).**
+   Accepted 29 Nov (owner: accept all picks for now): each operator's "can this produce rows" lives in operators (`Gate`, the step summary); the screen keeps only its language-aware part.
 2. **Whether the screen may answer a rule.** Example: `exact_locations` (`CS/pairs.rs:371`) feeds
    `publish_locations` (`X/check_session.rs:1305`), so a rule is answered from the tree without evaluation. Why: with
    it, "Owns" reads "can produce a row, and which"; without it the screen is a pure filter. What we get by keeping
@@ -634,16 +635,19 @@ CROSSED: per file
    shard. What we get: one `Screens` for the request, words bound once into a frozen layer of `Programs::symbols()`
    kept as `Screens::symbols()`, from which every worker of the language layers (symbols sheet, decision 2, option B;
    [ADV] execute's `open` must layer from it, adversarial-review.md, needs other sheets 2). **Recommend yes.**
+   Accepted 29 Nov (owner: accept all picks for now): prepare once per language and share it across workers.
 4. **One call per file, with fills through the port.** Example: today two screens run with the fill between them
    (`FileSummary::excludes` at `:1175`, the fill at `:1223`, `Checks::exclude` at `:1286`), and a two-step fill was
    tried and reverted (`1cfebbdfe3`, `d0b8ea76b6`). Why: two calls would make execute own the order of the screen's
    own steps. What we get: execute fills `Screens::asked_first` in one provider call, then calls `screen` once; any
    other relation is filled when the screen first asks for it through `facts` [NOCOPY 28 Nov; ADV: `column_into`]. **Recommend one call.**
+   Accepted 29 Nov (owner: accept all picks for now): one `screen` call per file, fills on demand.
 5. **Rule applicability stays out.** Example: the tip skips accepted-syntax rules on a rejected file in the driver
    (`X/check_session.rs:1161-1171`) and reports them as skipped with a reason; main did it in `core`
    (`gate_rules`, `gating/service.rs:90`). Why: it is a property of the rule and the file's parse, reported to the
    user ("skipped: syntax rejected"), not a proof about rows. What we get: `Verdict` stays about rows; execute keeps
    the gate and its report. **Recommend: execute owns applicability.**
+   Accepted 29 Nov (owner: accept all picks for now): "does this rule apply to this file at all" stays in `execute`.
 
 6. **Same-layer imports (review B10).** Example: execute's `ScanUseCaseImpl::new(Sc: ScreenUseCase, ..)` and its
    `ScanInputs.screens: &Screens` import this crate, application -> application; PLAN section 4 allows application to
@@ -652,6 +656,7 @@ CROSSED: per file
    implements, a trait with one implementation. What we get by ratifying: the drafts stand as written and the graph
    stays acyclic (screen < execute < project). **Recommend (the review's first option): ratify "same-layer imports
    allowed when acyclic" and write it into PLAN section 4.**
+   Accepted 29 Nov (owner: accept all picks for now): same-layer imports are allowed when there is no loop (`execute` calls `screen`), written into the plan's import rules.
 
 ## 11. Not checked
 - Quotes: all 61 `@rev:path:line` quotes in this sheet were re-checked by script against `git show "REV:PATH" |

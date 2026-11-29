@@ -113,8 +113,12 @@ never needs names.
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. Should the interface show how cells are stored (today's `cols`)? **No: logical words only.**
+   Accepted 29 Nov (owner: accept all picks for now): no layout in the interface: logical words only (no `cols`, no `cells`); the store is handed in.
 2. Is `table` its own crate in the domain layer? **Yes**: the kernels live in domain and may not import the store.
+   Accepted 29 Nov (owner: accept all picks for now): `table` is its own crate in the domain layer, so the kernels in domain never import the store.
 3. The table contract stood on its spike, which failed twice before variant C ran. Measured at the gate: **the whole listing (variant C plus `pack`/`lend`) at +0.2% instructions or less on fastapi and dagster against build 139, same findings**; a check, not a choice.
 4. Where does a typed cell (`Value`) and its word encoding live? Made 28 Nov (owner: make it now): **on `relations`,
    final, as relations decision 3 picks**: the measurement did not touch typed cells, every listing already names
@@ -123,6 +127,7 @@ never needs names.
    (no table line)**. Measured at the gate: `lend` and the packed reader at +0.2% instructions or less on fastapi and
    dagster against build 139, row 18's peak 1,510.0 MiB and 58,324,039 retained bytes held.
 6. Removing duplicate rows ("rows as a set") was operators' code over the table's cells. **It is the table's `Tables::distinct`**, confirmed by variant C.
+   Accepted 29 Nov (owner: accept all picks for now): "rows as a set" is the table's `Tables::distinct`; operators decide when a step is a set.
 7. The crate held two things, tables and the tree. Made 28 Nov (owner: make it now): **split; the tree is
    `domain/tree`**, so a tree change never reopens the measured table contract.
 

@@ -1,8 +1,9 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
-CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-project   (package idiomatic-sh-ryo-project, library ryo_project;
-       BLOCKED ON OWNER: DECISIONS.md 11.1: renamed idiomatic-sh-ryo-cross_file / ryo_cross_file, every path below with it, if the owner takes the pick)
+CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-cross_file   (package idiomatic-sh-ryo-cross_file, library ryo_cross_file;
+       DECISIONS.md 11.1, accepted 29 Nov (owner: accept all picks for now): renamed from idiomatic-sh-ryo-project / ryo_project, every path below with it;
+       the contract folder stays application/project)
 1. MOVE (moves.tsv, 74 rows: 2 path-only, 1 signature, 48 rewritten, 4 restored-main, 6 restored-133, 13 left-behind)
    2a207464c  check_session/project.rs:52-121 (layout)          -> src/inbound/use_cases/project_population/use_case.rs   rewritten
    f0219b3b3  engine/src/inbound/use_cases/project/{interface,use_case,errors,acceptance.feature,acceptance,use_case_test}.rs
@@ -46,7 +47,7 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-project   (package idiomat
    row in the cache. Gate cells against build 139 in the same run: dagster peak and CPU (row 7: 477.0 MiB, 22.12 CPU-s
    at the time) and row 23's peak no more than +0.5%; decision 11.6 measured: Django warm rerun no more than 69.1 ms
    and one edit no more than 2,481 ms CPU (window-warm.py), with the cache's decision 3; G1 exclusive Ir of
-   `ryo_project::` no more than +0.2% on fastapi, dagster, hono, ripgrep, root; G2 peak no more than +0.5%; G3
+   `ryo_cross_file::` no more than +0.2% on fastapi, dagster, hono, ripgrep, root; G2 peak no more than +0.5%; G3
    allocator calls no more than +0.5%; G4 0 test-only symbols. The `project=` column of `CHECK_SESSION` keeps its
    name and meaning (the edge times `cross_file`).
 6. TASTEMAKER: crate-project, nu-hex-project, the internal-package-allowlist of project's Cargo.toml (tm-entries.md
@@ -55,22 +56,22 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-project   (package idiomat
    factory as the one generic) and no-public-options 0.3.0 (section 4); nu-hex 0.4.0 with concept 0.2.1
    (`domain/population`, `domain/carry`).
 7. DONE WHEN:
-   cargo public-api -p idiomatic-sh-ryo-project -sss > /tmp/ryo_project.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_project /tmp/ryo_project.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
-   cargo tree -p idiomatic-sh-ryo-project -e normal --depth 1 --prefix none | sort -u   lists exactly the 10 crates of 3 and rustc-hash
-   cargo test -p idiomatic-sh-ryo-project   passes, no test ignored, the 8 compile_fail doctests included
-   cargo test -p idiomatic-sh-ryo-project -- --list > /tmp/project-tests.txt; tail -n +3 tests.tsv | cut -f3 | grep -v -E '^(Scenario|compile_fail)' | sed 's/.*:://' | sort -u | while read t; do grep -q "$t: test" /tmp/project-tests.txt || echo "MISSING $t"; done   prints nothing
-   cargo test -p idiomatic-sh-ryo-project --test allocations --test crossings   passes
-   cargo clippy -p idiomatic-sh-ryo-project --all-targets --all-features -- -D warnings   exits 0
-   (cd crates/ryo && tm check crates/application/idiomatic-sh-ryo-project)   exits 0 with the tree-built tm
-   git grep -n -E 'std::fs|rayon|restore_frontier|SharedWords|Option<' -- crates/ryo/crates/application/idiomatic-sh-ryo-project/src/inbound   prints nothing
-   at the gate: window-warm.py Django warm and one-edit cells within the bars of 5; price-root-split.py with PRICE_BY_CRATE=1 shows ryo_project:: within +0.2%
+   cargo public-api -p idiomatic-sh-ryo-cross_file -sss > /tmp/ryo_cross_file.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_cross_file /tmp/ryo_cross_file.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
+   cargo tree -p idiomatic-sh-ryo-cross_file -e normal --depth 1 --prefix none | sort -u   lists exactly the 10 crates of 3 and rustc-hash
+   cargo test -p idiomatic-sh-ryo-cross_file   passes, no test ignored, the 8 compile_fail doctests included
+   cargo test -p idiomatic-sh-ryo-cross_file -- --list > /tmp/project-tests.txt; tail -n +3 tests.tsv | cut -f3 | grep -v -E '^(Scenario|compile_fail)' | sed 's/.*:://' | sort -u | while read t; do grep -q "$t: test" /tmp/project-tests.txt || echo "MISSING $t"; done   prints nothing
+   cargo test -p idiomatic-sh-ryo-cross_file --test allocations --test crossings   passes
+   cargo clippy -p idiomatic-sh-ryo-cross_file --all-targets --all-features -- -D warnings   exits 0
+   (cd crates/ryo && tm check crates/application/idiomatic-sh-ryo-cross_file)   exits 0 with the tree-built tm
+   git grep -n -E 'std::fs|rayon|restore_frontier|SharedWords|Option<' -- crates/ryo/crates/application/idiomatic-sh-ryo-cross_file/src/inbound   prints nothing
+   at the gate: window-warm.py Django warm and one-edit cells within the bars of 5; price-root-split.py with PRICE_BY_CRATE=1 shows ryo_cross_file:: within +0.2%
 8. DO NOT: add a public item or change a line of api.txt; read the disk or build an `Environment`; keep or restore a
    carried row through the cache; spread jobs with rayon; copy a carried cell outside the store (pack and lend only);
    carry `Reuse`; decide what a file carries (execute's); compute the cut (plan's); remove a contract.
-BLOCKED ON OWNER: DECISIONS.md 11.1 (the package name: project, or cross_file with the trait already `CrossFileUseCase`)
-BLOCKED ON OWNER: DECISIONS.md 11.3 (no carried row crosses the cache; on a full scope hit the phase is not entered; built as picked)
-BLOCKED ON OWNER: DECISIONS.md 11.4 (`Environment` and `Authority` move to outbound/corpus; built as picked: only `&(dyn FileProject + Sync)` here)
-BLOCKED ON OWNER: DECISIONS.md 11.5 (the budget guard is restored as `CrossFileRun.budget`, built as picked; an over-budget rule answers `RuleAnswer::Refused(FileRefusal::OverBudget)` and a withheld input `FileRefusal::InputWithheld { file }`, both on execute's api.txt since CONSIST 28 Nov (R1); the three budget tests, the frontiers test and the two refusal_order/frontiers tests are restated against them)
-BLOCKED ON OWNER: DECISIONS.md 11.7 (same-layer imports when acyclic: this crate imports application/execute; built as picked)
-BLOCKED ON OWNER: DECISIONS.md 11.8 (`cross_file` locates its rows from `RequestFile::Read` bytes; the locate code shared with execute is `ryo_tree::Locate`, CONSIST 28 Nov: call `LocateService::place_of` per row, `next_file` between files; write no locate code here)
+DECIDED: DECISIONS.md 11.1, accepted 29 Nov (owner: accept all picks for now): the crate is `cross_file` (package idiomatic-sh-ryo-cross_file, library ryo_cross_file; the trait is already `CrossFileUseCase`); write no `ryo_cross_file` name
+DECIDED: DECISIONS.md 11.3, accepted 29 Nov (owner: accept all picks for now): no carried row crosses the cache; on a full scope hit the phase is not entered; built as picked
+DECIDED: DECISIONS.md 11.4, accepted 29 Nov (owner: accept all picks for now): `Environment` and `Authority` move to outbound/corpus; built as picked: only `&(dyn FileProject + Sync)` here
+DECIDED: DECISIONS.md 11.5, accepted 29 Nov (owner: accept all picks for now): the budget guard is restored as `CrossFileRun.budget`, built as picked; an over-budget rule answers `RuleAnswer::Refused(FileRefusal::OverBudget)` and a withheld input `FileRefusal::InputWithheld { file }`, both on execute's api.txt since CONSIST 28 Nov (R1); the three budget tests, the frontiers test and the two refusal_order/frontiers tests are restated against them
+DECIDED: DECISIONS.md 11.7, accepted 29 Nov (owner: accept all picks for now): same-layer imports when acyclic: this crate imports application/execute; built as picked
+DECIDED: DECISIONS.md 11.8, accepted 29 Nov (owner: accept all picks for now): `cross_file` locates its rows from `RequestFile::Read` bytes; the locate code shared with execute is `ryo_tree::Locate`, CONSIST 28 Nov: call `LocateService::place_of` per row, `next_file` between files; write no locate code here
 ```

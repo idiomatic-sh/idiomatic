@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-execute   (package idiomatic-sh-ryo-execute, library ryo_execute)
@@ -72,10 +72,10 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-execute   (package idiomat
    name a concrete store type; put a `dyn` on a domain interface except `&mut dyn TableFill`; copy a cell out of the
    store; bind, intern or lower anything in `open`; read the disk; spawn a thread; write project state outside
    `CrossFileSink`; remove a contract; carry the executor's own lint table.
-BLOCKED ON OWNER: DECISIONS.md 10.1 (scan lends the file through the language's numbered lend; built as picked: `ScanFile` carries identity and bytes, never a lent file)
-BLOCKED ON OWNER: DECISIONS.md 10.3 (project builds the population and lends each file its slice through `ProjectTables`; built as picked)
-BLOCKED ON OWNER: DECISIONS.md 10.7 (main's per-step observer is dropped, per-file counts kept in `ScanCounters`; built as picked)
-BLOCKED ON OWNER: DECISIONS.md 10.6 (same-layer imports when acyclic: this crate imports application/screen; built as picked)
-BLOCKED ON OWNER: DECISIONS.md 10.8 (one store per worker, lent between `FileBuffers` and the fill; built as picked, needs operators' `FileBuffers::store`/`into_store`)
-BLOCKED ON OWNER: DECISIONS.md 11.5 (project's budget guard: build api.txt's six `FileRefusal` variants, `InputWithheld` and `OverBudget` among them (project's R1, CONSIST 28 Nov); if the owner drops the guard, `OverBudget` goes with it)
+DECIDED: DECISIONS.md 10.1, accepted 29 Nov (owner: accept all picks for now): scan lends the file through the language's numbered lend; built as picked: `ScanFile` carries identity and bytes, never a lent file
+DECIDED: DECISIONS.md 10.3, accepted 29 Nov (owner: accept all picks for now): project builds the population and lends each file its slice through `ProjectTables`; built as picked
+DECIDED: DECISIONS.md 10.7, accepted 29 Nov (owner: accept all picks for now): main's per-step observer is dropped, per-file counts kept in `ScanCounters`; built as picked
+DECIDED: DECISIONS.md 10.6, accepted 29 Nov (owner: accept all picks for now): same-layer imports when acyclic: this crate imports application/screen; built as picked
+DECIDED: DECISIONS.md 10.8, accepted 29 Nov (owner: accept all picks for now): one store per worker, lent between `FileBuffers` and the fill; built as picked, needs operators' `FileBuffers::store`/`into_store`
+DECIDED: DECISIONS.md 11.5, accepted 29 Nov (owner: accept all picks for now): project's budget guard: build api.txt's six `FileRefusal` variants, `InputWithheld` and `OverBudget` among them (project's R1, CONSIST 28 Nov); the guard is restored (DECISIONS.md 11.5 accepted), so `OverBudget` stays
 ```

@@ -629,6 +629,7 @@ CROSSED: per request
    output kinds without running it. **Recommend: the cut is the plan's (`PlannedRule.cut`), and operators exposes the
    output shape of a call from its inputs' shapes (a pure read) for it: `OperatorCatalog::shape`, now on operators'
    listing.**
+   Accepted 29 Nov (owner: accept all picks for now): the plan decides at load which steps run per file and what crosses, with operators telling it a step's output columns without running it.
 2. **Who owns the step type, and the plan's name.** Example: `FinishStep` (`finish_plans/types.rs:160`) is one of five
    operator lists, and plan_lowering's `operator_step` (`operators/service.rs:46`) is a sixth, a match over operator
    names building typed steps; operators' draft makes `OperatorCall` the one list and takes the argument types. Why:
@@ -640,6 +641,7 @@ CROSSED: per request
    faults), the one reading.** [changed: CONSIST 28 Nov (bead .111 item k): was "moves to operators beside each
    operator"; operators sits below ryoql and cannot name a written `Call`, so design-ryoql-lowering.md decision C keeps
    the one reading in plan, as section 5g and moves.tsv (`operator_step` -> `expansion/service.rs`) already do]
+   Accepted 29 Nov (owner: accept all picks for now): operators own `OperatorCall` and its arguments; plan owns `Plan`, `PlannedRule`, `Cut` and reads a written call's arguments itself.
 3. **Validate's plan half, and who builds the report.** Example: `typecheck_kinds` lowers through the running plan
    (keeper.rs:30) and runs `unknown_word` (use case line 148), returning a `ValidateReport` whose relations and
    operators come from the program, not the plan. Why: ryoql's decision 2 sends both methods here; but relations read
@@ -649,6 +651,7 @@ CROSSED: per request
    home: proposed `relations` (a column's vocabulary is already the catalog's, `vocabulary_of`). **Recommend: `judge`
    as drafted; `ValidateReport` to inbound/validate; `KindVocabularies`, `KindWord`, `LanguageName`, `RelationName`,
    `HostedRelation` to relations.**
+   Accepted 29 Nov (owner: accept all picks for now): plan answers only steps, headings or the refusal; inbound/validate assembles the `query validate` report.
 4. **One pack plan downstream (settled by review B4, no longer open).** Example: today every rule becomes its own
    program (`query_parts` per rule, `query_batch`'s renumbered subset), and each worker merges the bound programs back
    into one plan per reader with `SharedSteps` (`shared.rs:52`). The first draft kept `rule_plan` and `SharedSteps`
@@ -660,6 +663,7 @@ CROSSED: per request
    the kind check have 0 tests at the tip. What we get: the cut's property proved again before the build moves it.
    **Recommend: restate the 20 kind rows and the 6+2 cut rows against `lower` (ADV: the kind check is inside it) and
    `Cut`, write the missing cut contract test of section 6, and record the compile seam as not carried.**
+   Accepted 29 Nov (owner: accept all picks for now): main's 20 kind-check rows and 8 cut rows restated, plus a new test of the cut; main's optimizer tests recorded as not carried.
 6. (ADV) **Where operator knowledge in the cut lives.** Example: the tip's cut decides which columns of a crossing
    input its cross-file readers read by matching the reader's operator (select: the columns its conditions and items
    name; axis: `parent`, `child`; antijoin: its `right-on` keys; anything else: every column), partition.rs:373-433,
@@ -672,6 +676,7 @@ CROSSED: per request
    **Recommend (a), because the passes already need it.** Made 28 Nov (owner: make it now): **(a)**: plan matches the
    typed `OperatorCall` variants it needs (select, axis, antijoin, the joins); no per-call read is added to operators.
 7. The computed-column stop (design-ryoql-lowering.md A): **type computed columns and keep checking**; up to 694 mutant oracle rows change from accepted to refused. [changed: CONSIST 28 Nov: numbered here so every decision has one number, DECISIONS.md]
+   Accepted 29 Nov (owner: accept all picks for now): computed columns are typed and checking continues (design A); up to 694 mutant oracle rows change from accepted to refused.
 
 ## 11. Not checked
 - (ADV) Needs other sheets (adversarial-review.md, "Needs other sheets"). **operators:** `OperatorCall::inputs` and a

@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
@@ -52,6 +52,6 @@ SHEET: build/ports/stage2/contracts/outbound/store/{sheet.md, api.txt, moves.tsv
    column vector, a slice of words or an Rc; copy cells outside the packing; re-encode a word; import symbols, scheduler, tree or
    relations; add a trait of its own or a public item; build a spill adapter; enable `crossings` by default.
 
-BLOCKED ON OWNER: DECISIONS.md 13.2 (MemoryPort is inbound/lint's, not the store's)
+DECIDED: DECISIONS.md 13.2, accepted 29 Nov (owner: accept all picks for now): MemoryPort is inbound/lint's, not the store's
 Not blocking: 13.1, 13.3, 13.4 made 28 Nov; 13.5 no longer asked (DI 28 Nov); 13.6 is the gate cell of line 5.
 ```

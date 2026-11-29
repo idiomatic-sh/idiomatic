@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 # edges/sdk: the work order (bead ryo-fmx3.1.13.23.4.111)
 
 ```
@@ -29,11 +29,11 @@ CRATE: crates/ryo/crates/edges/idiomatic-sh-ryo-sdk
    git grep -nE 'ryo_executor|ryo_core|ryo_values|ryo_execution|ryo_matching|ryo_query_language|thread_local|on_owner|impl Drop for Linter|mod schemas' -- crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/src   prints nothing
    bash $EVIDENCE/build/ports/landing/landing-gate.sh HEAD <tree> <images>   PASS (the tm image runs the Tastemaker check through this SDK)
 8. DO NOT: define a type a crate below defines (re-export it); hold a session, a walk, a hash or an admission; add a Drop that does work; name an allocator; add a public item or a file not on the sheet; keep a schema mapping; skip or ignore a test.
-BLOCKED ON OWNER: DECISIONS.md 20.1 (re-export the lower crates' types; the mapping goes)
-BLOCKED ON OWNER: DECISIONS.md 20.2 (drop From<Arc<rayon::ThreadPool>>, add WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount))
-BLOCKED ON OWNER: DECISIONS.md 20.4 (ryo::languages keeps three names; reads and skipped become ryo_language::Languages methods)
-BLOCKED ON OWNER: DECISIONS.md 20.6 (the eight table names stay in ryo_table, never SDK copies)
-BLOCKED ON OWNER: DECISIONS.md 20.7 (an edge may re-export the types an inbound request or report names)
+DECIDED: DECISIONS.md 20.1, accepted 29 Nov (owner: accept all picks for now): re-export the lower crates' types; the mapping goes
+DECIDED: DECISIONS.md 20.2, accepted 29 Nov (owner: accept all picks for now): drop From<Arc<rayon::ThreadPool>>, add WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount)
+DECIDED: DECISIONS.md 20.4, accepted 29 Nov (owner: accept all picks for now): ryo::languages keeps three names; reads and skipped become ryo_language::Languages methods
+DECIDED: DECISIONS.md 20.6, accepted 29 Nov (owner: accept all picks for now): the eight table names stay in ryo_table, never SDK copies
+DECIDED: DECISIONS.md 20.7, accepted 29 Nov (owner: accept all picks for now): an edge may re-export the types an inbound request or report names
 ```
 
 $CONTRACTS = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts; $EVIDENCE = /workspaces/ryo-poc-evidence/next. Decisions 3 (the corpus factories, review B7) and 5 (constructors live with their types) are settled. Moves and tests are written to the recommendations.

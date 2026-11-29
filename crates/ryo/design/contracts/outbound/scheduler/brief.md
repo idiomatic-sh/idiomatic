@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
@@ -46,11 +46,11 @@ SHEET: build/ports/stage2/contracts/outbound/scheduler/{sheet.md, api.txt, moves
 8. DO NOT: add a public item or the blanket Arc impl; add `on_owner` or any owner-thread method; change `run`'s signature or make it
    generic; put a CPU clock in `spread`; drop the sequential adapter or a fake; import a Ryo crate; read the machine (no I/O) in the crate.
 
-BLOCKED ON OWNER: DECISIONS.md 16.2 (spread lives here, public)
-BLOCKED ON OWNER: DECISIONS.md 16.3 (workers_to_start moves here; MachineWorkers and StartedWorkers fold into WorkerCount)
-BLOCKED ON OWNER: DECISIONS.md 16.4 (jobs stay boxed closures)
-BLOCKED ON OWNER: DECISIONS.md 16.5 (the benchmark's and the Rust language's scheduling contracts stay where they are; nothing in this crate moves either way)
-BLOCKED ON OWNER: DECISIONS.md 16.7 (the SDK holds Arc<dyn SchedulerPort> and calls by deref; no blanket impl)
+DECIDED: DECISIONS.md 16.2, accepted 29 Nov (owner: accept all picks for now): spread lives here, public
+DECIDED: DECISIONS.md 16.3, accepted 29 Nov (owner: accept all picks for now): workers_to_start moves here; MachineWorkers and StartedWorkers fold into WorkerCount
+DECIDED: DECISIONS.md 16.4, accepted 29 Nov (owner: accept all picks for now): jobs stay boxed closures
+DECIDED: DECISIONS.md 16.5, accepted 29 Nov (owner: accept all picks for now): the benchmark's and the Rust language's scheduling contracts stay where they are; nothing in this crate moves either way
+DECIDED: DECISIONS.md 16.7, accepted 29 Nov (owner: accept all picks for now): the SDK holds Arc<dyn SchedulerPort> and calls by deref; no blanket impl
 Not blocking: 16.5 (store importing WorkerCount) is overtaken by store 13.5 (DI 28 Nov: the store imports table only); tm-entries.md
 still lists idiomatic-sh-ryo-scheduler in the store's allowlist, which the store's work order removes.
 ```

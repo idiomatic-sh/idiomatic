@@ -5,10 +5,15 @@ A decision's number is <crate>.<N>: <crate> is the crate's row in START.md, N it
 section 10 ("Decisions for the owner"). The crate's summary.md "Your decisions" list says the same decisions in plain
 words, entry N for sheet decision N. This script
 - fails (prints) when a sheet's section 10 is not numbered 1..n, or the summary's list does not match it entry for entry;
-- writes DECISIONS.md from the summaries (its header kept), one section per crate, so each entry reads <crate>.<N>;
-- writes the Decisions column of START.md's table (the count n);
+- reads each decision's state from its summary entry: accepted (an "Accepted 29 Nov" line, the owner's "accept all picks
+  for now"), made ("Made 28 Nov"), settled ("Settled"), measured (a gate check, not a choice), precondition, else open;
+- writes DECISIONS.md from the summaries (its header kept), one section per crate, so each entry reads <crate>.<N> and
+  starts with its state in brackets, after a generated "## State" section that counts the states and lists every open
+  decision by number (PICKS 29 Nov, bead ryo-fmx3.1.13.23.4.118);
+- writes the Decisions column of START.md's table (the count n and how many are open);
 - fails when a `BLOCKED ON OWNER` line of a brief.md, moves.tsv or tests.tsv cites no `DECISIONS.md <crate>.<N>`, cites
-  a number that does not exist, or cites another crate's decision without naming that crate's folder.
+  a number that does not exist, cites a decision that is no longer open, or cites another crate's decision without naming
+  that crate's folder; a `DECIDED: DECISIONS.md <crate>.<N>` line must cite one that exists and is not open.
 Prints nothing when all agree."""
 import os, re, sys
 
@@ -48,7 +53,16 @@ def summary_entries(lines):
     return entries
 
 
-counts, sections = {}, []
+STATES = [("accepted", r"Accepted 29 Nov"), ("made", r"Made 28 Nov"), ("settled", r"Settled"),
+          ("precondition", r"not a pick"), ("measured", r"Measured at the gate")]
+
+
+def state(ls):
+    text = " ".join(l.strip() for l in ls)
+    return next((s for s, p in STATES if re.search(p, text)), "open")
+
+
+counts, sections, states = {}, [], {}
 for i, crate in enumerate(FOLDERS, 1):
     sheet = open(os.path.join(ROOT, crate, "sheet.md"), encoding="utf-8").read().split("\n")
     nums = [int(ITEM.match(l).group(1)) for l in section(sheet, r"^## 10\.") if ITEM.match(l)]
@@ -60,6 +74,8 @@ for i, crate in enumerate(FOLDERS, 1):
         fails.append(f"{crate}/summary.md: decisions numbered {snums}, want the sheet's 1..{len(nums)}")
     counts[crate] = len(nums)
     sections.append((i, crate, entries))
+    for n, ls in entries:
+        states[(i, n)] = state(ls)
 
 # DECISIONS.md: keep the header (everything before the first "## "), regenerate the rest
 dp = os.path.join(ROOT, "DECISIONS.md")
@@ -75,17 +91,26 @@ for l in old:
     if cur and l.startswith("(") and l.rstrip().endswith(")"):
         notes[cur].append(l)
 out = list(head)
+tally = {s: 0 for s, _ in STATES}
+tally["open"] = 0
+for s in states.values():
+    tally[s] += 1
+opened = [f"{i}.{n}" for (i, n), s in sorted(states.items()) if s == "open"]
+out += ["## State", "", f"{len(states)} decisions: " + ", ".join(f"{tally[s]} {s}" for s in tally) + ".",
+        "Open: " + (", ".join(opened) if opened else "none") + ".", ""]
 for i, crate, entries in sections:
     out.append(f"## {i}. {crate}")
     out.append("")
-    for _, ls in entries:
-        out += ls
+    for n, ls in entries:
+        first = re.sub(r"^(\d+)\.\s", lambda m: f"{m.group(1)}. [{states[(i, n)]}] ", ls[0], count=1)
+        out += [first] + ls[1:]
     if notes.get(crate):
         out.append("")
         out += notes[crate]
     out.append("")
 open(dp, "w", encoding="utf-8").write("\n".join(out).rstrip("\n") + "\n")
 
+number = {c: i for i, c in enumerate(FOLDERS, 1)}
 # START.md: the Decisions column
 sp = os.path.join(ROOT, "START.md")
 start = open(sp, encoding="utf-8").read().split("\n")
@@ -93,12 +118,13 @@ for k, l in enumerate(start):
     m = re.match(r"^\| (\d+) \| `([a-z/]+)` \|", l)
     if m and m.group(2) in counts:
         cells = l.split(" | ")
-        cells[3] = str(counts[m.group(2)])
+        crate_no = number[m.group(2)]
+        left = sum(1 for (a, _), s in states.items() if a == crate_no and s == "open")
+        cells[3] = f"{counts[m.group(2)]} ({left} open)"
         start[k] = " | ".join(cells)
 open(sp, "w", encoding="utf-8").write("\n".join(start))
 
-# BLOCKED ON OWNER lines
-number = {c: i for i, c in enumerate(FOLDERS, 1)}
+# BLOCKED ON OWNER and DECIDED lines
 for crate in FOLDERS:
     for fn in ("brief.md", "moves.tsv", "tests.tsv"):
         p = os.path.join(ROOT, crate, fn)
@@ -116,8 +142,17 @@ for crate in FOLDERS:
                         x, y = int(x), int(y)
                         if not 1 <= x <= len(FOLDERS) or not 1 <= y <= counts[FOLDERS[x - 1]]:
                             fails.append(f"{crate}/{fn}:{n}: DECISIONS.md {x}.{y} does not exist")
+                        elif states[(x, y)] != "open":
+                            fails.append(f"{crate}/{fn}:{n}: BLOCKED ON OWNER cites {x}.{y}, which is {states[(x, y)]}")
                         elif x != number[crate] and FOLDERS[x - 1] not in text[:400] and FOLDERS[x - 1].split("/")[-1] not in text[:400]:
                             fails.append(f"{crate}/{fn}:{n}: cites {x}.{y}, another crate's decision ({FOLDERS[x - 1]}), without naming it")
+            for hit in re.finditer(r"DECIDED: DECISIONS\.md (\d+)\.(\d+)((?: and \d+\.\d+)*)", l):
+                for x, y in [(hit.group(1), hit.group(2))] + re.findall(r"(\d+)\.(\d+)", hit.group(3)):
+                    x, y = int(x), int(y)
+                    if not 1 <= x <= len(FOLDERS) or not 1 <= y <= counts[FOLDERS[x - 1]]:
+                        fails.append(f"{crate}/{fn}:{n}: DECIDED cites DECISIONS.md {x}.{y}, which does not exist")
+                    elif states[(x, y)] == "open":
+                        fails.append(f"{crate}/{fn}:{n}: DECIDED cites DECISIONS.md {x}.{y}, which is still open")
 for f in fails:
     print(f)
 sys.exit(1 if fails else 0)

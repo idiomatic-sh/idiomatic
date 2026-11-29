@@ -248,6 +248,7 @@ The subsections below keep the names they were written with; read each old name 
 ```
 pub trait Check: Send + Sync {  @new
 fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError>;  @new
+fn check_parsed(&self, request: QueryRequest, modules: &ParsedModules) -> Result<CheckedQuery, CheckError>;  @new [changed: PICKS 29 Nov: DECISIONS.md 6.4 accepted (owner: accept all picks for now): modules already parsed are a second call, not a field]
 fn locate(&self, query: &CheckedQuery, word: QueryView<'_>) -> Attribution;  @new [OWNER 28 Nov no Option]
 ```
 The trait is the tip's `TypecheckUseCase` renamed for the one method it keeps.
@@ -306,7 +307,7 @@ and is kept on the listing only while programs names it (adversarial-review.md N
 [DOMAIN 28 Nov: `Describe` and `Syntax` now; `CatalogPort` removed (5p).]
 All carried as on main, plus the tip's `read_fragment`. `read_root` has no production caller at the tip (only main's
 compile called it); it is kept, not dropped, because it is half of the designed "modules parsed once per session"
-path with `QueryRequest.modules` (decision 4). `CatalogPort` has one adapter that returns
+path with `QueryRequest.modules` (decision 4) [changed: PICKS 29 Nov: that path is `Check::check_parsed(request, &modules)`, decision 4 accepted; `QueryRequest` has no `modules` field]. `CatalogPort` has one adapter that returns
 `ryo_relations::...::all()`; kept, a designed seam with a fake behind it. The factory name `language()` is main's;
 it reads ryo's own catalog, not a language, and could be renamed (not proposed: no caller reads the name).
 
@@ -601,6 +602,7 @@ CROSSED: per request
    and this pair is exactly the room for the RUF100 re-parse (section 7). What we get: modules parsed once per
    session, a measurable start-up cut. **Recommend: keep both; `check` honours `modules` again as main's compile did;
    the programs sheet decides whether the lint path uses it.**
+   Accepted 29 Nov (owner: accept all picks for now): `read_root` is kept, and modules already parsed are a second call: `Check::check(QueryRequest)` parses the query's modules itself, `Check::check_parsed(QueryRequest, &ParsedModules)` reads only the root and takes the parsed modules; `QueryRequest` loses its `modules` field.
 5. [SETTLED: applied in the review round, 5h.] **Which crate owns the request's declared inputs.** Example: `QueryRequest` carries `hosted:
    Vec<HostedRelation>` and `observations: Vec<BoundObservationInput>`; `HostedRelation` is a relation the host
    declares (a catalog entry), an observation is written in RyoQL (`observe <step> as <output>`) and read by the plan's

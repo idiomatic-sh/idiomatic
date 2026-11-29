@@ -216,7 +216,7 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   LowerService::new(CompareService::new(), ryo_relations::CatalogService, OperatorCatalogService::new()), PrepareService::new())`
   (DOMAIN 28 Nov: the domain crates' services, each collaborator a type parameter); `screen` = `ryo_screen::Screen::default()`;
   `scan` = `ryo_execute::ScanUseCaseImpl::new(Screen::default(), RunService::new(), stores.clone())`; `cross_file` =
-  `ryo_project::CrossFileUseCaseImpl::new(languages, Arc::clone(&scheduler), stores)` (DI 28 Nov, 5j: the factory at `new`); `disk_corpus` = the closure
+  `ryo_cross_file::CrossFileUseCaseImpl::new(languages, Arc::clone(&scheduler), stores)` (DI 28 Nov, 5j: the factory at `new`); `disk_corpus` = the closure
   `move |root, given| ryo_corpus::factory::ignore(root.clone(), given, skipped.clone())` and `given_corpus` =
   `move |given| ryo_corpus::factory::memory(given, GivenProjectInventory::default())` (OWNER 28 Nov no Option,
   reconcile: lint's two named factories in place of one `corpus` closure over `Option<&RootPath>` with two match arms;
@@ -436,6 +436,7 @@ CROSSED: per request
    (composition.rs:23-91). Why: two edges that share nothing is the existing rule, and "built in the SDK and again in
    the command line" is Appendix A section 2. What we get: the command line names 15 Ryo crates in its composition
    instead of one, and a constructor change in `LintParts` is made in both edges. My pick: compose here, as main did.
+   Accepted 29 Nov (owner: accept all picks for now): the command line builds `query run` itself, as the released version did.
 2. **Where `query run`'s table is shaped.** Example: the tip's SDK `query::run` (entry.rs:20-106) turns texts into rules,
    checks the headings a second time, runs the lint and turns findings back into rows with `rule`, `line` and `column`;
    main did the same split between the command (texts to rules, schemas.rs:74-110) and core's lint (rows of the rules'
@@ -459,6 +460,7 @@ CROSSED: per request
    version"). You decide. The listing stays at 58 items until a new `idiomatic.arch/cli` version exists, because the
    generated contract tests name the tree by path; with that version it cuts to `resources::run`, `resources::command`,
    `edge_at` and the test support, and Tastemaker's and Asymptote's command lines take the same version.
+   Accepted 29 Nov (owner: accept all picks for now): keep the surface the cli spec writes (the sheet's own pick: no new `idiomatic.arch/cli` version for this build).
 4. **One language list.** Example: `linked()` (languages.rs:25), `linked_connections()` (:40), `linked_sdk()` (:72) and
    `skipped()` (:97), all written by `build.rs`. Why: three lists of one thing, two of them public for tests. What we get:
    one `connections()` building `ryo_language::Languages`, the skips read from each connection's walk engine
@@ -467,6 +469,7 @@ CROSSED: per request
    hands a port to lint (`LintParts.languages`), project and validate; the language listing has
    `impl LanguagePort for Arc<L>` and `for &L` (SYS 28 Nov), so the composition calls `connections()` once per process
    and shares the list.
+   Accepted 29 Nov (owner: accept all picks for now): one language list.
 5. **Where the replay suite lives.** Example: 61 tests in `tests/replay/` that lint through `ryo_sdk::Linter` (111 SDK
    paths), placed in the command line by the cli spec's `replay-suite` template (the same entry at 0.13.0 not checked):
    ```
@@ -485,6 +488,7 @@ CROSSED: per request
    its build, but SDK users lose additive variants; non-exhaustive, SDK users keep them and the command line keeps one
    `_ => Next::Report` arm. My pick: keep `#[non_exhaustive]` (a published SDK type) and the one arm, as at the tip;
    `remedy_test.rs` names every variant known today so a new one shows as `Report` in review.
+   Accepted 29 Nov (owner: accept all picks for now): `LintError` stays open (`#[non_exhaustive]`); one catch-all arm; a test names every variant known today.
 
 ## 11. Not checked
 

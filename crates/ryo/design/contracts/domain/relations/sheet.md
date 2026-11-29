@@ -647,6 +647,7 @@ cannot be built. **Recommendation, applied in api.txt: they are owned here**, as
 `Rows::partial_at` hold them, so they must sit in this crate or below, and the execute, project, screen, language and
 programs listings already name them `ryo_relations::*`. Made 28 Nov (owner: make it now): **they stay here, final** (table sheet decision 4 agrees); the
 cross-file name cell (`Name`, `NamePlace`, `PlaceNumber`, `Origin`, `WorkerNumber`, `CROSS_FILE`, `CROSS_PLACE`) with them.
+   Accepted 29 Nov (owner: accept all picks for now): form, extent, size and keys stay in relations; `is_key` is derived from the form, never from `KEYS`.
 
 **3. One sealed trait plus `all()`: does it serve every caller?**
 Example: the language crate is generic over `R: RelationsItem`; the plan, describe and RyoQL call `columns(relation)`
@@ -661,6 +662,7 @@ once at load. **Withdrawn after review.md (section B, "Language port"):** the fi
 ryoql call `ryo_relations::all()` directly and drop the two wrapper ports. A contract is not dropped for having one
 caller: the language port (`LanguagePort::relations`, `supports`) is kept with its tested failure path, as the describe
 sheet keeps it and the language listing carries it; `CatalogPort` is the ryoql sheet's to keep (DOMAIN 28 Nov: removed; `CheckService<S, C: Catalog>`).
+   Accepted 29 Nov (owner: accept all picks for now): the three ways callers use today are kept, written as the contract; the engine holds `Relation` values resolved once at load.
 
 **4. Restore what 070d4a1275 deleted.**
 Example: `capability_relation` and its round-trip row; `is_declaring`, whose type `RelationDeclaring` is still
@@ -669,6 +671,7 @@ Why: deleted on "nothing live names it", the evidence the owner ruled out on 27 
 What we get: the check that capabilities and optional relations are one set; no orphan public type.
 **My pick:** restore both from main (`[main]` in api.txt) with the row. If the owner wants `is_declaring` gone, the
 type goes with it, by his word.
+   Accepted 29 Nov (owner: accept all picks for now): `capability_relation` and `is_declaring` are restored from main, with the round-trip test.
 
 **5. Sixteen items that are not the catalog and have no home on any sheet.**
 Example: `Flags`, `TOKEN`, `IMPLIED`, `NO_FIELD`, `KIND_LIMIT`, `Extent` and the five `elements` types (a file's tree

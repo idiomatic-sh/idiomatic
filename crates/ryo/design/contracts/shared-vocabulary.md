@@ -135,7 +135,7 @@ concept that two listings define under two names. These are the "defined twice" 
 | Word | Meaning 1 | Meaning 2 | Proposal on the sheets |
 |---|---|---|---|
 | `Symbol` | `ryo_relations::Symbol(u32)`: one file's name number (main, the SDK; the language names it) | the run's text number | settled: symbols owns `ryo_symbols::TextId`; the crate keeps the name `symbols` |
-| `ProjectUseCase` | `ryo_language::ProjectUseCase`: a language's project facts | the cross-file phase | settled: `ryo_project::CrossFileUseCase` (the crate stays `project`) |
+| `ProjectUseCase` | `ryo_language::ProjectUseCase`: a language's project facts | the cross-file phase | settled: `ryo_cross_file::CrossFileUseCase` [changed: PICKS 29 Nov: was `ryo_project::CrossFileUseCase` (the crate stays `project`); the crate is renamed `cross_file`, DECISIONS.md 11.1 accepted] |
 | `PlanUseCase::plan` | `ryo_operators::Prepare::prepare` (Made 28 Nov: renamed from `PlanUseCase::plan`, `PrepareUseCase` until DOMAIN 28 Nov; `PhysicalPlan` is `PreparedProgram`) | the crate `plan` (`ryo_plan::Lower`, was `LowerUseCase`) | settled 28 Nov (operators decision 3, owner: make it now): the operators contract is `PrepareUseCase::prepare`, `RunUseCase::run` |
 | `Tree` / `FileTree` | `ryo_screen::ScreenFilePort::Tree` and `ryo_operators::PlanInputs::Tree` (associated types, bound to `TreeRead`) | `ryo_tree::FileTree` (domain/tree) | settled: the concept is `ryo_tree::TreeRead`, the one implementation `ryo_tree::FileTree`; the two associated `Tree` types name it |
 | `Column` | `ryo_relations::Column` (a catalog column) and `RelationsItem::Column` | `ryo_table::TableRead::Column<'c>` (the column cursor, a `ColumnRead`) | NEW: rename the table's associated type to `Cursor<'c>` (table sheet) |

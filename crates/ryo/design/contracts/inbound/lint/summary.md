@@ -82,7 +82,7 @@ pub fn print_measurement();   // benchmark builds only: prints the `CHECK_SESSIO
 pub fn memory::factory::sysinfo(MemoryBudget) -> impl MemoryPort;
 pub fn load::factory::programs<L: ryo_programs::Load + 'static>(L) -> impl LoadPort;
 pub fn screens::factory::screen(Box<dyn ryo_screen::PrepareScreensUseCase>) -> impl ScreensPort;
-pub fn population::factory::project(Box<dyn ryo_project::ProjectPopulationUseCase>) -> impl PopulationPort;
+pub fn population::factory::project(Box<dyn ryo_cross_file::ProjectPopulationUseCase>) -> impl PopulationPort;
 pub fn cache::factory::cache<C: ryo_cache::CacheUseCase + 'static>(C) -> impl CachePort;
 pub fn path_globs::factory::path_globs<G: ryo_corpus::PathGlobsUseCase + 'static>(G) -> impl PathGlobsPort;
 ```
@@ -116,17 +116,23 @@ The per-file parts are type parameters fixed at build time (no indirect call per
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. Many request words (rule id, path, parameter name, language name) are defined twice today, once in the SDK and once
    in the crate that owns the idea. **One definition each, in its owner; lint keeps only lint's own words.**
+   Accepted 29 Nov (owner: accept all picks for now): one definition per request word, in its owner; lint keeps only lint's own words.
 2. `query run` needs the same run as lint but prints a table. **A second call, `rows`, that returns the finished
    table**, with the memory budget passed to that call only; the SDK's `Linter` still shows only `new` and `lint`.
+   Accepted 29 Nov (owner: accept all picks for now): a second call, `rows`, returns the finished table, with the memory budget passed to that call only.
 3. Today an identical later call is answered from a short list of past answers: a second cache, whose hashing cost
    about 600 million instructions to reuse 205 of 46,831 calls. Made 28 Nov (owner: make it now): **drop it.** Measured
    at the gate: the Tastemaker check at one and ten workers no more than 0.5% slower than build 139.
 4. What one call keeps for the next. **Kept answers live in the cache; lint privately keeps the last prepared rules
    and glob matchers behind a short lock.** No thread-local session, and nothing of it public.
+   Accepted 29 Nov (owner: accept all picks for now): kept answers live in the cache; lint privately keeps the last prepared rules and glob matchers behind a short lock; no thread-local session.
 5. Contracts lint no longer calls: `OpenUseCase` folds into lint, the row writer goes to the command line, the
    line/column helper to `execute`. **As listed; `OpenUseCase` needs your yes**, since a designed use case is folded.
+   Accepted 29 Nov (owner: accept all picks for now): as listed: `OpenUseCase` folds into lint, the row writer goes to the command line, the line/column helper to `execute`.
 6. Warm reruns: build 139 answers a Django rerun in 68.8 ms CPU (measured 28 Nov, one worker; the stage-3 bar is 32 ms); the drafted cache measured 87 ms. Measured at the gate: **Django warm rerun no more than 69.1 ms and one edit no more than 2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars),
    with the cache replaying cross-file answers; if either is slower, the sheets change, not the bar.
 7. The lint use case keeps its scan, receive and cross-file use cases generic against Tastemaker's `use-case-ports`; every other collaborator is an `Arc<dyn ..Port>`. Settled 28 Nov (DI, bead .114): **generic ports, per PATTERN.md** (rule 3, form B: one environment `LintUseCaseImpl<E: LintEnv>`; the store opener `St` goes, since the factory is injected into scan and cross-file). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112); perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it.

@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
@@ -27,7 +27,7 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
               -> its operator's item, each domain module -> its operator/compare, comparisons -> function items,
               tests/allocation.rs, tests/bdd.rs, benches                restored-main / rewritten
    f4ae3bd802 crates/ryo/crates/derived/** (103 files)                 -> closure, cycles, ordered_dfs, ordered_match items and
-              OperatorsItem's doctests                                  rewritten (BLOCKED ON OWNER: DECISIONS.md 5.4)
+              OperatorsItem's doctests                                  rewritten (DECISIONS.md 5.4, accepted 29 Nov)
    LEFT BEHIND finish.rs 1-35 (sw! switches), 1981-1982, 2433-2437, 2491-2544 (old antijoin), 3720-3757 (row distinct);
                select_kernel.rs 444-446 (VEC_OLD_SELECT); frame.rs 1-23 (text Op); plan_load.rs 96-558 (visit_slots, PNode op/args,
                parameters); plan_args.rs; empty_why.rs; main's Lowering (service/lowering, types/lowering), push/stages
@@ -80,10 +80,10 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
    layer as a `dyn`; copy cells out of the store (no owned cell list in a type, no column_into); import relations, ryoql, plan,
    language or matching; put a clock or counter in a product build outside the `profile` feature.
 
-BLOCKED ON OWNER: DECISIONS.md 5.1 (run generic over the store, Run<S>, the store opened in FileBuffers from the injected factory; sheet decision 1)
-BLOCKED ON OWNER: DECISIONS.md 5.2 (the two calls are the contract; shape, gate, screening are PreparedProgram reads; OperatorCatalog and Compare beside them; sheet decision 2)
-BLOCKED ON OWNER: DECISIONS.md 5.4 (derived folded into closure, cycles, ordered_dfs, ordered_match with its three promises as tests; the 103 derived rows of moves.tsv; sheet decision 4)
-BLOCKED ON OWNER: DECISIONS.md 5.7 (RewritesItem at prepare/collections/rewrites/; the rewrites rows of moves.tsv)
+DECIDED: DECISIONS.md 5.1, accepted 29 Nov (owner: accept all picks for now): run generic over the store, Run<S>, the store opened in FileBuffers from the injected factory; sheet decision 1
+DECIDED: DECISIONS.md 5.2, accepted 29 Nov (owner: accept all picks for now): the two calls are the contract; shape, gate, screening are PreparedProgram reads; OperatorCatalog and Compare beside them; sheet decision 2
+DECIDED: DECISIONS.md 5.4, accepted 29 Nov (owner: accept all picks for now): derived folded into closure, cycles, ordered_dfs, ordered_match with its three promises as tests; the 103 derived rows of moves.tsv; sheet decision 4
+DECIDED: DECISIONS.md 5.7, accepted 29 Nov (owner: accept all picks for now): RewritesItem at prepare/collections/rewrites/; the rewrites rows of moves.tsv
 Not blocking: sheet decisions 3 (Prepare/PreparedProgram rename), 5 (no relations import, NodeColumn in domain/tree) and 6 (roots
 replaced by PlanInput::Tree) were made 28 Nov ("make it now"). The seven [new] argument structs' fields are on api.txt (CONSIST 28 Nov: main's Operation fields in the tip's convention;
 Order's from the tip's `order` description, with OrderComparison, OrderKind, SortDirection): build them as listed.

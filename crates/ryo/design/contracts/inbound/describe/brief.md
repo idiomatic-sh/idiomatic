@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 # inbound/describe: the work order (bead ryo-fmx3.1.13.23.4.111)
 
 ```
@@ -24,10 +24,10 @@ CRATE: crates/ryo/crates/inbound/idiomatic-sh-ryo-describe
    git grep -nE '\b(80|34)\b' -- crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src   prints no catalog-size literal
    git grep -n 'kernel_metadata\|ryo_core\|ryo_values\|ryo_execution' -- crates/ryo/crates/inbound/idiomatic-sh-ryo-describe   prints nothing
 8. DO NOT: add a public item or a file not on the sheet; build an OperatorCatalogService or a Languages inside the crate (the edge hands them in); re-offer the grammar; change the four traits; skip or ignore a test.
-BLOCKED ON OWNER: DECISIONS.md 19.3 (the grammar stays in ryoql; the SDK composes it)
-BLOCKED ON OWNER: DECISIONS.md 19.4 (pin each count once where the list is defined; this crate asserts the catalogs' own lengths)
-BLOCKED ON OWNER: DECISIONS.md 19.5 (the operator pair is handed the catalog, new(catalog))
-BLOCKED ON OWNER: DECISIONS.md 19.6 (tm row V72: one crate, all four use cases name the one `description` concept)
+DECIDED: DECISIONS.md 19.3, accepted 29 Nov (owner: accept all picks for now): the grammar stays in ryoql; the SDK composes it
+DECIDED: DECISIONS.md 19.4, accepted 29 Nov (owner: accept all picks for now): pin each count once where the list is defined; this crate asserts the catalogs' own lengths
+DECIDED: DECISIONS.md 19.5, accepted 29 Nov (owner: accept all picks for now): the operator pair is handed the catalog, new(catalog)
+DECIDED: DECISIONS.md 19.6, accepted 29 Nov (owner: accept all picks for now): tm row V72: one crate, all four use cases name the one `description` concept: the operator report gives its output columns as `ColumnDescription`; operators' `OperatorDescription` lists no output columns today (operators api.txt), so first check that an operator's output columns are fixed by its description alone; if they are not, stop and report, do not invent a field
 ```
 
 $CONTRACTS = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts. Moves and tests are written to the recommendations; decisions 1 and 2 are settled by the review (sheet section 10).

@@ -787,6 +787,7 @@ CROSSED: per file
    project-layout tables would have to happen in lint's callback, outside this crate. What we get: `scan(ScanFile)` with the
    file's identity and bytes; this crate asks the language once per file (row 24) and keeps "one file" whole. **Recommend: `scan`
    lends the file**, through whatever single lent-file shape the language sheet settles (`NumberedFile` today).
+   Accepted 29 Nov (owner: accept all picks for now): `execute` asks the language for the file itself; "one file" stays in one crate.
 2. **No binding in `open` (the frozen set).** Example: every shard of `dispatch` runs `bind` for every binding and merges a
    new shared plan (`check_session.rs:952-990`), interning into its own `Run`. Why: that is perf row 13's lost prep (1.637 s
    against 0.351 s; ten cores 3.62 -> 1.38 CPU-s) and row 20's plan built per shard. What we get: `open(&Programs, ..)` with no
@@ -795,6 +796,7 @@ CROSSED: per file
    request data: numbering the request's host tables into the worker's store (`ScanFile.hosted`), as the programs sheet
    assigns to execute. **Recommend: as drafted.** Check when the programs sheet is agreed: `Programs` frozen, `Send + Sync`,
    no `Rc`, symbols frozen with it.
+   Accepted 29 Nov (owner: accept all picks for now): no binding when a worker opens: the prepared rules are frozen and only read; binding and the reader plan are programs' load, once.
 3. **Where cross-file data crosses a file.** Example: `visit` writes into `World` itself (`contribute`, `:1563`;
    `insert_empty`, `:1526`; `world.unavailable`, `:1502-1506`) and calls `Layout::slice` (`:1426`). Why: project is above
    execute, so execute cannot name project's types; and a file must neither write the cross-file state nor reach into it.
@@ -807,6 +809,7 @@ CROSSED: per file
    crates; (b) whoever builds the population once per request lends each file its slice through `ProjectTables`, declared
    here. **Recommend (b)**, with project implementing the port, so one crate builds one population; the alternative of moving
    the two ports down into domain/plan puts run-time tables in a domain crate that has no store.
+   Accepted 29 Nov (owner: accept all picks for now): `project` gives each file its share of the cross-file data, through `ProjectTables`.
 4. **One per-file fill behind two fact ports.** Example: the tip's content screen fills facts through a closure
    (`contents.excludes(.., |out| ..)`, `:1175`) and the steps through the executor's `Provider` (`packet.rs:471`), sharing one
    `Lazy` per file (`packet.rs:35`). The screen sheet drafts its own port, `ScreenFile` (`column_into`, `rows_known`, `words`, `any_word`,
@@ -816,6 +819,7 @@ CROSSED: per file
    second reuses. **Recommend: keep the two ports as drafted** (the screen's asks things a kernel never does: `rows_known`
    without filling, the certified projections) **and require one cache behind them**, with a seam test that a relation is
    filled at most once per file whichever side reads first.
+   Accepted 29 Nov (owner: accept all picks for now): two ports, one cache behind them, with a test that a relation is filled at most once per file.
 5. **Answers as store tables, not packed rows.** Example: the tip hands up `Reported { rows: Vec<answer::Row> }` with `Row {
    layout: Arc<Layout>, words: Box<[u64]>, place }` and a shared `Arc<RwLock<Words>>` dictionary (`answer.rs:18, 101`). Why:
    `Box<[u64]>` is a layout word, and the lock is shared by every worker. What we get: `RuleAnswer::Rows { table: S::Table }`
@@ -832,6 +836,7 @@ CROSSED: per file
    moving the two ports down into a domain crate that has no store, or a port per edge. What we get: the drafts as
    written, acyclic (screen < execute < project). **Recommend (the review's first option): ratify "same-layer imports
    allowed when acyclic" and write it into PLAN section 4.**
+   Accepted 29 Nov (owner: accept all picks for now): same-layer imports are allowed when there is no loop (`execute` calls `screen`; `project` reads `execute`'s output), written into the plan's import rules.
 7. **Main's observer port: not carried.** Example: `ObserverPort { fed, totals, handed, handovers }`
    (`execution_runtime/src/outbound/observer/interface.rs:25` on main, ledger row 85), set by core's lint use case
    (`use_case.rs:170`, `counting`) and read by counting tests; the tip has no reader of per-step fed rows or per-file
@@ -840,6 +845,7 @@ CROSSED: per file
    `ScanCounters` (drafted) and the per-step fed rows go; (b) `ScanCounters` gains a per-rule, per-step count, written
    only under `bench-hooks`. `DigestPort` (row 79) is not in question: its job, a digest for the kept cache, is
    `ryo_cache::KeyWriter`. **Recommend (a).**
+   Accepted 29 Nov (owner: accept all picks for now): main's per-step observer is dropped; per-file counts are kept in `ScanCounters`.
 8. **[ADV] Who holds the worker's store while a file runs.** Example: operators draft `FileBuffers::new(S)` (the store
    moves in) and `run(.., &mut FileBuffers<S>, &mut impl PlanInputs, ..)` with `PlanInputs::facts(&self, ..)`; the
    language fills into `&mut dyn TableFill`, i.e. a writer of that same store; and this crate must also write answer and
@@ -851,6 +857,7 @@ CROSSED: per file
    returning a table handle the kernel reads through `S::read`), so the fill writes into the one store; (b) a second store
    handle per worker for facts only, which divides the pool budget and makes tables cross stores. **Recommend (a)**; it is
    the `PlanInputs::fill` the operators listing's own comment on `run` already names but does not list.
+   Accepted 29 Nov (owner: accept all picks for now): one memory pool per worker, lent back and forth between running a rule and filling facts.
 9. The scan use case holds the screen and the run as type parameters, against Tastemaker's `use-case-ports` (a use case holds each collaborator as `Arc<dyn ..Port>`). Settled 28 Nov (DI, bead .114): **generic ports, per PATTERN.md** (rule 3: collaborators injected at `new` as generic parameters; this one, holding screen's service, takes one environment `ScanUseCaseImpl<E: ScanEnv>` with the store factory in it). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112), and perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it. [changed: CONSIST 28 Nov: numbered here so every decision has one number, DECISIONS.md]
 
 ## 11. Not checked

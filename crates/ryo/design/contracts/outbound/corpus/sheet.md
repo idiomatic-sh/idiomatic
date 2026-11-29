@@ -544,15 +544,18 @@ CROSSED: per file
    stricter rule holds. **Recommend (the review's B10 first option): ratify "same-layer imports allowed when acyclic",
    write it into PLAN section 4, and take A as drafted.** If the owner removes the edge instead, B, which needs the
    relations sheet to take the five words. (The first draft picked B; it changed to follow B10.)
+   Accepted 29 Nov (owner: accept all picks for now): `corpus` imports `language`: one outbound crate may import another when there is no loop, written into the plan.
 2. **One path-glob implementation, with `select`.** Example: the SDK compiles path globs with its own `globset`
    (`PathFilter::compile`, `call_cache.rs:19`) while `MatchingPort::compile` has no caller and makes every path a
    `dyn Matching` call. Why: two implementations of one concept, and the fast one is private to the SDK. What we get: one
    `PathGlobsUseCase` with the literal probe and the prefix ranges, the SDK free of `globset`, `MatchingPort`,
    `GlobsMatcher`, `Matching`, `Hits` gone. **My pick: yes**, with the scan-equality case table first.
+   Accepted 29 Nov (owner: accept all picks for now): one path-glob implementation, the SDK's fast one, with `select` added, the scan-equality tests first.
 3. **No content key in `FileVersion`.** Example: Appendix A's `FileVersion { bytes, stamp, content: Key }`; the store hashes
    with blake3 (`request_answers.rs:265`) and row 10 measured per-request hashing at +600 M instructions, unjustified. Why:
    a key computed on every read is paid by runs that keep nothing. (A) no key: the corpus gives identity and bytes, the
    cache hashes what it keeps (drafted). (B) the corpus computes the key on every read. **My pick: A.**
+   Accepted 29 Nov (owner: accept all picks for now): a read computes no content hash: the corpus gives identity and bytes, the cache hashes only what it keeps.
 4. **Restore the memory adapter and the corpus fake.** Example: `pub fn memory(` (corpus/factory.rs:20) and `pub struct CorpusFake {` (fixtures/fake.rs:14), deleted in `f2d1845a4f` and `35b6eaf0cf`
    because nothing called them. Why: your rule (27 Nov) that a designed contract is not dropped for having no caller; and the
    tip's `Corpus::Given` and `Authority::Given` re-implement it inside the executor (`Source::provided`, `Authority::observe`'s
@@ -560,6 +563,7 @@ CROSSED: per file
    unstable-read test) and a bench variant back. **My pick: restore.** [ADV] The same rule covers main's `MatchingFake`,
    which the first draft dropped because "the globs have one implementation": restored as `fixtures::fake::PathGlobsFake`
    with its one test.
+   Accepted 29 Nov (owner: accept all picks for now): the memory adapter, the corpus fake and the globs fake are restored.
 5. **A read checks stability with one `fstat`.** Example: main stamps before and after every read
    (`adapter.rs:285`, `:296`) and reads an unstable file twice; the tip does neither. Why: correctness (a file rewritten
    mid-read is not any version of it) against a syscall per file (row 51's measure). [ADV] A listed file has no inventory
@@ -567,6 +571,7 @@ CROSSED: per file
    catches a file that grew or shrank) and against the entry's stamp only when there is one (walked or `stat`ed: also
    catches a same-size rewrite). (A) that (drafted); (B) main's before-and-after pair, one more `fstat` per file, which also
    catches a same-size rewrite of a listed file. **My pick: A**; B undoes part of row 51.
+   Accepted 29 Nov (owner: accept all picks for now): one `fstat` per read.
 6. **[ADV] One corpus value per root and given files, per call; the listing an argument of `inventory`.** Example: the tip
    gives every request of one call over the same root and overlay one root id and one `Environment`
    (`let root = if let Some(id) = self.versions.get(&*key).cloned() {` (session/entry.rs:439)), with one disk memo
@@ -588,6 +593,7 @@ pub observations: std::sync::Mutex<(usize, BTreeMap<std::path::PathBuf, l::Obser
 let _ = self.observation_epoch.fetch_add(1, Ordering::Relaxed);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:375
 corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/core/src/inbound/use_cases/check/use_case.rs:584
 ```
+   Accepted 29 Nov (owner: accept all picks for now): one corpus value per root per call, the listing passed to `inventory`.
 
 ## 11. Not checked
 - **The syscall arithmetic.** [ADV] With no stat in a listed inventory, the draft's stats are the tip's by construction

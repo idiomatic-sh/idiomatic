@@ -88,21 +88,29 @@ pub use ryo_ryoql::{RyoQlQuery, Attribution, ..}; pub use ryo_plan::RuleId; // .
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. Re-export the lower crates' types, or keep SDK copies kept in step by mapping code (about 700 lines today)?
    **Re-export**: one definition each and the mapping goes; the cost is that a change in `lint` is an SDK version change.
+   Accepted 29 Nov (owner: accept all picks for now): the SDK re-exports the lower crates' types; the mapping code goes.
 2. Keep `From<Arc<rayon::ThreadPool>> for WorkerPool`? It puts a `rayon` type in the public API, but lets Tastemaker
    run the linter on its own pool. TM 28 Nov (Tastemaker's `no-sync-in-public-api`, `client-at-adapter`): **drop it and add
    `WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount)`**: Tastemaker builds `rayon_over(pool)` in its own composition, so still one
    pool in one process, and no `rayon` type in the SDK.
+   Accepted 29 Nov (owner: accept all picks for now): `From<Arc<rayon::ThreadPool>> for WorkerPool` is dropped; `WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount)` is added.
 3. The corpus is per request. Settled by review B7: **lint takes a corpus factory**, called per request.
 4. What `ryo::languages` keeps. **Three names (`LanguageConnection`, `LanguageName`, `Recognition`)**; `reads` and
    `skipped` become public methods of the language crate's `Languages`, and the benchmark asks a language through it.
+   Accepted 29 Nov (owner: accept all picks for now): `ryo::languages` keeps three names (`LanguageConnection`, `LanguageName`, `Recognition`); `reads` and `skipped` become methods of the language crate's `Languages`.
 5. One home for query text and the checked names. **ryoql defines `RyoQlQuery` and the catalog types; plan's `RuleId` and corpus' `Glob` get private fields with checked construction.**
+   Accepted 29 Nov (owner: accept all picks for now): ryoql defines `RyoQlQuery` and the catalog types; plan's `RuleId` and corpus' `Glob` get private fields with checked construction.
 6. Eight public names (`ColumnName`, `CellKind`, `RowCount`, `ByteSpan`, ..) belong to `table`. **Keep them in
    `table`** (its contract passed its measurement); never SDK copies.
+   Accepted 29 Nov (owner: accept all picks for now): the eight table names stay in `table`; never SDK copies.
 7. The plan lets an edge import inbound crates and the factories it wires, yet a user cannot build a `LintRequest`
    without lower names such as `RuleId`. **Widen the rule: an edge may also re-export the types an inbound request or
    report names.**
+   Accepted 29 Nov (owner: accept all picks for now): the rule is widened: an edge may also re-export the types an inbound request or report names.
 
 ## Callers to update
 

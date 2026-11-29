@@ -447,6 +447,7 @@ CROSSED: per request
    `Rule`, as validate does, so `ryo::linter::CheckError` is not re-exported. **Pick: re-export.** The review confirms
    it for validate (section B, "SDK wins": `ryo::query::{ValidateRequest, ValidateReport, ValidateError}` are
    validate's, `StepCount` plan's).
+   Accepted 29 Nov (owner: accept all picks for now): the SDK re-exports the lower crates' types; the mapping code goes.
 2. **Keep `From<Arc<rayon::ThreadPool>> for WorkerPool`?** Example: Tastemaker builds the linter over its own pool
    (`adapter.rs:75`), so one pool serves the whole check. Why: it puts a rayon type in the SDK's public API (the
    scheduler sheet flags it), so a rayon major version is an SDK major version. What we get by keeping it: one pool
@@ -455,6 +456,7 @@ CROSSED: per request
    and no `dyn`; that cannot be written (`rayon_over` returns an opaque type), so `WorkerPool` keeps the tip's
    `Arc<dyn SchedulerPort>` and both `From`s stay as the tip has them. The review records this as your call
    (section C, sdk row); the draft is written with it kept.
+   Accepted 29 Nov (owner: accept all picks for now): `From<Arc<rayon::ThreadPool>> for WorkerPool` is dropped; `WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount)` is added.
 3. **The corpus is per request; lint's `LintParts` takes one.** Example: `ryo_corpus::factory::ignore(RootPath,
    CorpusListing, Vec<CorpusFile>, SkippedDirectories)` needs the request's root, listing and given files, and main
    built it inside the per-call composition (`composition.rs:103`); the drafted `LintParts { corpus: Co, .. }` is fixed
@@ -475,6 +477,7 @@ CROSSED: per request
    **Pick: `reads` and `skipped` become public methods of `ryo_language::Languages`** (Made 28 Nov: on the language
    listing); `SourcePath` and `PrimaryFileRole` are not re-exported, and the benchmark asks `LanguageConnection` through
    a method the language sheet names, or depends on the language contract as a tool may.**
+   Accepted 29 Nov (owner: accept all picks for now): `ryo::languages` keeps three names (`LanguageConnection`, `LanguageName`, `Recognition`); `reads` and `skipped` become methods of the language crate's `Languages`.
 5. **One home for query text and for the checked names.** Example: `RyoQlQuery::try_from`, `RyoQlQuery::with_modules`,
    `QueryModuleCatalog::try_new` and `QueryModuleSource::try_new` are called by all three linter benchmarks, the lint
    images, the command line and Tastemaker; the ryoql listing has `QueryBundle` opaque with no constructor and no
@@ -486,6 +489,7 @@ CROSSED: per request
    `Glob` get private fields with `TryFrom<&str>` and their schema errors (changes for three sheets).** In the review
    round the ryoql listing defines `RyoQlQuery` and the catalog types, plan's `RuleId` and corpus' `Glob` have private
    fields, and both schema errors are listed; read only at their defining lines.
+   Accepted 29 Nov (owner: accept all picks for now): ryoql defines `RyoQlQuery` and the catalog types; plan's `RuleId` and corpus' `Glob` get private fields with checked construction.
 6. **(ADV) The SDK's eight UNPROVEN names, now that the table spike failed.** Example: `ryo::linter::ColumnName`,
    `CellKind`, `ryo::query::RowCount` and the `ByteSpan` inside `Cell::Span` are `ryo_table`'s (`FindingColumn.name`,
    `ObservationColumn.kind`, `RunReport.total`). Why it matters: the spike (variant B +0.49% dagster against +0.2%)
@@ -494,6 +498,7 @@ CROSSED: per request
    SDK names on an unagreed crate. What we get: one home for each name whatever the reader becomes. **Pick: keep the
    four vocabulary types in `ryo_table` even if its read contract is reshaped; if the crate itself goes, they move to
    `ryo_relations` (whose `host_cell_kind` already answers `CellKind`), never back to SDK copies.**
+   Accepted 29 Nov (owner: accept all picks for now): the eight table names stay in `table`; never SDK copies.
 
 7. **(SYS) The edges row: may an edge re-export the lower types its inbound requests and reports name?** Example: PLAN
    Appendix A section 2 allows an edge "inbound, plus the factories of the crates they compose", yet `ryo::linter`
@@ -503,6 +508,7 @@ CROSSED: per request
    removed. What we get: one definition per concept, the user-facing names unchanged. Pick: **widen the row to
    "inbound, the factories of the crates they compose, and re-exports of the types an inbound request or report
    names"**; `check-graph.py` already allows it.
+   Accepted 29 Nov (owner: accept all picks for now): the rule is widened: an edge may also re-export the types an inbound request or report names.
 
 ## 11. Not checked
 - **Cross-sheet names** (check-types.py's "defined nowhere" pass, run at the end of this revision): every type this

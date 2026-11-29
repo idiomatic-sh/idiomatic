@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
@@ -69,10 +69,10 @@ SHEET: build/ports/stage2/contracts/domain/plan/{sheet.md, api.txt, moves.tsv, t
    compute the cut from a run (exec.schema) instead of OperatorCatalog::shape; add a per-call read to operators for the cut; change a
    refusal text; import language, matching or values; hold Compare, Catalog or OperatorCatalog as `dyn`.
 
-BLOCKED ON OWNER: DECISIONS.md 7.1 (the cut is the plan's, PlannedRule.cut, with operators' OperatorCatalog::shape; partition/ and demand.rs rows)
-BLOCKED ON OWNER: DECISIONS.md 7.3 (plan answers steps, headings or the refusal through judge; inbound/validate assembles the report)
-BLOCKED ON OWNER: DECISIONS.md 7.5 (restate main's 20 kind rows and 8 cut rows, write the cut test; main's optimizer tests recorded as not carried)
-BLOCKED ON OWNER: DECISIONS.md 7.7 (design A: computed columns typed and checking continues; up to 694 + 13 oracle mutant rows change)
+DECIDED: DECISIONS.md 7.1, accepted 29 Nov (owner: accept all picks for now): the cut is the plan's, PlannedRule.cut, with operators' OperatorCatalog::shape; partition/ and demand.rs rows
+DECIDED: DECISIONS.md 7.3, accepted 29 Nov (owner: accept all picks for now): plan answers steps, headings or the refusal through judge; inbound/validate assembles the report
+DECIDED: DECISIONS.md 7.5, accepted 29 Nov (owner: accept all picks for now): restate main's 20 kind rows and 8 cut rows, write the cut test; main's optimizer tests recorded as not carried
+DECIDED: DECISIONS.md 7.7, accepted 29 Nov (owner: accept all picks for now): design A: computed columns typed and checking continues; up to 694 + 13 oracle mutant rows change
 Not blocking: sheet decisions 4 (one pack plan, settled by review B4) and 6 ((a), made 28 Nov). Sheet decision 2 now keeps
 argument reading in plan (design-ryoql-lowering.md decision C, sheet 5g; CONSIST 28 Nov).
 ```

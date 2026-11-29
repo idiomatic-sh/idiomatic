@@ -94,15 +94,22 @@ Private now: 9 items leave the public surface, among them those this page showed
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. Where does each operator's "can this produce rows" meaning live? **In the operators crate (`Gate` and the step
    summary); the screen keeps only its language-aware part**, so a new operator is screened from its own folder.
+   Accepted 29 Nov (owner: accept all picks for now): each operator's "can this produce rows" lives in operators (`Gate`, the step summary); the screen keeps only its language-aware part.
 2. May the screen answer a rule itself ("exactly these nodes") rather than only filter? Made 28 Nov (owner: make it now): **yes, keep it**,
    with the missing test that its rows equal the evaluated rows written in the same landing.
 3. Prepare once per language and share it across workers, rather than once per worker? **Yes.**
+   Accepted 29 Nov (owner: accept all picks for now): prepare once per language and share it across workers.
 4. One `screen` call per file with fills on demand, rather than two calls with a fill in between? **One call.**
+   Accepted 29 Nov (owner: accept all picks for now): one `screen` call per file, fills on demand.
 5. "Does this rule apply to this file at all" (rejected syntax): **stays in `execute`**, not here.
+   Accepted 29 Nov (owner: accept all picks for now): "does this rule apply to this file at all" stays in `execute`.
 6. May crates in the same layer import each other when there's no loop (`execute` calls `screen`)? **Yes**, written
    into the plan's import rules.
+   Accepted 29 Nov (owner: accept all picks for now): same-layer imports are allowed when there is no loop (`execute` calls `screen`), written into the plan's import rules.
 
 ## Callers to update
 

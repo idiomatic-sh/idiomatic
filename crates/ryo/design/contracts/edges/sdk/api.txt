@@ -213,7 +213,7 @@ pub use ryo::relation::UnknownName = ryo_relations::UnknownName  [changed: ADV: 
 # ryo_table::{CellKind, ColumnName, RowCount, ByteSpan}                                                       domain/table
 # ryo_screen::inbound::use_cases::{prepare_screens::use_case::PrepareScreensUseCaseImpl, screen::use_case::ScreenUseCaseImpl};
 # ryo_execute::{inbound::use_cases::scan::use_case::ScanUseCaseImpl, ProviderFault};
-# ryo_project::inbound::use_cases::{project_population::use_case::ProjectPopulationUseCaseImpl, receive::use_case::ReceiveUseCaseImpl,
+# ryo_cross_file::inbound::use_cases::{project_population::use_case::ProjectPopulationUseCaseImpl, receive::use_case::ReceiveUseCaseImpl,
 #   cross_file::use_case::CrossFileUseCaseImpl}                                                              application/*
 # ryo_language::{Languages, LanguageConnection, Recognition, ProjectSearchScope, FilePath, RootPath, LanguagePort, SkippedDirectory,
 #   outbound::language::factory::linked}; Languages::{reads, skipped}                                         outbound/language

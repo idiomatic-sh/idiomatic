@@ -810,12 +810,14 @@ CROSSED: per step
    when rows became columns; `dyn` on the hot path costs a call per kernel input. What we get: the same five
    arguments as main, no layout, tables released on the worker that made them. Pick: generic (`S: Tables`) and
    `FileBuffers::new(store)`.
+   Accepted 29 Nov (owner: accept all picks for now): `run` is generic over the store (`Run<S>`); the store lives in the worker's `FileBuffers`, opened from the injected factory.
 2. **The two calls are the contract; screening, shape and needs are reads of the plan, not more calls.** Example:
    the tip computes a node's columns in `Exec::schema` (`:1348`) and its screening in `Builder::step`
    (`pair_summary.rs:1335`), each a second switch. Why: "i thought we had a simple contract?". What we get: one
    operator definition; `screen` and `execute` read `PreparedProgram::{summary, gate, shape, demands}` decided once at
    load. The language-aware part of screening stays in `screen`. Pick: this, plus `OperatorCatalog` (moved, 2
    methods, plus `shape` for the plan's cut) and `Compare` (1 method, for ryoql's kind check) as reads that execute nothing.
+   Accepted 29 Nov (owner: accept all picks for now): the two calls are the whole contract; shape, gate and screening are reads of `PreparedProgram`, with `OperatorCatalog` and one compare call beside them.
 3. **The name of the first call beside a crate called `plan`.** Example: main's `PlanUseCase::plan` (`plan/interface.rs:39`)
    makes a `PhysicalPlan` out of what the `plan` crate made. Why: two "plans" for two things. What we get: no
    ambiguity in imports and logs. Pick: rename to `PrepareUseCase::prepare` (and `PhysicalPlan` to `PreparedProgram`).
@@ -835,6 +837,7 @@ CROSSED: per step
    `OperatorsItem`; `RowCells`, `ValueTexts`, `CanonicalTexts` are `TableRead` and `Resources::symbols()` (ledger rows
    58-63, api.txt `# NO LONGER PUBLIC`); its two missing fault cases are added here. If you want `derived` kept as its
    own contract instead, it sits beside operators in domain and the three operators call it.
+   Accepted 29 Nov (owner: accept all picks for now): the `derived` crate is folded into closure, cycles, ordered_dfs and ordered_match, its three promises carried as tests; the fault gets two typed cases.
 5. **Operators do not import `relations`.** Example: main's `PlanInputs::facts(relation: Relation)` and main deciding
    "is this the tree?" from the catalog; the tip's `Native::{Tree, Child, Location, Token, Fact}` (`finish.rs:540`).
    Why: "why do operators depend on rewlations idgi". What we get: `plan` numbers relations (`RelationInput`) and says
@@ -852,6 +855,7 @@ CROSSED: per step
    input). Made 28 Nov (owner: make it now; system review O3): **replaced**: `roots` and `Candidates` are under
    `# NO LONGER PUBLIC` with that fate, and project's `Candidates(&[])` no-op is gone.
 7. `RewritesItem` (main's plan-time rewrites), which the domain design does not place: **`prepare/collections/rewrites/`**, the concept that runs them. [changed: CONSIST 28 Nov: numbered here so every decision has one number, DECISIONS.md]
+   Accepted 29 Nov (owner: accept all picks for now): `RewritesItem` lives at `prepare/collections/rewrites/`.
 
 ## 11. Not checked
 - The argument structs' fields: names only; the 37 tip types are said to move unchanged, not compared field by field

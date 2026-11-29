@@ -521,6 +521,7 @@ CROSSED: per request
    cannot sit behind a port without the driver's types, it is a second path (five points: one path), and it is the
    cause of row 2's 100x store. What we get: 2,949 lines go; one cache; benchmarks that used `retained` lose that mode.
    What we lose: its warm figure (Django 32 ms against K's 87 ms) unless decision 3 recovers it. **My pick: drop.**
+   Accepted 29 Nov (owner: accept all picks for now): the whole-session store is dropped: one store.
 2. **Who makes the build identity, and from what.** Example: main's edge passes `CARGO_PKG_NAME` and version
    (`cli/src/resources.rs:85-87`: a rebuild without a version bump reuses old records); the tip reads the executable's
    build id or hashes the whole executable inside the store (`stored.rs:446-455`); K hashes the version, the
@@ -532,18 +533,21 @@ CROSSED: per request
    can exceed fastapi's whole 23 ms warm run. Recommend: require the build id (the workspace's link arguments emit it;
    the gate fails a binary without one), keep the fallback only for a host that strips it, and time the warm cell with
    the identity in (decision 6).
+   Accepted 29 Nov (owner: accept all picks for now): the edge makes the build identity once, from the binary's build id (a hash of the binary only if a host strips the id), handed to `file`.
 3. **An unchanged rerun replays the cross-file rules too. Taken into the draft by review B6 (section 5b'), no longer
    optional; kept here so the project sheet's references hold.** Example: K runs the non-file-local rules on every rerun
    (`kept.rs:122`), so Django's warm run is 87 ms against the 32 ms bar. If every file key of a scope hits and the
    observed project files are current, those rules' inputs are unchanged, so their last answers can be replayed from
    `KeptScope.whole`. Why: it is row 14's "a full hit prepares nothing". What we get: no port change (one record more per
    scope); unmeasured. **My pick: yes, with a K-style test that a rerun after an edit of any file runs them again.**
+   Accepted 29 Nov (owner: accept all picks for now): an unchanged rerun also replays the cross-file rules, with a test that editing any one file reruns them all.
 4. **Records are bytes the cache frames; their contents are lint's.** Example: K's `write_answer` writes a `Finding`
    (`kept.rs:568`), the SDK's type, which outbound may not import. Alternatives: move a finding's vocabulary down to a
    domain crate so the cache can type its records; or make the port generic over a record type lint supplies. Why: typed
    records would hold "no plan or column is kept" by the compiler; bytes hold it by K's test
    `the_store_holds_the_findings_and_no_session` and by the store size in the bar table. What we get with bytes: no Ryo
    import and a port that does not change when lint's report does. **My pick: bytes, with that test carried.**
+   Accepted 29 Nov (owner: accept all picks for now): records are plain bytes the cache frames; `lint` decides what they say; a test that the store holds findings and nothing else.
 5. **Confirm, from the cache side, that no file's cross-file contribution is kept** (the project sheet's decision 3).
    Example: the tip's frontier blocks are 48.9 of fastapi's 53 MB (bead) and they are what made one edit cheap to
    replay. Why: keeping them breaks the 2.48 MB store bar; not keeping them leaves one edit at K's 475 ms on Django

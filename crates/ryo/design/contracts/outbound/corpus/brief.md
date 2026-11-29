@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
@@ -49,10 +49,10 @@ SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.ts
    PlatformPath, NativeSeparator, with_separator or separator public; expose an adapter type; put the FileProject bridge here (language
    may not import corpus); keep the selection memo here (lint's); add a public item or an Option.
 
-BLOCKED ON OWNER: DECISIONS.md 15.1 (corpus imports language: same-layer imports allowed when acyclic)
-BLOCKED ON OWNER: DECISIONS.md 15.2 (one path-glob implementation, the SDK's, with select)
-BLOCKED ON OWNER: DECISIONS.md 15.3 (no content key in FileVersion; the cache hashes)
-BLOCKED ON OWNER: DECISIONS.md 15.4 (restore the memory adapter, the corpus fake and the globs fake)
-BLOCKED ON OWNER: DECISIONS.md 15.5 (one fstat per read)
-BLOCKED ON OWNER: DECISIONS.md 15.6 (one corpus value per root per call; the listing an argument of inventory)
+DECIDED: DECISIONS.md 15.1, accepted 29 Nov (owner: accept all picks for now): corpus imports language: same-layer imports allowed when acyclic
+DECIDED: DECISIONS.md 15.2, accepted 29 Nov (owner: accept all picks for now): one path-glob implementation, the SDK's, with select
+DECIDED: DECISIONS.md 15.3, accepted 29 Nov (owner: accept all picks for now): no content key in FileVersion; the cache hashes
+DECIDED: DECISIONS.md 15.4, accepted 29 Nov (owner: accept all picks for now): restore the memory adapter, the corpus fake and the globs fake
+DECIDED: DECISIONS.md 15.5, accepted 29 Nov (owner: accept all picks for now): one fstat per read
+DECIDED: DECISIONS.md 15.6, accepted 29 Nov (owner: accept all picks for now): one corpus value per root per call; the listing an argument of inventory
 ```

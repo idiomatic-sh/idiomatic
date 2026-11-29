@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-screen   (package idiomatic-sh-ryo-screen, library ryo_screen)
@@ -63,9 +63,9 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-screen   (package idiomati
 8. DO NOT: add a public item or change a line of api.txt; take a dictionary, a store or a `FileFacts` in any call;
    copy a column out of the store; prepare anything per worker or per file; read `host_columns`, `Layout` or a
    language crate; decide rule applicability (execute's); add a verify call after `Verdict`; remove a contract.
-BLOCKED ON OWNER: DECISIONS.md 9.1 (the operator's part of screening read from operators' `Gate`/`StepSummary` and each node's `call`/`inputs`, the language-aware part kept here; built as picked)
-BLOCKED ON OWNER: DECISIONS.md 9.3 (one `Screens` per language per request set, shared by every worker; built as picked)
-BLOCKED ON OWNER: DECISIONS.md 9.4 (one `screen` call per file, fills through `ScreenFile::facts`; built as picked)
-BLOCKED ON OWNER: DECISIONS.md 9.5 (rule applicability stays in execute; built as picked: no applicability here)
-BLOCKED ON OWNER: DECISIONS.md 9.6 (same-layer imports when acyclic: execute imports this crate; nothing to build here, the edge is execute's)
+DECIDED: DECISIONS.md 9.1, accepted 29 Nov (owner: accept all picks for now): the operator's part of screening read from operators' `Gate`/`StepSummary` and each node's `call`/`inputs`, the language-aware part kept here; built as picked
+DECIDED: DECISIONS.md 9.3, accepted 29 Nov (owner: accept all picks for now): one `Screens` per language per request set, shared by every worker; built as picked
+DECIDED: DECISIONS.md 9.4, accepted 29 Nov (owner: accept all picks for now): one `screen` call per file, fills through `ScreenFile::facts`; built as picked
+DECIDED: DECISIONS.md 9.5, accepted 29 Nov (owner: accept all picks for now): rule applicability stays in execute; built as picked: no applicability here
+DECIDED: DECISIONS.md 9.6, accepted 29 Nov (owner: accept all picks for now): same-layer imports when acyclic: execute imports this crate; nothing to build here, the edge is execute's
 ```

@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
@@ -52,9 +52,9 @@ SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv
    walk the tree into a scope key; make the build identity inside the crate; write on an unchanged keep; import a Ryo crate; add a
    public item or an Option.
 
-BLOCKED ON OWNER: DECISIONS.md 14.1 (drop the whole-session store rather than keep it under bench-hooks)
-BLOCKED ON OWNER: DECISIONS.md 14.2 (the edge makes the build identity once, build id else blake3 of the executable)
-BLOCKED ON OWNER: DECISIONS.md 14.3 (a full scope hit replays the cross-file rules; taken into the draft by review B6, not yet agreed)
-BLOCKED ON OWNER: DECISIONS.md 14.4 (records are bytes the cache frames)
+DECIDED: DECISIONS.md 14.1, accepted 29 Nov (owner: accept all picks for now): drop the whole-session store rather than keep it under bench-hooks
+DECIDED: DECISIONS.md 14.2, accepted 29 Nov (owner: accept all picks for now): the edge makes the build identity once, build id else blake3 of the executable
+DECIDED: DECISIONS.md 14.3, accepted 29 Nov (owner: accept all picks for now): a full scope hit replays the cross-file rules; taken into the draft by review B6, now agreed; write the test that editing any one file reruns them all
+DECIDED: DECISIONS.md 14.4, accepted 29 Nov (owner: accept all picks for now): records are bytes the cache frames
 Not blocking: 14.5 made 28 Nov; 14.6 is the gate cell of line 5.
 ```

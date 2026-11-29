@@ -600,6 +600,7 @@ CROSSED: per request
    get: lint owns only lint's words (request, rule, report, finding, place, unread, its error); the SDK re-exports them
    and the domain ones. Cost: the SDK's surface changes names it re-exports (the owner allowed breaking changes); plan's
    `RuleId` must gain the SDK's non-blank check (`RuleId::try_from`, a private field). **Recommend: yes, as drafted.**
+   Accepted 29 Nov (owner: accept all picks for now): one definition per request word, in its owner; lint keeps only lint's own words.
 2. **`query run`'s rows answer, and where its table is shaped.** Example: `rows::answer(linter, request, limit, memory)`
    (rows.rs:29) is crate-private to the SDK by an earlier decision ("no hidden Linter method, no hidden LintReport
    field", `2bde413a94`), the SDK's `query::run` then shapes the table (entry.rs:20-106, about 85 lines), and the command
@@ -612,6 +613,7 @@ CROSSED: per request
    AnswerShape` field on `LintRequest` (visible to every SDK user), or `query run` as its own inbound crate (a fourth
    inbound crate the tree does not have). **Recommend: the `rows` method answering the finished table, memory handed to
    the call (review B8).**
+   Accepted 29 Nov (owner: accept all picks for now): a second call, `rows`, returns the finished table, with the memory budget passed to that call only.
 3. **The whole-call memo.** Example: `completed_calls` keeps up to 128 small reports per pool and answers an identical
    later call from memory (entry.rs:103, 529-556); row 10 measured +600 M instructions of hashing for 205 reused calls out
    of 46,831. Why: it is a second cache beside the kept store, keyed by its own `CallKey`. What we get by dropping it: one
@@ -632,6 +634,7 @@ CROSSED: per request
    owner-thread requirement (ADV 28 Nov). The scheduler drops `on_owner` in this build (review
    B5): lint never calls it, and the case it was added for (nested rayon jobs) is a seam test here (section 6).
    **Recommend: as drafted; nothing of it public.**
+   Accepted 29 Nov (owner: accept all picks for now): kept answers live in the cache; lint privately keeps the last prepared rules and glob matchers behind a short lock; no thread-local session.
 5. **Fates of main's contracts lint no longer calls.** Examples: `OpenUseCase` (main open/interface.rs:7; deleted at
    `35b6eaf0cf` on "nothing calls it"), `RowSinkPort` (main row_sink/interface.rs:10; at the tip implemented and called
    only by the command line), core's second type family (read only by the command line's `remedy.rs:71` and test
@@ -642,6 +645,7 @@ CROSSED: per request
    table it limits (review B8); `FindingCoordinates` to domain/tree as `ryo_tree::Locate` [changed: CONSIST 28 Nov: execute and project both locate, so the code has one home below them];
    core's second family deleted with `core`. **Recommend: as listed; `OpenUseCase` needs your yes because it is a designed
    use case being folded, not moved.**
+   Accepted 29 Nov (owner: accept all picks for now): as listed: `OpenUseCase` folds into lint, the row writer goes to the command line, the line/column helper to `execute`.
 6. **The warm-rerun cell (review B6; the owner decides on the measurement).** Example: build 139 answers a Django warm
    rerun in 32 ms because the whole session is kept (row 14); the cache draft drops that store, and K's findings-only
    store gives 87 ms (cache sheet.md:429, 441). Lint's step 2 answers a full hit before `load`, but for a request with

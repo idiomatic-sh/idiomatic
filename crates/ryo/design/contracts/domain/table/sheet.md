@@ -657,7 +657,9 @@ one `dyn` is `TableFill`, crossed once per column of a fill. `check-graph.py` co
 ## 10. Decisions for the owner
 1. **Table layout in the interface.** The TIP exposes `cols` publicly; MAIN exposes `cells` publicly.
    Proposal: neither. The store is handed in; the interface is logical only. Example: `executor/src/finish.rs:148`.
+   Accepted 29 Nov (owner: accept all picks for now): no layout in the interface: logical words only (no `cols`, no `cells`); the store is handed in.
 2. **Whether `table` is a crate in domain.** Plan §3.1 says yes, because operators (domain) cannot import the store.
+   Accepted 29 Nov (owner: accept all picks for now): `table` is its own crate in the domain layer, so the kernels in domain never import the store.
 3. **The spike.** The table contract is unproven until the spike passes (+0.2% instructions or less). **ADV:** it
    failed (A +2.213%, B +0.494% on dagster; fastapi not counted). The listing carries B's two changes and the three
    that remove what B left; variant C ran (spike-c.md: -0.068% fastapi, -0.294% dagster against build 139, marked
@@ -688,6 +690,7 @@ one `dyn` is `TableFill`, crossed once per column of a fill. `check-graph.py` co
    every compared row through `cell` (the spike: +0.17 B on dagster); in the store it is today's loop over the layout.
    What we get: one definition of the concept and no per-cell crossing; operators still decide when a step is a set.
    **Recommendation:** take it (applied on the listing), confirmed by variant C.
+   Accepted 29 Nov (owner: accept all picks for now): "rows as a set" is the table's `Tables::distinct`; operators decide when a step is a set.
 
 7. **(SYS) Is the tree a second crate, `domain/tree`?** Example: this listing carried two concepts, the table
    (`Tables`, `TableRead`, `TableWrite`, `TableFill`) and the tree of one file (`TreeRead`, `TreeWrite`, 32 calls and

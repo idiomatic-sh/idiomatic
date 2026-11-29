@@ -91,16 +91,23 @@ fake. Crossed once per request, so this costs nothing.
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. The relation pair keeps the language port though it only lists the catalog. Settled by the review: **keep the port** and its tested failure path.
 2. An operator's written name had no type. **Operators list it (`find`, `word`) and this crate uses `word`**, one lookup instead of describing all.
+   Accepted 29 Nov (owner: accept all picks for now): operators list an operator's written name (`find`, `word`) and this crate uses `word`.
 3. The grammar description (`ryo::query::describe`) stays in `ryoql`, and the SDK keeps building it there.
    **Leave it in `ryoql`**: re-offering it here would define a one-call use case twice.
+   Accepted 29 Nov (owner: accept all picks for now): the grammar description stays in `ryoql`; the SDK keeps building it there.
 4. The relation and operator counts are pinned as literals in four places each (this crate, its feature, the SDK, the
    command line), so adding one relation edits four crates. **Pin each count once, where the list is defined**; here
    the tests compare against the catalog's own length, in the documented order.
+   Accepted 29 Nov (owner: accept all picks for now): each count is pinned once, where its list is defined; this crate's tests compare against the catalog's own length.
 5. The operator use cases are handed the operators' catalog instead of reaching into the old engine for it.
    **Hand it in (`new(catalog)`)**: this crate builds nothing, and a test can pass a fake.
+   Accepted 29 Nov (owner: accept all picks for now): the operator use cases are handed the catalog (`new(catalog)`).
 6. Tastemaker's `hex-cohesion` sees two hexes here: the operator pair (over the operators' catalog) and the relation pair (over the language port) share no port, domain concept or service (row V72). The literal fixes are two crates, or a concept both pairs really use. **One crate; give the operator report its output columns as `ColumnDescription` (the type relation columns already use), so all four use cases name the one `description` concept** (needs operators' `OperatorDescription` to list its output columns; a builder checks it).
+   Accepted 29 Nov (owner: accept all picks for now): one crate; the operator report gives its output columns as `ColumnDescription`, so all four use cases name the one `description` concept.
 
 ## Callers to update
 

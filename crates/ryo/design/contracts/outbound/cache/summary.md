@@ -85,14 +85,20 @@ pub fn discard() -> impl CacheUseCase;
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. The perf branch's whole-session store (the 290 MB one): keep it behind a bench switch, or drop it? **Drop it**:
    one store, 2,949 lines gone. Its 32 ms Django warm run is recovered by decision 3.
+   Accepted 29 Nov (owner: accept all picks for now): the whole-session store is dropped: one store.
 2. Who makes the build identity that stops one build replaying another's findings? **The edge, once, from the
    binary's build id** (hash the binary only if a host strips the id), handed to `file`.
+   Accepted 29 Nov (owner: accept all picks for now): the edge makes the build identity once, from the binary's build id (a hash of the binary only if a host strips the id), handed to `file`.
 3. On an unchanged rerun, also replay the rules that read across files (the small store reruns them every time: 87 ms
    against 32 ms on Django)? **Yes**, with a test that editing any one file reruns them all.
+   Accepted 29 Nov (owner: accept all picks for now): an unchanged rerun also replays the cross-file rules, with a test that editing any one file reruns them all.
 4. Records are plain bytes the cache frames, and `lint` decides what they say. **Bytes**, with the test that the store
    holds findings and nothing else.
+   Accepted 29 Nov (owner: accept all picks for now): records are plain bytes the cache frames; `lint` decides what they say; a test that the store holds findings and nothing else.
 5. Confirm no file's cross-file contribution is kept (keeping them breaks the 2.48 MB size bar; not keeping them leaves
    one edit on Django at 475 ms against 177 ms). Made 28 Nov (owner: make it now): **confirm.** Measured at the
    gate: one edit on Django no more than 2,481 ms against build 139's own 2,469 ms CPU (+0.5%; measured 28 Nov, stub-compile.md; the stage-3 bar is 177 ms; K measured 475 ms).

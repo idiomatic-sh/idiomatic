@@ -372,18 +372,21 @@ CROSSED: per file
    to how a set is handed out then lands here alone (aim 3). Cost: one more public item and a bare `Vec` in a public
    signature (scoper section 2 asks for nominal types in interface modules; `spread` is a service function, not a
    port method). **My pick: yes, public, in `src/application/spread`.**
+   Accepted 29 Nov (owner: accept all picks for now): the "run these jobs, collect answers in order" helper lives here, public, as `spread`.
 3. **Pool sizing moves here from `values`?** Example: `workers_to_start(asked: WorkersAsked, machine:
    MachineWorkers) -> StartedWorkers` (`values/src/domain/runs/service.rs:7`), called by the SDK's composition and
    the command line; `MachineWorkers`, `StartedWorkers` and the scheduler's `WorkerCount` are three `u32` newtypes for
    one count. Why: `values` dissolves and every item needs a home by concept; how many workers run jobs is this
    crate's concept. What we get: one count type; the edge's sizing in the crate whose factory takes it. **My pick:
    move; fold both into `WorkerCount`.**
+   Accepted 29 Nov (owner: accept all picks for now): `workers_to_start` moves here, and the three worker-count types fold into `WorkerCount`.
 4. **Jobs stay `Box<dyn FnMut(JobNumber)>`?** Example: `run`'s first parameter on both sides (`interface.rs:17`).
    The owner's rule asks hot paths to fix the implementation's type at compile time. A generic `run<W: FnMut(JobNumber)
    + Send>(&self, workers: &mut [W], ..)` makes the port not object-safe, so the SDK's public `WorkerPool(Arc<dyn
    SchedulerPort>, WorkerCount)` would need a type parameter or an enum of adapters. The `dyn` here is one indirect
    call per job (per file at most), and d2502dca4 measured the whole route within noise. **My pick: keep main's
    signature; callers bind the port as a generic where they can.**
+   Accepted 29 Nov (owner: accept all picks for now): jobs stay boxed closures.
 5. **The two other scheduling contracts.** Example: the benchmark crate's `SchedulerPort::run_all` (a thread per task,
    because "one that waits for another's result must be given its own worker", `benchmark/.../interface.rs:5`) and
    the Rust language's `pub(crate) JobSchedulingPort` (runs on the caller's pool, `job_scheduling/interface.rs:8`).
@@ -395,6 +398,7 @@ CROSSED: per file
    ```
    fn run(&self, job: &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError>;  @2a207464c:crates/tastemaker/crates/core/src/outbound/scheduler/interface.rs:10 [adv]
    ```
+   Accepted 29 Nov (owner: accept all picks for now): the benchmark crate's and the Rust language's "run these jobs" contracts stay where they are.
 
 6. **Same-layer imports (review B10; the owner decides).** Example: outbound/store names `ryo_scheduler::WorkerCount`
    (`Stores::new(WorkerCount)`, perf row 54): outbound importing outbound, which PLAN section 4 does not list and
@@ -403,6 +407,7 @@ CROSSED: per file
    the scheduler's one count type; the scheduler imports nothing, so no cycle is possible. **The review leaves this to
    you: ratify "same-layer imports allowed when acyclic" in PLAN 4, or remove each edge. This draft is written as if
    ratified; if not, `WorkerCount` moves to a domain crate both may import (needs store: the import line).**
+   Accepted 29 Nov (owner: accept all picks for now): same-layer imports are allowed when there is no loop (the store imports `WorkerCount` from here), written into the plan.
 
 7. **How the SDK names the scheduler it holds (adversarial review A1).** [adv] Example: the SDK draft's `Linter` holds
    `LintUseCaseImpl<.., Sd, ..>` and `WorkerPool` "one concrete scheduler, `rayon_over(..)`" (sdk sheet.md:184-187);
@@ -414,6 +419,7 @@ CROSSED: per file
    but the adapter's type becomes public and the factory rule (factories return `impl Port`) bends. **My pick: (a)**,
    drafted in api.txt; the per-set hop is unmeasurable beside a set's work (d2502dca4 measured the whole `dyn` route
    within noise).
+   Accepted 29 Nov (owner: accept all picks for now): the SDK holds the scheduler as `Arc<dyn SchedulerPort>`; no blanket `Arc<P>` impl, a holder passes `&*pool`.
 
 ## 11. Not checked
 - The Tastemaker check without `on_owner` (lint called on the caller's thread, shards through `spread`): d2502dca4

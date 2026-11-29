@@ -101,18 +101,26 @@ Private now: 1 item leaves the public surface, among them those this page showed
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. Prepare once per lint call, per request, or cache across calls? **Once per call; lint may keep the set for an
    equal next call; no plan cache inside programs.**
+   Accepted 29 Nov (owner: accept all picks for now): prepare once per lint call; lint may keep the set for an equal next call; no plan cache inside programs.
 2. Work out what each rule reads per language at load, or per worker per visit as today (1.637 s against 0.351 s
    on ten workers)? **At load, with the linked languages in the request.**
+   Accepted 29 Nov (owner: accept all picks for now): reads are worked out per language at load, with the linked languages in the request.
 3. One merged plan for the load, or a plan per rule? **One merged plan** (review B4 settles plan's side the same way).
+   Accepted 29 Nov (owner: accept all picks for now): one merged plan for the load.
 4. A rule that observes others names them by rule id, without their text, so each is parsed once (64 ms of Python
    start-up today)? **Yes.**
+   Accepted 29 Nov (owner: accept all picks for now): an observing rule names the rules it observes by rule id, without their text, so each is parsed once.
 5. Who owns the facts a load needs about a language? **programs owns them as data; the language crate answers them
    once, when linked, with this value**, so a language is never described twice.
+   Accepted 29 Nov (owner: accept all picks for now): programs owns a language's load facts as data (`LinkedLanguage`, `Supply`); the language crate answers them once, when linked.
 6. Requests in one call that declare host relations differently? Made 28 Nov (owner: make it now): **merge
    declarations by name; load separately only when one name has two shapes.** Both paths are built.
 7. One plan across module catalogs, so equal steps from two catalogs are one? **Yes: plan lowers every pack into one.**
+   Accepted 29 Nov (owner: accept all picks for now): one plan across module catalogs: plan lowers every pack of the load into one.
 
 ## Callers to update
 

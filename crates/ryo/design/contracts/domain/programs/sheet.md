@@ -556,21 +556,25 @@ CROSSED: per request
    screens across every request of a run. What we get: one frozen set per `Linter::lint` call over the union of its
    rules (deduplicated by lint), one admission (row 6). **Recommend: one load per call; `Programs` is `Clone`, so lint
    may keep it for an equal next call; no plan cache inside programs.**
+   Accepted 29 Nov (owner: accept all picks for now): prepare once per lint call; lint may keep the set for an equal next call; no plan cache inside programs.
 2. **Bind per language at load, or per worker per visit.** Example: `check_session.rs:951-989` binds every needed
    program again in every worker's visit, against the reader and the worker's own dictionary. Why: that is the measured
    ten-worker cost (1.637 s against 0.351 s) and the reason the prepared set cannot be shared. What we get: `reads(rule,
    language)` made once; a worker binds nothing. **Recommend: at load, with the linked languages in the request.**
+   Accepted 29 Nov (owner: accept all picks for now): reads are worked out per language at load, with the linked languages in the request.
 3. **One merged plan for the load, or a plan per rule.** Example: `lower.rs:194-203` splits the one lowered plan into
    renumbered per-query plans; `shared.rs:42-54` merges them back per visit. Why: split-then-merge costs start-up and
    per-visit preparation and keeps two plan shapes. What we get: one `PreparedProgram`, every rule an emit node, equal
    steps one node (rows 8, 20). Risk: a merged node shared by a file-local rule and a cross-file rule must be cut per
    rule (plan sheet: `Cut` is per planned rule, its `steps` index the one plan). **Recommend: one merged plan.** The
    review (B4) settles the plan's side the same way: plan offers no per-rule subset and keeps `SharedSteps` private.
+   Accepted 29 Nov (owner: accept all picks for now): one merged plan for the load.
 4. **Observations name producers of the same load, without text.** Example: `lower.rs:101` pushes each producer's text
    into the observing rule's own pack, so RUF100 re-parses and re-lowers 410 rules (64 ms of Python start-up). The SDK
    already refuses a producer outside the request (`sdk_request.rs:25-27`). What we get: one parse and one lowering per
    text. **Recommend: yes.** [ADV: by the producer's `RuleId` in plan's `ObservationProducer`, not by ordinal in a
    second type; the point, no text and one parse per text, is unchanged.]
+   Accepted 29 Nov (owner: accept all picks for now): an observing rule names the rules it observes by rule id, without their text, so each is parsed once.
 5. **Who owns `LinkedLanguage`.** Example: the tip asks the reader per visit (`declarations`, `expands`, `available`,
    `numbered_projections`, `kinds`, `check_session.rs:620-652`); B133 took one `KindVocabulary`
    (`values::descriptions`). Why: programs is domain and may not import the language contract; the data must be domain
@@ -582,6 +586,7 @@ CROSSED: per request
    answers them once, at link, as this value (`LanguageConnection::linked() -> &ryo_programs::LinkedLanguage`, a call
    the language sheet adds; outbound imports domain, so the direction holds). The other way, the connection stays
    the only description and load asks it per rule, is the per-visit asking this sheet removes (decision 2).**
+   Accepted 29 Nov (owner: accept all picks for now): programs owns a language's load facts as data (`LinkedLanguage`, `Supply`); the language crate answers them once, when linked.
 6. **[ADV] Host declarations when one call's requests differ.** Example: the tip keys `Admission` by host schema
    (`batch.rs:265-273`); lint makes one `LoadRequest` from every request of a call (lint sheet step 3), but
    `LoadRequest.hosted` is one list. Why: `HostedNumber` must mean one declaration for every rule of the load. What we
@@ -595,6 +600,7 @@ CROSSED: per request
    (row 13) and execute run one plan. What we get: equal steps across catalogs are one node. **Recommend: plan's
    `lower` takes every pack of the load and returns one plan; fragment names are scoped by pack inside plan. The
    other way, one `Programs` per catalog, multiplies screens, buffers and ordinals per call.**
+   Accepted 29 Nov (owner: accept all picks for now): one plan across module catalogs: plan lowers every pack of the load into one.
 
 ## 11. Not checked
 - Quotes: all 99 `@rev:path:line` quotes in this sheet were re-checked by script against `git show "REV:PATH"`

@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
@@ -59,7 +59,7 @@ SHEET: build/ports/stage2/contracts/outbound/language/{sheet.md, api.txt, moves.
    own; put a dyn call per row or per node on the per-file path; add a default trait body; re-export through the SDK; import the
    store; add a public item or an Option; drop a designed member without the successor api.txt names.
 
-BLOCKED ON OWNER: DECISIONS.md 12.8 (the nine import this crate alone, through the 78 re-exports)
-BLOCKED ON OWNER: DECISIONS.md 12.9 (walk_file, buffers, project_structure replaced by open then visit)
+DECIDED: DECISIONS.md 12.8, accepted 29 Nov (owner: accept all picks for now): the nine import this crate alone, through the 78 re-exports
+DECIDED: DECISIONS.md 12.9, accepted 29 Nov (owner: accept all picks for now): walk_file, buffers, project_structure replaced by open then visit
 Not blocking: 12.1, 12.2, 12.3, 12.4 (sheet decision 5), 12.5 made 28 Nov; 12.6 no longer asked.
 ```

@@ -4,7 +4,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from items import items, REPO
 
 OUT = '/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/domain'
-DRAFT = 'DRAFT (28 Nov): final when the owner agrees the sheet'
+DRAFT = 'DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet'
 T, M, B133 = '2a207464c', 'f4ae3bd802', 'f0219b3b3'
 SPIKE = 'd98af47df8'   # claude/spike-table-port, variant C contract
 SPIKE_CNT = '98fd2fdee9'  # claude/spike-table-port, crossing counters

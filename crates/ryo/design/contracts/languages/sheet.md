@@ -466,12 +466,14 @@ Example: go builds its walk inside `ParseContract` (`contract.rs:20`) and again 
 `uses_project` `true` in one copy and `false` in the other. Why: "a single contract, never two"; the copies drift. What we
 get: each language implements `Walk` and `Project` and links in one call; 1,456 mechanical path changes, no change to what
 any language fills. **My pick:** yes, all nine in the same landing as outbound/language.
+   Accepted 29 Nov (owner: accept all picks for now): all nine languages move onto the one contract, `ParseContract` dropped, in the same landing as the language contract.
 
 **2. `walk()` leaves the product surface; every language gets `fixtures::walk()`.**
 Example: `ryo_python::walk()` has one caller, a bench no target builds; typescript's and rust's have only doctests; six
 languages have none. Why: one shape of a linked language; a second constructor is a second way in. What we get: the product
 surface is `linked()` (and python's settings) in all nine; the growth harness and the per-relation fill bench can run for
 all nine through the same test-support call, with the walk's type fixed at compile time. **My pick:** yes.
+   Accepted 29 Nov (owner: accept all picks for now): `walk()` leaves the product surface; every language gets `fixtures::walk()`.
 
 **3. Restore what held the contract: the allocation test and the provider bench in all nine.**
 Example: the eight commits that removed the old readers also removed `tests/allocation.rs` and `benchmarks/provider`, while
@@ -480,6 +482,7 @@ Why: "what we dont want to lose are the perf gains and the benchmarks we wrote";
 allocation test. What we get: per-language read cost and allocation held again on the walk. **My pick:** yes, restated on
 the walk, as go's bench is; plus the python `fillers`/`manifest_reading` and typescript `embedded`/`manifest_reading`
 workloads under the restored `[[bench]]`.
+   Accepted 29 Nov (owner: accept all picks for now): the allocation test and the per-language read bench come back in all nine, re-pointed at the walk, plus python's and typescript's extra workloads.
 
 **4. One dependency: `ryo_language` re-exports the words a language writes.**
 Example: a filler names `languages::Annotates`, `CatalogRelation`, `Count`, `FileWords`, `NodeTableBuilder` today, all
@@ -487,11 +490,13 @@ through the SDK. Options: (a) the language crates depend on `language` only and 
 operators and tree names its signatures use; (b) each language depends on `language`, `relations`, `table`, `tree`,
 `symbols` and `operators` directly. Why: (a) is the owner's words and Appendix A; (b) makes five more edges to hold. **My
 pick:** (a). **Taken in this revision:** the outbound/language listing has the re-export section (its 4b and its decision 8).
+   Accepted 29 Nov (owner: accept all picks for now): `ryo_language` re-exports the words a language writes.
 
 **5. The 96 comment-only files go with the move** [changed: CONSIST 28 Nov: was 30; see section 4].
 Example: `domain/binding_resolution/service.rs` (8 lines, a doc comment), named by perf rows 31 and 44 as where a gain lives.
 Why: they hold no code and mislead (the rule against hollow artifacts); they are not contracts. What we get: the moves of
 the work order do not carry empty files. **My pick:** yes, listed `left-behind` in `moves.tsv` with this reason.
+   Accepted 29 Nov (owner: accept all picks for now): the 96 comment-only files are deleted during the move.
 
 ## 11. Not checked
 - Whether `conformance`, `routes`, `numbered` pass at the tip in each language (no Cargo); rust's open conformance item.

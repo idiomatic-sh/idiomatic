@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 # inbound/validate: the work order (bead ryo-fmx3.1.13.23.4.111)
 
 ```
@@ -25,8 +25,8 @@ CRATE: crates/ryo/crates/inbound/idiomatic-sh-ryo-validate
    (cd crates/ryo && ../../target/release/tm check)   exits 0 with no finding under crates/inbound/idiomatic-sh-ryo-validate
    git grep -n 'typecheck_kinds\|QueryLanguagePort\|ryo_core' -- crates/ryo/crates/inbound/idiomatic-sh-ryo-validate   prints nothing
 8. DO NOT: add a public item or a file not on the sheet; lower, check or judge anything in this crate; change the ValidateUseCase trait; skip or ignore a test.
-BLOCKED ON OWNER: DECISIONS.md 18.2 (fill Uncompilable from PlanError::Unplanned/MissingEmit with a new oracle row; the other way deletes the variant from three crates)
-BLOCKED ON OWNER: DECISIONS.md 18.5 and 18.6 (the SDK re-exports this crate's types; the oracle's 29 refusal rows proved equal in meaning by the generator, not in bytes)
+DECIDED: DECISIONS.md 18.2, accepted 29 Nov (owner: accept all picks for now): fill Uncompilable from PlanError::Unplanned/MissingEmit with a new oracle row; the variant stays in validate, the SDK and the command line
+DECIDED: DECISIONS.md 18.5 and 18.6, accepted 29 Nov (owner: accept all picks for now): the SDK re-exports this crate's types; the oracle's 29 refusal rows proved equal in meaning by the generator, not in bytes
 ```
 
 $CONTRACTS = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts. Moves and tests are written to the recommendations; a builder starts only once each BLOCKED line is answered.

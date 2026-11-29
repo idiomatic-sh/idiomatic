@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 # Work order: domain/tree (bead ryo-fmx3.1.13.23.4.111)
 
 ```
@@ -50,7 +50,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree
 8. DO NOT: add a public item or method not on api.txt (ElementSets included); give TreeRead/TreeWrite a default body or a
    dyn use; add an errors.rs; hand out a raw &[u16]/&[u32] column publicly; reallocate a reused FileTree's columns per file;
    remove a contract.
-BLOCKED ON OWNER: none (decisions 1-5 made 28 Nov)
+DECIDED: none open (decisions 1-5 made 28 Nov)
 ```
 
 `$SHEETS` is `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts`. Paths in moves.tsv are in

@@ -490,20 +490,24 @@ CROSSED: per request
    start-up (it builds `Catalog::from_readers` before reading the manifest, replay.rs:146), the new one is the SDK's;
    the cell measures the same process (zero requests) through the path the product uses. `--tm-batch-retained` (read
    only by `store_matrix.py`, no gate) moves to `Cache::At`, and its meaning changes with the cache (cache sheet 8).
+   Accepted 29 Nov (owner: accept all picks for now): the Tastemaker image replays each capture as SDK `lint` calls, keeping the `--tm-batch` flags and output; both paths run on build 139 first with byte-equal receipts; the byte form is rebuilt from the SDK's findings, else the receipts are re-taken once as one recorded change.
 2. **Where the lint images go.** Example: `images.sh:25` builds `crates/ryo/crates/executor/benches/lint_image`. Why: the
    folder's crate is deleted, and the images name only the SDK and three languages. My pick:
    `crates/ryo/benchmarks/lint_images`, its own workspace as today, beside `retention`; `images.sh` reads the path
    from one variable (G6). Alternative: `tools/`; rejected because the images measure Ryo only.
+   Accepted 29 Nov (owner: accept all picks for now): the three lint images go to `crates/ryo/benchmarks/lint_images`, its own workspace beside `retention`.
 3. **The harness's three `values` strings.** Example: `writer.rs:23, 39`, `corpus_discrepancy/service.rs:284` at TIP.
    Why: `values` is split by the rebuild, and two of the three name events nobody emits. My pick: the harness holds
    the three strings itself, as it already holds its ten `RYO_DIAGNOSTIC_*` targets; whether a new crate emits the
    execution and resource-route events again is for the execute and lint sheets. Nothing is deleted.
+   Accepted 29 Nov (owner: accept all picks for now): the harness holds the three strings itself.
 4. **`ProfileUseCase` and `ProfileToolsPort`, removed in 5e2517b3fb.** Why: a designed contract is never dropped
    without the owner. My pick: restore `ProfileToolsPort` in the harness with `profile_tools` as its one Linux adapter
    (the library stays free of benchmark types); `ProfileUseCase` returns as the collector's `profile` command's use
    case. Otherwise the ledger records both as dropped in your words. Restoring the three linters'
    `composition/profile.rs` needs `idiomatic.ryo/benchmark-linter@0.2.6`, 0.2.5 plus main's `composition-profile`
    entry, which the tip deleted from 0.2.5 in place (tm-entries.md section 4) [changed: CONSIST 28 Nov: item h].
+   Accepted 29 Nov (owner: accept all picks for now): `ProfileUseCase` and `ProfileToolsPort` are restored, `profile_tools` the one Linux adapter.
 5. **Repair the gate before the build, as one batch: a precondition, not a pick (review B9).** Example:
    `landing-gate.sh` always exits 0 (G4); the build-139 images sit in a target folder (G12); the instruction buckets
    name file basenames (G7); no lock holds `ns-per-element` or `growth-percent` (G11). Why: aims 1 and 2 are judged by
@@ -519,6 +523,7 @@ CROSSED: per request
    tree against. **Review's recommendation, which this draft follows: fix all three before the build; if one cannot be
    fixed (its behaviour is gone on purpose), you rule on it by name and the test is changed to the new behaviour, not
    skipped.** Not traced here: why each fails.
+   Accepted 29 Nov (owner: accept all picks for now): the three failing tests are fixed before the build; one whose behaviour is gone on purpose is ruled on by name and the test changes, never skipped.
 7. **The harness's `EnginePort` is this sheet's (review D, ledger rows 27 and 187).** Example: the harness's port to
    the SDK engine, the same on both sides, one method:
    ```
@@ -530,6 +535,7 @@ CROSSED: per request
    forwarders. The ledger placed it on the programs sheet by name; it is the harness's own contract, not an engine
    one. **Fate: carried unchanged in `tools/benchmark`** with its implementors and tests; the local adapter keeps
    calling only the SDK (part 5 (a)).
+   Accepted 29 Nov (owner: accept all picks for now): `EnginePort` is carried unchanged in `tools/benchmark`.
 8. **(ADV) The seven phase clocks of `CHECK_SESSION live`.** Example: `full.py:43-44` asserts `prep admission read_parse
    first second project assembly` on every identity run; `profile_evidence.rs:270` fails the `profile` ratchet on a
    missing one; `measure.py:68` drops the parts. Today they are the executor's `Clock` timings (entry.rs:363); the
@@ -541,6 +547,7 @@ CROSSED: per request
    the cross-file phase, assembly = decode and delivery, admission = worker CPU less the rest).** Alternative: new phase
    names; then `full.py`, `profile_evidence.rs` and `measure.py` change in one batch and the per-phase comparison with
    build 139 is given up (the totals stay comparable).
+   Accepted 29 Nov (owner: accept all picks for now): the seven phase-clock names are kept, each mapped to the new phases.
 
 ## 11. Not checked
 - Needs table, relations, language, store: the "held by Asymptote" claim replaced by G11's lock entries (review B9).

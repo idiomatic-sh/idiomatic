@@ -64,7 +64,7 @@ pub fn ryo_cli::resources::run(ryo_language::RootPath, ryo_scheduler::WorkerCoun
 # ryo_plan::LowerService; ryo_operators::{PrepareService, RunService, CompareService}   (DOMAIN 28 Nov: the domain pattern's `<Dir>Service`s,
 #   each `new()` but relations' unit `CatalogService`; was `*UseCaseImpl`, `syntax::winnow`, `catalog::language`)
 # ryo_screen::inbound::use_cases::{prepare_screens::use_case::PrepareScreensUseCaseImpl, screen::use_case::ScreenUseCaseImpl};
-# ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl; ryo_project::inbound::use_cases::*::use_case::*   (composed by query run only)
+# ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl; ryo_cross_file::inbound::use_cases::*::use_case::*   (composed by query run only)
 # ryo_relations::{Cells, CellsService, Locatedness, UNLOCATED}; ryo_table::ByteSpan      domain/relations, domain/table (private use in output;
 #   DOMAIN 28 Nov: `location` is `Cells::location` on `CellsService`)
 # the nine languages' `linked() -> ryo_language::LanguageConnection`          languages sheet (drafted)

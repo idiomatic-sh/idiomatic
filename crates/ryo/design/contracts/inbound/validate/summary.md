@@ -83,17 +83,22 @@ the other crates, not speed.
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. Validate keeps the language port for its one call. Settled by the review: **keep it** (main's shape).
 2. `Uncompilable` is in the type and handled by the SDK and the command line, but nothing builds it today (a plan
    refusal comes out as `Refused` at byte 0). **Build it again from the plan's refusals**, with the whole text as its
    place, plus a new oracle case. The other way: delete the variant from three crates and keep today's bytes.
+   Accepted 29 Nov (owner: accept all picks for now): `Uncompilable` is built again from the plan's refusals, with the whole text as its place, plus a new oracle case.
 3. A refused rule's wording during lint. Settled: **the SDK edge asks validate**; lint does not import validate.
 4. The report's operator words (`join`). Settled by the review: **operators keeps `Join` as a written name with no kernel**, so the report keeps its bytes.
 5. The SDK has its own copy of validate's types and 318 lines translating one into the other. Re-exporting this
    crate's types changes how 29 of the 31 oracle refusals print (for example `Invalid { span, message }` becomes
    `Refused { error: RefusedQuery { kind: Invalid, .. } }`). **Re-export, and prove each old answer equal in meaning
    (kind, message, span, origin) by the oracle's generator**, rather than keep a second family of error types.
+   Accepted 29 Nov (owner: accept all picks for now): the SDK re-exports this crate's types; each old answer is proved equal in meaning (kind, message, span, origin) by the oracle's generator.
 6. Byte identity of `ryo::query::validate` once the SDK re-exports this crate's types. **Semantic identity row for row, checked by the generator** (message, span and origin equal).
+   Accepted 29 Nov (owner: accept all picks for now): semantic identity row for row, checked by the generator (message, span and origin equal).
 
 Already settled by the reviews: the language port stays; lint's refused rules are worded by the SDK asking validate;
 a written `join` stays a reportable operator name.

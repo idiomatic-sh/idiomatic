@@ -18,7 +18,7 @@ Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY c
 ### USE CASES
 
 ```rust
-// What the crate offers: three use cases, one method each (TM 28 Nov), at ryo_project::inbound::use_cases::<dir>::interface.
+// What the crate offers: three use cases, one method each (TM 28 Nov), at ryo_cross_file::inbound::use_cases::<dir>::interface.
 // `lint` calls them.
 pub trait ProjectPopulationUseCase: Send + Sync {
     /// Once per project per run, before the first file: the project's own facts, lent to each file's visit.
@@ -97,21 +97,29 @@ impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) 
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. The language contract already has a `ProjectUseCase` (a language reading its manifests). **Rename this crate
    `cross_file`**; its trait is already `CrossFileUseCase`.
+   Accepted 29 Nov (owner: accept all picks for now): the crate is renamed `cross_file`: package `idiomatic-sh-ryo-cross_file`, library `ryo_cross_file`; its trait is already `CrossFileUseCase`.
 2. How a carried table crosses workers. **A finished table frozen read-only, which any worker reads with no copy**; no spill adapter is built (store decision 3).
+   Accepted 29 Nov (owner: accept all picks for now): a carried table crosses workers as a finished table frozen read-only, read by any worker with no copy; no spill adapter is built.
 3. Carried rows are never kept between runs; on an unchanged rerun the last cross-file answers are replayed and this
    phase is not entered. **Yes, as reworded.** Measured at the gate (decision 5).
 4. The disk lookups for the project (today's `Environment`, `Authority`) **move to the corpus crate**, offered as the
    language's `FileProject`; this crate and execute see only that.
+   Accepted 29 Nov (owner: accept all picks for now): the project's disk lookups (`Environment`, `Authority`) move to the corpus crate, offered as the language's `FileProject`.
 5. Main's per-rule memory budget guard has no caller at the tip. **Restore it** as `CrossFileRun.budget`; a refused rule
    answers "over budget".
+   Accepted 29 Nov (owner: accept all picks for now): main's per-rule memory budget guard is restored as `CrossFileRun.budget`; a refused rule answers "over budget".
 6. The warm and one-edit runs. Measured at the gate: **Django warm rerun no more than 69.1 ms and one edit no more than
    2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars), this sheet and the cache's together.
 7. `project` imports `execute`, a crate in the same layer. **Allow same-layer imports when there is no loop**, written
    into the plan.
+   Accepted 29 Nov (owner: accept all picks for now): same-layer imports are allowed when there is no loop (`project` imports `execute`), written into the plan.
 8. Who works out a cross-file finding's line and column? **`run` does**, from the bytes each file was read with, using
    locate code shared with execute.
+   Accepted 29 Nov (owner: accept all picks for now): `run` works out a cross-file finding's line and column from the bytes each file was read with, using the locate code shared with execute.
 9. The tip's reuse of one rule's intermediate result in another (no measured gain of its own): Made 28 Nov (owner:
    make it now): **not carried**; no listing has a line for it.
 

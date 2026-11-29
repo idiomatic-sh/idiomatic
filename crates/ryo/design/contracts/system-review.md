@@ -8,6 +8,8 @@ sheet carries a "System review (28 Nov)" STATUS line. Checks after the edits: qu
 
 ## Owner decisions (each also on its owning sheet)
 
+Decided (owner, 29 Nov: "Accept all picks for now is good"): all four. O1, O3 and O4 were made 28 Nov; O2 is accepted 29 Nov.
+
 **O1. The tree of one file becomes its own crate, `domain/tree`** (table sheet decision 7). Example: the table listing
 now holds the table (`Tables`, was `TablePort`; `TableRead`, `TableWrite`, `TableFill`) and, after this review, the tree:
 ```
@@ -29,6 +31,8 @@ Example: `pub use ryo::linter::CorpusListing = ryo_corpus::CorpusListing;` (need
 ryo_plan::RuleId`, 35+ such lines. Why: PLAN Appendix A section 2 says "inbound, plus the factories"; without
 re-exports the SDK must keep private copies and translate, which the owner removed. What we get: one definition per
 concept, users' names unchanged. Pick: **widen the row** (check-graph.py already allows it).
+Accepted 29 Nov (owner: accept all picks for now): the edges row is widened; an edge may also re-export the types an
+inbound request or report names (sdk decision 7, accepted with it).
 
 **O3. `PlanInputs::roots` goes; `queued_walk` reads the tree input** (operators sheet decision 6, unchanged). Example:
 `fn roots(&self, root: PlanNodeId) -> Candidates<'_>;` (main physical_plan/types.rs:132) has no `PlanInput` variant

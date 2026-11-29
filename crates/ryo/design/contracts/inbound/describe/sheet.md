@@ -556,6 +556,7 @@ did (byte identity of `ryo operator list`).
 `Option`) and `OperatorName::word(self) -> &'static str` (DOMAIN 28 Nov: both `OperatorCatalog` methods, `find`, `word`), moved from query_language's crate-private `operator_name` /
 `operator_named` (5d). (OWNER 28 Nov, no Option: this crate now uses only `word`; see 5d.) This is a cross-sheet fix, not an owner question; it is recorded in adversarial-review.md
 "Needs other sheets". The use case looks only among `catalog.operators()`, so `base` is never answered.
+   Accepted 29 Nov (owner: accept all picks for now): operators list an operator's written name (`find`, `word`) and this crate uses `word`.
 
 **3. The grammar stays ryoql's; the edge composes it.**
 Example: the SDK's `query::describe` builds `DescribeService::new(SyntaxService::new())` from ryoql (section 3); the command
@@ -566,6 +567,7 @@ What we get: `query::describe` unchanged; one definition; this crate's imports s
 **My pick:** leave `Describe` on the ryoql sheet (`[main]` there); the SDK keeps composing it. This needs the
 edges' rule to allow an edge to compose a domain use case directly (Appendix A 2: "plus the factories of the crates they
 compose"), which it already does for `OperatorCatalogService`.
+   Accepted 29 Nov (owner: accept all picks for now): the grammar description stays in `ryoql`; the SDK keeps building it there.
 
 **4. The catalog-size pins live in four places.**
 Example: the relation count is written as a literal in `list_relations/use_case_test.rs`, its feature, the SDK's
@@ -579,6 +581,7 @@ is defined.
 crate's cases assert that the listing has `ryo_relations::CatalogService.all().len()` relations and
 `OperatorCatalogService::new().operators().len()` (ADV: an instance; the method takes `&self`) operators, in the documented
 order. The edges' pins follow the same way on their sheets.
+   Accepted 29 Nov (owner: accept all picks for now): each count is pinned once, where its list is defined; this crate's tests compare against the catalog's own length.
 
 **5. The operator pair is handed `OperatorCatalog` (generic), not built inside.**
 Example: today `ListOperatorsUseCaseImpl::new()` builds nothing and calls core's `kernel_metadata()`, which names
@@ -588,7 +591,9 @@ Why: "the edge owned by the sdk composes"; an inbound crate building a domain cr
 existed only because `core` sat between them.
 What we get: this crate builds nothing; a test can hand a fake catalog; each edge writes one more argument.
 **My pick:** `new(catalog: C)` with `C: OperatorCatalog`, as drafted.
+   Accepted 29 Nov (owner: accept all picks for now): the operator use cases are handed the catalog (`new(catalog)`).
 6. Tastemaker's `hex-cohesion` sees two hexes here: the operator pair (over the operators' catalog) and the relation pair (over the language port) share no port, domain concept or service (row V72). The literal fixes are two crates, or a concept both pairs really use. **One crate; give the operator report its output columns as `ColumnDescription` (the type relation columns already use), so all four use cases name the one `description` concept** (needs operators' `OperatorDescription` to list its output columns; a builder checks it). [changed: CONSIST 28 Nov: numbered here so every decision has one number, DECISIONS.md]
+   Accepted 29 Nov (owner: accept all picks for now): one crate; the operator report gives its output columns as `ColumnDescription`, so all four use cases name the one `description` concept.
 
 ## 11. Not checked
 

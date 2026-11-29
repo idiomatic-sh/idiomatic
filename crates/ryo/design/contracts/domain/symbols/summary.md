@@ -105,18 +105,23 @@ not sealed: a test fixture or a second backend implements the same trait.
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. The types are already renamed (`TextId`, `Dictionary`, `FrozenDictionary`) so they no longer clash with a file's
    own `Symbol`. Rename the crate to `dictionary` too? Made 28 Nov (owner: make it now): **keep `symbols`**: no other
    crate asks.
 2. How workers share it: copy a snapshot into each worker (the parked many-worker work, which lost its gain to the
    copy), or one frozen dictionary read by all plus a small layer per worker? **Frozen plus a layer per worker**: the
    language already works this way and it is tested.
+   Accepted 29 Nov (owner: accept all picks for now): one frozen dictionary read by every worker, plus a small layer per worker; no per-worker snapshot copy.
 3. One dictionary for languages and the run, or two? Today each language keeps its own and the executor translates
    every file's words. Made 28 Nov (owner: make it now): **one: a language adds straight into the worker's
    layer.** Measured at the gate: CPU no more than +0.5% against build 139 on Python, TypeScript, Rust and Tastemaker.
 4. The old engine had two calls, "intern" and "mint", that always did the same thing. **Drop `mint`.**
+   Accepted 29 Nov (owner: accept all picks for now): `mint` is dropped; `intern` is the one call.
 5. What findings keep after a worker ends. Today: a lock-guarded store written while workers run. **A small frozen
    dictionary of only the texts the kept findings name**: no lock, and memory does not grow with the workspace.
+   Accepted 29 Nov (owner: accept all picks for now): kept findings carry a small frozen dictionary of only the texts they name; no lock-guarded store written while workers run.
 
 **Full detail for a builder:** `sheet.md` (542 lines) and `api.txt` (134 lines). You don't need them to decide.
 

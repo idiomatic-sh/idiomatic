@@ -941,8 +941,8 @@ impl ryo_execute::inbound::use_cases::scan::use_case::ScanEnv for ScanEnv {
     type Run = ryo_operators::RunService;
 }
 type Ex = ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl<ScanEnv>;
-type Rv = ryo_project::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl;
-type Cf = ryo_project::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl<Stores>;
+type Rv = ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl;
+type Cf = ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl<Stores>;
 struct LintEnv;
 impl ryo_lint::inbound::use_cases::lint::use_case::LintEnv for LintEnv {
     type Scan = Ex;
@@ -981,23 +981,23 @@ fn per_worker(ex: &Ex, inputs: ryo_execute::ScanInputs<'_>, share: ryo_table::Wo
     scratch.close();
 }
 fn per_file(ex: &Ex, rv: &Rv, file: ryo_execute::ScanFile<'_, Store>, scratch: &mut ryo_execute::ScanScratch<'_, Store>,
-            answers: &mut ryo_execute::FileAnswers<Store>, handover: &mut ryo_project::Handover<Store>) {
+            answers: &mut ryo_execute::FileAnswers<Store>, handover: &mut ryo_cross_file::Handover<Store>) {
     use ryo_execute::inbound::use_cases::scan::interface::ScanUseCase as _;
-    use ryo_project::inbound::use_cases::receive::interface::ReceiveUseCase as _;
+    use ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase as _;
     let mut sink = handover.file();
     let _counters = ex.scan(file, scratch, answers, &mut sink);
     rv.receive(sink, scratch);
 }
-fn cross(cf: &Cf, run: ryo_project::CrossFileRun<'_, Store>, handovers: ryo_project::Handovers<Store>) {
-    use ryo_project::inbound::use_cases::cross_file::interface::CrossFileUseCase as _;
+fn cross(cf: &Cf, run: ryo_cross_file::CrossFileRun<'_, Store>, handovers: ryo_cross_file::Handovers<Store>) {
+    use ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase as _;
     let _answers = cf.cross_file(run, handovers);
 }
 #[test]
 fn the_composition_type_checks() {
     let _wire: fn(ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl, std::sync::Arc<dyn ryo_language::LanguagePort>, std::sync::Arc<dyn ryo_scheduler::SchedulerPort>) -> (Ex, Cf) = wire;
     let _per_worker: fn(&Ex, ryo_execute::ScanInputs<'_>, ryo_table::WorkerShare) = per_worker;
-    let _per_file: fn(&Ex, &Rv, ryo_execute::ScanFile<'_, Store>, &mut ryo_execute::ScanScratch<'_, Store>, &mut ryo_execute::FileAnswers<Store>, &mut ryo_project::Handover<Store>) = per_file;
-    let _cross: fn(&Cf, ryo_project::CrossFileRun<'_, Store>, ryo_project::Handovers<Store>) = cross;
+    let _per_file: fn(&Ex, &Rv, ryo_execute::ScanFile<'_, Store>, &mut ryo_execute::ScanScratch<'_, Store>, &mut ryo_execute::FileAnswers<Store>, &mut ryo_cross_file::Handover<Store>) = per_file;
+    let _cross: fn(&Cf, ryo_cross_file::CrossFileRun<'_, Store>, ryo_cross_file::Handovers<Store>) = cross;
     lint::<Lint>();
     load::<Ld>();
     lower::<Lw>();

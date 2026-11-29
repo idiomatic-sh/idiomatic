@@ -123,7 +123,7 @@ new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-lint/src/outbound/population/i
 new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-lint/src/outbound/population/factory.rs	rewritten	pub fn project(..) -> impl PopulationPort per api.txt FACTORIES
 new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-lint/src/outbound/population/adapters.rs	rewritten	module file: `mod project;`
 new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-lint/src/outbound/population/adapters/project.rs	rewritten	module file: adapter, adapter_test
-new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-lint/src/outbound/population/adapters/project/adapter.rs	rewritten	pub(crate) adapter calling ryo_project project_population; crossed once per call, load or request
+new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-lint/src/outbound/population/adapters/project/adapter.rs	rewritten	pub(crate) adapter calling ryo_cross_file project_population; crossed once per call, load or request
 new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-lint/src/outbound/population/adapters/project/adapter_test.rs	rewritten	runs fixtures/contract.rs against the adapter
 new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-lint/src/outbound/population/fixtures.rs	rewritten	module file under feature `fixtures`
 new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-lint/src/outbound/population/fixtures/fake.rs	rewritten	a recording fake of PopulationPort (counts calls for the row 6/14/19 seam tests)

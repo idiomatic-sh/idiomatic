@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
@@ -71,9 +71,10 @@ SHEET: build/ports/stage2/contracts/domain/ryoql/{sheet.md, api.txt, moves.tsv, 
 8. DO NOT: keep or re-add any part of the older lowering; add a public item that is not in api.txt; parse in a domain crate other than
    through Syntax; call a factory; import plan, language, matching or values; hold Syntax or Catalog as `dyn`; change a refusal's text.
 
-BLOCKED ON OWNER: DECISIONS.md 6.4 (read_root and the request's parsed modules kept as two calls, check(query) and
-check_parsed(query, &modules), not as an optional field; api.txt lists the current `check` only, so the second call is added
-when the owner says yes)
+DECIDED: DECISIONS.md 6.4, accepted 29 Nov (owner: accept all picks for now): read_root kept, and the request's parsed modules are a second call:
+`Check::check(QueryRequest)` parses the query's modules itself, `Check::check_parsed(QueryRequest, &ParsedModules)` reads only
+the root (`Syntax::read_root`) and takes the parsed modules, as main's compile did (compile/use_case.rs:43, :55); `QueryRequest`
+has no `modules` field (api.txt, PICKS 29 Nov); write a test that both calls answer equal `CheckedQuery`s for one bundle
 Not blocking: ryoql sheet decisions 1 (older lowering deleted), 2 (report and kind check to plan), 3 (Parse its own concept) and 5
 (the request's inputs) are settled; design-ryoql-lowering.md's A and D are plan's (DECISIONS.md 7.7; plan's start-up gate).
 ```

@@ -64,23 +64,32 @@ tracing event (`ryo::node_counters`); the scripts read them by name, so their na
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. The Tastemaker image replays captured calls through the executor's own driver, not the SDK, and the executor goes
    away. **Replay each capture as SDK `lint` calls, keeping the `--tm-batch` flags and output; before the executor is
    deleted, run both paths on build 139 and require byte-equal receipts, any difference shown to you.**
    The replay receipts hash the executor's answer format, which the new tree does not have. **Rebuild that byte form
    from the SDK's findings; if it cannot match, re-take the receipts once, as one recorded change.**
+   Accepted 29 Nov (owner: accept all picks for now): the Tastemaker image replays each capture as SDK `lint` calls, keeping the `--tm-batch` flags and output; both paths run on build 139 first with byte-equal receipts; the byte form is rebuilt from the SDK's findings, else the receipts are re-taken once as one recorded change.
 2. Where the three lint images go once their crate is deleted. **`crates/ryo/benchmarks/lint_images`, its own
    workspace, beside `retention`**, with the build script reading the path from one place.
+   Accepted 29 Nov (owner: accept all picks for now): the three lint images go to `crates/ryo/benchmarks/lint_images`, its own workspace beside `retention`.
 3. The harness reads three strings from `values`, two naming events nothing sends. **The harness holds the three
    strings itself**, as it already holds its own ten.
+   Accepted 29 Nov (owner: accept all picks for now): the harness holds the three strings itself.
 4. The harness's two profiling contracts (`ProfileUseCase`, `ProfileToolsPort`) were removed on the perf branch.
    **Restore both**, with `profile_tools` as the one Linux adapter.
+   Accepted 29 Nov (owner: accept all picks for now): `ProfileUseCase` and `ProfileToolsPort` are restored, `profile_tools` the one Linux adapter.
 5. Repair the gate before the build, as one batch (review B9): **a precondition, not a pick**: retire G1 and G3, fix the rest with one planted failure each, copy the build-139 images, re-take build 139's cells.
 6. Three tests fail at build 139 (the harness's `measure_corpus`, the Ruff bench's two `succeeds`). **Fix all three
    before the build; if one's behaviour is gone on purpose, you rule on it by name and the test changes, never
    skipped.**
+   Accepted 29 Nov (owner: accept all picks for now): the three failing tests are fixed before the build; one whose behaviour is gone on purpose is ruled on by name and the test changes, never skipped.
 7. The harness's `EnginePort` (its one door to the SDK). **Carried unchanged** in `tools/benchmark`.
+   Accepted 29 Nov (owner: accept all picks for now): `EnginePort` is carried unchanged in `tools/benchmark`.
 8. The seven phase clocks of `CHECK_SESSION live` that the gate scripts read. **Keep the seven names, each mapped to the new phases**, so the per-phase comparison with build 139 survives.
+   Accepted 29 Nov (owner: accept all picks for now): the seven phase-clock names are kept, each mapped to the new phases.
 
 Not a pick: the gate is repaired before the build starts (a landing script that always exits 0, a check by row count
 instead of by findings, a pre-switch image found by name, no build-139 comparison in the window script); no crate is

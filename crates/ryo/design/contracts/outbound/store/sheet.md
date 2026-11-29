@@ -510,6 +510,7 @@ Why: Appendix A 3.12 and plan 8.2 list it as store code; the architecture review
 What we get: the store owns one thing; the memory probe stays a port of the crate that enforces the process budget.
 **My pick:** `MemoryPort` goes to inbound/lint as its own outbound port (with its sysinfo adapter); the lint listing
 already carries it (review.md section C, lint api.txt:29). Nothing of it in this listing.
+   Accepted 29 Nov (owner: accept all picks for now): `lint` measures process memory (`MemoryPort`), not the store.
 
 **3. Where the pools live, what `release` means, and the spill adapter.**
 Example: the tip keeps them thread-local (`static POOL`, finish.rs:159) and returns columns on `Drop for Table`;

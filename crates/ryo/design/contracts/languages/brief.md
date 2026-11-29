@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
@@ -67,8 +67,8 @@ SHEET: build/ports/stage2/contracts/languages/{sheet.md, api.txt, moves.tsv, tes
    path; keep walk() on the product surface; carry a comment-only file; change what any language fills (columns and rows stay as at
    the tip, the frozen routes prove it); restore an old-reader item test whose code is gone.
 
-BLOCKED ON OWNER: DECISIONS.md 22.1 (all nine on the one contract, ParseContract dropped, same landing as outbound/language)
-BLOCKED ON OWNER: DECISIONS.md 22.2 (walk() off the product surface; fixtures::walk() in every language)
-BLOCKED ON OWNER: DECISIONS.md 22.3 (restore the allocation test and the provider bench in all nine, plus python's and typescript's workloads)
-BLOCKED ON OWNER: DECISIONS.md 22.5 (delete the 96 comment-only files)
+DECIDED: DECISIONS.md 22.1, accepted 29 Nov (owner: accept all picks for now): all nine on the one contract, ParseContract dropped, same landing as outbound/language
+DECIDED: DECISIONS.md 22.2, accepted 29 Nov (owner: accept all picks for now): walk() off the product surface; fixtures::walk() in every language
+DECIDED: DECISIONS.md 22.3, accepted 29 Nov (owner: accept all picks for now): restore the allocation test and the provider bench in all nine, plus python's and typescript's workloads
+DECIDED: DECISIONS.md 22.5, accepted 29 Nov (owner: accept all picks for now): delete the 96 comment-only files
 ```

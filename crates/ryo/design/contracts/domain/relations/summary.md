@@ -118,14 +118,19 @@ and the contract's cases (`row_writer/fixtures/contract.rs`) hold every writer, 
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. Cell layout words (`CellKind`, `CellWord`, `ByteSpan`, `Position`, ..) and `NameText` are defined in three
    places. **Move those 12 down (to `table`; `KindBits`, `FieldCode`, `PropertyId` to `tree`, Made 28 Nov); keep `Symbol`,
    `NO_SYMBOL`, `TextHash`, `Rows` and `RowWriter` here.**
 2. How rows come about (form, extent, size, keys) is catalog knowledge, which a plan needs when rules load.
    **Keep it all here; derive `is_key` from the form, never from `KEYS`** (that would mark 11 shared columns unique).
+   Accepted 29 Nov (owner: accept all picks for now): form, extent, size and keys stay in relations; `is_key` is derived from the form, never from `KEYS`.
 3. One sealed trait plus `all()`, or a second way in for each caller? **Keep the three ways callers use today, written as the contract**; the engine holds `Relation` values resolved once when rules load.
+   Accepted 29 Nov (owner: accept all picks for now): the three ways callers use today are kept, written as the contract; the engine holds `Relation` values resolved once at load.
 4. `capability_relation` and `is_declaring` were deleted at the tip because nothing called them. **Restore both from
    main**, with the round-trip test.
+   Accepted 29 Nov (owner: accept all picks for now): `capability_relation` and `is_declaring` are restored from main, with the round-trip test.
 5. Sixteen tree words and macros sat in this crate with no home on any sheet. Made 28 Nov (owner: make it now): **the tree words went to `domain/tree`**, the rest to the sheets their callers name.
 
 (Settled, not on this list: the typed cells live here, made 28 Nov; no `Option`, owner 28 Nov; the concepts, interfaces

@@ -339,6 +339,7 @@ CROSSED: per request
    `Unplanned`/`MissingEmit`: main's meaning back; one stated byte change at the SDK, the span of such a refusal becomes
    the whole text (`fn invalid`, "it is wrong as a whole, so the span is the text"), proved by a new oracle row.
    **Recommend: fill it, with the row.** (The other way: keep the tip's bytes and delete the variant from three crates.)
+   Accepted 29 Nov (owner: accept all picks for now): `Uncompilable` is built again from the plan's refusals, with the whole text as its place, plus a new oracle case.
 3. **Lint's refused-rule wording stays at the SDK edge.** Example: the lint session calls validate to word a rule the
    executor refused (`entry.rs:200`). Why: once the session is `inbound/lint`, it may not import `inbound/validate`;
    calling ryoql and plan itself would be a second validate. What we get: lint returns the refusal it has
@@ -359,6 +360,7 @@ CROSSED: per request
    way (its decision 1): `ryo::query::{ValidateRequest, ValidateReport, ValidateError}` re-export this crate's types and
    `StepCount` re-exports plan's; the 318 lines of mapping go. Cost: Tastemaker's matched `ValidateError::Catalog` and
    `UnknownRelation` become `ValidateError::Refused { error }` (sdk sheet section 8). **Draft follows the review.**
+   Accepted 29 Nov (owner: accept all picks for now): the SDK re-exports this crate's types; each old answer is proved equal in meaning (kind, message, span, origin) by the oracle's generator.
 6. **[adv] Byte identity of `ryo::query::validate` under decision 5.** Example: the oracle row for `declarations-prose`
    `#replace8` prints today `ERR Invalid { span: QuerySpan { start: ByteOffset(34), end: ByteOffset(66) }, message:
    "no column named `zzz` here" }` (validate_contract.rs:119); with the SDK re-exporting this crate's error it prints
@@ -370,6 +372,7 @@ CROSSED: per request
    message, span and origin equal (the `<query>` origin now shown, the whole-text span now `Uncompilable`'s own), or
    (b) keep the SDK's 318 lines as its presentation, bytes kept, a second error family kept. **Recommend (a): the gate
    is semantic identity row for row, checked by the generator, not by eye.**
+   Accepted 29 Nov (owner: accept all picks for now): semantic identity row for row, checked by the generator (message, span and origin equal).
 
 ## 11. Not checked
 - The relations listing does not define `HostedRelation`, `RelationName` or `KindVocabularies`, which this listing,

@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 # benchmarks (sheet 22): the work order (bead ryo-fmx3.1.13.23.4.111)
 
 ```
@@ -30,13 +30,13 @@ CRATE: tools/benchmark (idiomatic-sh-benchmark, binary benchmark-collector); too
    bash $EVIDENCE/build/ports/landing/landing-gate.sh HEAD <tree> <images>   steps 1-5 PASS, the identity receipts equal through the SDK replay
    bash $EVIDENCE/build/codex/lane.sh window bash $EVIDENCE/build/tm-int/scripts/window-nine.sh <tag> "b139=$REFERENCE_IMAGES@2a207464c,new=<images>@<rev>" cold   every cell within +0.5% of build 139
 8. DO NOT: name an engine crate from any benchmark; change what a benchmark measures, a process contract's name or meaning, or a CHECK_SESSION key; re-pin a receipt silently; record a failing test as known or skip it; edit a frozen spec version; drop a harness contract.
-BLOCKED ON OWNER: DECISIONS.md 23.1 (the tm image replays each capture as SDK lint calls, --tm-batch flags kept, byte-equal probe on build 139 first)
-BLOCKED ON OWNER: DECISIONS.md 23.2 (the lint images go to crates/ryo/benchmarks/lint_images, own workspace; the alternative is tools/)
-BLOCKED ON OWNER: DECISIONS.md 23.3 (the harness holds the three values strings itself)
-BLOCKED ON OWNER: DECISIONS.md 23.4 (restore ProfileUseCase and ProfileToolsPort, profile_tools the one Linux adapter)
-BLOCKED ON OWNER: DECISIONS.md 23.6 (fix the three failing tests; one whose behaviour is gone is changed by your ruling, never skipped)
-BLOCKED ON OWNER: DECISIONS.md 23.7 (EnginePort carried unchanged in tools/benchmark)
-BLOCKED ON OWNER: DECISIONS.md 23.8 (the seven CHECK_SESSION phase clocks keep today's keys and meaning)
+DECIDED: DECISIONS.md 23.1, accepted 29 Nov (owner: accept all picks for now): the tm image replays each capture as SDK lint calls, --tm-batch flags kept, byte-equal probe on build 139 first
+DECIDED: DECISIONS.md 23.2, accepted 29 Nov (owner: accept all picks for now): the lint images go to crates/ryo/benchmarks/lint_images, own workspace beside retention; the build script reads the path from one place
+DECIDED: DECISIONS.md 23.3, accepted 29 Nov (owner: accept all picks for now): the harness holds the three values strings itself
+DECIDED: DECISIONS.md 23.4, accepted 29 Nov (owner: accept all picks for now): restore ProfileUseCase and ProfileToolsPort, profile_tools the one Linux adapter
+DECIDED: DECISIONS.md 23.6, accepted 29 Nov (owner: accept all picks for now): fix the three failing tests; one whose behaviour is gone on purpose is named to the owner, who rules on it by name; the test changes, never skipped
+DECIDED: DECISIONS.md 23.7, accepted 29 Nov (owner: accept all picks for now): EnginePort carried unchanged in tools/benchmark
+DECIDED: DECISIONS.md 23.8, accepted 29 Nov (owner: accept all picks for now): the seven CHECK_SESSION phase clocks keep today's keys and meaning
 ```
 
 $EVIDENCE = /workspaces/ryo-poc-evidence/next; $REFERENCE_IMAGES from build/ports/gate-paths.conf. DECISIONS.md 23.1 (receipts rebuilt from the SDK's findings, re-taken once if they cannot match) is made (28 Nov). Decision 5 (gate repair) is a precondition, not a pick. Moves and tests are written to the recommendations.

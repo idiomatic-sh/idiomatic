@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 # Work order: domain/table (bead ryo-fmx3.1.13.23.4.111)
 
 ```
@@ -50,8 +50,8 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
    From<ColumnNumber> for usize (not on api.txt); copy a column out of the store anywhere (no column_into, no owned cell list
    outside the fill); make any trait dyn-callable beyond TableFill; put a pool, a layout or Vec<Vec<..>> in this crate;
    enable `fixtures` outside [dev-dependencies]; remove a contract.
-BLOCKED ON OWNER: DECISIONS.md 1.1 (logical words only, no layout in the interface)
-BLOCKED ON OWNER: DECISIONS.md 1.2 (table is its own crate in domain)
+DECIDED: DECISIONS.md 1.1, accepted 29 Nov (owner: accept all picks for now): logical words only, no layout in the interface
+DECIDED: DECISIONS.md 1.2, accepted 29 Nov (owner: accept all picks for now): table is its own crate in domain
 ```
 
 `$SHEETS` is `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts`. Paths in moves.tsv are in

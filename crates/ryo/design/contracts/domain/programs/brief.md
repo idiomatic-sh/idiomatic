@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
@@ -62,11 +62,11 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
    rule or merge plans per reader; copy a producer's text into an observing rule; give load an error type; import language; hold
    Parse, Lower or Prepare as `dyn`.
 
-BLOCKED ON OWNER: DECISIONS.md 8.1 (one load per lint call; lint may keep Programs for an equal next call; no plan cache in programs)
-BLOCKED ON OWNER: DECISIONS.md 8.2 (reads bound per language at load, with the linked languages in the request)
-BLOCKED ON OWNER: DECISIONS.md 8.4 (an observing rule names its producers by RuleId, without their text; sdk_request.rs 13-77 left behind)
-BLOCKED ON OWNER: DECISIONS.md 8.5 (programs owns LinkedLanguage and Supply as data; the language answers them once, at link)
-BLOCKED ON OWNER: DECISIONS.md 8.7 (one plan across module catalogs: plan's lower takes every pack of the load)
+DECIDED: DECISIONS.md 8.1, accepted 29 Nov (owner: accept all picks for now): one load per lint call; lint may keep Programs for an equal next call; no plan cache in programs
+DECIDED: DECISIONS.md 8.2, accepted 29 Nov (owner: accept all picks for now): reads bound per language at load, with the linked languages in the request
+DECIDED: DECISIONS.md 8.4, accepted 29 Nov (owner: accept all picks for now): an observing rule names its producers by RuleId, without their text; sdk_request.rs 13-77 left behind
+DECIDED: DECISIONS.md 8.5, accepted 29 Nov (owner: accept all picks for now): programs owns LinkedLanguage and Supply as data; the language answers them once, at link
+DECIDED: DECISIONS.md 8.7, accepted 29 Nov (owner: accept all picks for now): one plan across module catalogs: plan's lower takes every pack of the load
 Not blocking: 8.5 (host declarations merged by name, a separate load per distinct shape) was made 28 Nov; sheet decision 3 (one
 merged plan) is settled on plan's side by review B4.
 ```

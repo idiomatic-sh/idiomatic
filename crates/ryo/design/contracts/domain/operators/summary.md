@@ -115,18 +115,24 @@ indirect calls; no holder ever takes any of the four interfaces as `dyn`.
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. Is `run` generic over the store, with the store living in the worker's buffers? **Yes**: no table type in the
    contract, no indirect call per input, tables freed on the worker that made them. (DI 28 Nov: generic at the trait,
    `Run<S>`, so no method names the store; the buffers open the store from the injected factory.)
+   Accepted 29 Nov (owner: accept all picks for now): `run` is generic over the store (`Run<S>`); the store lives in the worker's `FileBuffers`, opened from the injected factory.
 2. Are the two calls the whole contract, with shape, gate and screening as reads of the prepared plan? **Yes**, plus
    the catalog and one compare call for plan's kind check, which execute nothing.
+   Accepted 29 Nov (owner: accept all picks for now): the two calls are the whole contract; shape, gate and screening are reads of `PreparedProgram`, with `OperatorCatalog` and one compare call beside them.
 3. Two "plans" (main's `PlanUseCase::plan` beside the `plan` crate). Made 28 Nov (owner: make it now): **renamed `PrepareUseCase::prepare` and `PreparedProgram`** on every listing.
 4. The `derived` crate (ordering and views for three operators). **Fold it into those operators**, carrying its three
    promises as tests; the fault gets two typed cases instead of naming another crate.
+   Accepted 29 Nov (owner: accept all picks for now): the `derived` crate is folded into closure, cycles, ordered_dfs and ordered_match, its three promises carried as tests; the fault gets two typed cases.
 5. Operators no longer import `relations`. Made 28 Nov (owner: make it now): **the tree's `NodeColumn` moved down to `domain/tree`**, so a tree input names its columns with no catalog import.
 6. Main's `PlanInputs::roots` and `Candidates`. Made 28 Nov (owner: make it now): **replaced by the tree input**; both are under NO LONGER PUBLIC with that fate.
 7. `RewritesItem` (main's plan-time rewrites), which the domain design does not place: **`prepare/collections/rewrites/`**,
    the concept that runs them.
+   Accepted 29 Nov (owner: accept all picks for now): `RewritesItem` lives at `prepare/collections/rewrites/`.
 
 The settled ones keep their numbers (3, 5, 6, made 28 Nov) so every decision has one number, the sheet's; the interface
 names, services and catalog methods are settled by the domain pattern and are not on this list.

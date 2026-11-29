@@ -1,4 +1,4 @@
-DRAFT (28 Nov): final when the owner agrees the sheet
+DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 # inbound/lint: the work order (bead ryo-fmx3.1.13.23.4.111)
 
 ```
@@ -30,10 +30,10 @@ CRATE: crates/ryo/crates/inbound/idiomatic-sh-ryo-lint
    bash $EVIDENCE/build/ports/landing/landing-gate.sh HEAD <tree> <images>   steps 1-5 PASS (findings identical, three scores, timing pairs, package tests)
    python3 $EVIDENCE/build/tm-int/scripts/window-warm.py   Django warm rerun <= 69.1 ms and one edit <= 2,481 ms CPU against build 139 in the same window (stub-compile.md section 4)
 8. DO NOT: add a public item or a file not on the sheet; keep a thread-local session, a whole-call memo or a second admission; call validate or the store crate; take a store or factory as a method argument; dyn a per-file or per-cell collaborator; remove a contract; skip or ignore a test.
-BLOCKED ON OWNER: DECISIONS.md 17.1 (one definition per request word, in its owner; RuleId gains the SDK's non-blank check)
-BLOCKED ON OWNER: DECISIONS.md 17.2 (a second call `rows` answering the finished query-run table, memory handed to it alone)
-BLOCKED ON OWNER: DECISIONS.md 17.4 (what one call keeps for the next: kept answers in the cache; last Programs, Screens and glob matchers behind a short private lock)
-BLOCKED ON OWNER: DECISIONS.md 17.5 (OpenUseCase folded into lint; RowSinkPort to the command line; FindingCoordinates to domain/tree, concept `locate/`, CONSIST 28 Nov)
+DECIDED: DECISIONS.md 17.1, accepted 29 Nov (owner: accept all picks for now): one definition per request word, in its owner; RuleId gains the SDK's non-blank check
+DECIDED: DECISIONS.md 17.2, accepted 29 Nov (owner: accept all picks for now): a second call `rows` answering the finished query-run table, memory handed to it alone
+DECIDED: DECISIONS.md 17.4, accepted 29 Nov (owner: accept all picks for now): what one call keeps for the next: kept answers in the cache; last Programs, Screens and glob matchers behind a short private lock
+DECIDED: DECISIONS.md 17.5, accepted 29 Nov (owner: accept all picks for now): OpenUseCase folded into lint; RowSinkPort to the command line; FindingCoordinates to domain/tree, concept `locate/`, CONSIST 28 Nov
 ```
 
 $CONTRACTS = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts; $EVIDENCE = /workspaces/ryo-poc-evidence/next. Decisions 3 (memo dropped), 6 (the warm cells are gate lines) and 7 (generic ports, form B) are settled. Moves and tests are written to the recommendations.

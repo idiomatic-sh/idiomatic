@@ -549,7 +549,7 @@ rows V2, V16, V32, V43, V78 FIXED.
 - **Three use cases, one method each** (`use-case-methods`, V32): `ProjectPopulationUseCase::project_population`, `ReceiveUseCase::receive`
   and `CrossFileUseCase::cross_file` (was `run`, a method not named like its use case). Signatures otherwise unchanged; lint calls the
   three as it called the three methods.
-- **Full paths** (`import-directions`, V16): `ryo_project::inbound::use_cases::<dir>::interface::*` and `ryo_project::inbound::use_cases::<dir>::use_case::*`; the root re-exports types only.
+- **Full paths** (`import-directions`, V16): `ryo_cross_file::inbound::use_cases::<dir>::interface::*` and `ryo_cross_file::inbound::use_cases::<dir>::use_case::*`; the root re-exports types only.
 - **No type parameter on a use-case struct** (`use-case-ports`, V43): `CrossFileUseCaseImpl::new(Arc<dyn LanguagePort>, Arc<dyn SchedulerPort>)`
   and `ProjectPopulationUseCaseImpl::new(Arc<dyn LanguagePort>)`; `ReceiveUseCaseImpl` holds nothing. Both ports are object safe and crossed
   once per project or per job batch, never per cell, so the `dyn` costs nothing measurable (no perf row rests on their static dispatch).
@@ -636,8 +636,8 @@ under `ryo_table`'s `fixtures` feature, a `[dev-dependencies]` entry (tm-entries
 
 Tests a work order copies into `tests.tsv`:
 ```
--	-	cross_file_allocates_nothing_per_cell	crates/application/idiomatic-sh-ryo-project/tests/allocations.rs	new
--	-	cross_file_crossings_equal_the_cells_read	crates/application/idiomatic-sh-ryo-project/tests/crossings.rs	new
+-	-	cross_file_allocates_nothing_per_cell	crates/application/idiomatic-sh-ryo-cross_file/tests/allocations.rs	new
+-	-	cross_file_crossings_equal_the_cells_read	crates/application/idiomatic-sh-ryo-cross_file/tests/crossings.rs	new
 ```
 
 ## 7. Perf gains it carries
@@ -726,6 +726,7 @@ CROSSED: per file
    definition per concept"; in Ryo "project" already means the repository's manifests (`RowScope::Project`,
    `ProjectFacts`, project relations), which this crate also reads. **My pick: B**; main's own word was `cross_file`.
    The draft's trait is already `CrossFileUseCase`; B renames only the package.
+   Accepted 29 Nov (owner: accept all picks for now): the crate is renamed `cross_file`: package `idiomatic-sh-ryo-cross_file`, library `ryo_cross_file`; its trait is already `CrossFileUseCase`.
 2. **How a carried table crosses workers** (R3a). Example: the tip copies each carried table into a `CarriedBlock` on the
    worker and back into a `Block` on the coordinator (`population.rs:618, 629`), and separately shares read-only
    `Arc<[Words]>` blocks with the closed workers (`SharedBlock`, `population.rs:172`); main kept them in a port with a
@@ -734,6 +735,7 @@ CROSSED: per file
    read-only, `Send + Sync` table any worker reads (the tip's sharing path, no copy), added to the table contract
    before its spike. Made 28 Nov: no spill adapter is built (store decision 3). ADV: no longer optional: `receive` and `run` are
    drafted with `S::Table: Send + Sync`, and without a store that meets it the multi-worker path does not compile.
+   Accepted 29 Nov (owner: accept all picks for now): a carried table crosses workers as a finished table frozen read-only, read by any worker with no copy; no spill adapter is built.
 3. **No carried row crosses the cache; on a full scope hit the cross-file phase is not entered** (reworded by review
    B6). Example: `world.restore_frontier(slot, parts)` (`stored.rs:1160`) refills `World` from the kept store; those
    blocks are 48.9 of fastapi's 53 MB store. Why: perf row 53 (findings only: fastapi 840 KB store, 23 ms warm) keeps
@@ -750,11 +752,13 @@ CROSSED: per file
    tip already has `impl l::FileProject for Environment`, `project.rs:629`); this crate and execute see only the trait
    object (`ProjectInputs.observe`, `ScanFile.observe`). The SDK then names no type of this crate's. (The per-file read
    of project relations stays here, behind execute's `ProjectTables`, as execute's sheet decided.)
+   Accepted 29 Nov (owner: accept all picks for now): the project's disk lookups (`Environment`, `Authority`) move to the corpus crate, offered as the language's `FileProject`.
 5. **The budget guard.** Example: main checked `within(memory.resident_bytes()?, run.budget, ..)` before each project
    rule (`ordinary/service.rs:34`, 6 case rows); the tip has no bound. It is a designed contract with no caller today.
    (A) restore it as `CrossFileRun.budget: &dyn Fn(RuleOrdinal) -> bool` (drafted), the edge asking the memory port, a
    refused rule answered `RuleAnswer::Refused(FileRefusal::OverBudget)` (R1, on execute's api.txt since CONSIST 28 Nov); (B) drop it, in your
    words. **My pick: A.**
+   Accepted 29 Nov (owner: accept all picks for now): main's per-rule memory budget guard is restored as `CrossFileRun.budget`; a refused rule answers "over budget".
 
 6. **Measure before agreeing (review B6).** Example: the warm and one-edit cells of the bar table on ba657e79b (K) plus
    the cache sheet's decision 3, against build 139 (Django warm 68.8 ms, one edit 2,469 ms CPU, measured 28 Nov; stage-3 bars 32 ms and 177 ms; K 475 ms). Why: aim 1, every
@@ -766,6 +770,7 @@ CROSSED: per file
    application import domain and outbound only, `check-graph.py` lets application import application. Why: one type
    for the hand-over on both sides, one population builder (execute's decision 3). **Recommend (the review's first
    option): ratify "same-layer imports allowed when acyclic" and write it into PLAN section 4.**
+   Accepted 29 Nov (owner: accept all picks for now): same-layer imports are allowed when there is no loop (`project` imports `execute`), written into the plan.
 8. **Who locates a cross-file row (ADV, adversarial review V7).** Example: the tip locates closed rows after the run,
    from the bytes each file's visit verified (`locate_closed`, `check_session.rs:284`, called at `batch.rs:849`); execute
    locates per-file rows while the tree is lent, and its `RuleAnswer::Rows` says "rows already located". (A) `run`
@@ -775,6 +780,7 @@ CROSSED: per file
    code in domain/tree, concept `locate/` (`ryo_tree::Locate`, `LocateService`), which reads only bytes and an offset and
    which execute also calls [changed: CONSIST 28 Nov: the home is named; it was "where the owner names"; core's
    `FindingCoordinates` and `finish::{fill_line_starts, place_in}` move there, domain/tree moves.tsv].
+   Accepted 29 Nov (owner: accept all picks for now): `run` works out a cross-file finding's line and column from the bytes each file was read with, using the locate code shared with execute.
 
 9. **(SYS) `Reuse`: a node result seeded across requests (P4).** [changed: CONSIST 28 Nov: was a second 8] Example: the tip's `exec.run_memo[i] = Some(table)`
    (session.rs:217); operators' `FileBuffers` has no entry for it. Why: no perf-gains row measures it alone, and

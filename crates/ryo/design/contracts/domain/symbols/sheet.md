@@ -477,6 +477,7 @@ CROSSED: per cell
    per-file number plus `Name { hash, place }` across files. Why: row 13 is the largest parked gain and failed on
    exactly this. What we get with B: no copy per worker, the numbers of the shared plan valid everywhere, one
    pattern already live and tested (10 case rows). Width stays `u32` (the tip's). **Recommend B.**
+   Accepted 29 Nov (owner: accept all picks for now): one frozen dictionary read by every worker, plus a small layer per worker; no per-worker snapshot copy.
 3. **One dictionary for the languages and the run.** Example: `packet.rs:108-116` translates each file's `FileWords`
    codes into run numbers through `Run::sym`, and `base_word_sym` caches the base. Why: one definition per concept;
    the two have the same shape (frozen base + additions) and differ only in lifetime, which `clear` covers.
@@ -496,6 +497,7 @@ CROSSED: per cell
 4. **Is `mint` still needed?** Example: on main every implementation answers `mint` as `intern`
    (`file_pass/service.rs:306`, `project_pass/.../inputs/service.rs:77`; the fixture records which was called but
    makes the same text). The tip has one call (`Run::sym`). **Recommend: drop `mint`.**
+   Accepted 29 Nov (owner: accept all picks for now): `mint` is dropped; `intern` is the one call.
 5. **What the answers hold.** Example: `answer::Words` (`answer.rs:18`) is a lock-guarded map from run number to
    `Arc<str>`, written while workers run so a kept finding can be decoded later. Why: a lock in the hot path of
    emitting, and a third dictionary. **[adv]** Reworded: keeping each worker's whole layer would retain every distinct
@@ -507,6 +509,7 @@ CROSSED: per cell
    no new item. The plan's review already asked for "packed rows and a frozen dictionary"
    (`discovery-inputs/review-performance.md:68`). **Recommend: answers hold a `FrozenDictionary` of only the texts they
    name.**
+   Accepted 29 Nov (owner: accept all picks for now): kept findings carry a small frozen dictionary of only the texts they name; no lock-guarded store written while workers run.
 
 ## 11. Not checked
 - Quotes: all 86 `@rev:path:line` quotes in this sheet (82 before the adversarial review, 4 added by it **[adv]**) were

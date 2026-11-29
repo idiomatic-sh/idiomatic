@@ -93,16 +93,24 @@ pub fn globset() -> impl PathGlobsUseCase;
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. `corpus` uses `language`'s file-path words; both are outbound crates. Allow one outbound crate to import another when
    there is no loop? **Yes, write it into the plan**; otherwise the words move down to `relations`.
+   Accepted 29 Nov (owner: accept all picks for now): `corpus` imports `language`: one outbound crate may import another when there is no loop, written into the plan.
 2. Keep one path-glob implementation, the SDK's fast one, with `select` added? **Yes**, with the scan-equality tests first.
+   Accepted 29 Nov (owner: accept all picks for now): one path-glob implementation, the SDK's fast one, with `select` added, the scan-equality tests first.
 3. Should every read also compute a content hash? **No**: the corpus gives identity and bytes; the cache hashes only what
    it keeps (hashing every read measured at +600 M instructions).
+   Accepted 29 Nov (owner: accept all picks for now): a read computes no content hash: the corpus gives identity and bytes, the cache hashes only what it keeps.
 4. Bring back the memory adapter, the corpus fake and the globs fake, deleted for having no caller? **Restore all three**:
    requests that give files as text then go through the port.
+   Accepted 29 Nov (owner: accept all picks for now): the memory adapter, the corpus fake and the globs fake are restored.
 5. Check a read is stable with one `fstat` rather than one before and one after? **One**: two adds a syscall per file.
+   Accepted 29 Nov (owner: accept all picks for now): one `fstat` per read.
 6. One corpus value per root per call, with the listing passed to `inventory`, rather than one per request? **One per
    root per call**: requests over one root share reads and disk lookups, as today.
+   Accepted 29 Nov (owner: accept all picks for now): one corpus value per root per call, the listing passed to `inventory`.
 
 ## Callers to update
 

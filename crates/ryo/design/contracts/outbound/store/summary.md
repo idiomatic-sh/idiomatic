@@ -80,8 +80,11 @@ threads.
 
 ## Your decisions (my pick in bold)
 
+### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
+
 1. Is a file's tree the store's? Made 28 Nov (owner: make it now): **no: `domain/tree` holds it**; the store loses its tree section and no longer imports relations.
 2. Who measures process memory (`MemoryPort`)? **`lint`, not the store**: the store owns one thing, tables.
+   Accepted 29 Nov (owner: accept all picks for now): `lint` measures process memory (`MemoryPort`), not the store.
 3. Where the pools live. Made 28 Nov (owner: make it now): **thread-local inside the store, as today's measured code.**
    No disk-spill store is built; the contract test takes the adapter as a parameter, as main's did.
 4. The `table` crate lacked two lines the store needed: open and close a tree, and a per-worker maker. Made 28 Nov

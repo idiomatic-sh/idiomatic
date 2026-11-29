@@ -1016,7 +1016,7 @@ crates/ryo/crates
 ├── application                  operations over domain and outbound
 │   ├── idiomatic-sh-ryo-screen       which programs can produce a row in a file
 │   ├── idiomatic-sh-ryo-execute      one file: screen, run what survives, hand answers up
-│   └── idiomatic-sh-ryo-project      the cross-file phase
+│   └── idiomatic-sh-ryo-cross_file      the cross-file phase
 ├── outbound                     what touches the outside world or plugs in
 │   ├── idiomatic-sh-ryo-language     the contract a language implements
 │   ├── idiomatic-sh-ryo-store        the tables during a run: the one place a layout exists
@@ -1046,7 +1046,12 @@ left out). Kind suffixes stay on every name: `UseCase`, `Port`, `Item`.
 | `languages` | `outbound/language`, and through it the catalog's words |
 | `application` | `domain`, `outbound`; in the order `screen` < `execute` < `project` |
 | `inbound` | `application`, `domain`, `outbound`; never another `inbound` crate |
-| `edges` | `inbound`, plus the factories of the crates they compose; never each other |
+| `edges` | `inbound`, plus the factories of the crates they compose, plus re-exports of the types an inbound request or report names; never each other |
+
+[changed: PICKS 29 Nov (owner: accept all picks for now): a crate may import another crate of its own folder when no loop
+forms (DECISIONS.md 9.6, 10.6, 11.7, 15.1, 16.6): `execute` imports `screen`, `project` imports `execute`, `corpus` imports
+`language` (the store no longer imports `scheduler`, store decision 6), application's in its order above; check-graph.py fails on any
+cycle; an edge may re-export the types an inbound request or report names (DECISIONS.md 20.7, system review O2).]
 
 Composition stays at the edges ("the edge owned by the sdk composes"): the worker pool, the memory probe, the file
 walker, the store and the cache are built in the SDK and again in the command line, and handed in.
