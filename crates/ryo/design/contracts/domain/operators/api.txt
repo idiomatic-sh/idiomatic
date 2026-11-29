@@ -29,7 +29,8 @@
 
 # REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.145; REVIEW-CHECKLIST.md, review.md beside this listing): C2 `PlanInputs::fill` takes the
 # buffers that hold the store, not the store; A1 the `Profile` ledger sits in USE CASES and `ProfileService` (with its one factory `new`,
-# A6) in FACTORIES; A2/A4 the SURFACE pass's wrongly private items a caller needs are public again (`FileBuffers::ended` for execute,
+# A6) in FACTORIES [superseded: PROFILING 29 Nov: O2: the ledger is dropped; `Profile`, `ProfileService` and the `Ledger*` types
+# are under NO LONGER PUBLIC] [changed: VERIFY 29 Nov: marked superseded]; A2/A4 the SURFACE pass's wrongly private items a caller needs are public again (`FileBuffers::ended` for execute,
 # `PreparedProgram::{summary, rule_demands}` and the screening summary types for the screen and programs, `BoundComparison::holds` and
 # `PredicateOutcome` for plan's kind check, the expression types plan writes); B4 every argument struct lists the tip's fields and
 # the types they name (no `Option`, no `Arc`: `CaptureSeparator`, `SharedItems`, `SharedExpression`), so plan can build every call.

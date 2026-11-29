@@ -29,7 +29,8 @@
 # `bind` and `ReaderPlan` merge, check_session.rs:951-991, check_session/shared.rs), answering `BoundPrograms`, which carries the
 # per-worker reads (`plan`, `emit`, `reads`, `input`, `crossings`) that were `Programs` reads made at load under withdrawn picks;
 # `Programs` keeps what build 139 makes at load (each rule's own lowered plan, its cut, its emit). `LoadEnv` holds `Profile`
-# (C1: the ledger call was private and uninjected) and no longer `Prepare` (preparing is binding's); `RuleRefusal` gains the
+# (C1: the ledger call was private and uninjected) [superseded: PROFILING 29 Nov: O2: the ledger is dropped; `LoadEnv` holds
+# `Instruments` (the kit) in its place] [changed: VERIFY 29 Nov: marked superseded] and no longer `Prepare` (preparing is binding's); `RuleRefusal` gains the
 # binding's two sentences; `CrossingOutput` leaves PORTS (A3: a type, not a port).
 
 # ---- the interface it offers (load/interface.rs; once per lint call, never per file) ----

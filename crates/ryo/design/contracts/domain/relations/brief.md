@@ -11,7 +11,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
 1. MOVE (moves.tsv, 467 rows: 197 path-only, 180 signature, 39 rewritten, 3 restored-main, 48 left behind) [changed: REVIEW 29 Nov: J3: counts recounted after LEAK 29 Nov and this review] [changed: RECHECK 29 Nov: N53: + tests/allocations.rs, the last row]
    2a207464c  relations/src/domain/relations/collections/relations/** (78 items x {module, item.rs, item_test.rs, constants.rs}; LEAK 29 Nov: the two one-language relations are left behind for their languages, module files included)
                                                    -> src/catalog/collections/relations/**      item.rs path-only; item_test.rs
-                                                                                                 [CellWord; N]; constants.rs name, column_name pub(crate), summary() dropped
+                                                                                                 through TableWrite::row and TableRead::cell (VERIFY 29 Nov: was [CellWord; N]); constants.rs name, column_name pub(crate), summary() dropped
    2a207464c  collections/relations/interface.rs   -> catalog/collections/relations/interface.rs  signature (Words: CellWord, static
                                                                                                    columns, TreeColumn, FORM carries extent/size)
    2a207464c  relations/types.rs, constants.rs, service.rs, catalog/*, terms/*, answers/*, labels/types.rs, the six *_kind types
@@ -45,11 +45,11 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
    388]). The built crate's generated listing must equal it. The 52 `SURFACE private` lines are pub(crate),
    among them the 20 name constants, DIAGNOSTIC_BASE, CROSS_FILE, CROSS_PLACE, five collection macros and the 78 declaration
    macros. The crate-private concept form/ (interface.rs, service.rs) is not on the listing (pub(crate) throughout). src/lib.rs re-exports flat, and each item module as `<module>`.
-3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree. Outside: strum. Dev: idiomatic-sh-ryo-measure ([changed: RECHECK-SHARED 29 Nov: O3: no feature: `CountingAllocator` is in the crate proper; was with features ["fixtures"]])
+3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree. Outside: strum. Dev: idiomatic-sh-ryo-measure ([changed: RECHECK-SHARED 29 Nov: O3: no feature: `CountingAllocator` is in the crate proper; was with features ["fixtures"]]), idiomatic-sh-ryo-table with features ["fixtures"] (the `CountingStore` the 79 item tests write through and read back; listed by test-only-features) [changed: VERIFY 29 Nov: no-cell-copies]
    (`CountingAllocator`, the one counting allocator, settlement 4: tests/allocations.rs only), divan (the bench).
    [changed: RECHECK 29 Nov: N53, N36: was an unnamed counting allocator in a unit test file]
 4. TESTS (tests.tsv, 123 rows): 32 carried (8 relations rows split catalog 6 / description 1 / cells 1, 14 catalog rows, 8 terms
-   rows, 1 answers row, the seal), 84 restated (79 item case rows as [CellWord; N], the main capability round trip, the
+   rows, 1 answers row, the seal), 84 restated (79 item case rows written through `TableWrite::row` on ryo_table's fixture `CountingStore` and compared cell by cell through `TableRead::cell` [changed: VERIFY 29 Nov: was "as [CellWord; N]": no-cell-copies has no test exemption], the main capability round trip, the
    doctests), 7 new (is_key equals the 13, a KEYS-only column is Plain, columns allocate nothing, every form names its one extra
    fact, symbol_meaning's four corners, the RowWriter contract cases outbound/language's writer must pass, tree_reading names
    the six relations read from the tree) [changed: REVIEW 29 Nov: I3, J3: tree_reading's row added; counts after LEAK 29 Nov].

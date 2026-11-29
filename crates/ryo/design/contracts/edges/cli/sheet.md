@@ -372,7 +372,7 @@ Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/datafl
 Where this section and sections 5, 5t, 5j, 6 or 7 differ, this section holds. It is build 139's wiring moved (the tip's
 `query run` through the SDK's entry, main's `composition.rs` shape), written against the listings as they stand after
 their own re-reviews: lint's `RowsUseCase` (lint api.txt `rows::interface`), scheduler's `WorkersToStartUseCase`,
-programs' `LoadService::new(E::Parse, E::Lower, E::Profile)`, ryoql's `SyntaxService::new(E::Operators)`, and lint's
+programs' `LoadService::new(E::Parse, E::Lower, E::Profile)` [superseded: PROFILING 29 Nov: O2: now `LoadService::new(E::Parse, E::Lower, E::Instruments)`, the kit in the ledger's place] [changed: VERIFY 29 Nov: marked superseded], ryoql's `SyntaxService::new(E::Operators)`, and lint's
 `LintError::Rule` (only validate's `Refused` becomes it). It is the same `LintPorts` the SDK's section 5r composes, with
 this crate's own marker names, `discard()` for the cache and its own language list (decision 1: the two edges share nothing).
 

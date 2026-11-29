@@ -52,7 +52,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree
    Gate cells (gate-nocopy.md G1-G3): instructions in ryo_tree and in total no more than +0.2% against build 139 on fastapi,
    dagster, hono, ripgrep, root; peak at build 139 or better beyond noise; allocator calls no more than +0.5%.
    EXPECTED IMPROVEMENTS: none of its own (gate-outcome.md).
-6. TASTEMAKER: crate-tree, domain-tree, internal-package-allowlist (tree, allowed-packages = ["idiomatic-sh-ryo-table"]);
+6. TASTEMAKER: crate-tree, domain-tree, internal-package-allowlist (tree, allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-measure"]) [changed: VERIFY 29 Nov: measure added, as tm-entries.md:35];
    workspace rules no-default-trait-methods (includes tree), static-domain-interfaces, no-cell-copies, test-only-features (the
    tree's `fixtures` feature only under a caller's [dev-dependencies]). No ignore of any kind. [changed: RECHECK-SHARED 29 Nov: D4 (owner: "No, no exception"): no file-length ignore; was "Two file-length ignores
    .. tree_read/service.rs (about 610 lines) and tree_write/service.rs (about 740)"; the files are split by concept (sheet 5t): `tree_text/`

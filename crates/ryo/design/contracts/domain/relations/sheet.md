@@ -562,7 +562,7 @@ Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/datafl
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
-| 78 item tests (79 rows; [changed: REVIEW 29 Nov: J3: LEAK 29 Nov]): `words(row)` per relation | `R/domain/relations/collections/relations/*/item_test.rs` at the tip | carried; the compared type becomes `[CellWord; N]` |
+| 78 item tests (79 rows; [changed: REVIEW 29 Nov: J3: LEAK 29 Nov]): `words(row)` per relation | `R/domain/relations/collections/relations/*/item_test.rs` at the tip | carried; the compared type becomes `[CellWord; N]` [changed: VERIFY 29 Nov: no array: each row written through `TableWrite::row` on ryo_table's fixture `CountingStore` and compared cell by cell through `TableRead::cell`; no-cell-copies has no test exemption (owner: "No, no exception")] |
 | catalog service test, 14 rows (form, extent, size, keys, scope, notes) | `fn succeeds() {`  `@2a207464c:crates/ryo/crates/relations/src/domain/catalog/service_test.rs:275` | carried as is |
 | relations service test, 8 rows | `R/domain/relations/service_test.rs` at the tip | carried |
 | the capability round trip row | `@f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/service_test.rs:115` | **restored from main** |

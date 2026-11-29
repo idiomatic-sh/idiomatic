@@ -292,7 +292,7 @@ four that take `&NodeTable` take the tree (`ryo_tree::FileTree`).
 [ADV] A walk now needs the language's fixed ids (`WalkRequest.fixed: &FixedIds`), and a `Dictionary` is made only by
 `FrozenDictionary::layer`: `walk_words` answers `(Dictionary, FixedIds)`, reserving the language's checked fixed names in
 a fresh layer as `base_words` does today; `walked` and `walked_structured` take `&FixedIds`; `walked_rows` asks with
-`Demand::Columns` of every catalog column (there is no `Whole`) into its own collecting `TableFill`. They need three
+`Demand::Columns` of every catalog column (there is no `Whole`) into its own collecting `TableFill` [changed: VERIFY 29 Nov: into ryo_table's fixture `CountingStore` writer (`Tables::write`, its `TableFill`), read back through `TableRead::cell` and decoded into `Seen`; no-cell-copies has no fixture exemption (owner: "No, no exception")]. They need three
 re-exports and the tree's `ordinal_of`, `own_end`, `kinds_present` (Needs other sheets):
 ```
 pub fn walk_words<W: Walk>(_walk: &W) -> Result<languages::FileWords, languages::FixedNamesError> {  @2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:354
@@ -488,7 +488,7 @@ typescript syntax adapters generic (crate-internal traits), and the 45 `Rows` li
 | lint images `vec`, `vec_ts`, `vec_rust` | `provider::linked()` | unchanged |
 | Tastemaker benchmark project and `tm` | `ryo_<language>::linked()` | unchanged |
 | go provider bench | `linked.parse_engine()` then the numbered visit | `linked.walk().open()` (`WalkEngine::open`); [ADV] the visit also takes a `FileTree`, and its request the language's `FixedIds` (from `WalkEngine::fixed_ids` over a `Dictionary` the bench makes from `FrozenDictionary`, a re-export the language listing lacks) |
-| python `fillers` and `manifest_reading` (not built at the tip) | `ryo_python::walk()`, `NodeTable`, `FilledColumns`, `Wanted` | built again under a `[[bench]]`, through `fixtures::walk()`; `NodeTable` -> the tree (`ryo_tree::FileTree`), `FilledColumns` -> a collecting `TableFill`, `Wanted` -> `Demand` (outbound/language 8) |
+| python `fillers` and `manifest_reading` (not built at the tip) | `ryo_python::walk()`, `NodeTable`, `FilledColumns`, `Wanted` | built again under a `[[bench]]`, through `fixtures::walk()`; `NodeTable` -> the tree (`ryo_tree::FileTree`), `FilledColumns` -> ryo_table's fixture `CountingStore` writer (`Tables::write`, its `TableFill`), the rows read back through the lent reader (`TableRead::cell`, `column`), `Wanted` -> `Demand` (outbound/language 8) | [changed: VERIFY 29 Nov: no-cell-copies has no fixture or test exemption (owner: "No, no exception"): was a collecting `TableFill`, a fixture holding the filled columns' cells]
 | the provider bench of the other eight (deleted) | (main: `linked().parse_engine()`) | restored as go's is, one per language through `linked().walk()` (decision 3) |
 The rule packs and case suites of the three linter benchmarks live in the language folders and move with them unchanged.
 The bars the nine answer for: parsing and walking (11 to 22% of CPU on the latest split, plan 10.4) and filling (13%);

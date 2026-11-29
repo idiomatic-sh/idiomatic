@@ -193,7 +193,7 @@ No. The trunk's `crates/ryo/tastemaker.toml` is frozen at build 139 and names on
 | outbound/cache | `crate-cache`, `nu-hex-cache` new | none | missing [RECHECK 29 Nov: present: tm-entries.md:131-133; was "missing", stale] [changed: RECHECK-SHARED 29 Nov: E1] |
 | outbound/corpus | `crate-corpus`, `nu-hex-corpus` proposed | none | present (tm-entries.md section 2, outbound/corpus) [RECONCILE 29 Nov (corpus' REVIEW 29 Nov item 4): was "missing", stale] |
 | outbound/scheduler | `crate-scheduler`, `nu-hex-scheduler` new | none | missing |
-| inbound/lint | `crate-lint`, `nu-hex-lint`; `pipeline` (113) and the allocation template (88) re-pointed | `pipeline` 113 at `crates/core/src/inbound/use_cases/lint`, `lint-allocation-test` 88 | missing; RE-POINT 88, 113 |
+| inbound/lint | `crate-lint`, `nu-hex-lint`; `pipeline` (113) and the allocation template (88) re-pointed | `pipeline` 113 at `crates/core/src/inbound/use_cases/lint`, `lint-allocation-test` 88 | missing; RE-POINT 88, 113 [VERIFY 29 Nov: done: tm-entries.md:155-156 `crate-lint`/`nu-hex-lint`, :158 `pipeline` and :248 `lint-allocation-test` point at crates/inbound/idiomatic-sh-ryo-lint; was "missing", stale] [changed: VERIFY 29 Nov: E1, annotated as the cache, store and language rows] |
 | inbound/validate | "as main" (the `sdk` spec, 124) | none | missing: `crate-validate`, `nu-hex-validate` |
 | inbound/describe | none by name | none | missing: `crate-describe`, `nu-hex-describe` |
 | edges/sdk | `crate-sdk` 123 and the `sdk` spec 124 | both, at `crates/sdk`; the spec's 463 `reexports` name old paths | RE-POINT; regenerate `reexports` (list-matches-source compares it with the `pub use` lines) |

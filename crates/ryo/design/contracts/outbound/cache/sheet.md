@@ -400,7 +400,8 @@ program is prepared. Crossed once per lint call (read, keep); scope and file loo
   through `RecordWriter`). `RecordsService` is stateless; the adapters call it statically. Values move out of `types/`:
   `records/{kept,key_writer,record_reader,record_writer}/value.rs`. Five tests: callers = the file and memory adapters (discard
   keeps nothing); crossed once per key, record or scope, never per byte; fixture = the real service over a few bytes (pure);
-  second backend = a compressed record format; no `Option`, no bare primitive.
+  second backend = none: the record format stays private because every call on it is per row (brief.md:89, N52), so it is not a
+  part to swap [changed: VERIFY 29 Nov: was "second backend = a compressed record format", against the N52 decision]; no `Option`, no bare primitive.
 
 ### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
 
