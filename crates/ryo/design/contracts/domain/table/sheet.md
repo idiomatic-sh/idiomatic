@@ -592,6 +592,9 @@ each is a tests.tsv row:]
 | `each_worker_store_runs_the_table_cases` | `store_factory/fixtures/contract.rs` | `worker(WorkerShare(Count(1)))` and `worker(WorkerShare(Count(4)))` each give a store that passes every case of `tables/fixtures/contract.rs`; releasing every table of one store leaves a table of the other readable, the same cells |
 
 ## 7. Perf gains it carries
+
+SPIKE 29 Nov (bead .165, spike-c2-diagnosis.md): the C2 spike beat build 139 on total instructions (fastapi -0.16%, dagster -0.25 to -0.36%) but copied each step's column names and types per prep (25.5k preps on fastapi, 53.9k on dagster), so fastapi's `core`/`alloc` rose over +0.2% and dagster's peak rose 0.64 to 1.18%. The listing now makes `Shape` shared (one `Rc`, `Clone` a reference count) and `prepare` keeps a clone, as build 139 shares the schema's `Rc`. The store's landing gate re-measures it.
+
 Re-checked row by row against `perf-gains.tsv` (the first draft cited plan §10.3 only). One row's crate column names
 `domain/table`, row 18 (SYS 28 Nov) [changed: REVIEW 29 Nov: F1: was "No row's crate column names `domain/table`"]; the table is an
 interface, and the code of every gain below lives in the store, operators, the language or programs. What each row needs from this listing (the tsv's `depends_on_in_the_interface`, quoted short):

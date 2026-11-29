@@ -61,7 +61,7 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
    bind-once, gate-first, fill-once, crossings per kernel run, one path, PlanInputs/Resources contract cases in
    run/fixtures/contract.rs, the allocation test over N cells). Tests whose source is left behind are not carried; moves.tsv
    gives each file's reason.
-5. PERF TO HOLD: perf-gains.tsv rows 16, 21, 22, 30, 32, 36, 41, 42, 43 (live, carried here: bound once at prepare, the gate before
+5. PERF TO HOLD: (SPIKE 29 Nov, bead .165) preps hold item columns once as `ColumnNumber`, copy no column name, and a kernel that never writes holds no `Prepared`. Then: perf-gains.tsv rows 16, 21, 22, 30, 32, 36, 41, 42, 43 (live, carried here: bound once at prepare, the gate before
    any set-up, inputs made before the kernel, views read in place, step clock only under `profile`); room kept for 12, 20, 25,
    37, 38 (shared with execute, plan, programs, store, screen), 13 (parked: PreparedProgram Send + Sync) and 47 (lost: release
    after last reader). No TableRead::cell in a row loop or comparator, one reader per input per kernel run, one Tables::prepare per

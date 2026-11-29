@@ -83,7 +83,7 @@ pub struct WorkerShare(pub Count);       // the job's active workers, which shar
 // cannot hide state; `TableFill` is object safe because the language boundary cannot be generic, and it is crossed per
 // column.
 // tables/shape/value.rs: a step's column list.
-pub struct Shape { columns: Vec<ShapeColumn> }       // From<Vec<ShapeColumn>>, columns()
+pub struct Shape { columns: Rc<[ShapeColumn]> }      // From<Vec<ShapeColumn>>, columns(); Clone is a reference count (SPIKE 29 Nov)
 // (private, not on the public API: `Shape::column_number`, the one refusal, once per step at prep; REVIEW 29 Nov: J3)
 // tables/types.rs: plain data.  pub struct ShapeColumn { pub name: ColumnName, pub kind: CellKind }  pub struct CellWord(pub u64);  ...
 ```

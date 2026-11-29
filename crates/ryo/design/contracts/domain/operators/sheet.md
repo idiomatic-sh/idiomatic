@@ -807,6 +807,9 @@ keys a group by the number of its first row and reads every cell through the inp
   order as the tip's `Key`-keyed maps).
 
 ## 7. Perf gains it carries
+
+SPIKE 29 Nov (bead .165, spike-c2-diagnosis.md): a step's prep holds its item columns once, as `ColumnNumber`, never names or a rebuilt `Shape`; a kernel that never writes holds no `Prepared`; the step's schema is the table's shared `Shape` (a clone is a reference count). The C2 spike broke all three and paid fastapi `core` +0.20%, `alloc` +0.65% and dagster peak +1%.
+
 Re-checked row by row against `contracts/perf-gains.tsv` (this sheet was first written from PLAN 10.3, before the
 TSV existed; review section E). Every live row whose crate column names `domain/operators`, then the rows review E
 named (12, 20, 25, 37, 38) and 47 (lost) for room. Figures are the TSV's.
