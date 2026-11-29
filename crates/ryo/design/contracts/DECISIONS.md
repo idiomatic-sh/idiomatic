@@ -351,7 +351,7 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
    .114): **no longer asked**: `worker` takes the table's `WorkerShare`, and the store imports `table` only.
 7. [measured] Every table line rests on the speed measurement. Measured at the gate: **instructions in this crate no more than
    +0.2% on fastapi and dagster against build 139** (variant C ran: -0.068% / -0.294%, marked invalid by its noise
-   bound), with `pack`/`lend` inside the same image.
+   bound), with `pack`/`renumber` inside the same image (RECONCILE 29 Nov, table's REVIEW 29 Nov item 1: `lend` is gone, M4).
    [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): with `pack` (build 139's `World::carry`), `renumber`, `answers` and `column_into` inside the same image; no `lend`. The pick above is withdrawn.] [changed: REMOVED 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"; mechanisms.md M6 REMOVED): no `column_into` in the image; the keyed antijoin's keys are read by cursor]
 8. [open] **How a file's word map reaches the store's translation.** Decision 5's MOVE line keeps build 139's translation in the
    store: a lent Symbol column is read through the word cache, once per column (`fact_view.rs:25`, `Column::Words(&[CellWord],
@@ -596,6 +596,7 @@ Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the 
    Accepted 29 Nov (owner: accept all picks for now): the harness holds the three strings itself.
 4. [accepted] The harness's two profiling contracts (`ProfileUseCase`, `ProfileToolsPort`) were removed on the perf branch.
    **Restore both**, with `profile_tools` as the one Linux adapter.
+   [changed: REVIEW 29 Nov: I1: for your audit] As built: main's port and its own Linux adapter come back as they were (jemalloc heap dumps and perf), used by the three linters' profile step as on main; `profile_tools` (heaptrack, perf, Callgrind) stays the collector's `profile` command's library. It cannot be the port's adapter without changing what the port measures (sheet 10.4). **Recommend: keep this reading.** The other way is a new port over `profile_tools`, which is a redesign.
    Accepted 29 Nov (owner: accept all picks for now): `ProfileUseCase` and `ProfileToolsPort` are restored, `profile_tools` the one Linux adapter.
 5. [precondition] Repair the gate before the build, as one batch (review B9): **a precondition, not a pick**: retire G1 and G3, fix the rest with one planted failure each, copy the build-139 images, re-take build 139's cells.
 6. [accepted] Three tests fail at build 139 (the harness's `measure_corpus`, the Ruff bench's two `succeeds`). **Fix all three

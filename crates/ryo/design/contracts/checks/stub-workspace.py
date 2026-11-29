@@ -55,13 +55,15 @@ NOTATION = [(r"\balloc::boxed::Box\b", "Box"), (r"\balloc::vec::Vec\b", "Vec"), 
             (r"\balloc::sync::Arc\b", "std::sync::Arc"), (r"\bcore::result::Result\b", "Result"),
             (r"\bcore::option::Option\b", "Option"), (r"\bcore::ops::function::", "core::ops::"),
             (r"\bcore::ops::drop::Drop\b", "core::ops::Drop"), (r"\bstd::sync::mutex::Mutex\b", "std::sync::Mutex"),
-            (r"\brayon_core::thread_pool::ThreadPool\b", "rayon::ThreadPool")]
+            (r"\brayon_core::thread_pool::ThreadPool\b", "rayon::ThreadPool"),
+            (r"\bcore::iter::traits::iterator::Iterator\b", "core::iter::Iterator")]
 STD_METHODS = {"Clone": ["fn clone(&self) -> Self"], "Default": ["fn default() -> Self"],
                "Debug": ["fn fmt(&self, _f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result"],
                "Display": ["fn fmt(&self, _f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result"],
                "Drop": ["fn drop(&mut self)"], "Copy": [], "Eq": [], "Error": [], "Send": [], "Sync": [],
                "PartialEq": ["fn eq(&self, _other: &Self) -> bool"], "Hash": ["fn hash<H: core::hash::Hasher>(&self, _state: &mut H)"],
                "AsRef": ["fn as_ref(&self) -> &str"],
+               "Iterator": ["fn next(&mut self) -> Option<Self::Item>"],
                # PICKS 29 Nov (dataflow D3, D4): the order a `BTreeMap` key needs, as impl lines
                "PartialOrd": ["fn partial_cmp(&self, _other: &Self) -> core::option::Option<core::cmp::Ordering>"],
                "Ord": ["fn cmp(&self, _other: &Self) -> core::cmp::Ordering"]}
@@ -431,6 +433,13 @@ def second_pass(c, crates_by_lib):
         m = re.match(r"^pub type (" + PATH_RE + r")(.*)$", b)
         if m:
             path, rest = m.groups()
+            rest = rest.strip()
+            g = re.match(r"^<", rest)
+            if g and re.match(r"^::([A-Za-z_][A-Za-z0-9_]*)", rest[balanced(rest, 0):]):
+                # an impl's associated type on a generic Self: `Owner<'n>::Name = T`
+                e = balanced(rest, 0); after = rest[e:]
+                name = re.match(r"^::([A-Za-z_][A-Za-z0-9_]*)", after).group(1)
+                path = path + "::" + name; rest = after[2 + len(name):].strip()
             owner = "::".join(path.split("::")[:-1]); name = path.split("::")[-1]
             d = resolve_owner(c, owner)
             rest = rest.strip(); gen = ""
@@ -952,9 +961,12 @@ struct LdEnv;
 impl ryo_programs::load::service::LoadEnv for LdEnv {
     type Parse = ryo_ryoql::ParseService<Syn>;
     type Lower = Lw;
-    type Prepare = ryo_operators::PrepareService;
+    type Profile = ryo_operators::ProfileService;
 }
 type Ld = ryo_programs::LoadService<LdEnv>;
+struct BdEnv;
+impl ryo_programs::bind::service::BindEnv for BdEnv { type Lower = Lw; type Prepare = ryo_operators::PrepareService; }
+type Bd = ryo_programs::BindService<BdEnv>;
 struct CkEnv;
 impl ryo_ryoql::check::service::CheckEnv for CkEnv { type Syntax = Syn; type Catalog = ryo_relations::CatalogService; }
 type Ck = ryo_ryoql::CheckService<CkEnv>;
@@ -965,15 +977,27 @@ impl ryo_execute::inbound::use_cases::scan::use_case::ScanEnv for ScanEnv {
     type Stores = Stores;
     type Screen = ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl;
     type Run = ryo_operators::RunService;
+    type Bind = Bd;
+    type PrepareScreens = ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl;
+    type Profile = ryo_operators::ProfileService;
+    type Locate = ryo_tree::LocateService;
 }
 type Ex = ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl<ScanEnv>;
 type Rv = ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl;
-type Cf = ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl<Stores>;
+struct CfEnv;
+impl ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv for CfEnv {
+    type Stores = Stores;
+    type Profile = ryo_operators::ProfileService;
+    type Locate = ryo_tree::LocateService;
+}
+type Cf = ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl<CfEnv>;
 struct LintEnv;
 impl ryo_lint::inbound::use_cases::lint::use_case::LintEnv for LintEnv {
     type Scan = Ex;
     type Receive = Rv;
     type CrossFile = Cf;
+    type Spread = ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl;
+    type Profile = ryo_operators::ProfileService;
 }
 type Lint = ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<LintEnv>;
 fn lint<T: ryo_lint::inbound::use_cases::lint::interface::LintUseCase>() {}
@@ -990,8 +1014,11 @@ fn validate<T: ryo_validate::inbound::use_cases::validate::interface::ValidateUs
 fn wire(screen: ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl, languages: std::sync::Arc<dyn ryo_language::LanguagePort>,
         scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>) -> (Ex, Cf) {
     let stores = ryo_store::Stores::new();
-    let scan = Ex::new(screen, ryo_operators::RunService::new(), stores.clone());
-    let cross_file = Cf::new(languages, scheduler, stores);
+    let lower = Lw::new(ryo_operators::CompareService::new(), <ryo_relations::CatalogService as Default>::default(), ryo_operators::OperatorCatalogService::new());
+    let scan = Ex::new(screen, ryo_operators::RunService::new(), stores.clone(), Bd::new(lower, ryo_operators::PrepareService::new()),
+                       ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl::new(),
+                       ryo_operators::ProfileService::new(), <ryo_tree::LocateService as Default>::default());
+    let cross_file = Cf::new(languages, scheduler, stores, ryo_operators::ProfileService::new(), <ryo_tree::LocateService as Default>::default());
     (scan, cross_file)
 }
 // lint's per-worker and per-file calls, as its use case makes them: open the worker's scratch from the injected factory,
@@ -1001,15 +1028,15 @@ fn per_worker(ex: &Ex, inputs: ryo_execute::ScanInputs<'_>, share: ryo_table::Wo
     let scratch: ryo_execute::ScanScratch<'_, Store> = ex.open(inputs, share);
     scratch.close();
 }
-fn per_file(ex: &Ex, rv: &Rv, file: ryo_execute::ScanFile<'_, Store>, scratch: &mut ryo_execute::ScanScratch<'_, Store>,
+fn per_file(ex: &Ex, rv: &Rv, file: ryo_execute::ScanFile<'_>, scratch: &mut ryo_execute::ScanScratch<'_, Store>,
             answers: &mut ryo_execute::FileAnswers<Store>, handover: &mut ryo_cross_file::Handover<Store>) {
     use ryo_execute::inbound::use_cases::scan::interface::ScanUseCase as _;
     use ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase as _;
     let mut sink = handover.file();
     let _counters = ex.scan(file, scratch, answers, &mut sink);
-    rv.receive(sink, scratch);
+    rv.receive(sink, &*scratch);
 }
-fn cross(cf: &Cf, run: ryo_cross_file::CrossFileRun<'_, Store>, handovers: ryo_cross_file::Handovers<Store>) {
+fn cross(cf: &Cf, run: ryo_cross_file::CrossFileRun<'_>, handovers: ryo_cross_file::Handovers<Store>) {
     use ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase as _;
     let _answers = cf.cross_file(run, handovers);
 }
@@ -1017,8 +1044,8 @@ fn cross(cf: &Cf, run: ryo_cross_file::CrossFileRun<'_, Store>, handovers: ryo_c
 fn the_composition_type_checks() {
     let _wire: fn(ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl, std::sync::Arc<dyn ryo_language::LanguagePort>, std::sync::Arc<dyn ryo_scheduler::SchedulerPort>) -> (Ex, Cf) = wire;
     let _per_worker: fn(&Ex, ryo_execute::ScanInputs<'_>, ryo_table::WorkerShare) = per_worker;
-    let _per_file: fn(&Ex, &Rv, ryo_execute::ScanFile<'_, Store>, &mut ryo_execute::ScanScratch<'_, Store>, &mut ryo_execute::FileAnswers<Store>, &mut ryo_cross_file::Handover<Store>) = per_file;
-    let _cross: fn(&Cf, ryo_cross_file::CrossFileRun<'_, Store>, ryo_cross_file::Handovers<Store>) = cross;
+    let _per_file: fn(&Ex, &Rv, ryo_execute::ScanFile<'_>, &mut ryo_execute::ScanScratch<'_, Store>, &mut ryo_execute::FileAnswers<Store>, &mut ryo_cross_file::Handover<Store>) = per_file;
+    let _cross: fn(&Cf, ryo_cross_file::CrossFileRun<'_>, ryo_cross_file::Handovers<Store>) = cross;
     lint::<Lint>();
     load::<Ld>();
     lower::<Lw>();
@@ -1045,7 +1072,7 @@ fn the_composition_type_checks() {
     let _wired: (ryo_programs::LoadService<LdEnv>, ryo_plan::LowerService<LwEnv>) = (
         ryo_programs::LoadService::new(ryo_ryoql::ParseService::new(Syn::new(ryo_operators::OperatorCatalogService::new())),
             Lw::new(ryo_operators::CompareService::new(), <ryo_relations::CatalogService as Default>::default(), ryo_operators::OperatorCatalogService::new()),
-            ryo_operators::PrepareService::new()),
+            ryo_operators::ProfileService::new()),
         Lw::new(ryo_operators::CompareService::new(), <ryo_relations::CatalogService as Default>::default(), ryo_operators::OperatorCatalogService::new()));
 }
 """

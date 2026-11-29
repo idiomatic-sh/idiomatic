@@ -69,8 +69,8 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory  [new:
 #   [changed: REVIEW 29 Nov: K1, K2: was the free `workers_to_start`, which scheduler's REVIEW 29 Nov made a use case over the machine's count at `new`]
 # ryo_cache::{CacheDirectory, outbound::cache::factory::discard}            outbound/cache (`query run` keeps nothing)
 # ryo_store::{Stores, Store}                                                  outbound/store (`Stores::new()` handed to the scan's and the cross-file's `new`, DI 28 Nov; no `worker` call here)
-# ryo_lint::{inbound::use_cases::lint::{interface::LintUseCase, use_case::{LintUseCaseImpl, LintPorts}}, LoadPort, ScreensPort, PopulationPort,
-#            outbound::{load::factory::programs, screens::factory::screen, population::factory::project, memory::factory::sysinfo},
+# ryo_lint::{inbound::use_cases::lint::{interface::LintUseCase, use_case::{LintUseCaseImpl, LintPorts}}, LoadPort, PopulationPort, RefusalPort, Refusal,
+#            outbound::{load::factory::programs, population::factory::project, memory::factory::sysinfo},
 #            RunRequest, RunReport, Heading, Row, RowLimit, Slot, Cell, Unread, LintError, MemoryBudget}   inbound/lint
 #   with `ryo_lint::inbound::use_cases::rows::{interface::RowsUseCase, use_case::{RowsUseCaseImpl, RowsPorts}}` and
 #   `ryo_lint::outbound::{cache::factory::cache, corpus::factory::corpus}` (wrapping cache's and corpus' adapters as lint's ports)
@@ -96,6 +96,12 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory  [new:
 # DATAFLOW (REVIEW 29 Nov: K1): this crate IMPLEMENTS, privately: `ryo_ryoql::syntax::service::SyntaxEnv`, `ryo_ryoql::check::service::CheckEnv`,
 #   `ryo_plan::lower::service::LowerEnv`, `ryo_programs::load::service::LoadEnv`, `ryo_execute::inbound::use_cases::scan::use_case::ScanEnv`,
 #   `ryo_lint::inbound::use_cases::lint::use_case::LintEnv` (its six private marker types `Cli*`, sheet section 5r)
+# RECONCILE 29 Nov (programs', operators', tree's, scheduler's, SDK's REVIEW 29 Nov): this crate IMPLEMENTS, privately: `ryo_programs::bind::service::BindEnv`,
+#   `ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv` (one marker type each) and `ryo_lint::RefusalPort` (`CliRefusal`, over its
+#   `ValidateUseCaseImpl`); the compositions add `BindService::new(LowerService, PrepareService)` (to execute's `ScanUseCaseImpl::new`),
+#   `PrepareScreensUseCaseImpl::new()` (to execute's, no longer through lint's `ScreensPort`), `ProfileService::new()` (to the load, execute,
+#   cross-file, the population and lint), `LocateService::default()` (to execute and cross-file) and `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` (to lint);
+#   it CALLS `ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase` where it called the free `workers_to_start`.
 
 # NO LONGER PUBLIC
 # DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `ryo operator list|describe` and `ryo relation list|describe` go, these private lines with them:

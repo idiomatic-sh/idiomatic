@@ -707,3 +707,9 @@ CROSSED: per request
   `modules`/`rules` keeps row 8 either way [adv].
 - Whether `PreparedProgram::shape(emit node)` gives exactly the headings `Checked::Lowered.headings` gives today (column
   names and order for every Ruff, Oxlint and Clippy rule) is not checked; decision 1 (a) assumes it.
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- `RyoQlQuery::root(&self) -> QueryView<'_>` listed beside `modules()` (validate's item 1). `Alias` is gone: `ColumnReference.alias` and `QuerySource.alias` are `ryo_operators::SourceAlias` (operators' item 5). `lint-path-never-checks` is placed (tm-entries.md 9d). The DONE WHEN oracle line is plan's command (plan's item 6). WAITING 6.6 and 6.7.

@@ -795,3 +795,9 @@ CROSSED: per request
 - Perf figures are the TSV's; nothing was measured.
 - Quote check: 86 of 86 `@rev:path:line` quotes in this sheet match `git show` exactly (script, 28 Nov); the `@new`
   lines are drafts. api.txt carries tags, not quotes.
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- Its moves.tsv row 110 (check_session/shared.rs 1-41, 64-84) is programs' claim now (destination `bind/service.rs`, M8); plan keeps 42-63 (`logical`). The plan names the vocabulary ryoql lists (`WrittenProgram` .. `Linking`, `ParsedModules::fragments`, `From<QueryView> for QuerySourceId`, `QueryOrigin { source_id, span, trace: QueryTrace }`) where its moved plan_lowering reads them, and its `SourceFrame` makes the trace with `QueryTrace::from(Vec<QueryTraceSite>)` (ryoql's item 2). It builds each operators' argument struct by its listed fields, the expressions as `PlanExpression`/`ExpressionColumn`, the shared values by `From`, and binds and tests through `BoundComparison::holds` (operators' item 3). ryoql's DONE WHEN regenerates the validate oracle with this brief's command (plan's own item 6).

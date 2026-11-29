@@ -732,3 +732,12 @@ Templates: 4.
 - `idiomatic-rust` and `idiomatic-project`: the whole product (`.`). Params to re-point: `internal-crates = ["ryo_execution_domain"]`, `allowed-paths` (`cli/src/**`, `cli/build.rs`), `apart = "languages"`, the 35 `test-contracts` paths (`ryo::linter::*`, `ryo::query::*`, ...).
 - `cli` and `command`: `cli` (commands at `src/resources/{resource}/{command}`). `sdk` and `entry`: `crates/sdk` (entries at `src/resources/{resource}/{entry}`), with a 463-item `reexports` list naming `ryo_language::...` and `ryo_relations::...` paths. `pipeline`: `crates/core/src/inbound/use_cases/lint`. `distribution`: `distribution`.
 - ryo `language` (placing `contract` x2 at `src/inbound/contracts/{parse,project}`, `concept`, `benchmark`): `languages/{lang}`; ryo `provider-imports`: `languages/{lang}/{src,tests,benchmarks/provider}`; ryo `benchmark-collector` (placing `collector-execution`): `crates/benchmark`. **RE-POINT** all; the draft merges Parse into `WalkUseCase`, so the `contract/parse` placement and its `trait` param need a new `language` version.
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164): rules the re-reviews drafted, placed in tm-entries.md section 9d
+
+| rule | intent | include | asked by |
+|---|---|---|---|
+| `lint-path-never-checks` (over `no-path-to`) | the lint path reads RyoQL through `Parse` only: no `ryo_ryoql` `Check`, `CheckService`, `check`, `check_parsed` on it (perf rows 1, 48) | lint, programs, application `src/**/*.rs` excl. tests and fixtures | domain/ryoql REVIEW 29 Nov item 3 |
+| `one-place-spreads-jobs` (over `client-at-adapter`) | only an adapter names rayon; jobs spread through the scheduler's port | engine crates' `src/**/*.rs` excl. fixtures and tests | outbound/scheduler REVIEW 29 Nov item 4 |
+| `the-sdk-picks-nothing-below` 0.1.0 (new, `tm-assets/tastemaker/rules/the-sdk-picks-nothing-below/0.1.0/`) | the SDK keeps no process-global state and picks no allocator (`static`, `thread_local!`, `OnceLock`/`LazyLock`/`OnceCell`, `#[global_allocator]`) | `crates/edges/idiomatic-sh-ryo-sdk/src/**/*.rs` excl. `*_test.rs` | edges/sdk REVIEW 29 Nov item 5 |
+

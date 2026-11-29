@@ -548,7 +548,7 @@ At the tip the opposite held: rows 10 (call cache), 13 (workers), 14 (warm store
 | `sdk/benches/performance.rs` | an empty divan main at both revisions | nothing to keep |
 
 ## 9. Checks
-IMPORTS: lint, validate, programs, ryoql, plan, operators, relations, table, screen, execute, project, language, store, cache, corpus, scheduler (describe dropped 29 Nov, owner: "crate? delete both.")
+IMPORTS: lint, validate, programs, ryoql, plan, operators, relations, table, tree, screen, execute, project, language, store, cache, corpus, scheduler (describe dropped 29 Nov, owner: "crate? delete both.")
 CROSSED: per request
 
 - Imports: an edge imports inbound and "the factories of the crates they compose" (Appendix A section 2). Every Ryo
@@ -693,3 +693,9 @@ CROSSED: per request
 - Quotes: every `@rev:path:line` in this sheet was re-checked with `git show "REV:PATH" | sed -n 'LINEp'` (count in
   the final report). (ADV) `check-quotes.py`, `check-types.py` and `check-graph.py` were run over the contracts after
   the adversarial fixes.
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- The composition (sheet 5r) adds `BindService::new(LowerService, PrepareService)` to execute's `ScanUseCaseImpl::new`, with `PrepareScreensUseCaseImpl::new()`, `ProfileService::new()` and `LocateService::default()`; `ProfileService::new()` also to the load, cross-file, the population and lint; `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` into `LintPorts.spread`; lint's `refusal` is the private `SdkRefusal` over the composed `ValidateUseCaseImpl` (only validate's `Refused` is spanned); `query::run` composes `RowsUseCaseImpl` per call and holds `Box<dyn RowsUseCase>`; `From<Workers>` calls `WorkersToStartUseCaseImpl::new(machine).workers_to_start(..)`; `WorkerPool::over` builds nothing; the SDK takes `Languages` from its caller. IMPORTS gains `tree` (`LocateService`). The cache is `Arc<dyn ryo_lint::CachePort>` (lines 7, 11, 190, 211, 319, 684 are the pre-SURFACE record). tests.tsv owns `validate_accepts_each_operator_example`. tm-entries.md: the SDK spec's `reexports` example names `ryo_lint::PathGlobsError`, `test-contracts` lists sheet 5r's paths, `the-sdk-picks-nothing-below` placed. check-files.py admits the sdk spec's `resource` template. WAITING 20.8, 20.9.

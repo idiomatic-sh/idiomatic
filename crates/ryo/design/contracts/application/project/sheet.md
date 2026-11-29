@@ -547,7 +547,7 @@ Left as is: `ProjectPopulation::per_file -> bool` is a yes/no about a rule, not 
 
 ### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
 
-Every line obeys the rules of tm-rules.md that reach this crate (`crate-project`, `nu-hex-project`, `idiomatic-rust`; tm-entries.md):
+Every line obeys the rules of tm-rules.md that reach this crate (`crate-cross_file`, `nu-hex-cross_file`, `idiomatic-rust`; tm-entries.md) [changed: RECONCILE 29 Nov: was `crate-project`, `nu-hex-project` (DECISIONS.md 11.1)]:
 rows V2, V16, V32, V43, V78 FIXED.
 
 - **Three use cases, one method each** (`use-case-methods`, V32): `ProjectPopulationUseCase::project_population`, `ReceiveUseCase::receive`
@@ -864,7 +864,7 @@ CROSSED: per file
 - The execute and programs sheets were changing while this was written (execute's hand-over gained `inputs`/`notes`,
   then became the `CrossFileSink` this crate's `FileHandover` implements; its port lost a layout number, its refusal became `FileRefusal`). Their names here, and the language sheet's
   `LanguagePort`, `FileProject`, `FilePath`, `Refused`, are as read on 28 Nov. `ryo_scheduler::SchedulerPort` is on the
-  scheduler listing now; with review B5 its `on_owner` goes, and this crate uses only `run`. The store's listing names the
+  scheduler listing now; `on_owner` stays (M19: lint calls it; RECONCILE 29 Nov, scheduler's REVIEW 29 Nov item 7: was "with review B5 its `on_owner` goes"), and this crate uses only `run`. The store's listing names the
   sendable form of a carried table as "reached through decision 4 (d)" of its sheet: R3a must be reconciled with it.
 - R1 (two cross-file refusals in execute's `FileRefusal`) [changed: CONSIST 28 Nov: applied: `InputWithheld { file }`, `OverBudget`].
 - needs the ledger (not a sheet): row 127 (`Observed`) names domain/plan; its fate is now on this sheet (section 6).
@@ -888,3 +888,13 @@ CROSSED: per file
 - Whether `CrossFileUseCase` should be sealed. (ADV: `Handover` is `Send` when `S::Table: Send`, stated.)
 - No measurement: no figure here was re-measured; rows 4, 7 and 23 are quoted from `perf-gains.tsv`.
 - The Tastemaker `store_matrix.py` and retention benches were not read beyond the one row quoted.
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- `impl ProjectTables for ProjectPopulation<'_>` has no `<S>`: `file_tables(.., &mut Dictionary, &mut [&mut dyn TableFill])` writes each wanted relation into `fills[n]` (execute's item 2; the lend WAITING execute 10.14). Its contract run is `project_tables_contract` in the fill form.
+- `ReceiveUseCase::receive(&self, FileHandover<'_, S>, &ScanScratch<'_, S>)`: it packs nothing (execute packs, M3) and reads words through `ScanScratch::symbols`. `CrossFileRequest<'r>.hosted: &'r [&'r dyn ryo_execute::HostTables]` (lint's, filled into each cross-file job's own store as `open` fills them), so `CrossFileRequest` and `CrossFileRun` lose `<S>`.
+- `CrossFileUseCaseImpl<E: CrossFileEnv>` (form B: `Stores`, `Profile`, `Locate`) and `ProjectPopulationUseCaseImpl<P: Profile>`: the step ledger and the locate code are injected (operators' item 4, tree's item 3); this crate names no `ProfileService` or `LocateService`.
+- Closed workers are seeded with `Dictionary::share` on the coordinator's dictionary (once per phase) and `Dictionary::seeded(&shared)` on each closed worker (the tip's `closed_workers.rs:249`, `:267`; symbols' item 3). A rule's `Crossing.step` maps to a node of a worker's merged plan through `StepNodes::node` (plan's item 3). `on_owner` stays on the scheduler (M19); this crate calls only `run` (scheduler's item 7).
+- tests.tsv: `compact_slots_preserve_report_order_and_duplicates` moved to inbound/lint (project's own item 1); 57 test-group destinations follow `<x>_test/<group>/test.rs`. moves.tsv: rows 80-81 (population.rs 374-673) cite outbound/store, which claims them; row 92 (`bind_tables`) cites inbound/lint, which claims it. Tastemaker aliases are `crate-cross_file`, `nu-hex-cross_file` (project's item 2). WAITING project 11.11 (population cells in the store) for the four public lines of its item 3.

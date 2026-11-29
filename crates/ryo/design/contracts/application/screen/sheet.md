@@ -396,7 +396,9 @@ On main, the three `presence` items leave `execution_domain` for `domain/operato
 - Item 3 met: plan promises step n = `PlanNodeId(n)` and `RelationInput(n)` = `Plan.relations[n]`; a crossing's
   file-local origin steps are named by `Crossing.rows: CrossingRows::{KeyedBy { column, nodes }, Reachable(nodes),
   BelowAncestorDomain(step), All}` (plan listing; OWNER 28 Nov no Option, reconcile: were the optional
-  `Crossing.domain`/`ancestor`/`reach`).
+  `Crossing.domain`/`ancestor`/`reach`). [changed: RECONCILE 29 Nov (plan's REVIEW 29 Nov item 3): the screen reads
+  `Crossing.bound: CrossingBound`, not `Crossing.rows: CrossingRows`, and maps a rule's `Crossing.step` to a node of the worker's
+  merged plan through `StepNodes::node` (M9, UNKNOWNS.md U-STEP: a step is not the node "by the same identity")]
 - Item 4 met: `kinds_present`, `decoded_of`, `embedded_segments`, `starting_at`/`ending_at` on `TreeRead` (`domain/tree`).
 - Item 2 (execute): `ScreenFile` is named without `<S>` in the execute listing; `open` layers the worker's
   dictionary from `Screens::symbols()`.
@@ -776,3 +778,10 @@ CROSSED: per file
   `Offered` pass the nominal-type rules is not checked.
 - The four missing tree reads (section 9) were found by `grep -o 'node_table::[a-z_]+'` over the screening files;
   calls through other paths were not looked for. FACT 29 Nov: looked for: in the screen's tip files (its moves.tsv sources) every tree call is a `node_table::` free function (method calls on `t`, `tree`, `table` reach no `NodeTable`): `ids_of_kind` 8, `parent_of` 5, `element_count` 4, `children_of` 4, `ids_of_field` 3, `decoded_of` 2, `kinds_present`, `embedded_segments`, and `starts`/`ends` in `@2a207464c:crates/ryo/crates/executor/src/first.rs`; `builder`, `enter_node`, `leave_node`, `finished` are in the test `projection_keeps_codes_outside_the_dense_prefix`. All are on `TreeRead`. [changed: FACT 29 Nov: was "not looked for"]
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- Execute's `open` prepares the screens per worker, after `Bind::bind`, over that worker's `BoundPrograms` and dictionary (M14); lint's `ScreensPort` is gone, and `PrepareScreensUseCase` is held by execute's `ScanEnv::PrepareScreens`. The screen reads `BoundPrograms::{plan, reads, crossings, emit}` (programs' item 2), never `Programs::plan` or `Programs::reads(rule, language)`, which programs withdrew; `Crossing.bound`, not `Crossing.rows`, and `StepNodes::node` for a crossing's step (plan's item 3). It reads `PreparedProgram::summary` and `StepSummary` (operators' item 3). The lend of the worker's dictionary into `prepare_screens` is WAITING screen 9.7.
+- gate-outcome.md row 13 no longer names this crate (a later perf iteration); `test-only-features` lists `idiomatic-sh-ryo-screen/fixtures` (tm-entries.md 6a).

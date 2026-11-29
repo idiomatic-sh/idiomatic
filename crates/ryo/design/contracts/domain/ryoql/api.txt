@@ -115,11 +115,8 @@ pub enum ryo_ryoql::syntax::types::SelectedValue::Constant(ryo_ryoql::WrittenOpe
 pub enum ryo_ryoql::syntax::types::Renaming  [changed: REVIEW 29 Nov: A4: listed verbatim]
 pub enum ryo_ryoql::syntax::types::Renaming::Unchanged  [changed: REVIEW 29 Nov: same]
 pub enum ryo_ryoql::syntax::types::Renaming::Renamed(ryo_table::ColumnName)  [changed: REVIEW 29 Nov: same; `ColumnName` the table's]
-pub enum ryo_ryoql::syntax::types::Alias  [changed: REVIEW 29 Nov: A4: listed verbatim]
-pub enum ryo_ryoql::syntax::types::Alias::Unwritten  [changed: REVIEW 29 Nov: same]
-pub enum ryo_ryoql::syntax::types::Alias::Written(ryo_operators::AliasName)  [changed: REVIEW 29 Nov: same; `AliasName` (query_tokens/types.rs:168) is operators' (operators api.txt, REVIEW 29 Nov: the plan's `SourceAlias::Written` names it and operators is below ryoql: one definition, the lowest user's)]
-pub struct ryo_ryoql::syntax::types::ColumnReference { pub alias: ryo_ryoql::Alias, pub column: ryo_table::ColumnName }  [changed: REVIEW 29 Nov: A4: listed; `ColumnName` the table's]
-pub struct ryo_ryoql::syntax::types::QuerySource { pub reference: ryo_ryoql::SourceReference, pub alias: ryo_ryoql::Alias, pub span: ryo_ryoql::QuerySpan }  [changed: REVIEW 29 Nov: A4: listed verbatim (query_syntax/types.rs); the catalog's private source view that had this name is `CatalogSource` now (NO LONGER PUBLIC)]
+pub struct ryo_ryoql::syntax::types::ColumnReference { pub alias: ryo_operators::SourceAlias, pub column: ryo_table::ColumnName }  [changed: REVIEW 29 Nov: A4: listed; `ColumnName` the table's]
+pub struct ryo_ryoql::syntax::types::QuerySource { pub reference: ryo_ryoql::SourceReference, pub alias: ryo_operators::SourceAlias, pub span: ryo_ryoql::QuerySpan }  [changed: REVIEW 29 Nov: A4: listed verbatim (query_syntax/types.rs); the catalog's private source view that had this name is `CatalogSource` now (NO LONGER PUBLIC)]
 pub enum ryo_ryoql::syntax::types::SourceReference  [changed: REVIEW 29 Nov: A4: listed verbatim]
 pub enum ryo_ryoql::syntax::types::SourceReference::Relation(ryo_ryoql::WrittenRelation)  [changed: REVIEW 29 Nov: same]
 pub enum ryo_ryoql::syntax::types::SourceReference::Step(ryo_ryoql::StepName)  [changed: REVIEW 29 Nov: same]
@@ -185,6 +182,7 @@ impl core::convert::TryFrom<ryo_ryoql::QueryText> for ryo_ryoql::syntax::ryo_ql_
 pub type ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery::Error = ryo_ryoql::QueryBundleError  [changed: STUB 28 Nov: `TryFrom` needs its `Error` type (E0046); the line above names it in words (`QueryBundleError`, `BlankRootText`)]
 impl core::fmt::Display for ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery  [changed: the SDK's `Display for RyoQlQuery` (the root text)]
 pub fn ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery::modules(&self) -> &ryo_ryoql::QueryModuleCatalog  [changed: adv B1: the SDK's crate-private `into_bundle().modules` (sdk domain/query/types.rs:108, lint/session/modules.rs:21) as a borrow: with the fields private, the lint path outside ryoql has no other way to a query's catalog]
+pub fn ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery::root(&self) -> ryo_ryoql::QueryView<'_>  [new: RECONCILE 29 Nov (validate's REVIEW 29 Nov item 1): the borrow of the root text, beside `modules()`: validate needs its length before the request moves into `check`, for `Uncompilable`'s whole-text span (the SDK's `fn invalid`, schemas.rs:154, had the `&str`); without it, `to_string().len()` allocates once per call (G3)]
 pub fn ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery::with_modules(ryo_ryoql::QueryView<'_>, ryo_ryoql::QueryView<'_>, &ryo_ryoql::QueryModuleCatalog) -> Result<Self, ryo_ryoql::QueryBundleError>  [changed: TM 28 Nov no-bare-text: was `with_modules(&str, &str, ..)`; changed: moved from the SDK]
 pub struct ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery  [changed: values' `QueryBundle { pub root, pub modules }` renamed to the name users write and its fields made private, as the SDK's newtype kept them; made only by `TryFrom<&str>` and `with_modules`]
 pub enum ryo_ryoql::syntax::ryo_ql_query::errors::QueryBundleError  [changed: moved from the SDK's query errors; it was the SDK's translation of values' `ProgramError`, which it replaces]
@@ -267,6 +265,9 @@ pub type ryo_ryoql::check::service::CheckEnv::Syntax: ryo_ryoql::Syntax  [new: S
 pub type ryo_ryoql::check::service::CheckEnv::Catalog: ryo_relations::Catalog + Send + Sync  [new: SURFACE 28 Nov (bead .115): was the parameter `C`]
 
 # NO LONGER PUBLIC
+pub enum ryo_ryoql::syntax::types::Alias  -- RECONCILE 29 Nov: as `Alias::Written`: `ColumnReference.alias` and `QuerySource.alias` are `ryo_operators::SourceAlias`
+pub enum ryo_ryoql::syntax::types::Alias::Unwritten  -- RECONCILE 29 Nov: as `Alias::Written`
+pub enum ryo_ryoql::syntax::types::Alias::Written(ryo_operators::AliasName)  -- RECONCILE 29 Nov: operators' REVIEW 29 Nov item 5 (B3, one definition per concept): the same two cases as `ryo_operators::SourceAlias`; ryoql names that (ryoql is above operators)
 pub struct ryo_ryoql::parse::types::FragmentText { pub id: ryo_ryoql::QuerySourceId, pub text: ryo_ryoql::QueryText }  -- DATAFLOW 29 Nov: removed: programs' `PackSource` takes `&QueryModuleCatalog` (D9), so no public signature names it (its own tag: "goes when programs takes `&QueryModuleCatalog`")
 # DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the describe capability goes, these lines with it:
 pub fn ryo_ryoql::syntax::interface::Syntax::grammar(&self) -> ryo_ryoql::Grammar  -- dropped: "crate? delete both."

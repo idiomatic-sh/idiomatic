@@ -632,3 +632,9 @@ CROSSED: per request
   was not run (no ledger yet).
 - The corpus draft (`outbound/corpus/api.txt`, written while this sheet was) was read only for `FileVersion`, `Stamp`
   and its line on the tip's `Stamp`; the two sheets have not been reconciled line by line.
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- edges/sdk and inbound/lint now name `Arc<dyn ryo_lint::CachePort>` over this crate's `CacheUseCase` (lint's imports line restated; the SDK sheet's earlier `Box<dyn CachePort>` lines, 7, 11, 190, 211, 319, 684, are the pre-SURFACE record, superseded by its section 5r line 431). benchmarks' `edit_matrix.py` reads `.ryo_cache/findings.bin` (moves row: the builder writes it). WAITING 14.8, 14.9.

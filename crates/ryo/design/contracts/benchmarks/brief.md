@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; reconcile.md; sheet section "RECONCILE 29 Nov"): scenarios.rs and the replay rule are this crate's alone; `edit_matrix.py` reads `findings.bin`; test groups `<x>_test/<group>/test.rs`.
 # benchmarks (sheet 22): the work order (bead ryo-fmx3.1.13.23.4.111)
 
 ```

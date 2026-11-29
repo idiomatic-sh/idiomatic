@@ -16,7 +16,7 @@ composition calls a factory: the compositions are checks/dataflow_paths.py's, th
 Writes dataflow.dot and dataflow.mmd (one subgraph per namespace) and dataflow.md (the readable DAG and the three paths).
 Fails on: a cycle between crates or between interfaces; an interface with no implementation; a use case no edge reaches;
 a type consumed with no producer upstream; hot data (cells, columns, readers, the tree, a table handle) crossing outside
-table/store/tree except at the named points (gate-nocopy.md: pack/lend for cross-file, findings decoded at the end, the
+table/store/tree except at the named points (gate-nocopy.md: pack then renumber for cross-file (M3, M4), findings decoded at the end, the
 cache written to disk); a path step (checks/dataflow_paths.py) whose call or type is not on the listing."""
 import os, re, sys, importlib.util, collections
 
@@ -76,7 +76,8 @@ SECTION = {c.listing: sections(c.listing) for c in crates}
 def sec(c, n): return SECTION[c.listing].get(n)
 
 NAMESPACE = lambda c: c.folder.split("/")[0]
-SHORT = {c.lib: (c.folder.split("/")[-1] if c.folder != "languages" else c.lib[4:]) for c in crates}
+# RECONCILE 29 Nov (application/project REVIEW 29 Nov item 2): a crate is labelled by its library (`ryo_cross_file` -> cross_file), the folder only for the SDK
+SHORT = {c.lib: (c.lib[4:] if c.lib.startswith("ryo_") else c.folder.split("/")[-1]) for c in crates}
 EDGES = {"ryo", "ryo_cli"}
 DOMAIN_LIBS = {c.lib for c in crates if NAMESPACE(c) == "domain"}
 LANG_LIBS = {c.lib for c in crates if c.folder == "languages"}
@@ -540,7 +541,7 @@ for c, where, m, d in every_signature():
         outs = HANDLE_RE.search(expand(m.ret or ""))
         if (ins or outs) and not STORE_PARAM_RE.search(" ".join(m.params)):
             what = "answers" if outs else "takes"
-            fail("hot data", f"{SHORT[c.lib]}: `{where}` {what} a table handle (`{(outs or ins).group(0)}`) with no store or scratch beside it: the store that made it is not the caller's (cross a worker or a call only packed: `Tables::pack`/`lend`)")
+            fail("hot data", f"{SHORT[c.lib]}: `{where}` {what} a table handle (`{(outs or ins).group(0)}`) with no store or scratch beside it: the store that made it is not the caller's (cross a worker or a call only packed: `Tables::pack`, then the coordinator's `Tables::renumber`)")
 # the reports an inbound use case or an edge answers are plain data
 for nid, n in NODES.items():
     if n.crate.lib not in {"ryo_lint", "ryo_validate", "ryo", "ryo_cli"}: continue

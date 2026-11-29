@@ -19,7 +19,7 @@
 # Adversarial review (28 Nov, adversarial-review.md): lines changed by it say "ADV" in their tag. The fill hands each
 # column over by value (the table listing's `TableFill::column(Vec<CellWord>)`) and needs a pooled column from the sink
 # (Needs other sheets); the demand reaches every fill body; the language no longer owns a dictionary (`NumberedFile`
-# lends none), and its fixed names are a table of run ids (`FixedIds`); `syntax_error_rows`, `fixed`, `Noted` and the
+# lends none), and its fixed names are a table of run ids (`FixedIds`) [RECONCILE 29 Nov (symbols' REVIEW 29 Nov item 4): stale since M13: a fixed name is its place + 1 in the file's own words (`Connection::fixed`), `FixedIds` and `fixed_ids` gone]; `syntax_error_rows`, `fixed`, `Noted` and the
 # names the nine languages write through this crate (section 4b) are listed; a named relation's rows go through a sink.
 # System review (28 Nov): the fill takes pooled columns (`TableFill::take`) and the row-3 rule is a doc line; `FileProject: Sync`; `Clone` for `Languages`/`LanguageConnection`; `Arc<L>`/`&L` forward `LanguagePort`; the store import is one way (lines say "SYS 28 Nov").
 # Owner 28 Nov, no Option: the nine `Option<` of the public lines are named cases (`Coverage`, `SourceWords::Undeclared`,

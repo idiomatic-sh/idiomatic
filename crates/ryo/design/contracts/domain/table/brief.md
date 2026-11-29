@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; reconcile.md; sheet section "RECONCILE 29 Nov"): `Tables::renumber` takes `FileRenumbering<'_>` and `WordRenumbering<'_>`, two new named values in `tables/types.rs`.
 MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M1 `Tables::Answers` and `answers`; M3, M4 `Packed` is build 139's `population::Block`, `pack` is `World::carry`, `lend` goes, `renumber` added; M47 (29 Nov) `Tables::write_retained`, build 139's `Table::retained` (exact room, no pool); M6 REMOVED 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"): no `TableRead::column_into`; the keyed antijoin reads its keys by cursor. Each is stated in the sheet's decision (its MOVE line) and the listing.
 # Work order: domain/table (bead ryo-fmx3.1.13.23.4.111)
 

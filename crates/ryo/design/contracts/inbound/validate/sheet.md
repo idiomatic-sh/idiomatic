@@ -413,3 +413,9 @@ CROSSED: per request
 - Tastemaker specs or templates that might name `ryo_core::inbound::use_cases::validate` paths outside
   `crates/ryo/tastemaker.toml`: not searched. FACT 29 Nov: no file under `crates/tastemaker` names that path at 2a207464c (`git grep -l`: 10 files, all in the command line and the SDK; Tastemaker's `ValidateUseCase` is its own `tastemaker_core` one). [changed: FACT 29 Nov]
 - Build 133: not read for this crate (main and the tip carry the same contract). FACT 29 Nov: build 133's validate use case equals main's: `git diff --shortstat` to the tip of `core/src/inbound/use_cases/validate` is the same from f0219b3b3 and from f4ae3bd802 (4 files, +22 -531). [changed: FACT 29 Nov]
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- ryoql lists `RyoQlQuery::root` (item 1). The row `validate_accepts_each_operator_example` moved to edges/sdk/tests.tsv, its owner (item 2). edges/cli's sheet composes `ValidateUseCaseImpl::new(ValidatePorts { check, judge, language })` (item 3).

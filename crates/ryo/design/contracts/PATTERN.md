@@ -108,7 +108,7 @@ execute, project, screen, lint and the operators' run inputs.
   path, the worker's scratch; never a store, a factory or a dictionary layer as an argument of their own, and no method is
   generic over the store (`scan` has no `<S: Tables>`: the store type is fixed by the factory the edge injects, `Self::Store`,
   or by a trait's own parameter, `Run<S>`, `ReceiveUseCase<S>`). Constructors (`new`, `open`) are where dependencies go in.
-  A scratch may lend its own state to its owner (`ScanScratch::store`, `parts`).
+  A scratch lends its owner only its dictionary, shared (`ScanScratch::symbols`); `ScanScratch::store`, `parts` are gone (RECONCILE 29 Nov, execute's REVIEW 29 Nov item 8). The one rule for lending the worker's dictionary and writers into a call (`HostTables::fill`, `ProjectTables::file_tables`, `Bind::bind`, `prepare_screens`, operators' `prepare`) and the buffers' `FileBuffers::store` is WAITING on the owner (screen 9.7, programs 8.10, execute 10.14; operators 5.10).
 - **Only edges name concrete types.** `ryo_store::Stores`, the `Env` marker types and the services' concrete parameters
   appear in the SDK's and the command line's compositions alone; a library crate never depends on an implementation of
   its own collaborators, not even as a dev-dependency.

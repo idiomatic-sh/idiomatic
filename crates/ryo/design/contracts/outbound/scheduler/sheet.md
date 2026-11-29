@@ -492,3 +492,9 @@ CROSSED: per file
   rayon's global pool. FACT 29 Nov: outside any scheduler job: `Linter::lint` lists each request's corpus on the calling thread (`walk::listed`, `@2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:42`) before it hands the run to the scheduler, and the ignore adapter's `listed` runs `par_iter` there (`core/src/outbound/corpus/adapters/ignore/adapter.rs:163-165`), so it runs on rayon's global pool, or on the caller's own pool when the caller is one of its workers (rayon's `in_worker`). [changed: FACT 29 Nov: was "not checked"]
 - The SDK's public `From<Arc<rayon::ThreadPool>> for WorkerPool` (`sdk/api.txt:2171` on the tip) puts rayon on the
   SDK's surface; left to the SDK sheet.
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- lint holds `LintEnv::Spread` and calls `self.spread.spread(..)`; the edges build `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` and `WorkersToStartUseCaseImpl::new(machine).workers_to_start(asked)` (items 1-3). tm-entries.md: `one-place-spreads-jobs` placed, `test-only-features` lists `idiomatic-sh-ryo-scheduler/fixtures`. listing-diff.py drops `impl StructuralPartialEq` from the built side. ledger.tsv rows 38 and 197 give the harness's `SchedulerPort` to the benchmarks sheet; tm-violations.md says `on_owner` keeps its method without the default.

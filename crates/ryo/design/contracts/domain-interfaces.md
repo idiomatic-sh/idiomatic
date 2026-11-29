@@ -104,7 +104,7 @@ Listing changes: `TablePort` -> `Tables` (V55); `Writer` gains `+ TableFill`, th
 sink is the store's writer, sheet 5s S1), so all four handles hang from `Tables` (V60); `ryo_table::column_number` ->
 `Shape::column_number`; `Shape.columns` private, `Shape::columns()` and `From<Vec<ShapeColumn>>` added.
 
-## 2. domain/tree (two concepts)
+## 2. domain/tree (three concepts; RECONCILE 29 Nov, tree's REVIEW 29 Nov item 2: was "two concepts", `locate/` added and `TreeRead` gains `ordinal_of`)
 
 ```
 src/
@@ -120,9 +120,15 @@ src/
 │   │                             PropertyId, PropertyText, SyntaxAcceptance, TokenText, TreeImpact
 │   ├── constants.rs              IMPLIED, KIND_LIMIT, NO_FIELD, TOKEN
 │   ├── file_tree.rs
-│   ├── file_tree/{value.rs, value_test.rs}            FileTree: Default, writer, structured_writer, kind_codes, ordinal_of
+│   ├── file_tree/{value.rs, value_test.rs}            FileTree: Default, writer, structured_writer, kind_codes
 │   ├── kinds_present.rs
 │   └── kinds_present/{value.rs, value_test.rs}        KindsPresent
+├── locate.rs
+├── locate/
+│   ├── interface.rs              Locate
+│   ├── service.rs                impl Locate for LocateService
+│   ├── service_test.rs
+│   └── types.rs                  Line, LineColumn, Place, PlaceBytes
 ├── tree_write.rs
 └── tree_write/
     ├── interface.rs              TreeWrite
@@ -145,6 +151,7 @@ pub trait TreeRead {
     fn ids_of_kind(&self, kind: KindBits) -> &[Position];             fn ids_of_field(&self, field: FieldCode) -> &[Position];
     fn starting_at(&self, offset: Offset) -> &[Position];             fn ending_at(&self, offset: Offset) -> &[Position];
     fn decoded_of(&self, at: Position) -> TokenText<'_>;              fn property_of(&self, at: Position, property: PropertyId) -> PropertyText<'_>;
+    fn ordinal_of(&self, at: Position) -> ChildOrdinal;               // RECONCILE 29 Nov: was on `FileTree`'s value (23 reads)
     fn diagnostics(&self) -> impl Iterator<Item = Diagnostic<'_>> + '_;
     fn embedded_segments(&self) -> impl Iterator<Item = EmbeddedSpan> + '_;
 }

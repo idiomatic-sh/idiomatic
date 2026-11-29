@@ -397,3 +397,9 @@ Crossing: the `TreeRead` reads per node (per cell), `TreeWrite` per element pars
   is drafted from the tip. FACT 29 Nov: compared by name: main's `Elements` (`language/src/domain/elements`, f4ae3bd802) has 36 `pub fn`, the tip's `node_table` 42; only `element_count` is shared. Main's are a per-element model of the old reader (`kind_at`, `parent_at`, `field_at`, `start_at`/`end_at`, sibling and child walks, `notes_of`, `take_semantics`, `kind_vocabulary`), deleted with it; their tree reads have `TreeRead` counterparts by meaning (`kind_of`, `parent_of`, `field_of`, `span_of`, `children_of`, `diagnostics`, `acceptance_of`), and the notes and vocabulary are the language's. mechanisms.md M43 moves the tip's layout, so the listing is rightly the tip's. [changed: FACT 29 Nov: was "not compared"]
 - The 21 files calling `is_token` and the 7 calling `kind_codes` were counted (`git grep -lw` at 2a207464c), not read;
   each becomes `form_of(..) == ElementForm::Token` / a `KindBits` column at the build.
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- tm-entries.md: `domain-tree` names three concepts and `test-only-features` lists `idiomatic-sh-ryo-tree/fixtures`; domain-interfaces.md section 2 gains `locate/` and `TreeRead::ordinal_of`. Execute and cross_file take `L: Locate` through their environments; the edges pass `LocateService::default()`.

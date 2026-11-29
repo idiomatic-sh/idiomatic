@@ -21,7 +21,7 @@ Both sides are normalised to one key per public item, so that where an item is r
   `-> ()` is no return; `Self` in an inherent method is the owner's name;
 - a trait impl is `impl <Trait<args>> for <Type>` (the type without its generic arguments); its methods are the trait's,
   so they are not compared again; auto-trait and blanket impls are not public API here (`cargo public-api -sss` omits
-  them too);
+  them too), nor is `impl StructuralPartialEq`, which every derived `PartialEq` adds (RECONCILE 29 Nov);
 - a struct's or a variant's fields are one key each (`field ryo_table::ByteSpan::start: Offset`), so an opaque struct
   lists none.
 The keys printed are `- <key>` (in api.txt, not built) and `+ <key>` (built, not in api.txt).
@@ -379,6 +379,8 @@ def built_keys_json(path):
             return
         tr = b["trait"]
         trait = tr.get("path", tr.get("name", "")) + render_args(tr.get("args"))
+        if nty(trait).split("<")[0].endswith("StructuralPartialEq"):
+            return   # RECONCILE 29 Nov (scheduler's REVIEW 29 Nov item 5): the marker every derived `PartialEq` adds; no listing writes it
         keys.add(f"impl {nty(trait)} for {strip_args(nty(render(b['for'])))}")
 
     visit(doc["root"])

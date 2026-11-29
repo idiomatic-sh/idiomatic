@@ -66,7 +66,7 @@ are not mechanisms, are listed after the table and not counted.
 | M32 | corpus | path selection | the SDK's `PathFilter` (literal lists probed, prefix ranges, then globset; `SDK/session/call_cache.rs:12-40`) | one path-glob implementation, the SDK's, with `select` (corpus decision 2, corpus/sheet.md:548) | RELOCATE | the same matcher, moved |
 | M33 | scheduler | running jobs | `jobs::run` over rayon, boxed closures, results in order (`CS/jobs.rs`) | `spread`, `workers_to_start`, boxed closures (scheduler decisions 2-4, scheduler/sheet.md:369-389) | RELOCATE | the same helper, one definition |
 | M34 | cross_file | where a cross-file finding is located | `locate_closed` after the run, from the bytes each visit verified (`X/check_session.rs:284`; `replay/batch.rs:849`) | `run` locates from `RequestFile::Read`'s bytes (project decision 8, project/sheet.md:773) | RELOCATE | the same locate, one place |
-| M35 | cross_file, corpus | the project's disk memo | `Environment` built by the SDK (`SDK/session/entry.rs:432`), `Authority::observe` (`CS/project.rs:327`) | both in corpus as the language's `FileProject` (project decision 4, project/sheet.md:748) | RELOCATE | the same memo, one place |
+| M35 | cross_file, corpus | the project's disk memo | `Environment` built by the SDK (`SDK/session/entry.rs:432`), `Authority::observe` (`CS/project.rs:327`) | the memo kept in corpus (corpus sheet 5b, decision 1); the `impl FileProject` bridge over it is application/execute's, since language may not import corpus [RECONCILE 29 Nov (corpus' REVIEW 29 Nov item 6): was "both in corpus as the language's `FileProject` (project decision 4, project/sheet.md:748)"] | RELOCATE | the same memo, one place |
 | M36 | cross_file | release and repeat answers | last-reader release (`replay/readers.rs` `Closed::release`) and whole answers reused across requests (`readers::Evaluated`) | the same, private (project/api.txt:112-117) | RELOCATE | the same |
 | M37 | cross_file, scheduler | when cross-file work is spread | on workers only for a large cohort: no kept store, more than one worker, at least 128 works, more than one rule group (`replay/batch.rs:766`) | the same rule (project/api.txt:110-111) | RELOCATE | the same |
 | M38 | plan | where the file/cross-file cut is decided | `cut_of` partitions computed per program before dispatch (`F/partition.rs`; `CS/frontier.rs:22-60`) | the plan decides at load which steps run per file and what crosses (plan decision 1, plan/sheet.md:623) | RELOCATE | the same cut, owned by plan; row 7's memory gain rests on it |
@@ -102,7 +102,7 @@ moves.tsv rows that left build 139's code behind). Execute decision 5 reads "pac
 with the owner's words. `domain/table/scope-table-spike-c2.md` ends with "Narrowed 29 Nov (owner: move, don't redesign)".
 
 Files changed: the decisions above in each sheet's section 10 and summary (DECISIONS.md regenerated, 21 MOVE lines); the
-listings of table, store, execute, project, operators, programs, screen, scheduler, lint and language; the briefs of those
+listings of table, store, execute, project, operators, programs, plan (M9: `PlannedRule.steps`, `Lower::logical`; RECONCILE 29 Nov, plan's REVIEW 29 Nov item 7), screen, scheduler, lint and language; the briefs of those
 crates plus plan and relations (a MOVE line under the first line, and the DO NOT and DONE WHEN lines that named the old
 mechanism); the moves.tsv rows of execute, project, programs, plan and symbols that had left build 139's code behind;
 PATTERN.md section 8; INDEX.md; `checks/dataflow_paths.py` (the probe reads `RuleAnswer::Rows { rows }`; the renumber step
@@ -114,3 +114,11 @@ HEAD before the audit it failed with 19 (the one fixed: `column` on `&WorkerTabl
 check-quotes 1,666 / 0; check-types 711 / 0; check-graph 21 / 0; check-plain 0; check-ledger 305 / 0; coverage 13,719 tip
 files / 0; decisions 0 failures. dataflow.py: 52 failures, as at HEAD (its hot-data failure on `cross_file` now names only
 `hosted: &[S::Table]`, since answers are `S::Answers`).
+
+RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; reconcile.md): the 22 re-reviews' hand-offs applied across the listings. M8, M12 and
+M14 now meet in execute's `open` (`Bind::bind` through `ScanEnv::Bind`, `Dictionary::seeded(programs.symbols())`,
+`PrepareScreensUseCase::prepare_screens` through `ScanEnv::PrepareScreens`; lint's `ScreensPort` is gone); M15's two screen
+passes are in the probe; M3 packs in execute (`CrossFileSink::rows(.., S::Packed, ..)`), so `ReceiveUseCase::receive` takes the
+scratch shared; the host tables cross as lint's `HostTables` (no `ScanScratch::store`/`parts`); M33's spread is lint's
+`LintEnv::Spread`; M46's ledger is injected (`Profile` through each holder's `new`). M35's row is aligned with the corpus sheet
+(above). The stub workspace and the composition probe type-check cold with `-D warnings`: 0 errors, 0 warnings; dataflow.py 0.

@@ -5,6 +5,40 @@ Re-run 29 Nov after the describe drop (owner: "crate? delete both."; bead ryo-fm
 cold `cargo check --all-targets` with `-D warnings`: **0 errors, 0 warnings**. The composition probe no longer asserts the
 four describe use cases, ryoql's `DescribeService` or the operator-catalog port factory.
 
+Re-run 29 Nov after the reconcile pass (bead ryo-fmx3.1.13.23.4.164; reconcile.md): 21 listings, 29 crates plus the
+composition probe (`idiomatic-sh-ryo-probe`), 942 definitions, 281 impls, 407 files; cold `cargo check --all-targets` with
+`-D warnings` (command of section 1, without `-p idiomatic-sh-ryo-describe`, with `-p idiomatic-sh-ryo-probe`): **0 errors,
+0 warnings**. The generator now reads an impl's associated type on a generic Self (`pub type ryo_language::CheckedNames<'n>::Error`)
+and `impl Iterator .. Item` (rustdoc's `core::iter::traits::iterator::Iterator`), outbound/language's REVIEW 29 Nov item 8; the
+SDK's composition test and the probe follow the reconciled listings (seven-collaborator `ScanEnv`, `CrossFileEnv`, `BindEnv`,
+`LintEnv::{Spread, Profile}`, lint's `RefusalPort`). Public lines per listing now (the table further down is the SURFACE
+pass's record; outbound/cache's REVIEW 29 Nov item 5 noted its row there is stale):
+
+| Crate | public lines | use cases | ports | factories |
+|---|---|---|---|---|
+| application/execute | 76 | 51 | 12 | 13 |
+| application/project | 55 | 41 | 0 | 14 |
+| application/screen | 70 | 31 | 33 | 6 |
+| domain/operators | 369 | 307 | 45 | 17 |
+| domain/plan | 123 | 115 | 0 | 8 |
+| domain/programs | 101 | 86 | 0 | 15 |
+| domain/relations | 401 | 344 | 33 | 24 |
+| domain/ryoql | 194 | 175 | 5 | 14 |
+| domain/symbols | 39 | 39 | 0 | 0 |
+| domain/table | 87 | 14 | 73 | 0 |
+| domain/tree | 190 | 186 | 0 | 4 |
+| edges/cli | 5 | 3 | 0 | 2 |
+| edges/sdk | 114 | 114 | 0 | 0 |
+| inbound/lint | 168 | 105 | 37 | 26 |
+| inbound/validate | 23 | 11 | 5 | 7 |
+| outbound/cache | 50 | 45 | 0 | 5 |
+| outbound/corpus | 52 | 47 | 0 | 5 |
+| outbound/language | 682 | 562 | 38 | 82 |
+| outbound/scheduler | 93 | 17 | 46 | 30 |
+| outbound/store | 65 | 0 | 64 | 1 |
+| languages | 63 | 0 | 0 | 63 |
+
+
 STATUS: done 28 Nov 2026. The 22 listings, written out as 30 Rust crates, type-check together with
 `-D warnings`: **0 errors, 0 warnings**. Getting there took 22 defects in 14 classes, each fixed in the sheets and tagged
 `[changed: STUB 28 Nov: ..]` (61 api.txt lines, plus section 5 and summary lines where they quote the code). The bead's

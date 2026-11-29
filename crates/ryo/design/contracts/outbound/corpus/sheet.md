@@ -433,10 +433,10 @@ rows V13, V26, V41, V63, V64, V67 (corpus' part) and V75 FIXED.
 **Files (TM 28 Nov; TM 29 Nov: full paths, so the stub layout places each type where named, and the `TryFrom` in `schemas.rs` by its listing's `[FILE ..]` tag; stubs-specs.tsv).**
 [changed: REVIEW 29 Nov: D2, D4, A2: this list now matches moves.tsv; it named `outbound/corpus/interface.rs` (`CorpusPort`), "the two ports" in lib.rs, `ListedNumber` (lint's) and the contract under `outbound/corpus/fixtures/`]
 - `src/lib.rs`: `pub mod inbound; pub mod outbound; #[cfg(test)] mod cases;` and the flat re-exports of the types, the errors and `FileBytes`; `src/cases.rs` (the case harness).
-- `src/inbound.rs`, `src/inbound/use_cases.rs`, `src/inbound/use_cases/corpus.rs` (`pub mod interface;` and the `fixtures` module under `cfg(any(test, feature = "fixtures"))`),
+- `src/inbound.rs`, `src/inbound/use_cases.rs`, `src/inbound/use_cases/corpus.rs` (`pub mod interface; #[cfg(any(test, feature = "fixtures"))] pub mod fixtures;`) [changed: RECONCILE 29 Nov: the two mod lines written as code, so D2 reads them],
   `src/inbound/use_cases/corpus/interface.rs` (`CorpusUseCase`), `src/inbound/use_cases/corpus/fixtures.rs` (`pub mod contract;`),
   `src/inbound/use_cases/corpus/fixtures/contract.rs` (`check`: the contract cases beside the use case, read by `use-case-methods` as a contract use case).
-- `src/outbound.rs`, `src/outbound/corpus.rs` (no interface: the adapters answer the use case), `src/outbound/corpus/types.rs` (`CorpusEntry`, `CorpusFile`, `CorpusInput`, `CorpusInventory`,
+- `src/outbound.rs`, `src/outbound/corpus.rs` (`pub mod types; pub mod errors; pub mod factory; pub mod adapters; #[cfg(any(test, feature = "fixtures"))] pub mod fixtures;`) [changed: RECONCILE 29 Nov: its mod lines written as code; no interface: the adapters answer the use case, the shape cache decision 14.8 and this crate's review item 7 ask the owner to rule on (WAITING 14.8)], `src/outbound/corpus/types.rs` (`CorpusEntry`, `CorpusFile`, `CorpusInput`, `CorpusInventory`,
   `CorpusListing`, `ExecutablePermission`, `FileIdentity`, `DeviceNumber`, `InodeNumber`, `FileOrigin`, `FileSize`, `FileVersion`, `InputReadFailure`,
   `Nanoseconds`, `PathStat`, `SkippedDirectories`, `Stamp`, `StampedEntry`), behaviour value `corpus/types/file_bytes.rs` +
   `file_bytes/value.rs` + `file_bytes/value_test.rs` (`FileBytes`), `corpus/errors.rs` (`CorpusError`), `corpus/factory.rs` (`ignore`, `memory`),
@@ -677,3 +677,9 @@ corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/co
 - **`check-types.py`** [ADV] (run after the adversarial review): 578 types, none defined twice, no name of this listing
   defined nowhere (the opaque adapter is `CorpusAdapter`, because `Corpus` is lint's request enum). `check-quotes.py`
   0 failures, `check-graph.py` 0 failures.
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- tm-entries.md: `crate-corpus` drops "and path globs"; tm-violations.md's corpus row is "present". perf-gains rows 10, 50, 51 name `CorpusUseCase::read` (through `ryo_lint::CorpusPort`) and `Stamp.origin`'s `FileOrigin::Disk { identity }`. execute's tests.tsv carries the counting test of build 139's `versions` grouping (item 3). benchmarks' sheet: `ignore(root, beside, skipped)`, `inventory(listing)`, `FileVersion.bytes: FileBytes`. mechanisms.md M35 aligned (the memo here, the `FileProject` bridge execute's). Section 5t's two module files now list their mod lines as code. WAITING 14.8 (the adapters answering this crate's own use case, item 7) and 15.7.

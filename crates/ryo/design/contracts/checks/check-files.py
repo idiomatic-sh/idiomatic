@@ -8,22 +8,33 @@ PATTERN.md sections 1-3: concepts, values and items are directories, files are n
 
 A file under a crate's `src/` passes when its name is one of:
 - the primitives of PATTERN.md section 2: interface.rs service.rs types.rs value.rs constants.rs errors.rs item.rs;
-- the companions of PATTERN.md section 2: `<anything>_test.rs`, fixtures.rs, any file under a `fixtures/` directory
-  (fixtures/contract.rs, fixtures/fake.rs, the concept spec's fixtures/{group}.rs), and the concept spec's test groups
-  (`<x>_test/.../test.rs`, `<x>_test/.../fixtures.rs`);
+- the companions of PATTERN.md section 2: `<anything>_test.rs` (outside a test group), fixtures.rs, any file under a
+  `fixtures/` directory (fixtures/contract.rs, fixtures/fake.rs, the concept spec's fixtures/{group}.rs);
+- test groups, ONE rule (RECONCILE 29 Nov, bead ryo-fmx3.1.13.23.4.164; Tastemaker `test-group-namespace`,
+  `test-directory-layout`, `orphan-rust-files`): a group is a directory `<x>_test/<group>/` whose test is `test.rs` and
+  whose fixtures are `fixtures.rs`, declared by its module file `<x>_test/<group>.rs` (mod lines only, the directory beside
+  it); nested groups the same. Under a `*_test/` directory any other name fails (`<x>_test/<group>.rs` holding tests,
+  `<x>_test/<group>_test.rs`). The rule is read from every `moves.tsv` and every `tests.tsv` destination;
 - the crate root src/lib.rs or src/main.rs;
 - a module file `<dir>.rs` with a directory `<dir>/` beside it (in the moves or the sheet's list; a placeholder such as
   `<item>.rs` counts as one), which the sheet does not describe as holding anything but `mod` lines;
 - src/cases.rs, the case-table harness (the `domain` 0.1.0 and `concept` 0.2.0 specs);
 - outside `domain/` only (nu-hex 0.4.0 and the Ryo `language` spec's readers, checklist D1): use_case.rs factory.rs
-  adapter.rs schemas.rs acceptance.rs acceptance.feature composition.rs;
+  adapter.rs schemas.rs acceptance.rs acceptance.feature composition.rs, and an adapter's 0.4.0 roles writer.rs,
+  connection.rs and settings.rs under `adapters/<x>/` (RECONCILE 29 Nov: benchmarks' REVIEW 29 Nov item 7);
 - in `edges/` only (the `cli` 0.12, `command` 0.2, `entry` 0.1 and `sdk` 0.1 specs, checklist D1): command.rs
   composition.rs connections.rs entry.rs macros.rs contract.rs, and the cli spec's fixed files src/edge.rs,
   src/languages.rs, src/outcome.rs, src/outcome/remedy.rs, src/output.rs, src/output/{dry_run,pager,progress}.rs,
-  src/resources.rs, src/timings.rs, src/timings/phases.rs.
+  src/resources.rs, src/timings.rs, src/timings/phases.rs; the `cli` spec's `resource` template `src/resources/{resource}.rs`
+  (its `mod` lines, its `*Command` enum and `run`) and `command-module` `src/resources/{resource}/{command}.rs`, and the
+  `sdk` spec's `resource` template `src/resources/{resource}.rs` (its `mod` lines and its resource's `pub use` lines): a
+  resource file's contents are the spec's, not judged as a module file's (RECONCILE 29 Nov: cli's and the SDK's REVIEW 29
+  Nov items 4 and 3).
 Out of D2's scope (not printed): manifests and packaging files (Cargo.toml, Cargo.lock, package.json, pyproject.toml,
 tastemaker.toml, benchmark.toml, README.md, LICENSE), files outside a crate's `src/` (tests/, benches/, benchmarks/ data,
-workspace configuration, docs, Tastemaker assets), whole-directory globs (`dir/**`: they show `dir/` exists, nothing more) and dropped rows (`-`).
+workspace configuration, docs, Tastemaker assets; a sheet's `benches/..`, `tests/..` or `benchmarks/..` path is one), whole-directory
+globs (`dir/**`: they show `dir/` exists, nothing more), dropped rows (`-`) and the dropped crate inbound/describe (owner, 29 Nov:
+"crate? delete both."; its folder is kept as the record).
 A sheet with no section 5t "Files" list is printed once (the reviewer has nothing to check D2 against)."""
 import glob, os, re, sys
 
@@ -32,6 +43,9 @@ PRIMITIVES = {"interface.rs", "service.rs", "types.rs", "value.rs", "constants.r
 NU_HEX = {"use_case.rs", "factory.rs", "adapter.rs", "schemas.rs", "acceptance.rs", "acceptance.feature",
           "composition.rs"}
 EDGE_ROLES = {"command.rs", "composition.rs", "connections.rs", "entry.rs", "macros.rs", "contract.rs"}
+ADAPTER_ROLES = {"writer.rs", "connection.rs", "settings.rs"}   # nu-hex 0.4.0 adapter roles, under adapters/<x>/
+DROPPED = ("inbound/describe",)                                 # owner, 29 Nov: "crate? delete both." (folder kept)
+OUTSIDE_SRC = ("benches", "tests", "benchmarks")
 CLI_FIXED = {"edge.rs", "languages.rs", "outcome.rs", "outcome/remedy.rs", "output.rs", "output/dry_run.rs",
              "output/pager.rs", "output/progress.rs", "resources.rs", "timings.rs", "timings/phases.rs"}
 CRATE_ROOTS = {"lib.rs", "main.rs"}
@@ -98,11 +112,16 @@ def judge(rel, dirs, ns, mod_note):
     parts = rel.split("/")
     if rel in CRATE_ROOTS:
         return None
-    if name in PRIMITIVES or name.endswith("_test.rs"):
-        return None
     if "fixtures" in parts[:-1]:
         return None
-    if any(p.endswith("_test") for p in parts[:-1]) and name in ("test.rs", "fixtures.rs"):
+    in_group = any(p.endswith("_test") for p in parts[:-1])
+    if in_group and name.endswith(".rs"):
+        if name in ("test.rs", "fixtures.rs"):
+            return None
+        if name.endswith(".rs") and has_dir(rel, dirs) and not name.endswith("_test.rs"):
+            return None   # a group's module file, its directory beside it
+        return "a test group's file: the one rule is `<x>_test/<group>/test.rs` (fixtures `fixtures.rs`), declared by the module file `<x>_test/<group>.rs`"
+    if name in PRIMITIVES or name.endswith("_test.rs"):
         return None
     if rel == "cases.rs":
         return None
@@ -110,6 +129,10 @@ def judge(rel, dirs, ns, mod_note):
         return None
     if ns == "edges" and (name in EDGE_ROLES or rel in CLI_FIXED):
         return None
+    if ns != "domain" and name in ADAPTER_ROLES and len(parts) >= 3 and parts[-3] == "adapters":
+        return None
+    if ns == "edges" and len(parts) in (2, 3) and parts[0] == "resources" and name.endswith(".rs"):
+        return None   # the cli spec's `resource` and `command-module`, the sdk spec's `resource`
     if name.endswith(".rs") and (name.startswith("<") or has_dir(rel, dirs)):
         if mod_note is not None and not mod_note_ok(mod_note):
             return f"module file holds more than mod lines per the sheet ({mod_note.strip()[:80]})"
@@ -153,8 +176,8 @@ def moves_entries(path):
             if hdr is None or len(cells) <= hdr:
                 continue
             cell = cells[hdr].strip()
-            if not cell or cell == "-":
-                continue
+            if not cell or cell == "-" or "dropped" in cells:
+                continue   # a tests.tsv row the owner dropped names no file to write
             for p in split_dest(cell):
                 out.append((n, p))  # a glob (`dir/**`) shows its directory; it is not judged itself
     return out
@@ -224,6 +247,8 @@ def sheet_entries(path):
                 if re.match(r"^,\s*each with\b", after):
                     note = "EACH-WITH"
                 for e in expand(tok):
+                    if e.split("/")[0] in OUTSIDE_SRC:
+                        continue   # a crate's benches/, tests/ or benchmarks/: outside src/, not D2's
                     if e.startswith("src/"):
                         last_dir = os.path.dirname(e)
                         out.append((n, e, note))
@@ -243,8 +268,11 @@ def sheet_entries(path):
 def main():
     fails = []
     rows = []    # (where, crate, rel, ns, note)
-    for mv in sorted(glob.glob(os.path.join(ROOT, "**", "moves.tsv"), recursive=True)):
+    for mv in sorted(glob.glob(os.path.join(ROOT, "**", "moves.tsv"), recursive=True)
+                     + glob.glob(os.path.join(ROOT, "**", "tests.tsv"), recursive=True)):
         sheet_dir = os.path.relpath(os.path.dirname(mv), ROOT)
+        if sheet_dir.startswith(DROPPED):
+            continue
         for n, p in moves_entries(mv):
             cs = crate_split(p)
             if not cs:
@@ -253,6 +281,8 @@ def main():
             rows.append((f"{os.path.relpath(mv, ROOT)}:{n}", crate, rel, namespace(crate, ""), None))
     for sh in sorted(glob.glob(os.path.join(ROOT, "**", "sheet.md"), recursive=True)):
         sheet_dir = os.path.relpath(os.path.dirname(sh), ROOT)
+        if sheet_dir.startswith(DROPPED):
+            continue
         if sheet_dir.split("/")[0] not in ("domain", "application", "outbound", "inbound", "edges", "languages",
                                             "benchmarks"):
             continue

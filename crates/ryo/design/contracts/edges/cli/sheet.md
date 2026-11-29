@@ -275,7 +275,7 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   languages this build links, replacing `linked_connections` and `linked_sdk` (decision 4).
 
 **What the other commands call** (private compositions, against the drafted inbound/validate and inbound/describe
-listings): `query validate` -> `ryo_validate::ValidateUseCaseImpl::new(check, lower, languages)` (validate keeps the
+listings): `query validate` -> `ryo_validate::ValidateUseCaseImpl::new(ValidatePorts { check, judge, language })` [changed: RECONCILE 29 Nov (validate's REVIEW 29 Nov item 3): was `ryo_validate::ValidateUseCaseImpl::new(check, lower, languages)`] (validate keeps the
 language port, review B)
 with ryoql's `CheckService::new(SyntaxService::new(), ryo_relations::CatalogService)` and plan's
 `LowerService::new(ryo_operators::CompareService::new(), ryo_relations::CatalogService, ryo_operators::OperatorCatalogService::new())`
@@ -312,7 +312,7 @@ describe`'s output (tip `resources/relation/describe/schemas.rs:90-94`) reads th
 
 ### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
 
-Every line obeys the rules of tm-rules.md that reach this crate (`cli-crate`, `cli`, `command`, `edges-apart`, `distribution-wiring`,
+Every line obeys the rules of tm-rules.md that reach this crate (`crate-cli` [RECONCILE 29 Nov: was `cli-crate`], `cli`, `command`, `edges-apart`, `distribution-wiring`,
 `idiomatic-rust`; tm-entries.md re-points them to the command line's new folder), with the owner's rule over Tastemaker's: the
 command line keeps no bare primitive either (the `allowed-paths` exemption for `cli/src/**` goes, tm-entries.md), so the 9 lines
 Tastemaker allowed are typed, and V67's flat factories are gone from its compositions.
@@ -544,7 +544,7 @@ active worker count as the `WorkerShare` (store review S3; lint's `LintPorts.wor
 
 ## 9. Checks
 
-IMPORTS: lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators, screen, execute, project, relations, table, languages (describe dropped 29 Nov, owner: "crate? delete both.")
+IMPORTS: lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators, tree, screen, execute, project, relations, table, languages (describe dropped 29 Nov, owner: "crate? delete both.")
 CROSSED: per request
 
 - The direction table lets an edge import inbound and the factories of what it composes. Of the list, only `lint`,
@@ -664,3 +664,9 @@ CROSSED: per request
   the 45 frozen answers byte for byte: not run (lint sheet section 11).
 - Line counts exclude `benches/` and `tests/`; the plan's 3,344 for the tip differs from my 3,319 by method (not
   reconciled).
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- The composition (sheet 5r) as the SDK's above, plus `ryo_python::linked` (the command line links its languages), `WorkersToStartUseCaseImpl::new(machine)` with `.workers_to_start(asked)` where it called the free `workers_to_start`, and lint's `refusal` as `Arc::new(CliRefusal(validate))` over its `ValidateUseCaseImpl` (`answered` drops its after-call wording of `Unrunnable`). IMPORTS gains `tree`. moves.tsv: scenarios.rs and the replay rule are left behind to benchmarks; governing.rs (35-81) and manifests.rs (6-11, 33-55, 108-141) carry the inline-query tests and `workspace()`; main.rs keeps `mod governing;`/`mod manifests;`; base.rs drops `mod rules` and `parameter`; the workspace members list the three linter-bench packages. tests.tsv: the 18 scenario rows go, the three inline-query tests are carried. tm-entries.md: the alias is `crate-cli`, the cli line takes main's `probe` and `languages`; the cli spec 0.14.0 draft is WAITING 21.9. check-files.py admits the cli spec's `resource` and `command-module`.

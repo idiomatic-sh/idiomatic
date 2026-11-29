@@ -166,8 +166,8 @@ pub use ryo::query::ValidateRequest = ryo_validate::ValidateRequest  [changed: t
 # none: an edge builds nothing here
 
 # TM 28 Nov: use-case traits and structs by their full paths, factories at `<crate>::outbound::<port>::factory::<adapter>`.
-# ryo_lint::{inbound::use_cases::lint::{interface::LintUseCase, use_case::{LintUseCaseImpl, LintPorts}}, LoadPort, ScreensPort, PopulationPort,
-#   outbound::{load::factory::programs, screens::factory::screen, population::factory::project, memory::factory::sysinfo}, MemoryPort,
+# ryo_lint::{inbound::use_cases::lint::{interface::LintUseCase, use_case::{LintUseCaseImpl, LintPorts}}, LoadPort, PopulationPort, RefusalPort, Refusal,
+#   outbound::{load::factory::programs, population::factory::project, memory::factory::sysinfo}, MemoryPort,
 #   RowLimit, RunRequest, RunReport, Heading, Row, print_measurement and the 42 above}                         inbound/lint
 # ryo_validate::{inbound::use_cases::validate::{interface::ValidateUseCase, use_case::{ValidateUseCaseImpl, ValidatePorts}}, CheckPort, JudgePort,
 #   outbound::{check::factory::ryoql, judge::factory::plan}, ValidateRequest, ValidateReport, ValidateError}   inbound/validate
@@ -197,13 +197,19 @@ pub use ryo::query::ValidateRequest = ryo_validate::ValidateRequest  [changed: t
 #   { lint, memory })` and calls `rows(request)` once]
 # Built, not called (REVIEW 29 Nov: K1): lint's port adapters `ryo_lint::outbound::cache::factory::cache` and `ryo_lint::outbound::corpus::factory::corpus`
 #   wrap cache's and corpus' adapters into lint's `CachePort` and `CorpusPort`, and `ryo_lint::outbound::path_globs::factory::globset` makes its
-#   `PathGlobsPort` (checks/dataflow_paths.py `compose`); lint's `RefusalPort` and `Refusal` are REQUESTED (review.md, "Needs other crates" 1).
+#   `PathGlobsPort` (checks/dataflow_paths.py `compose`); lint's `RefusalPort` and `Refusal` are listed (RECONCILE 29 Nov; review.md, "Needs other crates" 1).
 # Filled, not called (REVIEW 29 Nov: K1): the six environments SyntaxEnv (ryoql), CheckEnv (ryoql), LowerEnv (plan), LoadEnv (programs),
 #   ScanEnv (execute) and LintEnv (lint), each by one private marker type (sheet 5r)
 # DATAFLOW (REVIEW 29 Nov: K1): this crate IMPLEMENTS, privately: `ryo_ryoql::syntax::service::SyntaxEnv`, `ryo_ryoql::check::service::CheckEnv`,
 #   `ryo_plan::lower::service::LowerEnv`, `ryo_programs::load::service::LoadEnv`, `ryo_execute::inbound::use_cases::scan::use_case::ScanEnv`,
 #   `ryo_lint::inbound::use_cases::lint::use_case::LintEnv` (its six marker types, sheet 5r) and, once inbound/lint lists it, `ryo_lint::RefusalPort`
 #   (`SdkRefusal`, over the composed `ValidateUseCaseImpl`; sheet 5r)
+# RECONCILE 29 Nov (programs', operators', tree's, scheduler's, SDK's REVIEW 29 Nov): this crate IMPLEMENTS, privately: `ryo_programs::bind::service::BindEnv`,
+#   `ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv` (one marker type each) and `ryo_lint::RefusalPort` (`SdkRefusal`, over its
+#   `ValidateUseCaseImpl`); the compositions add `BindService::new(LowerService, PrepareService)` (to execute's `ScanUseCaseImpl::new`),
+#   `PrepareScreensUseCaseImpl::new()` (to execute's, no longer through lint's `ScreensPort`), `ProfileService::new()` (to the load, execute,
+#   cross-file, the population and lint), `LocateService::default()` (to execute and cross-file) and `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` (to lint);
+#   it CALLS `ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase` where it called the free `workers_to_start`.
 # ryo_store::{Stores, Store}: `Stores::new()`, handed to the scan's and the cross-file's `new` (DI 28 Nov: the `StoreFactory`; no `worker` call here)                                   outbound/store
 # ryo_scheduler::{SchedulerPort, outbound::scheduler::factory::rayon, WorkerCount, WorkersAsked}
 # ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase                     outbound/scheduler (`From<Workers>` calls it)

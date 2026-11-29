@@ -279,7 +279,7 @@ function and keep `Box<dyn LintUseCase>`: one indirect call per `lint` call (ADV
    review N-b) and look it up (`Kept::find`, OWNER 28 Nov no Option: `ScopeLookup::Found(scope)` or `Missing`; a record
    whose `RecordReader::number`/`bytes` answers `RecordTruncated` makes its scope `Missing`). Only for a request whose
    scope is kept (`Found`): re-observe the entries recorded in
-   `KeptScope.whole` (cache review A2) and read its files spread over the workers (`ryo_scheduler::spread`), each read
+   `KeptScope.whole` (cache review A2) and read its files spread over the workers (`self.spread.spread(jobs, work)`, the `SpreadUseCase` the edge builds, `LintEnv::Spread`; RECONCILE 29 Nov, scheduler's REVIEW 29 Nov item 1: was the free `ryo_scheduler::spread`), each read
    once per version and hashed once into a content key; a file whose record hits drops its bytes, a file that misses
    keeps them for its scan, so memory scales with the misses, not the workspace (corpus review, Needs 1). A request
    whose files all hit and whose rules are all replayable is answered without loading anything (perf row 14). A request
@@ -788,3 +788,12 @@ CROSSED: per request
   but long generic list of `LintParts` may fail the nominal-type rules.
 - **Line counts** are by `wc -l` per file, tests excluded by file name; public-item counts are by the regex in section 2
   and count methods inside impls.
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- `ScreensPort`, its adapter and `factory::screen` go (execute prepares the screens per worker, M14); lint builds each language's `ScreenLanguage` for `ScanLanguage.screen`, and its M19 session keeps the last `Programs` and glob matchers, no `Screens` (screen's item 2, lint's item 4).
+- `LintPorts` gains `refusal: Arc<dyn RefusalPort>` (`RefusalPort::refusal(RyoQlQuery, &[HostedRelation]) -> Refusal { Spanned(RefusedQuery), Unspanned }`, the SDK's item 1): lint asks it for a rule it refuses past `MissingParameter` and the kind check (build 139's `rule_error` order) and answers `LintError::Rule { id, error }` for `Spanned`, `Unrunnable` for `Unspanned`; section 5s's "the edge calls validate on the text of each `Unrunnable` rule" (and lines 246, 408, 438-439, 633) is superseded. `spread: E::Spread` (scheduler's item 1) and `profile: E::Profile` (operators' item 4) too.
+- Lint implements execute's `HostTables` privately (`RequestHosts`, over each request's `HostRelation`s; `bind_tables`, hosted.rs:56-134, claimed in moves.tsv) and hands it as `ScanInputs.hosted` and `CrossFileRequest.hosted`; it no longer makes or packs host tables in a worker's store (execute's item 1). It decodes answers through `ScanScratch::symbols` (the lookup lent by `Tables::Answers`, lint's item 5: WAITING store 13.8). `RunReport`'s columns come from a worker's `BoundPrograms::emit` node shape (`PreparedProgram::shape`) or plan's `JudgedQuery.headings`; `Programs::emit(rule)` answers plan's `PlanEmit` (programs' item 4).
+- tests.tsv gains `compact_slots_preserve_report_order_and_duplicates` (from application/project). The edges compose `RowsUseCaseImpl::new(RowsPorts { lint, memory })` per `query run` (items 1-3). WAITING 17.9 (the rows/columns names in the report types).

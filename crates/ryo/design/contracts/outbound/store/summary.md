@@ -107,7 +107,7 @@ A `WorkerTable` and everything made from it stay on the worker that made them; o
    .114): **no longer asked**: `worker` takes the table's `WorkerShare`, and the store imports `table` only.
 7. Every table line rests on the speed measurement. Measured at the gate: **instructions in this crate no more than
    +0.2% on fastapi and dagster against build 139** (variant C ran: -0.068% / -0.294%, marked invalid by its noise
-   bound), with `pack`/`lend` inside the same image.
+   bound), with `pack`/`renumber` inside the same image (RECONCILE 29 Nov, table's REVIEW 29 Nov item 1: `lend` is gone, M4).
    [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): with `pack` (build 139's `World::carry`), `renumber`, `answers` and `column_into` inside the same image; no `lend`. The pick above is withdrawn.] [changed: REMOVED 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"; mechanisms.md M6 REMOVED): no `column_into` in the image; the keyed antijoin's keys are read by cursor]
 
 ### Open (REVIEW 29 Nov, bead ryo-fmx3.1.13.23.4.153)

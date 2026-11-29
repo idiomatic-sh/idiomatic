@@ -344,7 +344,7 @@ by the table listing (ADV 28 Nov: the store's lines are no longer conditional):
 - **The tree (S2).** Made 28 Nov: `domain/tree`'s, with the 11 words S2 moved and `FileTree: Send + Sync`.
 - **`take` (decision 4 (i) taken, S1).** One spare list per `PreparedShape`, kept across a worker's files, as
   `Packet::spare`. An undemanded column is never taken and stays empty (row 3).
-- **`PackedTable`, `pack`, `lend` (decision 4 (d) taken, S3).** The carrier of row 18. `lend` reads shared blocks in
+- **`PackedTable`, `pack`, `renumber` (decision 4 (d) taken, S3; RECONCILE 29 Nov, table's REVIEW 29 Nov item 1: `lend` is gone, M4; the coordinator re-numbers a block once with `renumber`; what follows about `lend` is the record).** The carrier of row 18. `lend` reads shared blocks in
   place; its price is variant C's to measure (open). Project's `Handover` holds `PackedTable`s and each cross-file job
   opens its own `Store` (`run` takes the opener, not `&mut [S]`), so no `Store` ever leaves its thread (scheduler A2).
 
@@ -737,3 +737,9 @@ opaque table value made by execute from the file's `Dictionary` and the worker's
 - Main's facts bench was read for its doc and its one `#[divan::bench]`; its figures were not looked up.
 - Build 133 was not read for this crate (nothing of the store existed there that is on neither side, as far as the
   inputs say). FACT 29 Nov: read: build 133 carries build 139's store code: `finish/population.rs` (710 lines), `fact_view.rs` (214) and `recycle.rs` (133) have the same lengths at f0219b3b3 and 2a207464c and differ by two lines (a refusal's type); `finish.rs` is 4,468 against 4,388. So nothing of the store is at 133 alone. [changed: FACT 29 Nov: was "not read"]
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- `renumber` takes `ryo_table::FileRenumbering`, `WordRenumbering` (item 1). moves.tsv claims answer.rs 1-58, 101-198, 232-260, 268-341 (`answer_rows/value.rs`) and population.rs 374-571 (`population/value.rs`), 572-673 (`carried_block/value.rs`); execute's, symbols' and project's rows cite them (item 3). tests.tsv runs the table's `store_factory/fixtures/contract.rs` cases over `Stores` (table's item 1). perf-gains.tsv row 9 names `StoreFactory::worker(WorkerShare)`. Section 5's `lend` lines are the record (M4). WAITING 13.8 (the word map).

@@ -822,3 +822,8 @@ later pass must settle.
   sorted into "a table's" and "a step schema's"; removing `shape()` from the reader assumes every name read can come
   from the step's shape at prep, as the spike's one routed name read (ksel_one's width) did. FACT 29 Nov: build 139 states the invariant that settles it: a table's names and kinds are its step's schema, shared and never copied (`Names = Rc<Vec<String>>`, "shared with its step's schema", `@2a207464c:crates/ryo/crates/executor/src/finish.rs:142-144`), so a name read on a table is a read of its step's shape. Sorted by receiver: 69 of the 157 `.names` lines read a schema or layout (`sc`, `schema`, `lsc`, `rsc`, `ssc`, `esc`, `osc`, `layout`, `header`, `snapshot`), 42 a table's shared names (`t`, `table`, `l`, `out`, `left`, `right`, ...), 15 the whole-session store's own (`check_session/replay/stored.rs`, which mechanisms.md M26 replaces by the findings-only store), and the rest views, expressions and population pieces whose names are a crossing's schema. [changed: FACT 29 Nov: was "not sorted"]
 
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- `Tables::renumber(&mut self, Self::Packed, FileRenumbering<'_>, WordRenumbering<'_>)`: the two maps are named (store's item 1, B5). tm-entries.md's `domain-table` says each contract concept is an interface and its `fixtures/contract.rs`, no service. The word map hand-off (store's item 2, lint's item 5: a lookup lent by `Tables::Answers`) is WAITING store 13.8.

@@ -596,3 +596,9 @@ CROSSED: per cell
   the shard's end) can reach a kept answer; under the draft such ids travel with the shard's dictionary.
 - B133's engine `TextRowDriver::intern` (`engine/src/domain/stages/types.rs:310` at `f0219b3b3`) interns into
   `FileWords` too; it was read, not traced further.
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- The sheet's and listing's mentions of the language's `fixed` as `WalkEngine::fixed_ids` are stale: under decision 3 (B), restored by M13, `fixed` is place + 1 in the file's own words (`Connection::fixed`); `NumberedWalk` needs only `FrozenDictionary::layer`, `Dictionary::clear` and `Intern::reserve` (outbound/language's item 4). execute seeds with `Dictionary::seeded(programs.symbols())`; cross_file seeds closed workers with `share` then `seeded`. moves.tsv rows 39-40 cite outbound/store, which claims answer.rs's `Words` (store's item 3). The per-file translation (`Dictionary::base`, `FrozenDictionary::same`, `base_word_sym`) and its one owner: WAITING store 13.8. WAITING 3.6.

@@ -802,3 +802,9 @@ we get with (a): one per-file entry for the engine and the kit alike. **My pick:
   item trait and the default-method rule (all four contradict the tip's files).
 - Build 133: not read for this crate. Per-language losses (tests 840 -> 500 across the nine) are the languages sheet's. FACT 29 Nov: read: build 133 to 139 changes 127 files of the language crate, +823 -12,337 (68 deleted, 22 commits): the old reader's parse service and its fixtures and tests go (the second contract; mechanisms.md M42). Of the 21 test files deleted, 4 test services build 139 keeps (`builders` 3 case rows, `completion` 1, `expansions` 3, `shapes` 14; deleted in dbad3ac7f2): their rows are now restated in tests.tsv from f0219b3b3; the other 17 test the old parse contract or services gone with it (`application/completion`, `location`, `relation_masks`). [changed: FACT 29 Nov: was "not read"]
 - No `tm check` on a skeleton of the draft; no compile of the generic `Rows` change.
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- moves.tsv claims relations' `kinds/service.rs` and `service_test.rs` into `kind_index/` (item 3). The languages listing's CALLS name `Connection`; python's fixtures take the per-file `Dictionary`, no `FixedIds` (item 2). `contract::routes_frozen` digests each relation of `named_declarations()` under its declared name with the count and digest it computes for a catalog relation, so python's and rust's frozen tables, re-keyed `IndentRegion` -> `indent-region` and `Mention` -> `mention`, prove their rows did not change (languages' item 2). The stub generator reads `pub type X<'n>::Error` and `impl Iterator .. Item` (item 8). WAITING 12.11 (check-plain's `fixtures` exception).

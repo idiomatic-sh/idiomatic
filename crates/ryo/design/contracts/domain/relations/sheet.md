@@ -792,3 +792,9 @@ cross-file name stays here with the typed cells (decision 2, made). Nothing is h
 - ~~The path form~~ [changed: REVIEW 29 Nov: J3: settled by DOMAIN 28 Nov: each item is defined at its concept path and `src/lib.rs` re-exports it flat]
 - The Tastemaker `collection-members` and `item-fixtures` entries (tip lines 59, 62) mention relation items in the
   language crates; not read for what they require of this crate. FACT 29 Nov: read: nothing of this crate: `collection-members` (tip line 59) says a language's relations, manifests and links collections' items implement `ryo::languages::ReadItem`, the language side's trait (re-pointed in tm-entries.md:204), and `item-fixtures` (line 62) covers `crates/core/**` and `languages/**`, re-pointed to operators and the languages (tm-entries.md:206); neither includes `crates/relations`. [changed: FACT 29 Nov: was "not read"]
+
+## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+
+- `impl Clone for HostedRelation` and `HostedColumn` listed (the tip's derives; the edges' refusal adapter hands validate the lent declarations). The `kinds!` rows 79-80 cite outbound/language, which claims them. tm-entries.md: `test-only-features` lists `idiomatic-sh-ryo-relations/fixtures`; `domain-relations` names `form/` and `description/types.rs`.

@@ -191,7 +191,7 @@ No. The trunk's `crates/ryo/tastemaker.toml` is frozen at build 139 and names on
 | outbound/language | `crate-language`, `nu-hex-language` carried; allowlists 29-30 add table, symbols, operators, store; line 22 names it | `crate-language` 120, `nu-hex-language` 181, templates 79-83 | RE-POINT to `crates/outbound/idiomatic-sh-ryo-language` |
 | outbound/store | none | none | missing: `crate-store`, `nu-hex-store`, and an `adapter` placement binding `core = "ryo_table"` |
 | outbound/cache | `crate-cache`, `nu-hex-cache` new | none | missing |
-| outbound/corpus | `crate-corpus`, `nu-hex-corpus` proposed | none | missing |
+| outbound/corpus | `crate-corpus`, `nu-hex-corpus` proposed | none | present (tm-entries.md section 2, outbound/corpus) [RECONCILE 29 Nov (corpus' REVIEW 29 Nov item 4): was "missing", stale] |
 | outbound/scheduler | `crate-scheduler`, `nu-hex-scheduler` new | none | missing |
 | inbound/lint | `crate-lint`, `nu-hex-lint`; `pipeline` (113) and the allocation template (88) re-pointed | `pipeline` 113 at `crates/core/src/inbound/use_cases/lint`, `lint-allocation-test` 88 | missing; RE-POINT 88, 113 |
 | inbound/validate | "as main" (the `sdk` spec, 124) | none | missing: `crate-validate`, `nu-hex-validate` |
@@ -205,7 +205,7 @@ Also to re-write before the new tree is checked at all: `workspace.members` (lin
 
 ## 4. Do drafted shapes contradict a rule?
 
-- **Default trait methods.** None drafted. The language listing removes the tip's 13 default bodies (api 28-55, "no default body") and the scheduler drops the tip's `on_owner` default. No contradiction; but `no-default-trait-methods` (line 42) covers only `crates/language`, `crates/relations` and the SDK's languages resource today, and should be re-pointed and extended to `table` and `tree`, whose traits the store implements.
+- **Default trait methods.** None drafted. The language listing removes the tip's 13 default bodies (api 28-55, "no default body") and the scheduler keeps `on_owner` without the tip's default body (M19; RECONCILE 29 Nov, scheduler's REVIEW 29 Nov item 8: was "drops the tip's `on_owner` default"). No contradiction; but `no-default-trait-methods` (line 42) covers only `crates/language`, `crates/relations` and the SDK's languages resource today, and should be re-pointed and extended to `table` and `tree`, whose traits the store implements.
 - **`UseCase` naming.** The suffix is kept everywhere (PLAN: "Kind suffixes stay on every name"), but four shapes break the use-case rules: 13 crates re-export their use-case traits flat at the root; 10 use cases have several methods without a contract; 10 use-case structs are generic over what they hold; 3 use-case traits are implemented by data types (rows in section 2).
 - **`Port` naming.** Suffix kept. Five ports have no adapter in their own crate (`TablePort`, `ProjectTablesPort`, `CrossFilePort`, `ScreenFilePort`, `LanguagePort`); with `exposed = []` that is an `extension-point-ports` finding once they sit at `src/outbound/<port>/interface.rs`. Ports are also handed per call (`LintUseCase::rows(.., &dyn MemoryPort)`, `ScanFile.project_tables`, `ScreenUseCase::screen<F: ScreenFilePort>`) rather than held as fields: no rule reads parameters, so this passes, but it is not the nu-hex shape.
 - **Adapters folder.** No listing shows an `adapters` path (all flat). The store is an adapter of another crate's port and needs the `adapter` spec's `core` binding; corpus has one public adapter struct for two adapter directories.
