@@ -24,7 +24,8 @@ ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.
 FOLDERS = ["domain/table", "domain/tree", "domain/symbols", "domain/relations", "domain/operators", "domain/ryoql",
            "domain/plan", "domain/programs", "application/screen", "application/execute", "application/project",
            "outbound/language", "outbound/store", "outbound/cache", "outbound/corpus", "outbound/scheduler",
-           "inbound/lint", "inbound/validate", "inbound/describe", "edges/sdk", "edges/cli", "languages", "benchmarks"]
+           "inbound/lint", "inbound/validate", "inbound/describe", "edges/sdk", "edges/cli", "languages", "benchmarks",
+           "domain/measure"]  # PROFILING 29 Nov: the new crate takes the next number (24), so no number moves
 ITEM = re.compile(r"^(?:\*\*)?(\d+)\.\s")
 DROPPED = {c for c in FOLDERS if open(os.path.join(ROOT, c, "sheet.md"), encoding="utf-8").readline().startswith("DROPPED")}
 fails = []
@@ -57,7 +58,8 @@ def summary_entries(lines):
     return entries
 
 
-STATES = [("accepted", r"Accepted 29 Nov"), ("made", r"Made 28 Nov"), ("settled", r"Settled"),
+STATES = [("accepted", r"Accepted 29 Nov"), ("applied", r"Applied 29 Nov"),  # PROFILING 29 Nov: my pick applied after the owner's silence
+           ("made", r"Made 28 Nov"), ("settled", r"Settled"),
           ("precondition", r"not a pick"), ("measured", r"Measured at the gate")]
 
 

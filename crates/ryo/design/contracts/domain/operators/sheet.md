@@ -626,10 +626,10 @@ crates/domain/idiomatic-sh-ryo-operators/src/
 │       └── select/{item.rs, item_test.rs, constants.rs}   .. 34 item directories
 ├── profile.rs
 ├── profile/
-│   ├── interface.rs              Profile (the step ledger, M46)   [new: REVIEW 29 Nov: the tree had no profile/]
-│   ├── service.rs                ProfileService, impl Profile (build 139's ledger statics and ThreadTime clock)
-│   ├── types.rs                  LedgerQuery, LedgerText, LedgerPhase, LedgerNode, LedgerKind, LedgerScope, LedgerStart,
-│                                 LedgerEntry, LedgerRun, LedgerLines, LedgerLine   [changed: PICKS 29 Nov: pick 7]
+│   ├── interface.rs              Profile (the step ledger, M46)   [new: REVIEW 29 Nov: the tree had no profile/]  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+│   ├── service.rs                ProfileService, impl Profile (build 139's ledger statics and ThreadTime clock)  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+│   ├── types.rs                  LedgerQuery, LedgerText, LedgerPhase, LedgerNode, LedgerKind, LedgerScope, LedgerStart,  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+│                                 LedgerEntry, LedgerRun, LedgerLines, LedgerLine   [changed: PICKS 29 Nov: pick 7]  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 │   └── errors.rs                 ProfileError (`open`'s refusal)   [new: PICKS 29 Nov: pick 7]
 ├── compare.rs
 └── compare/
@@ -714,15 +714,15 @@ Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules
 
 ### 5T2. Tastemaker on the stubs (TM 29 Nov, bead ryo-fmx3.1.13.23.4.138; tm-assets/proof/stubs-specs.tsv)
 
-- The `profile` ledger (MOVE 29 Nov, mechanisms.md M46) is the concept's interface `Profile` on the unit service `ProfileService`, its seven calls the methods, as the domain pattern makes every concept's free functions (`service-shape`, `concept-interface`); the ledger itself is build 139's.
+- The `profile` ledger (MOVE 29 Nov, mechanisms.md M46) is the concept's interface `Profile` on the unit service `ProfileService`, its seven calls the methods, as the domain pattern makes every concept's free functions (`service-shape`, `concept-interface`); the ledger itself is build 139's. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 
 ### 5df. Data flow (DATAFLOW 29 Nov, bead ryo-fmx3.1.13.23.4.132; dataflow.md)
 
 Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) found what this section changes; each api.txt line is tagged `[changed: DATAFLOW 29 Nov: ..]`. Build 139's mechanisms are moved, not redesigned.
 
-- **`Profile` has callers** (dataflow.md D18; dataflow.py found it unreached): build 139's executor and SDK called the ledger from execute's
+- **`Profile` has callers** (dataflow.md D18; dataflow.py found it unreached): build 139's executor and SDK called the ledger from execute's [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
   scan (`scope`), project's population and cross-file run (`enter`, `leave`, `flush`), programs' load (`query`) and
-  lint's round (`flush`); each of those listings names `Profile` on a `# DATAFLOW` CALLS line. Nothing in this listing changes.
+  lint's round (`flush`); each of those listings names `Profile` on a `# DATAFLOW` CALLS line. Nothing in this listing changes. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 - `PlanInputs<S>`'s handles (D2) are a named point of dataflow.py's hot-data check: the handle belongs to the store
   `Run::run` holds in `&mut FileBuffers<S>` in the same call.
 
@@ -731,8 +731,8 @@ Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/datafl
 Each api.txt line changed is tagged `[changed: REVIEW 29 Nov: <check>: ..]` or `[new: REVIEW 29 Nov: ..]`.
 - **C2.** `PlanInputs::fill(&mut self, RelationInput, &Demand, &mut FileBuffers<S>)`: the fill reaches the store through the
   buffers that hold it, so no method takes the store. `FileBuffers::store` still returns it (decision 10). [changed: PICKS 29 Nov (owner, 29 Nov: "that should be DI'd in"; operators 5.10): no longer: `store` is pub(crate) and the buffers do the store's work for their callers]
-- **A1.** The `Profile` ledger (interface, seven methods, `Ledger*` types) is in USE CASES; `ProfileService`, its impls and its
-  one factory `ProfileService::new` (A6) are in FACTORIES; `Default` goes (a second constructor).
+- **A1.** The `Profile` ledger (interface, seven methods, `Ledger*` types) is in USE CASES; `ProfileService`, its impls and its [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+  one factory `ProfileService::new` (A6) are in FACTORIES; `Default` goes (a second constructor). [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 - **A2/A4.** The SURFACE pass made private what callers need: `FileBuffers::ended` (execute ends each file),
   `PreparedProgram::summary` with `StepSummary`, `ColumnOrigin`, `RowFailure`, `StepTest` (the screen, DECISIONS 9.1),
   `PreparedProgram::rule_demands` (programs), `BoundComparison::holds` and `PredicateOutcome` (plan's kind check), and the
@@ -894,10 +894,10 @@ that comes back is measured against this base. `VEC_NO_FILL_LEN` was not run on 
 |---|---|---|
 | operators `kernels`, `graphs` (main only: `operators/benches/performance/{kernels,graphs}/bench.rs`) | `ryo_values::domain::rows::types::{RowCount, Table}`, `PrepareUseCaseImpl`, `RunUseCaseImpl` | restored; build inputs through a test store; call `plan` and `run` only. Today nothing at the tip benches a kernel (table sheet 8a) |
 | the lint images `vec`, `vec_ts`, `vec_rust` (`executor/benches/lint_image`) and the `tm` check | the SDK only | unchanged; the measure of "not lost" (the whole bar table against the kept build-139 images) |
-| per-operator CPU split (STEP-COSTS: select 64.8%, antijoin 13.0, union 7.9) | `pub use ryo_values::profile as operators;` and `profile::leave(start, kind: &str, ..)`, keyed by the text name | main's `NodeCounters` keyed by `OperatorName`, crate-internal (review C); exported only under the non-default `profile` cargo feature (`FileBuffers::take_counters`), so the split tool keeps working and no product build carries a clock per step (row 42) |
+| per-operator CPU split (STEP-COSTS: select 64.8%, antijoin 13.0, union 7.9) | `pub use ryo_values::profile as operators;` and `profile::leave(start, kind: &str, ..)`, keyed by the text name | main's `NodeCounters` keyed by `OperatorName`, crate-internal (review C); exported only under the non-default `profile` cargo feature (`FileBuffers::take_counters`), so the split tool keeps working and no product build carries a clock per step (row 42) | [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 | Ruff, Clippy, Oxlint case suites and parity | the SDK | unchanged |
 ```
-pub use ryo_values::profile as operators;  @2a207464c:crates/ryo/crates/executor/src/finish.rs:15
+pub use ryo_values::profile as operators;  @2a207464c:crates/ryo/crates/executor/src/finish.rs:15  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 pub fn leave(start: ThreadTime, kind: &str, rows: usize, ran: bool) {  @2a207464c:crates/ryo/crates/values/src/profile.rs:113
 ```
 
@@ -983,15 +983,15 @@ CROSSED: per step
    takes the store split from its buffers. **Recommend: (a): one store, no alias, the per-cell read still static.**
    Accepted 29 Nov (owner: sure.): (a): `PlanInputs<S>` answers `FactRows<S::Table>` and `HeldRows<S::Table>`, `fill` takes the store `run` lends (`&mut S`), `Input<'a>` goes; the cross-file run's inputs are the store's populations (`Tables::population`, table and store listings; application/project).
    [changed: REVIEW 29 Nov: C2: `fill` now takes `&mut FileBuffers<S>` (the buffers hold the store), so no method takes the store; see 10]
-9. **(REVIEW 29 Nov, D3) The step ledger writes a file from a domain crate.** Example: `Profile::configure(&self, &Path) ->
-   Result<(), io::Error>` opens build 139's STEP-COSTS file and `flush` writes it (`values/src/profile.rs:83-135`, moved whole
+9. **(REVIEW 29 Nov, D3) The step ledger writes a file from a domain crate.** Example: `Profile::configure(&self, &Path) -> [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+   Result<(), io::Error>` opens build 139's STEP-COSTS file and `flush` writes it (`values/src/profile.rs:83-135`, moved whole [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
    by M46). PATTERN.md section 2: a service has "no I/O"; mechanisms.md: move, don't redesign. Options: (a) keep build 139's
-   ledger as it is in `ryo_operators::profile` (the I/O stays in a domain crate); (b) the ledger keeps its entries in memory
-   (`enter`/`leave`/`scope`/`query`/`rows_in` unchanged) and `flush(&self) -> LedgerLines` hands them back, the SDK edge
+   ledger as it is in `ryo_operators::profile` (the I/O stays in a domain crate); (b) the ledger keeps its entries in memory [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+   (`enter`/`leave`/`scope`/`query`/`rows_in` unchanged) and `flush(&self) -> LedgerLines` hands them back, the SDK edge [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
    writing the file it was told (`configure` becomes `open(&self)`, no path); (c) the ledger moves to an outbound crate.
    **Recommend: (b)**: no I/O in the domain, the ledger's clock and keys unchanged, one write at the edge as today's one
    flush; it changes the two edge calls (SDK `configure`, lint's round `flush`) only.
-   Accepted 29 Nov (owner: "sure whatever those look fine"): the step ledger hands its lines back: `Profile::open(&self)` with no path and `Profile::flush(&self) -> LedgerLines`; lint returns each round's lines (`LintRound.ledger`) and the SDK edge writes them to the ledger file; no I/O in the domain; the ledger otherwise as build 139's.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the step ledger hands its lines back: `Profile::open(&self)` with no path and `Profile::flush(&self) -> LedgerLines`; lint returns each round's lines (`LintRound.ledger`) and the SDK edge writes them to the ledger file; no I/O in the domain; the ledger otherwise as build 139's. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 10. **(REVIEW 29 Nov, C2) `FileBuffers::store(&mut self) -> &mut S`.** Example: execute's `ScanScratch::store` (host tables,
    located answers, their release) and every `PlanInputs::fill` implementer write into the worker's store through it.
    checks/check-di.py fails it ("returns the worker's store"); PATTERN.md section 7 allows it ("A scratch may lend its own state
@@ -1036,8 +1036,8 @@ CROSSED: per step
 - `OperatorCatalog::shape` (added in this round for the plan's cut) has no caller yet but plan's draft; whether every
   operator's shape is computable from its inputs' shapes alone (the tip's `Exec::schema` reads `run` for host and
   observation schemas) is not checked arm by arm. FACT 29 Nov: read arm by arm (`@2a207464c:crates/ryo/crates/executor/src/finish.rs:1348-1586`, 27 arms): only `base` reads the run for a shape (`native_of(run, rel)`, else `run.catalog(rel)`: the native layout or a declared or host relation's names and kinds, :1361-1367); `select` hands the run to `sel`, which interns its literals and types its items from its sources' shapes (:1586-1610); every other arm reads only its inputs' shapes and its own arguments. So every operator's shape follows from its inputs' shapes, and a base's is its relation's, which `LogicalProgram::input(PlanInput, Shape)` already takes. [changed: FACT 29 Nov: was "not checked arm by arm"]
-- The `profile` feature exports `take_counters`; whether the STEP-COSTS tool can be pointed at it without a second
-  clock path is not checked. FACT 29 Nov: it cannot: build 139's split is the operator ledger `ryo_values::profile`, a `ThreadTime` per step taken only once `configure` opened the ledger file (`@2a207464c:crates/ryo/crates/values/src/profile.rs:83` to :135), keyed by text name, and execute and cross_file time their stages through it too (`check_session/hosted.rs:163-166`, `check_session/project.rs:423-497`); `take_counters` would be a second clock path. The draft had replaced the ledger, a mechanism change: mechanisms.md M46 (REVERT, added 29 Nov) moves it as it is, `ryo_operators::profile` on the listing, moves.tsv's profile.rs row and the brief changed. [changed: FACT 29 Nov: was "not checked"]
+- The `profile` feature exports `take_counters`; whether the STEP-COSTS tool can be pointed at it without a second [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+  clock path is not checked. FACT 29 Nov: it cannot: build 139's split is the operator ledger `ryo_values::profile`, a `ThreadTime` per step taken only once `configure` opened the ledger file (`@2a207464c:crates/ryo/crates/values/src/profile.rs:83` to :135), keyed by text name, and execute and cross_file time their stages through it too (`check_session/hosted.rs:163-166`, `check_session/project.rs:423-497`); `take_counters` would be a second clock path. The draft had replaced the ledger, a mechanism change: mechanisms.md M46 (REVERT, added 29 Nov) moves it as it is, `ryo_operators::profile` on the listing, moves.tsv's profile.rs row and the brief changed. [changed: FACT 29 Nov: was "not checked"] [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 - (ADV) Making every producer before its kernel (5b) against the tip's in-kernel pulls: not measured. The tip's kernels
   may stop before pulling a second source when the first is empty; the draft keeps that only where the `Gate` says so.
   [changed: FACT 29 Nov: was "Whether any kernel's early stop outside its gate carried a measured share is not checked";
@@ -1051,5 +1051,5 @@ CROSSED: per step
 
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
-- `Profile` is injected by its holders (execute's `ScanEnv::Profile`, cross_file's `CrossFileEnv::Profile` and `ProjectPopulationUseCaseImpl<P>`, programs' `LoadEnv::Profile`, lint's `LintEnv::Profile`); the edges call `ProfileService::new()` (item 4). ryoql names `ryo_operators::SourceAlias` and its `Alias` is gone (item 5). Select reads `NodeColumn::Ordinal` and sorts views by ordinal with `TreeRead::ordinal_of` (tree's item 4). The restored `kernels` and `graphs` benches build over the table's reference store, not `ryo_store` (store's item 6; PATTERN.md section 7).
+- `Profile` is injected by its holders (execute's `ScanEnv::Profile`, cross_file's `CrossFileEnv::Profile` and `ProjectPopulationUseCaseImpl<P>`, programs' `LoadEnv::Profile`, lint's `LintEnv::Profile`); the edges call `ProfileService::new()` (item 4). ryoql names `ryo_operators::SourceAlias` and its `Alias` is gone (item 5). Select reads `NodeColumn::Ordinal` and sorts views by ordinal with `TreeRead::ordinal_of` (tree's item 4). The restored `kernels` and `graphs` benches build over the table's reference store, not `ryo_store` (store's item 6; PATTERN.md section 7). [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 - Decided 29 Nov (PICKS): operators 5.10 (`FileBuffers::store` pub(crate); the buffers do the store's work) and 5.9 (the ledger hands its lines back). [was: DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING)]

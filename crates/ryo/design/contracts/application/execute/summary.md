@@ -1,6 +1,6 @@
 # execute: one page
 REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.150; review.md): no call hands out the worker's store any more (checklist C2). The request's host tables are made when a worker opens, from a new port `HostTables` lint implements; a file's project tables are written through store writers execute lends to `ProjectTables`; execute packs what crosses before `CrossFileSink::rows`. The promises, the code block and the enforcement table now match the listing (J3). Decision 14 is new and open.
-DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): the scan opens an operators' `Profile` ledger scope per rule step (`scope`), as build 139 did; named on the listing's CALLS line. The per-file inputs answer `PlanInputs<S>` handles (D2); the probe's scan body type-checks.
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): the scan opens an operators' `Profile` ledger scope per rule step (`scope`), as build 139 did; named on the listing's CALLS line. The per-file inputs answer `PlanInputs<S>` handles (D2); the probe's scan body type-checks. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 
 **What it does.** Takes one source file and the rules already prepared for it, runs the rules that could match, and
 hands back that file's findings in one go.

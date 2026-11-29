@@ -17,7 +17,6 @@ _LINT_PARTS = [
     "ryo_operators::operator_catalog::service::OperatorCatalogService::new",
     "ryo_operators::prepare::service::PrepareService::new",
     "ryo_operators::run::service::RunService::new",
-    "ryo_operators::profile::service::ProfileService::new",
     "ryo_ryoql::syntax::service::SyntaxService::new",
     "ryo_ryoql::parse::service::ParseService::new",
     "ryo_plan::lower::service::LowerService::new",
@@ -74,11 +73,10 @@ def _s(frm, to, call, ty, once, own): return {"from": frm, "to": to, "call": cal
 _COMPOSE = [
     _s("edge", "language", "factory::linked", "`Languages` -> `impl LanguagePort`", "run", "owned, then `Arc<dyn LanguagePort>` (handle)"),
     _s("edge", "store", "Stores::new", "`Stores`", "run", "owned; one clone to scan, one to cross-file (a clone shares the budget)"),
-    _s("edge", "operators", "ProfileService::new", "`ProfileService`", "run", "owned; one to the load, execute, cross-file, the population and lint (C1, C6)"),
-    _s("edge", "programs", "LoadService::new", "`ParseService`, `LowerService`, `ProfileService`", "run", "owned (form B, `LoadEnv`)"),
+    _s("edge", "programs", "LoadService::new", "`ParseService`, `LowerService`", "run", "owned (form B, `LoadEnv`)"),
     _s("edge", "programs", "BindService::new", "`LowerService`, `PrepareService`", "run", "owned (form B, `BindEnv`), held by execute"),
-    _s("edge", "execute", "ScanUseCaseImpl::new", "`ScreenUseCaseImpl`, `RunService`, `Stores`, `BindService`, `PrepareScreensUseCaseImpl`, `ProfileService`, `LocateService`", "run", "owned (form B, `ScanEnv`)"),
-    _s("edge", "project", "CrossFileUseCaseImpl::new", "`Arc<dyn LanguagePort>`, `Arc<dyn SchedulerPort>`, `Stores`, `ProfileService`, `LocateService`", "run", "handles + owned (form B, `CrossFileEnv`)"),
+    _s("edge", "execute", "ScanUseCaseImpl::new", "`ScreenUseCaseImpl`, `RunService`, `Stores`, `BindService`, `PrepareScreensUseCaseImpl`, `LocateService`", "run", "owned (form B, `ScanEnv`)"),
+    _s("edge", "project", "CrossFileUseCaseImpl::new", "`Arc<dyn LanguagePort>`, `Arc<dyn SchedulerPort>`, `Stores`, `LocateService`", "run", "handles + owned (form B, `CrossFileEnv`)"),
     _s("edge", "scheduler", "SpreadUseCaseImpl::new", "`Arc<dyn SchedulerPort>`, `WorkerCount`", "run", "owned, held by lint (`LintEnv::Spread`)"),
     _s("edge", "validate", "ValidateUseCaseImpl::new", "`ValidatePorts { check, judge, language }`", "run", "owned, behind the edge's `RefusalPort` adapter (`Arc<dyn RefusalPort>`)"),
     _s("edge", "lint", "LintUseCaseImpl::new", "`LintPorts<E>`", "run", "owned (form B, `LintEnv`; corpus factories boxed closures)"),
@@ -279,7 +277,6 @@ pub struct LdEnv;
 impl ryo_programs::load::service::LoadEnv for LdEnv {
     type Parse = ryo_ryoql::ParseService<Syn>;
     type Lower = Lw;
-    type Profile = ryo_operators::ProfileService;
 }
 pub type Ld = ryo_programs::LoadService<LdEnv>;
 pub struct BdEnv;
@@ -297,7 +294,6 @@ impl ryo_execute::inbound::use_cases::scan::use_case::ScanEnv for ScanEnvM {
     type Run = ryo_operators::RunService;
     type Bind = Bd;
     type PrepareScreens = ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl;
-    type Profile = ryo_operators::ProfileService;
     type Locate = ryo_tree::LocateService;
 }
 pub type Ex = ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl<ScanEnvM>;
@@ -305,14 +301,13 @@ pub type Rv = ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseC
 pub struct CfEnvM;
 impl ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv for CfEnvM {
     type Stores = Stores;
-    type Profile = ryo_operators::ProfileService;
     type Locate = ryo_tree::LocateService;
 }
 pub type Cf = ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl<CfEnvM>;
 pub type Sp = ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl;
 pub struct LintEnvM;
 impl ryo_lint::inbound::use_cases::lint::use_case::LintEnv for LintEnvM {
-    type Scan = Ex; type Receive = Rv; type CrossFile = Cf; type Spread = Sp; type Profile = ryo_operators::ProfileService;
+    type Scan = Ex; type Receive = Rv; type CrossFile = Cf; type Spread = Sp;
 }
 pub type Lint = ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<LintEnvM>;
 pub type Ports = ryo_lint::inbound::use_cases::lint::use_case::LintPorts<LintEnvM>;
@@ -350,8 +345,7 @@ pub fn compose_ports(languages: ryo_language::Languages, scheduler: Arc<dyn ryo_
     let stores = ryo_store::Stores::new();
     let lower = || Lw::new(ryo_operators::CompareService::new(), <ryo_relations::CatalogService as Default>::default(),
                            ryo_operators::OperatorCatalogService::new());
-    let load = Ld::new(ryo_ryoql::ParseService::new(Syn::new(ryo_operators::OperatorCatalogService::new())), lower(),
-                       ryo_operators::ProfileService::new());
+    let load = Ld::new(ryo_ryoql::ParseService::new(Syn::new(ryo_operators::OperatorCatalogService::new())), lower());
     let bind = Bd::new(lower(), ryo_operators::PrepareService::new());
     let refusal = EdgeRefusal { validate: compose_validate(Arc::clone(&port)) };
     ryo_lint::inbound::use_cases::lint::use_case::LintPorts {
@@ -359,12 +353,12 @@ pub fn compose_ports(languages: ryo_language::Languages, scheduler: Arc<dyn ryo_
         load: Arc::new(ryo_lint::outbound::load::factory::programs(load)),
         // PICKS 29 Nov (pick 4): the population's cells in the store; lint holds the use case directly (no `PopulationPort`)
         population: Arc::new(ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl::new(Arc::clone(&port),
-                ryo_operators::ProfileService::new(), stores.clone())),
+                stores.clone())),
         scan: Ex::new(ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl::new(), ryo_operators::RunService::new(),
                       stores.clone(), bind, ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl::new(),
-                      ryo_operators::ProfileService::new(), <ryo_tree::LocateService as Default>::default()),
+                      <ryo_tree::LocateService as Default>::default()),
         receive: Rv::new(),
-        cross_file: Cf::new(port, Arc::clone(&scheduler), stores, ryo_operators::ProfileService::new(), <ryo_tree::LocateService as Default>::default()),
+        cross_file: Cf::new(port, Arc::clone(&scheduler), stores, <ryo_tree::LocateService as Default>::default()),
         disk_corpus: Box::new(|root: &ryo_language::RootPath, given: Vec<ryo_corpus::CorpusFile>| -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> {
             // FIXES 29 Nov (pick 5's fix applied to corpus): the corpus's own port, boxed; no lint wrapper
             Box::new(ryo_corpus::outbound::corpus::factory::ignore(
@@ -379,7 +373,6 @@ pub fn compose_ports(languages: ryo_language::Languages, scheduler: Arc<dyn ryo_
         refusal: Arc::new(refusal),
         spread: Sp::new(Arc::clone(&scheduler), workers),
         scheduler,
-        profile: ryo_operators::ProfileService::new(),
         workers,
     }
 }

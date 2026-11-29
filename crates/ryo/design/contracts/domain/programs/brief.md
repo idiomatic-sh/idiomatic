@@ -2,8 +2,8 @@ DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision belo
 PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md): Pick 14: `load` moves `Admission::prepare` as it is and admits again what lint re-shaped (mechanisms.md M48); no start-up improvement is credited to this crate.
 RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; reconcile.md; sheet section "RECONCILE 29 Nov"): `RuleRefusal::Module(UnreadFragment)`; `ReaderPlan`'s host aliasing and `plan`/`finish` (shared.rs 1-41, 64-84) move into `bind/service.rs` (moves.tsv).
 MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M8 binding and the reader-plan merge run per worker at execute's `open` (decision 2); M9 plans split per query and lowered per catalog (decisions 3, 7); M10 language facts asked at `open` (decision 5); M11 producers carried with their text (decision 4). Each is stated in the sheet's decision (its MOVE line) and the listing.
-DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the load calls the operators' `Profile::query` per rule text (check_session/replay/batch.rs:236) (api.txt `# DATAFLOW` CALLS line).
-REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.148, review.md): the work order now carries M8-M11 as the listing does (sheet 5r): a `bind/` concept holds the binding code execute's `open` calls; `Profile` is injected through `LoadEnv`; the restated scenarios are rows of `load/service_test.rs`; PERF TO HOLD claims no frozen set and no producer re-parse saving; every DONE WHEN line is a command.
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the load calls the operators' `Profile::query` per rule text (check_session/replay/batch.rs:236) (api.txt `# DATAFLOW` CALLS line).  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.148, review.md): the work order now carries M8-M11 as the listing does (sheet 5r): a `bind/` concept holds the binding code execute's `open` calls; `Profile` is injected through `LoadEnv`; the restated scenarios are rows of `load/service_test.rs`; PERF TO HOLD claims no frozen set and no producer re-parse saving; every DONE WHEN line is a command.  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
@@ -35,11 +35,11 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
    Files exactly as sheet 5t "Files": lib.rs, load.rs, load/{interface, service, service_test, types}.rs, load/programs.rs,
    load/programs/{value, value_test}.rs, bind.rs, bind/{interface, service, service_test, types}.rs, bind/bound_programs.rs,
    bind/bound_programs/{value, value_test}.rs; no errors.rs, constants.rs, collections/, fixtures/ or acceptance files.
-   LoadService<E: LoadEnv> with Parse, Lower, Profile; BindService<E: BindEnv> with Lower, Prepare (form B); BindEnv's Prepare: Send.
+   LoadService<E: LoadEnv> with Parse, Lower, Profile; BindService<E: BindEnv> with Lower, Prepare (form B); BindEnv's Prepare: Send.  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
    Load, in order, once per call (sheet 5r): each catalog parsed once (Parse::modules); packs formed as Schedule::prepare_many groups
    queries (a catalog's rules with no observation, two or more, one pack; every other rule its own pack; an observing rule's pack also
    holds each producer as an Observed rule with the producer's text, parsed again); one Lower::lower over the packs; per rule its own
-   plan (PlannedRule.steps), bases, renders, emit and cut; Profile::query per rule text. Nothing prepared or bound at load.
+   plan (PlannedRule.steps), bases, renders, emit and cut; Profile::query per rule text. Nothing prepared or bound at load.  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
    Bind, in order, once per call (sheet 5r): for each rule of BindRequest.rules, its load refusal or the tip's bind against
    BindLanguage (Claimed: the language's declarations and supplies; Unclaimed: the tip's parser None), crossing words interned into the
    dictionary given, outputs identified over this call's bindings; then Lower::logical over the bound rules and Prepare::prepare
@@ -51,7 +51,7 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
    compile_fail doctest; 3 execution_domain rows), 16 new (Send + Sync and sharing, nothing changes after load, producers parsed
    again for an observing rule, one lowering per catalog group, one bad rule refuses only itself, typed refusal at load, crossings
    equal the tip's per worker, unclaimed files, host declarations merged by name, two binds give equal reads, equal steps shared in a
-   worker's plan, the binding's refusal sentences, the BoundPrograms compile_fail doctest, Profile called per rule text through a
+   worker's plan, the binding's refusal sentences, the BoundPrograms compile_fail doctest, Profile called per rule text through a  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
    fixture, the listing, end to end). No allocation or crossing test of its own: the crate holds no cells and is crossed once per call
    (load) or once per worker and language (bind).
 5. PERF TO HOLD: perf-gains.tsv rows 1 (each catalog group lowered in one call), 8 (one lowering per catalog group of two or more
@@ -84,7 +84,7 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
 8. DO NOT: add a public item that is not in api.txt; cache plans across calls; bind at load or once for every worker (M8: per worker
    and language, at execute's open, through Bind::bind); merge plans anywhere but Lower::logical inside Bind::bind (M9); lower every
    pack into one plan, or lower a catalog's rules together when one has an observation (M9); name an observing rule's producers
-   without their text (M11); give load or bind an error type; import language; hold Parse, Lower, Prepare or Profile as `dyn`.
+   without their text (M11); give load or bind an error type; import language; hold Parse, Lower, Prepare or Profile as `dyn`.  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 
 DECIDED: DECISIONS.md 8.1, accepted 29 Nov (owner: accept all picks for now): one load per lint call; lint may keep Programs for an equal next call; no plan cache in programs
 DECIDED: DECISIONS.md 8.2, accepted 29 Nov, then MOVE 29 Nov (mechanisms.md M8): reads and the reader plan bound per worker and language at execute's open, by this crate's Bind::bind

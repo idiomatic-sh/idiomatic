@@ -4,7 +4,7 @@ One section per crate, copied from its one-page summary. My pick is in bold. Own
 
 ## State
 
-182 decisions: 129 accepted, 32 made, 14 settled, 1 precondition, 6 measured, 0 open.
+188 decisions: 131 accepted, 4 applied, 32 made, 14 settled, 1 precondition, 6 measured, 0 open.
 Open: none.
 
 ## 1. domain/table
@@ -111,8 +111,8 @@ Open: none.
    its readers**, so nothing aliases the store.
    Accepted 29 Nov (owner: sure.): handles, readers made by the run.
    [changed: REVIEW 29 Nov: C2: `fill` takes the buffers that hold the store, not the store]
-9. [accepted] (REVIEW 29 Nov) The step ledger opens and writes its file from this domain crate. **Hand the lines back and let the SDK edge write them** (`flush -> LedgerLines`, `configure` without a path): no I/O in the domain, the ledger otherwise as build 139's.
-   Accepted 29 Nov (owner: "sure whatever those look fine"): the step ledger hands its lines back: `Profile::open(&self)` with no path and `Profile::flush(&self) -> LedgerLines`; lint returns each round's lines (`LintRound.ledger`) and the SDK edge writes them to the ledger file; no I/O in the domain; the ledger otherwise as build 139's.
+9. [accepted] (REVIEW 29 Nov) The step ledger opens and writes its file from this domain crate. **Hand the lines back and let the SDK edge write them** (`flush -> LedgerLines`, `configure` without a path): no I/O in the domain, the ledger otherwise as build 139's. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the step ledger hands its lines back: `Profile::open(&self)` with no path and `Profile::flush(&self) -> LedgerLines`; lint returns each round's lines (`LintRound.ledger`) and the SDK edge writes them to the ledger file; no I/O in the domain; the ledger otherwise as build 139's. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 10. [accepted] (REVIEW 29 Nov) `FileBuffers::store` lends the worker's store to the buffers' owner (execute's scratch, every fill). **Keep the one lend and exempt it in C2**: forwarding each store call through `FileBuffers` would only rename the store.
    Accepted 29 Nov (owner: "sure whatever those look fine"; then "that should be DI'd in"): no exemption: the worker's store enters operators only through the injected `StoreFactory`; `FileBuffers` owns it privately (`store` is pub(crate), reached by `run` inside the crate), and the callers go through the buffers' calls that do the work (`prepare`, `write`, `read`, `answers`, `pack`, `population`, `release`); no public method takes or returns the store, and check-di.py passes with no exemption.
 
@@ -630,3 +630,18 @@ Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the 
    Accepted 29 Nov (owner: accept all picks for now): the seven phase-clock names are kept, each mapped to the new phases.
 9. [accepted] Fourteen costs can only be measured on the built crates. **Measure them at each crate's landing gate**, not with spikes.
    Accepted 29 Nov (owner: sure.): at the landing gate.
+
+## 24. domain/measure
+
+1. [accepted] How the tools reach a crate: a wrapper at the edge (A) or ports in every service's `new` (B)? **B.**
+   Accepted 29 Nov (owner: "B"): the tools are injected through every measuring service's `new`, no-ops in the product.
+2. [accepted] One kit holding every tool, or one port per tool? **One kit.**
+   Accepted 29 Nov (owner: "we should have a data structure which holds all of our tools and we inject that").
+3. [applied] Its own crate at the bottom of the domain layer, imported by every crate, holding only contracts and offs? **Yes.**
+   Applied 29 Nov (my pick, after the owner's silence on profiling.md O1).
+4. [applied] One counting allocator, a real tool in tools/profile_tools, only in the metered images and the benches? **Yes.**
+   Applied 29 Nov (my pick, after the owner's silence on profiling.md O3).
+5. [applied] A separate set of metered images, the bar images untouched? **Yes.**
+   Applied 29 Nov (my pick, after the owner's silence on profiling.md O6).
+6. [applied] Drop the dormant step ledger instead of moving it? **Yes**: its columns come back as METER rows.
+   Applied 29 Nov (my pick, revised after the owner asked "what is ledger why would you need that" and "who calls it").

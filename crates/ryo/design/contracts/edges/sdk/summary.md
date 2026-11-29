@@ -34,7 +34,7 @@ impl Linter {
     pub fn new(languages: Languages, pool: WorkerPool, cache: Cache) -> Self;
     /// Once per round of work: lint every request; one answer per request, in order.
     pub fn lint(&self, requests: Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>;
-    pub fn ledger(&self, path: &Path) -> Result<(), io::Error>;   // PICKS 29 Nov, pick 7: opens the step ledger; each later `lint` writes its round's lines there
+    pub fn ledger(&self, path: &Path) -> Result<(), io::Error>;   // PICKS 29 Nov, pick 7: opens the step ledger; each later `lint` writes its round's lines there  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 }
 // The caller's own choices: the only types defined here besides `Linter` and `RunError`.
 #[non_exhaustive] pub enum Cache { None, At(PathBuf) }   // no kept cache, or one kept in this directory

@@ -202,7 +202,7 @@ between `sdk` and `core` (`:35`), and `provider-imports` allowing `benchmark::*`
 
 ## 4. What changed between them
 Added on the TIP: the four images and `images.sh`; the Tastemaker benchmark project and check bench; the retention
-matrix; `profile_tools` and the collector's `profile` command (5e2517b3fb "Profile registered benchmarks with the shared
+matrix; `profile_tools` and the collector's `profile` command (5e2517b3fb "Profile registered benchmarks with the shared [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 collector"); the collector renamed and installed (dace9d9ada "Rename the shared benchmark collector and contracts",
 057eace9b3 "Register Asymptote and Tastemaker with the installed benchmark collector"); the CLI `commands` bench and the
 `distribution` bench; the python `fillers` bench (6be47f3720); 19 more Ruff cases (13,167 to 13,186) and 39 more Ruff
@@ -215,7 +215,7 @@ the executor's request_input; the executor is their dev-dependency"); Clippy and
 Removed, and what was lost that should not have been:
 - **Two designed contracts of the harness**, in 5e2517b3fb:
   ```
-  pub trait ProfileUseCase {  @f4ae3bd802:crates/ryo/crates/benchmark/src/inbound/use_cases/profile/interface.rs:5
+  pub trait ProfileUseCase {  @f4ae3bd802:crates/ryo/crates/benchmark/src/inbound/use_cases/profile/interface.rs:5  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
   pub trait ProfileToolsPort {  @f4ae3bd802:crates/ryo/crates/benchmark/src/outbound/profile_tools/interface.rs:9
   ```
   replaced by free functions in `profile_tools`:
@@ -416,9 +416,9 @@ files whose place changes:
 - `tools/profile_tools/src/lib.rs` (`mod heap; mod report;`, `pub use report::service::{compare, report, run_table};` and the library's functions, as at the tip).
 - `tools/profile_tools/src/heap.rs`: `pub(crate) mod service;`, `tools/profile_tools/src/heap/service.rs` (the tip's heap.rs).
 - `tools/profile_tools/src/report.rs`: `pub(crate) mod service;`, `tools/profile_tools/src/report/service.rs` (the tip's report.rs, its test inside).
-- `tools/benchmark/src/application/check_profile.rs`: `pub mod service;`, `tools/benchmark/src/application/check_profile/service.rs`.
-- `tools/benchmark/src/application/corpus_profile.rs`: `pub(crate) mod service;`, `tools/benchmark/src/application/corpus_profile/service.rs`.
-- `tools/benchmark/src/application/image_profile.rs`: `pub mod service;`, `tools/benchmark/src/application/image_profile/service.rs`.
+- `tools/benchmark/src/application/check_profile.rs`: `pub mod service;`, `tools/benchmark/src/application/check_profile/service.rs`. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+- `tools/benchmark/src/application/corpus_profile.rs`: `pub(crate) mod service;`, `tools/benchmark/src/application/corpus_profile/service.rs`. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+- `tools/benchmark/src/application/image_profile.rs`: `pub mod service;`, `tools/benchmark/src/application/image_profile/service.rs`. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 - `tools/benchmark/src/application/profile_evidence.rs`: `pub mod service;`, `tools/benchmark/src/application/profile_evidence/service.rs`.
 - `tools/benchmark/src/application/profile_images.rs`: `pub(crate) mod service;`, `tools/benchmark/src/application/profile_images/service.rs`.
 - `tools/benchmark/src/application/profile_workload.rs`: `pub(crate) mod service;`, `tools/benchmark/src/application/profile_workload/service.rs`.
@@ -576,7 +576,7 @@ CROSSED: per request
    `composition/profile.rs` needs `idiomatic.ryo/benchmark-linter@0.2.6`, 0.2.5 plus main's `composition-profile`
    entry, which the tip deleted from 0.2.5 in place (tm-entries.md section 4) [changed: CONSIST 28 Nov: item h].
    Accepted 29 Nov (owner: accept all picks for now): `ProfileUseCase` and `ProfileToolsPort` are restored, `profile_tools` the one Linux adapter.
-   [changed: REVIEW 29 Nov: I1: the pick's "`profile_tools` the one Linux adapter" cannot be built as a move, and the rows did not build it] Main's port is a jemalloc-heap and perf contract (`ProfileToolsPort::{threads, prepare, dumps, heap_total, heap_report, cpu_invocation, cpu_report, receipt, write}`, its `linux` adapter running jeprof and perf, f4ae3bd802:crates/ryo/crates/benchmark/src/outbound/profile_tools/adapters/linux/constants.rs:3-5); `profile_tools` observes with heaptrack, perf and Callgrind (`Observer::{Native, Samples, Heap, Instructions}`, lib.rs:39-47 at 2a207464c) and has no jeprof dump reader, so an adapter over it would change what the port measures. The moves restore main's port, use case and `linux` adapter as they were (rows of `src/inbound/use_cases/profile/**` and `src/outbound/profile_tools/**`), called by the three linters' restored `composition/profile.rs` as on main; `profile_tools` stays the collector's `profile` command's library (application `*_profile/service.rs`), implementing no port. Two profiling paths, as main and the tip each had one: the owner audits this reading (summary decision 4); the alternative, a port re-declared over `profile_tools`'s surface, is a redesign this sheet does not draft.
+   [changed: REVIEW 29 Nov: I1: the pick's "`profile_tools` the one Linux adapter" cannot be built as a move, and the rows did not build it] Main's port is a jemalloc-heap and perf contract (`ProfileToolsPort::{threads, prepare, dumps, heap_total, heap_report, cpu_invocation, cpu_report, receipt, write}`, its `linux` adapter running jeprof and perf, f4ae3bd802:crates/ryo/crates/benchmark/src/outbound/profile_tools/adapters/linux/constants.rs:3-5); `profile_tools` observes with heaptrack, perf and Callgrind (`Observer::{Native, Samples, Heap, Instructions}`, lib.rs:39-47 at 2a207464c) and has no jeprof dump reader, so an adapter over it would change what the port measures. The moves restore main's port, use case and `linux` adapter as they were (rows of `src/inbound/use_cases/profile/**` and `src/outbound/profile_tools/**`), called by the three linters' restored `composition/profile.rs` as on main; `profile_tools` stays the collector's `profile` command's library (application `*_profile/service.rs`), implementing no port. Two profiling paths, as main and the tip each had one: the owner audits this reading (summary decision 4); the alternative, a port re-declared over `profile_tools`'s surface, is a redesign this sheet does not draft. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
    Accepted 29 Nov (owner: "sure whatever those look fine"): as main had it: main's `ProfileToolsPort`, its `ProfileUseCase` and its own `linux` adapter (jeprof, perf) come back as they were, called by the three linters' `composition/profile.rs`; `profile_tools` stays the collector's `profile` library (tools/profile_tools, crate `crate-profile-tools`) and implements no port. (PENDING.md pick 12; the reading above is the decision)
 5. **Repair the gate before the build, as one batch: a precondition, not a pick (review B9).** Example:
    `landing-gate.sh` always exits 0 (G4); the build-139 images sit in a target folder (G12); the instruction buckets

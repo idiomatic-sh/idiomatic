@@ -113,3 +113,74 @@ decides it and cites the line. The scripts' current findings for the re-review a
 | M3 | Repository-wide answers can reach the rules that need them; nothing assumes facts are per file only | Read |
 | M4 | A phase before the per-file one (whole-program knowledge first, then per-file rules using it) could be added without breaking this crate's contract | Read |
 | M5 | Nothing semantic is folded or dropped | Read |
+
+## N. Profiling (owner, 29 Nov: "every single crate needs to have profiling for every type of profiling set on it"; "it must be a first class thing"; "that must be added to your pass/fail rubric. a line item for each"; "B"; "we should have a data structure which holds all of our tools and we inject that"; "Yes and then this needs to be enforced for Tastemaker")
+PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166; profiling.md, PATTERN.md section 9). Each line says how its measure is obtained:
+**point** (the injected kit at the crate's own typed points, read from the METER rows of the metered run or of the crate's bench
+run with the real kit), **out of process** (`benchmark-collector profile <target> --by-crate`, no code), **bench** (the crate's
+`benches/performance.rs` through its public `new` and `fixtures`), **run** (a run-level figure or key build 139 already prints).
+"The crate's profile" is `benchmark-collector profile crate:<lib> --by-crate --observers all` over its bench binary; "the run
+profile" is the same over the gate workloads (`image:vec fastapi`, `image:vec dagster`, `image:vec_ts hono`,
+`image:vec_rust ripgrep`, and the zero-file request of each). A line marked "where applicable" passes with `n` when
+profiling.md section 3 gives `n` for the crate and its note's reason holds.
+
+| # | Check | How |
+|---|---|---|
+| N1 | Wall time (P1), bench + run: the crate's profile reports `P1-wall`; lint-path crates: `wall1`, `wall10` at build 139 or better beyond NF | Script: `profiling.py outputs` + `gate-compare.py` |
+| N2 | CPU time (P2), bench + run: the crate's profile reports `P2-cpu`; lint-path crates: `cpu1`, `cpu10` beyond NF | Script: `profiling.py outputs` + `gate-compare.py` |
+| N3 | Phase clocks (P3), run: where the crate produces one of `prep read_parse first second project assembly admission`, it is printed under its build-139 name and meaning (benchmarks decision 8, M18; the clock it reads: profiling.md O8) | Read: brief OWNS line against `CHECK_SESSION` |
+| N4 | Start-up (P4), run: where the crate owns start-up (sdk, cli, the images), `startup_wall`, `startup_cpu`, `startup_rss` hold beyond NF and `HARNESS_STARTUP` keeps its three keys | Script: `gate-compare.py` |
+| N5 | Warm and one edit (P5), run: where the crate owns them (cache, lint, sdk, images), `warm_cpu warm_wall edit_cpu edit_wall` hold beyond NF (the one-edit bar unchanged) | Script: `gate-compare.py` |
+| N6 | CPU samples (P6), out of process: the crate's lib appears in `P6-samples` of the run profile (lint-path crates) or the crate's profile (others), non-zero | Script: `profiling.py outputs` |
+| N7 | Off-CPU (P7), point: every point of the crate has `off_cpu_ns` in its clock row (where applicable) | Script: `profiling.py outputs` |
+| N8 | Call time (P8), point: every point of the crate has a clock row with `calls cpu_ns self_cpu_ns wall_ns` | Script: `profiling.py outputs` |
+| N9 | Latency distribution (P9), point: the same clock rows carry `p50_ns p90_ns p99_ns max_ns` | Script: `profiling.py outputs` |
+| N10 | Thread utilisation (P11), run + out of process: where the crate runs workers (scheduler), per-thread CPU at exit and `P11-utilisation` | Script: `profiling.py outputs` |
+| N11 | Start-up by crate (P12), out of process: the crate's lib appears in `P12-startup-ir` of the zero-file run profile (where applicable) | Script: `profiling.py outputs` |
+| N12 | Instructions (P13), out of process: the crate's lib appears in `P13-instructions`; on the gate workloads its exclusive Ir is within +0.2% of build 139's mapped functions (G1), and its brief carries the `PRICE_BY_CRATE=1` command | Script: `price-root-split.py` + `profiling.py static` |
+| N13 | Inclusive instructions and calls (P14), out of process + point: the crate's lib appears in `P14-inclusive`; each point's counts row carries `calls` | Script: `profiling.py outputs` |
+| N14 | Simulated cache misses (P15), out of process: the crate's lib appears in `P15-cache-misses` (I1, D1, LL) | Script: `profiling.py outputs` |
+| N15 | Simulated branch mispredictions (P16), out of process: the crate's lib appears in `P16-branch-misses` | Script: `profiling.py outputs` |
+| N16 | Hardware counters (P17), point + run: on a host where `perf stat -e cycles` is supported, the hardware rows and the crate's profile report cycles and IPC; elsewhere `unsupported`, never a number | Script: `profiling.py outputs` |
+| N17 | Peak RSS (P18), bench + run: the crate's profile reports `P18-peak-rss`; lint-path crates: `rss1`, `rss10` (info) | Script: `profiling.py outputs` |
+| N18 | Peak heap (P19), bench + run: the crate's profile reports `P19-peak-heap`; lint-path crates: `heap1`, `heap10` beyond NF (G2) | Script: `profiling.py outputs` + `gate-compare.py` |
+| N19 | Heap at peak by crate (P20), out of process: the crate's lib appears in `P20-heap-at-peak` | Script: `profiling.py outputs` |
+| N20 | Allocator calls (P21), out of process + point: the crate's lib appears in `P21-alloc-calls`; each point's allocations row carries `allocs`; on the gate workloads the total holds within +0.5% (G3) | Script: `profiling.py outputs` + `price-malloc-calls.py` |
+| N21 | Allocated bytes (P22), out of process + point: the crate's lib appears in `P22-alloc-bytes`; each point's allocations row carries `alloc_bytes` | Script: `profiling.py outputs` |
+| N22 | Allocations independent of N (P23), test: where the crate is on the per-file path, tests.tsv names an allocation test that holds the per-file count constant at N and 4N | Read: tests.tsv |
+| N23 | Cell crossings (P24), test: where the crate touches cells, tests.tsv names a crossing test proving `owned_cell` 0 and reads in place | Read: tests.tsv |
+| N24 | Retained bytes (P25), run: where the crate keeps answers past the run (execute, store), the retained-bytes figure (row 18) is a DONE WHEN line with its bar | Read: brief |
+| N25 | Page faults (P26), bench: the crate's profile reports minor and major faults | Script: `profiling.py outputs` |
+| N26 | Context switches (P27), bench: the crate's profile reports voluntary and involuntary switches | Script: `profiling.py outputs` |
+| N27 | CPU migrations (P28), bench: the crate's profile reports migrations | Script: `profiling.py outputs` |
+| N28 | System calls by crate (P29), out of process: the crate's lib appears in `P29-syscalls` by kind; a domain or application crate's count is 0 | Script: `profiling.py outputs` |
+| N29 | File bytes by crate (P30), out of process: the crate's lib appears in `P30-io-bytes`; 0 for a crate that does no I/O | Script: `profiling.py outputs` |
+| N30 | Kept-store size (P31), run: where the crate keeps records (cache), the `store` cell holds beyond NF and Asymptote `store-bytes`, `store-files` are seeded | Script: `gate-compare.py` |
+| N31 | Session counters (P32), run: every `CHECK_SESSION live`, `UNANSWERED`, `ADMISSION_EPOCH`, `TM_ROUND_COUNTS` key the crate feeds is still printed with build 139's name and meaning (G2) | Read + process-contract smoke test |
+| N32 | Node counters (P33), run: where the crate counts node runs (execute, lint, sdk), `ryo::node_counters` `run` with `runs`, `nodes` is emitted | Read |
+| N33 | Rows in and out (P34), point: where the crate makes rows (an operator run, a stage, a fill), its point's counts row carries `rows_in`, `rows_out`; with `calls` and the clock's `cpu_ns` these are the old ledger's columns | Script: `profiling.py outputs` |
+| N34 | Outcomes (P35), point: where an answer matters (found or missing, refused or run), each answer is its own point, so its counts appear | Read: brief POINTS + Script: `profiling.py outputs` |
+| N35 | Growth (P36), bench: each bench runs at N and 4N and prints `ns-per-element`, `ns-per-element-4n`, `growth-percent`, held by `performance/<crate>` lock entries | Script: `profiling.py static` + Asymptote |
+| N36 | Micro-bench (P37), bench: the crate registers `[[bench]]` targets covering every public use case and service method, through its public `new` (with `Kit::all_off()`) and its `fixtures` only | Script: `profiling.py static` |
+| N37 | Per-rule compile and case times (P38), run: where the crate compiles rules (ryoql, plan, programs), `bench-verify` `compile-ms`, `max-case-ms`, `total-ms` still run | Read: benchmarks sheet |
+| N38 | Binary size by crate (P39), out of process: the crate's lib appears in `P39-binary-bytes` of the build profile of every image that links it | Script: `profiling.py outputs` |
+| N39 | Compile time by crate (P40), out of process: the crate appears in `P40-compile-s` of the build profile | Script: `profiling.py outputs` |
+| N40 | Tool: clock. The crate's points drive the kit's clock slot; the metered run has a clock row per point; with `AllOff`, none | Script: `profiling.py outputs` |
+| N41 | Tool: allocations. The crate's points drive the allocations slot; an allocations row per point in the metered run | Script: `profiling.py outputs` |
+| N42 | Tool: counts. The crate's points drive the counts slot; a counts row per point; tests.tsv has `points_reported` (the crate's services over `Kit::all_off().with_counts(RecordingCounts::new())`: every POINTS entry seen, every start stopped) | Script: `profiling.py static` + `outputs` |
+| N43 | Tool: trace. The crate's points drive the trace slot; a trace span per point in the metered run's trace file | Script: `profiling.py outputs` |
+| N44 | Tool: instructions. The crate's points drive the instructions slot; under Callgrind with collection off, a trace collected at the crate's points holds only them | Script: `profiling.py outputs` |
+| N45 | Tool: samples. The crate's points drive the samples slot; a perf run of the metered image has the crate's point markers | Script: `profiling.py outputs` |
+| N46 | Tool: heap. The crate's points drive the heap slot; a heap row (live bytes, blocks) per point | Script: `profiling.py outputs` |
+| N47 | Tool: hardware. The crate's points drive the hardware slot; a hardware row per point where the host supports it, `unsupported` elsewhere | Script: `profiling.py outputs` |
+| N48 | The kit in every service: every `<Concept>Service::new` and use-case `<Name>Impl::new` on the listing takes `I: ryo_measure::Instruments` (form A) or `E::Instruments` (form B), generic, never `dyn`, never built inside the crate | Tastemaker `service-takes-instruments` + Script: `profiling.py static` |
+| N49 | Typed points: the listing has the crate's `<Crate>Point` enum (types.rs) and its `point(self) -> MeterPoint`; the brief's POINTS line names each with its stable name; no `MeterPoint(` outside types.rs | Script: `profiling.py static` |
+| N50 | No point inside a per-cell, per-row, per-element or per-token loop; the brief's NOT MEASURED AT A POINT line names each such place, one per line, measured out of process instead | Read + Script: `profiling.py static` |
+| N51 | Every part worth swapping on its own is injected through `new`, generic (the brief's SWAPPABLE PARTS line, from the crate's locked spec in profiling-beads/); a private part is per cell, per row, per element or per token and says so on one line | Read: profiling-beads/<bead>-<crate>.md against the listing |
+| N52 | Only edges choose tools: no engine crate names `profile_tools`, a real tool, `Kit::all_on` or a non-Off slot; no engine crate calls a clock, an allocator counter, a tracing span or a profiler itself | Tastemaker `instruments-composed-at-edge`, `no-local-timing` + Script: `profiling.py static` |
+| N53 | Zero cost off: the product and every gate image compose `Kit::all_off()`; G1 (+0.2% instructions per crate against build 139) and G4 (0 `profile_tools`, `RecordingCounts` and test-only symbols in `tm`, `vec`, `vec_ts`, `vec_rust`, release `ryo`); no METER line on a gate image's stderr | Script: extended G4 (`nm`) + `price-root-split.py` |
+| N54 | Each per-step point (a kernel run, about 1 us) has the brief's landing-gate line "+0.2% instructions or less against build 139 on fastapi and dagster, with AllOff" | Script: `profiling.py static` |
+| N55 | The work order states it: brief.md has its `PROFILE` item with TAKES INSTRUMENTS, POINTS, NOT MEASURED AT A POINT, SWAPPABLE PARTS, OWNS, BENCH and its DONE WHEN commands, each with its expected result | Script: `profiling.py static` + `check-workorders.py` |
+| N56 | IMPORTS: the sheet's IMPORTS line and the brief's MAY IMPORT name `measure` (every crate but measure itself and the tools) | Script: `check-graph.py` + `profiling.py static` |
+| N57 | No profiling code of the withdrawn designs: no `Profile` ledger, `LedgerLines`, `LintRound`, `#[metered]`/`#[unmetered]`, `Meter` port, `Timed<..>` wrapper or Env `Profile` slot on any listing | Script: `profiling.py static` |
+| N58 | The crate appears in every per-crate measure's output: `profiling.py outputs` over the run profile and the crate's profile prints no `MISSING <measure> <lib>` line | Script: `profiling.py outputs` |

@@ -1,7 +1,7 @@
 # edges/cli
 DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `ryo operator list|describe` and `ryo relation list|describe` go, with their benches (`benches/performance/{operator,relation}`), tests, the two describe remedy tests and the four describe `Remedy` impls; `describe` leaves IMPORTS; two commands remain, `query run|validate`. There was no `query describe` command at the tip. Sections below that name them are the record.
 STATUS: drafted (28 Nov; not reviewed, not agreed)
-REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.160; REVIEW-CHECKLIST.md; review.md beside this sheet): re-reviewed against A1..M5. Section 5r holds where it and sections 5, 5t, 5j or 7 differ: the compositions follow the re-reviewed listings (lint's `RowsUseCase`, scheduler's `WorkersToStartUseCase`, programs' `LoadService::new(parse, lower, ProfileService)`), the tests' seam is named, rows 37 and 54 are the perf rows this crate carries, and decision 9 asks the owner for the `idiomatic.arch/cli` version the listing needs.
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.160; REVIEW-CHECKLIST.md; review.md beside this sheet): re-reviewed against A1..M5. Section 5r holds where it and sections 5, 5t, 5j or 7 differ: the compositions follow the re-reviewed listings (lint's `RowsUseCase`, scheduler's `WorkersToStartUseCase`, programs' `LoadService::new(parse, lower, ProfileService)`), the tests' seam is named, rows 37 and 54 are the perf rows this crate carries, and decision 9 asks the owner for the `idiomatic.arch/cli` version the listing needs. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 Revised after review.md (28 Nov): `query run` prints the finished table inbound/lint answers and shapes nothing (B8), it
 asks validate to word an `Unrunnable` rule (review B), `query validate` hands validate the language port, and decision 3
 records the review's recommendation to cut the surface with a new cli spec version.
@@ -217,7 +217,7 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   `languages` the one list (decision 4); `load` = `ryo_programs::LoadService::new(ParseService::new(SyntaxService::new()),
   LowerService::new(CompareService::new(), ryo_relations::CatalogService, OperatorCatalogService::new()), PrepareService::new())`
   (DOMAIN 28 Nov: the domain crates' services, each collaborator a type parameter) [changed: REVIEW 29 Nov: C4, K1: the third
-  part is operators' `ProfileService::new()` (programs' `LoadEnv::Profile`; `Prepare` left the load), and
+  part is operators' `ProfileService::new()` (programs' `LoadEnv::Profile`; `Prepare` left the load), and [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
   `SyntaxService::new(OperatorCatalogService::new())`; section 5r]; `screen` = `ryo_screen::Screen::default()`;
   `scan` = `ryo_execute::ScanUseCaseImpl::new(Screen::default(), RunService::new(), stores.clone())`; `cross_file` =
   `ryo_cross_file::CrossFileUseCaseImpl::new(languages, Arc::clone(&scheduler), stores)` (DI 28 Nov, 5j: the factory at `new`); `disk_corpus` = the closure
@@ -372,7 +372,7 @@ Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/datafl
 Where this section and sections 5, 5t, 5j, 6 or 7 differ, this section holds. It is build 139's wiring moved (the tip's
 `query run` through the SDK's entry, main's `composition.rs` shape), written against the listings as they stand after
 their own re-reviews: lint's `RowsUseCase` (lint api.txt `rows::interface`), scheduler's `WorkersToStartUseCase`,
-programs' `LoadService::new(E::Parse, E::Lower, E::Profile)`, ryoql's `SyntaxService::new(E::Operators)`, and lint's
+programs' `LoadService::new(E::Parse, E::Lower, E::Profile)`, ryoql's `SyntaxService::new(E::Operators)`, and lint's [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 `LintError::Rule` (only validate's `Refused` becomes it). It is the same `LintPorts` the SDK's section 5r composes, with
 this crate's own marker names, `discard()` for the cache and its own language list (decision 1: the two edges share nothing).
 
@@ -388,13 +388,13 @@ this crate's own marker names, `discard()` for the cache and its own language li
    validate` reaches the three it needs as `crate::resources::query::run::composition::{CliSyntax, CliLower, CliCheck}`:
    `CliSyntax: SyntaxEnv { Operators = OperatorCatalogService }`;
    `CliLower: LowerEnv { Compare = CompareService, Catalog = CatalogService, Operators = OperatorCatalogService }`;
-   `CliLoad: LoadEnv { Parse = ParseService<SyntaxService<CliSyntax>>, Lower = LowerService<CliLower>, Profile = ProfileService }`;
+   `CliLoad: LoadEnv { Parse = ParseService<SyntaxService<CliSyntax>>, Lower = LowerService<CliLower>, Profile = ProfileService }`; [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
    `CliCheck: CheckEnv { Syntax = SyntaxService<CliSyntax>, Catalog = CatalogService }`;
    `CliScan: ScanEnv { Stores = ryo_store::Stores, Screen = ScreenUseCaseImpl, Run = RunService }`;
    `CliLint: LintEnv { Scan = ScanUseCaseImpl<CliScan>, Receive = ReceiveUseCaseImpl, CrossFile = CrossFileUseCaseImpl<ryo_store::Stores> }`.
 4. `LintPorts<CliLint>`, each field built once:
    - `languages: Arc::clone(&port)`;
-   - `load: Arc::new(ryo_lint::outbound::load::factory::programs(LoadService::<CliLoad>::new(ParseService::new(SyntaxService::new(OperatorCatalogService::new())), LowerService::<CliLower>::new(CompareService::new(), CatalogService, OperatorCatalogService::new()), ProfileService::new())))`;
+   - `load: Arc::new(ryo_lint::outbound::load::factory::programs(LoadService::<CliLoad>::new(ParseService::new(SyntaxService::new(OperatorCatalogService::new())), LowerService::<CliLower>::new(CompareService::new(), CatalogService, OperatorCatalogService::new()), ProfileService::new())))`; [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
    - `screens: Arc::new(ryo_lint::outbound::screens::factory::screen(Box::new(PrepareScreensUseCaseImpl::new())))`;
    - `population: Arc::new(ryo_lint::outbound::population::factory::project(Box::new(ProjectPopulationUseCaseImpl::new(Arc::clone(&port)))))`;
    - `scan: ScanUseCaseImpl::<CliScan>::new(ScreenUseCaseImpl::new(), RunService::new(), stores.clone())`; `receive: ReceiveUseCaseImpl::new()`;
@@ -455,9 +455,9 @@ and `src/resources/query/validate/{command,composition,schemas}.rs` with their `
 `src/output.rs`, `src/output/{dry_run,pager,progress,schemas}.rs`, `src/timings.rs`, `src/timings/phases.rs`, `src/languages.rs`
 (`linked`), `src/cases.rs`; no `src/resources/{operator,relation}*`.
 
-**Waiting on other crates (listed in review.md):** operators' `ProfileService` is to go into execute, project and lint through
+**Waiting on other crates (listed in review.md):** operators' `ProfileService` is to go into execute, project and lint through [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 their `new` and programs' `BindService` into execute's `ScanEnv` (operators and programs REVIEW 29 Nov); neither listing takes
-them yet, so this composition passes `ProfileService::new()` to the load only. The reconcile pass adds them here in the
+them yet, so this composition passes `ProfileService::new()` to the load only. The reconcile pass adds them here in the [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 same edit that adds them to those listings and to the SDK's composition.
 
 ## 6. Proof it brings
@@ -544,7 +544,8 @@ active worker count as the `WorkerShare` (store review S3; lint's `LintPorts.wor
 
 ## 9. Checks
 
-IMPORTS: lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators, tree, screen, execute, project, relations, table, languages (describe dropped 29 Nov, owner: "crate? delete both.")
+IMPORTS: lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators, tree, screen, execute, project, relations, table, languages, measure (describe dropped 29 Nov, owner: "crate? delete both."; measure: the edge composes `MeterOff` in the product and gate images and `MeterClock` in the metered images)
+[changed: PROFILING 29 Nov: IMPORTS + measure: the edge composes the meter every service takes through `new` (domain/measure)]
 CROSSED: per request
 
 - The direction table lets an edge import inbound and the factories of what it composes. Of the list, only `lint`,

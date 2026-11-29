@@ -33,7 +33,7 @@
 # follow the listings as re-reviewed: `query run` builds lint's `RowsUseCaseImpl` and calls `RowsUseCase::rows(request)` (lint
 # split `rows` from `LintUseCase`, the memory port at `new`); the worker count comes from scheduler's `WorkersToStartUseCaseImpl`
 # (the free `workers_to_start` is gone); the one scheduler is an `Arc<dyn SchedulerPort>` cloned by `Arc::clone` (scheduler has no
-# `impl for Arc<P>`); the load is `LoadService::new(parse, lower, ProfileService::new())` (programs: `Prepare` left the load);
+# `impl for Arc<P>`); the load is `LoadService::new(parse, lower)` (PROFILING 29 Nov, O2) (programs: `Prepare` left the load);
 # `SyntaxService::new(OperatorCatalogService::new())`; only validate's `Refused` becomes `LintError::Rule`. Sheet section 5r.
 # TM 28 Nov (bead .104): no bare primitive in any public line of the command line (owner: no exemption for the command line; `allowed-paths` no longer names it): `run` takes the `RootPath` it was started in, `Edge.store` is a `CacheDirectory`, an exit code is an `ExitStatus`, a remedy's text a `RemedyText`, dry runs a `DryRun` enum, event names `EventName`; `cases::selects(bool)` goes (callers write `Selection`). The compositions name use-case structs and factories by their full paths (sheet section 5t). Files: sheet section 5t.
 
@@ -80,10 +80,10 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory  [new:
 #               outbound::{check::factory::ryoql, judge::factory::plan}, ValidateRequest, ValidateReport, ValidateError}   inbound/validate
 # ryo_language::{LanguagePort, outbound::language::factory::linked}; ryo_operators::OperatorCatalogService   composed by query validate
 # ryo_programs::LoadService; ryo_ryoql::{CheckService, ParseService, SyntaxService}; ryo_relations::CatalogService (unit value);
-# ryo_plan::LowerService; ryo_operators::{RunService, CompareService, ProfileService}   (DOMAIN 28 Nov: the domain pattern's `<Dir>Service`s,
+# ryo_plan::LowerService; ryo_operators::{RunService, CompareService}   (DOMAIN 28 Nov: the domain pattern's `<Dir>Service`s,
 #   each `new()` but relations' unit `CatalogService`; was `*UseCaseImpl`, `syntax::winnow`, `catalog::language`)
 #   [changed: REVIEW 29 Nov: C4, K1: `PrepareService` left the load (programs REVIEW 29 Nov: `LoadService::new(E::Parse, E::Lower, E::Profile)`);
-#   the load takes operators' `ProfileService::new()`; `SyntaxService::new(E::Operators)` takes `OperatorCatalogService::new()`]
+#   the load took operators' `ProfileService::new()` until PROFILING 29 Nov (O2: dropped); `SyntaxService::new(E::Operators)` takes `OperatorCatalogService::new()`]
 # ryo_screen::inbound::use_cases::{prepare_screens::use_case::PrepareScreensUseCaseImpl, screen::use_case::ScreenUseCaseImpl};
 # ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl; ryo_cross_file::inbound::use_cases::*::use_case::*   (composed by query run only)
 # ryo_relations::{Cells, CellsService, Locatedness, UNLOCATED}; ryo_table::ByteSpan      domain/relations, domain/table (private use in output;
@@ -99,9 +99,12 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory  [new:
 # RECONCILE 29 Nov (programs', operators', tree's, scheduler's, SDK's REVIEW 29 Nov): this crate IMPLEMENTS, privately: `ryo_programs::bind::service::BindEnv`,
 #   `ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv` (one marker type each) and `ryo_lint::RefusalPort` (`CliRefusal`, over its
 #   `ValidateUseCaseImpl`); the compositions add `BindService::new(LowerService, PrepareService)` (to execute's `ScanUseCaseImpl::new`),
-#   `PrepareScreensUseCaseImpl::new()` (to execute's, no longer through lint's `ScreensPort`), `ProfileService::new()` (to the load, execute,
-#   cross-file, the population and lint), `LocateService::default()` (to execute and cross-file) and `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` (to lint);
+#   `PrepareScreensUseCaseImpl::new()` (to execute's, no longer through lint's `ScreensPort`), (PROFILING 29 Nov, O2: no `ProfileService` any more)
+#   `LocateService::default()` (to execute and cross-file) and `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` (to lint);
 #   it CALLS `ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase` where it called the free `workers_to_start`.
+# PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166; profiling.md section 1): the composition makes one kit, `Kit::all_off()` in the release
+#   `ryo` and the real tools of tools/profile_tools in a metered build, hands a clone to every service's `new`, and prints the kit's
+#   METER rows after a run: it CALLS `ryo_measure::instruments::interface::Instruments` (`lines`).
 
 # NO LONGER PUBLIC
 # DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `ryo operator list|describe` and `ryo relation list|describe` go, these private lines with them:

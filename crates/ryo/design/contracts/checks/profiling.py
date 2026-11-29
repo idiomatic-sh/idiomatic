@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""profiling.py static [FOLDER ...] | outputs DIR [--crate LIB] | plant: review checklist section N (REVIEW-CHECKLIST.md;
+profiling.md sections 1 and 8; PATTERN.md section 9; bead ryo-fmx3.1.13.23.4.166). Owner, 29 Nov: "every single crate needs
+to have profiling for every type of profiling set on it"; "that must be added to your pass/fail rubric. a line item for each";
+"B"; "we should have a data structure which holds all of our tools and we inject that". Prints one line per failure and
+nothing when every check holds (exit 1 on a failure, 0 when clean, 2 when an input is missing or unreadable).
+
+static (default: every crate folder that is not DROPPED) prints `<FOLDER> <N-line> <what>`:
+  N55 the work order's `<n>. PROFILE` item, its labels and its DONE WHEN commands, each with an expected result;
+  N48 engine crates: every `..Service::new` / `..Impl::new` FACTORIES line takes the kit (`ryo_measure::..Instruments`, or
+      `E::Instruments` with the environment's `Instruments` slot), never `dyn`;
+  N49 engine crates with points: the `<Crate>Point` enum in a `types` module and its `point(self) -> MeterPoint`; no
+      `MeterPoint(` outside a `types` line;
+  N54 each `(per step)` point has its landing-gate line;
+  N42 engine crates with points: tests.tsv has `points_reported`;
+  N56 every crate but measure and the tools: IMPORTS and MAY IMPORT name `measure`;
+  N52 engine crates: no `profile_tools`, `idiomatic-sh-profile-tools` or `Kit::all_on` on the listing, the moves or the
+      brief's MAY IMPORT;
+  N57 every crate: no item of the withdrawn designs (the `Profile` ledger, `LedgerLines`, `LintRound`, `#[metered]`,
+      `#[unmetered`, `ryo_measure::Meter`, `Timed<`, an Env `::Profile` slot) on the listing;
+  N12 lint, sdk, cli: the `PRICE_BY_CRATE=1` command;
+  measure: pure (no other `ryo_` library, IMPORTS none) and every tool has its `<Tool>Off` and its `Instruments` slot.
+outputs DIR reads DIR/by-crate.json (and DIR/meter.txt, the METER rows of a metered run, when present) and prints
+  `MISSING <measure> <lib>`, `MISSING METER <lib> <tool>`, `MISSING KEY <point> <tool> <key>`, `NONZERO <P29|P30> <lib>`.
+plant runs every failure class once over planted inputs, in memory, and prints the classes it did not catch."""
+import json, os, re, sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LAYERS = ("domain", "application", "outbound", "inbound", "edges")
+COMPOSERS = {"edges/sdk", "edges/cli"}
+TOOLS_FOLDER = "benchmarks"
+MEASURE = "domain/measure"
+LABELS = ["TAKES INSTRUMENTS:", "POINTS:", "NOT MEASURED AT A POINT:", "SWAPPABLE PARTS:", "OWNS:", "BENCH:", "DONE WHEN:"]
+RESULT = re.compile(r"\b(prints|exits|writes|passes)\b")
+GATE_LINE = "+0.2% instructions or less against build 139 on fastapi and dagster, with AllOff"
+REAL_TOOL = re.compile(r"profile_tools|idiomatic-sh-profile-tools|Kit::all_on")
+WITHDRAWN = re.compile(r"ryo_operators::Profile\b|profile::interface::Profile\b|\bLedgerLines\b|\bLintRound\b|#\[metered\]|"
+                       r"#\[unmetered|ryo_measure::Meter\b|\bTimed<|Env::Profile\b")
+LINT_PATH = {"inbound/lint", "edges/sdk", "edges/cli"}
+
+
+def read(path):
+    with open(path, errors="replace") as fh:
+        return fh.read()
+
+
+def folders(root):
+    out = []
+    for layer in LAYERS:
+        base = os.path.join(root, layer)
+        if not os.path.isdir(base):
+            continue
+        for name in sorted(os.listdir(base)):
+            if os.path.isfile(os.path.join(base, name, "sheet.md")):
+                out.append(f"{layer}/{name}")
+    for name in ("languages", TOOLS_FOLDER):
+        if os.path.isfile(os.path.join(root, name, "sheet.md")):
+            out.append(name)
+    return [f for f in out if not read(os.path.join(root, f, "sheet.md")).startswith("DROPPED")]
+
+
+def listing(text):
+    """[(section, item line without its tag)] above `# NO LONGER PUBLIC`."""
+    out, section = [], ""
+    for raw in text.split("\n"):
+        if raw.startswith("# NO LONGER PUBLIC"):
+            break
+        m = re.match(r"^# (USE CASES|PORTS|FACTORIES)", raw)
+        if m:
+            section = m.group(1)
+            continue
+        if not raw.strip() or raw.startswith("#"):
+            continue
+        out.append((section, re.split(r"  \[|  -- |  @", raw, maxsplit=1)[0].rstrip()))
+    return out
+
+
+def profile_item(brief):
+    """The lines of the brief's `<n>. PROFILE` item, or None."""
+    lines = brief.split("\n")
+    for i, l in enumerate(lines):
+        if re.match(r"^\s*\d+\.\s+PROFILE\b", l):
+            body = []
+            for l2 in lines[i + 1:]:
+                if re.match(r"^\s*\d+\.\s+[A-Z]{2,}", l2) or l2.startswith("DECIDED") or l2.strip().startswith("```"):
+                    break
+                body.append(l2)
+            return body
+    return None
+
+
+def label_text(body, label):
+    """The text after a label, with its deeper-indented continuation lines."""
+    for i, l in enumerate(body):
+        if l.strip().startswith(label):
+            text = [l.strip()[len(label):].strip()]
+            indent = len(l) - len(l.lstrip())
+            for l2 in body[i + 1:]:
+                if not l2.strip() or len(l2) - len(l2.lstrip()) <= indent:
+                    break
+                text.append(l2.strip())
+            return " ".join(text)
+    return None
+
+
+def done_when(body):
+    for i, l in enumerate(body):
+        if l.strip().startswith("DONE WHEN:"):
+            cmds, indent = [], None
+            for l2 in body[i + 1:]:
+                if not l2.strip():
+                    break
+                ind = len(l2) - len(l2.lstrip())
+                if indent is None:
+                    indent = ind
+                if ind < indent:
+                    break
+                if ind == indent:
+                    cmds.append(l2.strip())
+                else:
+                    cmds[-1] += " " + l2.strip()
+            return cmds
+    return []
+
+
+def imports_line(sheet):
+    m = re.search(r"^\s*-?\s*\**IMPORTS:?\**\s*:?\s*(.+)$", sheet, re.M)
+    return m.group(1) if m else ""
+
+
+def may_import(brief):
+    m = re.search(r"^\s*\d+\.\s+MAY IMPORT\b(.*(?:\n\s{4,}.*)*)", brief, re.M)
+    item = m.group(1) if m else ""
+    body = profile_item(brief) or []
+    extra = " ".join(l for l in body if "MAY IMPORT" in l)
+    return item + " " + extra
+
+
+def check_static(folder, files, out):
+    sheet, api, brief = files.get("sheet.md", ""), files.get("api.txt", ""), files.get("brief.md", "")
+    tests, moves = files.get("tests.tsv", ""), files.get("moves.tsv", "")
+    engine = folder not in COMPOSERS | {TOOLS_FOLDER, MEASURE}
+    items = listing(api)
+    say = lambda n, what: out.append(f"{folder} {n} {what}")
+    body = profile_item(brief)
+    points = ""
+    if body is None:
+        say("N55", "brief.md has no `<n>. PROFILE` item")
+    else:
+        for lab in LABELS:
+            if label_text(body, lab) is None:
+                say("N55", f"PROFILE item has no `{lab}` line")
+        cmds = done_when(body)
+        if not cmds:
+            say("N55", "PROFILE item's DONE WHEN has no command")
+        for c in cmds:
+            if not RESULT.search(c):
+                say("N55", f"DONE WHEN line has no expected result: {c[:100]}")
+        points = label_text(body, "POINTS:") or ""
+        for m in re.finditer(r"`?([A-Za-z][A-Za-z0-9_]*)`?[^,;]*?\(per step\)", points):
+            gate = label_text(body, "LANDING GATE:") or ""
+            gates = " ".join(l.strip() for l in body if "LANDING GATE" in l or GATE_LINE in l) + " " + gate
+            if m.group(1) not in gates or GATE_LINE not in gates:
+                say("N54", f"per-step point `{m.group(1)}` has no landing-gate line")
+    has_points = bool(points) and not points.lower().startswith("none")
+    if engine:
+        for section, line in items:
+            if section == "FACTORIES" and re.match(r"^pub fn \S+?(Service|Impl)::new\(", line):
+                if "dyn ryo_measure" in line or not ("ryo_measure::" in line or "E::Instruments" in line):
+                    say("N48", f"constructor does not take the kit: {line[:120]}")
+        envs = {m.group(1) for _, l in items for m in [re.match(r"^pub trait \S*::(\w+Env)\b", l)] if m}
+        for env in sorted(envs):
+            if not any(re.match(rf"^pub type \S*::{env}::Instruments:.*ryo_measure::", l) for _, l in items):
+                say("N48", f"`{env}` has no `Instruments` slot bounded by the kit")
+        if has_points:
+            if not any(re.match(r"^pub enum ryo_\w+::(\w+::)*types::\w+Point\b", l) for _, l in items):
+                say("N49", "no `<Crate>Point` enum in a `types` module on the listing")
+            if not any(re.match(r"^pub fn \S+Point::point\(self\) -> ryo_measure::instruments::types::MeterPoint", l) for _, l in items):
+                say("N49", "no `<Crate>Point::point(self) -> MeterPoint` on the listing")
+            if not any(r.split("\t")[2:3] == ["points_reported"] for r in tests.split("\n")):
+                say("N42", "tests.tsv has no `points_reported` row")
+        for _, l in items:
+            if "MeterPoint(" in l and "::types::" not in l.split("MeterPoint(")[0]:
+                say("N49", f"`MeterPoint(` outside a types line: {l[:100]}")
+        hits = [l for _, l in items if REAL_TOOL.search(l)]
+        hits += [r for r in moves.split("\n") if REAL_TOOL.search(r)]
+        if REAL_TOOL.search(may_import(brief)):
+            hits.append("brief MAY IMPORT")
+        for h in hits:
+            say("N52", f"names a real tool: {h[:100]}")
+    if folder not in (MEASURE, TOOLS_FOLDER):
+        if "measure" not in re.sub(r"\(.*?\)", "", imports_line(sheet)).replace("`", ""):
+            say("N56", "the sheet's IMPORTS line does not name `measure`")
+        if "measure" not in may_import(brief):
+            say("N56", "the brief's MAY IMPORT does not name `measure`")
+    for _, l in items:
+        if WITHDRAWN.search(l):
+            say("N57", f"an item of a withdrawn design: {l[:100]}")
+    if folder in LINT_PATH and "PRICE_BY_CRATE=1" not in brief:
+        say("N12", "the brief carries no `PRICE_BY_CRATE=1` command")
+    if folder == MEASURE:
+        for _, l in items:
+            m = re.search(r"\bryo_(?!measure\b)[a-z_]+::", l)
+            if m:
+                say("N52", f"measure names another crate: {l[:100]}")
+        if not re.match(r"\s*none\b", imports_line(sheet)):
+            say("N52", "measure's IMPORTS line is not `none`")
+        for _, l in items:
+            m = re.match(r"^pub trait ryo_measure::(\w+)::interface::(\w+)\b", l)
+            if not m or m.group(2) == "Instruments":
+                continue
+            tool, name = m.groups()
+            if not any(x.startswith(f"pub struct ryo_measure::{tool}::service::{name}Off") for _, x in items):
+                say("every-tool-has-off", f"tool `{name}` has no `{name}Off`")
+            if not any(x.startswith(f"pub type ryo_measure::instruments::interface::Instruments::{name}:") for _, x in items):
+                say("every-tool-has-off", f"tool `{name}` has no `Instruments` slot")
+
+
+def static(root, wanted):
+    out = []
+    for folder in wanted or folders(root):
+        d = os.path.join(root, folder)
+        if not os.path.isdir(d):
+            print(f"{folder}: no such folder", file=sys.stderr)
+            sys.exit(2)
+        files = {n: read(os.path.join(d, n)) for n in ("sheet.md", "api.txt", "brief.md", "tests.tsv", "moves.tsv")
+                 if os.path.exists(os.path.join(d, n))}
+        check_static(folder, files, out)
+    return out
+
+
+# ---------------------------------------------------------------- outputs
+COLUMNS = {"tab": ["ryo_table"], "tree": ["ryo_tree"], "sym": ["ryo_symbols"], "rel": ["ryo_relations"],
+           "ops": ["ryo_operators"], "rql": ["ryo_ryoql"], "plan": ["ryo_plan"], "prog": ["ryo_programs"],
+           "scr": ["ryo_screen"], "exe": ["ryo_execute"], "proj": ["ryo_cross_file"], "lang": ["ryo_language"],
+           "store": ["ryo_store"], "cache": ["ryo_cache"], "corp": ["ryo_corpus"], "sched": ["ryo_scheduler"],
+           "L9": ["ryo_python", "ryo_typescript", "ryo_rust", "ryo_go", "ryo_html", "ryo_css", "ryo_markdown", "ryo_json",
+                  "ryo_toml"],
+           "lint": ["ryo_lint"], "val": ["ryo_validate"], "sdk": ["ryo"], "cli": ["ryo_cli"],
+           "bm": ["benchmark", "benchmark_contracts", "profile_tools"]}
+PER_CRATE = ["P1", "P2", "P6", "P12", "P13", "P14", "P15", "P16", "P17", "P18", "P19", "P20", "P21", "P22", "P26", "P27",
+             "P28", "P29", "P30", "P39", "P40"]
+NO_IO = {"ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs",
+         "ryo_screen", "ryo_execute", "ryo_cross_file", "ryo_measure"}
+KEYS = {"clock": ["calls", "cpu_ns", "self_cpu_ns", "wall_ns", "off_cpu_ns", "p50_ns", "p90_ns", "p99_ns", "max_ns"],
+        "allocations": ["allocs", "alloc_bytes"], "counts": ["calls", "rows_in", "rows_out"]}
+TOOLS = ["clock", "allocations", "counts", "trace", "instructions", "samples", "heap", "hardware"]
+
+
+def matrix(root):
+    """{(measure, lib): cell} from profiling.md section 3."""
+    cells, head = {}, None
+    for l in read(os.path.join(root, "profiling.md")).split("\n"):
+        if l.startswith("| Id | tab |"):
+            head = [c.strip() for c in l.strip("|").split("|")]
+            continue
+        if head and l.startswith("| P"):
+            row = [c.strip() for c in l.strip("|").split("|")]
+            if len(row) != len(head):
+                continue
+            for col, cell in zip(head[1:], row[1:]):
+                for k, lib in enumerate(COLUMNS.get(col, [])):
+                    part = cell.split("/")[1 if col == "L9" and k >= 3 and "/" in cell else 0]
+                    cells[(row[0], lib)] = part
+        elif head and not l.startswith("|"):
+            if cells:
+                break
+    return cells
+
+
+def check_outputs(data, meter, cells, only, out):
+    kinds = data.get("kinds", {})
+    libs = [only] if only else sorted({lib for _, lib in cells} | {"ryo_measure"})
+    for p in PER_CRATE:
+        kind = next((k for k in kinds if k.split("-")[0] == p), None)
+        for lib in libs:
+            if cells.get((p, lib), "").startswith("n"):
+                continue
+            entry = (kinds.get(kind) or {}).get(lib) if kind else None
+            value = entry.get("value") if isinstance(entry, dict) else None
+            if p == "P17" and value == "unsupported":
+                continue
+            if not isinstance(value, (int, float)):
+                out.append(f"MISSING {p} {lib}")
+            elif p in ("P29", "P30") and lib in NO_IO and value != 0:
+                out.append(f"NONZERO {p} {lib}")
+    if meter is None:
+        return
+    rows = [r.split("\t") for r in meter.split("\n") if r.startswith("METER\t")]
+    for lib in libs:
+        mine = [r for r in rows if len(r) > 3 and r[2] == lib]
+        if not mine:
+            continue
+        for tool in TOOLS:
+            if not any(r[3] == tool for r in mine):
+                out.append(f"MISSING METER {lib} {tool}")
+        for r in mine:
+            have = {kv.split("=", 1)[0] for kv in r[4:]}
+            for key in KEYS.get(r[3], []):
+                if key not in have:
+                    out.append(f"MISSING KEY {r[1]} {r[3]} {key}")
+
+
+def outputs(root, args):
+    if not args:
+        print("usage: profiling.py outputs DIR [--crate LIB]", file=sys.stderr)
+        sys.exit(2)
+    d = args[0]
+    only = args[args.index("--crate") + 1] if "--crate" in args else None
+    try:
+        data = json.loads(read(os.path.join(d, "by-crate.json")))
+    except (OSError, ValueError) as e:
+        print(f"{d}/by-crate.json: {e}", file=sys.stderr)
+        sys.exit(2)
+    meter_path = os.path.join(d, "meter.txt")
+    meter = read(meter_path) if os.path.exists(meter_path) else None
+    out = []
+    check_outputs(data, meter, matrix(root), only, out)
+    return out
+
+
+# ---------------------------------------------------------------- plant
+def plant(root):
+    missed = []
+    cells = matrix(root)
+    full = {"kinds": {f"{p}-x": {lib: {"value": 0} for _, lib in cells} | {"ryo_measure": {"value": 0}} for p in PER_CRATE}}
+    out = []
+    check_outputs(full, None, cells, None, out)
+    if out:
+        missed.append(f"a complete by-crate.json prints {len(out)} lines")
+    del full["kinds"]["P13-x"]["ryo_table"]
+    out = []
+    check_outputs(full, None, cells, None, out)
+    if out != ["MISSING P13 ryo_table"]:
+        missed.append("a crate removed from one kind")
+    base = {n: read(os.path.join(root, "domain/measure", n)) for n in ("sheet.md", "api.txt", "brief.md", "tests.tsv", "moves.tsv")}
+    out = []
+    check_static("domain/measure", dict(base, **{"brief.md": base["brief.md"].replace(". PROFILE", ". PROFILES")}), out)
+    if not any(" N55 " in l for l in out):
+        missed.append("a brief without its PROFILE item (N55)")
+    eng = {"sheet.md": "IMPORTS: measure\n", "brief.md": "", "tests.tsv": "", "moves.tsv": "",
+           "api.txt": "# FACTORIES\npub fn ryo_x::y::service::YService::new() -> Self  [new]\n"}
+    out = []
+    check_static("domain/x", eng, out)
+    if not any(" N48 " in l for l in out):
+        missed.append("a service `new` without the kit (N48)")
+    eng["api.txt"] = "# USE CASES\npub struct ryo_lint::LintRound { pub reports: Vec<ryo_lint::LintReport> }  [new]\n"
+    out = []
+    check_static("domain/x", eng, out)
+    if not any(" N57 " in l for l in out):
+        missed.append("a `LintRound` line (N57)")
+    return [f"plant not caught: {m}" for m in missed]
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] not in ("static", "outputs", "plant"):
+        args = ["static"] + args
+    mode, rest = args[0], args[1:]
+    if mode == "static":
+        out = static(ROOT, rest)
+    elif mode == "outputs":
+        out = outputs(ROOT, rest)
+    else:
+        out = plant(ROOT)
+    for line in out:
+        print(line)
+    return 1 if out else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

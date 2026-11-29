@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """check-graph.py [CONTRACTS_DIR]: reads the `IMPORTS:` line of every sheet.md; fails on a cycle, on an import against
-the directions, and on an import of a crate with no sheet."""
+the directions, and on an import of a crate with no sheet. PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166; owner chose "B": "the tools
+we're injecting in are just part of the logic. we noop them when we dont want to measure"): `domain/measure` is first in
+the domain order: it imports nothing and every crate may import it."""
 import os, re, sys
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ORDER = {"domain": ["table", "tree", "symbols", "relations", "operators", "ryoql", "plan", "programs"],
+ORDER = {"domain": ["measure", "table", "tree", "symbols", "relations", "operators", "ryoql", "plan", "programs"],
          "application": ["screen", "execute", "project"]}
 MAY = {"domain": {"domain"}, "outbound": {"domain", "outbound"}, "languages": {"domain", "outbound"},
        "application": {"domain", "outbound", "application"}, "inbound": {"domain", "outbound", "application"},

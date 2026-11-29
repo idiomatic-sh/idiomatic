@@ -1,6 +1,6 @@
 # project: one page
 REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.151; review.md): the page now matches api.txt (host tables are packed, the crate imports 11 crates with `tree`, 36 boundary tests); the code moves into seven small internal parts so no file passes 400 lines; one new decision (11: where the project population's cells live). No public line changed.
-DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): this crate calls relations' `Description` (`needs_notes`) and the operators' `Profile` ledger (around the population and the cross-file run), as build 139's executor did; named on the listing's CALLS line.
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): this crate calls relations' `Description` (`needs_notes`) and the operators' `Profile` ledger (around the population and the cross-file run), as build 139's executor did; named on the listing's CALLS line. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 
 **What it does.** It owns the cross-file phase of a lint call: the rules that look across files. It holds what each file
 hands over until its last reader. It reads the project's own facts (its manifests and layout) once per project. It runs

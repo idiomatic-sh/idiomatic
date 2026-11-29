@@ -1,6 +1,6 @@
 # lint: one page
 REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.157, REVIEW-CHECKLIST.md; review.md beside the sheet): `query run`'s call is its own use case, `RowsUseCase::rows(request)`, with the memory port given when it is built (A2, C1, C3); promises 2 and 5 now say what build 139 does and the listing keeps (screens per worker job, M14; the thread-local session on the owner thread, M19); the crate count is 15. Lines changed end `[changed: REVIEW 29 Nov: ..]`.
-DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the path globs move here whole from corpus (the Tastemaker finding `plugin-schemas`: their `schemas.rs` must stand at a port, and the port, `PathGlobsPort`, is lint's): `Glob`, `GlobSchema`, `PathGlobs`, `PathGlobsError`, `ListedNumber`, the `TryFrom<GlobSchema> for Glob` in `src/outbound/path_globs/schemas.rs`, the globset adapter behind `factory::globset()`; build 139's `PathFilter` unchanged (promise 7). Lint also calls the operators' `Profile` (`flush` once per round, as build 139's session did).
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the path globs move here whole from corpus (the Tastemaker finding `plugin-schemas`: their `schemas.rs` must stand at a port, and the port, `PathGlobsPort`, is lint's): `Glob`, `GlobSchema`, `PathGlobs`, `PathGlobsError`, `ListedNumber`, the `TryFrom<GlobSchema> for Glob` in `src/outbound/path_globs/schemas.rs`, the globset adapter behind `factory::globset()`; build 139's `PathFilter` unchanged (promise 7). Lint also calls the operators' `Profile` (`flush` once per round, as build 139's session did). [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 
 **What it does.** Takes a list of lint requests (rules plus the files to check), runs them all as one job, and hands
 back one report, or one refusal, per request, in the order they were asked. The same run answers `query run` as one
@@ -24,7 +24,7 @@ Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY c
 // memory budget is given when the rows use case is built, not per call.
 pub trait LintUseCase: Send + Sync {
     /// Once per call: many requests in, one result per request out, in request order.
-    fn lint(&self, requests: Vec<LintRequest>) -> LintRound;   // PICKS 29 Nov, pick 7: LintRound { reports: Vec<Result<LintReport, LintError>>, ledger: LedgerLines }
+    fn lint(&self, requests: Vec<LintRequest>) -> LintRound;   // PICKS 29 Nov, pick 7: LintRound { reports: Vec<Result<LintReport, LintError>>, ledger: LedgerLines }  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 }
 pub trait RowsUseCase: Send + Sync {
     /// Once per `query run`: run the queries over a folder and answer the finished table, held to a memory budget.
@@ -52,7 +52,7 @@ pub trait MemoryPort: Send + Sync {
 }
 // Added by the surface pass (bead .115): in api.txt, not shown on this page before.
 // PICKS 29 Nov: pick 5: no `CachePort` here: lint holds the cache's own `ryo_cache::..::CachePort`; pick 4: no `PopulationPort`:
-// lint holds `Arc<dyn ryo_cross_file::..::ProjectPopulationUseCase<S>>`; pick 7: `lint` answers `LintRound { reports, ledger }`.
+// lint holds `Arc<dyn ryo_cross_file::..::ProjectPopulationUseCase<S>>`; pick 7: `lint` answers `LintRound { reports, ledger }`.  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 // FIXES 29 Nov: no `CorpusPort` here either (pick 5's fix applied to corpus): `disk_corpus` and `given_corpus` return
 // `Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort>`, the corpus's own port, with no forwarding adapter.
 pub trait PathGlobsPort: Send + Sync {

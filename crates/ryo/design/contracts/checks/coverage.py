@@ -27,7 +27,7 @@ import collections, os, re, subprocess, sys
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = "/workspaces/idiomatic-public-benchmark"
 TIP = "2a207464c"
-FOLDERS = ["domain/table", "domain/tree", "domain/symbols", "domain/relations", "domain/operators", "domain/ryoql",
+FOLDERS = ["domain/measure", "domain/table", "domain/tree", "domain/symbols", "domain/relations", "domain/operators", "domain/ryoql",
            "domain/plan", "domain/programs", "application/screen", "application/execute", "application/project",
            "outbound/language", "outbound/store", "outbound/cache", "outbound/corpus", "outbound/scheduler",
            "inbound/lint", "inbound/validate", "inbound/describe", "edges/sdk", "edges/cli", "languages", "benchmarks"]

@@ -1,6 +1,6 @@
 # programs: one page
-DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): the load records each rule's text in the operators' `Profile` ledger (`query`), as build 139 did; named on the listing's CALLS line.
-REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.148; review.md; sheet 5r): the page now says what build 139 does (mechanisms.md M8-M11): rules are lowered once per call, then bound once per worker by a second call, `bind`, which execute makes when a worker opens. `Profile` is handed in at construction.
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): the load records each rule's text in the operators' `Profile` ledger (`query`), as build 139 did; named on the listing's CALLS line. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.148; review.md; sheet 5r): the page now says what build 139 does (mechanisms.md M8-M11): rules are lowered once per call, then bound once per worker by a second call, `bind`, which execute makes when a worker opens. `Profile` is handed in at construction. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 
 **What it does.** Takes a lint call's rules as text and lowers them once per call (`load`), as build 139 admits them. Then,
 once per worker and language, it binds the rules that worker needs and merges them into the worker's own plan (`bind`),
@@ -72,11 +72,11 @@ pub enum InputSource { Filled(Relation), Named(RelationName), Project(RelationNa
 // services over one rule's text in milliseconds; a second backend for `bind` (bind once, hand every worker the same
 // `BoundPrograms`: the frozen set, a later perf step) swaps in without a caller change. Nothing is `dyn`.
 pub struct LoadService<E: LoadEnv>;
-impl<E: LoadEnv> LoadService<E> { pub fn new(parse: E::Parse, lower: E::Lower, profile: E::Profile) -> Self; }
+impl<E: LoadEnv> LoadService<E> { pub fn new(parse: E::Parse, lower: E::Lower, profile: E::Profile) -> Self; }  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 pub trait LoadEnv: Send + Sync {
     type Parse: ryo_ryoql::Parse;
     type Lower: ryo_plan::Lower;
-    type Profile: ryo_operators::Profile + Send + Sync;   // the step ledger each rule's text is recorded in
+    type Profile: ryo_operators::Profile + Send + Sync;   // the step ledger each rule's text is recorded in  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 }
 pub struct BindService<E: BindEnv>;
 impl<E: BindEnv> BindService<E> { pub fn new(lower: E::Lower, prepare: E::Prepare) -> Self; }
@@ -153,7 +153,7 @@ REVIEW 29 Nov (review.md, "Needs other crates"): execute (`ScanEnv` gains `Bind`
 `BoundPrograms`; reads move from `Programs` to `BoundPrograms`; its own language number), screen (`prepare_screens` reads a
 worker's `BoundPrograms`; `ScreenLanguage.number` goes), project (`Programs::cut` unchanged; `symbols` unchanged), lint
 (headings from `Programs::emit` -> `PlanEmit`, or from the worker's `BoundPrograms`), sdk and cli (compose `BindService`, give
-`LoadService::new` a `ProfileService` in place of `PrepareService`), plan (each rule's own plan out of `lower`), the probe.
+`LoadService::new` a `ProfileService` in place of `PrepareService`), plan (each rule's own plan out of `lower`), the probe. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 
 Applied 28 Nov (reconcile). execute 5b/5s: `FileLanguage::Claimed(n)` calls `reads(rule, n)`/`input(i, n)`, `Unclaimed` calls `reads_unclaimed`/`input_unclaimed`; screen 5o, 5b and its api.txt comment: `prepare` reads `reads`, `prepare_unclaimed` reads `reads_unclaimed`; system-review S5: `input` plus `input_unclaimed`.
 

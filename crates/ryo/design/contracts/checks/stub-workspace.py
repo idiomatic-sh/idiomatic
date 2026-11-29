@@ -23,6 +23,8 @@ is still in the crate but no longer public; it is written `pub(crate)` (its inhe
 unexported), with `#[allow(dead_code)]` because a stub body never calls it, and re-exported at most `pub(crate)`. So the check
 proves that no other crate reaches a private item (E0603) and that no public signature names one (E0446,
 `private_interfaces` and `private_bounds` under -D warnings).
+PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166): domain/measure is a listing like the others; its `unsafe impl` line (a
+`GlobalAlloc`) is written `unsafe impl` with the trait's two required methods.
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the workspace also holds `idiomatic-sh-ryo-probe` (write_probe), the composition
 probe of the three paths, from checks/dataflow_paths.py; check it with `-p idiomatic-sh-ryo-probe` beside the others.
 TM 29 Nov (bead ryo-fmx3.1.13.23.4.138): an impl line's `[FILE src/x/y.rs]` tag writes the impl in that file (a `TryFrom` in a
@@ -37,10 +39,10 @@ import os, re, sys, shutil, collections
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = sys.argv[2] if len(sys.argv) > 2 else "/workspaces/idiomatic-target/ryo-contract-stubs"
 LOCK = os.environ.get("STUB_LOCK")  # crates/ryo/Cargo.lock at 2a207464c, copied in when given
-FOLDERS = ["domain/table", "domain/tree", "domain/symbols", "domain/relations", "domain/operators", "domain/ryoql",
+FOLDERS = ["domain/measure", "domain/table", "domain/tree", "domain/symbols", "domain/relations", "domain/operators", "domain/ryoql",
            "domain/plan", "domain/programs", "outbound/scheduler", "outbound/store", "outbound/cache",
            "outbound/language", "outbound/corpus", "application/screen", "application/execute", "application/project",
-           "inbound/lint", "inbound/validate", "edges/sdk", "edges/cli", "languages"]  # inbound/describe dropped 29 Nov (owner: "crate? delete both.")
+           "inbound/lint", "inbound/validate", "edges/sdk", "edges/cli", "languages"]  # inbound/describe dropped 29 Nov (owner: "crate? delete both."); domain/measure added PROFILING 29 Nov
 LANGUAGES = ["css", "go", "html", "json", "markdown", "python", "rust", "toml", "typescript"]
 # crates/ryo/Cargo.toml [workspace.dependencies] at 2a207464c (tracing-subscriber pinned to its Cargo.lock version)
 EXTERNAL = {"rayon": '"=1.12.0"', "blake3": '"=1.8.6"', "hashbrown": '"=0.17.1"', "rustc-hash": '"=2.1.3"',
@@ -66,7 +68,10 @@ STD_METHODS = {"Clone": ["fn clone(&self) -> Self"], "Default": ["fn default() -
                "Iterator": ["fn next(&mut self) -> Option<Self::Item>"],
                # PICKS 29 Nov (dataflow D3, D4): the order a `BTreeMap` key needs, as impl lines
                "PartialOrd": ["fn partial_cmp(&self, _other: &Self) -> core::option::Option<core::cmp::Ordering>"],
-               "Ord": ["fn cmp(&self, _other: &Self) -> core::cmp::Ordering"]}
+               "Ord": ["fn cmp(&self, _other: &Self) -> core::cmp::Ordering"],
+               # PROFILING 29 Nov: domain/measure's `CountingAllocator` (an `unsafe impl` line)
+               "GlobalAlloc": ["unsafe fn alloc(&self, _l: core::alloc::Layout) -> *mut u8",
+                               "unsafe fn dealloc(&self, _p: *mut u8, _l: core::alloc::Layout)"]}
 STD_IMPLS = set(STD_METHODS) | {"From", "TryFrom"}
 
 # ------------------------------------------------------------------ text helpers
@@ -390,6 +395,8 @@ def second_pass(c, crates_by_lib):
             continue
         if b.startswith("impl"):
             cur = parse_impl(c, b, n); continue
+        if b.startswith("unsafe impl"):   # PROFILING 29 Nov: `unsafe impl GlobalAlloc` (domain/measure)
+            cur = parse_impl(c, b[len("unsafe "):], n); cur.unsafe = True; continue
         m = re.match(r"^pub mod (" + PATH_RE + r")$", b)
         if m: c.mods.add(tuple(m.group(1).split("::")[1:])); continue
         m = re.match(r"^(?:pub )?macro (" + PATH_RE + r")!$", b)
@@ -565,7 +572,7 @@ def trait_def(c, trait):
 def trait_method_names(c, trait):
     name = re.match(PATH_RE, trait).group(0).split("::")[-1]
     if name in STD_METHODS or name in ("From", "TryFrom"):
-        return {re.match(r"fn (\w+)", m).group(1) for m in STD_METHODS.get(name, [])} | ({"from"} if name == "From" else set()) | ({"try_from"} if name == "TryFrom" else set())
+        return {re.search(r"\bfn (\w+)", m).group(1) for m in STD_METHODS.get(name, [])} | ({"from"} if name == "From" else set()) | ({"try_from"} if name == "TryFrom" else set())
     d = trait_def(c, trait)
     return {m.name for m in d.methods} if d else None
 
@@ -684,7 +691,7 @@ def impl_method_code(c, im, m, mod):
 def emit_impl(c, im):
     tname = re.match(PATH_RE, im.trait).group(0).split("::")[-1] if im.trait else ""
     w = f" where {im.where}" if im.where else ""
-    head = f"impl{im.gen} {im.trait + ' for ' if im.trait else ''}{im.self_ty}{w} {{"
+    head = f"{'unsafe ' if getattr(im, 'unsafe', False) else ''}impl{im.gen} {im.trait + ' for ' if im.trait else ''}{im.self_ty}{w} {{"
     lines = [head]
     listed = {m.name for m in im.methods}
     for name, gen, ty in im.assoc:
@@ -692,7 +699,7 @@ def emit_impl(c, im):
     if tname in STD_METHODS or tname in ("From", "TryFrom"):
         for m in im.methods: lines.append(impl_method_code(c, im, m, im.mod))
         for s in STD_METHODS.get(tname, []):
-            if re.match(r"fn (\w+)", s).group(1) not in listed: lines.append(f"    {s} {{ todo!() }}")
+            if re.search(r"\bfn (\w+)", s).group(1) not in listed: lines.append(f"    {s} {{ todo!() }}")
         if tname == "From" and "from" not in listed:
             arg = re.search(r"From<(.*)>$", im.trait).group(1)
             lines.append(f"    fn from(_a0: {arg}) -> Self {{ todo!() }}")
@@ -961,7 +968,6 @@ struct LdEnv;
 impl ryo_programs::load::service::LoadEnv for LdEnv {
     type Parse = ryo_ryoql::ParseService<Syn>;
     type Lower = Lw;
-    type Profile = ryo_operators::ProfileService;
 }
 type Ld = ryo_programs::LoadService<LdEnv>;
 struct BdEnv;
@@ -979,7 +985,6 @@ impl ryo_execute::inbound::use_cases::scan::use_case::ScanEnv for ScanEnv {
     type Run = ryo_operators::RunService;
     type Bind = Bd;
     type PrepareScreens = ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl;
-    type Profile = ryo_operators::ProfileService;
     type Locate = ryo_tree::LocateService;
 }
 type Ex = ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl<ScanEnv>;
@@ -987,7 +992,6 @@ type Rv = ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseI
 struct CfEnv;
 impl ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv for CfEnv {
     type Stores = Stores;
-    type Profile = ryo_operators::ProfileService;
     type Locate = ryo_tree::LocateService;
 }
 type Cf = ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl<CfEnv>;
@@ -997,7 +1001,6 @@ impl ryo_lint::inbound::use_cases::lint::use_case::LintEnv for LintEnv {
     type Receive = Rv;
     type CrossFile = Cf;
     type Spread = ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl;
-    type Profile = ryo_operators::ProfileService;
 }
 type Lint = ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<LintEnv>;
 fn lint<T: ryo_lint::inbound::use_cases::lint::interface::LintUseCase>() {}
@@ -1017,8 +1020,8 @@ fn wire(screen: ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseI
     let lower = Lw::new(ryo_operators::CompareService::new(), <ryo_relations::CatalogService as Default>::default(), ryo_operators::OperatorCatalogService::new());
     let scan = Ex::new(screen, ryo_operators::RunService::new(), stores.clone(), Bd::new(lower, ryo_operators::PrepareService::new()),
                        ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl::new(),
-                       ryo_operators::ProfileService::new(), <ryo_tree::LocateService as Default>::default());
-    let cross_file = Cf::new(languages, scheduler, stores, ryo_operators::ProfileService::new(), <ryo_tree::LocateService as Default>::default());
+                       <ryo_tree::LocateService as Default>::default());
+    let cross_file = Cf::new(languages, scheduler, stores, <ryo_tree::LocateService as Default>::default());
     (scan, cross_file)
 }
 // lint's per-worker and per-file calls, as its use case makes them: open the worker's scratch from the injected factory,
@@ -1072,8 +1075,7 @@ fn the_composition_type_checks() {
         -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> { Box::new(ryo_corpus::outbound::corpus::factory::memory(files, given)) };
     let _wired: (ryo_programs::LoadService<LdEnv>, ryo_plan::LowerService<LwEnv>) = (
         ryo_programs::LoadService::new(ryo_ryoql::ParseService::new(Syn::new(ryo_operators::OperatorCatalogService::new())),
-            Lw::new(ryo_operators::CompareService::new(), <ryo_relations::CatalogService as Default>::default(), ryo_operators::OperatorCatalogService::new()),
-            ryo_operators::ProfileService::new()),
+            Lw::new(ryo_operators::CompareService::new(), <ryo_relations::CatalogService as Default>::default(), ryo_operators::OperatorCatalogService::new())),
         Lw::new(ryo_operators::CompareService::new(), <ryo_relations::CatalogService as Default>::default(), ryo_operators::OperatorCatalogService::new()));
 }
 """

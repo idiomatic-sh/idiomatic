@@ -9,7 +9,7 @@ Bead .107 (28 Nov): the pending entries are now `domain-<name>`, placing the new
 ## 1. Workspace and variables (re-point lines 8 and 9)
 
 ```toml
-variables = { domain-libraries = ["ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs"], internal-packages = ["idiomatic-sh-benchmark", "idiomatic-sh-benchmark-contracts", "idiomatic-sh-ryo", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-python-ruff-benchmark", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-rust-clippy-benchmark", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-validate"], domain-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs"] }
+variables = { domain-libraries = ["ryo_measure", "ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs"], internal-packages = ["idiomatic-sh-benchmark", "idiomatic-sh-benchmark-contracts", "idiomatic-sh-ryo", "idiomatic-sh-ryo-measure", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-python-ruff-benchmark", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-rust-clippy-benchmark", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-validate"], domain-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs"] }
 workspace = { name = "ryo", members = ["crates/domain/*", "crates/application/*", "crates/outbound/*", "crates/inbound/*", "crates/edges/*", "crates/languages/*"], rules-exclude = ["crates/languages/*/tests/fixtures/relations/*/input.*", "**/tests/fixtures/suite/**/*.*", "**/tests/fixtures/standard/**/*.*", "**/tests/fixtures/corpus/**/*.*", "crates/languages/idiomatic-sh-ryo-go/tests/fixtures/manifests/workspace/skip/**", "crates/languages/*/tests/fixtures/manifests/invalid-*/**"], dependencies = [{ package = "idiomatic.arch", path = "../../tastemaker" }, { package = "idiomatic.ryo", path = "tastemaker" }] }
 ```
 
@@ -386,7 +386,7 @@ Cheapest enforcement first (rust, then standard tools, then Tastemaker):
 
 ```toml
 { rule = "idiomatic.arch/no-cell-copies", include = ["crates/**/src/**/*.rs"], exclude = ["crates/domain/idiomatic-sh-ryo-table/**", "crates/outbound/idiomatic-sh-ryo-store/**", "**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "**/tests/**"], params = { cell-types = ["CellWord", "*::CellWord"], lent-methods = ["read", "column", "cell", "at", "facts", "frontier", "hosted", "observation", "rows"], lent-types = ["AdmittedSubjects", "*::AdmittedSubjects"], sink-methods = ["column", "row"], fill-methods = ["take"] }, description = "Outside the table and the store, no cell read from a table is copied into a container. No type, field, signature, static or alias holds an owned list of cells. A local cell list holds only cells the function makes, and it ends in the store. Nothing lent by a table is cloned, turned into a vector or collected. The store is injected and swapped (PATTERN.md section 7), so a copy outside it would bypass the layout the store chose, and its pool and budget too." },
-{ rule = "idiomatic.arch/test-only-features", include = ["crates/**/Cargo.toml"], params = { features = ["idiomatic-sh-ryo-store/crossings", "idiomatic-sh-ryo-table/fixtures", "idiomatic-sh-ryo-tree/fixtures", "idiomatic-sh-ryo-relations/fixtures", "idiomatic-sh-ryo-screen/fixtures", "idiomatic-sh-ryo-scheduler/fixtures"] }, description = "A crate enables the store's crossing counters and the table's fixtures only under `[dev-dependencies]`; no `[features]` table lists either in `default` or in a feature of a normal dependency, except the store's own `crossings = [\"idiomatic-sh-ryo-table/fixtures\"]`. So a release build of any binary carries neither." },
+{ rule = "idiomatic.arch/test-only-features", include = ["crates/**/Cargo.toml"], params = { features = ["idiomatic-sh-ryo-measure/fixtures", "idiomatic-sh-ryo-store/crossings", "idiomatic-sh-ryo-table/fixtures", "idiomatic-sh-ryo-tree/fixtures", "idiomatic-sh-ryo-relations/fixtures", "idiomatic-sh-ryo-screen/fixtures", "idiomatic-sh-ryo-scheduler/fixtures"] }, description = "A crate enables the store's crossing counters and the table's fixtures only under `[dev-dependencies]`; no `[features]` table lists either in `default` or in a feature of a normal dependency, except the store's own `crossings = [\"idiomatic-sh-ryo-table/fixtures\"]`. So a release build of any binary carries neither." },
 ```
 
 Include globs for the new tree: every crate's `src/` (`crates/{domain,application,outbound,inbound,edges,languages}/*/src/**`
@@ -622,3 +622,51 @@ DECIDED (PICKS 29 Nov, pick 12; owner: "sure whatever those look fine"): profile
 
 - edges/cli REVIEW 29 Nov item 2, the `idiomatic.arch/cli` 0.14.0 draft: placed in section 4 and on the edges/cli line (PICKS 29 Nov, pick 10; was WAITING cli decision 9).
 - benchmarks REVIEW 29 Nov item 3, `crate-profile-tools`: placed in 9c (PICKS 29 Nov, pick 12).
+
+## 10. Profiling by the injected kit (PROFILING 29 Nov, bead ryo-fmx3.1.13.23.4.166; profiling.md)
+
+Owner, 29 Nov: "B"; "the way that we inject tools, we should have a data structure which holds all of our tools and we inject
+that. That way we are necessarily including all of our tools in every single instance of it."; "Yes and then this needs to
+be enforced for Tastemaker". Edits in place: section 1's `domain-libraries` gains `ryo_measure` and `internal-packages`
+gains `idiomatic-sh-ryo-measure`; 6a's `test-only-features` gains `idiomatic-sh-ryo-measure/fixtures`. The morning drafts'
+profiling rules (`interface-measured`, `meter-at-edge`, `no-meter-per-cell`, written for attributes on traits in profiling.md)
+were never entries here; they are withdrawn with that design and replaced by the five below.
+
+### 10a. domain/measure (crate number 24)
+
+```toml
+{ alias = "crate-measure", spec = "idiomatic.arch/crate", include = ["crates/domain/idiomatic-sh-ryo-measure"], params = { package = "idiomatic-sh-ryo-measure", library = "ryo_measure", binary = "absent", distribution = "absent" }, description = "The `measure` crate (domain): the instruments kit every service takes through `new`, each tool's contract and its zero-sized Off; contracts only." },
+{ alias = "domain-measure", spec = "idiomatic.arch/domain", include = ["crates/domain/idiomatic-sh-ryo-measure"], params = { contracts = ["instruments", "clock", "allocations", "counts", "trace", "instructions", "samples", "heap", "hardware"], item-trait = [], domain-packages = { variable = "domain-packages" }, internal-packages = { variable = "internal-packages" } }, description = "The `measure` crate inside: the kit contract `instruments/`, one concept per tool (its interface and its Off service), and the `kit/` value." },
+{ rule = "idiomatic.arch/internal-package-allowlist", include = ["crates/domain/idiomatic-sh-ryo-measure/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = [] }, description = "measure depends on no Ryo crate." },
+```
+
+### 10b. Five workspace rules (lines of `crates/ryo/tastemaker.toml`, beside `static-domain-interfaces`)
+
+```toml
+{ alias = "service-takes-instruments", rule = "idiomatic.ryo/service-takes-instruments@0.1.0", include = ["crates/{domain,application,outbound,inbound}/*/src/**/*.rs", "crates/languages/*/src/**/*.rs"], exclude = ["crates/domain/idiomatic-sh-ryo-measure/**", "**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], params = { kit-trait = "ryo_measure::Instruments" }, description = "Every `<Concept>Service::new` (and every use case's `<Name>Impl::new`) in an engine crate takes a parameter bounded by `ryo_measure::Instruments`, generic: never `dyn Instruments`, never built inside the crate." },
+{ alias = "instruments-composed-at-edge", rule = "idiomatic.ryo/instruments-composed-at-edge@0.1.0", include = ["crates/**/src/**/*.rs", "crates/**/Cargo.toml"], exclude = ["crates/edges/**", "tools/**", "**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "**/tests/**", "**/benches/**"], params = { real-tools = ["profile_tools::*", "idiomatic-sh-profile-tools", "Kit::all_on"], off-suffix = "Off" }, description = "Real tool types (tools/profile_tools adapters, `Kit::all_on`, any `Kit` slot that is not a `<Tool>Off`) are named only in crates/edges/* and tools/*; no engine crate depends on profile_tools." },
+{ alias = "measure-is-pure", rule = "idiomatic.arch/internal-package-allowlist", include = ["crates/domain/idiomatic-sh-ryo-measure/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = [], external-packages = [] }, description = "domain/measure depends on no Ryo crate and no outside crate: it holds only contracts and Off types." },
+{ alias = "every-tool-has-off", rule = "idiomatic.ryo/every-tool-has-off@0.1.0", include = ["crates/domain/idiomatic-sh-ryo-measure/src/**/*.rs"], exclude = ["**/*_test.rs"], params = { kit-trait = "Instruments", kit-value = "Kit", off-suffix = "Off" }, description = "Every tool trait in ryo_measure has a zero-sized `<Tool>Off` implementing it and a slot (an associated type of `Instruments`, a parameter of `Kit`)." },
+{ alias = "no-local-timing", rule = "idiomatic.arch/client-at-adapter", include = ["crates/{domain,application,outbound,inbound}/**/src/**/*.rs", "crates/languages/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/benches/**"], params = { libraries = ["std::time::Instant", "std::time::SystemTime", "cpu_time::*", "tracing::span", "tracing::info_span", "crabgrind::*", "perf_event::*"] }, description = "No engine crate calls a clock, an allocator counter, a tracing span or a profiler itself; it measures only through the injected kit." },
+```
+
+`service-takes-instruments`, `instruments-composed-at-edge` and `every-tool-has-off` are new rules (RyoQL facts over the Rust
+provider, as `no-cell-copies` in 6b); their texts go to `tm-assets/tastemaker/rules/<name>/0.1.0/` with a planted scenario each
+when the assets are made. `measure-is-pure` and `no-local-timing` reuse existing rules (`internal-package-allowlist`, here with
+an `external-packages` list, which that rule needs as a new parameter; `client-at-adapter`). OPEN (owner; no exemption written):
+build 139's printed clocks read `cpu-time` in every image today (M18 `ScanClocks` in execute, the `read_parse first second`
+keys of `CHECK_SESSION live`; M33 `spread`'s `child_cpu` in scheduler, printed as `worker_cpu`). Under `no-local-timing` they
+must read an injected clock; under `AllOff` that clock is Off and those keys would print zeros. profiling.md section 7, O8.
+
+### 10c. Which rules hold which crate
+
+| Crate | Rules of 10b that hold it |
+|---|---|
+| domain/measure | `measure-is-pure`, `every-tool-has-off` (and its 10a entries) |
+| domain/table, tree, symbols, relations, operators, ryoql, plan, programs | `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` |
+| application/screen, execute, project | `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` |
+| outbound/language, store, cache, corpus, scheduler | `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` |
+| inbound/lint, validate | `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` |
+| languages (nine crates) | `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` |
+| edges/sdk, edges/cli | none of the three: they compose the kit (`Kit::all_off()` in the product, the real tools in the metered images); G4 proves no real tool reaches a release image |
+| benchmarks (tools/) | none: tools/profile_tools holds the real tools, one adapter per tool contract |

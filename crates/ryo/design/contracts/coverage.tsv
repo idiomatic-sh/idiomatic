@@ -2738,7 +2738,7 @@ crates/ryo/crates/values/src/domain/words/types.rs	domain/operators	rewritten
 crates/ryo/crates/values/src/domain/written_rows.rs	domain/ryoql	left-behind
 crates/ryo/crates/values/src/domain/written_rows/types.rs	domain/ryoql	left-behind
 crates/ryo/crates/values/src/lib.rs	domain/table	left-behind
-crates/ryo/crates/values/src/profile.rs	domain/operators	signature
+crates/ryo/crates/values/src/profile.rs	domain/operators	left-behind
 crates/ryo/deny.toml	edges/cli	path-only
 crates/ryo/distribution/benches/bench.rs	benchmarks	left-behind
 crates/ryo/distribution/benches/instrument.rs	benchmarks	left-behind

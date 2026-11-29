@@ -25,6 +25,10 @@ Each restated cell keeps its old text in a `[RECONCILE 29 Nov: was ..]` tag.
 
 ## The rule
 
+- **Measuring costs nothing (PROFILING 29 Nov, profiling.md).** Every gate image composes the instruments kit with every slot
+  off (`Kit::all_off()`, domain/measure), so every cell above is measured on build 139's code path: G1 (+0.2% instructions or
+  less per crate) and G4 (gate-nocopy.md, extended: 0 `profile_tools` or `RecordingCounts` symbols in `tm`, `vec`, `vec_ts`,
+  `vec_rust` and the release `ryo`) prove it. The `*_metered` images, which compose the real tools, never stand for a bar cell.
 - **Gate (the floor; a breach fails the landing).** Each bar cell must be no worse than build 139 beyond that cell's measured
   noise floor. Concretely, `median(new) <= median(b139) x (1 + NF)`. Both medians come from the same quiet window, three passes
   each. This replaces "no cell more than 0.5% worse than build 139". The gate never compares against a recorded figure. Build 139

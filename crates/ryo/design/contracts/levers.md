@@ -257,7 +257,7 @@ The options:
   about 49 MB on fastapi against K's 0.84 MB.
 - (c) Keep the bars and find another route through the cross-file phase.
 
-**My pick: (a).** The 177 ms figure was set by an incorrect replay. The store-size bar (no bigger than the old image's)
+**My pick: (a).** [changed: PROFILING 29 Nov: owner to decide; bar unchanged] The 177 ms figure was set by an incorrect replay. The store-size bar (no bigger than the old image's)
 and K are both owner decisions. And L36 (narrower crossings) and L11 (spreading) can cut the cross-file rerun inside one
 crate each without keeping rows.
 

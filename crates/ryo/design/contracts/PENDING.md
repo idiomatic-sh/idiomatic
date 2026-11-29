@@ -12,7 +12,7 @@ DECIDED (owner, 29 Nov: "sure whatever those look fine"): every pick below is ac
 | 4 | project / store | Where the cross-file population cells live | In the store |
 | 5 | cache | Who declares keeps/read/keep | The cache declares one port; lint uses it directly |
 | 6 | store | The word-map call | Kept as the store's one call |
-| 7 | benchmarks / sdk | Profile lines | Returned by lint; the SDK writes them |
+| 7 | benchmarks / sdk | Profile lines | Returned by lint; the SDK writes them [changed: PROFILING 29 Nov: O2: the dormant ledger is replaced by the instruments kit's points (the owner's design "B" with one injected kit, domain/measure); no ledger lines exist to return, so `lint` answers its reports and the SDK prints the kit's METER rows instead] |
 | 8 | symbols | Layout | One buffer |
 | 9 | lint | Rows/columns words in its listing | Kept (they are lint's report words) |
 | 10 | sdk / cli | Entry form | SDK plain functions; `languages.rs` folded into `linter`; cli spec 0.14.0 |

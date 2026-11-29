@@ -9,7 +9,7 @@ the calls load needs from plan and operators are listed in `adversarial-review.m
 REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.148, review.md beside this sheet): the listing now carries build 139's mechanisms
 (mechanisms.md M8-M11) instead of the withdrawn picks it still stated: a second concept `bind/` (`Bind::bind`, `BindService<E:
 BindEnv>`, `BoundPrograms`) holds the binding code execute's `open` calls once per worker and language; `Programs` keeps only
-what build 139 makes at load (each rule's own lowered plan, its cut, its emit); `LoadEnv` injects `Profile` and drops
+what build 139 makes at load (each rule's own lowered plan, its cut, its emit); `LoadEnv` injects `Profile` and drops [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 `Prepare`; section 5r states the design, and the sections below are tagged where they changed. Text untagged below 5r that
 says "bound at load", "one merged plan" or "a worker binds nothing" is the withdrawn design, kept as history.
 System review (28 Nov): the input -> relation map is listed (`Programs::input` -> `InputSource`, resolved once at load from `Plan.relations[n]`), `ParameterName` is operators' one definition, and plan's per-rule faults and demands come from operators' `PreparedProgram::refused`/`rule_demands`.
@@ -233,7 +233,7 @@ kinds: &KindVocabulary,  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cas
   plan's (Appendix A 3.6).
 
 ### 5a. The call
-[changed: REVIEW 29 Nov: `LoadService<E: LoadEnv>` with `new(E::Parse, E::Lower, E::Profile)`; the load order below (one lowering of every pack, `prepare` and the bindings at load) is the withdrawn design: section 5r gives build 139's order, moved.]
+[changed: REVIEW 29 Nov: `LoadService<E: LoadEnv>` with `new(E::Parse, E::Lower, E::Profile)`; the load order below (one lowering of every pack, `prepare` and the bindings at load) is the withdrawn design: section 5r gives build 139's order, moved.] [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 ```
 pub trait Load: Send + Sync {                                              @new (B133's trait, changed; load/interface.rs)
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules;
@@ -470,7 +470,7 @@ crates/domain/idiomatic-sh-ryo-programs/src/
 ├── load.rs                       pub mod interface; pub mod service; pub mod types; pub mod programs; #[cfg(test)] mod service_test;
 ├── load/
 │   ├── interface.rs              pub trait Load: Send + Sync { fn load(&self, LoadRequest<'_>) -> LoadedRules; }
-│   ├── service.rs                pub struct LoadService<E>; pub trait LoadEnv { Parse, Lower, Profile }; new; impl Load for it
+│   ├── service.rs                pub struct LoadService<E>; pub trait LoadEnv { Parse, Lower, Profile }; new; impl Load for it  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 │   ├── service_test.rs           the restated and missing load rows of section 6, the restated scenarios among them
 │   ├── types.rs                  LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, RelationSupply, Supply,
 │   │                             DeclaredRelation, LoadedRules, RefusedRule, RuleRefusal
@@ -499,7 +499,7 @@ No `errors.rs` (load and bind are infallible), no `constants.rs`, no `collection
 take the real `LoadService` and `BindService`). Nothing in `inbound/`, `outbound/`, `application/` or `domain/` folders (`no-hex-folders`).
 
 **Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 79 before, 82 after (72 USE CASES, 2 PORTS, 8 FACTORIES). 1 lines are listed private, each with its reason. USE CASES: `Load`, its request and answer, and the `Programs` reads other crates make (`crossings`, `cut`, `emit`, `input`, `input_unclaimed`, `plan`, `reads`, `reads_unclaimed`, `symbols`). Form B (PATTERN.md section 7): `LoadService` holds ryoql's parse, plan's lowering and operators' preparation, so it is `LoadService<E: LoadEnv>`, `new(E::Parse, E::Lower, E::Prepare)`; `LoadEnv` is under FACTORIES. Private: `Programs::accepted`.
-[changed: REVIEW 29 Nov: 100 public lines (85 USE CASES, 0 PORTS, 15 FACTORIES; 92 `pub`, 8 `impl`). USE CASES adds the `bind/` concept and `BoundPrograms`; `CrossingOutput` moves there from PORTS (A3: a type, not a port), so PORTS is empty; FACTORIES adds `BindService`, `BindEnv`, and `LoadEnv::Profile` in place of `LoadEnv::Prepare` (C1). Gone, not private: six `Programs` reads and `LanguageNumber` (section 5r).]
+[changed: REVIEW 29 Nov: 100 public lines (85 USE CASES, 0 PORTS, 15 FACTORIES; 92 `pub`, 8 `impl`). USE CASES adds the `bind/` concept and `BoundPrograms`; `CrossingOutput` moves there from PORTS (A3: a type, not a port), so PORTS is empty; FACTORIES adds `BindService`, `BindEnv`, and `LoadEnv::Profile` in place of `LoadEnv::Prepare` (C1). Gone, not private: six `Programs` reads and `LanguageNumber` (section 5r).] [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 
 ### 5L. Leaks (LEAK 29 Nov, bead ryo-fmx3.1.13.23.4.134; leaks.md)
 
@@ -510,7 +510,7 @@ Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules
 
 Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) found what this section changes; each api.txt line is tagged `[changed: DATAFLOW 29 Nov: ..]`. Build 139's mechanisms are moved, not redesigned.
 
-- **`CALLS` `Profile`** (dataflow.md D18; dataflow.py: `Profile` unreached): build 139's load records each rule's text in the operator
+- **`CALLS` `Profile`** (dataflow.md D18; dataflow.py: `Profile` unreached): build 139's load records each rule's text in the operator [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
   ledger (`query`, executor check_session/replay/batch.rs:236, moved to load/service.rs); the listing's `# DATAFLOW` comment names it.
 
 ### 5r. Review (REVIEW 29 Nov, bead ryo-fmx3.1.13.23.4.148; review.md)
@@ -540,7 +540,7 @@ impl BoundPrograms {                  // bind/bound_programs/value.rs: one worke
     pub fn input(&self, input: RelationInput) -> InputSource;
     pub fn crossings(&self, rule: RuleOrdinal) -> &[BoundCrossing];
 }
-pub struct LoadService<E: LoadEnv>;   // LoadEnv { Parse, Lower, Profile }; new(E::Parse, E::Lower, E::Profile)
+pub struct LoadService<E: LoadEnv>;   // LoadEnv { Parse, Lower, Profile }; new(E::Parse, E::Lower, E::Profile)  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 pub struct BindService<E: BindEnv>;   // BindEnv { Lower, Prepare }; new(E::Lower, E::Prepare)
 ```
 **What `load` does, in order (build 139's admission, moved).**
@@ -560,7 +560,7 @@ texts.rules.push((alias.clone(), Some(source.text.to_string())));  @2a207464c:cr
    `PlannedRule.steps` (plan's review, same round). `Programs` keeps the one `Plan` and reads a rule's part by ordinal.
 4. Per rule, what `Program::assemble` keeps (`bases`, `base_steps`, `renders`, the emit) and plan's cut; a refusal is the
    rule's (`Plan(PlanError)`).
-5. Each rule's text recorded in the step ledger (`Profile::query`, now injected through `LoadEnv`):
+5. Each rule's text recorded in the step ledger (`Profile::query`, now injected through `LoadEnv`): [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 ```
 crate::finish::operators::query(rule, &query.text);  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:236
 ```
@@ -600,7 +600,7 @@ execute's scratch (decision 10, owner).
 input, crossings}` (the `_unclaimed` twins become `BindLanguage::Unclaimed`); `Programs::emit` answers plan's `PlanEmit`, and the
 merged node is `BoundPrograms::emit`; `RuleReads`, `FilledRead`, `TreeNeed`, `InputSource`, `BoundEmit`, `BoundCrossing`,
 `BoundKey` and `CrossingOutput` sit in `bind/types.rs`; `LanguageNumber` leaves the crate (no signature names it once a binding
-is per language); `Prepare` moves from `LoadEnv` to `BindEnv`; `LoadEnv` gains `Profile`. The root re-exports keep every
+is per language); `Prepare` moves from `LoadEnv` to `BindEnv`; `LoadEnv` gains `Profile`. The root re-exports keep every [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 caller's `ryo_programs::<Item>` path.
 
 ## 6. Proof it brings
@@ -806,4 +806,4 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 
 - `Bind` is called by execute's `open` (`ScanEnv::Bind`), once per worker and language, as build 139's visit binds (execute's item 3); `Bind::bind` calls `Lower::logical(plan, rules, then)` with the worker's rules and keeps `StepNodes` per worker (plan's item 1). Packs are grouped as `prepare_many` groups them (M11). `ReaderPlan`'s host aliasing and `plan`/`finish` (shared.rs 1-41, 64-84) move here (moves.tsv; was plan's row 110).
 - `RuleRefusal::Module(ryo_ryoql::UnreadFragment)`: a module catalog that does not read refuses each rule of the catalog with `module {id}: {error}` (ryoql's item 1). `Programs::symbols()` is the declared words interned and reserved into `FrozenDictionary::default().layer()` then `freeze`; a worker copies them with `Dictionary::seeded` (symbols' item 8). It reads `PreparedProgram::rule_demands` (operators' item 3).
-- The edges compose `BindService::new(LowerService, PrepareService)` into execute's `ScanUseCaseImpl::new` and `LoadService::new(parse, lower, ProfileService::new())` (programs' item 5, applied on the edges). tm-entries.md: `crate-programs`/`domain-programs` restated, `env-beside-struct` lists `BindEnv`. The intern lend into `bind` (`&mut impl Intern`) and its PATTERN.md wording: DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) programs 8.10.
+- The edges compose `BindService::new(LowerService, PrepareService)` into execute's `ScanUseCaseImpl::new` and `LoadService::new(parse, lower, ProfileService::new())` (programs' item 5, applied on the edges). tm-entries.md: `crate-programs`/`domain-programs` restated, `env-beside-struct` lists `BindEnv`. The intern lend into `bind` (`&mut impl Intern`) and its PATTERN.md wording: DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) programs 8.10. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]

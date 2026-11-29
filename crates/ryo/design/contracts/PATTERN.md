@@ -5,6 +5,7 @@ everywhere"; "file names are design primitives"; "sitting the logic behind an in
 Applied per crate in `domain-interfaces.md`; the spec that enforces it is drafted in `tm-entries.md` section 5.
 DI 28 Nov (bead ryo-fmx3.1.13.23.4.114): rule 3 is the injection rule (section 7), taken from di-prototype.md section 6.
 NOCOPY 28 Nov (bead ryo-fmx3.1.13.23.4.116): section 8, hot data stays in the store, and the five layers that enforce it.
+PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166): section 9, every service takes the injected instruments kit, and every part worth swapping is injected. [changed: PROFILING 29 Nov: section 9 added]
 
 ## 1. The rule in four lines
 1. Logic is a **concept**: a directory holding one interface (`interface.rs`) and its implementation (`service.rs`).
@@ -161,3 +162,35 @@ The five layers that hold it, cheapest first:
    - peak memory at build 139 or better beyond its measured noise floor (gate-outcome.md);
    - Callgrind allocator calls per bench no more than +0.5%;
    - no counter or fixture symbol in a release image.
+
+## 9. Every service is measurable, and every part worth swapping is injected (PROFILING 29 Nov, bead ryo-fmx3.1.13.23.4.166; profiling.md)
+Owner, 29 Nov: "every single crate needs to have profiling for every type of profiling set on it"; "it must be a first class
+thing"; "why isnt all of the profiling stuff DI'd in? why would you ever have an interface for it?"; "B" ("the tools we're
+injecting in are just part of the logic. we noop them when we dont want to measure"); "the way that we inject tools, we
+should have a data structure which holds all of our tools and we inject that"; on parts the edge cannot see: "huh. well
+that's not good?", then "yes this is right".
+1. **One injected kit.** Every service that does measurable work (every `<Concept>Service` and every use case's `<Name>Impl`
+   in an engine crate) takes `I: ryo_measure::Instruments` through its `new`, generic (form A or one more associated type of
+   its environment, form B; never `dyn`), keeps it, and hands a clone to nothing it builds: children get the kit from the
+   edge that composes them, as any collaborator (rule 3). The kit has one slot per tool (clock, allocations, counts, trace,
+   instructions, samples, heap, hardware); each slot is a real tool or the tool's zero-sized Off.
+2. **Typed points, in the crate's own code.** The crate names its points in one `<Crate>Point` enum in its `types.rs`, each
+   mapping to a stable `MeterPoint` name (`operators.kernel.select`), and calls `self.instruments.enter(point)` and
+   `leave(start, rows_in, rows_out)` at each public method and at each phase, stage, kernel or function worth seeing inside
+   it. No string literal at a call site.
+3. **Never inside a per-cell, per-row, per-element or per-token loop.** The sheet says so in one line per such place;
+   what runs there is measured out of process by crate (profiling.md rule 5). A per-step point (each kernel run, about
+   1 us) is allowed and its brief carries the landing-gate line "+0.2% instructions or less against build 139 on fastapi and
+   dagster, with AllOff".
+4. **Only edges choose tools.** The product and every gate image compose `Kit::all_off()` (every slot Off: it compiles
+   away); the `*_metered` images compose the real tools, which are adapters in tools/profile_tools; no engine crate imports
+   profile_tools, calls a clock, an allocator counter, a tracing span or a profiler itself (Tastemaker
+   `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing`, tm-entries.md section 10).
+5. **A part worth swapping on its own is injected through `new`, never built privately** (owner: "yes this is right"):
+   a kernel collection, a set of checks, a phase, a stage, a pool, a parse or a fill strategy is a collaborator of its
+   service, generic, so an edge or a test can swap it. A part stays private only when it is per cell, per row, per element
+   or per token, and the sheet says so on one line. Each crate's list is locked in `profiling-beads/<bead>-<crate>.md`.
+   Move, don't redesign: this changes seams, not mechanisms.
+6. **The gate.** G1 (+0.2% instructions or less per crate against build 139 with `AllOff`) and G4 (gate-nocopy.md, extended:
+   0 real-tool symbols in `tm`, `vec`, `vec_ts`, `vec_rust` and the release `ryo`). Checklist section N holds each crate to
+   every measure, one line each; `checks/profiling.py` checks the pages.

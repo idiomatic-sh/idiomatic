@@ -1,6 +1,6 @@
 # operators: one page
 REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.145; review.md): the fill takes the buffers, not the store (C2); the ledger sits in USE CASES with its factory (A1, A6); what callers need is public again (A2); every argument struct lists its fields (B4); the promises follow M7 and M8 (J3); decisions 9 and 10 are new.
-DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): `Profile` has callers (execute, project, programs, lint, as build 139's executor and SDK); nothing in the listing changes.
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): `Profile` has callers (execute, project, programs, lint, as build 139's executor and SDK); nothing in the listing changes. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `OperatorCatalog::describe`, `OperatorDescription`, `Purpose`, `FieldDescription`, `FieldName`, `FieldRequirement`, `OptionLine`, `Example` and each OperatorsItem's `describe` go (their readers were describe and ryoql's grammar description); `operators`, `shape`, `name`, `word`, `find` stay. Sections below that name them are the record.
 
 **What it does.** Says what every query operator means (its name, arguments, output columns and the code that computes
@@ -49,13 +49,13 @@ pub trait Compare { fn bind(&self, function: Function, literal: TextBytes<'_>) -
 // Why this shape: a pattern is compiled once and tested against every kind word (`BoundComparison::holds`); a fixture
 // answering equality only is three lines; a matcher without a regex engine could replace it for a build without
 // `regex`.
-// profile/interface.rs: build 139's step ledger (M46), called by execute, project, programs and lint.
-pub trait Profile {
-    fn open(&self) -> Result<(), ProfileError>;  fn flush(&self) -> LedgerLines;   // decision 9 (PICKS 29 Nov, pick 7: was `configure(&self, path: &Path)`, `flush -> Result<(), io::Error>`)
-    fn query(..); fn scope(..) -> LedgerScope; fn enter(..) -> LedgerEntry; fn rows_in(..); fn leave(..);
+// profile/interface.rs: build 139's step ledger (M46), called by execute, project, programs and lint.  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+pub trait Profile {  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+    fn open(&self) -> Result<(), ProfileError>;  fn flush(&self) -> LedgerLines;   // decision 9 (PICKS 29 Nov, pick 7: was `configure(&self, path: &Path)`, `flush -> Result<(), io::Error>`)  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+    fn query(..); fn scope(..) -> LedgerScope; fn enter(..) -> LedgerEntry; fn rows_in(..); fn leave(..);  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 }
 // services, built once by an edge: PrepareService::new(), RunService::new(), OperatorCatalogService::new(), CompareService::new(),
-// ProfileService::new()
+// ProfileService::new()  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 // values (value.rs, private fields): LogicalProgram, PreparedProgram, FileBuffers<S>, SharedRows, BoundComparison
 impl PreparedProgram {  // read by screen, execute and programs, decided once in `prepare`
     fn call(&self, n) -> &OperatorCall;  fn inputs(&self, n) -> &[PlanNodeId];  fn gate(&self, n) -> &Gate;
@@ -95,7 +95,7 @@ pub trait Resources { fn source(&self) -> OpenFileBytes<'_>; fn symbols(&mut sel
 
 ```rust
 // The types other crates' signatures name (full form in api.txt):
-// PrepareService, RunService, OperatorCatalogService, CompareService, ProfileService (each with `new`)
+// PrepareService, RunService, OperatorCatalogService, CompareService, ProfileService (each with `new`)  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 ```
 
 Private: `PreparedProgram::{node_kind, node_count, empty_when}`, the emptiness types, `SharedRows::arguments` and the two new values' readers. Each is listed with its reason under NO LONGER PUBLIC in api.txt. (REVIEW 29 Nov: `BoundComparison::holds`, `FileBuffers::ended`, `PreparedProgram::summary`, `StepSummary` and the expression types are public again: plan, execute and the screen call them.)
@@ -155,14 +155,14 @@ names, services and catalog methods are settled by the domain pattern and are no
    its readers**, so nothing aliases the store.
    Accepted 29 Nov (owner: sure.): handles, readers made by the run.
    [changed: REVIEW 29 Nov: C2: `fill` takes the buffers that hold the store, not the store]
-9. (REVIEW 29 Nov) The step ledger opens and writes its file from this domain crate. **Hand the lines back and let the SDK edge write them** (`flush -> LedgerLines`, `configure` without a path): no I/O in the domain, the ledger otherwise as build 139's.
-   Accepted 29 Nov (owner: "sure whatever those look fine"): the step ledger hands its lines back: `Profile::open(&self)` with no path and `Profile::flush(&self) -> LedgerLines`; lint returns each round's lines (`LintRound.ledger`) and the SDK edge writes them to the ledger file; no I/O in the domain; the ledger otherwise as build 139's.
+9. (REVIEW 29 Nov) The step ledger opens and writes its file from this domain crate. **Hand the lines back and let the SDK edge write them** (`flush -> LedgerLines`, `configure` without a path): no I/O in the domain, the ledger otherwise as build 139's. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the step ledger hands its lines back: `Profile::open(&self)` with no path and `Profile::flush(&self) -> LedgerLines`; lint returns each round's lines (`LintRound.ledger`) and the SDK edge writes them to the ledger file; no I/O in the domain; the ledger otherwise as build 139's. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 10. (REVIEW 29 Nov) `FileBuffers::store` lends the worker's store to the buffers' owner (execute's scratch, every fill). **Keep the one lend and exempt it in C2**: forwarding each store call through `FileBuffers` would only rename the store.
    Accepted 29 Nov (owner: "sure whatever those look fine"; then "that should be DI'd in"): no exemption: the worker's store enters operators only through the injected `StoreFactory`; `FileBuffers` owns it privately (`store` is pub(crate), reached by `run` inside the crate), and the callers go through the buffers' calls that do the work (`prepare`, `write`, `read`, `answers`, `pack`, `population`, `release`); no public method takes or returns the store, and check-di.py passes with no exemption.
 
 ## Callers to update
 
-REVIEW 29 Nov (review.md, "Needs other crates"): execute's and project's `PlanInputs::fill` take `&mut FileBuffers<S>` and write through `FileBuffers::store`; execute calls `FileBuffers::ended` per file; plan builds every argument struct by its fields and calls `BoundComparison::holds`; the screen reads `PreparedProgram::summary`; programs reads `rule_demands`; execute, project, programs and lint are handed `ProfileService` through their `new` by the edges.
+REVIEW 29 Nov (review.md, "Needs other crates"): execute's and project's `PlanInputs::fill` take `&mut FileBuffers<S>` and write through `FileBuffers::store`; execute calls `FileBuffers::ended` per file; plan builds every argument struct by its fields and calls `BoundComparison::holds`; the screen reads `PreparedProgram::summary`; programs reads `rule_demands`; execute, project, programs and lint are handed `ProfileService` through their `new` by the edges. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 
 Applied 28 Nov (DI, bead .114): execute's `ScanEnv::Run` is `Run<<Stores as StoreFactory>::Store>`; execute and project open `FileBuffers` from the factory they hold (`FileBuffers::open(&stores, share)`); their `PlanInputs` hold the worker's dictionary layer (no argument to `fill`).
 
