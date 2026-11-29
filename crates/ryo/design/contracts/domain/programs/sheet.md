@@ -562,6 +562,7 @@ CROSSED: per request
    ten-worker cost (1.637 s against 0.351 s) and the reason the prepared set cannot be shared. What we get: `reads(rule,
    language)` made once; a worker binds nothing. **Recommend: at load, with the linked languages in the request.**
    Accepted 29 Nov (owner: accept all picks for now): reads are worked out per language at load, with the linked languages in the request.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M8): reads and bindings are worked out per worker at execute's `open`, as build 139's visit does (`check_session.rs:951-991`); this crate owns the binding code (`bind`, the reader plan merge) and `Programs` holds the request's lowered programs. Binding once at load (row 13's parked prototype: 1.637 against 0.351 s) is a later perf iteration. The pick above is withdrawn.]
 3. **One merged plan for the load, or a plan per rule.** Example: `lower.rs:194-203` splits the one lowered plan into
    renumbered per-query plans; `shared.rs:42-54` merges them back per visit. Why: split-then-merge costs start-up and
    per-visit preparation and keeps two plan shapes. What we get: one `PreparedProgram`, every rule an emit node, equal
@@ -569,12 +570,14 @@ CROSSED: per request
    rule (plan sheet: `Cut` is per planned rule, its `steps` index the one plan). **Recommend: one merged plan.** The
    review (B4) settles the plan's side the same way: plan offers no per-rule subset and keeps `SharedSteps` private.
    Accepted 29 Nov (owner: accept all picks for now): one merged plan for the load.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M9): plans split per query at load (`lower.rs:194-203`) and merged per worker at `open` (`shared.rs:42-54`), as today; one merged plan is a later perf iteration. The pick above is withdrawn.]
 4. **Observations name producers of the same load, without text.** Example: `lower.rs:101` pushes each producer's text
    into the observing rule's own pack, so RUF100 re-parses and re-lowers 410 rules (64 ms of Python start-up). The SDK
    already refuses a producer outside the request (`sdk_request.rs:25-27`). What we get: one parse and one lowering per
    text. **Recommend: yes.** [ADV: by the producer's `RuleId` in plan's `ObservationProducer`, not by ordinal in a
    second type; the point, no text and one parse per text, is unchanged.]
    Accepted 29 Nov (owner: accept all picks for now): an observing rule names the rules it observes by rule id, without their text, so each is parsed once.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M11): an observing rule carries its producers' text, parsed again, as today (`lower.rs:101`); naming them by id is a later perf iteration (64 ms of Python start-up). The pick above is withdrawn.]
 5. **Who owns `LinkedLanguage`.** Example: the tip asks the reader per visit (`declarations`, `expands`, `available`,
    `numbered_projections`, `kinds`, `check_session.rs:620-652`); B133 took one `KindVocabulary`
    (`values::descriptions`). Why: programs is domain and may not import the language contract; the data must be domain
@@ -587,6 +590,7 @@ CROSSED: per request
    the language sheet adds; outbound imports domain, so the direction holds). The other way, the connection stays
    the only description and load asks it per rule, is the per-visit asking this sheet removes (decision 2).**
    Accepted 29 Nov (owner: accept all picks for now): programs owns a language's load facts as data (`LinkedLanguage`, `Supply`); the language crate answers them once, when linked.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M10): the language's load facts are asked at execute's `open`, once per worker, with the binding (M8), as the visit asks them today; `LinkedLanguage` stays the value that carries the answer. The pick above is withdrawn.]
 6. **[ADV] Host declarations when one call's requests differ.** Example: the tip keys `Admission` by host schema
    (`batch.rs:265-273`); lint makes one `LoadRequest` from every request of a call (lint sheet step 3), but
    `LoadRequest.hosted` is one list. Why: `HostedNumber` must mean one declaration for every rule of the load. What we
@@ -601,6 +605,7 @@ CROSSED: per request
    `lower` takes every pack of the load and returns one plan; fragment names are scoped by pack inside plan. The
    other way, one `Programs` per catalog, multiplies screens, buffers and ordinals per call.**
    Accepted 29 Nov (owner: accept all picks for now): one plan across module catalogs: plan lowers every pack of the load into one.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M9): lowered per module catalog, as today (`Schedule::prepare_many`); equal steps across catalogs as one node is a later perf iteration. The pick above is withdrawn.]
 
 ## 11. Not checked
 - Quotes: all 99 `@rev:path:line` quotes in this sheet were re-checked by script against `git show "REV:PATH"`

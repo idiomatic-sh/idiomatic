@@ -553,14 +553,14 @@ CROSSED: per request
    replay. Why: keeping them breaks the 2.48 MB store bar; not keeping them leaves one edit at K's 475 ms on Django
    against the 177 ms bar, whose figure came from a store that replayed cross-file findings with no guard. What we get:
    the size bar holds and the port stays small. **My pick: confirm.** Made 28 Nov (owner: make it now): confirmed; no
-   contribution is kept. Measured at the gate: one edit on Django no more than 2,481 ms against build 139's own 2,469 ms CPU (+0.5%; measured 28 Nov,
+   contribution is kept. Measured at the gate: one edit on Django no worse than build 139's own 2,469 ms CPU beyond its noise floor (gate-outcome.md; measured 28 Nov,
    stub-compile.md; the stage-3 bar is 177 ms; K measured 475 ms, so the cross-file phase must close that gap, a check on project, not a choice here).
 
 6. **Measure before agreeing (review B6).** Example: the warm and one-edit cells of the bar table, run on ba657e79b (K)
    plus section 5b', against build 139 (Django warm 68.8 ms, one edit 2,469 ms CPU, measured 28 Nov; stage-3 bars 32 ms and 177 ms; K 475 ms). Why: aim 1, every cell at
    build 139 or better, and 5b' is unmeasured; the project sheet's decision 3 depends on the same figure. What we get:
    this sheet and the project sheet agreed on figures. **Recommend (the review's): measure the warm and one-edit cells.**
-   Measured at the gate: Django warm rerun no more than 69.1 ms and one edit no more than 2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%, with 5b'; a check, not a choice (STUB 28 Nov: the stage-3 bars 32 ms and 177 ms are not the gate).
+   Measured at the gate: Django warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md) beyond their measured noise floor, build 139 re-measured in the same window (gate-outcome.md), with 5b'; a check, not a choice (STUB 28 Nov: the stage-3 bars 32 ms and 177 ms are not the gate).
 
 ## 11. Not checked
 - No figure here was re-measured; all come from bead ryo-fmx3.1.11.14 and `engine/STATE.md:8610-8613, 8865, 10975`.
@@ -575,9 +575,9 @@ CROSSED: per request
 - The count of callers on main (core 12, sdk 4, cli 4) excludes tests and fixtures by file name; 19 cli files and 35
   core files name the port in all.
 - Whether `memory()` has a product caller after the regroup (main's SDK `query run` used it,
-  `sdk/src/resources/query/run/composition.rs:101`) is not checked.
+  `sdk/src/resources/query/run/composition.rs:101`) is not checked. FACT 29 Nov: none at 2a207464c: the only `.memory()` calls under crates/ryo and crates/tastemaker are `process.memory()` in the two distribution benches (`distribution/benches/resources.rs:213`), a different method. [changed: FACT 29 Nov]
 - How the tip's `retained` Tastemaker mode is switched (`TM_CHECK_SESSION`, `--tm-batch-retained`) was taken from the
-  bead; no file at the tip was found by `git grep` in `crates/tastemaker/cli/src` or the analysis adapter.
+  bead; no file at the tip was found by `git grep` in `crates/tastemaker/cli/src` or the analysis adapter. FACT 29 Nov: by the bench entry's flag: `crates/tastemaker/benchmarks/project/live/tm_main.rs:42` matches `--tm-batch-retained` (usage at :4: `--tm-batch-retained ROOT MANIFEST OUT`); `store_matrix.py` drives it. [changed: FACT 29 Nov]
 - The stamp rules from `request_answers.rs` (`older_than`, both timestamps before the run's start) are named here, not
   drafted; the corpus sheet (now written) leaves them to this one as keeping policy. The draft keeps no stamp shortcut
   (section 5c), so no rule is needed yet; not agreed between the two sheets. If one is drafted, both times exist only

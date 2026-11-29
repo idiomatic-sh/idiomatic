@@ -127,8 +127,8 @@ anything else.
 - A reader borrows the table and is `Copy`, and a cursor is `Copy`.
 - A table handle shares its cells: `Clone` is a handle, not a deep copy.
 - No method outside `table` and `store` returns, takes or keeps an owned list of cells.
-- The one owned cell list is the fill's: the store's own spare, lent by `TableFill::take` and handed back by `TableFill::column`.
-- `column_into` and the screen's copy-out are gone (`ScreenFile::facts` lends a reader).
+- The one owned cell list is the fill's: the store's own spare, lent by `TableFill::take` and handed back by `TableFill::column`. [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M6): and the keyed antijoin's probe keys, `column_into` into the same spare for one step]
+- `column_into` and the screen's copy-out are gone (`ScreenFile::facts` lends a reader). [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M6, M16): both stay as build 139 has them, inside the store: `column_into` writes the keyed antijoin's probe keys into the store's spare, and the screen's copy is written into a store table (cells the copy makes) and lent]
 
 The five layers that hold it, cheapest first:
 1. **Shapes the compiler holds.** `Tables::Reader<'t>: TableRead + Copy` comes from `read<'t>(&self, &'t Table)`.
@@ -147,6 +147,6 @@ The five layers that hold it, cheapest first:
    `fact_cell + fact_at` equals the cells read. See table 6e, store 6, execute 6n, project 6n and screen 6.
 5. **The gate.** Against build 139 (`gate-nocopy.md`):
    - instructions per crate no more than +0.2%;
-   - peak memory no more than +0.5%;
+   - peak memory at build 139 or better beyond its measured noise floor (gate-outcome.md);
    - Callgrind allocator calls per bench no more than +0.5%;
    - no counter or fixture symbol in a release image.

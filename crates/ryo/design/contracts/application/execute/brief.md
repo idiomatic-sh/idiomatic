@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M1 answers are the store's packed answer rows (decision 5); M8, M12, M14 `open` binds the worker's programs, merges its reader plan, seeds its dictionary and prepares its screens, once per worker; M15 the screen runs twice with the fill between; M16 the screen reads a store-table copy; M18 clocks in every build. Each is stated in the sheet's decision (its MOVE line) and the listing.
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-execute   (package idiomatic-sh-ryo-execute, library ryo_execute)
@@ -17,13 +18,13 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-execute   (package idiomat
    2a207464c  reader_run/packet.rs:1-595, finish/fact_view.rs:1-175, reader.rs, host_columns.rs:1-11,17-37
                                                                       -> src/domain/scanning/file_inputs/value.rs    rewritten
    2a207464c  packet.rs:596-689, fact_view.rs:176-214, refusal_test.rs, answer.rs:342-356, session.rs:627-671 -> the *_test.rs beside them  path-only
-   LEFT BEHIND check_session.rs:56-143, 548-705, 950-991 (Program, bind, merged plan)         domain/programs at load (sheet decision 2)
+   MOVED check_session.rs:950-991 (bind, merged plan) into `ScanWorkers::open`, per worker (M8); LEFT BEHIND 56-143, 548-705 (Program)   domain/programs
                check_session.rs:706-839, 996-1008, host_columns.rs:12-16 (std::fs)           outbound/corpus (FileVersion carries bytes and permission)
                check_session.rs:907-908, 959-974 (screens.merged, requirement cache)        application/screen prepare_screens
                worker.rs, report_slots.rs, file_programs.rs, replay/batch.rs, replay.rs      inbound/lint; jobs.rs outbound/scheduler
                frontier.rs:186-555, project.rs, finish/session.rs:1-284                      application/project
                finish/{known,frame,emptyprop,fill_len,lazy_view}.rs                          domain/operators (Run::run)
-               finish/answer.rs Words/Row/RestoredRows/decode                                inbound/lint, symbols decision 5, outbound/cache
+               finish/answer.rs Words/Row/RestoredRows/decode                                outbound/store `AnswerRows` (M1, decision 5)
 2. BUILD TO api.txt (72 public lines: 53 USE CASES (with `FileRefusal::{InputWithheld, OverBudget}`, CONSIST 28 Nov), 10 PORTS, 9 FACTORIES; 0 listed private). The built crate's
    generated listing must equal the three sections of api.txt with the tags removed.
 3. MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, screen, language, corpus (exactly these 10;
@@ -44,13 +45,18 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-execute   (package idiomat
    (application/project); program/preparation and request_identity (domain/programs); 133's operator-meaning,
    keyed-fill, tree, field and work-allowance scenarios.
 5. PERF TO HOLD: rows 9, 12, 18, 20, 22, 24, 37, 38, 41, 49, 50, 51, 54 live and 8, 13 at risk (sheet section 7): no
-   binding, merging, interning or lowering in `open` or `scan`; one lend per file; one fill per relation per file;
-   one frame per file; one `FileBuffers`, one dictionary layer, one set of prepared shapes per worker; answers one
-   store table per rule. Gate cells (gate-nocopy.md, against build 139 in the same run):
-   G1 exclusive Ir of `ryo_execute::` no more than +0.2% on fastapi, dagster, hono, ripgrep, root, and the total;
-   G2 peak no more than +0.5% on the nine benches of window-nine.sh; G3 allocator calls no more than +0.5%;
-   G4 0 test-only symbols in tm, vec, vec_ts, vec_rust. Decision 10.3 (made): row 18 on dagster, peak no more than
-   1,510.0 MiB and retained answer bytes no more than 58,324,039. Findings identical on the twelve workloads.
+   lowering in `open` or `scan`, and binding, merging or screen preparation in `scan` (they are `open`'s, once per worker: M8, M14); one lend per file; one fill per relation per file;
+   one frame per file; one `FileBuffers`, one seeded dictionary (M12), one set of prepared shapes per worker; answers one packed answer-rows value (M1) per rule, not one
+   store table per rule. Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
+   Gate cells (gate-nocopy.md, against build 139 in the same run): G1 exclusive Ir of `ryo_execute::` no more than +0.2% on
+   fastapi, dagster, hono, ripgrep, root, and the total; G2 peak on the nine benches of window-nine.sh at build 139 or better
+   beyond noise; G3 allocator calls no more than +0.5%; G4 0 test-only symbols in tm, vec, vec_ts, vec_rust. Decision 10.3
+   (made): row 18 on dagster, peak no more than 1,510.0 MiB and retained answer bytes no more than 58,324,039. Findings
+   identical on the twelve workloads.
+   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): no column copies (2,007,200 copied cells on dagster go; G1/G3);
+   the ten-worker wall cells below build 139 through one set of prepared shapes per worker borrowed from `&Programs` (row 13:
+   fastapi prep 1.637 -> 0.351 CPU-s, targets 0.276 / 0.842 / 1.090 / 1.668 s); no admission here (row 6's double admission goes).
    The `ryo::node_counters` event keeps its target and its fields `runs`, `nodes` (lint sums `step_runs`, `nodes_made`).
 6. TASTEMAKER: crate-execute, nu-hex-execute, the internal-package-allowlist of execute's Cargo.toml (tm-entries.md
    section 2); fact-reads-through-lookup (section 3, trunk line 70); env-beside-struct (`ScanEnv` in
@@ -70,7 +76,7 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-execute   (package idiomat
    at the gate: PRICE_BY_CRATE=1 MECH_PROJECT=<p> python3 one-engine/scripts/price-root-split.py <tag>   shows ryo_execute:: within +0.2% for each of the five workloads of 5 (gate-nocopy.md G1)
 8. DO NOT: add a public item or change a line of api.txt; take a store, a factory or a dictionary as a method argument;
    name a concrete store type; put a `dyn` on a domain interface except `&mut dyn TableFill`; copy a cell out of the
-   store; bind, intern or lower anything in `open`; read the disk; spawn a thread; write project state outside
+   store; lower anything in `open` (it binds once per worker, M8); read the disk; spawn a thread; write project state outside
    `CrossFileSink`; remove a contract; carry the executor's own lint table.
 DECIDED: DECISIONS.md 10.1, accepted 29 Nov (owner: accept all picks for now): scan lends the file through the language's numbered lend; built as picked: `ScanFile` carries identity and bytes, never a lent file
 DECIDED: DECISIONS.md 10.3, accepted 29 Nov (owner: accept all picks for now): project builds the population and lends each file its slice through `ProjectTables`; built as picked

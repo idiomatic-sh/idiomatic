@@ -33,8 +33,11 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree
    allocation test, the 42 doc examples, form_of as is_token), 2 new (Send + Sync assertion, the recorder fixture).
 5. PERF TO HOLD: row 33 (the writer's one pass: first half django 1.826 -> 0.703, dagster 3.878 -> 1.560) through TreeWrite's
    calls unchanged; row 22's tree half (start/end probes once per file version). Every call static, never dyn.
+   Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
    Gate cells (gate-nocopy.md G1-G3): instructions in ryo_tree and in total no more than +0.2% against build 139 on fastapi,
-   dagster, hono, ripgrep, root; peak no more than +0.5%; allocator calls no more than +0.5%.
+   dagster, hono, ripgrep, root; peak at build 139 or better beyond noise; allocator calls no more than +0.5%.
+   EXPECTED IMPROVEMENTS: none of its own (gate-outcome.md).
 6. TASTEMAKER: crate-tree, domain-tree, internal-package-allowlist (tree, allowed-packages = ["idiomatic-sh-ryo-table"]);
    workspace rules no-default-trait-methods (includes tree), static-domain-interfaces, no-cell-copies.
 7. DONE WHEN:

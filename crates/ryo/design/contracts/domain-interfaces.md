@@ -591,7 +591,7 @@ with each step's `StepColumns` stored beside it, so a shared step is typed once.
 
 From design-ryoql-lowering.md, applied: `judge` answers `JudgedQuery { steps: StepCount, headings: Vec<ColumnName> }`;
 `PlanError::Refused(ryo_ryoql::CheckError)` is new (always `Located { origin, error: Type | Invalid }`); `PackRule` gains
-`source: QuerySourceId`; typing runs on the lint path too, so start-up stays within the 0.5% gate or the fix is in typing's
+`source: QuerySourceId`; typing runs on the lint path too, so start-up stays at build 139 or better beyond its noise floor (gate-outcome.md) or the fix is in typing's
 cost, never a second path. Three corrections to that page, forced by rules: its `TypedFault` and `ArgumentFault` in one
 `errors.rs` become one `TypingError` (error-name), with `ArgumentFault` (25 reasons, texts verbatim) a payload type in
 `typing/types.rs`; `TypingService<'c, S: CatalogUseCase>` becomes `TypingService<'c, O: OperatorCatalog>`; and its

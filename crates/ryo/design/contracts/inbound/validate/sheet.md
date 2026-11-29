@@ -389,5 +389,5 @@ CROSSED: per request
   decision 2 changes any of the 31 oracle rows (none of them is a plan refusal by its text; not run, no Cargo).
 - The cost of a validate call and of rebuilding its composition per SDK call: not measured.
 - Tastemaker specs or templates that might name `ryo_core::inbound::use_cases::validate` paths outside
-  `crates/ryo/tastemaker.toml`: not searched.
-- Build 133: not read for this crate (main and the tip carry the same contract).
+  `crates/ryo/tastemaker.toml`: not searched. FACT 29 Nov: no file under `crates/tastemaker` names that path at 2a207464c (`git grep -l`: 10 files, all in the command line and the SDK; Tastemaker's `ValidateUseCase` is its own `tastemaker_core` one). [changed: FACT 29 Nov]
+- Build 133: not read for this crate (main and the tip carry the same contract). FACT 29 Nov: build 133's validate use case equals main's: `git diff --shortstat` to the tip of `core/src/inbound/use_cases/validate` is the same from f0219b3b3 and from f4ae3bd802 (4 files, +22 -531). [changed: FACT 29 Nov]

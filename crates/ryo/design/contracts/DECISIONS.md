@@ -14,12 +14,14 @@ Open: none.
 2. [accepted] Is `table` its own crate in the domain layer? **Yes**: the kernels live in domain and may not import the store.
    Accepted 29 Nov (owner: accept all picks for now): `table` is its own crate in the domain layer, so the kernels in domain never import the store.
 3. [measured] The table contract stood on its spike, which failed twice before variant C ran. Measured at the gate: **the whole listing (variant C plus `pack`/`lend`) at +0.2% instructions or less on fastapi and dagster against build 139, same findings**; a check, not a choice.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4, M6): the listing measured at the gate is variant C plus build 139's moved hand-over and answers (`pack` as `World::carry`, `renumber`, `Answers`) and `column_into`; `lend` is gone, so the combined spike measures only U1 (scope-table-spike-c2.md, Narrowed 29 Nov). The pick above is withdrawn.]
 4. [made] Where does a typed cell (`Value`) and its word encoding live? Made 28 Nov (owner: make it now): **on `relations`,
    final, as relations decision 3 picks**: the measurement did not touch typed cells, every listing already names
    `ryo_relations::FileId`/`NodeId`, and this crate keeps `CellWord` and `CellKind` only.
 5. [made] The packed form and opening a tree. Made 28 Nov (owner: make it now): **opening a tree is `ryo_tree::FileTree::writer`
    (no table line)**. Measured at the gate: `lend` and the packed reader at +0.2% instructions or less on fastapi and
    dagster against build 139, row 18's peak 1,510.0 MiB and 58,324,039 retained bytes held.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): `Tables::Packed` is build 139's `population::Block`, made by `pack` as `World::carry` makes it (once per file per crossing, in the worker); `lend` leaves the listing (build 139 never re-owns a packed table); `Tables::renumber` is `CarriedBlock::receive`, the coordinator's one re-numbering per block; `Tables::Answers` and `answers` hold the packed answer rows (execute decision 5). The pick above is withdrawn.]
 6. [accepted] Removing duplicate rows ("rows as a set") was operators' code over the table's cells. **It is the table's `Tables::distinct`**, confirmed by variant C.
    Accepted 29 Nov (owner: accept all picks for now): "rows as a set" is the table's `Tables::distinct`; operators decide when a step is a set.
 7. [made] The crate held two things, tables and the tree. Made 28 Nov (owner: make it now): **split; the tree is
@@ -47,14 +49,17 @@ Open: none.
    copy), or one frozen dictionary read by all plus a small layer per worker? **Frozen plus a layer per worker**: the
    language already works this way and it is tested.
    Accepted 29 Nov (owner: accept all picks for now): one frozen dictionary read by every worker, plus a small layer per worker; no per-worker snapshot copy.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M12): each worker's dictionary is its own, seeded with the declared words (the empty word, the links, the public words) as build 139's `World::declare_words` and `reader::public_words` do (`check_session/project.rs:291-298`; `check_session.rs:883-893`), its words past that prefix re-interned by the coordinator in path order (`frontier.rs:498-529`); a frozen base with a layer per worker is a later perf iteration. The pick above is withdrawn.]
 3. [made] One dictionary for languages and the run, or two? Today each language keeps its own and the executor translates
    every file's words. Made 28 Nov (owner: make it now): **one: a language adds straight into the worker's
-   layer.** Measured at the gate: CPU no more than +0.5% against build 139 on Python, TypeScript, Rust and Tastemaker.
+   layer.** Measured at the gate: CPU on Python, TypeScript, Rust and Tastemaker no worse than build 139 beyond each cell's noise floor (gate-outcome.md; the Tastemaker check floor only: it measures the old SDK while Tastemaker stays pinned).
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M13): two dictionaries, as today: a language keeps each file's words in its own `FileWords`, and a lent Symbol column is translated into the run's numbers once per column through the word cache (`packet.rs:376-392`; `fact_view.rs`; perf row 39); one dictionary is a later perf iteration. The pick above is withdrawn.]
 4. [accepted] The old engine had two calls, "intern" and "mint", that always did the same thing. **Drop `mint`.**
    Accepted 29 Nov (owner: accept all picks for now): `mint` is dropped; `intern` is the one call.
 5. [accepted] What findings keep after a worker ends. Today: a lock-guarded store written while workers run. **A small frozen
    dictionary of only the texts the kept findings name**: no lock, and memory does not grow with the workspace.
    Accepted 29 Nov (owner: accept all picks for now): kept findings carry a small frozen dictionary of only the texts they name; no lock-guarded store written while workers run.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M2): kept findings carry build 139's answer words, `answer::Words` behind its lock, filled as each row is typed (`answer.rs:16-22`, `:268-277`, `:326-329`), inside the store's packed answer rows (execute decision 5); a small frozen dictionary is a later perf iteration. The pick above is withdrawn.]
 
 ## 4. domain/relations
 
@@ -66,6 +71,7 @@ Open: none.
    Accepted 29 Nov (owner: accept all picks for now): form, extent, size and keys stay in relations; `is_key` is derived from the form, never from `KEYS`.
 3. [accepted] One sealed trait plus `all()`, or a second way in for each caller? **Keep the three ways callers use today, written as the contract**; the engine holds `Relation` values resolved once when rules load.
    Accepted 29 Nov (owner: accept all picks for now): the three ways callers use today are kept, written as the contract; the engine holds `Relation` values resolved once at load.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M8): the engine resolves `Relation` values at each worker's binding (execute's `open`), as build 139's `Run::catalog` caches them per run; resolving once at load is a later perf iteration. The pick above is withdrawn.]
 4. [accepted] `capability_relation` and `is_declaring` were deleted at the tip because nothing called them. **Restore both from
    main**, with the round-trip test.
    Accepted 29 Nov (owner: accept all picks for now): `capability_relation` and `is_declaring` are restored from main, with the round-trip test.
@@ -128,18 +134,23 @@ Open: none.
 2. [accepted] Work out what each rule reads per language at load, or per worker per visit as today (1.637 s against 0.351 s
    on ten workers)? **At load, with the linked languages in the request.**
    Accepted 29 Nov (owner: accept all picks for now): reads are worked out per language at load, with the linked languages in the request.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M8): reads and bindings are worked out per worker at execute's `open`, as build 139's visit does (`check_session.rs:951-991`); this crate owns the binding code (`bind`, the reader plan merge) and `Programs` holds the request's lowered programs. Binding once at load (row 13's parked prototype: 1.637 against 0.351 s) is a later perf iteration. The pick above is withdrawn.]
 3. [accepted] One merged plan for the load, or a plan per rule? **One merged plan** (review B4 settles plan's side the same way).
    Accepted 29 Nov (owner: accept all picks for now): one merged plan for the load.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M9): plans split per query at load (`lower.rs:194-203`) and merged per worker at `open` (`shared.rs:42-54`), as today; one merged plan is a later perf iteration. The pick above is withdrawn.]
 4. [accepted] A rule that observes others names them by rule id, without their text, so each is parsed once (64 ms of Python
    start-up today)? **Yes.**
    Accepted 29 Nov (owner: accept all picks for now): an observing rule names the rules it observes by rule id, without their text, so each is parsed once.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M11): an observing rule carries its producers' text, parsed again, as today (`lower.rs:101`); naming them by id is a later perf iteration (64 ms of Python start-up). The pick above is withdrawn.]
 5. [accepted] Who owns the facts a load needs about a language? **programs owns them as data; the language crate answers them
    once, when linked, with this value**, so a language is never described twice.
    Accepted 29 Nov (owner: accept all picks for now): programs owns a language's load facts as data (`LinkedLanguage`, `Supply`); the language crate answers them once, when linked.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M10): the language's load facts are asked at execute's `open`, once per worker, with the binding (M8), as the visit asks them today; `LinkedLanguage` stays the value that carries the answer. The pick above is withdrawn.]
 6. [made] Requests in one call that declare host relations differently? Made 28 Nov (owner: make it now): **merge
    declarations by name; load separately only when one name has two shapes.** Both paths are built.
 7. [accepted] One plan across module catalogs, so equal steps from two catalogs are one? **Yes: plan lowers every pack into one.**
    Accepted 29 Nov (owner: accept all picks for now): one plan across module catalogs: plan lowers every pack of the load into one.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M9): lowered per module catalog, as today (`Schedule::prepare_many`); equal steps across catalogs as one node is a later perf iteration. The pick above is withdrawn.]
 
 ## 9. application/screen
 
@@ -150,8 +161,10 @@ Open: none.
    with the missing test that its rows equal the evaluated rows written in the same landing.
 3. [accepted] Prepare once per language and share it across workers, rather than once per worker? **Yes.**
    Accepted 29 Nov (owner: accept all picks for now): prepare once per language and share it across workers.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M14): prepared per worker at execute's `open`, its clause words bound into the worker's dictionary, as build 139's `Retained` per `ReaderState` (`check_session.rs:843-847`, `:904`; `pairs.rs:427-436`); one shared `Screens` is a later perf iteration. The pick above is withdrawn.]
 4. [accepted] One `screen` call per file with fills on demand, rather than two calls with a fill in between? **One call.**
    Accepted 29 Nov (owner: accept all picks for now): one `screen` call per file, fills on demand.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M15): two calls with execute's fill between them, as today: the contents screen (`check_session.rs:1175`), the fill (`:1223`), the checks screen (`:1286`); one call with fills on demand is a later perf iteration. The pick above is withdrawn.]
 5. [accepted] "Does this rule apply to this file at all" (rejected syntax): **stays in `execute`**, not here.
    Accepted 29 Nov (owner: accept all picks for now): "does this rule apply to this file at all" stays in `execute`.
 6. [accepted] May crates in the same layer import each other when there's no loop (`execute` calls `screen`)? **Yes**, written
@@ -165,6 +178,7 @@ Open: none.
    Accepted 29 Nov (owner: accept all picks for now): `execute` asks the language for the file itself; "one file" stays in one crate.
 2. [accepted] No binding when a worker opens: **the prepared rules are frozen and only read**; binding and the reader plan are programs' load, once (perf row 13).
    Accepted 29 Nov (owner: accept all picks for now): no binding when a worker opens: the prepared rules are frozen and only read; binding and the reader plan are programs' load, once.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M8): `open` binds the worker's programs and merges its reader plan, once per worker, as build 139's visit set-up does (`check_session.rs:951-991`); programs owns the binding code and execute calls it at `open`. The frozen set every worker reads (perf row 13, a parked prototype, never measured on build 139) is a later perf iteration. The pick above is withdrawn.]
 3. [accepted] Who gives a file its share of the cross-file data? **`project`, through `ProjectTables` above**, so one crate
    builds that data once.
    Accepted 29 Nov (owner: accept all picks for now): `project` gives each file its share of the cross-file data, through `ProjectTables`.
@@ -172,6 +186,7 @@ Open: none.
    Accepted 29 Nov (owner: accept all picks for now): two ports, one cache behind them, with a test that a relation is filled at most once per file.
 5. [made] Findings stay as tables in the worker's memory pool rather than a separate packed format. Made 28 Nov (owner: make it now): **yes.** Measured at
    the gate: row 18 on dagster, peak and retained answer bytes no worse than build 139 (58,324,039 bytes retained).
+   [changed: MOVE 29 Nov (owner, 29 Nov: "i thought the entire point of this was to take what we already learned and just put it into a sensible architecture that would allow us to continue iteating on perf"; mechanisms.md M1): packed answer rows as today, owned by store: one `Row { layout, words, place }` per kept row, the layout shared per emit and the words in the answer dictionary behind its lock (`answer.rs:16-30`, `:100-105`, `:293-340`; `report.rs:5-9`), held in the store's `AnswerRows` (`Tables::Answers`, made once per rule per file by `Tables::answers` from the located table); `RuleAnswer::Rows { rows: S::Answers }`. Row 18 (retained answer rows 329 -> 58 MB) is these rows. Answers as store tables is a later perf iteration. The pick above is withdrawn.]
 6. [accepted] May crates in the same layer import each other when there's no loop (`execute` calls `screen`; `project` reads
    `execute`'s output)? **Yes**, written into the plan's import rules.
    Accepted 29 Nov (owner: accept all picks for now): same-layer imports are allowed when there is no loop (`execute` calls `screen`; `project` reads `execute`'s output), written into the plan's import rules.
@@ -190,6 +205,7 @@ Open: none.
    Accepted 29 Nov (owner: accept all picks for now): the crate is renamed `cross_file`: package `idiomatic-sh-ryo-cross_file`, library `ryo_cross_file`; its trait is already `CrossFileUseCase`.
 2. [accepted] How a carried table crosses workers. **A finished table frozen read-only, which any worker reads with no copy**; no spill adapter is built (store decision 3).
    Accepted 29 Nov (owner: accept all picks for now): a carried table crosses workers as a finished table frozen read-only, read by any worker with no copy; no spill adapter is built.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): a carried table leaves the worker as build 139 carries it: `Tables::pack` is `World::carry` (`frontier.rs:304-405`), once per file per crossing at `CrossFileSink::rows`, into `S::Packed`, the tip's `population::Block`; the coordinator re-numbers each worker's blocks once (`Tables::renumber`, the tip's `CarriedBlock::receive`; `World::receive`, `frontier.rs:498-555`), and cross-file kernels read the joined blocks in place (`Population`); no `lend`. A frozen read-only table any worker reads is a later perf iteration. The pick above is withdrawn.]
 3. [measured] Carried rows are never kept between runs; on an unchanged rerun the last cross-file answers are replayed and this
    phase is not entered. **Yes, as reworded.** Measured at the gate (decision 5).
 4. [accepted] The disk lookups for the project (today's `Environment`, `Authority`) **move to the corpus crate**, offered as the
@@ -198,8 +214,7 @@ Open: none.
 5. [accepted] Main's per-rule memory budget guard has no caller at the tip. **Restore it** as `CrossFileRun.budget`; a refused rule
    answers "over budget".
    Accepted 29 Nov (owner: accept all picks for now): main's per-rule memory budget guard is restored as `CrossFileRun.budget`; a refused rule answers "over budget".
-6. [measured] The warm and one-edit runs. Measured at the gate: **Django warm rerun no more than 69.1 ms and one edit no more than
-   2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars), this sheet and the cache's together.
+6. [measured] The warm and one-edit runs. Measured at the gate: **Django warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md) beyond their measured noise floor, build 139 re-measured in the same window (gate-outcome.md)** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars), this sheet and the cache's together.
 7. [accepted] `project` imports `execute`, a crate in the same layer. **Allow same-layer imports when there is no loop**, written
    into the plan.
    Accepted 29 Nov (owner: accept all picks for now): same-layer imports are allowed when there is no loop (`project` imports `execute`), written into the plan.
@@ -208,6 +223,7 @@ Open: none.
    Accepted 29 Nov (owner: accept all picks for now): `run` works out a cross-file finding's line and column from the bytes each file was read with, using the locate code shared with execute.
 9. [made] The tip's reuse of one rule's intermediate result in another (no measured gain of its own): Made 28 Nov (owner:
    make it now): **not carried**; no listing has a line for it.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M17): `Reuse` is carried: a node result seeded from the reuse memo (`session.rs:205-221`) through operators' `FileBuffers::seed`; dropping it is a later perf iteration. The pick above is withdrawn.]
 
 ## 12. outbound/language
 
@@ -222,7 +238,7 @@ Open: none.
 5. [accepted] Accept one `dyn` call per file and one per relation fill (nine languages in one run-time list)? **Yes**.
    Accepted 29 Nov (owner: accept all picks for now): one `dyn` call per file and one per relation fill is accepted (nine languages in one run-time list).
 6. [made] Project rows still cross one `dyn` call each. Made 28 Nov (owner: make it now): **keep `dyn RowWriter`**. Measured
-   at the gate: the warm and one-edit cells no more than +0.5% CPU against build 139.
+   at the gate: the warm and one-edit cells no worse in CPU than build 139 beyond their noise floor (gate-outcome.md).
 7. [made] May the language import the store (same layer, no loop)? Made 28 Nov (owner: make it now): **no longer asked**:
    the tree is a domain crate, so the language imports no outbound crate.
 8. [accepted] The nine languages import this crate alone, through 78 re-exports? **Yes**.
@@ -244,11 +260,13 @@ Open: none.
    **the maker is the table's `StoreFactory`, which `Stores` implements, injected at `new`** (PATTERN.md rule 3).
 5. [made] A language's file words are translated on every read today. Made 28 Nov (owner: make it now): **the `symbols`
    sheet's fix (the language writes the run's words)**, so the store drops the translation and never imports `symbols`.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M13): the store keeps build 139's translation: a lent Symbol column is translated into the run's numbers once per column through the word cache (`fact_view.rs`; `packet.rs:376-392`; perf row 39), and the language keeps its `FileWords`. The pick above is withdrawn.]
 6. [settled] The store imported `scheduler`'s `WorkerCount`, one outbound crate importing another. Settled 28 Nov (DI, bead
    .114): **no longer asked**: `worker` takes the table's `WorkerShare`, and the store imports `table` only.
 7. [measured] Every table line rests on the speed measurement. Measured at the gate: **instructions in this crate no more than
    +0.2% on fastapi and dagster against build 139** (variant C ran: -0.068% / -0.294%, marked invalid by its noise
    bound), with `pack`/`lend` inside the same image.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): with `pack` (build 139's `World::carry`), `renumber`, `answers` and `column_into` inside the same image; no `lend`. The pick above is withdrawn.]
 
 ## 14. outbound/cache
 
@@ -266,8 +284,8 @@ Open: none.
    Accepted 29 Nov (owner: accept all picks for now): records are plain bytes the cache frames; `lint` decides what they say; a test that the store holds findings and nothing else.
 5. [made] Confirm no file's cross-file contribution is kept (keeping them breaks the 2.48 MB size bar; not keeping them leaves
    one edit on Django at 475 ms against 177 ms). Made 28 Nov (owner: make it now): **confirm.** Measured at the
-   gate: one edit on Django no more than 2,481 ms against build 139's own 2,469 ms CPU (+0.5%; measured 28 Nov, stub-compile.md; the stage-3 bar is 177 ms; K measured 475 ms).
-6. [measured] The warm and one-edit runs on the small store plus decision 3. Measured at the gate: **Django warm rerun no more than 69.1 ms and one edit no more than 2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars).
+   gate: one edit on Django no worse than build 139's own 2,469 ms CPU beyond its noise floor (gate-outcome.md; measured 28 Nov, stub-compile.md; the stage-3 bar is 177 ms; K measured 475 ms).
+6. [measured] The warm and one-edit runs on the small store plus decision 3. Measured at the gate: **Django warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md) beyond their measured noise floor, build 139 re-measured in the same window (gate-outcome.md)** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars).
 
 ## 15. outbound/corpus
 
@@ -291,6 +309,7 @@ Open: none.
 ## 16. outbound/scheduler
 
 1. [settled] `on_owner` (the SDK's per-round owner thread). Settled by review B5: **dropped**; nothing calls it once lint keeps no live session.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M19): `on_owner` stays: lint reaches its thread-local session on the pool's owner thread, as build 139 does (inbound/lint decision 4). The pick above is withdrawn.]
 2. [accepted] The same 20-line "run these jobs, collect answers in order" helper is written three times today. Should it live
    here, public, as `spread`? **Yes**: one definition, and any change to how jobs are handed out lands in this crate.
    Accepted 29 Nov (owner: accept all picks for now): the "run these jobs, collect answers in order" helper lives here, public, as `spread`.
@@ -323,14 +342,15 @@ Open: none.
    Accepted 29 Nov (owner: accept all picks for now): a second call, `rows`, returns the finished table, with the memory budget passed to that call only.
 3. [made] Today an identical later call is answered from a short list of past answers: a second cache, whose hashing cost
    about 600 million instructions to reuse 205 of 46,831 calls. Made 28 Nov (owner: make it now): **drop it.** Measured
-   at the gate: the Tastemaker check at one and ten workers no more than 0.5% slower than build 139.
+   at the gate: the Tastemaker check at one and ten workers no slower than build 139 beyond its noise floor (gate-outcome.md; floor only: Tastemaker stays pinned, so it measures the old SDK).
 4. [accepted] What one call keeps for the next. **Kept answers live in the cache; lint privately keeps the last prepared rules
    and glob matchers behind a short lock.** No thread-local session, and nothing of it public.
    Accepted 29 Nov (owner: accept all picks for now): kept answers live in the cache; lint privately keeps the last prepared rules and glob matchers behind a short lock; no thread-local session.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M19): lint keeps its last `Programs`, `Screens` and glob matchers in a thread-local session reached on the pool's owner thread, as build 139's `SESSIONS` (`session/entry.rs:3-5`); what the session holds is smaller (decision 3 and the cache's decision 1); a lock with no owner thread is a later perf iteration. The pick above is withdrawn.]
 5. [accepted] Contracts lint no longer calls: `OpenUseCase` folds into lint, the row writer goes to the command line, the
    line/column helper to `execute`. **As listed; `OpenUseCase` needs your yes**, since a designed use case is folded.
    Accepted 29 Nov (owner: accept all picks for now): as listed: `OpenUseCase` folds into lint, the row writer goes to the command line, the line/column helper to `execute`.
-6. [measured] Warm reruns: build 139 answers a Django rerun in 68.8 ms CPU (measured 28 Nov, one worker; the stage-3 bar is 32 ms); the drafted cache measured 87 ms. Measured at the gate: **Django warm rerun no more than 69.1 ms and one edit no more than 2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars),
+6. [measured] Warm reruns: build 139 answers a Django rerun in 68.8 ms CPU (measured 28 Nov, one worker; the stage-3 bar is 32 ms); the drafted cache measured 87 ms. Measured at the gate: **Django warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md) beyond their measured noise floor, build 139 re-measured in the same window (gate-outcome.md)** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars),
    with the cache replaying cross-file answers; if either is slower, the sheets change, not the bar.
 7. [settled] The lint use case keeps its scan, receive and cross-file use cases generic against Tastemaker's `use-case-ports`; every other collaborator is an `Arc<dyn ..Port>`. Settled 28 Nov (DI, bead .114): **generic ports, per PATTERN.md** (rule 3, form B: one environment `LintUseCaseImpl<E: LintEnv>`; the store opener `St` goes, since the factory is injected into scan and cross-file). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112); perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it.
 

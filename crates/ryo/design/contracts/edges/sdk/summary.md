@@ -85,7 +85,7 @@ pub use ryo_ryoql::{RyoQlQuery, Attribution, ..}; pub use ryo_plan::RuleId; // .
 | The listing check | The built crate's generated public API must equal `api.txt` line for line (134 items). A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-sdk` and `nu-hex-sdk`; the `sdk` spec with a new re-export allowlist naming the 117 re-exports; `edges-apart` (the command line stops depending on the SDK). | pre-commit and CI |
 | Contract tests in the crate | The tip's 42 end-to-end lint tests with a real language, carried (one is the "on disk before it returns" gate); `query run`'s 3 tests carried; validate's 2 restated; main's 8 cache-directory-skip cases restored. New: a refused rule answered with validate's reason; stores opened with the workers actually active; `Send + Sync`; `lint(vec![])` does no work; no third method on `Linter`. | the crate's tests |
-| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse. | once, at the end of the build |
+| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md). | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
 

@@ -154,6 +154,9 @@ Unstated signatures, the 119 author-library lines among them, were settled as th
 - 177 ms is the old pinned binaries' one-edit cell, and 32 ms the stage-3 warm bar. Neither is build 139.
 - The gate lines now read "warm no more than 69.1 ms, one edit no more than 2,481 ms, against build 139's own figures,
   +0.5%". They name the stage-3 bars as bars.
+- 29 Nov (bead ryo-fmx3.1.13.23.4.135): the +0.5% column above is superseded. The gate now holds each cell to build
+  139 re-measured in the same window, beyond that cell's measured noise floor (gate-outcome.md). These three
+  repetitions give Django warm a 1.3% spread and one edit a 10.2% spread, at load 4.1-4.6.
 - Files changed:
   - outbound/cache: sheet.md decisions 5 and 6, summary.md 5 and 6.
   - application/project: sheet.md decision 6, summary.md 5.

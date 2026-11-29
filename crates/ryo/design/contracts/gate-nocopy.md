@@ -11,7 +11,7 @@ lands. Every figure is paired: the build under test and build 139 are measured i
 | # | Line | Bar | Workloads |
 |---|---|---|---|
 | G1 | instructions per crate (Callgrind exclusive Ir), and the whole program's total | no crate of at least **1%** of build 139's total on that bench (`std` excepted), and no total, more than **+0.2%** against build 139; a smaller crate is judged only inside the total | fastapi, dagster (Python), hono (TypeScript), ripgrep (Rust), root (Tastemaker on this repository) |
-| G2 | peak memory (maximum resident set) | no workload more than **+0.5%** against build 139, median of three passes | the nine benches of `window-nine.sh`; root through `tm-int/scripts/full.py`'s `heap` mode, once its paths move to `gate-paths.conf` (gate-repair.md, Known limits) |
+| G2 | peak memory (maximum resident set) | no workload worse than build 139 beyond its measured noise floor (gate-outcome.md; was +0.5% until 29 Nov), median of three passes | the nine benches of `window-nine.sh`; root through `tm-int/scripts/full.py`'s `heap` mode, once its paths move to `gate-paths.conf` (gate-repair.md, Known limits) |
 | G3 | allocator calls per bench, counted by Callgrind | no workload more than build 139's count **+0.5%** | as G1 |
 | G4 | no test-only code in a release image | 0 symbols matching `Crossings`, `CountingStore` or `CountingAllocator` in any image | the four images the gate builds (`tm`, `vec`, `vec_ts`, `vec_rust`) |
 
@@ -43,22 +43,33 @@ Build 139: `$REFERENCE_IMAGES` (`/workspaces/ryo-reference-images/2a207464c`, re
    each pass records its place as `<pass>/order`). Steps 3, 4 and G3 compare the **median of the passes per arm**, per crate,
    for the total and for allocator calls. An arm with another number of passes, or any pass on another CPU set, is refused (plant-7
    c, d). The rows of step 2 read pass 1. Two single passes of build 139 spread 0.109% in total, half the bar.
-2. Split: `MECH_PROJECT=<project> OUT_NAME=NOCOPY-SPLIT.md python3 one-engine/scripts/price-root-split.py <tag>`, with
-   `one-engine/scripts/crate-map.tsv` (default `PRICE_CRATE_MAP`). It assigns each function of both arms to a row, and build
-   139's library names also match their new ones (gate-repair.md section 6).
-3. Per crate: each new crate's exclusive Ir is the sum over functions whose path starts with its library (`ryo_store::`,
-   `ryo_operators::`, ...). Build 139's side is its functions mapped through `crate-map.tsv`. Script:
-   `PRICE_BY_CRATE=1 MECH_PROJECT=<project> python3 one-engine/scripts/price-root-split.py <tag>` (reads the same map; prints
-   `CRATE <name> b139= new= delta=` and `TOTAL ...`, writes `CRATE-SPLIT.md`, exits 1 on a breach). Its plant
-   (`ports/gate-plants/plant-7-nocopy.sh`) moves a function between two crates and sees both figures change.
+2. Split: `MECH_PROJECT=<project> OUT_NAME=NOCOPY-SPLIT.md python3 one-engine/scripts/price-root-split.py <tag>`. It assigns each
+   function of both arms to a row, and build 139's library names also match the new ones their files went to, read from the map of
+   step 3 (gate-repair.md section 6 and "crate map from the work orders").
+3. Per crate, by source file and line (bead ryo-fmx3.1.13.23.4.129). The map: `build/ports/stage2/contracts/checks/crate-map-from-moves.py`
+   reads every `moves.tsv` (gate-paths.conf `MOVES_ROOT`) and writes `CRATE_MAP_FROM_MOVES`: each build-139 source file, and each line
+   range where a work order splits a file, to its new crate (`(left behind)` for code the new tree does not carry), and each new crate's
+   folder. Rerun it whenever a `moves.tsv` changes: the map records a digest of the work orders and the script refuses a stale one.
+   Script: `PRICE_BY_CRATE=1 MECH_PROJECT=<project> python3 one-engine/scripts/price-root-split.py <tag>`. Each instruction of both
+   arms goes to the crate of its Callgrind source file (`fl=`, or the `fi=`/`fe=` of inlined code) and line. An instruction with no row
+   of its own (line 0; a line no row covers; another library's code inlined into a ryo function) goes with its function. A function
+   that is not ours (std, hashbrown, ...) keeps the first segment of its name. Prints `CRATE <name> b139= new= delta=` and `TOTAL ...`,
+   writes `CRATE-SPLIT.md`, exits 1 on a breach. Every new crate is judged on its own, with no groups. It refuses a trace with an
+   instruction on a line the map gives two crates.
+   - Check of the map: `PRICE_MAP_CHECK=1 MECH_PROJECT=<project> python3 one-engine/scripts/price-root-split.py <tag>`. For every
+     pass it prints the Ir of known files with no crate (`unplaced`) or two (`ambiguous`), and the totals of this mode and of the
+     earlier one. It lists the lines no row covers, which are holes in the work orders. It exits 1 on any unplaced or ambiguous Ir.
+     Its plant is `ports/gate-plants/plant-8-crate-map.sh`: a row giving 141 lines of `finish.rs` to a second crate. The check
+     counts the ambiguous Ir and exits 1, and the per-crate run refuses.
+   - `PRICE_CRATE_BY=names` is the earlier mode: crates by the first segment of the function's name, with old libraries grouped with
+     the new ones their files went to. That puts every engine crate in one group. Its plant is `plant-7-nocopy.sh` a.
    - Floor (PM decision, 28 Nov): the +0.2% bar applies to a crate, or group, that is at least 1% of build 139's total on that
      bench. A smaller one (rayon_core, crossbeam_*, thin_vec, ...) is listed `below floor` and judged only inside the total.
      Two passes of build 139 move such crates by up to 11% (thread scheduling).
    - `std` is judged only inside the total too (PM decision, 28 Nov): it is not our crate, and two passes of build 139 move it
      ±1.9% (build 139's `Environment::physical` keeps a path map whose comparisons depend on run order); the total bounds it.
-   - Known limit: a retired crate (executor, core, ...) that maps to several new crates joins them into one group, judged as a
-     whole (today every engine crate, 26 names). Its split is the rows of step 2, since its functions cannot be assigned by crate
-     name alone.
+   - `(left behind)` and `(unplaced by the work orders)` are judged only inside the total. The new tree has no left-behind code,
+     so the work that replaces it shows in the new crates that do it.
 4. Total: the `totals` line of both traces. The bar is the same +0.2%. The table spike's noise between two counts of one
    binary was 0.053% (spike-c.md), well inside it.
 

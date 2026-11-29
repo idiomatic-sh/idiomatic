@@ -664,6 +664,7 @@ ryoql call `ryo_relations::all()` directly and drop the two wrapper ports. A con
 caller: the language port (`LanguagePort::relations`, `supports`) is kept with its tested failure path, as the describe
 sheet keeps it and the language listing carries it; `CatalogPort` is the ryoql sheet's to keep (DOMAIN 28 Nov: removed; `CheckService<S, C: Catalog>`).
    Accepted 29 Nov (owner: accept all picks for now): the three ways callers use today are kept, written as the contract; the engine holds `Relation` values resolved once at load.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M8): the engine resolves `Relation` values at each worker's binding (execute's `open`), as build 139's `Run::catalog` caches them per run; resolving once at load is a later perf iteration. The pick above is withdrawn.]
 
 **4. Restore what 070d4a1275 deleted.**
 Example: `capability_relation` and its round-trip row; `is_declaring`, whose type `RelationDeclaring` is still

@@ -50,7 +50,7 @@ tracing event (`ryo::node_counters`); the scripts read them by name, so their na
 4. **Measuring costs no more than at build 139:** clocks are read per file and phase, never per step, and any digest
    is computed after the timed run.
 5. **The same answers:** the reference findings, pinned images and frozen pack are checked by digest before any
-   comparison, and the gate fails, never warns, on a changed answer or a cell more than 0.5% worse.
+   comparison, and the gate fails, never warns, on a changed answer or a cell worse than build 139 beyond its noise floor (gate-outcome.md).
 
 ## How it's enforced
 
@@ -60,7 +60,7 @@ tracing event (`ryo::node_counters`); the scripts read them by name, so their na
 | Tastemaker rules | `crate-benchmark`, `nu-hex-benchmark`, `crate-benchmark-contracts`, `nu-hex-benchmark-contracts`, `benchmark-collector`, `benchmark-doc-page`, `crate-layers`, `provider-imports`; the harness allowlist loses `values`. | pre-commit and CI |
 | Tests carried and added | Carried: the harness's 292 tests and 256 scenarios, `benchmark_contracts`' 32 and 26, the linter benches' 9 + 4 + 4 tests and 16,888 cases, the 294 Tastemaker cases, `image_sources`. Added: one smoke test that `vec` prints every `CHECK_SESSION live` key as a number; one planted failure per gate step that must turn it red; the lost Ruff bench tests restored where the behaviour still exists. | the crates' tests |
 | Asymptote locks | Keyed by tool and benchmark name, so a move keeps them; the run template is rewritten so `{lang}` still captures `python`. Three operations pointing at deleted tests are re-pointed, never deleted. A new lock holds the Python fill bench's `ns-per-element`, `ns-per-element-4n` and `growth-percent`. | every Asymptote run |
-| The gate against build 139 | Build 139's images (`/workspaces/ryo-reference-images/2a207464c/`) and the new tree's run in one quiet window; digests checked first; same findings on all twelve workloads; no cell more than 0.5% worse. Re-checked 28 Nov: build 139 is byte-equal to the reference findings on four restored Python corpora. | once, at the end of the build |
+| The gate against build 139 | Build 139's images (`/workspaces/ryo-reference-images/2a207464c/`) and the new tree's run in one quiet window; digests checked first; same findings on all twelve workloads; no cell worse than build 139 beyond its measured noise floor (gate-outcome.md). Re-checked 28 Nov: build 139 is byte-equal to the reference findings on four restored Python corpora. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
 

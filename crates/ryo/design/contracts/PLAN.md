@@ -782,7 +782,7 @@ change; at most 80 lines.
     scores unchanged at 12,770 / 2,644 / 1,015;
   - the whole bar table against the kept build-139 programs with `build/tm-int/scripts/window-nine.sh` (three
     passes, medians): total CPU, ten-worker wall, peak, warm rerun, one edit, start-up for Python, TypeScript and
-    Rust, store size; a cell more than 0.5% worse than build 139 fails;
+    Rust, store size; a cell worse than build 139 beyond its measured noise floor fails (gate-outcome.md: build 139 re-measured in the same window, NF from nf139; owner 29 Nov, bead ryo-fmx3.1.13.23.4.135);
   - instruction counts by crate with `price.py` and `price-root-split.py` on fastapi, ripgrep and the repository
     itself; more than 0.2% worse fails; this is also how a lost gain is traced to a crate;
   - every benchmark of sheet 22 runs and measures what it measured;
@@ -1507,9 +1507,9 @@ Each needs a line before anything is called done: carried by a crate above, repl
 | Old contract (build 133) | Proposed fate |
 |---|---|
 | `execution_runtime`: `EnginePort`, `OperatorsPort`, `QueryLanguagePort` | replaced: `lint` calls the use cases of 3.4 to 3.10 directly |
-| `execution_runtime`: `FactsPort` (spill), `PlanCodecPort`, `DigestPort`, `ObserverPort`, and its other ports | NOT READ YET; no home proposed |
-| `derived`: 6 traits (derived views) | NOT READ YET; no home proposed |
-| `core`: `OpenUseCase` | NOT READ YET |
+| `execution_runtime`: `FactsPort` (spill), `PlanCodecPort`, `DigestPort`, `ObserverPort`, and its other ports | NOT READ YET; no home proposed [changed: FACT 29 Nov: `FactsPort` is left behind with its shape kept as the store's (outbound/store moves.tsv, the FactsPort row); `DigestPort` is replaced by `ryo_cache::KeyWriter` (application/execute api.txt:171); `ObserverPort`'s per-step part is dropped and per-file counts kept (DECISIONS.md application/execute 7, accepted); `PlanCodecPort` exists only at build 133 (`f0219b3b3:crates/ryo/crates/engine/src/outbound/plan_codec/interface.rs`, read by `executor/src/finish/json_output.rs` and `executor/src/lower.rs` there) and has no ledger row, no moves row and no fate: owner question UNKNOWNS.md U-OWN-07; the ledger covers main's and the tip's traits only] |
+| `derived`: 6 traits (derived views) | NOT READ YET; no home proposed [changed: FACT 29 Nov: folded into closure, cycles, ordered_dfs and ordered_match (DECISIONS.md domain/operators 4, accepted)] |
+| `core`: `OpenUseCase` | NOT READ YET [changed: FACT 29 Nov: folds into lint (DECISIONS.md inbound/lint 5, accepted)] |
 | `core`: `LintStorePort`, `ReadStore` (8 methods), `OldRowBatch` | replaced by `CachePort` (3.13) |
 | `execution`: `MetadataUseCase` (24 methods at 133) | replaced by `OperatorsItem` (3.4) |
 | `matching`: `MatchingUseCase` (11 methods) | broken apart: regex and glob comparison into the operators' functions; path globs into `GlobsUseCase` (3.14) |

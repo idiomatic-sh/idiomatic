@@ -695,7 +695,7 @@ C) names beside rows 3 and 12. Why: the per-file walk crosses per column (5d); t
 request and per project file, for the four languages with project relations, not per source file of all nine, and is
 not measured. What we get with a change: the project rows gathered into columns inside the language and handed over
 through one `TableFill` per relation, as the fill is. **Made 28 Nov (owner: make it now):** keep `&mut dyn RowWriter` on the project path, as the tip (no perf row rests on
-it). Measured at the gate: the warm and one-edit cells (review B6) no more than +0.5% CPU against build 139; a
+it). Measured at the gate: the warm and one-edit cells (review B6) no worse in CPU than build 139 beyond their noise floor (gate-outcome.md); a
 miss is a perf bead on this path, not a choice left to the builder.
 
 **7. Same-layer import: the language contract imports the store** (review.md B10).
@@ -725,7 +725,7 @@ we get with (a): one per-file entry for the engine and the kit alike. **My pick:
   typescript override `stable_fields`, but `NumberedWalk::fields` always answers `Some` and the executor asks it first
   (`linked.rs:61`), so their override is never reached; whether the two lists are equal was not compared).
 - Whether the growth harness (`grown`) runs for every language, and so whether the key rule of 5e is held anywhere for
-  go, rust and typescript.
+  go, rust and typescript. FACT 29 Nov: it runs for python only: `grown` fixtures and the growth contract test exist in `languages/python` (src/fixtures/grown.rs, src/inbound/contracts/walk/contract_test/growth_test.rs, benchmarks/growth.toml) and in the language crate's own fixtures; go has none, rust and typescript name it only in a bench file and a rule query. So the 5e key rule is held nowhere for go, rust and typescript: their growth rows are bead .130's (tests carried) to add. [changed: FACT 29 Nov]
 - ADV: `FileRows` with a sink is now drafted (5a); its shape is not exercised (no language declares a named relation).
 - ADV: the 136 absent first names were matched by name only; owner renames (`CatalogRelation`, `Span`, `FieldId`,
   `Bits`, the SDK's aliases) are listed in api.txt 4b, and the 80-relation family is taken to cover the relation, row

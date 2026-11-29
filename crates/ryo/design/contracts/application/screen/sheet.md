@@ -495,6 +495,7 @@ Owner, 28 Nov: dependency injection "makes testing so much easier"; the store mu
 **Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 80 before, 66 after (28 USE CASES, 32 PORTS, 6 FACTORIES). 14 lines are listed private, each with its reason. USE CASES: the two use cases and their types; `Screens::asked_first` stays (execute calls it). PORTS: `ScreenFile`, which execute's per-file view implements, with what it names. Private: `NodeSet` (and `iter`, `occupancy`), `Occupancy`, `LocatedNodes`, `LocationColumn`, `ScreenScratch::absent`/`located` and `Screens::symbols`, which no use case reaches.
 
 ### 5n. Hot data stays in the store (NOCOPY 28 Nov, bead ryo-fmx3.1.13.23.4.116; PATTERN.md section 8)
+[changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M16): the screen reads a copy, as build 139 copies a relation's columns for it (`packet.columns` into `WitnessTables`, check_session/pairs.rs:281-297; reader_run/packet.rs:355-392: node cells stripped of the file number, closed terms interned); execute's per-file view writes that copy into a store table with `TableWrite::column` (cells the copy makes, so they end in the store) and `facts` lends its reader. The in-place read below is a later perf iteration]
 Owner, 28 Nov: hot data is never copied outside the store "bc we're DIing the store around"; "how can we promise this will actually
 be implemented like that". `ScreenFile::column_into(.., &mut Vec<CellWord>) -> Facts` copied each column of a filled relation into the
 screen's own `Vec`. It is now `facts(&self, Relation) -> Facts<Self::Reader<'_>>` with `type Reader<'r>: TableRead + Copy`: the screen
@@ -636,12 +637,14 @@ CROSSED: per file
    kept as `Screens::symbols()`, from which every worker of the language layers (symbols sheet, decision 2, option B;
    [ADV] execute's `open` must layer from it, adversarial-review.md, needs other sheets 2). **Recommend yes.**
    Accepted 29 Nov (owner: accept all picks for now): prepare once per language and share it across workers.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M14): prepared per worker at execute's `open`, its clause words bound into the worker's dictionary, as build 139's `Retained` per `ReaderState` (`check_session.rs:843-847`, `:904`; `pairs.rs:427-436`); one shared `Screens` is a later perf iteration. The pick above is withdrawn.]
 4. **One call per file, with fills through the port.** Example: today two screens run with the fill between them
    (`FileSummary::excludes` at `:1175`, the fill at `:1223`, `Checks::exclude` at `:1286`), and a two-step fill was
    tried and reverted (`1cfebbdfe3`, `d0b8ea76b6`). Why: two calls would make execute own the order of the screen's
    own steps. What we get: execute fills `Screens::asked_first` in one provider call, then calls `screen` once; any
    other relation is filled when the screen first asks for it through `facts` [NOCOPY 28 Nov; ADV: `column_into`]. **Recommend one call.**
    Accepted 29 Nov (owner: accept all picks for now): one `screen` call per file, fills on demand.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M15): two calls with execute's fill between them, as today: the contents screen (`check_session.rs:1175`), the fill (`:1223`), the checks screen (`:1286`); one call with fills on demand is a later perf iteration. The pick above is withdrawn.]
 5. **Rule applicability stays out.** Example: the tip skips accepted-syntax rules on a rejected file in the driver
    (`X/check_session.rs:1161-1171`) and reports them as skipped with a reason; main did it in `core`
    (`gate_rules`, `gating/service.rs:90`). Why: it is a property of the rule and the file's parse, reported to the

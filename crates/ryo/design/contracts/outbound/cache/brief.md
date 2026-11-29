@@ -28,11 +28,17 @@ SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv
    proofs carried by the edges/sdk, edges/cli, inbound/lint and Tastemaker work orders; they must also pass before this crate is done.
 5. PERF TO HOLD: perf rows 2 (store holds findings only: no plan, table or frontier block crosses), 10 (keys made only when keeps() is
    Keeps; one key per distinct rule text), 14 (read once, look-ups before any program is prepared; an unchanged keep writes nothing;
-   full scope hit replays the cross-file rules), 53 (K behind the use case). Gate cells: Django warm rerun no more than 69.1 ms and one
-   edit no more than 2,481 ms CPU against build 139's own 68.8 ms and 2,469 ms (window-warm.py, one worker, +0.5%); the Tastemaker
-   kept store no larger than build 139's and under the 2.48 MB bar's figure measured on K's form; warm cells on fastapi, pandas, dagster,
-   hono, vite, ripgrep, clap no worse than build 139 +0.5%; G1 instructions in ryo_cache no more than +0.2%; G3 allocator calls no more
-   than +0.5%.
+   full scope hit replays the cross-file rules), 53 (K behind the use case). Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
+   Gate cells: Django warm rerun and one edit no worse than build 139's own 68.8 ms and 2,469 ms CPU (window-warm.py, one
+   worker, stub-compile.md) beyond noise; the Tastemaker kept store no larger than build 139's 2,482,937 bytes beyond its byte
+   spread (floor only: the check measures the old SDK); warm, one-edit and store cells on fastapi, pandas, dagster, hono, vite,
+   ripgrep, clap at build 139 or better beyond noise; G1 instructions in ryo_cache no more than +0.2%; G3 allocator calls no
+   more than +0.5%.
+   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md, row 53, K at ba657e79b): store Django 305 MB -> 2.6 MB, pandas
+   390 MB -> 2.7 MB, fastapi 59 MB -> 0.84 MB; one edit Django 2,469 -> 475 ms, pandas 389 ms, fastapi 301 ms; warm fastapi
+   23 ms, pandas 51 ms; Django warm 68.8 ms at most (K measured 87 ms: section 5b' is owed). Best measured, not restored: the
+   5e10c3cbd store (0.69 MB Django) and one edit (154 ms), which replayed cross-file findings (decision 5).
 6. TASTEMAKER: crate-cache, nu-hex-cache, internal-package-allowlist (allowed-packages = []); the shared rules one-cache-one-engine and
    digest-not-stamp-alone as they are; the SDK spec's ryo::linter::Cache re-export unchanged.
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):

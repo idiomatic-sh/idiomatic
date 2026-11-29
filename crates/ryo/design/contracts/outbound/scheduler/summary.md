@@ -74,13 +74,14 @@ call per job (per file at most), and routing the proof of concept through the po
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-scheduler` and `nu-hex-scheduler` (both new); `port-takes-no-settings` with its scenario `scheduler-tells-its-worker-count`. | pre-commit and CI |
 | Contract tests in the crate | The contract (every job once, never more at once than workers) against both adapters, plus new rows: a nested `run` at 1, 2 and 10 workers, a worker stays on one thread, and the `Arc` form runs every job once. Adapter and fake tests (7 functions, 9 cases), 2 `spread` tests (job order, empty set), 3 `workers_to_start` cases. | `cargo test` |
-| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse; instructions in this crate no more than 0.2% worse. The core scheduler bench builds again. | once, at the end of the build |
+| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md); instructions in this crate no more than 0.2% worse. The core scheduler bench builds again. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
 
 ### Decided (owner, 29 Nov: "Accept all picks for now is good"; every pick below is accepted, the earlier made and settled ones as they were)
 
 1. `on_owner` (the SDK's per-round owner thread). Settled by review B5: **dropped**; nothing calls it once lint keeps no live session.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M19): `on_owner` stays: lint reaches its thread-local session on the pool's owner thread, as build 139 does (inbound/lint decision 4). The pick above is withdrawn.]
 2. The same 20-line "run these jobs, collect answers in order" helper is written three times today. Should it live
    here, public, as `spread`? **Yes**: one definition, and any change to how jobs are handed out lands in this crate.
    Accepted 29 Nov (owner: accept all picks for now): the "run these jobs, collect answers in order" helper lives here, public, as `spread`.

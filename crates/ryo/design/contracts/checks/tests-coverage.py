@@ -4,18 +4,22 @@ Read-only on the product repository; writes tests-coverage.tsv (rev, path, kind,
 crate folders and prints one line per failure (nothing when every test and every promise is accounted for).
 
 The tests are, at the perf tip 2a207464c under crates/ryo (`git grep`/`git show`, never a checkout):
-- every `#[test]` function (path and name; a name repeated in one file counts each time);
+- every `#[test]` function (path and name; a name repeated in one file counts each time), and every test binary that
+  runs without the harness (a `tests/*.rs` with its own `fn main`, named `main`);
 - every case table: a `const NAME: &[Case<..>]` table in a Rust file (its rows counted; the table is carried with the
   runners of its file) and every `cases.toml` row file (its `[[cases]]` rows counted);
 - every BDD scenario (`Scenario:` and `Scenario Outline:` lines of an `.feature` file);
 and every such test of a file the work orders (`moves.tsv`) restore from main f4ae3bd802 or build 133 f0219b3b3 (any
-change but left-behind).
+change but left-behind). The parsed corpora under tests/fixtures are inputs, not tests. A file at main or build 133 that
+the rows name in part is restored in part: the tests no row names stay at their revision ("not restored" in the tsv).
 
 They are compared with the union of every tests.tsv (the 21 crate folders, languages/ and benchmarks/). A row names a
 test by revision, source path and test name; the name may carry a `Scenario:` / `Scenario Outline:` prefix or an
-`item: ` prefix (the relation item tests). A row whose test name is `*` and whose path is a glob (`**` any depth, `*`
-within one name, `{a,b}` alternatives) accounts for every test of every file it matches (the row files); an explicit
-row overrides a glob.
+`item: ` prefix (the relation item tests), a module path (`a::b::succeeds`), several names (`x,y`, `x; y`, `m::{x, y}`)
+or a trailing note in parentheses; a case-table row's name or its subject function's name stands for its file's runner.
+A row whose test name ends in `*` accounts for every test of its file, and a row whose path is a glob (`**` any depth,
+`*` within one name, `{a,b}` alternatives) for every test of every file it matches (the row files); an explicit row
+overrides either.
 
 Failures:
 - a test no row accounts for, or two explicit rows account for (each test appears exactly once), or two globs claim;
@@ -23,9 +27,10 @@ Failures:
 - a `dropped` row that does not quote the owner (a `"..."` or a curly-quoted span in what_it_proves): the owner's rule
   is never to drop a test or contract on dead-code evidence, so a drop needs the owner's words;
 - a row at a revision that names a test that revision does not have (a stale or misspelt name);
-- a promise of a summary.md ("The contract: what it promises", one table row or bullet each) that no tests.tsv row of
-  that crate proves: the promise's `tests:` cell, when the table has one, or else a tests.tsv row of the crate whose
-  what_it_proves or test name cites the promise's id (`P3`, `[P3]`), is the proof."""
+- a promise of a summary.md (each numbered item of "The contract: what it promises", or of benchmarks' "The contract:
+  what each benchmark measures") that no tests.tsv row of that crate proves: a row proves promise N when its
+  what_it_proves cites it as `[promise N]` (or `[promises N, M]`); a summary whose first line is `DROPPED .. (owner:
+  "..")` promises nothing."""
 import collections, os, re, subprocess, sys
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -153,6 +158,8 @@ class Inventory:
         self.tables, self.scenarios, self.rows = [], collections.Counter(), 0
         if path.endswith(".rs"):
             self.runners.update(m.group(1) for m in TEST_FN.finditer(text))
+            if re.search(r"/tests/[^/]+\.rs$", path) and re.search(r"^fn main\(", text, re.M):
+                self.runners["main"] += 1  # a test binary of its own (harness = false): its main is the test
             self.tables = [(m.group(1), top_level_items(text, m.end())) for m in TABLE.finditer(text)]
             if self.tables:
                 self.cases.update(m.group(1) for m in CASE_NAME.finditer(text))
@@ -176,6 +183,8 @@ class Inventory:
                 return "case", candidate
             if candidate in self.fns:
                 return "fn", candidate
+        if set(self.runners) == {"main"}:
+            return "test", "main"  # a row naming a part of a test binary names the binary
         return None, name
 
 
@@ -346,24 +355,30 @@ for rev, path in files:
         record(rev, path, "table", table, count, [r for r, k, b in named if r is not None][:1])
 
 # ---- promises
+CITE = re.compile(r"\[promises? (\d+(?:,\s*\d+)*)\]")
 PROMISE_HEAD = re.compile(r"^#+\s*The contract: what\b.*$", re.M)
 for crate in FOLDERS:
     path = os.path.join(ROOT, crate, "summary.md")
     if not os.path.exists(path):
         continue
     text = open(path, encoding="utf-8").read()
+    if re.match(r"DROPPED .*owner: \"", text):
+        continue  # the owner dropped the crate: it promises nothing
     m = PROMISE_HEAD.search(text)
     if not m:
         fails.append(f"{crate}/summary.md: no `The contract: what ...` section")
         continue
     nxt = re.search(r"^#{1,%d}\s" % len(re.match(r"#+", text[m.start():]).group(0)), text[m.end():], re.M)
     body = text[m.end(): m.end() + nxt.start()] if nxt else text[m.end():]
-    crate_rows = [r for r in rows if r[0] == crate]
-    for pm in re.finditer(r"^\|\s*(P\d+[a-z]?)\s*\|(.*)$", body, re.M):
-        pid = pm.group(1)
-        cite = re.compile(r"(?<![A-Za-z0-9])\[?%s\]?(?![0-9a-z])" % pid)
-        if not any(cite.search(r[7]) or cite.search(r[4]) for r in crate_rows):
-            fails.append(f"{crate}/summary.md: promise {pid} has no tests.tsv row that proves it")
+    cited = set()
+    for r in rows:
+        if r[0] == crate:
+            for cm in CITE.finditer(r[7]):
+                cited.update(int(n) for n in re.findall(r"\d+", cm.group(1)))
+    for pm in re.finditer(r"^(\d+)\.\s+(.*)$", body, re.M):
+        number = int(pm.group(1))
+        if number not in cited:
+            fails.append(f"{crate}/summary.md: promise {number} ({pm.group(2)[:60]}) has no tests.tsv row that proves it")
 
 with open(os.path.join(ROOT, "tests-coverage.tsv"), "w", encoding="utf-8") as fh:
     fh.write("rev\tpath\tkind\ttest\trows\tsheet\tfate\n")

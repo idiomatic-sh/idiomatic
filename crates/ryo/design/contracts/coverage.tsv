@@ -1585,12 +1585,12 @@ crates/ryo/crates/executor/src/check_session/replay/stored.rs	outbound/cache	lef
 crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs	outbound/cache,outbound/corpus	left-behind+rewritten
 crates/ryo/crates/executor/src/check_session/replay/stored/shards.rs	outbound/cache	left-behind
 crates/ryo/crates/executor/src/check_session/report_slots.rs	application/execute,inbound/lint	rewritten
-crates/ryo/crates/executor/src/check_session/shared.rs	domain/plan	left-behind
+crates/ryo/crates/executor/src/check_session/shared.rs	domain/plan	rewritten
 crates/ryo/crates/executor/src/check_session/source.rs	application/project,outbound/language	left-behind
 crates/ryo/crates/executor/src/check_session/stored_block.rs	application/project	left-behind
 crates/ryo/crates/executor/src/check_session/worker.rs	application/execute,application/project,inbound/lint	left-behind+rewritten
 crates/ryo/crates/executor/src/finish.rs	domain/operators,domain/programs,domain/symbols,domain/table,domain/tree,outbound/store	left-behind+rewritten+signature
-crates/ryo/crates/executor/src/finish/answer.rs	application/execute,domain/symbols	left-behind+path-only+rewritten
+crates/ryo/crates/executor/src/finish/answer.rs	application/execute,domain/symbols	path-only+rewritten
 crates/ryo/crates/executor/src/finish/answer/report.rs	application/execute	rewritten
 crates/ryo/crates/executor/src/finish/antijoin_kernel.rs	domain/operators	rewritten
 crates/ryo/crates/executor/src/finish/band.rs	domain/operators	rewritten
@@ -1633,7 +1633,7 @@ crates/ryo/crates/executor/src/finish/session.rs	application/execute,application
 crates/ryo/crates/executor/src/finish/session/certificate.rs	application/execute	rewritten
 crates/ryo/crates/executor/src/finish/session/contribution.rs	application/execute	left-behind+rewritten
 crates/ryo/crates/executor/src/finish/session/demand.rs	application/execute,domain/plan	left-behind+rewritten
-crates/ryo/crates/executor/src/finish/session/reuse.rs	application/project	left-behind
+crates/ryo/crates/executor/src/finish/session/reuse.rs	application/project	rewritten
 crates/ryo/crates/executor/src/finish/set_ops.rs	domain/operators	rewritten
 crates/ryo/crates/executor/src/finish/subject_scope.rs	domain/operators	rewritten
 crates/ryo/crates/executor/src/finish/symbol_predicate.rs	domain/operators	rewritten

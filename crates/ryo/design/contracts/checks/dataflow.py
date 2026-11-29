@@ -1,0 +1,728 @@
+#!/usr/bin/env python3
+"""dataflow.py [CONTRACTS_DIR]: the interface DAG of the drafted crates (bead ryo-fmx3.1.13.23.4.132).
+
+Owner, 29 Nov: "we're going to need to create a DAG of every single interface. we need to prove the data flow before we
+commit." Re-runnable: it reads every api.txt (USE CASES, PORTS and FACTORIES; never NO LONGER PUBLIC) through the stub
+generator's parser (checks/stub-workspace.py), so a listing that the stub check reads is a listing this check reads.
+
+Nodes: every use-case trait (an edge's USE CASES functions are its entries), port trait, environment trait (`<Name>Env`),
+factory (a FACTORIES function, or the `new` of a type that implements an interface) and adapter (a type a listed `impl`
+or a factory's `-> impl` makes implement an interface; a crate's private implementations, named on an `IMPLEMENTS`
+comment line of its listing, are one node `<lib> (private)`).
+Edges: `calls` (a method's parameter, an associated type's bound or a held field names another interface), `implements`
+(an adapter or a factory's opaque answer implements an interface), `builds` (a factory makes an adapter; an edge's
+composition calls a factory: the compositions are checks/dataflow_paths.py's, the ones the composition probe type-checks),
+`extends` (a supertrait); each `calls` edge carries `passes <Type>`: the crate types on the callee's signatures.
+Writes dataflow.dot and dataflow.mmd (one subgraph per namespace) and dataflow.md (the readable DAG and the three paths).
+Fails on: a cycle between crates or between interfaces; an interface with no implementation; a use case no edge reaches;
+a type consumed with no producer upstream; hot data (cells, columns, readers, the tree, a table handle) crossing outside
+table/store/tree except at the named points (gate-nocopy.md: pack/lend for cross-file, findings decoded at the end, the
+cache written to disk); a path step (checks/dataflow_paths.py) whose call or type is not on the listing."""
+import os, re, sys, importlib.util, collections
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(HERE)
+
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    argv, sys.argv = sys.argv, [path, ROOT]
+    try: spec.loader.exec_module(mod)
+    finally: sys.argv = argv
+    return mod
+
+sw = load_module("stub_workspace", os.path.join(HERE, "stub-workspace.py"))
+paths = load_module("dataflow_paths", os.path.join(HERE, "dataflow_paths.py"))
+
+# ------------------------------------------------------------------ parse (the stub generator's passes, lines kept)
+_LINE = [0]
+_orig_add_fn = sw.add_fn
+def _add_fn(c, rest, const, cur, n):
+    _LINE[0] = n; _orig_add_fn(c, rest, const, cur, n)
+sw.add_fn = _add_fn
+_orig_method_init = sw.Method.__init__
+def _method_init(self, *a, **k):
+    _orig_method_init(self, *a, **k); self.line = _LINE[0]
+sw.Method.__init__ = _method_init
+
+crates, bylib = sw.load()
+sw.BYLIB = bylib
+for c in crates:
+    c._last_enum = None
+    sw.first_pass(c)
+for c in crates:
+    for d in c.defs.values():
+        if d.kind == "trait": sw.TRAITS[(c.lib, d.name)] = d
+for c in crates:
+    sw.second_pass(c, bylib)
+for c in crates:
+    sw.REEXPORT[c.lib] = {}
+    for ui, (mod, target, alias) in enumerate(c.uses):
+        if not mod: sw.REEXPORT[c.lib][(alias or target.rstrip("!").split("::")[-1])] = target.rstrip("!")
+    for d in c.defs.values(): sw.REEXPORT[c.lib].setdefault(d.name, d.path)
+
+def sections(listing):
+    """line number -> section name (USE CASES, PORTS, FACTORIES), or None outside them"""
+    out, cur = {}, None
+    for n, raw in enumerate(open(listing, errors="replace"), 1):
+        if raw.startswith("# USE CASES"): cur = "USE CASES"
+        elif raw.startswith("# PORTS"): cur = "PORTS"
+        elif raw.startswith("# FACTORIES"): cur = "FACTORIES"
+        elif raw.startswith("# NO LONGER PUBLIC"): cur = None
+        out[n] = cur
+    return out
+
+SECTION = {c.listing: sections(c.listing) for c in crates}
+def sec(c, n): return SECTION[c.listing].get(n)
+
+NAMESPACE = lambda c: c.folder.split("/")[0]
+SHORT = {c.lib: (c.folder.split("/")[-1] if c.folder != "languages" else c.lib[4:]) for c in crates}
+EDGES = {"ryo", "ryo_cli"}
+DOMAIN_LIBS = {c.lib for c in crates if NAMESPACE(c) == "domain"}
+LANG_LIBS = {c.lib for c in crates if c.folder == "languages"}
+
+# ------------------------------------------------------------------ resolution of names in signatures
+TYPE_RE = re.compile(r"\b(ryo_[a-z_]+|ryo)::((?:[A-Za-z_][A-Za-z0-9_]*::)*[A-Za-z_][A-Za-z0-9_]*)")
+
+def resolve(lib, rest):
+    """(lib, rest-of-path) -> (crate, Def) of a definition, following root re-exports; or None"""
+    if lib not in bylib: return None
+    c = bylib[lib]
+    full = f"{lib}::{rest}"
+    if full in c.defs: return c, c.defs[full]
+    name = rest.split("::")[-1]
+    if not name[:1].isupper(): return None
+    tgt = sw.REEXPORT.get(lib, {}).get(name)
+    if tgt and tgt.split("::")[0] != lib and tgt.split("::")[0] in bylib:
+        return resolve(tgt.split("::")[0], tgt.split("::", 1)[1])
+    cands = c.byname.get(name, [])
+    if len(cands) == 1: return c, cands[0]
+    for d in cands:
+        if d.path.endswith(rest): return c, d
+    if cands: return c, cands[0]
+    for mod, target, alias in c.uses:   # a module re-export (`pub use ryo::linter::LintRequest = ryo_lint::LintRequest`)
+        if (alias or target.split("::")[-1]) == name and target.split("::")[0] in bylib and target.split("::")[0] != lib:
+            return resolve(target.split("::")[0], target.split("::", 1)[1])
+    return None
+
+def names_in(text):
+    """every (crate, Def) named in a signature text, in order, once"""
+    out, seen = [], set()
+    for m in TYPE_RE.finditer(text or ""):
+        r = resolve(m.group(1), m.group(2))
+        if r and r[1].path not in seen:
+            seen.add(r[1].path); out.append(r)
+    return out
+
+def traits_in(text): return [(c, d) for c, d in names_in(text) if d.kind == "trait"]
+def types_in(text): return [(c, d) for c, d in names_in(text) if d.kind in ("struct", "enum", "union")]
+
+# ------------------------------------------------------------------ nodes
+class Node:
+    def __init__(s, nid, kind, crate, label, line=0):
+        s.id, s.kind, s.crate, s.label, s.line = nid, kind, crate, label, line
+NODES = {}
+def node(nid, kind, crate, label, line=0):
+    if nid not in NODES: NODES[nid] = Node(nid, kind, crate, label, line)
+    return NODES[nid]
+
+TRAIT_DEF = {}   # trait path -> (crate, Def)
+for c in crates:
+    for d in c.defs.values():
+        if d.kind != "trait": continue
+        s = sec(c, d.line)
+        if s is None: continue
+        if d.name.endswith("Env"): kind = "env"
+        elif s == "PORTS": kind = "port"
+        elif NAMESPACE(c) == "domain": kind = "interface"
+        else: kind = "use case"
+        if s == "FACTORIES" and kind != "env": kind = "port"
+        node(d.path, kind, c, d.name, d.line); TRAIT_DEF[d.path] = (c, d)
+
+STD_TRAITS = set(sw.STD_METHODS) | {"From", "TryFrom", "Iterator", "IntoIterator", "Fn", "FnMut", "FnOnce", "Layer",
+                                    "Subscriber", "AsRef", "Ord", "PartialOrd", "Error"}
+def is_interface(trait_text):
+    r = names_in(trait_text)
+    return r[0][1].path if r and r[0][1].kind == "trait" and r[0][1].path in NODES else None
+
+EDGE_LIST = []   # (src, dst, kind, passes)
+def edge(src, dst, kind, passes=()):
+    if src == dst: return
+    EDGE_LIST.append((src, dst, kind, tuple(passes)))
+
+# a crate's private body: one node `<lib> (private)` per crate. It implements what the listing's `IMPLEMENTS` comment lines
+# name (execute's PlanInputs, Resources, ScreenFile) and calls what its `# ryo_x::{..}` use lines and `CALLS` comment
+# lines name; each adapter of the crate reaches it (the body is what the adapter runs).
+PRIVATE_IMPLS = collections.defaultdict(set)
+PRIVATE_CALLS = collections.defaultdict(set)
+for c in crates:
+    lines = open(c.listing, errors="replace").read().split("\n")
+    libs = [c.lib]
+    for i, raw in enumerate(lines):
+        if not raw.startswith("#"): continue
+        for word, store in (("IMPLEMENTS", PRIVATE_IMPLS), ("CALLS", PRIVATE_CALLS)):
+            if word not in raw: continue
+            text = raw + " " + (lines[i + 1] if i + 1 < len(lines) and lines[i + 1].startswith("#") and word not in lines[i + 1] else "")
+            text = text.split(word, 1)[1]
+            for m in re.finditer(r"`([^`]+)`", text):
+                for cc, d in traits_in(m.group(1).replace("<language>", c.lib[4:])):
+                    if d.path in NODES and cc.lib != c.lib or (word == "IMPLEMENTS" and d.path in NODES): store[c.lib].add(d.path)
+        um = re.match(r"^#\s+(ryo_[a-z_]+)::(\{[^}]*\}|[A-Za-z_:]+)", raw)
+        if um and um.group(1) != c.lib and um.group(1) in bylib:
+            body = um.group(2).strip("{}")
+            for name in [x.strip() for x in body.split(",")]:
+                r = resolve(um.group(1), name)
+                if r and r[1].kind == "trait" and r[1].path in NODES: PRIVATE_CALLS[c.lib].add(r[1].path)
+for lib in sorted(set(PRIVATE_IMPLS) | set(PRIVATE_CALLS)):
+    pid = f"{lib} (private)"
+    node(pid, "adapter", bylib[lib], f"{SHORT[lib]} body")
+    for t in sorted(PRIVATE_IMPLS.get(lib, ())): edge(pid, t, "implements")
+    for t in sorted(PRIVATE_CALLS.get(lib, ())): edge(pid, t, "calls", ["private use"])
+
+# adapters: listed impls of an interface trait
+def adapter_id(c, self_ty):
+    base = re.match(sw.PATH_RE, self_ty)
+    base = base.group(0) if base else self_ty
+    if base.startswith("std::") or base.startswith("&") or base in ("Box",): return None
+    r = resolve(base.split("::")[0], base.split("::", 1)[1]) if "::" in base else None
+    return r[1].path if r else base
+
+IMPLS = []   # (crate, Impl, trait path, adapter id)
+for c in crates:
+    for im in c.impls:
+        if not im.trait: continue
+        t = is_interface(im.trait)
+        if t is None: continue
+        if re.match(r"^(std::boxed::Box|Box|&)", im.self_ty.strip()) or im.self_ty.strip().startswith("&"):
+            continue   # a forwarding impl is not an implementation
+        a = adapter_id(c, im.self_ty)
+        if a is None: continue
+        node(a, "adapter", c, a.split("::")[-1], im.line)
+        IMPLS.append((c, im, t, a))
+        edge(a, t, "implements")
+        if f"{c.lib} (private)" in NODES and a != f"{c.lib} (private)": edge(a, f"{c.lib} (private)", "calls", ["body"])
+
+# factories: FACTORIES functions, and the `new` of an adapter in any section
+FACTORY = {}   # node id -> (crate, Method, owner Def or None)
+def method_owner_of(c, m):
+    for d in c.defs.values():
+        if m in d.inherent: return d
+    return None
+for c in crates:
+    for mod, item in c.free:
+        if isinstance(item, sw.Method) and sec(c, item.line) == "FACTORIES":
+            fid = f"{c.lib}::{'::'.join(mod + [item.name]) if mod else item.name}"
+            node(fid, "factory", c, ("::".join(mod[-1:] + [item.name])) + "()", item.line); FACTORY[fid] = (c, item, None)
+    for d in c.defs.values():
+        for m in d.inherent:
+            s = sec(c, m.line)
+            if s == "FACTORIES" or (m.name == "new" and d.path in NODES and NODES[d.path].kind == "adapter"):
+                fid = f"{d.path}::{m.name}"
+                node(fid, "factory", c, f"{d.name}::{m.name}()", m.line); FACTORY[fid] = (c, m, d)
+    if c.lib in EDGES:   # an edge's USE CASES functions are its entries
+        for mod, item in c.free:
+            if isinstance(item, sw.Method) and sec(c, item.line) == "USE CASES":
+                eid = f"{c.lib}::{'::'.join(mod + [item.name])}"
+                node(eid, "entry", c, "::".join(mod[-1:] + [item.name]) + "()", item.line); FACTORY[eid] = (c, item, None)
+        for d in c.defs.values():
+            for m in d.inherent:
+                if sec(c, m.line) == "USE CASES":
+                    eid = f"{d.path}::{m.name}"
+                    node(eid, "entry", c, f"{d.name}::{m.name}()", m.line); FACTORY[eid] = (c, m, d)
+
+# ------------------------------------------------------------------ edges
+def sig_text(m): return " ".join([m.gen or "", " ".join(m.params), m.ret or "", m.where or ""])
+def param_text(m): return " ".join([m.gen or "", " ".join(m.params), m.where or ""])
+
+def held_traits(c, text, depth=0, seen=None):
+    """traits named in `text`, directly or through the public fields of the crate types it names (two levels)"""
+    seen = seen if seen is not None else set()
+    out = [d.path for _, d in traits_in(text) if d.path in NODES]
+    if depth >= 2: return out
+    for cc, d in types_in(text):
+        if d.path in seen: continue
+        seen.add(d.path)
+        inner = d.body + " " + " ".join(t for _, t in d.fields) + " " + " ".join(p for _, p in d.variants)
+        out += held_traits(cc, inner, depth + 1, seen)
+    return out
+
+def own_types(text):
+    return [d.path for _, d in types_in(text)]
+
+# trait -> trait: method parameters (and bounds), associated-type bounds, supertraits
+for tp, (c, d) in TRAIT_DEF.items():
+    for m in d.methods:
+        for t in held_traits(c, param_text(m)):
+            edge(tp, t, "calls", own_types(param_text(m)))
+        for t in [x.path for _, x in traits_in(m.ret) if x.path in NODES]:
+            edge(tp, t, "calls", own_types(m.ret))       # a lent handle (`-> Box<dyn NumberedReader>`)
+    for name, gen, bounds, where in d.assoc:
+        for t in [x.path for _, x in traits_in(bounds + " " + where) if x.path in NODES]:
+            edge(tp, t, "calls", [name])
+    for sup in sw.split_top(d.bounds, "+") if d.bounds else []:
+        for cc, x in traits_in(sup):
+            if x.path in NODES: edge(tp, x.path, "extends")
+        if "::" not in sup and re.fullmatch(r"[A-Z]\w*", sup.strip()):   # a supertrait written bare: the crate's own
+            r = resolve(c.lib, sup.strip())
+            if r and r[1].path in NODES: edge(tp, r[1].path, "extends")
+
+# adapter -> trait: what an impl's generics and where clause bound (the collaborators it holds)
+for c, im, t, a in IMPLS:
+    for x in held_traits(c, (im.gen or "") + " " + (im.where or "") + " " + im.self_ty):
+        if x != t: edge(a, x, "calls", ["held"])
+
+# factory -> adapter (builds) and factory -> trait (implements, for `-> impl Trait`); the built adapter holds what
+# the factory takes
+for fid, (c, m, owner) in FACTORY.items():
+    if NODES[fid].kind == "entry": continue
+    built = None
+    if owner is not None and m.ret.strip() in ("Self", owner.name) or (owner is not None and owner.path in NODES and m.name == "new"):
+        built = owner.path
+    else:
+        rs = [d.path for _, d in names_in(m.ret)]
+        if rs and rs[0] in NODES and NODES[rs[0]].kind == "adapter": built = rs[0]
+        elif rs and m.ret.strip().startswith(("ryo", "Result")):
+            for _, d in names_in(m.ret):
+                if d.kind != "trait":
+                    a = node(d.path, "adapter" if d.path in NODES and NODES[d.path].kind == "adapter" else "value", bylib[d.path.split("::")[0]], d.name)
+                    built = d.path; break
+    imp = re.match(r"^impl\s+(.+)$", m.ret.strip())
+    if imp:
+        for b in sw.split_top(imp.group(1), "+"):
+            t = is_interface(b.strip())
+            if t: edge(fid, t, "implements")
+    if built and built in NODES:
+        edge(fid, built, "builds")
+    holder = built if built in NODES else fid
+    for x in held_traits(c, param_text(m)):
+        edge(holder, x, "calls", own_types(param_text(m)) or ["held"])
+    if owner is not None:
+        # a held field of the built struct (LintPorts, ValidatePorts) names the ports the adapter calls
+        for cc, d in types_in(" ".join(m.params)):
+            inner = d.body + " " + " ".join(t for _, t in d.fields)
+            for x in held_traits(cc, inner):
+                edge(holder, x, "calls", [d.name])
+
+# entries: the traits their parameters name (`WorkerPool::over(Arc<dyn SchedulerPort>, ..)`)
+for fid, (c, m, owner) in FACTORY.items():
+    if NODES[fid].kind != "entry": continue
+    for x in held_traits(c, param_text(m)):
+        edge(fid, x, "calls", own_types(param_text(m)))
+
+# an edge's compositions (checks/dataflow_paths.py: the wiring the probe type-checks): entry -> factory, entry -> use case
+COMPOSED_CALLS = []
+for entry, used in paths.COMPOSITIONS.items():
+    if entry not in NODES:
+        COMPOSED_CALLS.append(("missing entry", entry)); continue
+    for u in used:
+        if u in NODES:
+            edge(entry, u, "builds" if NODES[u].kind == "factory" else "calls", ["composition"])
+        else:
+            COMPOSED_CALLS.append((entry, u))
+
+# ------------------------------------------------------------------ checks
+FAILS = []
+def fail(kind, text): FAILS.append((kind, text))
+
+for entry, u in COMPOSED_CALLS:
+    fail("composition", f"{entry}: composes `{u}`, which no listing offers as a factory or interface")
+
+# 1. cycles: between crates (the IMPORTS lines and the edges' crates) and between interfaces
+def find_cycles(adj):
+    out, state, stack = [], {}, []
+    def visit(n):
+        state[n] = 1; stack.append(n)
+        for m in sorted(adj.get(n, ())):
+            if state.get(m) == 1: out.append(stack[stack.index(m):] + [m])
+            elif m not in state: visit(m)
+        stack.pop(); state[n] = 2
+    sys.setrecursionlimit(10000)
+    for n in sorted(adj):
+        if n not in state: visit(n)
+    return out
+
+imports = {c.lib: {d.lib for d in c.deps} for c in crates}
+for cyc in find_cycles(imports): fail("cycle", "crates (IMPORTS): " + " -> ".join(SHORT[x] for x in cyc))
+iadj = collections.defaultdict(set)
+for s, d, k, _ in EDGE_LIST:
+    if k in ("calls", "extends") and NODES[s].kind != "adapter": iadj[s].add(d)
+for cyc in find_cycles(iadj): fail("cycle", "interfaces: " + " -> ".join(NODES[x].label for x in cyc))
+# an edge between crates against the IMPORTS line (a node may name only what its crate imports)
+def closure(lib, seen=None):
+    seen = seen if seen is not None else set()
+    for d in imports.get(lib, ()):
+        if d not in seen: seen.add(d); closure(d, seen)
+    return seen
+CLOSURE = {c.lib: closure(c.lib) | {c.lib} for c in crates}
+for s, d, k, _ in EDGE_LIST:
+    if k == "builds" and NODES[s].kind == "entry": continue
+    ls, ld = NODES[s].crate.lib, NODES[d].crate.lib
+    if ld not in CLOSURE[ls] and not (ls in LANG_LIBS and ld in CLOSURE["ryo_language"]):
+        fail("cycle", f"{NODES[s].label} ({SHORT[ls]}) {k} {NODES[d].label} ({SHORT[ld]}), which {SHORT[ls]} does not import")
+
+# 2. every interface implemented: a listed impl, a factory's `-> impl`, a private IMPLEMENTS line, or a subtrait's impl
+implemented = {d for s, d, k, _ in EDGE_LIST if k == "implements"}
+changed = True
+while changed:
+    changed = False
+    for s, d, k, _ in EDGE_LIST:
+        if k == "extends" and s in implemented and d not in implemented:
+            implemented.add(d); changed = True
+for tp, (c, d) in TRAIT_DEF.items():
+    if NODES[tp].kind == "env": continue          # an environment is implemented by the edge's marker type
+    if tp in implemented: continue
+    if "sealed::Sealed" in (d.bounds or "") or d.name in ("Term",): pass
+    fail("unimplemented", f"{SHORT[c.lib]}: `{d.name}` ({NODES[tp].kind}, api.txt:{d.line}) has no implementation on any listing (no impl line, no `-> impl`, no IMPLEMENTS line)")
+
+# 3. every use case reached by an edge: a path of edges from an entry (an edge's USE CASES)
+adj = collections.defaultdict(set)
+for s, d, k, _ in EDGE_LIST:
+    adj[s].add(d)
+    if k == "implements": adj[d].add(s)         # reaching an interface reaches its implementations' collaborators
+reached, todo = set(), [n for n in NODES if NODES[n].kind == "entry"]
+while todo:
+    n = todo.pop()
+    if n in reached: continue
+    reached.add(n); todo += list(adj[n])
+for nid, n in NODES.items():
+    if n.kind in ("use case", "interface", "port") and nid not in reached:
+        fail("unreached", f"{SHORT[n.crate.lib]}: `{n.label}` ({n.kind}, api.txt:{n.line}) is reached by no edge from an entry of the SDK or the command line")
+
+# 4. every consumed type has a producer upstream
+def expand(text, depth=0, seen=None):
+    """the text of a signature with the bodies of the crate types it names, recursively (fields and variants)"""
+    seen = seen if seen is not None else set()
+    out = text
+    if depth > 6: return out
+    for cc, d in types_in(text):
+        if d.path in seen: continue
+        seen.add(d.path)
+        inner = d.body + " " + " ".join(t for _, t in d.fields) + " " + " ".join(v + " " + p for v, p in d.variants)
+        out += " " + expand(inner, depth + 1, seen)
+    return out
+
+def made_by_callee(m):
+    """types a call hands back other than by its answer: an out-parameter (`&mut Vec<T>`) or a closure's argument
+    (`impl FnMut(&mut ShapeKey)`, `&mut dyn FnMut(NumberedFile<'_>, ..)`)"""
+    out = []
+    text = " ".join(m.params) + " " + (m.gen or "") + " " + (m.where or "")
+    for mm in re.finditer(r"&mut\s+Vec<", text):
+        e = sw.balanced(text, mm.end() - 1)
+        out += [d.path for _, d in types_in(expand(text[mm.end() - 1:e]))]
+    for mm in re.finditer(r"\bFn(?:Mut|Once)?\(", text):
+        e = sw.balanced(text, mm.end() - 1)
+        out += [d.path for _, d in types_in(expand(text[mm.end() - 1:e]))]
+    return out
+
+def produced_types():
+    prod = collections.defaultdict(set)    # type path -> libs that produce it
+    for c in crates:
+        for d in c.defs.values():
+            if d.kind == "enum" and d.variants: prod[d.path].add(c.lib)
+            if d.kind == "struct":
+                inner = d.body[1:-1].strip() if d.body else ""
+                if d.body.startswith("(") and all(x.strip().startswith("pub ") for x in sw.split_top(inner)) and inner: prod[d.path].add(c.lib)
+                if d.body.startswith("{") and inner and inner != ".." and all(x.strip().startswith("pub ") for x in sw.split_top(inner)): prod[d.path].add(c.lib)
+            if "Default" in (d.attrs or ""): prod[d.path].add(c.lib)
+            for m in d.methods + d.inherent:
+                for x in made_by_callee(m): prod[x].add(c.lib)
+            for m in d.inherent + d.methods:
+                for _, x in names_in(expand(m.ret)): prod[x.path].add(c.lib)
+                if m.ret.strip() in ("Self", d.name) or re.search(r"\bSelf\b", m.ret): prod[d.path].add(c.lib)
+        for mod, item in c.free:
+            if isinstance(item, sw.Method):
+                for _, x in names_in(expand(item.ret)): prod[x.path].add(c.lib)
+        for im in c.impls:
+            tn = re.match(sw.PATH_RE, im.trait).group(0).split("::")[-1] if im.trait else ""
+            if tn in ("From", "TryFrom", "Default", "Clone"):
+                for _, x in names_in(im.self_ty): prod[x.path].add(c.lib)
+            for m in im.methods:
+                for _, x in names_in(expand(m.ret)): prod[x.path].add(c.lib)
+            for name, gen, ty in im.assoc:
+                for _, x in names_in(ty): prod[x.path].add(c.lib)
+    return prod
+PRODUCED = produced_types()
+callers = collections.defaultdict(set)
+for s, d, k, _ in EDGE_LIST:
+    if k in ("calls", "builds"): callers[d].add(NODES[s].crate.lib)
+def consumed_by(nid):
+    """the crate types a node's methods take"""
+    if nid in TRAIT_DEF:
+        c, d = TRAIT_DEF[nid]
+        return c, [(m, " ".join(m.params)) for m in d.methods]
+    if nid in FACTORY:
+        c, m, _ = FACTORY[nid]
+        return c, [(m, " ".join(m.params))]
+    return None, []
+for nid in NODES:
+    c, ms = consumed_by(nid)
+    if c is None: continue
+    for m, text in ms:
+        for tc, t in types_in(text):
+            libs = PRODUCED.get(t.path, set())
+            if not libs and tc.lib not in (callers[nid] or {c.lib}):
+                fail("no producer", f"{SHORT[c.lib]}: `{NODES[nid].label}::{m.name}` takes `{t.name}` ({SHORT[tc.lib]}), which nothing listed makes (no public fields, no variants, no constructor, no call answers it)")
+                continue
+            # the caller must be able to make it: a public producer in a crate a caller imports, or the defining crate
+            # itself being a caller (its private code makes it); with no caller, the implementer's crate
+            up = callers[nid] or {c.lib}
+            if not any(l in CLOSURE.get(u, set()) for l in libs for u in up) and tc.lib not in up:
+                fail("no producer", f"{SHORT[c.lib]}: `{NODES[nid].label}::{m.name}` takes `{t.name}` ({SHORT[tc.lib]}), made only in {sorted(SHORT[l] for l in libs) or 'nothing public'}, which no caller ({sorted(SHORT[u] for u in up)}) can reach")
+
+# 5. hot data stays in the store (PATTERN.md section 8; gate-nocopy.md)
+HOT_HOME = {"ryo_table", "ryo_store", "ryo_tree"}
+WORKER = HOT_HOME | {"ryo_relations", "ryo_operators", "ryo_language", "ryo_screen", "ryo_execute", "ryo_cross_file", "ryo_lint"} | LANG_LIBS
+HOT_NAMES = {"CellWord", "TableRead", "ColumnRead", "TableWrite", "TableFill", "Tables", "StoreFactory", "WorkerTable",
+             "WorkerReader", "WorkerColumn", "WorkerWriter", "PackedTable", "Store", "FileTree", "FileTreeWriter",
+             "TreeRead", "TreeWrite"}
+HANDLE_RE = re.compile(r"\b(?:S|Self|Self::Store|E::Store|F::Store)::Table\b|<[^<>]*as\s+ryo_table::(?:Tables|StoreFactory)>::Table\b|\bryo_store::WorkerTable\b")
+OWNED_CELLS_RE = re.compile(r"(?:Vec|Box)<\s*\[?\s*ryo_table::(?:tables::types::)?CellWord")
+STORE_PARAM_RE = re.compile(r"&mut\s+(?:S\b|Self::Store\b|ryo_execute::ScanScratch|ryo_operators::FileBuffers|ryo_store::Store\b)|&mut\s+self")
+# the named points where a table handle may move without its store in the same signature (per-worker hand-overs that
+# meet the same store again before anything leaves the worker)
+NAMED_HANDLE_POINTS = {
+    "ryo_execute::CrossFileSink::rows": "per-worker sink: the handle stays on the worker until `ReceiveUseCase::receive` packs it with the same scratch",
+}
+REPORT_ROOTS = []   # the types an inbound use case or an edge answers: must be plain data (findings decoded at the end)
+
+def hot_in(text):
+    return sorted({d.name for _, d in names_in(text) if d.name in HOT_NAMES and d.path.split("::")[0] in HOT_HOME})
+
+def every_signature():
+    for c in crates:
+        for d in c.defs.values():
+            s = sec(c, d.line)
+            if s is None: continue
+            for m in d.methods + d.inherent:
+                if sec(c, m.line) is None: continue
+                yield c, f"{d.name}::{m.name}", m, d
+            fields = d.body + " " + " ".join(t for _, t in d.fields) + " " + " ".join(p for _, p in d.variants)
+            if fields.strip(): yield c, d.name, None, d
+        for mod, item in c.free:
+            if isinstance(item, sw.Method) and sec(c, item.line) is not None:
+                yield c, item.name, item, None
+        for im in c.impls:
+            for m in im.methods:
+                if sec(c, m.line) is not None: yield c, f"{im.self_ty.split('::')[-1]}::{m.name}", m, None
+
+for c, where, m, d in every_signature():
+    text = sig_text(m) if m is not None else (d.body + " " + " ".join(t for _, t in d.fields) + " " + " ".join(p for _, p in d.variants) + " " + d.gen)
+    if c.lib not in {"ryo_table", "ryo_store"} and OWNED_CELLS_RE.search(text):
+        fail("hot data", f"{SHORT[c.lib]}: `{where}` names an owned list of cells outside table and store")
+    if c.lib not in WORKER:
+        h = hot_in(text)
+        if h: fail("hot data", f"{SHORT[c.lib]}: `{where}` names {', '.join(h)}: hot data outside the worker's crates (only the store, table and tree own it; the worker's crates borrow it)")
+    if m is not None and c.lib not in HOT_HOME:
+        key = f"{c.lib}::{where}"
+        if key in NAMED_HANDLE_POINTS: continue
+        ins = HANDLE_RE.search(expand(" ".join(m.params)))
+        outs = HANDLE_RE.search(expand(m.ret or ""))
+        if (ins or outs) and not STORE_PARAM_RE.search(" ".join(m.params)):
+            what = "answers" if outs else "takes"
+            fail("hot data", f"{SHORT[c.lib]}: `{where}` {what} a table handle (`{(outs or ins).group(0)}`) with no store or scratch beside it: the store that made it is not the caller's (cross a worker or a call only packed: `Tables::pack`/`lend`)")
+# the reports an inbound use case or an edge answers are plain data
+for nid, n in NODES.items():
+    if n.crate.lib not in {"ryo_lint", "ryo_validate", "ryo", "ryo_cli"}: continue
+    if n.kind not in ("use case", "entry"): continue
+    ms = TRAIT_DEF[nid][1].methods if nid in TRAIT_DEF else [FACTORY[nid][1]] if nid in FACTORY else []
+    for m in ms:
+        h = hot_in(expand(m.ret or ""))
+        if h or HANDLE_RE.search(expand(m.ret or "")):
+            fail("hot data", f"{SHORT[n.crate.lib]}: `{n.label}::{m.name}` answers {', '.join(h) or 'a table handle'}: findings must be decoded before they leave (gate-nocopy.md)")
+
+# 6. the path steps name calls and types that are on the listings
+def method_index():
+    idx = collections.defaultdict(list)    # "Owner::method" and "path::fn" -> [(crate, Method)]
+    for c in crates:
+        for d in c.defs.values():
+            for m in d.methods + d.inherent:
+                idx[f"{d.name}::{m.name}"].append((c, m)); idx[f"{d.path}::{m.name}"].append((c, m))
+        for mod, item in c.free:
+            if isinstance(item, sw.Method):
+                idx[f"{c.lib}::{'::'.join(mod + [item.name])}"].append((c, item))
+                idx["::".join(mod[-1:] + [item.name])].append((c, item))
+        for im in c.impls:
+            base = re.match(sw.PATH_RE, im.self_ty)
+            sname = base.group(0).split("::")[-1] if base else ""
+            tname = re.match(sw.PATH_RE, im.trait).group(0).split("::")[-1] if im.trait else ""
+            for m in im.methods:
+                idx[f"{sname}::{m.name}"].append((c, m))
+                if tname: idx[f"{tname}::{m.name}"].append((c, m))
+            conv = re.search(r"\b(From|TryFrom)<(.*)>$", im.trait or "")
+            if conv:   # a conversion the listing names by its impl line: `X::from(A)`, `X::try_from(A)`
+                name = "from" if conv.group(1) == "From" else "try_from"
+                pseudo = sw.Method(name, "", [conv.group(2)], im.self_ty, "")
+                idx[f"{sname}::{name}"].append((c, pseudo))
+                for alias_c in crates:   # the SDK's re-exported name (`ryo::linter::RuleId`)
+                    for mod, target, alias in alias_c.uses:
+                        if target.split("::")[-1] == sname: idx[f"{alias or sname}::{name}"].append((c, pseudo))
+    return idx
+MIDX = method_index()
+IMPL_OF = collections.defaultdict(set)   # a type's short name -> the interfaces it implements (a concrete in a generic's place)
+for c, im, t, a in IMPLS: IMPL_OF[a.split("::")[-1]].add(t.split("::")[-1])
+STEP_FAILS = 0
+for pname, p in paths.PATHS.items():
+    for i, st in enumerate(p["steps"], 1):
+        call = st["call"]
+        if call.startswith("(") or call == "-": continue
+        key = re.sub(r"\(.*$", "", call).strip()
+        if key.split("::")[-1] not in paths.PROBE:
+            fail("path", f"path {pname} step {i}: `{call}` is not called in the composition probe (checks/dataflow_paths.py PROBE)")
+        hits = MIDX.get(key, [])
+        if not hits:
+            fail("path", f"path {pname} step {i}: `{call}` is on no listing"); continue
+        idents = set()
+        carried = re.sub(r"\s\([^()]*(?:\([^()]*\)[^()]*)*\)", "", st["type"])   # a parenthesis is prose, not the carried type
+        for tick in re.findall(r"`([^`]+)`", carried):
+            idents |= {w for w in re.findall(r"(?<![:\w])([A-Z][A-Za-z0-9]*)\b(?!::[a-z])", tick)}
+        texts = " ".join(sig_text(m) + " " + expand(sig_text(m)) for _, m in hits)
+        for _, t in traits_in(texts):   # a bound's own bounds: an environment's collaborators, an associated type's traits
+            texts += " " + " ".join(b + " " + w for _, _, b, w in t.assoc) + " " + (t.bounds or "")
+        named = set(re.findall(r"\b[A-Z][A-Za-z0-9]*\b", texts))
+        for ident in sorted(idents):
+            if ident in named or ident == key.split("::")[0] or IMPL_OF.get(ident, set()) & named: continue
+            if not re.search(r"\b" + re.escape(ident) + r"\b", texts):
+                fail("path", f"path {pname} step {i}: `{call}` does not carry `{ident}` on its listing")
+
+# ------------------------------------------------------------------ outputs
+def dedup_edges():
+    out = collections.OrderedDict()
+    for s, d, k, ps in EDGE_LIST:
+        key = (s, d, k)
+        if key not in out: out[key] = []
+        for p in ps:
+            if p not in out[key]: out[key].append(p)
+    return out
+EDGES_D = dedup_edges()
+
+def short_type(p): return p.split("::")[-1]
+def passes_of(dst):
+    """the crate types on the callee's signatures: what flows on a call into it"""
+    if dst in TRAIT_DEF:
+        c, d = TRAIT_DEF[dst]
+        ts = []
+        for m in d.methods:
+            for _, x in types_in(sig_text(m)):
+                if x.name not in ts: ts.append(x.name)
+        return ts
+    return []
+
+NS_ORDER = ["edges", "inbound", "application", "outbound", "languages", "domain"]
+def mid(nid): return "n" + format(abs(hash(nid)) % (10 ** 10), "d")
+IDS = {nid: f"n{i}" for i, nid in enumerate(sorted(NODES))}
+SHAPE = {"use case": "box", "interface": "box", "port": "component", "env": "hexagon", "factory": "ellipse",
+         "entry": "doubleoctagon", "adapter": "note", "value": "note"}
+def write_dot(path):
+    out = ["digraph dataflow {", '  rankdir=LR; node [fontname="Helvetica", fontsize=10]; edge [fontname="Helvetica", fontsize=8];']
+    for ns in NS_ORDER:
+        libs = [c.lib for c in crates if NAMESPACE(c) == ns]
+        out.append(f'  subgraph "cluster_{ns}" {{ label="{ns}";')
+        for lib in libs:
+            members = [n for n in NODES.values() if n.crate.lib == lib]
+            if not members: continue
+            out.append(f'    subgraph "cluster_{lib}" {{ label="{SHORT[lib]}";')
+            for n in sorted(members, key=lambda x: x.id):
+                out.append(f'      {IDS[n.id]} [label="{n.label}\\n<{n.kind}>", shape={SHAPE[n.kind]}, tooltip="{n.id}"];')
+            out.append("    }")
+        out.append("  }")
+    for (s, d, k), ps in EDGES_D.items():
+        lab = k
+        if k == "calls":
+            pt = passes_of(d)[:4]
+            if pt: lab += "\\npasses " + ", ".join(pt) + (" .." if len(passes_of(d)) > 4 else "")
+        style = {"implements": "dashed", "builds": "bold", "extends": "dotted"}.get(k, "solid")
+        out.append(f'  {IDS[s]} -> {IDS[d]} [label="{lab}", style={style}];')
+    out.append("}")
+    open(path, "w").write("\n".join(out) + "\n")
+
+def mermaid(keep=None, crate_level=False):
+    lines = ["flowchart LR"]
+    if crate_level:
+        cedges = collections.Counter()
+        for (s, d, k), _ in EDGES_D.items():
+            a, b = NODES[s].crate.lib, NODES[d].crate.lib
+            if a != b and k in ("calls", "implements", "builds"): cedges[(a, b, k)] += 1
+        for ns in NS_ORDER:
+            libs = [c.lib for c in crates if NAMESPACE(c) == ns and (ns != "languages" or c.lib == "ryo_python")]
+            lines.append(f"  subgraph {ns}")
+            for lib in libs:
+                lab = SHORT[lib] if lib != "ryo_python" else "python (one of nine)"
+                lines.append(f'    {lib}["{lab}"]')
+            lines.append("  end")
+        for (a, b, k), n in sorted(cedges.items()):
+            if (a in LANG_LIBS and a != "ryo_python") or (b in LANG_LIBS and b != "ryo_python"): continue
+            arrow = {"calls": "-->", "implements": "-.->", "builds": "==>"}[k]
+            lines.append(f'  {a} {arrow}|{k} {n}| {b}')
+        return "\n".join(lines)
+    shown = {nid for nid in NODES if keep is None or keep(NODES[nid])}
+    for ns in NS_ORDER:
+        libs = [c.lib for c in crates if NAMESPACE(c) == ns]
+        body = []
+        for lib in libs:
+            members = [n for n in NODES.values() if n.crate.lib == lib and n.id in shown]
+            if not members: continue
+            body.append(f'    subgraph {lib}["{SHORT[lib]}"]')
+            for n in sorted(members, key=lambda x: x.id):
+                l, r = {"use case": ("[", "]"), "interface": ("[", "]"), "port": ("[/", "/]"), "env": ("{{", "}}"),
+                        "factory": ("([", "])"), "entry": ("[[", "]]"), "adapter": ("[(", ")]"), "value": ("[(", ")]")}[n.kind]
+                body.append(f'      {IDS[n.id]}{l}"{n.label}"{r}')
+            body.append("    end")
+        if body:
+            lines.append(f"  subgraph {ns}"); lines += body; lines.append("  end")
+    for (s, d, k), ps in EDGES_D.items():
+        if s not in shown or d not in shown: continue
+        arrow = {"calls": "-->", "implements": "-.->", "builds": "==>", "extends": "-.-"}[k]
+        lab = k
+        if k == "calls":
+            pt = passes_of(d)[:3]
+            if pt: lab = "passes " + ", ".join(pt)
+        lines.append(f'  {IDS[s]} {arrow}|"{lab}"| {IDS[d]}')
+    return "\n".join(lines)
+
+def path_table(p):
+    rows = ["| # | from | to | call | type | once per | hand-off |", "|---|---|---|---|---|---|---|"]
+    for i, st in enumerate(p["steps"], 1):
+        rows.append(f"| {i} | {st['from']} | {st['to']} | `{st['call']}` | {st['type']} | {st['once']} | {st['own']} |")
+    return "\n".join(rows)
+
+def write_md(path, counts):
+    keep = lambda n: n.kind in ("use case", "port", "env", "entry") and n.crate.lib not in LANG_LIBS
+    parts = [paths.MD_HEAD.strip(), "",
+             "## 1. The DAG",
+             "",
+             f"Generated by `checks/dataflow.py` from the {len(crates)} crates' api.txt listings: {counts}. The full interface graph "
+             "(every use case, port, environment, factory and adapter, each `calls` edge labelled with the types it passes) is "
+             "`dataflow.dot` and `dataflow.mmd`. Below, first the crates (each arrow counts the interface edges between two crates), "
+             "then the use cases, ports and environments of the engine crates with the calls between them.",
+             "", "### 1a. Crates", "", "```mermaid", mermaid(crate_level=True), "```", "",
+             "### 1b. Use cases, ports and environments", "",
+             "Square: use case or domain interface; slanted: port; hexagon: environment; double: an edge's entry. "
+             "A label names the first types the call passes.", "",
+             "```mermaid", mermaid(keep=keep), "```", ""]
+    for key, title in (("a", "2. Path (a)"), ("b", "3. Path (b)"), ("c", "4. Path (c)")):
+        p = paths.PATHS[key]
+        parts += [f"## {title}: {p['title']}", "", p["intro"].strip(), "", path_table(p), ""]
+        if p.get("notes"): parts += [p["notes"].strip(), ""]
+    parts += [paths.MD_TAIL.strip(), "", "| # | where | defect | found by | fix | |", "|---|---|---|---|---|---|"]
+    for d in paths.DEFECTS:
+        parts.append("| " + " | ".join(x.replace("|", "\\|") for x in d) + " |")
+    parts.append("")
+    parts += ["## Checks (this run)", "", "| check | result |", "|---|---|"]
+    kinds = ["composition", "cycle", "unimplemented", "unreached", "no producer", "hot data", "path"]
+    for k in kinds:
+        n = sum(1 for kk, _ in FAILS if kk == k)
+        parts.append(f"| {k} | {'pass' if n == 0 else str(n) + ' failures'} |")
+    if FAILS:
+        parts += ["", "Failures:", ""] + [f"- {k}: {t}" for k, t in FAILS]
+    open(path, "w").write("\n".join(parts) + "\n")
+
+kinds = collections.Counter(n.kind for n in NODES.values())
+ekinds = collections.Counter(k for (_, _, k) in EDGES_D)
+counts = (", ".join(f"{v} {k}{'s' if v != 1 else ''}" for k, v in sorted(kinds.items())) + "; " +
+          ", ".join(f"{v} {k}" for k, v in sorted(ekinds.items())) + " edges")
+write_dot(os.path.join(ROOT, "dataflow.dot"))
+open(os.path.join(ROOT, "dataflow.mmd"), "w").write(mermaid() + "\n")
+write_md(os.path.join(ROOT, "dataflow.md"), counts)
+for k, t in FAILS: print(f"{k}: {t}")
+print(f"dataflow: {len(NODES)} nodes ({counts}); {len(FAILS)} failures", file=sys.stderr)
+sys.exit(1 if FAILS else 0)

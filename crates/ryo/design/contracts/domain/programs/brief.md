@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M8 binding and the reader-plan merge run per worker at execute's `open` (decision 2); M9 plans split per query and lowered per catalog (decisions 3, 7); M10 language facts asked at `open` (decision 5); M11 producers carried with their text (decision 4). Each is stated in the sheet's decision (its MOVE line) and the listing.
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
@@ -19,7 +20,7 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
    f4ae3bd802 crates/ryo/crates/execution/{compile_rules use_case_test.rs 99-135, rule_compilation service_test.rs 40-174,
               compile_rules and prepare acceptance.feature, tests/boundary_contract/compiled_rules/test.rs}
                                                                        -> load/{service_test.rs, acceptance.feature}   restored-main (restated)
-   LEFT BEHIND check_session.rs 951-991 (per-worker re-bind and ReaderPlan re-merge); refusal.rs 73 (Planned); plan_load.rs 19-95
+   MOVED check_session.rs 951-991 (per-worker bind and ReaderPlan merge) to execute's `open` (M8); refusal.rs 73 (Planned); plan_load.rs 19-95
                (from_typed: plan's logical + operators' prepare); sdk_request.rs 13-77 (producer texts copied in); B133 LoadError and
                load fixtures; B133 test module files. Not here: lower.rs is ryoql's and plan's; batch.rs 149-204 is plan's (the cut);
                requirements and reader_declaration are application/screen's; the file half of Bound is application/execute's.
@@ -44,9 +45,14 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
    group-of-two threshold), 13 (parked 89d13a19e: Programs Send + Sync, bound once at load, no per-worker bind; ten-worker
    preparation 1.637 s -> 0.351 s), 25 (in process, no encoded plan), 32 and 41 (prepare inside load, built complete), 49
    (Programs fixed, screen computes requirements once per load and language); 46 and 48 lost (the load contract restored; no plan
-   cache, decision 1). Gate cells: start-up (Python 74 ms bar, 296 ms today; TypeScript, Rust) and the ten-worker wall and one-edit
-   cells no worse than build 139; G1 instructions in ryo_programs and the total no more than +0.2% (fastapi, dagster, hono, ripgrep,
-   root); G2 peak no more than +0.5%; G3, G4 hold.
+   cache, decision 1). Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
+   Gate cells: start-up (Python 317.9 ms at build 139; best measured 74 ms; TypeScript, Rust), the ten-worker wall and one-edit
+   cells at build 139 or better beyond noise; G1 instructions in ryo_programs and the total no more than +0.2% (fastapi, dagster,
+   hono, ripgrep, root); G2 peak at build 139 or better beyond noise; G3, G4 hold.
+   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): the double admission removed (bead ryo-fmx3.1.13.19; RUF100's
+   re-lowering 64 ms and the empty epoch 19 ms: Python start-up about 235 ms, estimate); the frozen prepared set shared by every
+   worker (row 13: fastapi prep 1.637 -> 0.351 CPU-s at ten workers, ten-worker wall targets 0.276 / 0.842 / 1.090 / 1.668 s).
 6. TASTEMAKER (tm-entries.md): crate-programs, domain-programs (contracts = [], item-trait = []), internal-package-allowlist (table,
    symbols, relations, operators, ryoql, plan), static-domain-interfaces, env-beside-struct (LoadEnv in load/service.rs),
    no-cell-copies, crate-layers (programs above plan, below language and scheduler).
@@ -55,10 +61,10 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
    cargo test -p idiomatic-sh-ryo-programs    (the rows of tests.tsv whose destination is in this crate pass, by name; none ignored; the compile_fail doctest fails to compile)
    cargo tree -p idiomatic-sh-ryo-programs --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u    prints exactly operators, plan, programs, relations, ryoql, symbols, table
    git grep -n -E 'OnceLock|Mutex|RefCell|Rc<' -- crates/ryo/crates/domain/idiomatic-sh-ryo-programs/src    prints nothing
-   git grep -n -E 'check_session::(Program|Schedule|bind|Bound)|ReaderPlan|from_typed|prepare_rules|prepared_rule' -- crates/ryo    prints nothing
+   git grep -n -E 'check_session::(Program|Schedule|bind|Bound)|from_typed|prepare_rules|prepared_rule' -- crates/ryo    prints nothing
    tm check crates/ryo    passes the section 6 entries with no new violation
    gate-nocopy.md G1 (ryo_programs row), G2 print PASS; start-up and the ten-worker wall within build 139
-8. DO NOT: add a public item that is not in api.txt; cache plans across calls; bind per worker or per visit; split the one plan per
+8. DO NOT: add a public item that is not in api.txt; cache plans across calls; bind once at load for every worker (M8: per worker, at `open`); merge the split plans anywhere but `open` (M9) or split the one plan per
    rule or merge plans per reader; copy a producer's text into an observing rule; give load an error type; import language; hold
    Parse, Lower or Prepare as `dyn`.
 

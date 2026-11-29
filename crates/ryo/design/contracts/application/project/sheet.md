@@ -736,6 +736,7 @@ CROSSED: per file
    before its spike. Made 28 Nov: no spill adapter is built (store decision 3). ADV: no longer optional: `receive` and `run` are
    drafted with `S::Table: Send + Sync`, and without a store that meets it the multi-worker path does not compile.
    Accepted 29 Nov (owner: accept all picks for now): a carried table crosses workers as a finished table frozen read-only, read by any worker with no copy; no spill adapter is built.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): a carried table leaves the worker as build 139 carries it: `Tables::pack` is `World::carry` (`frontier.rs:304-405`), once per file per crossing at `CrossFileSink::rows`, into `S::Packed`, the tip's `population::Block`; the coordinator re-numbers each worker's blocks once (`Tables::renumber`, the tip's `CarriedBlock::receive`; `World::receive`, `frontier.rs:498-555`), and cross-file kernels read the joined blocks in place (`Population`); no `lend`. A frozen read-only table any worker reads is a later perf iteration. The pick above is withdrawn.]
 3. **No carried row crosses the cache; on a full scope hit the cross-file phase is not entered** (reworded by review
    B6). Example: `world.restore_frontier(slot, parts)` (`stored.rs:1160`) refills `World` from the kept store; those
    blocks are 48.9 of fastapi's 53 MB store. Why: perf row 53 (findings only: fastapi 840 KB store, 23 ms warm) keeps
@@ -763,8 +764,7 @@ CROSSED: per file
 6. **Measure before agreeing (review B6).** Example: the warm and one-edit cells of the bar table on ba657e79b (K) plus
    the cache sheet's decision 3, against build 139 (Django warm 68.8 ms, one edit 2,469 ms CPU, measured 28 Nov; stage-3 bars 32 ms and 177 ms; K 475 ms). Why: aim 1, every
    cell at build 139 or better; decision 3 above and the cache's decision 3 are unmeasured. What we get: the owner
-   agrees this sheet and the cache sheet on figures, not on a claim. **Recommend (the review's): measure both cells.** Measured at the gate: Django warm rerun no more than 69.1 ms and one edit
-   no more than 2,481 ms (build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%), with the cache's decision 3; a check, not a choice (STUB 28 Nov: not the stage-3 bars 32 ms and 177 ms).
+   agrees this sheet and the cache sheet on figures, not on a claim. **Recommend (the review's): measure both cells.** Measured at the gate: Django warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md) beyond their noise floor (gate-outcome.md), with the cache's decision 3; a check, not a choice (STUB 28 Nov: not the stage-3 bars 32 ms and 177 ms).
 7. **Same-layer imports (review B10).** Example: `impl ryo_execute::CrossFileSink<S> for FileHandover` and
    `impl ryo_execute::ProjectTables<S> for ProjectPopulation` import application/execute; PLAN section 4 lets
    application import domain and outbound only, `check-graph.py` lets application import application. Why: one type
@@ -789,6 +789,7 @@ CROSSED: per file
    `RunPhase::AfterLastFile(AdmittedSubjects)`). Pick:
    **not carried** (system-review.md O4). Made 28 Nov (owner: make it now): `Reuse` is not on any listing; nothing of
    it is built.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M17): `Reuse` is carried: a node result seeded from the reuse memo (`session.rs:205-221`) through operators' `FileBuffers::seed`; dropping it is a later perf iteration. The pick above is withdrawn.]
 
 ## 11. Not checked
 - Nothing was compiled or run. The draft's signatures are not type-checked: `ProjectPopulation<'a>` borrowing both

@@ -93,7 +93,7 @@ impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) 
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-project` and `nu-hex-project` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
 | Contract tests in the crate | Restated from main: 35 boundary tests, the hand-over release cases (8 + 3 rows), withheld-input refusals (3 rows), the cross-file service tests (11) and budget tests (3), 8 compile-fail checks. Carried from the tip: 3 tests (release after last reader; a file's slice equals what `run` reads; the per-file route). One acceptance feature (1 test, 2 scenarios). Still to write: a shared contract test with planted bugs, and a peak-memory test. | `cargo test` |
-| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse; the cross-file memory gains (peak 9,488 → 1,874 MiB; dagster 1,245 → 477 MiB) kept. | once, at the end of the build |
+| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md); the cross-file memory gains (peak 9,488 → 1,874 MiB; dagster 1,245 → 477 MiB) kept. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
 
@@ -104,6 +104,7 @@ impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) 
    Accepted 29 Nov (owner: accept all picks for now): the crate is renamed `cross_file`: package `idiomatic-sh-ryo-cross_file`, library `ryo_cross_file`; its trait is already `CrossFileUseCase`.
 2. How a carried table crosses workers. **A finished table frozen read-only, which any worker reads with no copy**; no spill adapter is built (store decision 3).
    Accepted 29 Nov (owner: accept all picks for now): a carried table crosses workers as a finished table frozen read-only, read by any worker with no copy; no spill adapter is built.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): a carried table leaves the worker as build 139 carries it: `Tables::pack` is `World::carry` (`frontier.rs:304-405`), once per file per crossing at `CrossFileSink::rows`, into `S::Packed`, the tip's `population::Block`; the coordinator re-numbers each worker's blocks once (`Tables::renumber`, the tip's `CarriedBlock::receive`; `World::receive`, `frontier.rs:498-555`), and cross-file kernels read the joined blocks in place (`Population`); no `lend`. A frozen read-only table any worker reads is a later perf iteration. The pick above is withdrawn.]
 3. Carried rows are never kept between runs; on an unchanged rerun the last cross-file answers are replayed and this
    phase is not entered. **Yes, as reworded.** Measured at the gate (decision 5).
 4. The disk lookups for the project (today's `Environment`, `Authority`) **move to the corpus crate**, offered as the
@@ -112,8 +113,7 @@ impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) 
 5. Main's per-rule memory budget guard has no caller at the tip. **Restore it** as `CrossFileRun.budget`; a refused rule
    answers "over budget".
    Accepted 29 Nov (owner: accept all picks for now): main's per-rule memory budget guard is restored as `CrossFileRun.budget`; a refused rule answers "over budget".
-6. The warm and one-edit runs. Measured at the gate: **Django warm rerun no more than 69.1 ms and one edit no more than
-   2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars), this sheet and the cache's together.
+6. The warm and one-edit runs. Measured at the gate: **Django warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md) beyond their measured noise floor, build 139 re-measured in the same window (gate-outcome.md)** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars), this sheet and the cache's together.
 7. `project` imports `execute`, a crate in the same layer. **Allow same-layer imports when there is no loop**, written
    into the plan.
    Accepted 29 Nov (owner: accept all picks for now): same-layer imports are allowed when there is no loop (`project` imports `execute`), written into the plan.
@@ -122,6 +122,7 @@ impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) 
    Accepted 29 Nov (owner: accept all picks for now): `run` works out a cross-file finding's line and column from the bytes each file was read with, using the locate code shared with execute.
 9. The tip's reuse of one rule's intermediate result in another (no measured gain of its own): Made 28 Nov (owner:
    make it now): **not carried**; no listing has a line for it.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M17): `Reuse` is carried: a node result seeded from the reuse memo (`session.rs:205-221`) through operators' `FileBuffers::seed`; dropping it is a later perf iteration. The pick above is withdrawn.]
 
 ## Callers to update
 

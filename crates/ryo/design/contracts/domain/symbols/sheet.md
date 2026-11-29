@@ -478,6 +478,7 @@ CROSSED: per cell
    exactly this. What we get with B: no copy per worker, the numbers of the shared plan valid everywhere, one
    pattern already live and tested (10 case rows). Width stays `u32` (the tip's). **Recommend B.**
    Accepted 29 Nov (owner: accept all picks for now): one frozen dictionary read by every worker, plus a small layer per worker; no per-worker snapshot copy.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M12): each worker's dictionary is its own, seeded with the declared words (the empty word, the links, the public words) as build 139's `World::declare_words` and `reader::public_words` do (`check_session/project.rs:291-298`; `check_session.rs:883-893`), its words past that prefix re-interned by the coordinator in path order (`frontier.rs:498-529`); a frozen base with a layer per worker is a later perf iteration. The pick above is withdrawn.]
 3. **One dictionary for the languages and the run.** Example: `packet.rs:108-116` translates each file's `FileWords`
    codes into run numbers through `Run::sym`, and `base_word_sym` caches the base. Why: one definition per concept;
    the two have the same shape (frozen base + additions) and differ only in lifetime, which `clear` covers.
@@ -491,9 +492,9 @@ CROSSED: per cell
    per-file one, unmeasured. (B) the language keeps `FileWords`/`CellWord` as its own type and execute translates as
    today (`packet.rs:108-116`); this crate's items serve the run only. **Recommend A. Never the merged type with translation.**
    Made 28 Nov (owner: make it now): **A** is the design every listing follows (the language interns into the worker's
-   layer; no per-file layer, no translation, the store never imports `symbols`). Measured at the gate: Python (four
-   repos), TypeScript, Rust and Tastemaker CPU no more than +0.5% against build 139; a miss is a perf bead on the
+   layer; no per-file layer, no translation, the store never imports `symbols`). Measured at the gate: Python (four repos), TypeScript and Rust CPU no worse than build 139 beyond each cell's noise floor, Tastemaker floor only (gate-outcome.md); a miss is a perf bead on the
    intern probe, never a switch to B by the builder.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M13): two dictionaries, as today: a language keeps each file's words in its own `FileWords`, and a lent Symbol column is translated into the run's numbers once per column through the word cache (`packet.rs:376-392`; `fact_view.rs`; perf row 39); one dictionary is a later perf iteration. The pick above is withdrawn.]
 4. **Is `mint` still needed?** Example: on main every implementation answers `mint` as `intern`
    (`file_pass/service.rs:306`, `project_pass/.../inputs/service.rs:77`; the fixture records which was called but
    makes the same text). The tip has one call (`Run::sym`). **Recommend: drop `mint`.**
@@ -510,6 +511,7 @@ CROSSED: per cell
    (`discovery-inputs/review-performance.md:68`). **Recommend: answers hold a `FrozenDictionary` of only the texts they
    name.**
    Accepted 29 Nov (owner: accept all picks for now): kept findings carry a small frozen dictionary of only the texts they name; no lock-guarded store written while workers run.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M2): kept findings carry build 139's answer words, `answer::Words` behind its lock, filled as each row is typed (`answer.rs:16-22`, `:268-277`, `:326-329`), inside the store's packed answer rows (execute decision 5); a small frozen dictionary is a later perf iteration. The pick above is withdrawn.]
 
 ## 11. Not checked
 - Quotes: all 86 `@rev:path:line` quotes in this sheet (82 before the adversarial review, 4 added by it **[adv]**) were

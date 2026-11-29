@@ -89,7 +89,7 @@ defined here once and re-exported flat at the root, so callers still write `ryo_
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | The `domain` spec (`idiomatic.arch/domain@0.1.0`, placed by `domain-tree`): each concept has `interface.rs` (one trait, named for its directory, no default bodies) and `service.rs` (impls only); values at `{value}/value.rs`; no `inbound`/`outbound`/`domain` folder (`no-hex-folders`); `lib.rs` only `mod` and `pub use` (`root-declares`); depends on domain crates only (`domain-dependencies`); no I/O (`io-at-boundary`); and the workspace rule `static-domain-interfaces`: no `dyn TreeRead` or `dyn TreeWrite` anywhere. | pre-commit and CI |
 | Contract tests in the crate | The tree's 11 case rows and its index test, carried from the tip; the allocation test restated from main (a second file allocates nothing); `form_of` answers as `is_token` did; a `compile_fail` that the engine is out of reach. | every test run |
-| The gate against build 139 | Same findings on all twelve workloads; the one-pass writer's first half holds (django 0.703, dagster 1.560, row 33); no speed, memory or start-up figure more than 0.5% worse. | once, at the end of the build |
+| The gate against build 139 | Same findings on all twelve workloads; the one-pass writer's first half holds (django 0.703, dagster 1.560, row 33); no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md). | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
 

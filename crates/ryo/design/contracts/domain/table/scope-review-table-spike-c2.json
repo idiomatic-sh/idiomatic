@@ -1,0 +1,66 @@
+{
+ "round": 1,
+ "rows": [
+  {
+   "id": "S1",
+   "result": "PASS",
+   "reason": "each of U1-U3 is named against an UNPROVEN contract line (api.txt `Packed`, spike-c.md's PM ruling, execute decision 5 and row 18). The cost is given (about 5.5 h, 228 min of dagster Callgrind = 6 x 19 min x 2, matching scope-table-spike-c.md:36), there is no smaller version, and overlap is resolved (the trunk is frozen, the gate scripts are not edited)."
+  },
+  {
+   "id": "S2",
+   "result": "PASS",
+   "reason": "the Structure tree, the Interfaces block and the Logical flow (with primitives) are present and match the code. The concept table and the copy sweep match population.rs at d98af47df8 (:104, :158-197, :288, :341, :387-415, :572-675) and frontier.rs (:186, :214-258, :304-396, :437-480, :498-536). Every concept has a home on the flat throwaway, and each is cited to its target sheet."
+  },
+  {
+   "id": "S3",
+   "result": "PASS",
+   "reason": "the surface is given as signatures and the private items are named. `Store` is C's ZST (table_store.rs:13), so `store.prepare/write/pack` compile in principle, and `CellWord(pub u64)`, `RowNumber(pub u32)` and `Ty::Num` exist. Skipping `tm check` is argued (throwaway, nothing lands), as for C."
+  },
+  {
+   "id": "S4",
+   "result": "PASS",
+   "reason": "the six old packed types are deleted, `Words::pack` is routed through `pack`, `receive` through `lend`, and `Reported.rows` is replaced in place. No switch and no second path. The acceptance greps for leftovers."
+  },
+  {
+   "id": "S5",
+   "result": "PASS",
+   "reason": "the replace list (population.rs and table_store.rs) shortens today's list by frontier.rs, and the add list is report.rs alone. The census holds at C: 2 `Words::pack` calls outside the store, 4 `.cols` lines in frontier.rs, 2 `unsafe {`."
+  },
+  {
+   "id": "S6",
+   "result": "FAIL",
+   "reason": "the acceptance can give a wrong RESULT or force a ruling again. Fixes: (a) `price-root-split.py` defaults to `PRICE_CRATE_BY=files`, which gives each instruction a crate by build-139 file and line (crate-map-from-moves.tsv). P and C shift lines across crate boundaries inside split files: population.rs 36-370 is ryo_store and 374-673 is left behind; frontier.rs 10-185 is ryo_execute and 186-555 is ryo_cross_file; finish.rs is split every few lines, and C adds 2 lines there. table_store.rs and table_port.rs are not in the map at all. So the crate verdict can flip either way. Set `PRICE_CRATE_BY=names` in SPLIT and in the acceptance's `env` (this is line-independent, it is the mode nc117ab's noise was measured in, and it joins the executor's new crates into one group, gate-nocopy.md G1 step 3), or judge U1 and U2 on the total only and print the crates for information. State which in 2.7. (b) The counter grep runs only on `$A`, but `$P` is measured too (COUNT sc2-p, PEAK p). Run the same `test -z \"$(git grep ... CROSSED|ANSWER_BYTES|ANSWER_COUNT|fn answer_bytes ...)\"` on `$P`. (c) `peaked` and `counted` use the stated, rounded delta, and `same()` allows 0.0015 of slack, so a true +0.5014% peak passes as \"+0.500\". Judge from the computed value instead: `pct(mo, mn) <= 0.500` and `pct(mo, me) <= 0.200`. (d) `order` is written from the planned order, and a resumed run skips verified passes, so the file labels the order and does not prove it. Assert that the six `cg.verified` mtimes of each tag and bench strictly increase in PLACE order."
+  },
+  {
+   "id": "S7",
+   "result": "PASS",
+   "reason": "the compiler holds first (the `Send + Sync + 'static` bound, private fields), then the acceptance greps and per-commit allow-lists. The one reviewer-only boundary is argued. No Tastemaker asset is needed."
+  },
+  {
+   "id": "S8",
+   "result": "PASS",
+   "reason": "the criteria are met or argued by number, and 5 and 12-16 are n/a for a flat throwaway."
+  },
+  {
+   "id": "S9",
+   "result": "PASS",
+   "reason": "the commands exist as written. build.sh resolves the REV in GATE_REPO, which is a worktree of the same repository (d98af47df8 resolves there). The base is 2a207464c, and no file outside `crates` differs. price-line-run writes `cpus` = `4,5,6,7,8,9` and `order` = `<n> of 6: <arm> pass <p>` in A B B A A B, matching PLACE. The trace header holds `pid:`, `cmd:` and `summary:` (nc117ab). price.py writes `equal`, `archived_equal`, `affinity` and `peak_mib` to the named files, and pairs needs the gate first. `available_parallelism` under taskset 4-9 gives 6 workers, so `receive_blocks` runs on the gate. The compile notes are below."
+  },
+  {
+   "id": "S10",
+   "result": "PASS",
+   "reason": "spot-checked engine/STATE.md:6219-6221 (58,324,039 is the a28abaab1 full session, not dagster), gate-repair.md:435-452 (nc117ab 0.036% / 0.076%) and population.rs@d98af47df8:164/:572/:656. All hold. Also checked: api.txt:62 says \"UNPROVEN until variant C prices `lend`\", and dagster's adjudicated reference differs from the archive."
+  }
+ ],
+ "notes": [
+  "`TableWrite::column(&[CellWord])` and `TableFill::column(Vec<CellWord>)` are both in scope on `Writer`, so `w.column(v)` is E0034. Call `TableFill::column(&mut w, v)`. This is call syntax, not a forced change. The same clash is in api.txt:82/:87, which is a finding for the sheets.",
+  "`ColumnNumber` is `ColumnIndex(pub u32)`, so write `ColumnNumber(c as u32)`.",
+  "`World::empty_block` starts at frontier.rs:284, not :281. `SharedFrontier::joined` (:240) also takes `local_blocks` (closed_workers.rs:269, :286), and both go.",
+  "price-line-run takes the request lock per pass, not per run. A COUNT sc2-p started during sc2-c interleaves with it pass by pass and does not queue behind it. The counts are unaffected and fix (d) still holds, but correct the text.",
+  "The GATE and PEAK records do not name the image they ran. Put each exact command line in spike-c2.md and list \"ONE_PATH_IMAGES not provable from the records\" under Not checked.",
+  "The ≤900 s budget is unverified: no dagster trace is on disk, and files mode parses each trace twice. Names mode parses once. Time one dagster SPLIT in step 6 and record it.",
+  "`Reported::skipped` (batch.rs:352 at 2a207464c) is one more producer. The compiler finds it."
+ ],
+ "verdict": "FAIL",
+ "scope_sha256": "382a190e2b789de3172d6cad9488e78f1341a7823efe93b11e7eaf65b7e6dbe9"
+}

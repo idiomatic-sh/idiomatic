@@ -76,7 +76,7 @@ threads.
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-store` and `nu-hex-store` (an outbound crate imports domain crates and, if decision 5 holds, other outbound crates). | pre-commit and CI |
 | Contract tests in the crate | The store contract test every store adapter runs: rows read back, a released table is gone, a new file sees nothing of the last, a steady file loop allocates nothing. Plus main's 4 room and 7 pool rows, lent and owned columns answer alike. New: the per-worker share, free readers, a packing round trip, which types are `Send`, the layout unreachable. | `cargo test` |
-| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse; instructions in this crate no more than 0.2% worse. Packed answers (peak 1,845 -> 1,510 MiB), the per-worker share (peaks 7 to 10% lower) and the pools (allocations 67 to 73% fewer) must hold. | once, at the end of the build |
+| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md); instructions in this crate no more than 0.2% worse. Packed answers (peak 1,845 -> 1,510 MiB), the per-worker share (peaks 7 to 10% lower) and the pools (allocations 67 to 73% fewer) must hold. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
 
@@ -94,11 +94,13 @@ threads.
    **the maker is the table's `StoreFactory`, which `Stores` implements, injected at `new`** (PATTERN.md rule 3).
 5. A language's file words are translated on every read today. Made 28 Nov (owner: make it now): **the `symbols`
    sheet's fix (the language writes the run's words)**, so the store drops the translation and never imports `symbols`.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M13): the store keeps build 139's translation: a lent Symbol column is translated into the run's numbers once per column through the word cache (`fact_view.rs`; `packet.rs:376-392`; perf row 39), and the language keeps its `FileWords`. The pick above is withdrawn.]
 6. The store imported `scheduler`'s `WorkerCount`, one outbound crate importing another. Settled 28 Nov (DI, bead
    .114): **no longer asked**: `worker` takes the table's `WorkerShare`, and the store imports `table` only.
 7. Every table line rests on the speed measurement. Measured at the gate: **instructions in this crate no more than
    +0.2% on fastapi and dagster against build 139** (variant C ran: -0.068% / -0.294%, marked invalid by its noise
    bound), with `pack`/`lend` inside the same image.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): with `pack` (build 139's `World::carry`), `renumber`, `answers` and `column_into` inside the same image; no `lend`. The pick above is withdrawn.]
 
 ## Callers to update
 

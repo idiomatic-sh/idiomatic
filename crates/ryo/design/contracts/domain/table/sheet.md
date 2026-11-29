@@ -665,6 +665,7 @@ one `dyn` is `TableFill`, crossed once per column of a fill. `check-graph.py` co
    that remove what B left; variant C ran (spike-c.md: -0.068% fastapi, -0.294% dagster against build 139, marked
    INVALID by its fastapi noise bound). Measured at the gate: the whole listing (variant C's lines plus `pack`/`lend`)
    at +0.200% instructions or less on fastapi and dagster against build 139, same findings; a check, not a choice.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4, M6): the listing measured at the gate is variant C plus build 139's moved hand-over and answers (`pack` as `World::carry`, `renumber`, `Answers`) and `column_into`; `lend` is gone, so the combined spike measures only U1 (scope-table-spike-c2.md, Narrowed 29 Nov). The pick above is withdrawn.]
 4. **Typed cells: where `Value` and its encodings live.** Example:
    pub fn to_bits(value: Value) -> Bits {  @2a207464c:crates/ryo/crates/relations/src/domain/relations/service.rs:253
    and `from_bits` are called by the language crate and by python, rust and typescript to encode a typed cell; this
@@ -684,6 +685,7 @@ one `dyn` is `TableFill`, crossed once per column of a fill. `check-graph.py` co
    (store decision 4 (c) closed). Measured at the gate: `lend` and the packed reader inside the whole-run image, at
    +0.200% instructions or less on fastapi and dagster against build 139, and row 18's figures held (peak no more than
    1,510.0 MiB, retained answer rows no more than 58,324,039 bytes).
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): `Tables::Packed` is build 139's `population::Block`, made by `pack` as `World::carry` makes it (once per file per crossing, in the worker); `lend` leaves the listing (build 139 never re-owns a packed table); `Tables::renumber` is `CarriedBlock::receive`, the coordinator's one re-numbering per block; `Tables::Answers` and `answers` hold the packed answer rows (execute decision 5). The pick above is withdrawn.]
 6. **(ADV) Where "rows as a set" lives.** Example: main had it in operators,
    `pub fn kept_once(table: &mut Table) {` `@f4ae3bd802:crates/ryo/crates/operators/src/domain/distinct_rows/service.rs:20`;
    this listing makes it `Tables::distinct`. Why: written in operators over the contract it reads every cell of
@@ -762,7 +764,7 @@ later pass must settle.
   `perf-gains.tsv`). `query_language/benches/performance.rs` and `sdk/benches/performance.rs` register no
   `#[divan::bench]` at the tip; whether that is deliberate is not checked.
 - The `tm` image is named in `executor/tests/image_sources.rs:5` but its binary is not in the `lint_image`
-  package (which declares `vec`, `vec_ts`, `vec_rust`). Where `tm` is built is not checked.
+  package (which declares `vec`, `vec_ts`, `vec_rust`). Where `tm` is built is not checked. FACT 29 Nov: `name = "tm"` is the binary of `crates/tastemaker/benchmarks/project/live/Cargo.toml` (and of `crates/tastemaker/cli/Cargo.toml`) at 2a207464c; the lint_image package does not build it. [changed: FACT 29 Nov]
 - Checks (rewritten after review.md; the earlier "no check script exists" was stale): `check-quotes.py`,
   `check-types.py` and `check-graph.py` exist under `contracts/checks/` and were run over the folder for this revision.
   `check-quotes.py` checks only quotes written `text  @rev:path:line` on one line; the older quotes in this sheet that

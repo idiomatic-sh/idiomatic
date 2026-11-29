@@ -500,7 +500,7 @@ CROSSED: per request
 - Whether Tastemaker passes at the tip (the `edges-apart` finding of section 3 is from reading, not from a run). No test,
   bench or check was run.
 - Tastemaker's and Asymptote's command lines against the cli spec (decision 3 assumes they follow it; not read).
-- The four `.asymptote/operations/*.lock` files that name `query/run` or `operator/list`: not opened.
+- The four `.asymptote/operations/*.lock` files that name `query/run` or `operator/list`: not opened. FACT 29 Nov: opened at 2a207464c: each is a `[[perf]]` lock record of the `performance` tool, `benchmark = "query/run"` (2e893bfb.., febd5e64..) or `"operator/list"` (c7bc9615.., cc3a903d..), measure `cpu-ms` (e.g. `best = 1.899` for query/run): bench ratchets that go with those benches. [changed: FACT 29 Nov]
 - `build.rs` in detail (only its doc comments): how its generated text changes for decision 4.
 - `timings.rs`, `output/pager.rs`, `output/progress.rs` bodies: read only for what they import (tracing, indicatif;
   no Ryo crate).

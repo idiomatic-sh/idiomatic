@@ -671,7 +671,7 @@ A fixture language fills one relation of N rows through `&mut dyn TableFill`, by
 program holds two rules:
 - (1) a `select` whose predicate reads two columns of that relation in place, its output gathered by the store;
 - (2) an antijoin of that relation with a computed table on a key column. This is the table spike C's keyed read, where
-  `column_into` copied 2,007,200 cells on dagster; now it reads by cursor.
+  `column_into` copied 2,007,200 cells on dagster; now it reads by cursor. [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M6): it copies its keys with `column_into` into the store's spare as build 139 does; the test counts that one copy (N key cells) and no other]
 The scheduler fixture runs one worker on the test's thread. The table fixtures' `CountingAllocator` is the binary's
 `#[global_allocator]`.
 
@@ -797,6 +797,7 @@ CROSSED: per file
    assigns to execute. **Recommend: as drafted.** Check when the programs sheet is agreed: `Programs` frozen, `Send + Sync`,
    no `Rc`, symbols frozen with it.
    Accepted 29 Nov (owner: accept all picks for now): no binding when a worker opens: the prepared rules are frozen and only read; binding and the reader plan are programs' load, once.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M8): `open` binds the worker's programs and merges its reader plan, once per worker, as build 139's visit set-up does (`check_session.rs:951-991`); programs owns the binding code and execute calls it at `open`. The frozen set every worker reads (perf row 13, a parked prototype, never measured on build 139) is a later perf iteration. The pick above is withdrawn.]
 3. **Where cross-file data crosses a file.** Example: `visit` writes into `World` itself (`contribute`, `:1563`;
    `insert_empty`, `:1526`; `world.unavailable`, `:1502-1506`) and calls `Layout::slice` (`:1426`). Why: project is above
    execute, so execute cannot name project's types; and a file must neither write the cross-file state nor reach into it.
@@ -827,6 +828,7 @@ CROSSED: per file
    lint must decode before `close`. **Recommend: store tables.** Made 28 Nov (owner: make it now): store tables. Measured at the gate: row 18 on
    dagster, peak memory and retained answer bytes no worse than build 139 (the tip's retained answer rows 58,324,039
    bytes).
+   [changed: MOVE 29 Nov (owner, 29 Nov: "i thought the entire point of this was to take what we already learned and just put it into a sensible architecture that would allow us to continue iteating on perf"; mechanisms.md M1): packed answer rows as today, owned by store: one `Row { layout, words, place }` per kept row, the layout shared per emit and the words in the answer dictionary behind its lock (`answer.rs:16-30`, `:100-105`, `:293-340`; `report.rs:5-9`), held in the store's `AnswerRows` (`Tables::Answers`, made once per rule per file by `Tables::answers` from the located table); `RuleAnswer::Rows { rows: S::Answers }`. Row 18 (retained answer rows 329 -> 58 MB) is these rows. Answers as store tables is a later perf iteration. The pick above is withdrawn.]
 
 6. **Same-layer imports (review B10).** Example: `ScanUseCaseImpl::new(Sc: ScreenUseCase, R: Run)` and
    `ScanInputs.screens: &Screens` name application/screen, and project's `impl CrossFileSink for FileHandover`

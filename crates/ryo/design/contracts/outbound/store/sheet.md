@@ -358,7 +358,7 @@ store listing has no `Option` in a public line.
 - **nu-hex 0.4.0** (PM 28 Nov, tm-entries.md 5b): `src/domain/tables/` is the implementing side of table's contract concept. It
   has no `interface.rs` of its own (its interface is `ryo_table::Tables`, so `nu-hex-store` lists it in `implements` as `{ concept = "tables", crate = "ryo_table", interface = "Tables" }`, nu-hex 0.4.0's table form; STUB 28 Nov, bead .110: settled, and the impl with its four associated types `Table = WorkerTable`, `Reader<'t> = WorkerReader<'t>`, `Prepared = PreparedShape`, `Writer = WorkerWriter` type-checks in the stub workspace): `service.rs`
   holds `impl ryo_table::Tables for Store` and the handle impls (`TableRead`, `ColumnRead`, `TableWrite`, `TableFill` for the
-  worker values); values `tables/{stores,store,prepared_shape,worker_table,worker_reader,worker_column,worker_writer,packed_table}.rs`
+  worker values); values `tables/{stores,store,prepared_shape,worker_table,worker_reader,worker_column,worker_writer,packed_table}.rs` [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M1, M4, M5): plus `answer_rows` (build 139's `Reported.rows`, `Row`, `Layout`, `Words`); `packed_table` also holds `Population` and `CarriedBlock` (finish/population.rs 374-673)]
   + `tables/<name>/value.rs` + `value_test.rs` (V87: the inherent calls `Stores::new`, `Stores::worker`, `Store::drop` sit in their
   values); `tables/constants.rs` (`POOL_CELLS`, ..); the crate-internal room `tables/kept_room/value.rs` (`KeptRoom`, the size-class
   pool). `src/lib.rs`: `pub mod domain;` and the flat re-exports of the eight types. Five tests: callers = every `S: Tables`
@@ -572,7 +572,8 @@ What we get with symbols decision 3: a filled table is a plain `WorkerTable`, re
 `IMPORTS` stays `table, scheduler`.
 **Made 28 Nov (owner: make it now):** the symbols sheet's decision 3 (one dictionary, a language interns into the
 worker's layer) is taken there, so the store drops the translation and never imports `symbols`. Measured at the gate:
-symbols decision 3's bar (CPU no more than +0.5% against build 139 on Python, TypeScript, Rust and Tastemaker).
+symbols decision 3's bar (CPU on Python, TypeScript, Rust and Tastemaker no worse than build 139 beyond each cell's noise floor (gate-outcome.md; the Tastemaker check floor only: it measures the old SDK while Tastemaker stays pinned)).
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M13): the store keeps build 139's translation: a lent Symbol column is translated into the run's numbers once per column through the word cache (`fact_view.rs`; `packet.rs:376-392`; perf row 39), and the language keeps its `FileWords`. The pick above is withdrawn.]
 
 **6. Same-layer import: the store imports the scheduler's `WorkerCount`** (review.md B10).
 Example: `Stores::worker(&self, ryo_scheduler::WorkerCount)` (ADV 28 Nov: the job's active workers); `pub struct WorkerCount(pub u32);`
@@ -583,6 +584,7 @@ get if ratified: one word for the count, given once by the edge; the edge is acy
 crate). **Review's recommendation, which this draft follows:** the owner ratifies "same-layer imports allowed when
 acyclic" and PLAN 4 says so; otherwise `WorkerCount` moves down to a domain crate both can import, and this edge goes.
 7. Every table line rests on the speed measurement. Measured at the gate: **instructions in this crate no more than +0.2% on fastapi and dagster against build 139** (variant C ran: -0.068% / -0.294%, marked invalid by its noise bound), with `pack`/`lend` inside the same image. [changed: CONSIST 28 Nov: numbered here so every decision has one number, DECISIONS.md]
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): with `pack` (build 139's `World::carry`), `renumber`, `answers` and `column_into` inside the same image; no `lend`. The pick above is withdrawn.]
 
 ## 11. Not checked
 - The spike: not run (`domain/table/spike.md` absent). Every `impl ryo_table::*` line is UNPROVEN; whether per-cell

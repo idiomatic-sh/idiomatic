@@ -142,5 +142,5 @@ B. **Owns lines conflict.** ryoql section 1 says ryoql owns "the typed checks"; 
 owns syntax, parse and the front checks (names, links, declarations, parameter types); plan owns the checks that need an input's columns.
 C. **Plan decision 2** sends reading a written call's arguments to operators, but operators sits below ryoql and cannot name `Call`; this design
 keeps the one reading in plan (`given`), with its faults.
-D. **Start-up.** `typing` now runs on the lint path too (one path). Gate: start-up no more than 0.5% worse; if it fails, the fix is in typing's cost
+D. **Start-up.** `typing` now runs on the lint path too (one path). Gate: start-up no worse than build 139 beyond its noise floor (gate-outcome.md); if it fails, the fix is in typing's cost
 (per numbered step, once), not a judge-only second path.

@@ -371,7 +371,7 @@ pub fn ryo_operators::Run::run<S: Tables>(&self, &PreparedProgram, PlanNodeId, &
   producer or fill a relation. (The table listing's revision, 28 Nov, makes a reader borrow only the table and the
   table a shared handle, which would allow node pulls inside a kernel again; relation fills still cannot.) One rule
   for both: inputs are made before the kernel. The tip's in-kernel pulls become reads of inputs already made: a keyed read is an index over a made input
-  (kept per file in `FileBuffers`), a closure's made form is its adjacency (never its rows unless emitted), a view is
+  (kept per file in `FileBuffers`), a closure's made form is its adjacency (never its rows unless emitted), a view is [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M7): withdrawn: `run` evaluates as build 139's `Exec::eval`: a kernel pulls a producer it reads (`self.eval`, `Exec::lazy`), the keyed antijoin probes the right side by the left's distinct keys (`Exec::probe`, finish.rs:1785-1796), and a relation is filled on first read through `PlanInputs::fill` (the per-file cache, interior mutability as the tip's `Lazy`); the table revision (a reader borrows the table, a table is a shared handle) allows it; "inputs made before the kernel" is a later perf iteration]
   read in place. A relation input is filled (`PlanInputs::fill`, once per relation per file) before the first kernel
   that reads it, which is why `inputs` is `&mut`. `S` is fixed at compile time; `PlanInputs` and `Resources` are
   `impl` (generics), never `dyn`; neither use case is object-safe, and every holder is generic.
@@ -405,7 +405,7 @@ pub(crate) trait OperatorsItem {                                       @new
 writer and the store's prepared shape of the node (`S::Prepared`). It is generic over all three: `PlanInputs` has a generic
 associated type and cannot be `dyn`, and a `dyn` reader would cost about +0.7% on dagster (spike, planted bug). The
 table spike's lesson binds every kernel: no `TableRead::cell` inside a row loop or a sort comparator (a column cursor,
-spike D1, `TableRead::column`, once per run; NOCOPY 28 Nov: `column_into` is gone, so no kernel copies a column out of the store; dedup is the store's `distinct`), no reader built per
+spike D1, `TableRead::column`, once per run; NOCOPY 28 Nov: `column_into` is gone, so no kernel copies a column out of the store; dedup is the store's `distinct` [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M6): except the keyed antijoin, which copies, sorts and dedups its left key column with `column_into` into the store's spare, as finish/antijoin_kernel.rs:130-133 does]), no reader built per
 cell (F8), no shape copied per output table (D2: `Tables::prepare` per node, once per worker, kept in
 `FileBuffers`; `write(&S::Prepared, RowCount)`). The table listing took D1, D2 and F8 in its own adversarial revision.
 and the directory holds the kernel's file(s) and its `cases.rs`. `plan` calls `shape`, `needs`, `gate`, `summary`,

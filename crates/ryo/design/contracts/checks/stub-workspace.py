@@ -23,6 +23,8 @@ is still in the crate but no longer public; it is written `pub(crate)` (its inhe
 unexported), with `#[allow(dead_code)]` because a stub body never calls it, and re-exported at most `pub(crate)`. So the check
 proves that no other crate reaches a private item (E0603) and that no public signature names one (E0446,
 `private_interfaces` and `private_bounds` under -D warnings).
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the workspace also holds `idiomatic-sh-ryo-probe` (write_probe), the composition
+probe of the three paths, from checks/dataflow_paths.py; check it with `-p idiomatic-sh-ryo-probe` beside the others.
 The SDK stub's test target also holds COMPOSITION: the SDK's wiring (sheet 5a) as types, each bound it needs asserted.
 Re-run (stub-compile.md has the full command; the shell guard wants every package named with -p, not --workspace):
 STUB_LOCK=<crates/ryo/Cargo.lock at 2a207464c> python3 checks/stub-workspace.py, then in OUT:
@@ -900,10 +902,25 @@ def write(crates):
             path = os.path.join(cdir, "src", *m[:-1], (m[-1] + ".rs") if m else "lib.rs")
             os.makedirs(os.path.dirname(path), exist_ok=True)
             open(path, "w").write("\n".join(text) + "\n")
+    members.append(write_probe(crates))
     open(os.path.join(OUT, "Cargo.toml"), "w").write(
         '[workspace]\nresolver = "3"\nmembers = [\n' + "".join(f'    "{m}",\n' for m in members) + "]\n")
     if LOCK and os.path.exists(LOCK): shutil.copy(LOCK, os.path.join(OUT, "Cargo.lock"))
 
+
+def write_probe(crates):
+    """the composition probe of the data-flow proof (bead ryo-fmx3.1.13.23.4.132): checks/dataflow_paths.py's PROBE as the crate
+    `idiomatic-sh-ryo-probe`, depending on every crate, so the three paths type-check end to end; generated, never hand-kept"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("dataflow_paths", os.path.join(os.path.dirname(os.path.abspath(__file__)), "dataflow_paths.py"))
+    paths = importlib.util.module_from_spec(spec); spec.loader.exec_module(paths)
+    pkg = "idiomatic-sh-ryo-probe"
+    os.makedirs(os.path.join(OUT, pkg, "src"))
+    deps = [f'{c.pkg} = {{ path = "../{c.pkg}" }}' for c in crates] + [f"rayon = {EXTERNAL['rayon']}"]
+    open(os.path.join(OUT, pkg, "Cargo.toml"), "w").write(
+        f'[package]\nname = "{pkg}"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n[lib]\nname = "ryo_probe"\npath = "src/lib.rs"\n\n[dependencies]\n' + "\n".join(deps) + "\n")
+    open(os.path.join(OUT, pkg, "src", "lib.rs"), "w").write(paths.PROBE)
+    return pkg
 
 # The SDK's composition (edges/sdk sheet 5a, `Linter::new`), as a type-level probe in the SDK stub's test target: each
 # use case and service wired from the listings' types, each bound the composing call needs asserted. Bodies are never run.

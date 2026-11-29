@@ -115,7 +115,7 @@ and the contract's cases (`row_writer/fixtures/contract.rs`) hold every writer, 
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker: the `domain` spec (`domain-relations`, `contracts = ["row_writer"]`) | concept 0.2.0: each concept has `interface.rs` (one trait named for its directory, `kind-suffix` 0.2.0, `interface-shape` 0.2.0) and `service.rs` (`service-shape` 0.2.0: impls, one unit `<Dir>Service`, no `pub fn` outside an impl); `row_writer` has `fixtures/contract.rs` and no service; `domain-dependencies` (domain crates only); `no-hex-folders`; `root-declares` (lib.rs only `mod` and `pub use`); `io-at-boundary`; `orphan-rust-files`; `no-default-trait-methods`; `no-runtime-fixtures`; `hollow-artifacts`; collection and item 0.1.1 (`catalog-lists-every-item`). Plus `crate-relations` and the workspace rule `static-domain-interfaces` (no `dyn Catalog` anywhere). | pre-commit and CI |
 | Contract tests in the crate | 80 item tests (81 rows, `words` per relation); catalog 14 rows; relations 8; terms 8; answers 1, each in its concept's `service_test.rs`; the capability round trip, restored; the seal's compile-fail test, moved here; the `row_writer` contract cases; about 34 doctests. To add: `is_key` equals today's 13-column list, and a column only in `KEYS` is not a key. | the crate's tests |
-| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse. | once, at the end of the build |
+| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md). | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
 
@@ -129,6 +129,7 @@ and the contract's cases (`row_writer/fixtures/contract.rs`) hold every writer, 
    Accepted 29 Nov (owner: accept all picks for now): form, extent, size and keys stay in relations; `is_key` is derived from the form, never from `KEYS`.
 3. One sealed trait plus `all()`, or a second way in for each caller? **Keep the three ways callers use today, written as the contract**; the engine holds `Relation` values resolved once when rules load.
    Accepted 29 Nov (owner: accept all picks for now): the three ways callers use today are kept, written as the contract; the engine holds `Relation` values resolved once at load.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M8): the engine resolves `Relation` values at each worker's binding (execute's `open`), as build 139's `Run::catalog` caches them per run; resolving once at load is a later perf iteration. The pick above is withdrawn.]
 4. `capability_relation` and `is_declaring` were deleted at the tip because nothing called them. **Restore both from
    main**, with the round-trip test.
    Accepted 29 Nov (owner: accept all picks for now): `capability_relation` and `is_declaring` are restored from main, with the round-trip test.

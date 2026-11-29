@@ -101,7 +101,7 @@ not sealed: a test fixture or a second backend implements the same trait.
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker: `crate-symbols` and `domain-symbols` (the `idiomatic.arch/domain@0.1.0` spec, `contracts = []`, `item-trait = []`) | Each concept is a directory with `interface.rs` (one trait named for the directory, no `UseCase`/`Port` suffix: `concept@0.2.0`, `kind-suffix` 0.2.0, `interface-shape` 0.2.0) and `service.rs` (only `impl` blocks: `service-shape` 0.2.0); values at `<value>/value.rs`. Spec rules: `domain-dependencies` (only domain crates, here none), `no-hex-folders`, `root-declares` (`lib.rs` only `mod`/`pub use`), `io-at-boundary`, `orphan-rust-files`, `no-default-trait-methods`, `no-runtime-fixtures`, `hollow-artifacts`. The allowlist entry allows no internal package. Workspace rule `static-domain-interfaces`: no crate names `Lookup` or `Intern` as `dyn`. | pre-commit and CI |
 | Contract tests in the crate | Restated from today: the 6 layered-dictionary cases from the language (base number kept, additions after the base once, read back, `clear` forgets, number zero is the empty text) and 1 from the executor (the reserved empty word is not the interned empty word). New, missing today: low numbers equal across layers and a reserved word surviving `freeze`/`layer`; the scope of `TextId` (two layers give one number to different texts, `clear` reuses numbers, `same` answers `Shared` for clones and `Separate` for equal copies, a foreign number panics); a `compile_fail` doctest that the layout cannot be reached. | the crate's tests |
-| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse; instructions in this crate no more than 0.2% worse. | once, at the end of the build |
+| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md); instructions in this crate no more than 0.2% worse. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
 
@@ -114,14 +114,17 @@ not sealed: a test fixture or a second backend implements the same trait.
    copy), or one frozen dictionary read by all plus a small layer per worker? **Frozen plus a layer per worker**: the
    language already works this way and it is tested.
    Accepted 29 Nov (owner: accept all picks for now): one frozen dictionary read by every worker, plus a small layer per worker; no per-worker snapshot copy.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M12): each worker's dictionary is its own, seeded with the declared words (the empty word, the links, the public words) as build 139's `World::declare_words` and `reader::public_words` do (`check_session/project.rs:291-298`; `check_session.rs:883-893`), its words past that prefix re-interned by the coordinator in path order (`frontier.rs:498-529`); a frozen base with a layer per worker is a later perf iteration. The pick above is withdrawn.]
 3. One dictionary for languages and the run, or two? Today each language keeps its own and the executor translates
    every file's words. Made 28 Nov (owner: make it now): **one: a language adds straight into the worker's
-   layer.** Measured at the gate: CPU no more than +0.5% against build 139 on Python, TypeScript, Rust and Tastemaker.
+   layer.** Measured at the gate: CPU on Python, TypeScript, Rust and Tastemaker no worse than build 139 beyond each cell's noise floor (gate-outcome.md; the Tastemaker check floor only: it measures the old SDK while Tastemaker stays pinned).
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M13): two dictionaries, as today: a language keeps each file's words in its own `FileWords`, and a lent Symbol column is translated into the run's numbers once per column through the word cache (`packet.rs:376-392`; `fact_view.rs`; perf row 39); one dictionary is a later perf iteration. The pick above is withdrawn.]
 4. The old engine had two calls, "intern" and "mint", that always did the same thing. **Drop `mint`.**
    Accepted 29 Nov (owner: accept all picks for now): `mint` is dropped; `intern` is the one call.
 5. What findings keep after a worker ends. Today: a lock-guarded store written while workers run. **A small frozen
    dictionary of only the texts the kept findings name**: no lock, and memory does not grow with the workspace.
    Accepted 29 Nov (owner: accept all picks for now): kept findings carry a small frozen dictionary of only the texts they name; no lock-guarded store written while workers run.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M2): kept findings carry build 139's answer words, `answer::Words` behind its lock, filled as each row is typed (`answer.rs:16-22`, `:268-277`, `:326-329`), inside the store's packed answer rows (execute decision 5); a small frozen dictionary is a later perf iteration. The pick above is withdrawn.]
 
 **Full detail for a builder:** `sheet.md` (542 lines) and `api.txt` (134 lines). You don't need them to decide.
 

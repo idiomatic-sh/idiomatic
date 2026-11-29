@@ -4,7 +4,7 @@
 # Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
 # Quotes with @<rev>:<path>:<line> are in the sheet, sections 2 to 5; this listing carries only the tag.
 # Types named from other sheets (never redefined here): ryo_table::{CellWord, Count, Half, NameText, TableFill}
-# (measured at the gate with the table listing); ryo_symbols::{Dictionary, TextId} (the run's layer, symbols decisions 1
+# (measured at the gate with the table listing); ryo_symbols::{Dictionary, TextId} (the run's layer, symbols decisions 1  [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M13): every `&mut ryo_symbols::Dictionary` a language is handed is the file's own words, as build 139's `FileWords` (reader_run/packet.rs:28-30), cleared per file; the store translates a lent Symbol column into the run's numbers once per column through the word cache (perf row 39), not the language interning into the run's layer]
 # and 3, Made 28 Nov: one dictionary, a language interns into the worker's layer); ryo_relations::{Relation, Column,
 # RelationsItem, Rows, RowWriter, FileId, AbsenceCause, Missing, OptionalCapability, UnknownName, Symbol,
 # KindVocabularies, LanguageName}; ryo_operators::{Demand, RenderRequests, RenderOutcomes} (they stay operators': review

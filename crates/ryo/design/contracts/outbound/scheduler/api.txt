@@ -30,6 +30,7 @@
 # PORTS
 pub trait ryo_scheduler::SchedulerPort: core::marker::Send + core::marker::Sync + core::fmt::Debug  [main]
 pub fn ryo_scheduler::SchedulerPort::run(&self, &mut [alloc::boxed::Box<dyn core::ops::function::FnMut(ryo_scheduler::JobNumber) + core::marker::Send + '_>], ryo_scheduler::JobCount) -> core::result::Result<(), ryo_scheduler::SchedulerError>  [main; doc gains: within one run a worker's calls are on one thread; closures are dropped by the caller on its thread, so thread-bound state is made and dropped inside one job (adv)]
+pub fn ryo_scheduler::SchedulerPort::on_owner(&self, &mut (dyn core::ops::function::FnMut() + core::marker::Send)) -> core::result::Result<(), ryo_scheduler::SchedulerError>  [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M19): kept as build 139 has it (753bddbb90): lint runs a call on the pool's owner thread to reach its thread-local session (decision 1; inbound/lint decision 4)]
 pub enum ryo_scheduler::SchedulerError  [main]
 pub ryo_scheduler::SchedulerError::NoWorkers  [main]
 pub ryo_scheduler::SchedulerError::Unavailable  [main]
@@ -68,7 +69,7 @@ impl<P: ryo_scheduler::SchedulerPort + ?core::marker::Sized> ryo_scheduler::Sche
 #   ryo_core::outbound::scheduler::fixtures::contract::{CASES, check}  -> crate-private (#[cfg(test)]): only the crate's own
 #     adapter tests call them on both sides; the contract gains four rows (sheet section 6)
 # (2) Goes: the owner-thread method, and the proof of concept's own job runner, which reaches rayon without the port.
-pub fn ryo_core::outbound::scheduler::interface::SchedulerPort::on_owner(&self, &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError>  -- tip only (753bddbb90); its one reason, lint's thread-local session, leaves with the lint draft (no caller in the tree): dropped in this build (review B5); d2502dca4's rows that `run` called from inside a job runs every job once (1, 2, 10 workers) stay as contract rows of `run`
+pub fn ryo_core::outbound::scheduler::interface::SchedulerPort::on_owner(&self, &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError>  -- MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M19): kept, now `ryo_scheduler::SchedulerPort::on_owner` above
 #   pub fn ryo_executor::check_session::jobs::run<I, T, F>(I, F) -> (Vec<T>, f64)  -- replaced by `ryo_scheduler::spread`
 # (3) Moved and folded from `values` (the crate dissolves):
 #   ryo_values::domain::runs::types::WorkersAsked  -> ryo_scheduler::WorkersAsked

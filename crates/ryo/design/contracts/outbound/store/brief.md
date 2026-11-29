@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M1 `AnswerRows` (build 139's `Reported.rows`, `Row`, `Layout`, `Words`, finish/answer.rs) with `answers`; M3, M4 `pack` is `World::carry`, `lend` goes, `renumber` is `CarriedBlock::receive`, and `Population`/`CarriedBlock` (finish/population.rs 374-673) move here; M6 `column_into` is back; M13 the lent-column translation through the word cache stays (decision 5). Each is stated in the sheet's decision (its MOVE line) and the listing.
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
@@ -12,7 +13,7 @@ SHEET: build/ports/stage2/contracts/outbound/store/{sheet.md, api.txt, moves.tsv
               172-184 PoolBudget                    -> src/domain/tables/{stores, store}/value.rs  Stores (StoreFactory) and Store (the share, not Send)
               142-153,239-291, 3785-3989 (Index)    -> src/domain/tables/{prepared_shape, worker_table}/value.rs
    2a207464c .../finish/fact_view.rs 1-175          -> src/domain/tables/{worker_reader, worker_column}/value.rs   one Copy reader, the cursor, the one-pass translation
-   2a207464c .../finish/population.rs 36-370, 674-710 -> src/domain/tables/packed_table/value.rs (+ value_test.rs)   PackedTable, pack, lend
+   2a207464c .../finish/population.rs 36-370, 674-710 -> src/domain/tables/packed_table/value.rs (+ value_test.rs)   PackedTable, pack, renumber (M3, M4); + population.rs 374-673 (Population, CarriedBlock, M4, M5) and finish/answer.rs (AnswerRows, M1) to the same tables/ values
    2a207464c .../reader_run/packet.rs 157,226-240 and language domain/facts/types.rs 265-277 -> prepared_shape (spare) and worker_writer (TableFill)
    f4ae3bd802 crates/ryo/crates/operators/src/domain/kept_room/** -> src/domain/tables/kept_room/   restored-main / rewritten (KeptRoom, Poolable; 11 rows)
    f4ae3bd802 crates/ryo/crates/execution_runtime/src/outbound/facts/{interface.rs, fixtures/contract.rs, adapters/memory/adapter_test.rs}
@@ -33,10 +34,14 @@ SHEET: build/ports/stage2/contracts/outbound/store/{sheet.md, api.txt, moves.tsv
    three NOCOPY binaries (allocations, crossings, translation), each alone in its process.
 5. PERF TO HOLD: perf rows 18 (packed answer rows: peak 1,510.0 MiB, retained 58,324,039 bytes on dagster), 22 (one index per column
    per table), 25 (filled columns read in place; TableFill::take), 37 (size-class pool, 32 MB, 1/16 cap: jemalloc -14 to -17%),
-   54 (share per active worker), and the store's part of 9, 23, 32. Gate cells: G1 instructions in ryo_store no more than +0.2% on
-   fastapi and dagster (and hono, ripgrep, root) against build 139, pack/lend in the same image (decision 13.6); G2 peak memory no
-   more than +0.5% on the nine benches, ten workers included; G3 allocator calls no more than +0.5%; G4 no Crossings, CountingStore or
-   CountingAllocator symbol in the four release images.
+   54 (share per active worker), and the store's part of 9, 23, 32. Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
+   Gate cells: G1 instructions in ryo_store no more than +0.2% on fastapi and dagster (and hono, ripgrep, root) against build 139,
+   pack/lend in the same image (decision 13.6); G2 peak memory at build 139 or better beyond noise on the nine benches, ten
+   workers included; G3 allocator calls no more than +0.5%; G4 no Crossings, CountingStore or CountingAllocator symbol in the
+   four release images.
+   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): variant C's reads behind the store (-0.068% fastapi, -0.294%
+   dagster Ir); hot data never copied out (2,007,200 cells on dagster).
 6. TASTEMAKER: crate-store, nu-hex-store (implements = [{ concept = "tables", crate = "ryo_table", interface = "Tables" }]),
    internal-package-allowlist with allowed-packages = ["idiomatic-sh-ryo-table"] (as tm-entries.md now has it, CONSIST 28 Nov
    item l); no-cell-copies and test-only-features (tm-entries.md section 6) pass on the crate.

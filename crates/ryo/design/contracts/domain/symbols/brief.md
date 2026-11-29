@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M2 answers keep build 139's `answer::Words` inside the store's packed rows (decision 5); M12 each worker's dictionary is seeded with the declared words (decision 2); M13 a language keeps its per-file words and the store translates on lend (decision 3). Each is stated in the sheet's decision (its MOVE line) and the listing.
 # Work order: domain/symbols (bead ryo-fmx3.1.13.23.4.111)
 
 ```
@@ -25,9 +26,13 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
 5. PERF TO HOLD: rows 21 and 22 (TextId dense from zero, one text one id within the worker's layer: what the answer pages
    index); row 39 under decision 3 (A) (languages intern straight into the worker's layer, no translation); room for row 13
    (FrozenDictionary Send + Sync, Clone shares, layer per worker without a copy). A lookup hashes once and probes at most two
-   tables. Gate cells: decision 3's bar, CPU no more than +0.5% against build 139 on Python (four repos), TypeScript, Rust and
-   Tastemaker (a miss is a perf bead on the intern probe, never a switch to option B); instructions per crate no more than
-   +0.2% (gate-nocopy.md G1); the ten-worker wall column for row 13.
+   tables. Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
+   Gate cells: decision 3's bar, CPU on Python (four repos), TypeScript, Rust and Tastemaker at build 139 or better beyond noise
+   (a miss is a perf bead on the intern probe, never a switch to option B); instructions per crate no more than +0.2%
+   (gate-nocopy.md G1); the ten-worker wall column for row 13.
+   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): FrozenDictionary shared by every worker, part of row 13's
+   ten-worker wall gain (targets 0.276 / 0.842 / 1.090 / 1.668 s on fastapi / Django / pandas / dagster).
 6. TASTEMAKER: crate-symbols, domain-symbols, internal-package-allowlist (symbols, allowed-packages = []);
    workspace rules static-domain-interfaces, no-cell-copies.
 7. DONE WHEN:
@@ -41,7 +46,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
    git grep -n -E '\b(BaseWords|FileWords|SharedWords|share_words|base_word_sym)\b' -- crates/ryo   prints nothing
    price-root-split.py by crate (gate-nocopy.md G1): ryo_symbols no more than +0.2%   (run by the integrator)
 8. DO NOT: add `mint`, `lowered`, `hash`, `TextHash` or any item not on api.txt; seal Lookup/Intern; give either a default
-   body or a dyn use; answer Option anywhere; return the empty text for a foreign id; copy the frozen dictionary into a
+   body or a dyn use; answer Option anywhere; return the empty text for a foreign id; share one frozen base across workers (M12: each worker's dictionary is seeded) or copy the frozen dictionary into a
    worker; remove a contract.
 DECIDED: DECISIONS.md 3.2, accepted 29 Nov (owner: accept all picks for now): frozen dictionary plus a layer per worker
 DECIDED: DECISIONS.md 3.4, accepted 29 Nov (owner: accept all picks for now): drop mint

@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M6 the keyed antijoin copies, sorts and dedups its probe keys with `column_into`; M7 `run` evaluates as `Exec::eval` (producers pulled inside a kernel, keyed probes); M8 `PreparedProgram` is made per worker; M17 `FileBuffers::seed`. Each is stated in the sheet's decision (its MOVE line) and the listing.
 Owner, 29 Nov, on describe: "crate? delete both." (bead ryo-fmx3.1.13.23.4.131): `OperatorCatalog::describe` and the operator description types go; the moves.tsv, tests.tsv and api.txt lines that say `dropped: "crate? delete both."` are the instruction, and override any count or line below that still names them.
 
 ```
@@ -56,10 +57,15 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
    any set-up, inputs made before the kernel, views read in place, step clock only under `profile`); room kept for 12, 20, 25,
    37, 38 (shared with execute, plan, programs, store, screen), 13 (parked: PreparedProgram Send + Sync) and 47 (lost: release
    after last reader). No TableRead::cell in a row loop or comparator, one reader per input per kernel run, one Tables::prepare per
-   node per worker (table spike D1, F8, D2). Gate cells: G1 instructions in ryo_operators and the program total no more than
-   +0.2% against build 139 (fastapi, dagster, hono, ripgrep, root); G2 peak no more than +0.5% on the nine benches; G3 allocator
-   calls no more than +0.5%; G4 no Crossings, CountingStore or CountingAllocator symbol in the four release images; every cell of
-   the bar table (CPU, ten-worker wall, peak, warm, one edit) at build 139 or better.
+   node per worker (table spike D1, F8, D2). Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
+   Gate cells: G1 instructions in ryo_operators and the program total no more than +0.2% against build 139 (fastapi, dagster,
+   hono, ripgrep, root); G2 peak on the nine benches at build 139 or better beyond noise; G3 allocator calls no more than +0.5%;
+   G4 no Crossings, CountingStore or CountingAllocator symbol in the four release images; every cell of the bar table (CPU,
+   ten-worker wall, peak, warm, one edit) at build 139 or better beyond noise.
+   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): variant C's table reads (-0.068% fastapi, -0.294% dagster Ir,
+   spike-c.md:35-36; shows in G1); no column copies at the antijoin's keyed read (2,007,200 cells on dagster); PreparedProgram
+   shared by every worker for row 13's ten-worker wall cells.
 6. TASTEMAKER (tm-entries.md): crate-operators, domain-operators, internal-package-allowlist (table, tree, symbols),
    operator-meaning-once (re-point of line 69: calls OperatorCall::*), item-fixtures (re-point of line 62),
    no-default-trait-methods (line 42), static-domain-interfaces, no-cell-copies, test-only-features, crate-layers (operators
@@ -78,7 +84,7 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
    gate-nocopy.md G1 (ryo_operators row), G2, G3, G4 print PASS; the lint images keep Ruff 412/413, Oxlint 2,644/2,687, Clippy 1,015/1,015
 8. DO NOT: add a public item that is not in api.txt; remove a contract (Prepare, Run, OperatorCatalog, Compare, PlanInputs, Resources);
    add a second path or an environment switch; dispatch on an operator's name as text; hold a reader, a store or a dictionary
-   layer as a `dyn`; copy cells out of the store (no owned cell list in a type, no column_into); import relations, ryoql, plan,
+   layer as a `dyn`; copy cells out of the store (no owned cell list in a type; `column_into` only for the keyed antijoin's probe keys, M6); import relations, ryoql, plan,
    language or matching; put a clock or counter in a product build outside the `profile` feature.
 
 DECIDED: DECISIONS.md 5.1, accepted 29 Nov (owner: accept all picks for now): run generic over the store, Run<S>, the store opened in FileBuffers from the injected factory; sheet decision 1

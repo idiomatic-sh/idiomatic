@@ -87,4 +87,4 @@ consumer (three per process) until the language listing adds `impl LanguagePort 
 
 ## Not checked
 No code was compiled; C2's "two pools" assumes `rayon(WorkerCount)` builds its own pool as main's factory did (not
-re-read). The 45 frozen answers against lint's `rows` table: lint's question, not run.
+re-read). The 45 frozen answers against lint's `rows` table: lint's question, not run. FACT 29 Nov: it does: main's `rayon(workers)` returns `SchedulerRayonAdapter::owning(workers)`, a pool of its own (`f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/factory.rs:11-12`); `rayon_over` is the shared-pool form. [changed: FACT 29 Nov]

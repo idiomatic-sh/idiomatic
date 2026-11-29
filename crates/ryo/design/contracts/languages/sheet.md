@@ -505,7 +505,7 @@ the work order do not carry empty files. **My pick:** yes, listed `left-behind` 
 - "every relation read at B133 is filled at the tip" was checked by item directory names for eight languages and by the
   relation names in python's `fills!` (49); manifest relations were excluded by path.
 - Whether the four manifest cases python lost (7dac50ba0e) test behaviour the walk's notes now give.
-- Asymptote locks that may key on the deleted provider benches; the benchmarks sheet's question.
+- Asymptote locks that may key on the deleted provider benches; the benchmarks sheet's question. FACT 29 Nov: no lock under `crates/ryo/.asymptote` names a css, json, markdown or toml benchmark at 2a207464c (`git grep -l 'benchmark = "..<language>'`: 0 each). [changed: FACT 29 Nov]
 - Whether python's `settings` dir (43 lines) holds public items (only `settings.rs` was counted). FACT 29 Nov: the dir holds one file, `languages/python/src/settings/constants.rs`, beside `settings.rs` (`git ls-tree` at 2a207464c); its 10 items are all `pub(super) const` (parse configuration identities), so no public item. [changed: FACT 29 Nov]
 - What `ryo_language` must re-export: enumerated on its listing (37 lines, the 80-relation family as one), from the
   names this listing and the nine languages' imports use; whether the nine name anything else of the SDK's 195

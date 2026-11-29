@@ -31,9 +31,13 @@ SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.ts
    table first) over globset and PathGlobsFake.
 5. PERF TO HOLD: perf rows 50 (versions shared by identity; FileBytes is a shared handle), 51 (a listed inventory makes no syscall;
    absence from the read), 55 (literal probe and prefix ranges in select), 4 and 10 (one Stamp type; no content key in FileVersion).
-   Gate cells: stat-family syscalls on the Tastemaker check at or below 57,985, one worker and ten; the Tastemaker one-worker CPU cell and
-   the Ruff, Oxlint, Clippy CPU and peak cells no worse than build 139 +0.5%; G1 instructions in ryo_corpus no more than +0.2% (fastapi,
-   dagster, hono, ripgrep, root); G3 allocator calls no more than +0.5%; G4 no CorpusFake, PathGlobsFake or counter symbol in a release image.
+   Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
+   Gate cells: stat-family syscalls on the Tastemaker check at or below 57,985, one worker and ten (old SDK while Tastemaker
+   stays pinned); the Tastemaker one-worker CPU cell (floor only) and the Ruff, Oxlint, Clippy CPU and peak cells at build 139
+   or better beyond noise; G1 instructions in ryo_corpus no more than +0.2% (fastapi, dagster, hono, ripgrep, root); G3
+   allocator calls no more than +0.5%; G4 no CorpusFake, PathGlobsFake or counter symbol in a release image.
+   EXPECTED IMPROVEMENTS: none of its own (gate-outcome.md).
 6. TASTEMAKER: crate-corpus, nu-hex-corpus, internal-package-allowlist (allowed-packages = ["idiomatic-sh-ryo-language"]).
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
    cargo public-api -p idiomatic-sh-ryo-corpus --features fixtures -sss > /tmp/ryo_corpus.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_corpus /tmp/ryo_corpus.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)

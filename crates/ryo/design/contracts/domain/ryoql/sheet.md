@@ -631,7 +631,7 @@ CROSSED: per request
   `CheckedQuery` holds `Vec<RelationName>`); no compile of the draft.
 - Build 133 was read only for line counts and the commit range; its `CompileUseCase` and execution's
   `QueryLanguagePort::written` were not compared.
-- The Tastemaker benchmark project and the per-language benches were not searched for ryoql names.
+- The Tastemaker benchmark project and the per-language benches were not searched for ryoql names. FACT 29 Nov: searched: no file under `crates/tastemaker` or the languages' `benches`/`benchmarks` names `ryo_query_language` at 2a207464c. [changed: FACT 29 Nov]
 
 - Review round (28 Nov), changes other sheets need and this sheet cannot make: inbound/lint and inbound/validate
   already name `ryo_ryoql::RyoQlQuery` (revised in the same round); needs edges/sdk: drop the "NOT on the ryoql listing" notes on its seven

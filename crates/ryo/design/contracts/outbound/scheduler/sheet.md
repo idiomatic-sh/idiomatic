@@ -366,6 +366,7 @@ CROSSED: per file
    sheet decision 4), so keeping it would be a method with no caller "until later". What we get: one method less; the
    nested-run case it covered stays tested as contract rows of `run` and as a lint seam test. (My first pick was to
    keep it for the first build; the review's resolution replaces it.)
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M19): `on_owner` stays: lint reaches its thread-local session on the pool's owner thread, as build 139 does (inbound/lint decision 4). The pick above is withdrawn.]
 2. **`spread` in the scheduler, public?** Example: the same 20-line ordered collect exists as main's
    `storing::spread` (`service.rs:81`), the tip's `jobs::run` and d2502dca4's `jobs::run`, called from four places
    (file shards, cross-file shards, admission chunks, report chunks). Why: one definition per concept, and a change

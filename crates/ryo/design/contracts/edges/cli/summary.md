@@ -62,7 +62,7 @@ by the shared Tastemaker spec for command lines, which Tastemaker's and Asymptot
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-cli` and `nu-hex-cli`; `edges-apart` (no SDK crate in the program); `import-directions` (no crate imports `ryo_cli`); `library-surface`, `internal-package-allowlist`, `no-negated-feature-cfg`, `no-language-names`, `cli-crate`; the shared command-line spec. | pre-commit and CI |
 | Contract tests in the crate | The generated command-line (7) and command-tree (11) tests and the README test (1); unit tests carried as they are (52); tests restated for moved types: error remedies (8), `query run` (5, over the 45 recorded answers) and its arguments (3), `query validate` (4), the language list (2); the replay suite (61). | `cargo test` |
-| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse. | once, at the end of the build |
+| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md). | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
 

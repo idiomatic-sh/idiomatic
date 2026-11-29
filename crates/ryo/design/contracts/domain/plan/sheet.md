@@ -466,7 +466,7 @@ listing line now names its concept directory and primitive file (`ryo_plan::lowe
   to operators, which sits below ryoql and cannot name `Call`).
 - **`RuleId`'s `TryFrom<WrittenText>`** lives in its value file `src/lower/rule_id/value.rs` with `RuleIdSchemaError` in
   `src/lower/rule_id/errors.rs` (V73): a value's checked construction is its `value.rs`, not a `schemas.rs`.
-- **Start-up.** Typing now runs on the lint path too (one path): start-up stays within the 0.5% gate, or the fix is in
+- **Start-up.** Typing now runs on the lint path too (one path): start-up stays at build 139 or better beyond its noise floor (gate-outcome.md), or the fix is in
   typing's cost (per numbered step, once), never a judge-only second path.
 Types kept: every type of the listing; none renamed but the two above. Listing: 72 lines (70 + `JudgedQuery` +
 `PlanError::Refused`) and 34 root re-exports.

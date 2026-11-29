@@ -44,10 +44,14 @@ SHEET: build/ports/stage2/contracts/languages/{sheet.md, api.txt, moves.tsv, tes
 5. PERF TO HOLD: perf rows 3 (python fills read Demand; the I001 cost, open ryo-fmx3.1.16.13), 4 (python's walk answers uses_project
    true), 5 (one numbered visit through NumberedWalk), 12, 24 (one file view per file, FileTree Sync), 31 and 44 (python's binding and
    name fills, helpers generic), 33 (python's one-pass walker through FileTreeWriter's inherent calls), 39 (one Dictionary; Django
-   instructions at build 139's or better), 45. Gate cells: Ruff (dagster, Django, pandas, fastapi), Oxlint (hono, vite) and Clippy
-   (ripgrep, clap) CPU, peak and ten-worker wall no worse than build 139 +0.5%, parity unchanged (Ruff 412/413 and 411/413 on dagster,
-   Oxlint 2,644/2,687, Clippy 1,015/1,015, Tastemaker 294/294); G1 instructions per language crate no more than +0.2% (fastapi, dagster,
-   hono, ripgrep, root); G3 allocator calls no more than +0.5%; G4 no fixture symbol in a release image.
+   instructions at build 139's or better), 45. Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
+   Gate cells: Ruff (dagster, Django, pandas, fastapi), Oxlint (hono, vite) and Clippy (ripgrep, clap) CPU, peak and ten-worker
+   wall at build 139 or better beyond noise, parity unchanged (Ruff 412/413 and 411/413 on dagster, Oxlint 2,644/2,687, Clippy
+   1,015/1,015, Tastemaker 294/294); G1 instructions per language crate no more than +0.2% (fastapi, dagster, hono, ripgrep,
+   root); G3 allocator calls no more than +0.5%; G4 no fixture symbol in a release image.
+   EXPECTED IMPROVEMENTS: none of their own (gate-outcome.md). Row 3's +12% fastapi and +16 to +27% dagster stay open
+   (ryo-fmx3.1.16.13, not a work-order item), so the Python CPU cells cannot reach the c63 figures (R60 0.86 / 4.63 / 6.14 / 9.65).
 6. TASTEMAKER: the language spec idiomatic.ryo/language@0.5.0 per crate; internal-package-allowlist with allowed-packages =
    ["idiomatic-sh-ryo-language"] (V89); provider-imports allowing ryo_language::* (V90); collection-members with ryo_language::FillItem
    (relations, links) and ManifestItem (manifests) (V91); item-contract; item-fixtures; absence-cites-the-standard; each crate's own

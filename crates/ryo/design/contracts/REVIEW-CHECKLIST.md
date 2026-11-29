@@ -58,7 +58,7 @@ One reviewer per crate checks every line below against that crate's `api.txt`, `
 | F1 | Every live gain the crate carries (`perf-gains.tsv`) names an item on its listing that keeps it | Read |
 | F2 | Hot data stays in the store: readers borrow, cursors are Copy, no owned cell lists outside `store`/`table`, no per-cell crossing or `dyn` | Read + Tastemaker `no-cell-copies` |
 | F3 | Allocation and crossing tests listed where the crate touches hot data | Read: tests.tsv |
-| F4 | The work order's PERF TO HOLD names the gate cells and the per-crate instruction bar | Read |
+| F4 | The work order's PERF TO HOLD does four things. It names the gate cells. It states the bar-cell rule: no cell worse than build 139 beyond that cell's measured noise floor, with build 139 re-measured in the same window (medians of three passes, NF from nf139), never "+0.5%". It states the per-crate instruction bar (G1 +0.2%). It lists every improvement `gate-outcome.md` assigns to the crate, each with its expected figure and the cell that must show it, or says "none of its own" | Read, against `gate-outcome.md` |
 
 ## G. Benchmarks (owner's aim 2: keep the benchmarks we wrote)
 | # | Check | How |
@@ -88,10 +88,17 @@ One reviewer per crate checks every line below against that crate's `api.txt`, `
 | J2 | The ledger has no trait without a fate | Script: `check-ledger.py` |
 | J3 | The one-page summary matches the listing, in plain words | Read |
 
+## K. Data flow (owner, 29 Nov: "we're going to need to create a DAG of every single interface. we need to prove the data flow before we commit.")
+| # | Check | How |
+|---|---|---|
+| K1 | The crate's nodes and edges in `dataflow.dot` match its listing: each use case, port, environment and factory is a node; each held collaborator a `calls` edge, each impl an `implements` edge, each composition an edge's `builds` edge | Read: `dataflow.dot` against `api.txt` (bead ryo-fmx3.1.13.23.4.132) |
+| K2 | `checks/dataflow.py` passes: no cycle, every interface implemented, every use case reached from an edge, every consumed type made upstream, no hot data leaving the store outside pack/lend, decode-at-the-end and the cache write; every path step on the listings | Script: `checks/dataflow.py` |
+| K3 | The composition probe type-checks: `idiomatic-sh-ryo-probe`, written by `checks/stub-workspace.py` from `checks/dataflow_paths.py`, cold with `-D warnings`, 0 errors 0 warnings; a failure is fixed in the sheets, never in the probe | Script: `stub-workspace.py` + `cargo check -p idiomatic-sh-ryo-probe` (stub-compile.md section 1) |
+
 ## L. No leaks (owner, 29 Nov: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates")
 | # | Check | How |
 |---|---|---|
 | L1 | No language concept in any crate outside `languages/`: no language name (Python, TypeScript, Rust, Go, ...), no language-specific node kind, field, relation or word in a listing, sheet, moved file or test | Script: `checks/leaks.py` + Tastemaker `no-language-names` |
 | L2 | No linter or benchmark rule concept in any Ryo crate: no rule id or code (Ruff, Oxlint, Clippy, e.g. `E722`, `F401`), no relation, column, operator, function or special case that exists for one rule or one linter | Script: `checks/leaks.py` |
-| L3 | Every relation, kind and word the engine names is declared by a language through the language contract, never hard-coded in `domain`, `application`, `outbound`, `inbound` or the edges | Script + Read |
+| L3 | Every relation, kind and word the engine names is declared by a language through the language contract, never hard-coded in `domain`, `application`, `outbound`, `inbound` or the edges | Script: `checks/leaks.py` + Read |
 | L4 | Benchmark rule packs, cases and references live only under `tools/` and `languages/*/benchmarks/`; no Ryo crate reads them | Script: `checks/leaks.py` + `check-graph.py` |

@@ -52,9 +52,14 @@ SHEET: build/ports/stage2/contracts/domain/ryoql/{sheet.md, api.txt, moves.tsv, 
 5. PERF TO HOLD: perf-gains.tsv rows 40 (parse in process into typed programs, no text plan), 8 (modules once per catalog per round,
    rules once per load, each module read once: read_fragment, ParsedModules an Arc map), 10 (QueryModuleCatalog::identity and
    sources lend, never copy), 1 (check stays off the lint path), 45 (grammar and checks unchanged), 13 (parse outputs Send + Sync).
+   Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
    Gate cells: G1 instructions in ryo_ryoql and the program total no more than +0.2% against build 139 (fastapi, dagster, hono,
-   ripgrep, root); the start-up cells (Python 296 ms, TypeScript, Rust) no worse than build 139; G2, G3 no worse; G4 holds.
-   price-root-split.py's "lower" bucket split into ryo_ryoql and ryo_plan (sheet 8).
+   ripgrep, root); the start-up cells (Python 317.9 ms, TypeScript, Rust) at build 139 or better beyond noise; G2 at build 139
+   or better beyond noise, G3 no more than +0.5%; G4 holds. price-root-split.py's "lower" bucket split into ryo_ryoql and
+   ryo_plan (sheet 8).
+   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): each module parsed once per load (row 8), part of the Python
+   start-up estimate (about 235 ms with one admission and one lowering).
 6. TASTEMAKER (tm-entries.md): crate-ryoql, domain-ryoql, internal-package-allowlist (table, relations, operators),
    grammar-lists-every-parser (re-point of line 73: parsers = src/syntax/service.rs, grammar = src/syntax/constants.rs),
    relation-columns-by-name (line 74 includes ryoql), static-domain-interfaces, env-beside-struct (SyntaxEnv, CheckEnv in

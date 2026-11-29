@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M3 `pack` runs at `CrossFileSink::rows` (the tip's `World::carry`); M4 no `lend`: the join re-numbers each block once (`Tables::renumber`, the tip's `World::receive`); M5 cross-file kernels read the store's `Population` in place; M12 `Handover::new` seeds its dictionary; M17 `Reuse` is carried through `FileBuffers::seed`. Each is stated in the sheet's decision (its MOVE line) and the listing.
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-cross_file   (package idiomatic-sh-ryo-cross_file, library ryo_cross_file;
@@ -22,7 +23,7 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-cross_file   (package idio
    2a207464c  project_test.rs, readers.rs:210-248               -> value_test.rs / service_test.rs beside them            path-only
    LEFT BEHIND project.rs:283-341, 583-648 (Authority, Environment, std::fs)       outbound/corpus (decision 11.4)
                frontier.rs:266-273, stored_block.rs (restore, stored blocks)       nothing carried crosses the cache (decision 11.3)
-               finish/population.rs (Words, blocks, pieces, carried schemas), closed_workers.rs:141-187   outbound/store (pack, lend, packed table)
+               finish/population.rs (Words, blocks, pieces, carried schemas), closed_workers.rs:141-187   outbound/store (pack, renumber, Population, packed table: M3-M5)
                finish/session/reuse.rs                                             not carried (decision 11.9, made)
                finish/subject_scope.rs, partition.rs, session/demand.rs            domain/plan at load, operators' SubjectScope
                frontier.rs:1-185                                                   application/execute (what a file carries)
@@ -44,12 +45,16 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-cross_file   (package idio
 5. PERF TO HOLD: rows 4, 7, 23 (sheet section 7), and 18, 1, 13 touched: carried tables packed once at `receive`,
    lent once per job, released after the last reader in any request inside the run; one population per project per
    call; equal hand-overs held once; cross-file jobs through `SchedulerPort::run` only for a large cohort; no carried
-   row in the cache. Gate cells against build 139 in the same run: dagster peak and CPU (row 7: 477.0 MiB, 22.12 CPU-s
-   at the time) and row 23's peak no more than +0.5%; decision 11.6 measured: Django warm rerun no more than 69.1 ms
-   and one edit no more than 2,481 ms CPU (window-warm.py), with the cache's decision 3; G1 exclusive Ir of
-   `ryo_cross_file::` no more than +0.2% on fastapi, dagster, hono, ripgrep, root; G2 peak no more than +0.5%; G3
-   allocator calls no more than +0.5%; G4 0 test-only symbols. The `project=` column of `CHECK_SESSION` keeps its
-   name and meaning (the edge times `cross_file`).
+   row in the cache. Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
+   Gate cells against build 139 in the same run: dagster peak and CPU (row 7: 477.0 MiB, 22.12 CPU-s at the time) and
+   row 23's peak at build 139 or better beyond noise; decision 11.6 measured: Django warm rerun and one edit no worse than
+   build 139's own (68.8 ms and 2,469 ms CPU, stub-compile.md) beyond noise (window-warm.py), with the cache's decision 3;
+   G1 exclusive Ir of `ryo_cross_file::` no more than +0.2% on fastapi, dagster, hono, ripgrep, root; G2 peak at build 139
+   or better beyond noise; G3 allocator calls no more than +0.5%; G4 0 test-only symbols.
+   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): one edit with K and no kept contribution, Django 2,469 -> 475 ms,
+   pandas 389 ms, fastapi 301 ms (row 53; the cross-file phase must not widen it); the store size cells fall with it.
+   The `project=` column of `CHECK_SESSION` keeps its name and meaning (the edge times `cross_file`).
 6. TASTEMAKER: crate-project, nu-hex-project, the internal-package-allowlist of project's Cargo.toml (tm-entries.md
    section 2); static-domain-interfaces (5c); no-cell-copies (6a: no `subjects.0.to_vec()`), test-only-features (6a);
    crate-layers (execute < project); use-case-ports 0.2.0 (`Arc<dyn LanguagePort>`, `Arc<dyn SchedulerPort>`, the store
@@ -66,8 +71,8 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-cross_file   (package idio
    git grep -n -E 'std::fs|rayon|restore_frontier|SharedWords|Option<' -- crates/ryo/crates/application/idiomatic-sh-ryo-cross_file/src/inbound   prints nothing
    at the gate: window-warm.py Django warm and one-edit cells within the bars of 5; price-root-split.py with PRICE_BY_CRATE=1 shows ryo_cross_file:: within +0.2%
 8. DO NOT: add a public item or change a line of api.txt; read the disk or build an `Environment`; keep or restore a
-   carried row through the cache; spread jobs with rayon; copy a carried cell outside the store (pack and lend only);
-   carry `Reuse`; decide what a file carries (execute's); compute the cut (plan's); remove a contract.
+   carried row through the cache; spread jobs with rayon; copy a carried cell outside the store (pack and renumber only, M3, M4);
+   drop `Reuse` (M17: carried); decide what a file carries (execute's); compute the cut (plan's); remove a contract.
 DECIDED: DECISIONS.md 11.1, accepted 29 Nov (owner: accept all picks for now): the crate is `cross_file` (package idiomatic-sh-ryo-cross_file, library ryo_cross_file; the trait is already `CrossFileUseCase`); write no `ryo_cross_file` name
 DECIDED: DECISIONS.md 11.3, accepted 29 Nov (owner: accept all picks for now): no carried row crosses the cache; on a full scope hit the phase is not entered; built as picked
 DECIDED: DECISIONS.md 11.4, accepted 29 Nov (owner: accept all picks for now): `Environment` and `Authority` move to outbound/corpus; built as picked: only `&(dyn FileProject + Sync)` here

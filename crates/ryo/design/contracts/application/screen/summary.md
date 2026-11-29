@@ -90,7 +90,7 @@ Private now: 9 items leave the public surface, among them those this page showed
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-screen` and `nu-hex-screen` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
 | Contract tests in the crate | 7 tests carried from today (4 content-screen tests, partial reads, reserved words, the empty word). To write, as none exist today: forcing every verdict to `Run` gives the same findings; `Answered` rows equal evaluated rows; the port's guards (`Unknown` and partial reads never give `Skip`; the three probes never fill); a clause word and a file word share one number; two workers share one `Screens`. | `cargo test` |
-| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse; instructions in this crate no more than 0.2% worse. | once, at the end of the build |
+| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md); instructions in this crate no more than 0.2% worse. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
 
@@ -103,8 +103,10 @@ Private now: 9 items leave the public surface, among them those this page showed
    with the missing test that its rows equal the evaluated rows written in the same landing.
 3. Prepare once per language and share it across workers, rather than once per worker? **Yes.**
    Accepted 29 Nov (owner: accept all picks for now): prepare once per language and share it across workers.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M14): prepared per worker at execute's `open`, its clause words bound into the worker's dictionary, as build 139's `Retained` per `ReaderState` (`check_session.rs:843-847`, `:904`; `pairs.rs:427-436`); one shared `Screens` is a later perf iteration. The pick above is withdrawn.]
 4. One `screen` call per file with fills on demand, rather than two calls with a fill in between? **One call.**
    Accepted 29 Nov (owner: accept all picks for now): one `screen` call per file, fills on demand.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M15): two calls with execute's fill between them, as today: the contents screen (`check_session.rs:1175`), the fill (`:1223`), the checks screen (`:1286`); one call with fills on demand is a later perf iteration. The pick above is withdrawn.]
 5. "Does this rule apply to this file at all" (rejected syntax): **stays in `execute`**, not here.
    Accepted 29 Nov (owner: accept all picks for now): "does this rule apply to this file at all" stays in `execute`.
 6. May crates in the same layer import each other when there's no loop (`execute` calls `screen`)? **Yes**, written

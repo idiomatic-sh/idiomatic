@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M8 `Relation` values resolved at each worker's binding. Each is stated in the sheet's decision (its MOVE line) and the listing.
 Owner, 29 Nov, on describe: "crate? delete both." (bead ryo-fmx3.1.13.23.4.131): `Description::summary`, `Holds` and each relation item's `summary()` go; the moves.tsv, tests.tsv and api.txt lines that say `dropped: "crate? delete both."` are the instruction, and override any count or line below that still names them.
 # Work order: domain/relations (bead ryo-fmx3.1.13.23.4.111)
 
@@ -39,8 +40,11 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
 5. PERF TO HOLD: no gain's code lives here; the declarations rows 3, 4, 7, 12, 24, 31, 39, 44 depend on are kept (sheet 7).
    It must add no run-time cost: every lookup a compile-time match on a unit service held generically; columns(..) a static
    slice (two allocations per project row today: zero after); symbol_meaning, is_term, to_bits #[inline], allocation-free.
+   Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
    Gate cells (gate-nocopy.md G1-G3): instructions in ryo_relations and in total no more than +0.2% against build 139 on
-   fastapi, dagster, hono, ripgrep, root; peak and allocator calls no more than +0.5%.
+   fastapi, dagster, hono, ripgrep, root; peak at build 139 or better beyond noise; allocator calls no more than +0.5%.
+   EXPECTED IMPROVEMENTS: none of its own (gate-outcome.md); row 3's regression (open ryo-fmx3.1.16.13) is not restored here.
 6. TASTEMAKER: crate-relations, domain-relations (contracts = ["row_writer"]), internal-package-allowlist (allowed-packages =
    ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree"]), catalog-lists-every-item (re-point of line 72: collection
    catalog/collections/relations.rs, catalog catalog/service.rs), grammar-lists-every-parser (relations words at

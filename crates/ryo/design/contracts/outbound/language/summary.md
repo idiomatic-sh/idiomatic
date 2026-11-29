@@ -210,7 +210,7 @@ Private now: 1 item leaves the public surface. Each is listed with its reason un
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-language` and `nu-hex-language`; `no-default-trait-methods` (no default bodies); `collection-members` (`FillItem`, `ManifestItem`); the compile-fail case count and the allocation-test template. | pre-commit and CI |
 | Contract tests in the crate | The walk feature (8 scenarios), parse (2, restated on the walk) and project (1); routes against frozen rows (4) and frozen (3); 7 compiler cases (4 restored from main); the allocation test, restored. Five to write: a parser failure is `Library`; a fill writes only demanded columns; no column allocates in steady state; fixed ids agree across workers; a key clause on an undeclared column fails to compile. | `cargo test` |
-| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse; the fill share of CPU (13% today) no worse. | once, at the end of the build |
+| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md); the fill share of CPU (13% today) no worse. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
 
@@ -227,7 +227,7 @@ Private now: 1 item leaves the public surface. Each is listed with its reason un
 5. Accept one `dyn` call per file and one per relation fill (nine languages in one run-time list)? **Yes**.
    Accepted 29 Nov (owner: accept all picks for now): one `dyn` call per file and one per relation fill is accepted (nine languages in one run-time list).
 6. Project rows still cross one `dyn` call each. Made 28 Nov (owner: make it now): **keep `dyn RowWriter`**. Measured
-   at the gate: the warm and one-edit cells no more than +0.5% CPU against build 139.
+   at the gate: the warm and one-edit cells no worse in CPU than build 139 beyond their noise floor (gate-outcome.md).
 7. May the language import the store (same layer, no loop)? Made 28 Nov (owner: make it now): **no longer asked**:
    the tree is a domain crate, so the language imports no outbound crate.
 8. The nine languages import this crate alone, through 78 re-exports? **Yes**.

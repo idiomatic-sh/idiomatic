@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M14 prepared per worker (decision 3); M15 two calls with execute's fill between (decision 4); M16 `facts` reads a store-table copy made as build 139 copies for the screen. Each is stated in the sheet's decision (its MOVE line) and the listing.
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-screen   (package idiomatic-sh-ryo-screen, library ryo_screen)
@@ -40,11 +41,14 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-screen   (package idiomati
    scratch reuse; the `ScreenFile` contract cases execute runs). main's gating test goes to execute (decision 9.5).
 5. PERF TO HOLD: rows 11, 19, 21, 28, 29, 35, 49 live, and 12, 24 through `ScreenFile` and `asked_first`; room for 13
    (sheet section 7). `prepare_screens` once per language per request set, never per worker; `screen` once per file;
-   the port once per relation per file; no `dyn`; fact cells read in place. Gate cells against build 139 in the same
-   run: pairs asked equal to build 139's on every workload (landing-gate.sh step 4; row 19 199,111, row 35 Django
-   111,944, row 28 hono 4,196); parity 412/413 on three and 411/413 on dagster, cases 12,770, Oxlint 2,644, Clippy
-   1,015, Tastemaker 294; G1 exclusive Ir of `ryo_screen::` no more than +0.2% on fastapi, dagster, hono, ripgrep,
-   root; G2 peak no more than +0.5%; G3 allocator calls no more than +0.5%; G4 0 test-only symbols.
+   the port once per relation per file; no `dyn`; fact cells read in place. Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
+   Gate cells against build 139 in the same run: pairs asked equal to build 139's on every workload (landing-gate.sh step 4;
+   row 19 199,111, row 35 Django 111,944, row 28 hono 4,196); parity 412/413 on three and 411/413 on dagster, cases 12,770,
+   Oxlint 2,644, Clippy 1,015, Tastemaker 294; G1 exclusive Ir of `ryo_screen::` no more than +0.2% on fastapi, dagster,
+   hono, ripgrep, root; G2 peak at build 139 or better beyond noise; G3 allocator calls no more than +0.5%; G4 0 test-only symbols.
+   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): the ten-worker wall cells below build 139 (row 13: screens
+   prepared once and shared, never per worker; fastapi requirement_programs 4,120 -> 412 at ten workers, WORKERS-PRICE.md:86).
    The `CHECK_SESSION` names `screen`, `bound_proofs`, `skipped`, `certified` stay (execute times and counts them).
 6. TASTEMAKER: crate-screen, nu-hex-screen, the internal-package-allowlist of screen's Cargo.toml (tm-entries.md
    section 2); static-domain-interfaces (5c); no-cell-copies (6a: no `Vec<CellWord>` here), test-only-features (6a);

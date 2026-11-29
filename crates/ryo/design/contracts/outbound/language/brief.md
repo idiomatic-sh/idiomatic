@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M13 the `Dictionary` a language fills is the file's own words; the store translates on lend. Each is stated in the sheet's decision (its MOVE line) and the listing.
 Owner, 29 Nov, on describe: "crate? delete both." (bead ryo-fmx3.1.13.23.4.131): `LanguagePort::{relations, supports}` and their answer types go; the moves.tsv, tests.tsv and api.txt lines that say `dropped: "crate? delete both."` are the instruction, and override any count or line below that still names them.
 
 ```
@@ -40,10 +41,13 @@ SHEET: build/ports/stage2/contracts/outbound/language/{sheet.md, api.txt, moves.
 5. PERF TO HOLD: perf rows 3 (Demand reaches every fill body), 4 (uses_project once, Python's answer), 5 (one numbered visit for all
    nine), 12 (fill on first use, at most once per relation per file), 24 (one provider call per file; no column allocation in steady
    state through TableFill::take), 31, 33 (one-pass tree write), 39 (one Dictionary, FixedIds: no per-file word translation), 44, 45.
-   Gate cells: warm and one-edit cells no more than +0.5% CPU against build 139 (decision 12.5's measure: Django 69.1 ms and 2,481 ms);
-   CPU on Python, TypeScript, Rust and Tastemaker no more than +0.5% (symbols' DECISIONS.md 3.3 bar, which the fill path carries);
-   G1 instructions in ryo_language no more than +0.2% (fastapi, dagster, hono, ripgrep, root); G3 allocator calls no more than +0.5%;
-   G4 no counter or fixture symbol in a release image.
+   Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
+   Gate cells: warm and one-edit cells at build 139 or better beyond noise (decision 12.5's measure: Django 68.8 ms and 2,469 ms
+   CPU at build 139); CPU on Python, TypeScript and Rust at build 139 or better beyond noise, Tastemaker floor only (symbols'
+   DECISIONS.md 3.3 bar, which the fill path carries); G1 instructions in ryo_language no more than +0.2% (fastapi, dagster,
+   hono, ripgrep, root); G3 allocator calls no more than +0.5%; G4 no counter or fixture symbol in a release image.
+   EXPECTED IMPROVEMENTS: none of its own (gate-outcome.md).
 6. TASTEMAKER: crate-language, nu-hex-language, internal-package-allowlist (allowed-packages = table, tree, symbols, relations, operators:
    tm-entries.md lists table, tree, symbols, relations, operators); the re-pointed entries of tm-entries.md section 3 that name this crate
    (collection-members with ryo_language::FillItem and ManifestItem; no-default-trait-methods; the compiler-ui template with its ui-case

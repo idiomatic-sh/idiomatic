@@ -530,7 +530,7 @@ CROSSED: per request
 - How `edges-apart` passes while the command line's `Cargo.toml` names the SDK.
 - The SDK's README and doctests were not read; the `idiomatic.arch/sdk` spec's re-export allowlist (tip line 124) was
   read only in its first 200 characters and must get a new version listing the draft's 117 re-exports (ADV; OWNER 28 Nov no Option: +2).
-- Build 133 was not read for this crate (the SDK there did not name the executor, per the plan; not re-verified).
+- Build 133 was not read for this crate (the SDK there did not name the executor, per the plan; not re-verified). FACT 29 Nov: re-verified: no SDK file names `ryo_executor` at f0219b3b3 (0 files; 5 at the tip). [changed: FACT 29 Nov]
 - Line counts are mechanical (`wc -l` of `git show` output) and the public-item counts follow the method of 5g; a
   different method gives different totals. The draft row's per-resource columns (first draft 84 + 34 + 15 + 17 + 3)
   do not sum to the listing's item count (133, now 131); this revision moved each column by the lines it changed (linter

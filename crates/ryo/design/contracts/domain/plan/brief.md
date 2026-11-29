@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M9 the reader-plan merge moves to execute's `open`, per worker. Each is stated in the sheet's decision (its MOVE line) and the listing.
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
@@ -49,10 +50,16 @@ SHEET: build/ports/stage2/contracts/domain/plan/{sheet.md, api.txt, moves.tsv, t
 5. PERF TO HOLD: perf-gains.tsv rows 1 (one pass over closed readers, per rule over its reached steps), 7 (RuleCut::FileLocal leaves
    the cross-file phase: dagster 1,245 -> 477 MiB), 8 (one lower per load), 16 (pushdown always runs), 20 (hash-consed steps, one pack
    plan), 23 (Crossing.subject), 35 (one StepNumber space), 40 (in process, no encoded pack); 27 and 46 lost, 53 parked (no room
-   asked of this crate). Gate cells: start-up (Python 296 ms, TypeScript, Rust) no more than +0.5% against build 139 with typing on
-   the lint path (design decision D; a failure is fixed in typing's per-step cost, never a judge-only path); G1 instructions in
-   ryo_plan and the total no more than +0.2% (fastapi, dagster, hono, ripgrep, root); G2 peak no more than +0.5% (the dagster and
-   fastapi cells carry row 7); G3, G4 hold; price-root-split.py's "lower" bucket matches ryo_plan and ryo_ryoql separately.
+   asked of this crate). Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
+   Gate cells: start-up (Python 317.9 ms at build 139, gates.tsv:3; TypeScript, Rust) at build 139 or better beyond noise with
+   typing on the lint path (design decision D; a failure is fixed in typing's per-step cost, never a judge-only path); G1
+   instructions in ryo_plan and the total no more than +0.2% (fastapi, dagster, hono, ripgrep, root); G2 peak at build 139 or
+   better beyond noise (the dagster and fastapi cells carry row 7); G3, G4 hold; price-root-split.py's "lower" bucket matches
+   ryo_plan and ryo_ryoql separately.
+   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): one lowering per load, with RUF100 lowered in the same batch as its
+   410 producers (64 ms of Python start-up, trial-1/summary.txt:3); with programs' one admission, Python start-up about 235 ms
+   (estimate; best measured 71.9-74.1 ms, not restored: batch lowering 95-98 ms and typing 103 ms stay).
 6. TASTEMAKER (tm-entries.md): crate-plan, domain-plan, internal-package-allowlist (table, symbols, relations, operators, ryoql),
    fact-reads-through-lookup (re-point of line 70 to crates/domain/idiomatic-sh-ryo-plan/src/**), relation-columns-by-name (line 74),
    static-domain-interfaces, env-beside-struct (LowerEnv in lower/service.rs), no-cell-copies, crate-layers (plan above ryoql, below programs).
@@ -64,7 +71,7 @@ SHEET: build/ports/stage2/contracts/domain/plan/{sheet.md, api.txt, moves.tsv, t
    the 45 frozen answers of the command line's query run command test pass unchanged
    python3 C/../validate-oracle/classify.py over the regenerated oracle    shows only design section 3's named classes changing
    tm check crates/ryo    passes the section 6 entries with no new violation
-   gate-nocopy.md G1 (ryo_plan row), G2 print PASS; start-up within +0.5% of build 139 on the three languages
+   gate-nocopy.md G1 (ryo_plan row), G2 print PASS; start-up at build 139 or better beyond noise on the three languages (gate-outcome.md)
 8. DO NOT: add a public item that is not in api.txt; keep a second lowering or a judge-only path; merge plans per reader or per worker;
    compute the cut from a run (exec.schema) instead of OperatorCatalog::shape; add a per-call read to operators for the cut; change a
    refusal text; import language, matching or values; hold Compare, Catalog or OperatorCatalog as `dyn`.

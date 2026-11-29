@@ -1,0 +1,2 @@
+# the six new rules over the regenerated stub workspace (checks/stub-workspace.py, laid out under crates/<layer>/), entries: stubs-rules.tastemaker.toml
+stubs: 0 error(s), 0 suppressed

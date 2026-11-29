@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M1 `Tables::Answers` and `answers`; M3, M4 `Packed` is build 139's `population::Block`, `pack` is `World::carry`, `lend` goes, `renumber` added; M6 `TableRead::column_into` is back for the keyed antijoin's probe keys. Each is stated in the sheet's decision (its MOVE line) and the listing.
 # Work order: domain/table (bead ryo-fmx3.1.13.23.4.111)
 
 ```
@@ -6,7 +7,7 @@ BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
 1. MOVE (moves.tsv, 48 rows: 9 path-only, 3 signature, 15 rewritten, 4 restored-main, 5 from claude/spike-table-port, 12 left behind)
    d98af47df8 .../executor/src/finish/table_port.rs 25-77 (variant C)   -> src/tables/interface.rs          from-branch: TablePort -> Tables, Column -> Cursor,
-                                                                                                             column_into gone, Writer + TableFill, Packed/pack/lend, TableFill { take, column }
+                                                                                                             column_into kept (M6), Writer + TableFill, Packed/pack/renumber and Answers/answers (M1, M3, M4), TableFill { take, column }
    d98af47df8 table_port.rs RowNumber, ColumnName, Shape                 -> src/tables/types.rs, src/tables/shape/value.rs
    2a207464c  relations types.rs CellKind, Offset, Position, Half, Count; terms NameText; language facts CellWord;
               values rows RowCount                                        -> src/tables/types.rs             path-only
@@ -27,11 +28,15 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
    pack/lend, the layout compile_fail). The store's adapter runs every case of fixtures/contract.rs (last row).
 5. PERF TO HOLD: no code of its own carries a gain; the listing is what rows 18, 22, 25, 30, 32, 37, 39, 42, 43, 54 depend on
    (sheet 7: Copy readers and cursors, room on write, TableFill by value, distinct per set, Packed for row 18).
+   Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
    Gate cells it answers for (gate-nocopy.md G1-G4, PLAN 9): instructions per crate and in total no more than +0.2% against
-   build 139 on fastapi, dagster, hono, ripgrep, root; peak no more than +0.5%; allocator calls no more than +0.5%; 0 test-only
-   symbols in tm, vec, vec_ts, vec_rust. Build-139 cells: fastapi 2.20/2.19 CPU-s, dagster 20.47/19.89, django 9.16/8.89,
-   pandas 10.47/10.93, tm one worker 22.885/22.618, start-up 341.3/317.9 ms, peak 267.8/267.3 MiB (fastapi);
-   row 18: peak no more than 1,510.0 MiB, retained answer rows no more than 58,324,039 bytes.
+   build 139 on fastapi, dagster, hono, ripgrep, root; peak at build 139 or better beyond noise; allocator calls no more than
+   +0.5%; 0 test-only symbols in tm, vec, vec_ts, vec_rust. Build-139 cells (orientation only; the gate re-measures build 139):
+   fastapi 2.19 CPU-s, dagster 19.89, django 8.89, pandas 10.93, tm one worker 22.618, start-up 317.9 ms, peak 267.3 MiB
+   (fastapi) (gates.tsv:3); row 18: peak no more than 1,510.0 MiB, retained answer rows no more than 58,324,039 bytes.
+   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): variant C, -0.068% fastapi and -0.294% dagster Ir against build
+   139 (spike-c.md:35-36; shows in G1); column copies only at the keyed antijoin (`column_into`, M6: 119,471 calls and 2,007,200 cells on dagster, as variant C measured).
 6. TASTEMAKER: crate-table, domain-table, internal-package-allowlist (table, allowed-packages = []);
    workspace rules no-default-trait-methods (includes table), static-domain-interfaces (dyn-allowed ryo_table::TableFill),
    test-only-features (idiomatic-sh-ryo-table/fixtures). no-cell-copies excludes this crate.
@@ -43,11 +48,11 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
    cargo clippy -p idiomatic-sh-ryo-table --all-targets --features fixtures -- -D warnings   passes
    cargo tree -p idiomatic-sh-ryo-table -e normal --depth 1   lists no dependency
    (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-table
-   git grep -n -E 'pub struct (RowIndex|FactColumn|ColumnsView)\b|fn column_into' -- crates/ryo/crates   prints nothing
+   git grep -n -E 'pub struct (RowIndex|FactColumn|ColumnsView)\b|fn lend' -- crates/ryo/crates   prints nothing
    nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust} | grep -cE 'Crossings|CountingStore|CountingAllocator'   prints 0 for each image
    price-root-split.py by crate (gate-nocopy.md G1, PRICE_BY_CRATE=1): ryo_table and every crate no more than +0.2%   (run by the integrator)
 8. DO NOT: add a public item or a method not on api.txt; give an interface method a default body; carry From<Position> or
-   From<ColumnNumber> for usize (not on api.txt); copy a column out of the store anywhere (no column_into, no owned cell list
+   From<ColumnNumber> for usize (not on api.txt); copy a column out of the store anywhere but the keyed antijoin's `column_into` into the store's spare (M6) (no owned cell list
    outside the fill); make any trait dyn-callable beyond TableFill; put a pool, a layout or Vec<Vec<..>> in this crate;
    enable `fixtures` outside [dev-dependencies]; remove a contract.
 DECIDED: DECISIONS.md 1.1, accepted 29 Nov (owner: accept all picks for now): logical words only, no layout in the interface

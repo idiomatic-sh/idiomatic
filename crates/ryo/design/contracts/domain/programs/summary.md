@@ -97,7 +97,7 @@ Private now: 1 item leaves the public surface, among them those this page showed
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-programs`, and `domain-programs`: the `idiomatic.arch/domain` spec (tm-entries.md section 5). It places each concept (`concept` 0.2.0: an `interface.rs` with one trait named for its directory, a `service.rs` of impls only, values as `<value>/value.rs`); `domain-dependencies` (only domain crates), `no-hex-folders` (no `inbound`, `outbound`, `application`, `use_cases`, `adapters`), `root-declares` (lib.rs holds `mod` and `pub use` only), `io-at-boundary` (no file system, clock, network or process), `no-default-trait-methods`, `orphan-rust-files`, `hollow-artifacts`; and the workspace rule `static-domain-interfaces` (no `dyn Load`, `dyn Parse`, ...). | pre-commit and CI |
 | Contract tests in the crate | Restated from main: 4 compile rows (a shared pattern compiled once, fragments parsed once, an unknown kind refused before any file, an unknown producer refused by name), 2 blank-rule rows, 3 scenarios; from build 133, 4 load scenarios; the tip's 5 kind tests, carried. New: parses counted (one per text), two loads give equal reads, one bad rule refuses only itself, bound crossings equal today's per-worker ones on the Ruff pack. | `cargo test` |
-| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure more than 0.5% worse. | once, at the end of the build |
+| The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md). | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
 
@@ -109,18 +109,23 @@ Private now: 1 item leaves the public surface, among them those this page showed
 2. Work out what each rule reads per language at load, or per worker per visit as today (1.637 s against 0.351 s
    on ten workers)? **At load, with the linked languages in the request.**
    Accepted 29 Nov (owner: accept all picks for now): reads are worked out per language at load, with the linked languages in the request.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M8): reads and bindings are worked out per worker at execute's `open`, as build 139's visit does (`check_session.rs:951-991`); this crate owns the binding code (`bind`, the reader plan merge) and `Programs` holds the request's lowered programs. Binding once at load (row 13's parked prototype: 1.637 against 0.351 s) is a later perf iteration. The pick above is withdrawn.]
 3. One merged plan for the load, or a plan per rule? **One merged plan** (review B4 settles plan's side the same way).
    Accepted 29 Nov (owner: accept all picks for now): one merged plan for the load.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M9): plans split per query at load (`lower.rs:194-203`) and merged per worker at `open` (`shared.rs:42-54`), as today; one merged plan is a later perf iteration. The pick above is withdrawn.]
 4. A rule that observes others names them by rule id, without their text, so each is parsed once (64 ms of Python
    start-up today)? **Yes.**
    Accepted 29 Nov (owner: accept all picks for now): an observing rule names the rules it observes by rule id, without their text, so each is parsed once.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M11): an observing rule carries its producers' text, parsed again, as today (`lower.rs:101`); naming them by id is a later perf iteration (64 ms of Python start-up). The pick above is withdrawn.]
 5. Who owns the facts a load needs about a language? **programs owns them as data; the language crate answers them
    once, when linked, with this value**, so a language is never described twice.
    Accepted 29 Nov (owner: accept all picks for now): programs owns a language's load facts as data (`LinkedLanguage`, `Supply`); the language crate answers them once, when linked.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M10): the language's load facts are asked at execute's `open`, once per worker, with the binding (M8), as the visit asks them today; `LinkedLanguage` stays the value that carries the answer. The pick above is withdrawn.]
 6. Requests in one call that declare host relations differently? Made 28 Nov (owner: make it now): **merge
    declarations by name; load separately only when one name has two shapes.** Both paths are built.
 7. One plan across module catalogs, so equal steps from two catalogs are one? **Yes: plan lowers every pack into one.**
    Accepted 29 Nov (owner: accept all picks for now): one plan across module catalogs: plan lowers every pack of the load into one.
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M9): lowered per module catalog, as today (`Schedule::prepare_many`); equal steps across catalogs as one node is a later perf iteration. The pick above is withdrawn.]
 
 ## Callers to update
 
