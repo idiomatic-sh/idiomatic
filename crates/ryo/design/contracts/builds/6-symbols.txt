@@ -5,5 +5,5 @@ Build one crate: domain/symbols. Read /workspaces/ryo-poc-evidence/next/build/po
 Your work order: /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/domain/symbols/brief.md; with it /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/domain/symbols/moves.tsv, tests.tsv and api.txt (sheet.md explains them).
 Branch claude/ryo-tree-symbols off claude/ryo-tree (after beads .1 and .2), in the worktree above.
 Dependencies: the generated stubs of /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/stub-workspace.py (BUILD.md section 2), never hand-written.
-Done when every command under the brief's DONE WHEN passes.
+Done when every command under the BUILDER half of the brief's DONE WHEN passes; the INTEGRATOR half is bead .26's (BUILD.md section 2).
 A wrong work order: stop on that item, write the exact fix in /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/domain/symbols/build-notes.md, carry on.

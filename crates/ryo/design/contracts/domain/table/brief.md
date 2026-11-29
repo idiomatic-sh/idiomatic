@@ -48,16 +48,21 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
    workspace rules no-default-trait-methods (includes table), static-domain-interfaces (dyn-allowed ryo_table::TableFill),
    test-only-features (idiomatic-sh-ryo-table/fixtures). no-cell-copies excludes this crate.
 7. DONE WHEN:
-   cargo public-api -p idiomatic-sh-ryo-table -sss > /tmp/ryo_table.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_table /tmp/ryo_table.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
-   cargo nextest run -p idiomatic-sh-ryo-table --features fixtures   passes
-   cargo test --doc -p idiomatic-sh-ryo-table --features fixtures   passes (the compile_fail doctests included)
-   tail -n +3 $SHEETS/domain/table/tests.tsv | awk -F'\t' '$4 ~ /idiomatic-sh-ryo-table/ {print $3}' | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-table || echo "MISSING $n"; done   prints nothing
-   cargo clippy -p idiomatic-sh-ryo-table --all-targets --features fixtures -- -D warnings   passes
-   cargo tree -p idiomatic-sh-ryo-table -e normal --depth 1   lists no dependency
-   (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-table
-   git grep -n -E 'pub struct (RowIndex|FactColumn|ColumnsView)\b|fn lend' -- crates/ryo/crates   prints nothing
-   for i in tm vec vec_ts vec_rust; do nm --defined-only "$OUTDIR/$i" | grep -cE 'Crossings|CountingStore|CountingAllocator'; done   prints 0 four times
-   cd /workspaces/ryo-poc-evidence/next/build && for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 one-engine/scripts/price-root-split.py "$PRICE_COMPARE_TAG" || echo "BREACH $p"; done   prints no BREACH line: every CRATE line at least 1% of build 139's total, ryo_table included, within +0.2% (gate-nocopy.md G1; run by the integrator after the gate's step 1) [changed: REVIEW 29 Nov: I1, I4: the last two lines were prose ("price-root-split.py by crate ...") and a placeholder (OUTDIR); now commands with their expected output]
+   BUILDER (in the builder's worktree, against the generated stubs, BUILD.md section 2; these and only these finish the bead):  [changed: SCOPE-R1 29 Nov: S9: DONE WHEN split; the builder runs only the BUILDER half against the stubs]
+      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-table --all-targets --all-features --offline   exits 0 with no warning
+      cargo public-api -p idiomatic-sh-ryo-table -sss > /tmp/ryo_table.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_table /tmp/ryo_table.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
+      cargo nextest run -p idiomatic-sh-ryo-table --features fixtures --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
+      cargo test --doc -p idiomatic-sh-ryo-table --features fixtures --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
+      tail -n +3 $SHEETS/domain/table/tests.tsv | awk -F'\t' '$4 ~ /idiomatic-sh-ryo-table/ {print $3}' | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-table || echo "MISSING $n"; done   prints nothing
+      cargo clippy -p idiomatic-sh-ryo-table --all-targets --features fixtures -- -D warnings   passes
+   INTEGRATOR (bead .26 runs these in its per-layer check once this crate joins; the builder does not: they need real dependencies, the tree-built tm or images, domain/operators/trial.md:885):
+      cargo nextest run -p idiomatic-sh-ryo-table --features fixtures   passes
+      cargo test --doc -p idiomatic-sh-ryo-table --features fixtures   passes (the compile_fail doctests included)
+      cargo tree -p idiomatic-sh-ryo-table -e normal --depth 1   lists no dependency
+      (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-table
+      git grep -n -E 'pub struct (RowIndex|FactColumn|ColumnsView)\b|fn lend' -- crates/ryo/crates   prints nothing
+      for i in tm vec vec_ts vec_rust; do nm --defined-only "$OUTDIR/$i" | grep -cE 'Crossings|CountingStore|CountingAllocator'; done   prints 0 four times
+      cd /workspaces/ryo-poc-evidence/next/build && for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 one-engine/scripts/price-root-split.py "$PRICE_COMPARE_TAG" || echo "BREACH $p"; done   prints no BREACH line: every CRATE line at least 1% of build 139's total, ryo_table included, within +0.2% (gate-nocopy.md G1; run by the integrator after the gate's step 1) [changed: REVIEW 29 Nov: I1, I4: the last two lines were prose ("price-root-split.py by crate ...") and a placeholder (OUTDIR); now commands with their expected output]
 8. DO NOT: add a public item or a method not on api.txt; give an interface method a default body; carry From<Position> or
    From<ColumnNumber> for usize (not on api.txt); copy a column out of the store anywhere, the keyed antijoin included (M6 REMOVED 29 Nov) (no owned cell list
    outside the fill); make any trait dyn-callable beyond TableFill; put a pool, a layout or Vec<Vec<..>> in this crate;
@@ -80,7 +85,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
    LANDING GATE: none (no per-step point)
    MAY IMPORT gains: nothing in [dependencies] (the crate takes no kit); dev only: idiomatic-sh-ryo-measure (CountingAllocator, item 3; no feature: it is in the crate proper) [changed: RECHECK-SHARED 29 Nov: O3: was with features ["fixtures"]]
    DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
-   DONE WHEN:
+   DONE WHEN: (INTEGRATOR: bead .26 runs these once benchmarks (.25) has joined, since .25 builds `benchmark-collector profile --by-crate`; the builder runs none of them)  [changed: SCOPE-R1 29 Nov: S9]
    cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
    benchmark-collector profile crate:ryo_table --by-crate --observers all --out /tmp/ryo_table-profile   exits 0 and writes /tmp/ryo_table-profile/by-crate.json
    python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/table && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_table-profile --crate ryo_table   prints nothing

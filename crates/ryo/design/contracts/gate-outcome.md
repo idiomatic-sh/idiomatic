@@ -33,8 +33,10 @@ Each restated cell keeps its old text in a `[RECONCILE 29 Nov: was ..]` tag.
   [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: every slot Off includes RunCounters (no `GateKit`), so build 139's printed phase clocks are not gate cells here:
   they are read in the measuring images (profiling.md 1.7); the judged cells (CPU, wall, peak, start-up, warm, one-edit) are
   unchanged. G5 now counts every real-tool symbol (`ryo_profile`, `idiomatic_sh_ryo_profile`, `profile_tools`, `RunCounterInstruments`, [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
-  `RecordingInstruments`) in the default builds, and G6 proves an install with cargo's defaults leaves the command line's `profile` [changed: SIMPLER 29 Nov: owner "simplify it"]
-  feature off [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"].
+  `RecordingInstruments`) in the default builds, and G6 is "the `ryo` binary links no ryo_profile code" [changed: SIMPLER 29 Nov: owner "simplify it"]
+  [changed: SCOPE-R1 29 Nov: scope review note 7: was "G6 proves an install with cargo's defaults leaves the command line's `profile`
+  feature off [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]": no `profile`
+  feature exists since ADAPTERS 29 Nov; the `ryo` binary passes `InstrumentsOff` and `ryo-profile` is a second binary].
 - **Gate (the floor; a breach fails the landing).** Each bar cell must be no worse than build 139 beyond that cell's measured
   noise floor. Concretely, `median(new) <= median(b139) x (1 + NF)`. Both medians come from the same quiet window, three passes
   each. This replaces "no cell more than 0.5% worse than build 139". The gate never compares against a recorded figure. Build 139
@@ -82,7 +84,10 @@ python3 -IB $E/build/tm-int/scripts/gate-compare.py gate<rev>      # exit 1: a c
   - the same runs under the heap observer;
   - zero-file start-up, the median of 5 runs;
   - warm, one edit and store size (`--retain-findings`, window-warm.py's series);
-  - the Tastemaker check: keeper-live.py at one and ten workers, the observer on `tm check`, and window-warm.py's series.
+  - the Tastemaker cells: the replay image's `tm --tm-batch` over the check's captured manifests at one and ten workers (CPU,
+    wall, the observer's heap) and its empty-manifest start-up; keeper-live.py's `tm check` and window-warm.py's Tastemaker series
+    are not run in this build ("The Tastemaker check row" below). [changed: SCOPE-R1 29 Nov: owner "huh? tm needs to be on old ryo no?"] [was: "the Tastemaker check: keeper-live.py at one and ten
+    workers, the observer on `tm check`, and window-warm.py's series."]
   - Records: `build/tm-int/runs/gate/<tag>/<label>-p<n>.json`.
 - **Ten workers.** The benches run with `RAYON_NUM_THREADS=10`, and the check with `TM_BENCH_WORKERS=10`. Both run on the same
   6 pinned CPUs. These figures are not comparable with window-nine.sh's, which ran on 10 CPUs.
@@ -106,15 +111,32 @@ python3 -IB $E/build/tm-int/scripts/gate-compare.py gate<rev>      # exit 1: a c
   - `store`.
 - **Info metrics:** `wall1`, `rss1`, `rss10`, `startup_rss`, and the check's `engine_cpu1` and `engine_cpu10`.
 
-**The Tastemaker check row.** Tastemaker stays on its pinned Ryo release (owner, 29 Nov; PLAN.md:195, 734;
-benchmarks/sheet.md:33-37). No work order edits `crates/tastemaker`. The `tm` image of the new tree is therefore Tastemaker
-built on the old SDK; at build 139 that is the path dependency on build 139's own `crates/ryo`
-(`crates/tastemaker/Cargo.toml:246-262` at 2a207464c).
-- The check cells are measured and held to the floor. A move beyond NF means something other than Ryo changed: the harness,
-  the lock, or Tastemaker. That is a gate fault to explain, not a Ryo regression.
-- No improvement is expected or credited to the plan there. The double admission's 16.6% of call wall, row 10's +600 M
-  instructions and row 52's store are all measured on the check, so they show only when Tastemaker moves to the new Ryo. That
-  move is a later bead, and these figures become its expected cells.
+**The Tastemaker check row.** [changed: SCOPE-R1 29 Nov: owner "huh? tm needs to be on old ryo no?"] The Tastemaker product stays on build 139's Ryo through this build: bead .1 pins its
+Ryo dependencies (`crates/tastemaker/Cargo.toml:249-262` at 2a207464c) to git rev 2a207464c of github.com/idiomatic-sh/idiomatic,
+so it builds and runs unchanged while `crates/ryo` is replaced; moving it onto the new SDK is a later step, after this gate.
+- **The gate's Tastemaker cells come from the replay image.** The `tm` image of the new tree is the benchmarks work order's
+  replay image (`crates/tastemaker/benchmarks/project/live`, benchmarks DECISIONS.md 23.1): Tastemaker's captured calls replayed
+  as `Linter::lint` calls through the NEW SDK, linking the SDK and the nine languages and no Tastemaker product code. Its cells:
+  `tm --tm-batch` over the check's captured manifests, CPU and wall at one worker and ten-worker wall, the heap observer's high
+  water at one and ten workers, and start-up on an empty manifest, each against build 139's `tm --tm-batch` (the executor
+  replay) by the rule above; the identity receipts byte-equal (full.py, the probe of decision 23.1 first). G5 on `tm` is read
+  on this image.
+- **Floors.** These replay cells have no nf139 floor in this file yet: nf139 measured the product's `tm check`. Before the gate,
+  build 139's replay image is run against itself the nf139 way (two copies, three passes each) and the floors are added to
+  "Noise floors measured"; a replay cell without its floor gives no verdict.
+- **Not run in this build:** the product's own `tm check` cells (keeper-live.py at one and ten workers, window-warm.py's warm
+  rerun, one edit and store size). Reason: they measure the Tastemaker product, which in this build is built on build 139's Ryo
+  (the pin), so both arms would run the old SDK and the cells could not show the new tree; the warm, one-edit and store cells
+  also need the product's kept cache, which the replay image does not have. They return when Tastemaker moves onto the new SDK.
+  The table's "Tastemaker check (old SDK, pinned)" rows below are kept as the record and are no cell of this gate.
+- No improvement is expected or credited there. The double admission's 16.6% of call wall, row 10's +600 M instructions and
+  row 52's store are all measured on the product's check, so they show only when Tastemaker moves to the new Ryo; these
+  figures become that step's expected cells.
+[was: "Tastemaker stays on its pinned Ryo release (owner, 29 Nov; PLAN.md:195, 734; benchmarks/sheet.md:33-37). No work order
+edits `crates/tastemaker`. The `tm` image of the new tree is therefore Tastemaker built on the old SDK; at build 139 that is the
+path dependency on build 139's own `crates/ryo` (`crates/tastemaker/Cargo.toml:246-262` at 2a207464c). The check cells are
+measured and held to the floor. A move beyond NF means something other than Ryo changed: the harness, the lock, or Tastemaker.
+That is a gate fault to explain, not a Ryo regression. No improvement is expected or credited to the plan there. .."]
 
 **Sources** (short keys used in the table):
 - **G**: `build/ports/stage2/gates.tsv:3` (build 139 landing, 27 Nov 11:42; `pairs_quiet` NO except tm ten workers and
@@ -503,7 +525,8 @@ the cell's noise floor, so the cell is held at build 139 and no outcome is owed.
   edit 59 / 15 / below (K, not measured); start-up 21.7 / 8.5 / b139 (one admission later); store 35,989 B / 0.007 MB / floor.
 - **clap:** CPU 0.462 / 0.420 / floor; wall 0.129 / 0.124 / b139; peak 67.9 / 81.1 / floor; warm 5.6 / 3 / floor;
   edit 55 / 17 / below (K, not measured); start-up 21.7 / 8.3 / b139 (one admission later); store 50,900 B / 0.013 MB / floor.
-- **Tastemaker check (pinned, old SDK):** held at b139 on every cell, with no credit until Tastemaker moves:
+- **Tastemaker check (pinned, old SDK):** the record of build 139's product check; no cell of this gate (the replay image's cells
+  stand for Tastemaker here, "The Tastemaker check row") [changed: SCOPE-R1 29 Nov: owner "huh? tm needs to be on old ryo no?"] [was: "held at b139 on every cell, with no credit until Tastemaker moves:"]:
   - CPU 21.476 / 20.611;
   - ten-worker wall 13.553 / 13.124;
   - peak 1,053.4 (1,344.1) / 1,312.7;

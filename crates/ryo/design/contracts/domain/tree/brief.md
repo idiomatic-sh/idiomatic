@@ -60,17 +60,22 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree
    file under 400 lines]
    [changed: REVIEW 29 Nov: E4, D4: test-only-features listed; the two ignores stated]
 7. DONE WHEN:
-   cargo public-api -p idiomatic-sh-ryo-tree -sss > /tmp/ryo_tree.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_tree /tmp/ryo_tree.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
-   cargo nextest run -p idiomatic-sh-ryo-tree --features fixtures   passes
-   cargo test --doc -p idiomatic-sh-ryo-tree   passes
-   tail -n +3 $SHEETS/domain/tree/tests.tsv | awk -F'\t' '$3 !~ / / {print $3}' | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-tree || echo "MISSING $n"; done   prints nothing
-   cargo clippy -p idiomatic-sh-ryo-tree --all-targets --features fixtures -- -D warnings   passes
-   cargo tree -p idiomatic-sh-ryo-tree -e normal --depth 1   lists idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure and memchr only [changed: REVIEW 29 Nov: I4: memchr (locate/) was missing] [changed: RECHECK-SHARED 29 Nov: N49: measure added]
-   find crates/ryo/crates/domain/idiomatic-sh-ryo-tree/src -name '*.rs' -exec awk 'END { if (NR > 400) print FILENAME }' {} \;   prints nothing [changed: RECHECK-SHARED 29 Nov: D4 (owner: "No, no exception"): no file-length ignore; every file under the 400-line budget, so none needs an ignore]
-   git grep -n -e 'tastemaker: ignore' -e 'tm: ignore' -- crates/ryo/crates/domain/idiomatic-sh-ryo-tree   prints nothing [changed: RECHECK-SHARED 29 Nov: D4 (owner: "No, no exception"): no file-length ignore; no ignore line]
-   (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-tree
-   git grep -n -E 'NodeTable(Builder)?\b|node_table::' -- crates/ryo   prints nothing
-   for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py $GATE_TAG || echo "BREACH $p"; done   prints no BREACH line, and each run's `CRATE ryo_tree` line shows delta no more than +0.2% or `below floor` ($GATE_TAG: the tag of the integrator's price-line-run, gate-nocopy.md G1 step 1; run by the integrator) [changed: REVIEW 29 Nov: I1: was the prose line "price-root-split.py by crate ..."]
+   BUILDER (in the builder's worktree, against the generated stubs, BUILD.md section 2; these and only these finish the bead):  [changed: SCOPE-R1 29 Nov: S9: DONE WHEN split; the builder runs only the BUILDER half against the stubs]
+      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-tree --all-targets --all-features --offline   exits 0 with no warning
+      cargo public-api -p idiomatic-sh-ryo-tree -sss > /tmp/ryo_tree.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_tree /tmp/ryo_tree.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
+      cargo nextest run -p idiomatic-sh-ryo-tree --features fixtures --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
+      cargo test --doc -p idiomatic-sh-ryo-tree --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
+      tail -n +3 $SHEETS/domain/tree/tests.tsv | awk -F'\t' '$3 !~ / / {print $3}' | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-tree || echo "MISSING $n"; done   prints nothing
+      cargo clippy -p idiomatic-sh-ryo-tree --all-targets --features fixtures -- -D warnings   passes
+      find crates/ryo/crates/domain/idiomatic-sh-ryo-tree/src -name '*.rs' -exec awk 'END { if (NR > 400) print FILENAME }' {} \;   prints nothing [changed: RECHECK-SHARED 29 Nov: D4 (owner: "No, no exception"): no file-length ignore; every file under the 400-line budget, so none needs an ignore]
+      git grep -n -e 'tastemaker: ignore' -e 'tm: ignore' -- crates/ryo/crates/domain/idiomatic-sh-ryo-tree   prints nothing [changed: RECHECK-SHARED 29 Nov: D4 (owner: "No, no exception"): no file-length ignore; no ignore line]
+   INTEGRATOR (bead .26 runs these in its per-layer check once this crate joins; the builder does not: they need real dependencies, the tree-built tm or images, domain/operators/trial.md:885):
+      cargo nextest run -p idiomatic-sh-ryo-tree --features fixtures   passes
+      cargo test --doc -p idiomatic-sh-ryo-tree   passes
+      cargo tree -p idiomatic-sh-ryo-tree -e normal --depth 1   lists idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure and memchr only [changed: REVIEW 29 Nov: I4: memchr (locate/) was missing] [changed: RECHECK-SHARED 29 Nov: N49: measure added]
+      (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-tree
+      git grep -n -E 'NodeTable(Builder)?\b|node_table::' -- crates/ryo   prints nothing
+      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py $GATE_TAG || echo "BREACH $p"; done   prints no BREACH line, and each run's `CRATE ryo_tree` line shows delta no more than +0.2% or `below floor` ($GATE_TAG: the tag of the integrator's price-line-run, gate-nocopy.md G1 step 1; run by the integrator) [changed: REVIEW 29 Nov: I1: was the prose line "price-root-split.py by crate ..."]
 8. DO NOT: add a public item or method not on api.txt (ElementSets included); give TreeRead/TreeWrite a default body or a
    dyn use; add an errors.rs; hand out a raw &[u16]/&[u32] column publicly; reallocate a reused FileTree's columns per file;
    remove a contract; add a file-length ignore or any other ignore [changed: RECHECK-SHARED 29 Nov: D4 (owner: "No, no exception"): no file-length ignore; was "other than the two of item 6"].
@@ -93,7 +98,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree
    LANDING GATE: none (no per-step point)
    MAY IMPORT gains: measure (idiomatic-sh-ryo-measure, `LocateService<I>`'s kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments for `tree_enters_every_point`; CountingAllocator, item 3) [changed: RECHECK-SHARED 29 Nov: N49: was "nothing in [dependencies] (the crate takes no kit)"] [changed: SIMPLER 29 Nov: owner "simplify it"]
    DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
-   DONE WHEN:
+   DONE WHEN: (INTEGRATOR: bead .26 runs these once benchmarks (.25) has joined, since .25 builds `benchmark-collector profile --by-crate`; the builder runs none of them)  [changed: SCOPE-R1 29 Nov: S9]
    cargo bench -p idiomatic-sh-ryo-tree --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
    benchmark-collector profile crate:ryo_tree --by-crate --observers all --out /tmp/ryo_tree-profile   exits 0 and writes /tmp/ryo_tree-profile/by-crate.json
    python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/tree && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_tree-profile --crate ryo_tree   prints nothing

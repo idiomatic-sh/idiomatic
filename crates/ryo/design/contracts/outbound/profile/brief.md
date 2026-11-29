@@ -24,12 +24,16 @@ DESIGN: SIMPLER 29 Nov (owner: "yes you've amde it too comoplex simplify it") an
    instruments-composed-at-edge (this crate is where real tools are defined; only an edge's binary or a caller of
    `Linter::instrumented` names it); no-local-timing (client-at-adapter: outside clocks only in an adapter here).
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
-   cargo public-api -p idiomatic-sh-ryo-profile -sss > /tmp/ryo_profile.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_profile /tmp/ryo_profile.api /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/outbound/profile/api.txt   prints nothing
-   cargo test -p idiomatic-sh-ryo-profile   passes: the 11 rows of tests.tsv, none ignored
-   cargo tree -p idiomatic-sh-ryo-profile --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo-' | grep -qx 1   exits 0 (measure is the one Ryo dependency)
-   cargo metadata --format-version 1 --no-deps --manifest-path crates/ryo/crates/outbound/idiomatic-sh-ryo-profile/Cargo.toml | python3 -c 'import json,sys; print([p["features"] for p in json.load(sys.stdin)["packages"] if p["name"]=="idiomatic-sh-ryo-profile"][0])'   prints {} (no feature)
-   nm --defined-only "$OUTDIR"/tm "$OUTDIR"/vec "$OUTDIR"/vec_ts "$OUTDIR"/vec_rust "$OUTDIR"/ryo | grep -cE 'ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsOn|ClockInstruments|RunCounterInstruments|RecordingInstruments'   prints 0 (G5, G6)
-   tm check crates/ryo    passes crate-profile, outbound-profile, instruments-composed-at-edge, no-local-timing with no new violation
+   BUILDER (in the builder's worktree, against the generated stubs, BUILD.md section 2; these and only these finish the bead):  [changed: SCOPE-R1 29 Nov: S9: DONE WHEN split; the builder runs only the BUILDER half against the stubs]
+      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-profile --all-targets --all-features --offline   exits 0 with no warning
+      cargo public-api -p idiomatic-sh-ryo-profile -sss > /tmp/ryo_profile.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_profile /tmp/ryo_profile.api /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/outbound/profile/api.txt   prints nothing
+      cargo test -p idiomatic-sh-ryo-profile --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
+      cargo metadata --format-version 1 --no-deps --manifest-path crates/ryo/crates/outbound/idiomatic-sh-ryo-profile/Cargo.toml | python3 -c 'import json,sys; print([p["features"] for p in json.load(sys.stdin)["packages"] if p["name"]=="idiomatic-sh-ryo-profile"][0])'   prints {} (no feature)
+   INTEGRATOR (bead .26 runs these in its per-layer check once this crate joins; the builder does not: they need real dependencies, the tree-built tm or images, domain/operators/trial.md:885):
+      cargo test -p idiomatic-sh-ryo-profile   passes: the 11 rows of tests.tsv, none ignored
+      cargo tree -p idiomatic-sh-ryo-profile --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo-' | grep -qx 1   exits 0 (measure is the one Ryo dependency)
+      nm --defined-only "$OUTDIR"/tm "$OUTDIR"/vec "$OUTDIR"/vec_ts "$OUTDIR"/vec_rust "$OUTDIR"/ryo | grep -cE 'ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsOn|ClockInstruments|RunCounterInstruments|RecordingInstruments'   prints 0 (G5, G6)
+      tm check crates/ryo    passes crate-profile, outbound-profile, instruments-composed-at-edge, no-local-timing with no new violation
 8. DO NOT: depend on any Ryo crate but measure; add a feature or a runtime tool list; add a point or take an adapter; let an
    engine crate, the SDK or the `ryo` binary depend on it; publish an adapter without its `tool_contract` test; put the
    out-of-process observer runner here.
@@ -40,7 +44,7 @@ DESIGN: SIMPLER 29 Nov (owner: "yes you've amde it too comoplex simplify it") an
    SWAPPABLE PARTS: none: each adapter is itself what an edge passes.
    OWNS: the printing of build 139's clock keys (`RunCounterInstruments`' `CHECK_SESSION clocks` line), read at the owners' points (execute, project, scheduler, lint). [changed: SIMPLER 29 Nov: owner "simplify it"]
    BENCH: none of its own: it exercises only where an edge passes it (the `*_metered` images, the `ryo-profile` binary, `benchmark-collector profile`).
-   DONE WHEN:
+   DONE WHEN: (INTEGRATOR: bead .26 runs these once benchmarks (.25) has joined, since .25 builds `benchmark-collector profile --by-crate`; the builder runs none of them)  [changed: SCOPE-R1 29 Nov: S9]
    cargo test -p idiomatic-sh-ryo-profile   passes the 11 rows of tests.tsv
    python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/profile   prints nothing
 

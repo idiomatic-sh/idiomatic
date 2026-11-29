@@ -53,23 +53,27 @@ SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv
 6. TASTEMAKER: crate-cache, nu-hex-cache, internal-package-allowlist (allowed-packages = ["idiomatic-sh-ryo-measure"]: tm-entries.md's line still reads `[]`, a shared change reported in recheck/outbound-cache.md) [changed: RECHECK 29 Nov: E2: was "allowed-packages = []", which refuses the measure import of item 3]; the shared rules one-cache-one-engine and
    digest-not-stamp-alone as they are; the SDK spec's ryo::linter::Cache re-export unchanged.
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts; REV = the branch head under test; OUTDIR = its images, built by one-engine/scripts/build.sh REV OUTDIR):
-   cargo public-api -p idiomatic-sh-ryo-cache -sss > /tmp/ryo_cache.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_cache /tmp/ryo_cache.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
-   cargo test -p idiomatic-sh-ryo-cache            (the 27 in-crate rows of tests.tsv pass; none ignored)
-   cargo test -p idiomatic-sh-ryo-sdk --test lint_cache    (the 11 SDK rows pass)
-   cargo bench -p idiomatic-sh-ryo-cache --bench performance --no-run    builds the restored bench over file, memory and discard; exits 0 [changed: REVIEW 29 Nov: I4: expected result stated]
-   cargo tree -p idiomatic-sh-ryo-cache --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo'    prints 2 (itself and idiomatic-sh-ryo-measure)  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
-   git grep -n -E 'check_session::replay::stored|stored_block|Cache::Session|LintStorePort|ReadStore' -- crates/ryo    prints nothing
-   bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh timing python3 /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-warm.py cache-gate-new $OUTDIR django pandas fastapi dagster hono vite ripgrep clap check
-                                                    [changed: RECHECK 29 Nov: I4: absolute paths; was `codex/lane.sh .. build/tm-int/scripts/..`, two different bases]
-                                                    (three repetitions after wait-timing-window.sh, as stub-compile.md section 4; medians against
-                                                    build 139's op-stub110-b139-r{1,2,3}-warm.json: warm and one-edit cells within the bars of 5)
-                                                    [changed: REVIEW 29 Nov: I4: was `<tag>-new OUTDIR`, placeholders]
-   tm check crates/ryo    passes crate-cache, nu-hex-cache and the allowlist with no new violation
-   PRICE_COMPARE_TAG=cache-gate python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-line-run.py $REV $OUTDIR cg fastapi dagster hono ripgrep root    writes the old and entry traces, three passes each; exits 0 (findings equal)
-   PRICE_BY_CRATE=1 MECH_PROJECT=fastapi python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py cache-gate    prints CRATE ryo_cache within +0.2% or below floor; exits 0 (G1; again with MECH_PROJECT=dagster)
-   python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py cache-gate fastapi    prints MALLOC fastapi delta no more than +0.5%; exits 0 (G3; again with dagster)
-                                                    [changed: RECHECK 29 Nov: I4: absolute paths; was `one-engine/scripts/..`, relative to no stated directory]
-                                                    [changed: REVIEW 29 Nov: I1, I4: was "gate-nocopy.md G1 and G3 lines for ryo_cache print PASS", not a command; the commands are gate-nocopy.md's G1 steps 1 and 3 and G3]
+   BUILDER (in the builder's worktree, against the generated stubs, BUILD.md section 2; these and only these finish the bead):  [changed: SCOPE-R1 29 Nov: S9: DONE WHEN split; the builder runs only the BUILDER half against the stubs]
+      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-cache --all-targets --all-features --offline   exits 0 with no warning
+      cargo public-api -p idiomatic-sh-ryo-cache -sss > /tmp/ryo_cache.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_cache /tmp/ryo_cache.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
+      cargo test -p idiomatic-sh-ryo-cache --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
+   INTEGRATOR (bead .26 runs these in its per-layer check once this crate joins; the builder does not: they need real dependencies, the tree-built tm or images, domain/operators/trial.md:885):
+      cargo test -p idiomatic-sh-ryo-cache            (the 27 in-crate rows of tests.tsv pass; none ignored)
+      cargo test -p idiomatic-sh-ryo-sdk --test lint_cache    (the 11 SDK rows pass)
+      cargo bench -p idiomatic-sh-ryo-cache --bench performance --no-run    builds the restored bench over file, memory and discard; exits 0 [changed: REVIEW 29 Nov: I4: expected result stated]
+      cargo tree -p idiomatic-sh-ryo-cache --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo'    prints 2 (itself and idiomatic-sh-ryo-measure)  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
+      git grep -n -E 'check_session::replay::stored|stored_block|Cache::Session|LintStorePort|ReadStore' -- crates/ryo    prints nothing
+      bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh timing python3 /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-warm.py cache-gate-new $OUTDIR django pandas fastapi dagster hono vite ripgrep clap check
+                                                       [changed: RECHECK 29 Nov: I4: absolute paths; was `codex/lane.sh .. build/tm-int/scripts/..`, two different bases]
+                                                       (three repetitions after wait-timing-window.sh, as stub-compile.md section 4; medians against
+                                                       build 139's op-stub110-b139-r{1,2,3}-warm.json: warm and one-edit cells within the bars of 5)
+                                                       [changed: REVIEW 29 Nov: I4: was `<tag>-new OUTDIR`, placeholders]
+      tm check crates/ryo    passes crate-cache, nu-hex-cache and the allowlist with no new violation
+      PRICE_COMPARE_TAG=cache-gate python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-line-run.py $REV $OUTDIR cg fastapi dagster hono ripgrep root    writes the old and entry traces, three passes each; exits 0 (findings equal)
+      PRICE_BY_CRATE=1 MECH_PROJECT=fastapi python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py cache-gate    prints CRATE ryo_cache within +0.2% or below floor; exits 0 (G1; again with MECH_PROJECT=dagster)
+      python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py cache-gate fastapi    prints MALLOC fastapi delta no more than +0.5%; exits 0 (G3; again with dagster)
+                                                       [changed: RECHECK 29 Nov: I4: absolute paths; was `one-engine/scripts/..`, relative to no stated directory]
+                                                       [changed: REVIEW 29 Nov: I1, I4: was "gate-nocopy.md G1 and G3 lines for ryo_cache print PASS", not a command; the commands are gate-nocopy.md's G1 steps 1 and 3 and G3]
 8. DO NOT: keep a table, column, plan, frontier block or cross-file contribution (decision 14.5, made); add a second store or a
    bench-hooks session mode; type a record (records are bytes; what they say is lint's); hash inside a corpus read (M30: only a keeping
    run's KeyWriter hashes, every listed file's bytes into its key, as K) or keep a stamp shortcut (sheet 11, FACT 29 Nov; M26)
@@ -93,7 +97,7 @@ SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv
    LANDING GATE: none (no per-step point)
    MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator) [changed: SIMPLER 29 Nov: owner "simplify it"]
    DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
-   DONE WHEN:
+   DONE WHEN: (INTEGRATOR: bead .26 runs these once benchmarks (.25) has joined, since .25 builds `benchmark-collector profile --by-crate`; the builder runs none of them)  [changed: SCOPE-R1 29 Nov: S9]
    cargo bench -p idiomatic-sh-ryo-cache --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
    benchmark-collector profile crate:ryo_cache --by-crate --observers all --out /tmp/ryo_cache-profile   exits 0 and writes /tmp/ryo_cache-profile/by-crate.json
    python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/cache && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_cache-profile --crate ryo_cache   prints nothing

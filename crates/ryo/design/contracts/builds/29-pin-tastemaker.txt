@@ -1,0 +1,1 @@
+BEAD: ryo-fmx3.1.13.23.5.29   WORKTREE: /workspaces/ryo-build/prep-branch   Folded into bead .1 (builds/1-prep-branch.txt, BUILD.md section 1 step 2; [changed: SCOPE-R2 29 Nov: was step 3]): the .1 agent pins Tastemaker's Ryo dependencies to git rev 2a207464c and closes .29.

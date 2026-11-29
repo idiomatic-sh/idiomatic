@@ -52,15 +52,20 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
 6. TASTEMAKER: crate-symbols, domain-symbols, internal-package-allowlist (symbols, allowed-packages = []);
    workspace rules static-domain-interfaces, no-cell-copies.
 7. DONE WHEN:
-   cargo public-api -p idiomatic-sh-ryo-symbols -sss > /tmp/ryo_symbols.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_symbols /tmp/ryo_symbols.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
-   cargo nextest run -p idiomatic-sh-ryo-symbols   passes
-   cargo test --doc -p idiomatic-sh-ryo-symbols   passes
-   tail -n +3 $SHEETS/domain/symbols/tests.tsv | cut -f3 | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-symbols || echo "MISSING $n"; done   prints nothing
-   cargo clippy -p idiomatic-sh-ryo-symbols --all-targets -- -D warnings   passes
-   cargo tree -p idiomatic-sh-ryo-symbols -e normal --depth 1   lists hashbrown and rustc-hash only
-   (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-symbols
-   git grep -n -E '\b(BaseWords|FileWords|SharedWords)\b' -- crates/ryo   prints nothing  [changed: REVIEW 29 Nov: F1: `share_words` and `base_word_sym` dropped from the pattern: under M12/M13 the translation cache and the closed workers' seed stay with their callers]
-   for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $E/build/one-engine/scripts/price-root-split.py $TAG || echo "BREACH $p"; done   prints a CRATE ryo_symbols line within +0.2% for each project and no BREACH line ($TAG: the integrator's price-line-run.py tag, gate-nocopy.md G1; run by the integrator)  [changed: REVIEW 29 Nov: I1, I4: was prose]
+   BUILDER (in the builder's worktree, against the generated stubs, BUILD.md section 2; these and only these finish the bead):  [changed: SCOPE-R1 29 Nov: S9: DONE WHEN split; the builder runs only the BUILDER half against the stubs]
+      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-symbols --all-targets --all-features --offline   exits 0 with no warning
+      cargo public-api -p idiomatic-sh-ryo-symbols -sss > /tmp/ryo_symbols.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_symbols /tmp/ryo_symbols.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
+      cargo nextest run -p idiomatic-sh-ryo-symbols --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
+      cargo test --doc -p idiomatic-sh-ryo-symbols --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
+      tail -n +3 $SHEETS/domain/symbols/tests.tsv | cut -f3 | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-symbols || echo "MISSING $n"; done   prints nothing
+      cargo clippy -p idiomatic-sh-ryo-symbols --all-targets -- -D warnings   passes
+   INTEGRATOR (bead .26 runs these in its per-layer check once this crate joins; the builder does not: they need real dependencies, the tree-built tm or images, domain/operators/trial.md:885):
+      cargo nextest run -p idiomatic-sh-ryo-symbols   passes
+      cargo test --doc -p idiomatic-sh-ryo-symbols   passes
+      cargo tree -p idiomatic-sh-ryo-symbols -e normal --depth 1   lists hashbrown and rustc-hash only
+      (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-symbols
+      git grep -n -E '\b(BaseWords|FileWords|SharedWords)\b' -- crates/ryo   prints nothing  [changed: REVIEW 29 Nov: F1: `share_words` and `base_word_sym` dropped from the pattern: under M12/M13 the translation cache and the closed workers' seed stay with their callers]
+      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $E/build/one-engine/scripts/price-root-split.py $TAG || echo "BREACH $p"; done   prints a CRATE ryo_symbols line within +0.2% for each project and no BREACH line ($TAG: the integrator's price-line-run.py tag, gate-nocopy.md G1; run by the integrator)  [changed: REVIEW 29 Nov: I1, I4: was prose]
 8. DO NOT: add `mint`, `lowered`, `hash`, `TextHash` or any item not on api.txt; seal Lookup/Intern; give either a default
    body or a dyn use; answer Option anywhere; return the empty text for a foreign id; give a worker's run dictionary a frozen
    base under it (M12: `seeded` copies, its base is empty); make one `Dictionary` both a file's words and the run's; remove a
@@ -80,7 +85,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
    LANDING GATE: none (no per-step point)
    MAY IMPORT gains: nothing in [dependencies] (the crate takes no kit); dev only: idiomatic-sh-ryo-measure (CountingAllocator, item 3; no feature: it is in the crate proper) [changed: RECHECK-SHARED 29 Nov: O3: was with features ["fixtures"]]
    DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
-   DONE WHEN:
+   DONE WHEN: (INTEGRATOR: bead .26 runs these once benchmarks (.25) has joined, since .25 builds `benchmark-collector profile --by-crate`; the builder runs none of them)  [changed: SCOPE-R1 29 Nov: S9]
    cargo bench -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
    benchmark-collector profile crate:ryo_symbols --by-crate --observers all --out /tmp/ryo_symbols-profile   exits 0 and writes /tmp/ryo_symbols-profile/by-crate.json
    python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/symbols && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_symbols-profile --crate ryo_symbols   prints nothing

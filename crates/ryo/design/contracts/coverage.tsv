@@ -13716,5 +13716,11 @@ crates/ryo/tastemaker/templates/native-position-operation/0.1.0/template.toml	ed
 crates/ryo/tastemaker/templates/program-runtime-proof/0.1.0/CHANGELOG.md	edges/cli	path-only
 crates/ryo/tastemaker/templates/program-runtime-proof/0.1.0/template.toml	edges/cli	path-only
 crates/ryo/tastemaker/templates/selection-evaluation/0.1.0/template.toml	edges/cli	path-only
-crates/tastemaker/benchmarks/project/live/capture.rs	benchmarks	left-behind
-crates/tastemaker/benchmarks/project/live/images.sh	benchmarks	left-behind
+crates/tastemaker/benchmarks/project/live/Cargo.lock	benchmarks	rewritten
+crates/tastemaker/benchmarks/project/live/Cargo.toml	benchmarks	rewritten
+crates/tastemaker/benchmarks/project/live/allocator.rs	benchmarks	path-only
+crates/tastemaker/benchmarks/project/live/capture.rs	benchmarks	rewritten
+crates/tastemaker/benchmarks/project/live/images.sh	benchmarks	signature
+crates/tastemaker/benchmarks/project/live/lib.rs	benchmarks	signature
+crates/tastemaker/benchmarks/project/live/tm.rs	benchmarks	path-only
+crates/tastemaker/benchmarks/project/live/tm_main.rs	benchmarks	rewritten

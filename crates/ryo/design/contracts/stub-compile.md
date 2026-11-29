@@ -1,5 +1,12 @@
 # The drafted contracts, compiled together (bead ryo-fmx3.1.13.23.4.110)
 
+Re-run 29 Nov for the build scope's round-1 fixes (SCOPE-R1; scope review note 6): `checks/stub-workspace.py` from the
+listings as they stand: 31 crates plus the probe, 32 packages, 1,074 definitions, 374 impls, written to a fresh scratch
+directory with build 139's lock (`git show 2a207464c:crates/ryo/Cargo.lock`); cold `RUSTFLAGS='-D warnings' cargo check
+-p <each of the 32> --all-targets --offline` into a new, empty target directory
+(`/workspaces/idiomatic-check-target/ryo-contract-stubs-scope-r1`, deleted afterwards, with the scratch workspace): **0 errors,
+0 warnings**, 97 crates checked. The round's edits touched no api.txt, so this confirms the review's own re-run.
+
 Re-run 29 Nov after the describe drop (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): 21 listings, 29 crates
 (no idiomatic-sh-ryo-describe; drop `-p idiomatic-sh-ryo-describe` from the command below), 836 definitions, 122 impls;
 cold `cargo check --all-targets` with `-D warnings`: **0 errors, 0 warnings**. The composition probe no longer asserts the

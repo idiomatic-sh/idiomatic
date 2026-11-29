@@ -35,7 +35,7 @@ schemas.rs), and a `macro` line's path writes the `macro_rules!` in that module 
 The SDK stub's test target also holds COMPOSITION: the SDK's wiring (sheet 5a) as types, each bound it needs asserted.
 Re-run (stub-compile.md has the full command; the shell guard wants every package named with -p, not --workspace):
 STUB_LOCK=<crates/ryo/Cargo.lock at 2a207464c> python3 checks/stub-workspace.py, then in OUT:
-RUSTFLAGS='-D warnings' cargo check -p <each of the 30 packages> --all-targets --offline
+RUSTFLAGS='-D warnings' cargo check -p <each of the 32 packages: 31 crates and the probe> --all-targets --offline
 --target-dir /workspaces/idiomatic-check-target/ryo-contract-stubs"""
 import os, re, sys, shutil, collections
 

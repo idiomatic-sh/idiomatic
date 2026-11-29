@@ -1,5 +1,5 @@
 BEAD: ryo-fmx3.1.13.23.5.1
 WORKTREE: /workspaces/ryo-build/prep-branch
 SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md
-Make branch claude/ryo-tree from 2a207464c and merge main's 5 newer commits into it: /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/BUILD.md section 1.
-Done when the branch exists with the 5 merged and the workspace builds as before; never touch main.
+Make branch claude/ryo-tree from 2a207464c, merge main's 5 newer commits, pin Tastemaker to build 139's Ryo (bead .29, folded in here), copy the Tastemaker assets in and land the rewritten crates/ryo/tastemaker.toml: /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/BUILD.md section 1, every step there.
+Done when every line of BUILD.md section 1's ".1 done when" passes; never touch main; then close .1 and .29.

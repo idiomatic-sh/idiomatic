@@ -42,8 +42,11 @@ Owner, 29 Nov, on describe: "crate? delete both." (bead ryo-fmx3.1.13.23.4.131),
 later when we move tm onto the latest ryo release". Tastemaker stays on its pinned Ryo release; when Tastemaker moves to
 the new Ryo release, its adapter's relations/relation/operators/operator/grammar calls
 (`crates/tastemaker/crates/core/src/outbound/analysis/adapters/ryo/adapter.rs` at 2a207464c) and `tm explain` / `tm list`
-are removed then. No work order of this rebuild edits crates/tastemaker; the `tm` image and the Tastemaker benchmark
-project and check bench keep building Tastemaker on its pinned Ryo until that move. The command line's
+are removed then. No work order of this rebuild edits the Tastemaker product; bead .1 pins its Ryo dependencies to git rev
+2a207464c (build 139), so the product and its check bench build on build 139's Ryo until that move, a later step after the
+gate. The `tm` image of the gate is this work order's replay image: `crates/tastemaker/benchmarks/project/live` rebuilt to
+link only the new SDK and the nine languages, replaying Tastemaker's captured calls as SDK `lint` calls (decision 1); it links
+no Tastemaker product code, so the image's own `tm check` is not run in this build (gate-outcome.md, the Tastemaker row). [changed: SCOPE-R1 29 Nov: owner "huh? tm needs to be on old ryo no?"] The command line's
 `benches/performance/{operator,relation}` (list and describe) go with the commands (edges/cli moves.tsv).
 
 ## 2. On main (f4ae3bd802)
@@ -634,8 +637,8 @@ CROSSED: per request
    hold. The per-phase comparison against build 139 (the `profile` ratchet, `profile_evidence.rs:270`, and any phase check of
    `gate-compare.py`) reads the measuring images: `vec_metered`, `vec_ts_metered`, `vec_rust_metered` run with
    `RYO_INSTRUMENTS=run_counters` (RunCounters real through `ryo_profile`'s `RunCounterInstruments`, every other slot returning at [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]: superseded: no `RYO_INSTRUMENTS`: `vec_metered` passes `InstrumentsOn`, whose `RunCounterInstruments` prints the `CHECK_SESSION clocks` line
-   `enter`). `tm` runs Tastemaker's pinned Ryo (build 139, which prints the clocks itself) until Tastemaker moves; then its
-   phase readings come from a `tm_metered` built the same way. Which image each reading comes from:
+   `enter`). `tm` (the replay image) replays through the new SDK with `InstrumentsOff`; a `tm_metered` built the same way is not in this build: the
+   Tastemaker product stays on build 139's Ryo, which prints the clocks itself, until Tastemaker moves. [changed: SCOPE-R1 29 Nov: owner "huh? tm needs to be on old ryo no?"] Which image each reading comes from:
 
    | Reading | Image |
    |---|---|

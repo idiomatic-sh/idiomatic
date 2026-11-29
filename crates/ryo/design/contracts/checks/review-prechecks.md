@@ -16,6 +16,7 @@ planted fault prints the fault and exits 1.
 | `check-di.py` | application/project `api.txt` | `Handover::take(&mut self, &mut S)` (takes the store); `Handover::open<S: ryo_table::Tables>(&self, impl ryo_table::StoreFactory<Store = S>)` (store parameter, factory per call): 3 lines |
 | `check-files.py` | domain/symbols `moves.tsv` and sheet 5t tree | moves row to `src/lookup/helpers.rs`; tree file `lookup/words.rs`; `intern.rs` described as holding a `pub use`: 3 lines |
 | `check-workorders.py` | inbound/lint `brief.md` | DONE WHEN line "the lint images look right"; "the builder decides which adapter; TBD.": 3 lines |
+| `check-workorders.py`, the S9 split (SCOPE-R1 29 Nov) | every work order after the split | domain/table without its `INTEGRATOR (..):` half; domain/tree with `tm check crates/ryo` in its BUILDER half: 2 lines |
 
 ## C2: no method takes or returns the worker's store (`checks/check-di.py`)
 
