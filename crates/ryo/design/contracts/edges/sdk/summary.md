@@ -18,7 +18,9 @@ the wiring and the public names. Most of its 739 public items (the language-auth
 
 
 
-**How it is measured.** It composes the measuring kit and hands a clone to every service's `new`, and opens two points of its own on the kit the linter holds, `sdk.linter.new` and `sdk.linter.lint` ([changed: RECHECK 29 Nov: N50: was "It holds no point of its own"]): `AllOff` (every tool off) in the product and gate images [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters], and the caller's kit through `Linter::instrumented`: the metered images, or any SDK user who depends on `ryo_profile` and passes its kit [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov]
+**How it is measured.** It composes the measuring kit and hands a clone to every service's `new`, and opens two points of its own on the kit the linter holds, `sdk.linter.new` and `sdk.linter.lint` ([changed: RECHECK 29 Nov: N50: was "It holds no point of its own"]): `InstrumentsOff` (every tool off) in the product and gate images [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters], and the caller's kit through `Linter::instrumented`: the metered images, or any SDK user who depends on `ryo_profile` and passes its kit [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov] [changed: SIMPLER 29 Nov: owner "simplify it"]
+
+SIMPLER 29 Nov: `Instruments` has no clock read (`enter`, `leave`, `outcome` only), so this crate reads no thread CPU: build 139's clock keys it fed (`ScanClocks`, `child_cpu`/`worker_cpu`, `workers_cpu`, the `CHECK_SESSION` clock keys) are `ryo_profile::RunCounterInstruments`' readings at this crate's points, printed by that adapter as one `CHECK_SESSION clocks` line under build 139's names; the fields that carried them are removed from api.txt. [changed: SIMPLER 29 Nov: owner "simplify it"]
 
 ## The public API
 
@@ -38,7 +40,7 @@ impl Linter {
     pub fn new(languages: Languages, pool: WorkerPool, cache: Cache) -> Self;
     /// Once per round of work: lint every request; one answer per request, in order.
     pub fn lint(&self, requests: Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>;
-    /// As `new`, with the measuring kit given by the caller: the opt-in (depend on `ryo_profile`, pass `metered()`); `new` is all off.  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]
+    /// As `new`, with the measuring kit given by the caller: the opt-in (depend on `ryo_profile`, pass `InstrumentsOn::new()`); `new` is all off.  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]   // [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
     pub fn instrumented<K: Instruments>(languages: Languages, pool: WorkerPool, cache: Cache, kit: K) -> Self;  // [changed: RECHECK 29 Nov: J3: replaces `ledger` (dropped, PROFILING 29 Nov O2), which the block still showed; `instrumented` is on the listing]
 }
 // The caller's own choices: the only types defined here besides `Linter` and `RunError`.

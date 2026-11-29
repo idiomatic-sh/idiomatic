@@ -1,50 +1,42 @@
 # idiomatic-sh-ryo-measure  library ryo_measure
 #
-# The drafted public interface of domain/measure (new crate, PROFILING 29 Nov, bead ryo-fmx3.1.13.23.4.166.22; folder
-# crates/ryo/crates/domain/idiomatic-sh-ryo-measure; aligned 29 Nov with the locked spec profiling-beads/22-measure.md).
-# One public item per line, sorted within each group; each line ends with two spaces and one tag. Every line is new.
-# STATUS: drafted 29 Nov 2026; not agreed by the owner.
-# src/lib.rs re-exports every listed item flat (`ryo_measure::Instruments`, `ryo_measure::Kit`, `ryo_measure::AllOff`, ..), as the spec's composition writes them.
-# Owns: the contracts of measuring at points (the injected kit) [changed: RECHECK 29 Nov: H1: one thing, as sheet section 1; was "the injected measuring kit and its typed points"]. Imports nothing (no Ryo crate, no outside crate:
-# Tastemaker `measure-is-pure`). Holds the contracts, the zero-sized Off tools, the std-only counting allocator and, under `fixtures`, the test doubles. [changed: RECHECK-SHARED 29 Nov: O3: the counting allocator in the crate proper]
-# The design (owner, 29 Nov: "B"; "the tools we're injecting in are just part of the logic. we noop them when we dont want
-# to measure"; "the way that we inject tools, we should have a data structure which holds all of our tools and we inject
-# that"): every service whose interface is CROSSED per file, step, worker or request takes `I: Instruments` through its
-# `new` (generic, never `dyn`), keeps it, and calls `enter`/`leave` at its own typed points (a `<Crate>Point` in its
-# types.rs with `From<<Crate>Point> for PointName`). Nine slots, one per tool; each a real tool or its zero-sized Off.
-# The product and every gate image compose `AllOff` (every slot Off, RunCounters included) [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [was: `ryo_scheduler::GateKit`,
-# every slot Off but `RunCounters` (O8, superseded)]; the `*_metered` images, the command line's `profile` build and an SDK user's
-# `Linter::instrumented` pass the real tools of `ryo_profile` (outbound/profile) [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]; tests compose
-# `Kit::all_off()`, `RecordingKit` or, for a RunCounters reader, `TickingRunCounters`.
-# Concepts: instruments/ (interface.rs, service.rs, types.rs, kit/value.rs), one directory per tool (interface.rs,
-# service.rs with its <Tool>Off; run_counters/ also types.rs; allocations/ also types.rs and the value counting_allocator/value.rs),
-# fixtures/ (feature "fixtures": RecordingCounts, contract.rs). [changed: RECHECK-SHARED 29 Nov: O3: the counting allocator left fixtures/]
+# SIMPLER 29 Nov (owner: "yes you've amde it too comoplex simplify it") and ADAPTERS 29 Nov (owner: "the \"feature flags\" should be
+# different adapters passed in"): this crate holds only the trait `Instruments` (`enter`, `leave`, `outcome`), its four newtypes
+# (`PointName`, `RowsIn`, `RowsOut`, `OutcomeName`) and `Unmeasured` (the Off start), `InstrumentsOff` (zero-sized, every method an
+# empty `#[inline]` fn: the default every composition passes), the counting allocator, and under `fixtures` the test double
+# `RecordingInstruments` and the contract cases. Every real tool is an adapter of `Instruments` in `ryo_profile` (outbound/profile):
+# choosing what to measure is choosing which adapter an edge passes to `new`. The nine per-tool traits and their Offs, `Kit`, `AllOff`,
+# `KitStart`, the `with_<tool>` builders, the per-tool getters, `lines`/`MeterLines` (now `ryo_profile`'s), `ThreadCpu`,
+# `RecordingCounts`, `RecordingKit` and `TickingRunCounters` are removed (listed under NO LONGER PUBLIC). [changed: SIMPLER 29 Nov: owner "simplify it"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
+#
+#
+# (before SIMPLER) The drafted public interface of domain/measure (new crate, PROFILING 29 Nov, bead ryo-fmx3.1.13.23.4.166.22; folder
+# (before SIMPLER) crates/ryo/crates/domain/idiomatic-sh-ryo-measure; aligned 29 Nov with the locked spec profiling-beads/22-measure.md).
+# (before SIMPLER) One public item per line, sorted within each group; each line ends with two spaces and one tag. Every line is new.
+# (before SIMPLER) STATUS: drafted 29 Nov 2026; not agreed by the owner.
+# (before SIMPLER) src/lib.rs re-exports every listed item flat (`ryo_measure::Instruments`, `ryo_measure::Kit`, `ryo_measure::AllOff`, ..), as the spec's composition writes them.
+# (before SIMPLER) Owns: the contracts of measuring at points (the injected kit) [changed: RECHECK 29 Nov: H1: one thing, as sheet section 1; was "the injected measuring kit and its typed points"]. Imports nothing (no Ryo crate, no outside crate:
+# (before SIMPLER) Tastemaker `measure-is-pure`). Holds the contracts, the zero-sized Off tools, the std-only counting allocator and, under `fixtures`, the test doubles. [changed: RECHECK-SHARED 29 Nov: O3: the counting allocator in the crate proper]
+# (before SIMPLER) The design (owner, 29 Nov: "B"; "the tools we're injecting in are just part of the logic. we noop them when we dont want
+# (before SIMPLER) to measure"; "the way that we inject tools, we should have a data structure which holds all of our tools and we inject
+# (before SIMPLER) that"): every service whose interface is CROSSED per file, step, worker or request takes `I: Instruments` through its
+# (before SIMPLER) `new` (generic, never `dyn`), keeps it, and calls `enter`/`leave` at its own typed points (a `<Crate>Point` in its
+# (before SIMPLER) types.rs with `From<<Crate>Point> for PointName`). Nine slots, one per tool; each a real tool or its zero-sized Off.
+# (before SIMPLER) The product and every gate image compose `AllOff` (every slot Off, RunCounters included) [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [was: `ryo_scheduler::GateKit`,
+# (before SIMPLER) every slot Off but `RunCounters` (O8, superseded)]; the `*_metered` images, the command line's `profile` build and an SDK user's
+# (before SIMPLER) `Linter::instrumented` pass the real tools of `ryo_profile` (outbound/profile) [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]; tests compose
+# (before SIMPLER) `Kit::all_off()`, `RecordingKit` or, for a RunCounters reader, `TickingRunCounters`.
+# (before SIMPLER) Concepts: instruments/ (interface.rs, service.rs, types.rs, kit/value.rs), one directory per tool (interface.rs,
+# (before SIMPLER) service.rs with its <Tool>Off; run_counters/ also types.rs; allocations/ also types.rs and the value counting_allocator/value.rs),
+# (before SIMPLER) fixtures/ (feature "fixtures": RecordingCounts, contract.rs). [changed: RECHECK-SHARED 29 Nov: O3: the counting allocator left fixtures/]
+
 
 # USE CASES
-pub trait ryo_measure::instruments::interface::Instruments: core::clone::Clone + core::marker::Send + core::marker::Sync  [new: PROFILING 29 Nov: the kit every measuring service takes through `new`, generic, never dyn; CROSSED per point (per call, request, file, job or step; never per cell, row, element or token)]
-pub type ryo_measure::instruments::interface::Instruments::Clock: ryo_measure::clock::interface::Clock  [new: PROFILING 29 Nov: the clock slot]
-pub type ryo_measure::instruments::interface::Instruments::Allocations: ryo_measure::allocations::interface::Allocations  [new: PROFILING 29 Nov: the allocations slot]
-pub type ryo_measure::instruments::interface::Instruments::Counts: ryo_measure::counts::interface::Counts  [new: PROFILING 29 Nov: the counts slot]
-pub type ryo_measure::instruments::interface::Instruments::Trace: ryo_measure::trace::interface::Trace  [new: PROFILING 29 Nov: the trace slot]
-pub type ryo_measure::instruments::interface::Instruments::Instructions: ryo_measure::instructions::interface::Instructions  [new: PROFILING 29 Nov: the instructions slot]
-pub type ryo_measure::instruments::interface::Instruments::Samples: ryo_measure::samples::interface::Samples  [new: PROFILING 29 Nov: the samples slot]
-pub type ryo_measure::instruments::interface::Instruments::Heap: ryo_measure::heap::interface::Heap  [new: PROFILING 29 Nov: the heap slot]
-pub type ryo_measure::instruments::interface::Instruments::Hardware: ryo_measure::hardware::interface::Hardware  [new: PROFILING 29 Nov: the hardware slot]
-pub type ryo_measure::instruments::interface::Instruments::RunCounters: ryo_measure::run_counters::interface::RunCounters  [new: PROFILING 29 Nov: the run counters slot]
-pub type ryo_measure::instruments::interface::Instruments::Start  [new: PROFILING 29 Nov: what `enter` hands `leave`: every tool's start (zero-sized for AllOff)]
-pub fn ryo_measure::instruments::interface::Instruments::clock(&self) -> &Self::Clock  [new: PROFILING 29 Nov: one getter per tool]
-pub fn ryo_measure::instruments::interface::Instruments::allocations(&self) -> &Self::Allocations  [new: PROFILING 29 Nov: one getter per tool]
-pub fn ryo_measure::instruments::interface::Instruments::counts(&self) -> &Self::Counts  [new: PROFILING 29 Nov: one getter per tool]
-pub fn ryo_measure::instruments::interface::Instruments::trace(&self) -> &Self::Trace  [new: PROFILING 29 Nov: one getter per tool]
-pub fn ryo_measure::instruments::interface::Instruments::instructions(&self) -> &Self::Instructions  [new: PROFILING 29 Nov: one getter per tool]
-pub fn ryo_measure::instruments::interface::Instruments::samples(&self) -> &Self::Samples  [new: PROFILING 29 Nov: one getter per tool]
-pub fn ryo_measure::instruments::interface::Instruments::heap(&self) -> &Self::Heap  [new: PROFILING 29 Nov: one getter per tool]
-pub fn ryo_measure::instruments::interface::Instruments::hardware(&self) -> &Self::Hardware  [new: PROFILING 29 Nov: one getter per tool]
-pub fn ryo_measure::instruments::interface::Instruments::run_counters(&self) -> &Self::RunCounters  [new: PROFILING 29 Nov: one getter per tool; execute and scheduler read `run_counters().thread_cpu()` for build 139's printed clocks (O8)] [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: the read answers `ThreadCpu(0.0)` with `AllOff` (product, gate); a reading only in a measuring composition (profiling.md 1.7) [changed: RECHECK 29 Nov: J3: cross_file reads it too, for its jobs' CPU (`CrossFileAnswers.workers_cpu`)]
+pub trait ryo_measure::instruments::interface::Instruments: core::clone::Clone + core::marker::Send + core::marker::Sync  [new: PROFILING 29 Nov: the kit every measuring service takes through `new`, generic, never dyn; CROSSED per point (per call, request, file, job or step; never per cell, row, element or token)]  [changed: SIMPLER 29 Nov: owner "simplify it"]
+pub type ryo_measure::instruments::interface::Instruments::Start  [new: PROFILING 29 Nov: what `enter` hands `leave`]  [changed: SIMPLER 29 Nov: owner "simplify it"]: `Unmeasured` for `InstrumentsOff`
 pub fn ryo_measure::instruments::interface::Instruments::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  [new: PROFILING 29 Nov: drives every tool at once: hardware, samples, instructions, heap, trace, counts, allocations, run counters, then clock last, so no tool times another's cost; CROSSED per point]
 pub fn ryo_measure::instruments::interface::Instruments::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov: the reverse order; CROSSED per point]
 pub fn ryo_measure::instruments::interface::Instruments::outcome(&self, ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::OutcomeName)  [new: PROFILING 29 Nov: forwards to the counts tool (a refusal, a found or missing kept record); CROSSED per point]
-pub fn ryo_measure::instruments::interface::Instruments::lines(&self) -> ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov: every tool's METER rows in tool order; empty for every Off tool; CROSSED once per run, by an edge]
 pub struct ryo_measure::instruments::types::PointName(pub &'static str)  [new: PROFILING 29 Nov: a stable dotted name, `<crate>.<concept>.<phase>` ("lint.lint.load"); each crate maps its own `<Crate>Point` enum into it with `From`; never a language or rule name]
 impl core::clone::Clone for ryo_measure::instruments::types::PointName  [new: PROFILING 29 Nov: derived]
 impl core::marker::Copy for ryo_measure::instruments::types::PointName  [new: PROFILING 29 Nov]
@@ -70,165 +62,18 @@ impl core::marker::Copy for ryo_measure::instruments::types::OutcomeName  [new: 
 impl core::fmt::Debug for ryo_measure::instruments::types::OutcomeName  [new: PROFILING 29 Nov]
 impl core::cmp::PartialEq for ryo_measure::instruments::types::OutcomeName  [new: PROFILING 29 Nov]
 impl core::cmp::Eq for ryo_measure::instruments::types::OutcomeName  [new: PROFILING 29 Nov]
-pub struct ryo_measure::instruments::types::MeterLines(pub Vec<ryo_measure::instruments::types::MeterLine>)  [new: PROFILING 29 Nov: every tool's rows, in tool order]
-impl core::fmt::Debug for ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov: derived]
-impl core::cmp::PartialEq for ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov]
-impl core::cmp::Eq for ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov]
-pub struct ryo_measure::instruments::types::MeterLine(pub Box<str>)  [new: PROFILING 29 Nov: one `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..` row without its line end (profiling.md 1.4; `<crate>` is `ryo_` and the point name's first segment, so `screen.prepare_screens` is `ryo_screen`)] [changed: RECHECK 29 Nov: N8, N40 (checks/profiling.py:295-307 reads `r[1]` point, `r[2]` crate, `r[3]` tool): was `METER\t<tool>\t<point>\t<key>=<value>..`, which named no crate and put the tool first, so `profiling.py outputs` could not read any crate's rows]
-impl core::fmt::Debug for ryo_measure::instruments::types::MeterLine  [new: PROFILING 29 Nov: derived]
-impl core::cmp::PartialEq for ryo_measure::instruments::types::MeterLine  [new: PROFILING 29 Nov]
-impl core::cmp::Eq for ryo_measure::instruments::types::MeterLine  [new: PROFILING 29 Nov]
 pub struct ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov: the zero-sized start of every Off tool]
 impl core::clone::Clone for ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
 impl core::marker::Copy for ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
 impl core::fmt::Debug for ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
 impl core::cmp::PartialEq for ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
 impl core::cmp::Eq for ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
-pub struct ryo_measure::instruments::types::KitStart<C: ryo_measure::clock::interface::Clock, A: ryo_measure::allocations::interface::Allocations, N: ryo_measure::counts::interface::Counts, T: ryo_measure::trace::interface::Trace, I: ryo_measure::instructions::interface::Instructions, S: ryo_measure::samples::interface::Samples, H: ryo_measure::heap::interface::Heap, W: ryo_measure::hardware::interface::Hardware, R: ryo_measure::run_counters::interface::RunCounters> { pub clock: C::Start, pub allocations: A::Start, pub counts: N::Start, pub trace: T::Start, pub instructions: I::Start, pub samples: S::Start, pub heap: H::Start, pub hardware: W::Start, pub run_counters: R::Start }  [new: PROFILING 29 Nov: `Kit`'s `Start`]
-pub type ryo_measure::instruments::types::AllOff = ryo_measure::instruments::kit::value::Kit<ryo_measure::clock::service::ClockOff, ryo_measure::allocations::service::AllocationsOff, ryo_measure::counts::service::CountsOff, ryo_measure::trace::service::TraceOff, ryo_measure::instructions::service::InstructionsOff, ryo_measure::samples::service::SamplesOff, ryo_measure::heap::service::HeapOff, ryo_measure::hardware::service::HardwareOff, ryo_measure::run_counters::service::RunCountersOff>  [new: PROFILING 29 Nov: zero-sized; every method inlined and empty; what every engine test composes]
-
-# PORTS (the nine tool contracts; every real adapter, RunCounters' `ThreadCpuClock` included, lives in `ryo_profile`, outbound/profile; no default build composes one) [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"] [was: in tools/profile_tools, bead .23, and RunCounters' the scheduler's `ThreadCpuClock`, composed in `ryo_scheduler::GateKit`] [changed: RECHECK 29 Nov: J3: was "RunCounters' in the SDK's `GateKit`"]
-pub trait ryo_measure::clock::interface::Clock: core::clone::Clone + core::marker::Send + core::marker::Sync  [new: PROFILING 29 Nov: thread CPU, wall and a log2 latency histogram per point; CROSSED per point]
-pub type ryo_measure::clock::interface::Clock::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::clock::interface::Clock::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::clock::interface::Clock::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov]
-pub fn ryo_measure::clock::interface::Clock::lines(&self) -> ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov]
-pub trait ryo_measure::allocations::interface::Allocations: core::clone::Clone + core::marker::Send + core::marker::Sync  [new: PROFILING 29 Nov: allocator calls and bytes on the calling thread between enter and leave; CROSSED per point]
-pub type ryo_measure::allocations::interface::Allocations::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::allocations::interface::Allocations::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::allocations::interface::Allocations::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov]
-pub fn ryo_measure::allocations::interface::Allocations::lines(&self) -> ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov]
-pub trait ryo_measure::counts::interface::Counts: core::clone::Clone + core::marker::Send + core::marker::Sync  [new: PROFILING 29 Nov: calls, rows in, rows out and outcome counts per point: build 139's ledger columns (runs, input, output: values/src/profile.rs:102-135); CROSSED per point]
-pub type ryo_measure::counts::interface::Counts::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::counts::interface::Counts::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::counts::interface::Counts::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov]
-pub fn ryo_measure::counts::interface::Counts::lines(&self) -> ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov]
-pub fn ryo_measure::counts::interface::Counts::outcome(&self, ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::OutcomeName)  [new: PROFILING 29 Nov: outcome counts per point]
-pub trait ryo_measure::trace::interface::Trace: core::clone::Clone + core::marker::Send + core::marker::Sync  [new: PROFILING 29 Nov: one span per point for standard viewers (tracing-chrome, tracing-flame); its lines are empty: a viewer reads the spans; CROSSED per point]
-pub type ryo_measure::trace::interface::Trace::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::trace::interface::Trace::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::trace::interface::Trace::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov]
-pub fn ryo_measure::trace::interface::Trace::lines(&self) -> ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov]
-pub trait ryo_measure::instructions::interface::Instructions: core::clone::Clone + core::marker::Send + core::marker::Sync  [new: PROFILING 29 Nov: switches Callgrind collection on at enter and off at leave, so a run started with --collect-atstart=no counts only the points; CROSSED per point]
-pub type ryo_measure::instructions::interface::Instructions::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::instructions::interface::Instructions::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::instructions::interface::Instructions::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov]
-pub fn ryo_measure::instructions::interface::Instructions::lines(&self) -> ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov]
-pub trait ryo_measure::samples::interface::Samples: core::clone::Clone + core::marker::Send + core::marker::Sync  [new: PROFILING 29 Nov: marks enter and leave for perf (a control-fifo enable and disable, or a marker the report groups by); CROSSED per point]
-pub type ryo_measure::samples::interface::Samples::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::samples::interface::Samples::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::samples::interface::Samples::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov]
-pub fn ryo_measure::samples::interface::Samples::lines(&self) -> ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov]
-pub trait ryo_measure::heap::interface::Heap: core::clone::Clone + core::marker::Send + core::marker::Sync  [new: PROFILING 29 Nov: a heap snapshot (live bytes, peak) at leave; CROSSED per point]
-pub type ryo_measure::heap::interface::Heap::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::heap::interface::Heap::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::heap::interface::Heap::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov]
-pub fn ryo_measure::heap::interface::Heap::lines(&self) -> ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov]
-pub trait ryo_measure::hardware::interface::Hardware: core::clone::Clone + core::marker::Send + core::marker::Sync  [new: PROFILING 29 Nov: cycles, instructions, cache and branch misses where the PMU is supported; its lines say `unsupported`, never a number, where it is not (O5); CROSSED per point]
-pub type ryo_measure::hardware::interface::Hardware::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::hardware::interface::Hardware::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::hardware::interface::Hardware::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov]
-pub fn ryo_measure::hardware::interface::Hardware::lines(&self) -> ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov]
-pub trait ryo_measure::run_counters::interface::RunCounters: core::clone::Clone + core::marker::Send + core::marker::Sync  [new: PROFILING 29 Nov: build 139's printed run counters (O8, decided 29 Nov): the thread CPU clock behind `ScanClocks` (M18), `spread`'s `child_cpu` (M33) and the `CHECK_SESSION live` phase keys (`prep read_parse first second project assembly admission`, `worker_cpu`); the one tool the product and gate images compose real (`ryo_scheduler::GateKit`, which the edges compose), so they print as build 139; CROSSED per point] [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: Off in the product and every gate image (`AllOff`), so the clock keys print 0 there; real (`ryo_profile::run_counters::service::ThreadCpuClock`) only in a measuring composition, where the per-phase comparison with build 139 runs (profiling.md 1.7) [changed: RECHECK 29 Nov: J3: names the scheduler's `GateKit`]
-pub type ryo_measure::run_counters::interface::RunCounters::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::run_counters::interface::RunCounters::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  [new: PROFILING 29 Nov]
-pub fn ryo_measure::run_counters::interface::RunCounters::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov]
-pub fn ryo_measure::run_counters::interface::RunCounters::lines(&self) -> ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov]
-pub fn ryo_measure::run_counters::interface::RunCounters::thread_cpu(&self) -> ryo_measure::run_counters::types::ThreadCpu  [new: PROFILING 29 Nov: O8: the calling thread's CPU so far, build 139's `thread_cpu` (executor bench_support.rs:3) behind the kit; `ThreadCpu(0.0)` from `RunCountersOff`]
-pub struct ryo_measure::run_counters::types::ThreadCpu(pub f64)  [new: PROFILING 29 Nov: seconds of thread CPU, as build 139's `f64`]
-impl core::clone::Clone for ryo_measure::run_counters::types::ThreadCpu  [new: PROFILING 29 Nov: derived (seconds as f64, so no Eq)]
-impl core::marker::Copy for ryo_measure::run_counters::types::ThreadCpu  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::run_counters::types::ThreadCpu  [new: PROFILING 29 Nov]
-impl core::cmp::PartialEq for ryo_measure::run_counters::types::ThreadCpu  [new: PROFILING 29 Nov]
 
 # FACTORIES (not a contract)
-pub struct ryo_measure::clock::service::ClockOff  [new: PROFILING 29 Nov: zero-sized; `Start = Unmeasured`; enter, leave `#[inline]` and empty; lines `MeterLines(Vec::new())` (no allocation)]
-pub fn ryo_measure::clock::service::ClockOff::new() -> Self  [new: PROFILING 29 Nov: the one factory]
-impl ryo_measure::clock::interface::Clock for ryo_measure::clock::service::ClockOff  [new: PROFILING 29 Nov]
-pub type ryo_measure::clock::service::ClockOff::Start = ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
-impl core::clone::Clone for ryo_measure::clock::service::ClockOff  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_measure::clock::service::ClockOff  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::clock::service::ClockOff  [new: PROFILING 29 Nov]
-pub struct ryo_measure::allocations::service::AllocationsOff  [new: PROFILING 29 Nov: zero-sized; `Start = Unmeasured`; enter, leave `#[inline]` and empty; lines `MeterLines(Vec::new())` (no allocation)]
-pub fn ryo_measure::allocations::service::AllocationsOff::new() -> Self  [new: PROFILING 29 Nov: the one factory]
-impl ryo_measure::allocations::interface::Allocations for ryo_measure::allocations::service::AllocationsOff  [new: PROFILING 29 Nov]
-pub type ryo_measure::allocations::service::AllocationsOff::Start = ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
-impl core::clone::Clone for ryo_measure::allocations::service::AllocationsOff  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_measure::allocations::service::AllocationsOff  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::allocations::service::AllocationsOff  [new: PROFILING 29 Nov]
-pub struct ryo_measure::counts::service::CountsOff  [new: PROFILING 29 Nov: zero-sized; `Start = Unmeasured`; enter, leave `#[inline]` and empty; lines `MeterLines(Vec::new())` (no allocation); `outcome` empty]
-pub fn ryo_measure::counts::service::CountsOff::new() -> Self  [new: PROFILING 29 Nov: the one factory]
-impl ryo_measure::counts::interface::Counts for ryo_measure::counts::service::CountsOff  [new: PROFILING 29 Nov]
-pub type ryo_measure::counts::service::CountsOff::Start = ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
-impl core::clone::Clone for ryo_measure::counts::service::CountsOff  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_measure::counts::service::CountsOff  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::counts::service::CountsOff  [new: PROFILING 29 Nov]
-pub struct ryo_measure::trace::service::TraceOff  [new: PROFILING 29 Nov: zero-sized; `Start = Unmeasured`; enter, leave `#[inline]` and empty; lines `MeterLines(Vec::new())` (no allocation)]
-pub fn ryo_measure::trace::service::TraceOff::new() -> Self  [new: PROFILING 29 Nov: the one factory]
-impl ryo_measure::trace::interface::Trace for ryo_measure::trace::service::TraceOff  [new: PROFILING 29 Nov]
-pub type ryo_measure::trace::service::TraceOff::Start = ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
-impl core::clone::Clone for ryo_measure::trace::service::TraceOff  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_measure::trace::service::TraceOff  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::trace::service::TraceOff  [new: PROFILING 29 Nov]
-pub struct ryo_measure::instructions::service::InstructionsOff  [new: PROFILING 29 Nov: zero-sized; `Start = Unmeasured`; enter, leave `#[inline]` and empty; lines `MeterLines(Vec::new())` (no allocation)]
-pub fn ryo_measure::instructions::service::InstructionsOff::new() -> Self  [new: PROFILING 29 Nov: the one factory]
-impl ryo_measure::instructions::interface::Instructions for ryo_measure::instructions::service::InstructionsOff  [new: PROFILING 29 Nov]
-pub type ryo_measure::instructions::service::InstructionsOff::Start = ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
-impl core::clone::Clone for ryo_measure::instructions::service::InstructionsOff  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_measure::instructions::service::InstructionsOff  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::instructions::service::InstructionsOff  [new: PROFILING 29 Nov]
-pub struct ryo_measure::samples::service::SamplesOff  [new: PROFILING 29 Nov: zero-sized; `Start = Unmeasured`; enter, leave `#[inline]` and empty; lines `MeterLines(Vec::new())` (no allocation)]
-pub fn ryo_measure::samples::service::SamplesOff::new() -> Self  [new: PROFILING 29 Nov: the one factory]
-impl ryo_measure::samples::interface::Samples for ryo_measure::samples::service::SamplesOff  [new: PROFILING 29 Nov]
-pub type ryo_measure::samples::service::SamplesOff::Start = ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
-impl core::clone::Clone for ryo_measure::samples::service::SamplesOff  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_measure::samples::service::SamplesOff  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::samples::service::SamplesOff  [new: PROFILING 29 Nov]
-pub struct ryo_measure::heap::service::HeapOff  [new: PROFILING 29 Nov: zero-sized; `Start = Unmeasured`; enter, leave `#[inline]` and empty; lines `MeterLines(Vec::new())` (no allocation)]
-pub fn ryo_measure::heap::service::HeapOff::new() -> Self  [new: PROFILING 29 Nov: the one factory]
-impl ryo_measure::heap::interface::Heap for ryo_measure::heap::service::HeapOff  [new: PROFILING 29 Nov]
-pub type ryo_measure::heap::service::HeapOff::Start = ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
-impl core::clone::Clone for ryo_measure::heap::service::HeapOff  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_measure::heap::service::HeapOff  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::heap::service::HeapOff  [new: PROFILING 29 Nov]
-pub struct ryo_measure::hardware::service::HardwareOff  [new: PROFILING 29 Nov: zero-sized; `Start = Unmeasured`; enter, leave `#[inline]` and empty; lines `MeterLines(Vec::new())` (no allocation)]
-pub fn ryo_measure::hardware::service::HardwareOff::new() -> Self  [new: PROFILING 29 Nov: the one factory]
-impl ryo_measure::hardware::interface::Hardware for ryo_measure::hardware::service::HardwareOff  [new: PROFILING 29 Nov]
-pub type ryo_measure::hardware::service::HardwareOff::Start = ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
-impl core::clone::Clone for ryo_measure::hardware::service::HardwareOff  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_measure::hardware::service::HardwareOff  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::hardware::service::HardwareOff  [new: PROFILING 29 Nov]
-pub struct ryo_measure::run_counters::service::RunCountersOff  [new: PROFILING 29 Nov: zero-sized; `Start = Unmeasured`; enter, leave `#[inline]` and empty; lines `MeterLines(Vec::new())` (no allocation); `thread_cpu` answers `ThreadCpu(0.0)`]
-pub fn ryo_measure::run_counters::service::RunCountersOff::new() -> Self  [new: PROFILING 29 Nov: the one factory]
-impl ryo_measure::run_counters::interface::RunCounters for ryo_measure::run_counters::service::RunCountersOff  [new: PROFILING 29 Nov]
-pub type ryo_measure::run_counters::service::RunCountersOff::Start = ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
-impl core::clone::Clone for ryo_measure::run_counters::service::RunCountersOff  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_measure::run_counters::service::RunCountersOff  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::run_counters::service::RunCountersOff  [new: PROFILING 29 Nov]
-pub struct ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R> { .. }  [new: PROFILING 29 Nov: nine private slots, one per tool]
-impl<C: ryo_measure::clock::interface::Clock, A: ryo_measure::allocations::interface::Allocations, N: ryo_measure::counts::interface::Counts, T: ryo_measure::trace::interface::Trace, I: ryo_measure::instructions::interface::Instructions, S: ryo_measure::samples::interface::Samples, H: ryo_measure::heap::interface::Heap, W: ryo_measure::hardware::interface::Hardware, R: ryo_measure::run_counters::interface::RunCounters> ryo_measure::instruments::interface::Instruments for ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>  [new: PROFILING 29 Nov: in instruments/service.rs; every method `#[inline]`]
-pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Clock = C  [new: PROFILING 29 Nov]
-pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Allocations = A  [new: PROFILING 29 Nov]
-pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Counts = N  [new: PROFILING 29 Nov]
-pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Trace = T  [new: PROFILING 29 Nov]
-pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Instructions = I  [new: PROFILING 29 Nov]
-pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Samples = S  [new: PROFILING 29 Nov]
-pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Heap = H  [new: PROFILING 29 Nov]
-pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Hardware = W  [new: PROFILING 29 Nov]
-pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::RunCounters = R  [new: PROFILING 29 Nov]
-pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Start = ryo_measure::instruments::types::KitStart<C, A, N, T, I, S, H, W, R>  [new: PROFILING 29 Nov]
-impl<C: ryo_measure::clock::interface::Clock, A: ryo_measure::allocations::interface::Allocations, N: ryo_measure::counts::interface::Counts, T: ryo_measure::trace::interface::Trace, I: ryo_measure::instructions::interface::Instructions, S: ryo_measure::samples::interface::Samples, H: ryo_measure::heap::interface::Heap, W: ryo_measure::hardware::interface::Hardware, R: ryo_measure::run_counters::interface::RunCounters> core::clone::Clone for ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>  [new: PROFILING 29 Nov: derived]
-impl<C: ryo_measure::clock::interface::Clock, A: ryo_measure::allocations::interface::Allocations, N: ryo_measure::counts::interface::Counts, T: ryo_measure::trace::interface::Trace, I: ryo_measure::instructions::interface::Instructions, S: ryo_measure::samples::interface::Samples, H: ryo_measure::heap::interface::Heap, W: ryo_measure::hardware::interface::Hardware, R: ryo_measure::run_counters::interface::RunCounters> core::fmt::Debug for ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>  [new: PROFILING 29 Nov: derived]
-pub const fn ryo_measure::instruments::kit::value::Kit::all_off() -> ryo_measure::instruments::types::AllOff  [new: PROFILING 29 Nov: the kit with every slot Off]
-pub fn ryo_measure::instruments::kit::value::Kit::with_clock<C2: ryo_measure::clock::interface::Clock>(self, C2) -> ryo_measure::instruments::kit::value::Kit<C2, A, N, T, I, S, H, W, R>  [new: PROFILING 29 Nov: replaces one slot; the other eight are moved over unchanged]
-pub fn ryo_measure::instruments::kit::value::Kit::with_allocations<A2: ryo_measure::allocations::interface::Allocations>(self, A2) -> ryo_measure::instruments::kit::value::Kit<C, A2, N, T, I, S, H, W, R>  [new: PROFILING 29 Nov: replaces one slot; the other eight are moved over unchanged]
-pub fn ryo_measure::instruments::kit::value::Kit::with_counts<N2: ryo_measure::counts::interface::Counts>(self, N2) -> ryo_measure::instruments::kit::value::Kit<C, A, N2, T, I, S, H, W, R>  [new: PROFILING 29 Nov: replaces one slot; the other eight are moved over unchanged]
-pub fn ryo_measure::instruments::kit::value::Kit::with_trace<T2: ryo_measure::trace::interface::Trace>(self, T2) -> ryo_measure::instruments::kit::value::Kit<C, A, N, T2, I, S, H, W, R>  [new: PROFILING 29 Nov: replaces one slot; the other eight are moved over unchanged]
-pub fn ryo_measure::instruments::kit::value::Kit::with_instructions<I2: ryo_measure::instructions::interface::Instructions>(self, I2) -> ryo_measure::instruments::kit::value::Kit<C, A, N, T, I2, S, H, W, R>  [new: PROFILING 29 Nov: replaces one slot; the other eight are moved over unchanged]
-pub fn ryo_measure::instruments::kit::value::Kit::with_samples<S2: ryo_measure::samples::interface::Samples>(self, S2) -> ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S2, H, W, R>  [new: PROFILING 29 Nov: replaces one slot; the other eight are moved over unchanged]
-pub fn ryo_measure::instruments::kit::value::Kit::with_heap<H2: ryo_measure::heap::interface::Heap>(self, H2) -> ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H2, W, R>  [new: PROFILING 29 Nov: replaces one slot; the other eight are moved over unchanged]
-pub fn ryo_measure::instruments::kit::value::Kit::with_hardware<W2: ryo_measure::hardware::interface::Hardware>(self, W2) -> ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W2, R>  [new: PROFILING 29 Nov: replaces one slot; the other eight are moved over unchanged]
-pub fn ryo_measure::instruments::kit::value::Kit::with_run_counters<R2: ryo_measure::run_counters::interface::RunCounters>(self, R2) -> ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R2>  [new: PROFILING 29 Nov: replaces one slot; the other eight are moved over unchanged]
+pub struct ryo_measure::instruments::service::InstrumentsOff  [new: SIMPLER 29 Nov: zero-sized; `Start = Unmeasured`; `enter`, `leave`, `outcome` are empty `#[inline]` fns; the default every composition passes (the product, every gate image, `Linter::new`, the `ryo` binary)]  [derives: Clone, Copy, Debug, Default]  [changed: SIMPLER 29 Nov: owner "simplify it"]
+pub const fn ryo_measure::instruments::service::InstrumentsOff::new() -> Self  [new: SIMPLER 29 Nov: the one factory]  [changed: SIMPLER 29 Nov: owner "simplify it"]
+impl ryo_measure::instruments::interface::Instruments for ryo_measure::instruments::service::InstrumentsOff  [new: SIMPLER 29 Nov]  [changed: SIMPLER 29 Nov: owner "simplify it"]
+pub type ryo_measure::instruments::service::InstrumentsOff::Start = ryo_measure::instruments::types::Unmeasured  [new: SIMPLER 29 Nov]  [changed: SIMPLER 29 Nov: owner "simplify it"]
 # the counting allocator (in the crate proper, std only; RECHECK-SHARED 29 Nov: O3)
 pub struct ryo_measure::allocations::counting_allocator::value::CountingAllocator<A> { .. }  [new: PROFILING 29 Nov: settlement 4: the one counting global allocator: every engine crate's allocation test (PATTERN.md section 8 layer 4, a dev-dependency) and the `*_metered` images (their `#[global_allocator]`); std only]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
 pub fn ryo_measure::allocations::counting_allocator::value::CountingAllocator::counts(&self) -> ryo_measure::allocations::types::AllocationCounts  [new: PROFILING 29 Nov: the calling thread's calls and bytes so far]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
@@ -253,42 +98,222 @@ impl core::fmt::Debug for ryo_measure::allocations::types::AllocationBytes  [new
 impl core::cmp::PartialEq for ryo_measure::allocations::types::AllocationBytes  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
 impl core::cmp::Eq for ryo_measure::allocations::types::AllocationBytes  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
 # fixtures (feature "fixtures", test-only-features; never in a release image)
-pub struct ryo_measure::fixtures::recording_counts::service::RecordingCounts { .. }  [new: PROFILING 29 Nov: a Counts tool that records every enter, leave (with rows) and outcome in order, behind a shared handle; std only]
-pub fn ryo_measure::fixtures::recording_counts::service::RecordingCounts::new() -> Self  [new: PROFILING 29 Nov]
-pub fn ryo_measure::fixtures::recording_counts::service::RecordingCounts::events(&self) -> ryo_measure::fixtures::recording_counts::types::RecordedEvents  [new: PROFILING 29 Nov]
-pub fn ryo_measure::fixtures::recording_counts::service::RecordingCounts::enters(&self, ryo_measure::instruments::types::PointName) -> ryo_measure::fixtures::recording_counts::types::EnterCount  [new: PROFILING 29 Nov: how many times a point was entered (settlement 5: the store's crossing test counts its crossings through this, its `crossings` feature dropped)]
-impl ryo_measure::counts::interface::Counts for ryo_measure::fixtures::recording_counts::service::RecordingCounts  [new: PROFILING 29 Nov]
-pub type ryo_measure::fixtures::recording_counts::service::RecordingCounts::Start = ryo_measure::instruments::types::PointName  [new: PROFILING 29 Nov]
-impl core::clone::Clone for ryo_measure::fixtures::recording_counts::service::RecordingCounts  [new: PROFILING 29 Nov: a handle (`Arc<Mutex<..>>` inside)]
-impl core::fmt::Debug for ryo_measure::fixtures::recording_counts::service::RecordingCounts  [new: PROFILING 29 Nov]
-pub struct ryo_measure::fixtures::recording_counts::types::RecordedEvents(pub Vec<ryo_measure::fixtures::recording_counts::types::RecordedEvent>)  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::fixtures::recording_counts::types::RecordedEvents  [new: PROFILING 29 Nov: derived (Debug, PartialEq, Eq)]
-impl core::cmp::PartialEq for ryo_measure::fixtures::recording_counts::types::RecordedEvents  [new: PROFILING 29 Nov]
-impl core::cmp::Eq for ryo_measure::fixtures::recording_counts::types::RecordedEvents  [new: PROFILING 29 Nov]
-pub enum ryo_measure::fixtures::recording_counts::types::RecordedEvent  [new: PROFILING 29 Nov]
-pub enum ryo_measure::fixtures::recording_counts::types::RecordedEvent::Entered(ryo_measure::instruments::types::PointName)  [new: PROFILING 29 Nov]
-pub enum ryo_measure::fixtures::recording_counts::types::RecordedEvent::Left(ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov]
-pub enum ryo_measure::fixtures::recording_counts::types::RecordedEvent::Answered(ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::OutcomeName)  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::fixtures::recording_counts::types::RecordedEvent  [new: PROFILING 29 Nov: derived (Debug, PartialEq, Eq)]
-impl core::cmp::PartialEq for ryo_measure::fixtures::recording_counts::types::RecordedEvent  [new: PROFILING 29 Nov]
-impl core::cmp::Eq for ryo_measure::fixtures::recording_counts::types::RecordedEvent  [new: PROFILING 29 Nov]
-pub struct ryo_measure::fixtures::recording_counts::types::EnterCount(pub u64)  [new: PROFILING 29 Nov]
-impl core::clone::Clone for ryo_measure::fixtures::recording_counts::types::EnterCount  [new: PROFILING 29 Nov: derived (Clone, Copy, Debug, PartialEq, Eq)]
-impl core::marker::Copy for ryo_measure::fixtures::recording_counts::types::EnterCount  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::fixtures::recording_counts::types::EnterCount  [new: PROFILING 29 Nov]
-impl core::cmp::PartialEq for ryo_measure::fixtures::recording_counts::types::EnterCount  [new: PROFILING 29 Nov]
-impl core::cmp::Eq for ryo_measure::fixtures::recording_counts::types::EnterCount  [new: PROFILING 29 Nov]
-pub struct ryo_measure::fixtures::ticking_run_counters::service::TickingRunCounters  [new: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: a RunCounters test double, zero-sized: `thread_cpu` answers the calling thread's count of its own `thread_cpu` calls as seconds (a thread-local counter), so a job off the calling thread shows a nonzero delta with no real clock; `Start = Unmeasured`; lines empty; what scheduler's and project's off-thread CPU tests compose now that no engine crate reaches a real clock]
-pub fn ryo_measure::fixtures::ticking_run_counters::service::TickingRunCounters::new() -> Self  [new: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]
-impl ryo_measure::run_counters::interface::RunCounters for ryo_measure::fixtures::ticking_run_counters::service::TickingRunCounters  [new: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]
-pub type ryo_measure::fixtures::ticking_run_counters::service::TickingRunCounters::Start = ryo_measure::instruments::types::Unmeasured  [new: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]
-impl core::clone::Clone for ryo_measure::fixtures::ticking_run_counters::service::TickingRunCounters  [new: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: derived]
-impl core::marker::Copy for ryo_measure::fixtures::ticking_run_counters::service::TickingRunCounters  [new: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]
-impl core::fmt::Debug for ryo_measure::fixtures::ticking_run_counters::service::TickingRunCounters  [new: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]
-pub type ryo_measure::fixtures::recording_counts::types::RecordingKit = ryo_measure::instruments::kit::value::Kit<ryo_measure::clock::service::ClockOff, ryo_measure::allocations::service::AllocationsOff, ryo_measure::fixtures::recording_counts::service::RecordingCounts, ryo_measure::trace::service::TraceOff, ryo_measure::instructions::service::InstructionsOff, ryo_measure::samples::service::SamplesOff, ryo_measure::heap::service::HeapOff, ryo_measure::hardware::service::HardwareOff, ryo_measure::run_counters::service::RunCountersOff>  [new: PROFILING 29 Nov: what every engine crate's `<crate>_enters_every_point` test composes: `Kit::all_off().with_counts(RecordingCounts::new())`]
-pub fn ryo_measure::fixtures::contract::reports_every_point(&ryo_measure::fixtures::recording_counts::types::RecordedEvents, &[ryo_measure::instruments::types::PointName])  [new: PROFILING 29 Nov: every listed point entered at least once, every enter left, nesting balanced per thread]
-pub fn ryo_measure::fixtures::contract::tool_contract<K: ryo_measure::instruments::interface::Instruments>(K)  [new: PROFILING 29 Nov: the cases every real tool adapter runs: enter and leave balanced over nested and threaded points, lines parse as METER rows, a tool that is not supported writes `unsupported`]
+pub struct ryo_measure::fixtures::recording_instruments::service::RecordingInstruments { .. }  [new: SIMPLER 29 Nov: was `RecordingCounts` inside `RecordingKit`: an `Instruments` that records every enter, leave (with rows) and outcome in order, behind a shared handle; std only]  [changed: SIMPLER 29 Nov: owner "simplify it"]
+pub fn ryo_measure::fixtures::recording_instruments::service::RecordingInstruments::new() -> Self  [new: SIMPLER 29 Nov]  [changed: SIMPLER 29 Nov: owner "simplify it"]
+pub fn ryo_measure::fixtures::recording_instruments::service::RecordingInstruments::events(&self) -> ryo_measure::fixtures::recording_instruments::types::RecordedEvents  [new: SIMPLER 29 Nov: was `RecordingCounts::events`]  [changed: SIMPLER 29 Nov: owner "simplify it"]
+pub fn ryo_measure::fixtures::recording_instruments::service::RecordingInstruments::enters(&self, ryo_measure::instruments::types::PointName) -> ryo_measure::fixtures::recording_instruments::types::EnterCount  [new: SIMPLER 29 Nov: was `RecordingCounts::enters`: how many times a point was entered]  [changed: SIMPLER 29 Nov: owner "simplify it"]
+impl ryo_measure::instruments::interface::Instruments for ryo_measure::fixtures::recording_instruments::service::RecordingInstruments  [new: SIMPLER 29 Nov]  [changed: SIMPLER 29 Nov: owner "simplify it"]
+pub type ryo_measure::fixtures::recording_instruments::service::RecordingInstruments::Start = ryo_measure::instruments::types::PointName  [new: SIMPLER 29 Nov]  [changed: SIMPLER 29 Nov: owner "simplify it"]
+impl core::clone::Clone for ryo_measure::fixtures::recording_instruments::service::RecordingInstruments  [new: SIMPLER 29 Nov: a handle (`Arc<Mutex<..>>` inside)]  [changed: SIMPLER 29 Nov: owner "simplify it"]
+impl core::fmt::Debug for ryo_measure::fixtures::recording_instruments::service::RecordingInstruments  [new: SIMPLER 29 Nov]  [changed: SIMPLER 29 Nov: owner "simplify it"]
+pub struct ryo_measure::fixtures::recording_instruments::types::RecordedEvents(pub Vec<ryo_measure::fixtures::recording_instruments::types::RecordedEvent>)  [new: PROFILING 29 Nov]
+impl core::fmt::Debug for ryo_measure::fixtures::recording_instruments::types::RecordedEvents  [new: PROFILING 29 Nov: derived (Debug, PartialEq, Eq)]
+impl core::cmp::PartialEq for ryo_measure::fixtures::recording_instruments::types::RecordedEvents  [new: PROFILING 29 Nov]
+impl core::cmp::Eq for ryo_measure::fixtures::recording_instruments::types::RecordedEvents  [new: PROFILING 29 Nov]
+pub enum ryo_measure::fixtures::recording_instruments::types::RecordedEvent  [new: PROFILING 29 Nov]
+pub enum ryo_measure::fixtures::recording_instruments::types::RecordedEvent::Entered(ryo_measure::instruments::types::PointName)  [new: PROFILING 29 Nov]
+pub enum ryo_measure::fixtures::recording_instruments::types::RecordedEvent::Left(ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov]
+pub enum ryo_measure::fixtures::recording_instruments::types::RecordedEvent::Answered(ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::OutcomeName)  [new: PROFILING 29 Nov]
+impl core::fmt::Debug for ryo_measure::fixtures::recording_instruments::types::RecordedEvent  [new: PROFILING 29 Nov: derived (Debug, PartialEq, Eq)]
+impl core::cmp::PartialEq for ryo_measure::fixtures::recording_instruments::types::RecordedEvent  [new: PROFILING 29 Nov]
+impl core::cmp::Eq for ryo_measure::fixtures::recording_instruments::types::RecordedEvent  [new: PROFILING 29 Nov]
+pub struct ryo_measure::fixtures::recording_instruments::types::EnterCount(pub u64)  [new: PROFILING 29 Nov]  [derives: Clone, Copy, Debug, PartialEq, Eq]  [changed: SIMPLER 29 Nov: owner "simplify it"]: was under `recording_counts`
+pub fn ryo_measure::fixtures::contract::reports_every_point(&ryo_measure::fixtures::recording_instruments::types::RecordedEvents, &[ryo_measure::instruments::types::PointName])  [new: PROFILING 29 Nov: every listed point entered at least once, every enter left, nested in order]  [changed: SIMPLER 29 Nov: owner "simplify it"]
+pub fn ryo_measure::fixtures::contract::tool_contract<K: ryo_measure::instruments::interface::Instruments>(K)  [new: PROFILING 29 Nov: the cases every adapter runs]  [changed: SIMPLER 29 Nov: owner "simplify it"]: enter and leave balanced over nested and threaded points, no panic, outcome accepted at any point; the METER rows an adapter prints are `ryo_profile`'s own tests (the trait has no `lines`)
 
 # NO LONGER PUBLIC
+# [changed: SIMPLER 29 Nov: owner "simplify it"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]: removed, each line below (the per-tool design of PROFILING 29 Nov, superseded):
+pub type ryo_measure::instruments::interface::Instruments::Clock: ryo_measure::clock::interface::Clock  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::interface::Instruments::Allocations: ryo_measure::allocations::interface::Allocations  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::interface::Instruments::Counts: ryo_measure::counts::interface::Counts  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::interface::Instruments::Trace: ryo_measure::trace::interface::Trace  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::interface::Instruments::Instructions: ryo_measure::instructions::interface::Instructions  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::interface::Instruments::Samples: ryo_measure::samples::interface::Samples  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::interface::Instruments::Heap: ryo_measure::heap::interface::Heap  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::interface::Instruments::Hardware: ryo_measure::hardware::interface::Hardware  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::interface::Instruments::RunCounters: ryo_measure::run_counters::interface::RunCounters  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::interface::Instruments::clock(&self) -> &Self::Clock  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::interface::Instruments::allocations(&self) -> &Self::Allocations  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::interface::Instruments::counts(&self) -> &Self::Counts  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::interface::Instruments::trace(&self) -> &Self::Trace  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::interface::Instruments::instructions(&self) -> &Self::Instructions  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::interface::Instruments::samples(&self) -> &Self::Samples  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::interface::Instruments::heap(&self) -> &Self::Heap  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::interface::Instruments::hardware(&self) -> &Self::Hardware  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::interface::Instruments::run_counters(&self) -> &Self::RunCounters  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::interface::Instruments::lines(&self) -> ryo_measure::instruments::types::MeterLines  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::instruments::types::MeterLines(pub Vec<ryo_measure::instruments::types::MeterLine>)  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::fmt::Debug for ryo_measure::instruments::types::MeterLines  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::cmp::PartialEq for ryo_measure::instruments::types::MeterLines  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::cmp::Eq for ryo_measure::instruments::types::MeterLines  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::instruments::types::MeterLine(pub Box<str>)  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::fmt::Debug for ryo_measure::instruments::types::MeterLine  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::cmp::PartialEq for ryo_measure::instruments::types::MeterLine  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::cmp::Eq for ryo_measure::instruments::types::MeterLine  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::instruments::types::KitStart<C: ryo_measure::clock::interface::Clock, A: ryo_measure::allocations::interface::Allocations, N: ryo_measure::counts::interface::Counts, T: ryo_measure::trace::interface::Trace, I: ryo_measure::instructions::interface::Instructions, S: ryo_measure::samples::interface::Samples, H: ryo_measure::heap::interface::Heap, W: ryo_measure::hardware::interface::Hardware, R: ryo_measure::run_counters::interface::RunCounters> { pub clock: C::Start, pub allocations: A::Start, pub counts: N::Start, pub trace: T::Start, pub instructions: I::Start, pub samples: S::Start, pub heap: H::Start, pub hardware: W::Start, pub run_counters: R::Start }  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::types::AllOff = ryo_measure::instruments::kit::value::Kit<ryo_measure::clock::service::ClockOff, ryo_measure::allocations::service::AllocationsOff, ryo_measure::counts::service::CountsOff, ryo_measure::trace::service::TraceOff, ryo_measure::instructions::service::InstructionsOff, ryo_measure::samples::service::SamplesOff, ryo_measure::heap::service::HeapOff, ryo_measure::hardware::service::HardwareOff, ryo_measure::run_counters::service::RunCountersOff>  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub trait ryo_measure::clock::interface::Clock: core::clone::Clone + core::marker::Send + core::marker::Sync  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::clock::interface::Clock::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::clock::interface::Clock::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::clock::interface::Clock::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::clock::interface::Clock::lines(&self) -> ryo_measure::instruments::types::MeterLines  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub trait ryo_measure::allocations::interface::Allocations: core::clone::Clone + core::marker::Send + core::marker::Sync  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::allocations::interface::Allocations::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::allocations::interface::Allocations::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::allocations::interface::Allocations::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::allocations::interface::Allocations::lines(&self) -> ryo_measure::instruments::types::MeterLines  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub trait ryo_measure::counts::interface::Counts: core::clone::Clone + core::marker::Send + core::marker::Sync  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::counts::interface::Counts::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::counts::interface::Counts::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::counts::interface::Counts::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::counts::interface::Counts::lines(&self) -> ryo_measure::instruments::types::MeterLines  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::counts::interface::Counts::outcome(&self, ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::OutcomeName)  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub trait ryo_measure::trace::interface::Trace: core::clone::Clone + core::marker::Send + core::marker::Sync  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::trace::interface::Trace::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::trace::interface::Trace::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::trace::interface::Trace::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::trace::interface::Trace::lines(&self) -> ryo_measure::instruments::types::MeterLines  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub trait ryo_measure::instructions::interface::Instructions: core::clone::Clone + core::marker::Send + core::marker::Sync  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instructions::interface::Instructions::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instructions::interface::Instructions::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instructions::interface::Instructions::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instructions::interface::Instructions::lines(&self) -> ryo_measure::instruments::types::MeterLines  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub trait ryo_measure::samples::interface::Samples: core::clone::Clone + core::marker::Send + core::marker::Sync  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::samples::interface::Samples::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::samples::interface::Samples::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::samples::interface::Samples::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::samples::interface::Samples::lines(&self) -> ryo_measure::instruments::types::MeterLines  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub trait ryo_measure::heap::interface::Heap: core::clone::Clone + core::marker::Send + core::marker::Sync  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::heap::interface::Heap::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::heap::interface::Heap::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::heap::interface::Heap::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::heap::interface::Heap::lines(&self) -> ryo_measure::instruments::types::MeterLines  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub trait ryo_measure::hardware::interface::Hardware: core::clone::Clone + core::marker::Send + core::marker::Sync  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::hardware::interface::Hardware::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::hardware::interface::Hardware::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::hardware::interface::Hardware::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::hardware::interface::Hardware::lines(&self) -> ryo_measure::instruments::types::MeterLines  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub trait ryo_measure::run_counters::interface::RunCounters: core::clone::Clone + core::marker::Send + core::marker::Sync  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::run_counters::interface::RunCounters::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::run_counters::interface::RunCounters::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::run_counters::interface::RunCounters::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::run_counters::interface::RunCounters::lines(&self) -> ryo_measure::instruments::types::MeterLines  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::run_counters::interface::RunCounters::thread_cpu(&self) -> ryo_measure::run_counters::types::ThreadCpu  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::run_counters::types::ThreadCpu(pub f64)  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::clone::Clone for ryo_measure::run_counters::types::ThreadCpu  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::marker::Copy for ryo_measure::run_counters::types::ThreadCpu  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::fmt::Debug for ryo_measure::run_counters::types::ThreadCpu  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::cmp::PartialEq for ryo_measure::run_counters::types::ThreadCpu  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::clock::service::ClockOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::clock::service::ClockOff::new() -> Self  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl ryo_measure::clock::interface::Clock for ryo_measure::clock::service::ClockOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::clock::service::ClockOff::Start = ryo_measure::instruments::types::Unmeasured  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::clone::Clone for ryo_measure::clock::service::ClockOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::marker::Copy for ryo_measure::clock::service::ClockOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::fmt::Debug for ryo_measure::clock::service::ClockOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::allocations::service::AllocationsOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::allocations::service::AllocationsOff::new() -> Self  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl ryo_measure::allocations::interface::Allocations for ryo_measure::allocations::service::AllocationsOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::allocations::service::AllocationsOff::Start = ryo_measure::instruments::types::Unmeasured  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::clone::Clone for ryo_measure::allocations::service::AllocationsOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::marker::Copy for ryo_measure::allocations::service::AllocationsOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::fmt::Debug for ryo_measure::allocations::service::AllocationsOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::counts::service::CountsOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::counts::service::CountsOff::new() -> Self  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl ryo_measure::counts::interface::Counts for ryo_measure::counts::service::CountsOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::counts::service::CountsOff::Start = ryo_measure::instruments::types::Unmeasured  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::clone::Clone for ryo_measure::counts::service::CountsOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::marker::Copy for ryo_measure::counts::service::CountsOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::fmt::Debug for ryo_measure::counts::service::CountsOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::trace::service::TraceOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::trace::service::TraceOff::new() -> Self  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl ryo_measure::trace::interface::Trace for ryo_measure::trace::service::TraceOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::trace::service::TraceOff::Start = ryo_measure::instruments::types::Unmeasured  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::clone::Clone for ryo_measure::trace::service::TraceOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::marker::Copy for ryo_measure::trace::service::TraceOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::fmt::Debug for ryo_measure::trace::service::TraceOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::instructions::service::InstructionsOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instructions::service::InstructionsOff::new() -> Self  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl ryo_measure::instructions::interface::Instructions for ryo_measure::instructions::service::InstructionsOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instructions::service::InstructionsOff::Start = ryo_measure::instruments::types::Unmeasured  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::clone::Clone for ryo_measure::instructions::service::InstructionsOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::marker::Copy for ryo_measure::instructions::service::InstructionsOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::fmt::Debug for ryo_measure::instructions::service::InstructionsOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::samples::service::SamplesOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::samples::service::SamplesOff::new() -> Self  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl ryo_measure::samples::interface::Samples for ryo_measure::samples::service::SamplesOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::samples::service::SamplesOff::Start = ryo_measure::instruments::types::Unmeasured  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::clone::Clone for ryo_measure::samples::service::SamplesOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::marker::Copy for ryo_measure::samples::service::SamplesOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::fmt::Debug for ryo_measure::samples::service::SamplesOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::heap::service::HeapOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::heap::service::HeapOff::new() -> Self  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl ryo_measure::heap::interface::Heap for ryo_measure::heap::service::HeapOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::heap::service::HeapOff::Start = ryo_measure::instruments::types::Unmeasured  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::clone::Clone for ryo_measure::heap::service::HeapOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::marker::Copy for ryo_measure::heap::service::HeapOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::fmt::Debug for ryo_measure::heap::service::HeapOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::hardware::service::HardwareOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::hardware::service::HardwareOff::new() -> Self  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl ryo_measure::hardware::interface::Hardware for ryo_measure::hardware::service::HardwareOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::hardware::service::HardwareOff::Start = ryo_measure::instruments::types::Unmeasured  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::clone::Clone for ryo_measure::hardware::service::HardwareOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::marker::Copy for ryo_measure::hardware::service::HardwareOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::fmt::Debug for ryo_measure::hardware::service::HardwareOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::run_counters::service::RunCountersOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::run_counters::service::RunCountersOff::new() -> Self  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl ryo_measure::run_counters::interface::RunCounters for ryo_measure::run_counters::service::RunCountersOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::run_counters::service::RunCountersOff::Start = ryo_measure::instruments::types::Unmeasured  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::clone::Clone for ryo_measure::run_counters::service::RunCountersOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::marker::Copy for ryo_measure::run_counters::service::RunCountersOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::fmt::Debug for ryo_measure::run_counters::service::RunCountersOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R> { .. }  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl<C: ryo_measure::clock::interface::Clock, A: ryo_measure::allocations::interface::Allocations, N: ryo_measure::counts::interface::Counts, T: ryo_measure::trace::interface::Trace, I: ryo_measure::instructions::interface::Instructions, S: ryo_measure::samples::interface::Samples, H: ryo_measure::heap::interface::Heap, W: ryo_measure::hardware::interface::Hardware, R: ryo_measure::run_counters::interface::RunCounters> ryo_measure::instruments::interface::Instruments for ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Clock = C  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Allocations = A  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Counts = N  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Trace = T  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Instructions = I  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Samples = S  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Heap = H  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Hardware = W  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::RunCounters = R  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>::Start = ryo_measure::instruments::types::KitStart<C, A, N, T, I, S, H, W, R>  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl<C: ryo_measure::clock::interface::Clock, A: ryo_measure::allocations::interface::Allocations, N: ryo_measure::counts::interface::Counts, T: ryo_measure::trace::interface::Trace, I: ryo_measure::instructions::interface::Instructions, S: ryo_measure::samples::interface::Samples, H: ryo_measure::heap::interface::Heap, W: ryo_measure::hardware::interface::Hardware, R: ryo_measure::run_counters::interface::RunCounters> core::clone::Clone for ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl<C: ryo_measure::clock::interface::Clock, A: ryo_measure::allocations::interface::Allocations, N: ryo_measure::counts::interface::Counts, T: ryo_measure::trace::interface::Trace, I: ryo_measure::instructions::interface::Instructions, S: ryo_measure::samples::interface::Samples, H: ryo_measure::heap::interface::Heap, W: ryo_measure::hardware::interface::Hardware, R: ryo_measure::run_counters::interface::RunCounters> core::fmt::Debug for ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R>  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub const fn ryo_measure::instruments::kit::value::Kit::all_off() -> ryo_measure::instruments::types::AllOff  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::kit::value::Kit::with_clock<C2: ryo_measure::clock::interface::Clock>(self, C2) -> ryo_measure::instruments::kit::value::Kit<C2, A, N, T, I, S, H, W, R>  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::kit::value::Kit::with_allocations<A2: ryo_measure::allocations::interface::Allocations>(self, A2) -> ryo_measure::instruments::kit::value::Kit<C, A2, N, T, I, S, H, W, R>  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::kit::value::Kit::with_counts<N2: ryo_measure::counts::interface::Counts>(self, N2) -> ryo_measure::instruments::kit::value::Kit<C, A, N2, T, I, S, H, W, R>  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::kit::value::Kit::with_trace<T2: ryo_measure::trace::interface::Trace>(self, T2) -> ryo_measure::instruments::kit::value::Kit<C, A, N, T2, I, S, H, W, R>  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::kit::value::Kit::with_instructions<I2: ryo_measure::instructions::interface::Instructions>(self, I2) -> ryo_measure::instruments::kit::value::Kit<C, A, N, T, I2, S, H, W, R>  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::kit::value::Kit::with_samples<S2: ryo_measure::samples::interface::Samples>(self, S2) -> ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S2, H, W, R>  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::kit::value::Kit::with_heap<H2: ryo_measure::heap::interface::Heap>(self, H2) -> ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H2, W, R>  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::kit::value::Kit::with_hardware<W2: ryo_measure::hardware::interface::Hardware>(self, W2) -> ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W2, R>  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::instruments::kit::value::Kit::with_run_counters<R2: ryo_measure::run_counters::interface::RunCounters>(self, R2) -> ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R2>  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::fixtures::recording_counts::service::RecordingCounts { .. }  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::fixtures::recording_counts::service::RecordingCounts::new() -> Self  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::fixtures::recording_counts::service::RecordingCounts::events(&self) -> ryo_measure::fixtures::recording_counts::types::RecordedEvents  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::fixtures::recording_counts::service::RecordingCounts::enters(&self, ryo_measure::instruments::types::PointName) -> ryo_measure::fixtures::recording_counts::types::EnterCount  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl ryo_measure::counts::interface::Counts for ryo_measure::fixtures::recording_counts::service::RecordingCounts  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::fixtures::recording_counts::service::RecordingCounts::Start = ryo_measure::instruments::types::PointName  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::clone::Clone for ryo_measure::fixtures::recording_counts::service::RecordingCounts  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::fmt::Debug for ryo_measure::fixtures::recording_counts::service::RecordingCounts  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::fixtures::recording_counts::types::EnterCount(pub u64)  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::clone::Clone for ryo_measure::fixtures::recording_counts::types::EnterCount  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::marker::Copy for ryo_measure::fixtures::recording_counts::types::EnterCount  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::fmt::Debug for ryo_measure::fixtures::recording_counts::types::EnterCount  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::cmp::PartialEq for ryo_measure::fixtures::recording_counts::types::EnterCount  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::cmp::Eq for ryo_measure::fixtures::recording_counts::types::EnterCount  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub struct ryo_measure::fixtures::ticking_run_counters::service::TickingRunCounters  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::fixtures::ticking_run_counters::service::TickingRunCounters::new() -> Self  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl ryo_measure::run_counters::interface::RunCounters for ryo_measure::fixtures::ticking_run_counters::service::TickingRunCounters  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::fixtures::ticking_run_counters::service::TickingRunCounters::Start = ryo_measure::instruments::types::Unmeasured  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::clone::Clone for ryo_measure::fixtures::ticking_run_counters::service::TickingRunCounters  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::marker::Copy for ryo_measure::fixtures::ticking_run_counters::service::TickingRunCounters  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+impl core::fmt::Debug for ryo_measure::fixtures::ticking_run_counters::service::TickingRunCounters  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub type ryo_measure::fixtures::recording_counts::types::RecordingKit = ryo_measure::instruments::kit::value::Kit<ryo_measure::clock::service::ClockOff, ryo_measure::allocations::service::AllocationsOff, ryo_measure::fixtures::recording_counts::service::RecordingCounts, ryo_measure::trace::service::TraceOff, ryo_measure::instructions::service::InstructionsOff, ryo_measure::samples::service::SamplesOff, ryo_measure::heap::service::HeapOff, ryo_measure::hardware::service::HardwareOff, ryo_measure::run_counters::service::RunCountersOff>  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::fixtures::contract::reports_every_point(&ryo_measure::fixtures::recording_counts::types::RecordedEvents, &[ryo_measure::instruments::types::PointName])  -- removed: SIMPLER 29 Nov (owner: "simplify it")
+pub fn ryo_measure::fixtures::contract::tool_contract<K: ryo_measure::instruments::interface::Instruments>(K)  -- removed: SIMPLER 29 Nov (owner: "simplify it")
 # Nothing: a new crate. Withdrawn drafts of 29 Nov (profiling.md section 1 history): design A's `Timed<Inner>`, `Spans`;
 # the `Meter` port, `MeterPoint`, `MeterRowsIn`, `MeterRowsOut` (now `PointName`, `RowsIn`, `RowsOut`); the eight-slot `Kit` (now nine: RunCounters, O8). [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: `ryo_scheduler::GateKit` (every slot Off but RunCounters) is withdrawn; the product and every gate image compose `AllOff`.

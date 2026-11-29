@@ -14,6 +14,10 @@ Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch
 `git -C /workspaces/idiomatic-public-benchmark show "REV:PATH"` only. Every quote is `line  @rev:path:line`.
 Bead ryo-fmx3.1.13.23.4.21. The listing is `api.txt` beside this sheet.
 
+SIMPLER 29 Nov: `Instruments` has no clock read (`enter`, `leave`, `outcome` only), so this crate reads no thread CPU: build 139's clock keys it fed (`ScanClocks`, `child_cpu`/`worker_cpu`, `workers_cpu`, the `CHECK_SESSION` clock keys) are `ryo_profile::RunCounterInstruments`' readings at this crate's points, printed by that adapter as one `CHECK_SESSION clocks` line under build 139's names; the fields that carried them are removed from api.txt. [changed: SIMPLER 29 Nov: owner "simplify it"]
+
+FLAGS 29 Nov: F5: `Linter::new(languages, pool, cache)` keeps its shape; `cache` is an injected kept-run adapter, `ryo::linter::cache::off()` (CacheOff) or `cache::at(path)`, in place of the `Cache { None, At }` enum. F1: `Linter::instrumented(languages, pool, cache, instruments, report)` also takes the session-report adapter (`ryo::linter::report::{off, check_session_line}`); `Linter::new` passes `report::off()`; no `bench-hooks`. F16: the SDK has no `fixtures` feature. [changed: FLAGS 29 Nov: F5] [changed: FLAGS 29 Nov: F1] [changed: FLAGS 29 Nov: F16]
+
 ## 1. Owns
 The composed calls a user of Ryo makes. [changed: REVIEW 29 Nov: H1: the sentence below had an "and"; the one thing is
 the composed call, which is both the surface and its wiring.]
@@ -482,7 +486,7 @@ is `Spanned(error)`, every other answer `Unspanned` (lint api.txt `LintError::Ru
 ["idiomatic-sh-ryo-lint/bench-hooks"]`; `[dev-dependencies]`: `tempfile`, `idiomatic-sh-ryo-toml` (the carried integration
 tests' language; an edge's tests may link a language, leaks.md allowlist row 9), `idiomatic-sh-ryo-lint` with `fixtures`
 (the lint contract, tests.tsv), `idiomatic-sh-ryo-scheduler` with `fixtures` (its `CountingSchedulerFake`
-for the `WorkerPool::over` test), `idiomatic-sh-ryo-measure` with `fixtures` (`RecordingCounts`: the active-workers test counts
+for the `WorkerPool::over` test), `idiomatic-sh-ryo-measure` with `fixtures` (`RecordingInstruments`: the active-workers test counts [changed: SIMPLER 29 Nov: owner "simplify it"]
 `store.factory.worker`, and `sdk_enters_every_point`), `divan` (the PROFILE bench); `[[bench]] name = "performance", harness = false` [changed: RECHECK 29 Nov: D5, N36: was `idiomatic-sh-ryo-store` with `crossings`, a feature PROFILING 29 Nov dropped (settlement 5; outbound/store api.txt:38)].
 
 **Tastemaker paths (E3).** The `idiomatic-rust` placement's `test-contracts` (tip `crates/ryo/tastemaker.toml:125`; tm-entries.md
@@ -549,8 +553,8 @@ At the tip the opposite held: rows 10 (call cache), 13 (workers), 14 (warm store
 | `sdk/benches/performance.rs` | an empty divan main at both revisions | rewritten as the PROFILE bench: `linter/new`, `linter/lint`, `query/run`, `query/validate` at N and 4N (brief item 10) [changed: RECHECK 29 Nov: N36: was "nothing to keep"] |
 
 ## 9. Checks
-IMPORTS: lint, validate, programs, ryoql, plan, operators, relations, table, tree, screen, execute, project, language, store, cache, corpus, scheduler, measure (describe dropped 29 Nov, owner: "crate? delete both."; measure: the edge composes `ryo_measure::AllOff` in `Linter::new` for the product and gate images and takes the caller's kit in `Linter::instrumented` for the metered images)
-[changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)] (on the IMPORTS line above: the edge composes `AllOff`)
+IMPORTS: lint, validate, programs, ryoql, plan, operators, relations, table, tree, screen, execute, project, language, store, cache, corpus, scheduler, measure (describe dropped 29 Nov, owner: "crate? delete both."; measure: the edge composes `ryo_measure::InstrumentsOff` in `Linter::new` for the product and gate images and takes the caller's kit in `Linter::instrumented` for the metered images; [changed: SIMPLER 29 Nov: owner "simplify it"])
+[changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)] (on the IMPORTS line above: the edge composes `InstrumentsOff`) [changed: SIMPLER 29 Nov: owner "simplify it"]
 [changed: RECHECK 29 Nov: N57, N58: the line above said the edge composes `MeterOff` and `MeterClock`, the withdrawn meter design's names]
 [changed: PROFILING 29 Nov: IMPORTS + measure: the edge composes the meter every service takes through `new` (domain/measure)]
 CROSSED: per request
@@ -713,4 +717,4 @@ Composes the kit and opens two private points on the kit `Linter` holds, `sdk.li
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
 - none
 
-Swappable parts injected through `new`: the kit the SDK composes (`AllOff` in `new`, the caller's in `instrumented`); `print_measurement`: build 139's lines (the metered image writes its kit's METER lines) [changed: RECHECK 29 Nov: N52: as brief item 10]; `SdkRefusal` (lint's `RefusalPort` over validate); the scheduler pool; the walk of a request's corpus; the owner-thread hop.  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)]
+Swappable parts injected through `new`: the kit the SDK composes (`InstrumentsOff` in `new`, the caller's in `instrumented`); `print_measurement`: build 139's lines (the metered image writes its kit's METER lines) [changed: RECHECK 29 Nov: N52: as brief item 10]; `SdkRefusal` (lint's `RefusalPort` over validate); the scheduler pool; the walk of a request's corpus; the owner-thread hop.  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)] [changed: SIMPLER 29 Nov: owner "simplify it"]

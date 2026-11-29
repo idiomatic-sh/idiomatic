@@ -1,4 +1,7 @@
 # ryo-fmx3.1.13.23.4.166.19: inbound/validate
+
+SIMPLER and ADAPTERS 29 Nov (owner: "yes you've amde it too comoplex simplify it"; "the "feature flags" should be different adapters passed in"): this locked spec reads with the one-trait design (profiling.md, top): "the kit" is the injected `I: Instruments` adapter, `Kit::all_off()`/`AllOff` is `InstrumentsOff`, a real tool is a `ryo_profile` adapter passed by an edge (no `profile` feature, no `with_<tool>`, no `RunCounters` slot, no `thread_cpu` read in an engine crate). [changed: SIMPLER 29 Nov: owner "simplify it"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
+
 OWNS: the verdict on one RyoQL query: it takes one query and says whether it is valid against ryo's relations, the host's relations and the linked languages' kinds, and when it is, what the query uses (relations, operators, plan steps).
 INJECTED TODAY (inbound/validate/api.txt as of 29 Nov 04:07):
 - `ValidateUseCaseImpl::new(ValidatePorts) -> Self` (api.txt:59). `ValidatePorts` (api.txt:62) holds `{ check: Arc<dyn ryo_validate::CheckPort>, judge: Arc<dyn ryo_validate::JudgePort>, language: Arc<dyn ryo_language::LanguagePort> }`.

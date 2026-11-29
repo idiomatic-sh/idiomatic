@@ -1,0 +1,5 @@
+BEAD: ryo-fmx3.1.13.23.5.26
+WORKTREE: /workspaces/ryo-build/integrate
+SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md
+Join the crate branches in layer order with a check per layer: /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/BUILD.md section 3 and /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md (bead .26 row).
+Then run the gate (bead .27): /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/BUILD.md section 4, /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/gate-outcome.md exactly; open one squashed PR into claude/tm-one-path.

@@ -16,6 +16,12 @@ its 48 call sites are where the crates' first points go. The phase clocks keep b
 **How it is measured.** By its own bench (the all-off kit must cost what an empty bench costs) and out of process by
 crate like every other crate. It holds the contracts of measuring, so it has no points of its own.
 
+**Since SIMPLER and ADAPTERS 29 Nov** (owner: "yes you've amde it too comoplex simplify it"; "the "feature flags" should be
+different adapters passed in"): the kit of nine slots is gone. The crate holds one trait, `Instruments` (`enter`, `leave`,
+`outcome`), its four newtypes, and one Off, `InstrumentsOff`, which every default composition passes. Each real tool is an
+adapter of the same trait in `ryo_profile` (outbound/profile), plus `InstrumentsOn` for every tool at once: what is measured
+is decided by the adapter an edge passes to `new`. The paragraphs above that speak of slots and a kit are the record. [changed: SIMPLER 29 Nov: owner "simplify it"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
+
 ## The public API
 
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
@@ -25,69 +31,51 @@ Everything another crate can use. Simplified from `api.txt`, which is the exact 
 ```rust
 // Handed to every measuring service's `new` (generic, never `dyn`); called at the crate's own points.
 pub trait Instruments: Clone + Send + Sync {
-    type Clock: Clock; type Allocations: Allocations; type Counts: Counts; type Trace: Trace;
-    type Instructions: Instructions; type Samples: Samples; type Heap: Heap; type Hardware: Hardware;
-    type RunCounters: RunCounters;                    // build 139's printed clocks (O8)
     type Start;
-    fn clock(&self) -> &Self::Clock;                  // .. one getter per tool
     fn enter(&self, point: PointName) -> Self::Start;
     fn leave(&self, start: Self::Start, rows_in: RowsIn, rows_out: RowsOut);
     fn outcome(&self, point: PointName, outcome: OutcomeName);
-    fn lines(&self) -> MeterLines;
 }
 pub struct PointName(pub &'static str);   // "operators.kernel.select": made only by a crate's own point type
 pub struct RowsIn(pub u64);  pub struct RowsOut(pub u64);
 pub struct OutcomeName(pub &'static str);
-pub struct MeterLines(pub Vec<MeterLine>);  pub struct MeterLine(pub Box<str>);
+pub struct Unmeasured;                    // the Off's start
 ```
 
 ### PORTS
 
-```rust
-// One per tool, each the same shape; a `ryo_profile` adapter implements it [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"], and so does its Off here.
-pub trait Clock: Clone + Send + Sync {
-    type Start;
-    fn enter(&self, point: PointName) -> Self::Start;
-    fn leave(&self, start: Self::Start, rows_in: RowsIn, rows_out: RowsOut);
-    fn lines(&self) -> MeterLines;
-}
-// .. Allocations, Counts (+ outcome), Trace, Instructions, Samples, Heap, Hardware, RunCounters (+ thread_cpu)
-```
+None: `Instruments` is the one contract; `ryo_profile`'s ten adapters implement it (`ClockInstruments` .. `RunCounterInstruments`, `InstrumentsOn`).
 
 ### FACTORIES (not a contract)
 
 ```rust
-ClockOff::new() -> Self;                  // .. one zero-sized Off per tool
-pub struct Kit<C, A, N, T, I, S, H, W, R>;   // one tool per slot; implements Instruments
-Kit::all_off() -> AllOff;                 // every slot off: what tests and benches compose; the product and gate images compose
-                                          // `AllOff` in the product and every gate image [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [was: `ryo_scheduler::GateKit` (all off but RunCounters)]
-Kit::with_clock(self, clock) -> Kit<..>;  // .. one per slot: a metered image picks its tools one by one
+InstrumentsOff::new() -> InstrumentsOff;  // zero-sized, every method empty: the product, every gate image, `Linter::new`, the `ryo` binary
 CountingAllocator::new(System);           // the one counting allocator (std only): every crate's allocation test and the metered images install it
-// behind `fixtures`: RecordingCounts (records every point; `enters` counts them), RecordingKit, the contract checks
-// [changed: RECHECK-SHARED 29 Nov: O3: the allocator in the crate proper]
+// behind `fixtures`: RecordingInstruments (records every point; `enters` counts them) and the contract checks
 ```
 
 ## The contract: what it promises
 
-1. **Every tool is in every kit.** A kit has a slot for each tool; a new tool is a new slot, and every service has it.
-2. **Off costs nothing.** With every slot off, the product and gate images are build 139's code: no real-tool symbol,
+1. **One trait, one Off.** Every measuring service takes `I: Instruments`; the default is `InstrumentsOff`; a real tool is
+   another adapter of the same trait, passed by an edge. [changed: SIMPLER 29 Nov: owner "simplify it"]
+2. **Off costs nothing.** With `InstrumentsOff`, the product and gate images are build 139's code: no tool symbol,
    and instructions within +0.2% of build 139 per crate.
 3. **Every point is typed.** A crate names its points in its own type; no call site writes a string.
 4. **No point inside a per-cell, per-row, per-element or per-token loop.** Each crate's sheet says where such a loop
    stays unmeasured, in one line.
-5. **The old ledger's columns come back.** Runs, CPU, rows in and rows out per point, so old reports compare.
+5. **The old ledger's columns come back.** Runs, CPU, rows in and rows out per point (the counts and clock adapters), so old reports compare.
 6. **The crate is pure.** It imports nothing, not even an outside crate; the real tools are elsewhere.
 
 ## How it's enforced
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | No Ryo crate and no outside crate imported. The kit is generic everywhere (its slots are associated types, so `dyn Instruments` cannot be named). | every build |
+| Rust compiler and `Cargo.toml` | No Ryo crate and no outside crate imported. `Instruments` is generic everywhere (its `Start` is an associated type, so `dyn Instruments` cannot be named). | every build |
 | The listing check | The built crate's public API equals `api.txt` line for line. | every gate |
-| Tastemaker rules | `crate-measure`, `domain-measure`; the workspace rules `measure-is-pure`, `every-tool-has-off`, `instruments-composed-at-edge`, `no-local-timing` (`service-takes-instruments` excludes this crate, tm-entries.md 10b) [changed: RECHECK 29 Nov: J3]; `test-only-features` for `fixtures`. | pre-commit and CI |
-| Contract tests | 13 rows [changed: RECHECK 29 Nov: J3: was 9]: every Off zero-sized and silent; `AllOff` passes the tool contract; the kit's order; each `with_` replaces one slot; the recorder; every tool has an Off and a slot. | every test run |
-| The gate against build 139 | G1 +0.2% instructions or less per crate with every slot off; G5: 0 real-tool symbols in the four gate images and the release `ryo`. | once, at the end of the build |
-| `checks/profiling.py` | Every service's `new` takes the kit, every crate's work order has its PROFILE item, every line of checklist N holds. | every review |
+| Tastemaker rules | `crate-measure`, `domain-measure`; the workspace rules `measure-is-pure`, `instruments-composed-at-edge`, `no-local-timing`, `service-takes-instruments`; `every-tool-has-off` is retired (one Off for the one trait). [changed: SIMPLER 29 Nov: owner "simplify it"] | pre-commit and CI |
+| Contract tests | 10 rows: `InstrumentsOff` zero-sized and passing the tool contract; the recorder; the contract checks; the counting allocator; the listing; the rules. [changed: SIMPLER 29 Nov: owner "simplify it"] | every test |
+| The gate against build 139 | G1 +0.2% instructions or less per crate with `InstrumentsOff`; G5 per binary: 0 tool symbols in `ryo`, `tm`, `vec`, `vec_ts`, `vec_rust`. [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"] | once, at the end of the build |
+| `checks/profiling.py` | Every service's `new` takes `I: Instruments`, every crate's work order has its PROFILE item, measure lists one trait and one Off. | every review |
 
 ## Your decisions (my pick in bold)
 
@@ -95,6 +83,7 @@ CountingAllocator::new(System);           // the one counting allocator (std onl
    Accepted 29 Nov (owner: "B"): the tools are injected through every measuring service's `new`, no-ops in the product.
 2. One kit holding every tool, or one port per tool? **One kit.**
    Accepted 29 Nov (owner: "we should have a data structure which holds all of our tools and we inject that").
+   [changed: SIMPLER 29 Nov: owner "simplify it"]: superseded by decision 8: one trait, one adapter injected.
 3. Its own crate at the bottom of the domain layer, imported by every crate, holding only contracts and offs? **Yes.**
    Applied 29 Nov (my pick, after the owner's silence on profiling.md O1).
 4. Where the one counting allocator lives? **Here, in the crate proper (std only), for every crate's allocation tests and the metered images.** [changed: RECHECK-SHARED 29 Nov: O3: was "Here, test-only (under `fixtures`)"]
@@ -107,5 +96,12 @@ CountingAllocator::new(System);           // the one counting allocator (std onl
    Applied 29 Nov (the coordinator's call on profiling.md O8: move, don't redesign).
    [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: superseded. The owner: "wrong"; "we noop them when we dont want to measure ... we're just not paying the price to
    run the tooling". The ninth tool stays, Off in the product like every other; its clock is read in the metered images (profiling.md O9).
+   [changed: SIMPLER 29 Nov: owner "simplify it"]: the ninth tool is `ryo_profile::RunCounterInstruments`, an adapter; it prints the clock keys itself (no engine crate reads a clock).
+8. Nine tool contracts in one kit, or one trait with one Off? **One trait** (owner, 29 Nov: "yes you've amde it too comoplex
+   simplify it"). Decision 2's kit is superseded: the injected thing is one adapter. [changed: SIMPLER 29 Nov: owner "simplify it"]
+   Accepted 29 Nov (owner: "yes you've amde it too comoplex simplify it").
+9. Choosing tools by a cargo feature and a runtime list, or by the adapter passed in? **The adapter passed in** (owner, 29 Nov:
+   "the "feature flags" should be different adapters passed in").
+   Accepted 29 Nov (owner: "the \"feature flags\" should be different adapters passed in"). [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
 
 **Full detail for a builder:** `sheet.md` and `api.txt`. You don't need them to decide.

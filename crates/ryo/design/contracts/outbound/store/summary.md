@@ -10,7 +10,7 @@ column pool). The new crate puts all of it behind the table traits, with every f
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`Stores::new`) and call it at 22 named points (`store.factory.worker`, `store.tables.prepare`, `store.tables.write`, `store.tables.write_retained`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `AllOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`Stores::new`) and call it at 22 named points (`store.factory.worker`, `store.tables.prepare`, `store.tables.write`, `store.tables.write_retained`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `InstrumentsOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov] [changed: SIMPLER 29 Nov: owner "simplify it"]
 
 ## The public API
 

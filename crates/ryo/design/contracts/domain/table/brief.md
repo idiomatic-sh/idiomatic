@@ -5,7 +5,7 @@ MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a
 # Work order: domain/table (bead ryo-fmx3.1.13.23.4.111)
 
 ```
-BEAD: <id>            WORKTREE: <the new branch's worktree>
+BEAD: ryo-fmx3.1.13.23.5.4            WORKTREE: /workspaces/ryo-build/table   [changed: HANDOFF 29 Nov: was BEAD <id>, WORKTREE <the new branch's worktree>]
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
 1. MOVE (moves.tsv, 50 rows: 9 path-only, 3 signature, 17 rewritten, 4 restored-main, 5 from claude/spike-table-port, 12 left behind) [changed: REVIEW 29 Nov: D3: was 48 rows, 15 rewritten; store_factory/fixtures.rs and fixtures/contract.rs added]
    d98af47df8 .../executor/src/finish/table_port.rs 25-77 (variant C)   -> src/tables/interface.rs          from-branch: TablePort -> Tables, Column -> Cursor,

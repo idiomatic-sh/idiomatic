@@ -614,7 +614,7 @@ No point here (one line per place: per cell, per row, per element or per token; 
 Swappable parts injected through `new`: all nine: the parser library (syntax port); python: module context, manifest readers, notes codec; rust: the job scheduler.
 
 Landing-gate lines (per-step points):
-- python `language.walk.syntax`, `language.walk.model` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
-- typescript `language.walk.recognize`, `language.walk.syntax` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff (no typescript there: also on hono, `vec_ts`).
-- rust `language.walk.syntax`, `language.walk.tree` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff (no rust there: also on ripgrep, `vec_rust`).
-- go, html, css, markdown, json, toml `language.walk.syntax`, go `language.walk.tree` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff (their own files run only in their provider benches: the bench at N and 4N no worse than build 139's).
+- python `language.walk.syntax`, `language.walk.model` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff. [changed: SIMPLER 29 Nov: owner "simplify it"]
+- typescript `language.walk.recognize`, `language.walk.syntax` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff (no typescript there: also on hono, `vec_ts`). [changed: SIMPLER 29 Nov: owner "simplify it"]
+- rust `language.walk.syntax`, `language.walk.tree` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff (no rust there: also on ripgrep, `vec_rust`). [changed: SIMPLER 29 Nov: owner "simplify it"]
+- go, html, css, markdown, json, toml `language.walk.syntax`, go `language.walk.tree` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff (their own files run only in their provider benches: the bench at N and 4N no worse than build 139's). [changed: SIMPLER 29 Nov: owner "simplify it"]

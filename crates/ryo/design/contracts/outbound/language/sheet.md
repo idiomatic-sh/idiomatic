@@ -13,6 +13,8 @@ Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch
 `domain/table/spike.md` records a pass. The nine language crates have their own sheet (`languages/`); this sheet is the
 contract they implement and the engine reads.
 
+FLAGS 29 Nov: F11: the conformance kit reads no environment: `routes_frozen` verifies only; `record_routes(.., RecordReason)` rewrites (was `RYO_ROUTES_RECORD`) and `routes_corpus_frozen(.., CorpusRoots, CorpusName)` adds a corpus (was `RYO_ROUTES_CORPUS(_NAME)`); `routes-rerecord.sh` calls a new tools-workspace binary `tools/routes_record` (`routes-record <language> <reason> [<corpus roots> <name>]`). [changed: FLAGS 29 Nov: F11]
+
 ## 1. Owns
 The language contract: the one interface between a language and the engine. [changed: REVIEW 29 Nov: H1: one thing, with no "and"; what it covers (recognising a file, walking it into the tree, filling its relations, reading the manifests, the linked value) is the contract's parts, listed in section 5] Before: "The contract a language implements: how a file is recognised, walked into the tree, and its relations filled when the
 engine asks, and how a repository's manifests are read; plus the one value a linked language is. One thing." The draft
@@ -852,7 +854,7 @@ No point here (one line per place: per cell, per row, per element or per token; 
 Swappable parts injected through `new`: The language's walk and project (whole languages, swapped by linking another).
 
 Landing-gate lines (per-step points):
-- `language.walk`, `language.consume`, `language.token_words`, `language.notes` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff (and on hono and ripgrep for the typescript and rust walks).
-- `language.fill.<relation>` (per relation per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff; the fill share of CPU (13% today) no worse.
-- `language.projection.<relation>`, `language.named`, `language.render` (per relation or batch per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
-- `language.project.file_rows`, `language.project.file_entries` (per project file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- `language.walk`, `language.consume`, `language.token_words`, `language.notes` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff (and on hono and ripgrep for the typescript and rust walks). [changed: SIMPLER 29 Nov: owner "simplify it"]
+- `language.fill.<relation>` (per relation per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff; the fill share of CPU (13% today) no worse. [changed: SIMPLER 29 Nov: owner "simplify it"]
+- `language.projection.<relation>`, `language.named`, `language.render` (per relation or batch per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff. [changed: SIMPLER 29 Nov: owner "simplify it"]
+- `language.project.file_rows`, `language.project.file_entries` (per project file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff. [changed: SIMPLER 29 Nov: owner "simplify it"]

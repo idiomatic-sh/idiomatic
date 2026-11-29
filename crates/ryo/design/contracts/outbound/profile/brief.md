@@ -1,44 +1,48 @@
 ```
-BEAD: ryo-fmx3.1.13.23.4.166            WORKTREE: <the new branch's worktree>
+BEAD: ryo-fmx3.1.13.23.5.28            WORKTREE: /workspaces/ryo-build/profile   [changed: HANDOFF 29 Nov: was BEAD ryo-fmx3.1.13.23.4.166 (the drafting bead), WORKTREE <the new branch's worktree>]
 CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-profile
 SHEET: build/ports/stage2/contracts/outbound/profile/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
-1. MOVE (moves.tsv, 23 rows, all new: the eight adapters and the metered kit drafted in tools/profile_tools (benchmarks), and
-   `ThreadCpuClock` drafted in outbound/scheduler; no build 139 file moves here)
+DESIGN: SIMPLER 29 Nov (owner: "yes you've amde it too comoplex simplify it") and ADAPTERS 29 Nov (owner: "the "feature flags" should be
+   different adapters passed in"): ten adapters of the one trait `ryo_measure::Instruments`, one per tool plus `InstrumentsOn` (every
+   tool). What is measured is decided by the adapter an edge passes to `new`. No feature, no runtime tool list. [changed: SIMPLER 29 Nov: owner "simplify it"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
+1. MOVE (moves.tsv, 26 rows, all new; the adapters' bodies are the ones drafted 29 Nov in tools/profile_tools (benchmarks) and the
+   scheduler's `ThreadCpuClock`; no build 139 file moves here)
    -          new                                                      -> Cargo.toml, src/lib.rs
-   -          new                                                      -> src/<tool>{.rs, /service.rs} for clock, allocations, counts, trace, instructions, samples, heap_snapshot, hardware, run_counters
-   -          new                                                      -> src/instruments{.rs, /types.rs, /service.rs}
-2. BUILD TO api.txt (every line new: nine adapters with their `impl <Tool>` and `Start = Unmeasured`, `MeteredKit`, `metered()`,
-   one factory per adapter). The crate's generated listing must equal it.
+   -          new                                                      -> src/<adapter>{.rs, /service.rs} for clock, allocations, counts, trace, instructions, samples, heap_snapshot, hardware, run_counters, instruments_on
+   -          new                                                      -> src/meter{.rs, /types.rs} (`MeterLines`, `MeterLine`)
+2. BUILD TO api.txt (52 public lines above NO LONGER PUBLIC, counted by script: 0 USE CASES, 20 PORTS, 32 FACTORIES; every line new: [changed: HANDOFF 29 Nov: recounted after SIMPLER 29 Nov / trial FIX 1 (trial-sweep.md P5)] ten adapters, each `impl Instruments` with `Start = Unmeasured`, `new()` and `lines()`;
+   `MeterLines`, `MeterLine`). The crate's generated listing must equal it.
 3. MAY IMPORT: measure (idiomatic-sh-ryo-measure). Outside: cpu-time, tracing, tikv-jemalloc-ctl, the Callgrind client
    requests, perf_event_open, each in its adapter only. Dev: idiomatic-sh-ryo-measure with features ["fixtures"]. No feature.
-4. TESTS (tests.tsv, 11 rows, all new): each adapter passes `tool_contract`; the hardware kind records `unsupported` where the
-   PMU refuses; `ThreadCpuClock` reads a growing thread CPU; `metered()` reads only the listed tools.
-5. PERF TO HOLD: it costs the product nothing because no default build links it. Gate: G5 (0 real-tool symbols in `tm`,
-   `vec`, `vec_ts`, `vec_rust` and the default `ryo`); G6 (an install with cargo's defaults leaves the command line's `profile`
-   feature off, so this crate is not built).
-   EXPECTED IMPROVEMENTS: none.
+4. TESTS (tests.tsv, 11 rows, all new): each of the ten adapters passes `tool_contract` and its `lines()` parse as METER rows;
+   `HardwareInstruments` records `unsupported` where the PMU refuses; `RunCounterInstruments` prints build 139's clock keys
+   and `worker_cpu` counts only jobs off the calling thread; `InstrumentsOn` writes every tool's rows.
+5. PERF TO HOLD: it costs the product nothing because no default composition passes an adapter of it. Gate: G5 per binary
+   (0 tool symbols in `ryo`, `tm`, `vec`, `vec_ts`, `vec_rust`); G6 (the `ryo` binary links no ryo_profile code; the command
+   line package's second binary `ryo-profile` does). EXPECTED IMPROVEMENTS: none.
 6. TASTEMAKER: crate-profile, outbound-profile, internal-package-allowlist (allowed-packages = ["idiomatic-sh-ryo-measure"]);
-   instruments-composed-at-edge (this crate is where real tools are defined; nothing in a default build names it);
-   no-local-timing (client-at-adapter: outside clocks only in an adapter here).
+   instruments-composed-at-edge (this crate is where real tools are defined; only an edge's binary or a caller of
+   `Linter::instrumented` names it); no-local-timing (client-at-adapter: outside clocks only in an adapter here).
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
    cargo public-api -p idiomatic-sh-ryo-profile -sss > /tmp/ryo_profile.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_profile /tmp/ryo_profile.api /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/outbound/profile/api.txt   prints nothing
    cargo test -p idiomatic-sh-ryo-profile   passes: the 11 rows of tests.tsv, none ignored
    cargo tree -p idiomatic-sh-ryo-profile --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo-' | grep -qx 1   exits 0 (measure is the one Ryo dependency)
-   cargo tree -p idiomatic-sh-ryo --edges normal --prefix none | grep -c idiomatic-sh-ryo-profile   prints 0 (the default command line does not build it; G6)
-   nm --defined-only "$OUTDIR"/tm "$OUTDIR"/vec "$OUTDIR"/vec_ts "$OUTDIR"/vec_rust "$OUTDIR"/ryo | grep -cE 'ryo_profile|idiomatic_sh_ryo_profile|profile_tools|ThreadCpuClock|RecordingCounts'   prints 0 (G5)
+   cargo metadata --format-version 1 --no-deps --manifest-path crates/ryo/crates/outbound/idiomatic-sh-ryo-profile/Cargo.toml | python3 -c 'import json,sys; print([p["features"] for p in json.load(sys.stdin)["packages"] if p["name"]=="idiomatic-sh-ryo-profile"][0])'   prints {} (no feature)
+   nm --defined-only "$OUTDIR"/tm "$OUTDIR"/vec "$OUTDIR"/vec_ts "$OUTDIR"/vec_rust "$OUTDIR"/ryo | grep -cE 'ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsOn|ClockInstruments|RunCounterInstruments|RecordingInstruments'   prints 0 (G5, G6)
    tm check crates/ryo    passes crate-profile, outbound-profile, instruments-composed-at-edge, no-local-timing with no new violation
-8. DO NOT: depend on any Ryo crate but measure; add a feature; add a point or take a kit; let an engine crate, the SDK or a
-   default build depend on it; publish an adapter without its `tool_contract` test; put the out-of-process observer runner here.
+8. DO NOT: depend on any Ryo crate but measure; add a feature or a runtime tool list; add a point or take an adapter; let an
+   engine crate, the SDK or the `ryo` binary depend on it; publish an adapter without its `tool_contract` test; put the
+   out-of-process observer runner here.
 9. PROFILE (profiling.md; REVIEW-CHECKLIST.md N)
-   TAKES INSTRUMENTS: none: this crate is the kit's real tools; it has no service that does measured work.
+   TAKES INSTRUMENTS: none: this crate is the real adapters; it has no service that does measured work.
    POINTS: none.
    NOT MEASURED AT A POINT: none: a point inside a tool would measure the measuring.
-   SWAPPABLE PARTS: none: each adapter is itself what a caller swaps into a slot.
-   OWNS: none: the run-level keys stay their owners' (execute, project, scheduler, lint, sdk); `ThreadCpuClock` only reads them in a measuring composition.
-   BENCH: none of its own: it exercises only in a measuring composition (the `*_metered` images, `benchmark-collector profile`).
+   SWAPPABLE PARTS: none: each adapter is itself what an edge passes.
+   OWNS: the printing of build 139's clock keys (`RunCounterInstruments`' `CHECK_SESSION clocks` line), read at the owners' points (execute, project, scheduler, lint). [changed: SIMPLER 29 Nov: owner "simplify it"]
+   BENCH: none of its own: it exercises only where an edge passes it (the `*_metered` images, the `ryo-profile` binary, `benchmark-collector profile`).
    DONE WHEN:
    cargo test -p idiomatic-sh-ryo-profile   passes the 11 rows of tests.tsv
    python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/profile   prints nothing
 
-DECIDED: profiling.md O9 (owner, 29 Nov: "wrong", on O8) and O10 (owner, 29 Nov: "they can turn it on if they want sure but the default must not be that")
+DECIDED: profiling.md O9 (owner, 29 Nov: "wrong", on O8), O10 (owner, 29 Nov: "they can turn it on if they want sure but the default must not be that"), SIMPLER 29 Nov (owner: "yes you've amde it too comoplex simplify it") and ADAPTERS 29 Nov (owner: "the "feature flags" should be different adapters passed in")
 ```

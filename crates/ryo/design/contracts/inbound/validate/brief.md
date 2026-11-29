@@ -2,7 +2,7 @@ DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision belo
 # inbound/validate: the work order (bead ryo-fmx3.1.13.23.4.111)
 
 ```
-BEAD: <id>            WORKTREE: <the new branch's worktree>
+BEAD: ryo-fmx3.1.13.23.5.22            WORKTREE: /workspaces/ryo-build/validate   [changed: HANDOFF 29 Nov: was BEAD <id>, WORKTREE <the new branch's worktree>]
 CRATE: crates/ryo/crates/inbound/idiomatic-sh-ryo-validate
 1. MOVE (moves.tsv, 41 rows [changed: RECHECK 29 Nov: I4: + the two bench files, N36; was 39]: 3 path-only (incl. src/cases.rs, the case runner), 3 signature, 27 rewritten (24 new files, use_case.rs, the SDK's fn invalid, use_cases.rs:8), 3 restored-main, 3 left-behind)
    2a207464c  crates/ryo/crates/core/src/inbound/use_cases/validate{.rs,/interface.rs}   -> src/inbound/use_cases/validate{.rs,/interface.rs}   path-only
@@ -28,7 +28,7 @@ CRATE: crates/ryo/crates/inbound/idiomatic-sh-ryo-validate
    for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo_validate line within +0.2% of build 139's core validate functions for each workload that reaches it (a refused lint rule's wording, through the SDK's `RefusalPort`) and no BREACH line  [new: RECHECK 29 Nov: N12, I4: item 5's G1 cell had no command]
 8. DO NOT: add a public item or a file not on the sheet; lower, check or judge anything in this crate; change the ValidateUseCase trait; skip or ignore a test.
 9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/19-validate.md)  [changed: PROFILING 29 Nov: new item]
-   TAKES INSTRUMENTS: `ValidateUseCaseImpl::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_measure::AllOff` in the product and gate images)  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)]
+   TAKES INSTRUMENTS: `ValidateUseCaseImpl::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_measure::InstrumentsOff` in the product and gate images)  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)] [changed: SIMPLER 29 Nov: owner "simplify it"]
    POINTS: `validate.validate` (`Validate`); `validate.validate.kinds` (`Kinds`); `validate.validate.check` (`Check`); `validate.validate.judge` (`Judge`); `validate.validate.locate` (`Locate`)
       OUTCOMES (`instruments.outcome(point, OutcomeName(..))`, profiling-beads/19-validate.md): at `validate.validate`: `valid`, `refused`, `uncompilable`, `unknown_kind` (the report and the three `ValidateError` variants)  [changed: RECHECK 29 Nov: N34: the locked spec's outcomes, each counted at its point]
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
@@ -36,9 +36,9 @@ CRATE: crates/ryo/crates/inbound/idiomatic-sh-ryo-validate
       the adapter factories `outbound::check::factory::ryoql(C)` and `outbound::judge::factory::plan(L)` take no kit: each adapter only passes the call through (no work of its own), its crossing is measured at `validate.validate.check`, `validate.validate.locate` and `validate.validate.judge`, and its work inside ryoql's and plan's services, which take their own kit (profiling-beads/19-validate.md: "`ryoql(C)` and `plan(L)` do not change")  [changed: RECHECK 29 Nov: N49: named here, as N49 asks of a constructor without the kit]
    SWAPPABLE PARTS: the check adapter over ryoql -> `ryo_validate::CheckPort` (already injected); the judge adapter over plan -> `ryo_validate::JudgePort` (already injected); the language port -> `ryo_language::LanguagePort` (already injected)
    OWNS: none
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `validate/validate` over the 45 frozen queries, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()` and its `fixtures`: `validate/validate` over the 45 frozen queries, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent [changed: SIMPLER 29 Nov: owner "simplify it"]
    LANDING GATE: none (no per-step point)
-   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
+   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator) [changed: SIMPLER 29 Nov: owner "simplify it"]
    DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
    DONE WHEN:
    cargo bench -p idiomatic-sh-ryo-validate --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench

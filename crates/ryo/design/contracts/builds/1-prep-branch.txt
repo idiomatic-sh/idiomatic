@@ -1,0 +1,5 @@
+BEAD: ryo-fmx3.1.13.23.5.1
+WORKTREE: /workspaces/ryo-build/prep-branch
+SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md
+Make branch claude/ryo-tree from 2a207464c and merge main's 5 newer commits into it: /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/BUILD.md section 1.
+Done when the branch exists with the 5 merged and the workspace builds as before; never touch main.

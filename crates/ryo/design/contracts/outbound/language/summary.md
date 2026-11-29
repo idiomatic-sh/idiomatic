@@ -13,7 +13,7 @@ plus three more homes: core (`LanguagePort`, `LanguageConnection`), the SDK (`La
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`factory::linked`, `NumberedWalk::new`, `LinkedProject::new`; RECHECK 29 Nov: J3) and call it at 22 named points (`language.vocabulary`, `language.open`, `language.walk`, `language.walk.syntax`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `AllOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`factory::linked`, `NumberedWalk::new`, `LinkedProject::new`; RECHECK 29 Nov: J3) and call it at 22 named points (`language.vocabulary`, `language.open`, `language.walk`, `language.walk.syntax`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `InstrumentsOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov] [changed: SIMPLER 29 Nov: owner "simplify it"]
 
 ## The public API
 
@@ -218,7 +218,7 @@ pub trait Connection {   // REVIEW 29 Nov: was four free functions; the nine and
 pub fn outbound::language::factory::linked<I: Instruments>(languages: Languages, instruments: I) -> impl LanguagePort;
 impl<W: WalkUseCase, I: Instruments> NumberedWalk<W, I> { pub fn new(walk: W, instruments: I) -> Self; }    // a WalkEngine
 impl<P: ProjectUseCase, I: Instruments> LinkedProject<P, I> { pub fn new(project: P, instruments: I) -> Self; } // the one ProjectEngine
-pub use ryo_measure::{Instruments, Kit, AllOff};   // so the nine import this crate alone
+pub use ryo_measure::{Instruments, Kit, InstrumentsOff};   // so the nine import this crate alone   // [changed: SIMPLER 29 Nov: owner "simplify it"]
 pub enum LanguagePoint { Vocabulary, Open, Walk, .., Fill(Relation), Projection(Relation), .., ProjectSpread }  // 22 points
 ```
 

@@ -20,7 +20,8 @@ static (default: every crate folder that is not DROPPED) prints `<FOLDER> <N-lin
   N58 every crate: no item of the withdrawn designs (the `Profile` ledger, `LedgerLines`, `LintRound`, `#[metered]`,
       `#[unmetered`, `ryo_measure::Meter`, `Timed<`, an Env `::Profile` slot) on the listing;
   N12 lint, sdk, cli: the `PRICE_BY_CRATE=1` command;
-  measure: pure (no other `ryo_` library, IMPORTS none) and every tool has its `<Tool>Off` and its `Instruments` slot.
+  measure: pure (no other `ryo_` library, IMPORTS none), and (SIMPLER 29 Nov, owner: "simplify it") the one trait `Instruments`
+      with its one Off, `InstrumentsOff`, and no per-tool trait (`every-tool-has-off` is retired: one Off for the trait).
 outputs DIR reads DIR/by-crate.json (and DIR/meter.txt, the METER rows of a metered run, when present) and prints
   `MISSING <measure> <lib>`, `MISSING METER <lib> <tool>`, `MISSING KEY <point> <tool> <key>`, `NONZERO <P29|P30> <lib>`.
 plant runs every failure class once over planted inputs, in memory, and prints the classes it did not catch."""
@@ -36,8 +37,8 @@ MEASURE = "domain/measure"
 PROFILE = "outbound/profile"
 LABELS = ["TAKES INSTRUMENTS:", "POINTS:", "NOT MEASURED AT A POINT:", "SWAPPABLE PARTS:", "OWNS:", "BENCH:", "DONE WHEN:"]
 RESULT = re.compile(r"\b(prints|exits|writes|passes)\b")
-GATE_LINE = "+0.2% instructions or less against build 139 on fastapi and dagster, with AllOff"
-REAL_TOOL = re.compile(r"profile_tools|idiomatic-sh-profile-tools|ryo_profile|idiomatic-sh-ryo-profile|ThreadCpuClock|GateKit|Kit::all_on")  # PRODUCT-ALLOFF 29 Nov: + GateKit, ThreadCpuClock (owner "wrong" on O8); OPT-IN 29 Nov: + ryo_profile
+GATE_LINE = "+0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff"  # SIMPLER 29 Nov: was "with AllOff"
+REAL_TOOL = re.compile(r"profile_tools|idiomatic-sh-profile-tools|ryo_profile|idiomatic-sh-ryo-profile|ThreadCpuClock|GateKit|Kit::all_on|InstrumentsOn\b")  # PRODUCT-ALLOFF 29 Nov: + GateKit, ThreadCpuClock (owner "wrong" on O8); OPT-IN 29 Nov: + ryo_profile
 WITHDRAWN = re.compile(r"ryo_operators::Profile\b|profile::interface::Profile\b|\bLedgerLines\b|\bLintRound\b|#\[metered\]|"
                        r"#\[unmetered|ryo_measure::Meter\b|\bTimed<|Env::Profile\b")
 LINT_PATH = {"inbound/lint", "edges/sdk", "edges/cli"}
@@ -231,15 +232,15 @@ def check_static(folder, files, out):
                 say("N53", f"measure names another crate: {l[:100]}")
         if not re.match(r"\s*none\b", imports_line(sheet)):
             say("N53", "measure's IMPORTS line is not `none`")
+        # SIMPLER 29 Nov (owner: "simplify it"): one trait, one Off; `every-tool-has-off` retired (was: each tool trait has its Off and slot)
+        if not any(x.startswith("pub trait ryo_measure::instruments::interface::Instruments:") for _, x in items):
+            say("one-off", "measure lists no `Instruments` trait")
+        if not any(x.startswith("pub struct ryo_measure::instruments::service::InstrumentsOff") for _, x in items):
+            say("one-off", "measure lists no `InstrumentsOff`")
         for _, l in items:
             m = re.match(r"^pub trait ryo_measure::(\w+)::interface::(\w+)\b", l)
-            if not m or m.group(2) == "Instruments":
-                continue
-            tool, name = m.groups()
-            if not any(x.startswith(f"pub struct ryo_measure::{tool}::service::{name}Off") for _, x in items):
-                say("every-tool-has-off", f"tool `{name}` has no `{name}Off`")
-            if not any(x.startswith(f"pub type ryo_measure::instruments::interface::Instruments::{name}:") for _, x in items):
-                say("every-tool-has-off", f"tool `{name}` has no `Instruments` slot")
+            if m and m.group(2) != "Instruments":
+                say("one-off", f"a per-tool trait is back: `{m.group(2)}`")
 
 
 def static(root, wanted):

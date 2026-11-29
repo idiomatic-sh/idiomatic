@@ -17,6 +17,8 @@ Lines of `api.txt` that name a table type (`Position`, `NameText`, `CellWord`, `
 `domain/tree`'s since 28 Nov) are UNPROVEN until `domain/table/spike.md` records a pass. [ADV] The spike FAILED (variant B +0.49% on dagster against
 +0.2%); since the port no longer names `Tables`, no line of this listing depends on the lent reader the spike measured.
 
+FLAGS 29 Nov: F2: `ScreenUseCase::screen(.., ScreenPass, ..)` is two methods, `contents` (before execute's fill) and `checks` (after it); `ScreenPass` goes (api.txt). Text below that names `ScreenPass` is the record. [changed: FLAGS 29 Nov: F2]
+
 ## 1. Owns
 Which of a file's programs can produce a row in that file, decided before they run.
 (One thing. "Can produce" has four answers: no, maybe, only from these carried inputs, and "exactly these nodes"
@@ -818,8 +820,8 @@ No point here (one line per place: per cell, per row, per element or per token; 
 Swappable parts injected through `new`: prepare phase "arrange": cost order, then `paths::compile`; contents pass (`FileSummary::excludes`); checks pass (`Checks::exclude`).
 
 Landing-gate lines (per-step points):
-- `screen.screen.contents`, `screen.contents.populate` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
-- `screen.screen.checks`, `screen.checks.row_guards`, `screen.checks.witness`, `screen.checks.exact` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
-- The two injected per-file seams (`Clauses::contents`, `WitnessRun::checks`, generic, never `dyn`): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- `screen.screen.contents`, `screen.contents.populate` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff. [changed: SIMPLER 29 Nov: owner "simplify it"]
+- `screen.screen.checks`, `screen.checks.row_guards`, `screen.checks.witness`, `screen.checks.exact` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff. [changed: SIMPLER 29 Nov: owner "simplify it"]
+- The two injected per-file seams (`Clauses::contents`, `WitnessRun::checks`, generic, never `dyn`): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff. [changed: SIMPLER 29 Nov: owner "simplify it"]
 
 Kit and private services (RECHECK 29 Nov: N49; PATTERN.md section 9 rule 1, "hands a clone to nothing it builds"): the twelve crate-private unit services (`ScreeningService`, `SummarizeService`, `AtomsService`, `FiltersService`, `SelectionsService`, `WitnessProgramService`, `OptimizeService`, `ProjectionsService`, `PredicatesService`, `GuardsService`, `CertifyService`, `EvaluateService`) take no kit; each point is entered by the holder that calls them: the `screen.prepare.*` points but `arrange` by `PrepareScreensUseCaseImpl`, `screen.prepare.arrange` by `PriceService`, `screen.screen.contents` and `screen.contents.populate` by `ClausesService`, `screen.screen.checks` and `screen.checks.*` by `WitnessRunService`. profiling-beads/9-screen.md:47-50 (each gains `pub(crate) fn new(I)` from a clone of the kit) is not followed here; reported as a shared-file change.

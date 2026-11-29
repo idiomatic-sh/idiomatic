@@ -1,0 +1,5 @@
+BEAD: ryo-fmx3.1.13.23.5.2
+WORKTREE: /workspaces/ryo-build/prep-tests
+SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md
+Fix the 3 tests failing at build 139 on claude/ryo-tree: /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/BUILD.md section 1 names them.
+Done when the three pass; no other change.

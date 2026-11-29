@@ -10,7 +10,9 @@ evidence repository. Today eight internal Ryo names are reached by benchmarks; a
 
 
 
-**How it is measured.** It does the measuring: `ryo_profile` (outbound/profile, published) holds the real tools behind the kit's slots [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"] [was: tools/profile_tools], the plain images and `tm` compose `AllOff` and read build 139's clock keys only from the metered images [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8], the collector attributes every observer by crate (`--by-crate`), and the metered images pass the real kit through `Linter::instrumented`. Its own benches stay as drafted. [new: PROFILING 29 Nov]
+**How it is measured.** It does the measuring: `ryo_profile` (outbound/profile, published) holds the real tools behind the kit's slots [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"] [was: tools/profile_tools], the plain images and `tm` compose `InstrumentsOff` and read build 139's clock keys only from the metered images [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8], the collector attributes every observer by crate (`--by-crate`), and the metered images pass the real kit through `Linter::instrumented`. Its own benches stay as drafted. [new: PROFILING 29 Nov] [changed: SIMPLER 29 Nov: owner "simplify it"]
+
+SIMPLER 29 Nov: `Instruments` has no clock read (`enter`, `leave`, `outcome` only), so this crate reads no thread CPU: build 139's clock keys it fed (`ScanClocks`, `child_cpu`/`worker_cpu`, `workers_cpu`, the `CHECK_SESSION` clock keys) are `ryo_profile::RunCounterInstruments`' readings at this crate's points, printed by that adapter as one `CHECK_SESSION clocks` line under build 139's names; the fields that carried them are removed from api.txt. [changed: SIMPLER 29 Nov: owner "simplify it"]
 
 ## The public API
 

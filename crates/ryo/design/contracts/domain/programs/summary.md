@@ -15,7 +15,7 @@ binding behind one call, so a later perf step can bind once for every worker wit
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`LoadService::new`, `BindService::new`) and call it at 6 named points (`programs.load`, `programs.load.parse`, `programs.load.lower`, `programs.load.assemble`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `AllOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (2). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`LoadService::new`, `BindService::new`) and call it at 6 named points (`programs.load`, `programs.load.parse`, `programs.load.lower`, `programs.load.assemble`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `InstrumentsOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (2). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov] [changed: SIMPLER 29 Nov: owner "simplify it"]
 
 ## The public API
 
@@ -80,7 +80,7 @@ impl<E: LoadEnv> LoadService<E> { pub fn new(parse: E::Parse, lower: E::Lower, i
 pub trait LoadEnv: Send + Sync {
     type Parse: ryo_ryoql::Parse;
     type Lower: ryo_plan::Lower;
-    type Instruments: ryo_measure::Instruments;   // the measuring kit; `AllOff` in product and gate images [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]
+    type Instruments: ryo_measure::Instruments;   // the measuring kit; `InstrumentsOff` in product and gate images [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]   // [changed: SIMPLER 29 Nov: owner "simplify it"]
 }
 pub struct BindService<E: BindEnv>;
 impl<E: BindEnv> BindService<E> { pub fn new(lower: E::Lower, prepare: E::Prepare, instruments: E::Instruments) -> Self; }

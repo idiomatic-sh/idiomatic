@@ -6,7 +6,7 @@ DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the load calls the operators' `Pr
 REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.148, review.md): the work order now carries M8-M11 as the listing does (sheet 5r): a `bind/` concept holds the binding code execute's `open` calls; `Profile` is injected through `LoadEnv`; the restated scenarios are rows of `load/service_test.rs`; PERF TO HOLD claims no frozen set and no producer re-parse saving; every DONE WHEN line is a command.  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 
 ```
-BEAD: <id>            WORKTREE: <the new branch's worktree>
+BEAD: ryo-fmx3.1.13.23.5.11            WORKTREE: /workspaces/ryo-build/programs   [changed: HANDOFF 29 Nov: was BEAD <id>, WORKTREE <the new branch's worktree>]
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-programs
 SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
 1. MOVE (moves.tsv, 61 rows: 26 rewritten, 12 restored-133, 5 restored-main, 18 left-behind; 11 rows are new files)  [changed: RECHECK 29 Nov: I2: recounted from the file, was 60 rows, 25 rewritten]
@@ -87,16 +87,16 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
    pack into one plan, or lower a catalog's rules together when one has an observation (M9); name an observing rule's producers
    without their text (M11); give load or bind an error type; import language; hold Parse, Lower, Prepare or the instruments kit as `dyn`.  [changed: RECHECK 29 Nov: C5: was "Parse, Lower, Prepare or Profile": the ledger is dropped (O2)]
 9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/8-programs.md)  [changed: PROFILING 29 Nov: new item]
-   TAKES INSTRUMENTS: `LoadService::new`, `BindService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_measure::AllOff` in the product and gate images)  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)]
+   TAKES INSTRUMENTS: `LoadService::new`, `BindService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_measure::InstrumentsOff` in the product and gate images)  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)] [changed: SIMPLER 29 Nov: owner "simplify it"]
    POINTS: `programs.load` (`Load`); `programs.load.parse` (`LoadParse`); `programs.load.lower` (`LoadLower`); `programs.load.assemble` (`LoadAssemble`); `programs.bind` (`Bind`); `programs.bind.rule` (`BindRule`)
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
       Each rule's text recorded in the step ledger: none: dropped with the ledger (dormant since d93a15aab4). No point replaces it, because no point is per rule text in this crate  [changed: RECHECK 29 Nov: N51: the line was cut after "No"; completed from profiling-beads/8-programs.md]
       A literal alternative interned while binding: none: per-token
    SWAPPABLE PARTS: The parser and the lowering, swappable -> `ryo_ryoql::Parse`, `ryo_plan::Lower` (existing); The lowering and the prepare, swappable at bind -> `ryo_plan::Lower`, `ryo_operators::Prepare` (existing)
    OWNS: P38
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `load/*`, `bind/*`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()` and its `fixtures`: `load/*`, `bind/*`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent [changed: SIMPLER 29 Nov: owner "simplify it"]
    LANDING GATE: none (no per-step point)
-   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
+   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator) [changed: SIMPLER 29 Nov: owner "simplify it"]
    DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
    DONE WHEN:
    cargo bench -p idiomatic-sh-ryo-programs --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench

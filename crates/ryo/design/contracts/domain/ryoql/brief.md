@@ -4,7 +4,7 @@ RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; reconcile.md; sheet section "RECO
 Owner, 29 Nov, on describe: "crate? delete both." (bead ryo-fmx3.1.13.23.4.131): the describe concept and the grammar description go; the moves.tsv, tests.tsv and api.txt lines that say `dropped: "crate? delete both."` are the instruction, and override any count or line below that still names them.
 
 ```
-BEAD: <id>            WORKTREE: <the new branch's worktree>
+BEAD: ryo-fmx3.1.13.23.5.9            WORKTREE: /workspaces/ryo-build/ryoql   [changed: HANDOFF 29 Nov: was BEAD <id>, WORKTREE <the new branch's worktree>]
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-ryoql
 SHEET: build/ports/stage2/contracts/domain/ryoql/{sheet.md, api.txt, moves.tsv, tests.tsv}; design-ryoql-lowering.md  (evidence repository; C below)
 1. MOVE (moves.tsv, 268 rows: 92 rewritten, 20 signature, 19 path-only, 137 left-behind; 30 rows are new files)  [changed: REVIEW 29 Nov: recounted]  [changed: RECHECK 29 Nov: I2: recounted from the file after pick 2's split, was 253 rows, 77 rewritten, 18 new]
@@ -98,16 +98,16 @@ SHEET: build/ports/stage2/contracts/domain/ryoql/{sheet.md, api.txt, moves.tsv, 
 8. DO NOT: keep or re-add any part of the older lowering; add a public item that is not in api.txt; parse in a domain crate other than
    through Syntax; call a factory; import plan, language, matching or values; hold Syntax or Catalog as `dyn`; change a refusal's text.
 9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/6-ryoql.md)  [changed: PROFILING 29 Nov: new item]
-   TAKES INSTRUMENTS: `SyntaxService::new`, `ParseService::new`, `CheckService::new`  [changed: RECHECK 29 Nov: N49, N56: + `ParseService::new(S, I)` (api.txt:272; profiling-beads/6-ryoql.md "Constructors after")]   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_measure::AllOff` in the product and gate images)  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)]
+   TAKES INSTRUMENTS: `SyntaxService::new`, `ParseService::new`, `CheckService::new`  [changed: RECHECK 29 Nov: N49, N56: + `ParseService::new(S, I)` (api.txt:272; profiling-beads/6-ryoql.md "Constructors after")]   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_measure::InstrumentsOff` in the product and gate images)  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)] [changed: SIMPLER 29 Nov: owner "simplify it"]
    POINTS: `ryoql.parse.modules` (`ParseModules`); `ryoql.parse.rules` (`ParseRules`); `ryoql.syntax.read` (`SyntaxRead`); `ryoql.syntax.fragment` (`SyntaxFragment`); `ryoql.syntax.bundle` (`SyntaxBundle`); `ryoql.syntax.root` (`SyntaxRoot`); `ryoql.check` (`Check`); `ryoql.check.parsed` (`CheckParsed`); `ryoql.check.link` (`CheckLink`); `ryoql.check.inputs` (`CheckInputs`); `ryoql.check.validate` (`CheckValidate`); `ryoql.check.locate` (`Locate`)
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
       Grammar productions (lines, steps, expressions): none: per-token
       Operator word lookup while parsing (`OperatorCatalog::find`): none: per-token
    SWAPPABLE PARTS: The parser (the winnow adapter behind `Syntax`) -> `ryo_ryoql::syntax::interface::Syntax` (existing, api.txt:245)
    OWNS: P38 (shared with plan, programs)
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `parse`, `check`, `syntax` over the crate's fixture queries, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()` and its `fixtures`: `parse`, `check`, `syntax` over the crate's fixture queries, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent [changed: SIMPLER 29 Nov: owner "simplify it"]
    LANDING GATE: none (no per-step point)
-   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
+   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator) [changed: SIMPLER 29 Nov: owner "simplify it"]
    DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
    DONE WHEN:
    cargo bench -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench

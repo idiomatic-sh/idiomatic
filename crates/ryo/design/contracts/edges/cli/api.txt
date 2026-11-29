@@ -48,7 +48,7 @@
 # USE CASES
 pub mod ryo_cli::resources  [perf]
 pub fn ryo_cli::resources::command() -> clap::Command  [perf]
-pub fn ryo_cli::resources::run(ryo_language::RootPath, ryo_scheduler::WorkerCount) -> std::process::ExitCode  [changed: TM 28 Nov no-bare-text: was `run(here: String, ..) (resources.rs:88)`; changed: `MachineWorkers` -> the scheduler's `WorkerCount`]
+pub fn ryo_cli::resources::run<I: ryo_measure::instruments::interface::Instruments>(ryo_language::RootPath, ryo_scheduler::WorkerCount, I) -> std::process::ExitCode  [changed: TM 28 Nov no-bare-text: was `run(here: String, ..) (resources.rs:88)`; changed: `MachineWorkers` -> the scheduler's `WorkerCount`]  [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]: generic over the instruments adapter, which the binary's `main` passes (`ryo`: `InstrumentsOff::new()`; `ryo-profile`: `InstrumentsOn::new()` or one tool's adapter)
 
 # PORTS
 # none: this crate needs no port
@@ -103,16 +103,21 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory  [new:
 #   `PrepareScreensUseCaseImpl::new()` (to execute's, no longer through lint's `ScreensPort`), (PROFILING 29 Nov, O2: no `ProfileService` any more)
 #   `LocateService::default()` (to execute and cross-file) and `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` (to lint);  [changed: RECHECK-SHARED 29 Nov: N52, N49: the store takes its column pool, `Stores::new(ColumnPoolService::new(), kit.clone())`; `LocateService::new(kit.clone())` takes the kit (`Locate` is crossed per file)]
 #   it CALLS `ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase` where it called the free `workers_to_start`.
-# PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166; profiling.md section 1): the composition makes one kit, `Kit::all_off()` in the release
+# PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166; profiling.md section 1): the composition makes one kit, `InstrumentsOff::new()` in the release [changed: SIMPLER 29 Nov: owner "simplify it"]
 #   `ryo` and the real tools of `ryo_profile` in a metered build, hands a clone to every service's `new`, and prints the kit's  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
 #   METER rows after a run: it CALLS `ryo_measure::instruments::interface::Instruments` (`lines`).
 #   [changed: RECHECK 29 Nov: N48, N53, J3: the lines above are the morning's; as settled (settlement 6, O8; sheet section PROFILING 29 Nov) the composition
-#   makes `ryo_measure::AllOff` in every build, the release `ryo` included, hands a clone to every service's `new`, has no metered build  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)]
+#   makes `ryo_measure::InstrumentsOff` in every build, the release `ryo` included, hands a clone to every service's `new`, has no metered build  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)] [changed: SIMPLER 29 Nov: owner "simplify it"]
 #   and calls no `lines`: it names `ryo_measure::instruments::interface::Instruments` only as the bound of the services it composes]
-# [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]: the default build makes `AllOff`; the one cargo feature `profile` (off by default) adds the optional
-#   dependency idiomatic-sh-ryo-profile and the global `--profile` flag, which composes `ryo_profile::instruments::service::metered()`
+# [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]: the default build makes `InstrumentsOff`; the one cargo feature `profile` (off by default) adds the optional [changed: SIMPLER 29 Nov: owner "simplify it"]
+#   dependency idiomatic-sh-ryo-profile and the global the `ryo-profile` binary flag, which composes `ryo_profile::InstrumentsOn::new()` [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
 #   and writes its METER rows; its items are private (src/profile.rs, src/profile/service.rs), so no line here; the listing is read
 #   without `profile`.
+# [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]: no cargo feature. The package ships two `[[bin]]`s: `ryo` (src/main.rs: passes `ryo_measure::InstrumentsOff::new()` to
+#   `resources::run`; never names ryo_profile, so no profile code is linked: G6) and `ryo-profile` (src/bin/ryo_profile/entry.rs (`[[bin]] name = "ryo-profile"`, its path set; an edge `entry`): passes
+#   `ryo_profile::InstrumentsOn::new()`, or the one tool adapter `--tool <clock|allocations|counts|trace|instructions|samples|heap|hardware|run_counters>`
+#   names, chosen in its `main`, and prints that adapter's `lines()` after the run). idiomatic-sh-ryo-profile is a normal dependency of
+#   the package, used by the `ryo-profile` binary alone; the library names only `Instruments`. The four lines above are superseded.
 
 # NO LONGER PUBLIC
 # DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `ryo operator list|describe` and `ryo relation list|describe` go, these private lines with them:
@@ -182,11 +187,27 @@ impl ryo_cli::outcome::remedy::Remedy for tracing::subscriber::SetGlobalDefaultE
 pub mod ryo_cli::output  -- SURFACE private: a module of private items only  [perf]
 pub mod ryo_cli::output::dry_run  -- SURFACE private: a module of private items only  [perf]
 pub mod ryo_cli::output::progress  -- SURFACE private: a module of private items only  [perf]
-pub enum ryo_cli::output::Format  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
-pub ryo_cli::output::Format::Json  -- SURFACE private: with its Format  [perf]
-pub ryo_cli::output::Format::Markdown  -- SURFACE private: with its Format  [perf]
-pub ryo_cli::output::Format::Quiet  -- SURFACE private: with its Format  [perf]
-pub ryo_cli::output::Format::Terminal  -- SURFACE private: with its Format  [perf]
+pub enum ryo_cli::output::Format  -- SURFACE private: the parsed global format flag only (clap's value); the composition maps it to one render once and nothing else matches it  [perf] [changed: FLAGS 29 Nov: F9]
+pub ryo_cli::output::Format::Json  -- SURFACE private: with its Format
+pub ryo_cli::output::Format::Markdown  -- SURFACE private: with its Format
+pub ryo_cli::output::Format::Quiet  -- SURFACE private: with its Format
+pub ryo_cli::output::Format::Terminal  -- SURFACE private: with its Format
+pub trait ryo_cli::output::render::interface::Render: Send + Sync  -- SURFACE private: a private adapter of the command line; named by no use case or port [changed: FLAGS 29 Nov: F9]
+pub fn ryo_cli::output::render::interface::Render::answer(&self, &dyn std::fmt::Display) -> std::io::Result<()>  -- SURFACE private: with its Render [changed: FLAGS 29 Nov: F9]
+pub fn ryo_cli::output::render::interface::Render::writer(&self) -> Box<dyn std::io::Write + Send>  -- SURFACE private: with its Render: the stream a command writes into (pager and styles for the terminal) [changed: FLAGS 29 Nov: F9]
+pub fn ryo_cli::output::render::interface::Render::progress_shown(&self) -> ryo_cli::output::render::types::ProgressShown  -- SURFACE private: with its Render: `Silent` for `QuietRender` (F8) [changed: FLAGS 29 Nov: F9] [changed: FLAGS 29 Nov: F8]
+pub enum ryo_cli::output::render::types::ProgressShown  -- SURFACE private: with its Render [changed: FLAGS 29 Nov: F8]
+pub ryo_cli::output::render::types::ProgressShown::Drawn  -- SURFACE private: with its ProgressShown
+pub ryo_cli::output::render::types::ProgressShown::Silent  -- SURFACE private: with its ProgressShown
+pub struct ryo_cli::output::render::adapters::terminal::adapter::TerminalRender  -- SURFACE private: a private adapter of the command line; named by no use case or port [changed: FLAGS 29 Nov: F9]
+impl ryo_cli::output::render::interface::Render for ryo_cli::output::render::adapters::terminal::adapter::TerminalRender  -- SURFACE private: an impl of a private trait [changed: FLAGS 29 Nov: F9]
+pub struct ryo_cli::output::render::adapters::json::adapter::JsonRender  -- SURFACE private: a private adapter of the command line; named by no use case or port [changed: FLAGS 29 Nov: F9]
+impl ryo_cli::output::render::interface::Render for ryo_cli::output::render::adapters::json::adapter::JsonRender  -- SURFACE private: an impl of a private trait [changed: FLAGS 29 Nov: F9]
+pub struct ryo_cli::output::render::adapters::markdown::adapter::MarkdownRender  -- SURFACE private: a private adapter of the command line; named by no use case or port [changed: FLAGS 29 Nov: F9]
+impl ryo_cli::output::render::interface::Render for ryo_cli::output::render::adapters::markdown::adapter::MarkdownRender  -- SURFACE private: an impl of a private trait [changed: FLAGS 29 Nov: F9]
+pub struct ryo_cli::output::render::adapters::quiet::adapter::QuietRender  -- SURFACE private: a private adapter of the command line; named by no use case or port [changed: FLAGS 29 Nov: F9]
+impl ryo_cli::output::render::interface::Render for ryo_cli::output::render::adapters::quiet::adapter::QuietRender  -- SURFACE private: an impl of a private trait [changed: FLAGS 29 Nov: F9]
+pub fn ryo_cli::output::render::factory::render(ryo_cli::output::Format) -> Box<dyn ryo_cli::output::render::interface::Render>  -- SURFACE private: the one place the format flag is matched, at composition [changed: FLAGS 29 Nov: F9]
 pub struct ryo_cli::output::FormatSwitch  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
 pub const fn ryo_cli::output::FormatSwitch::format(self) -> ryo_cli::output::Format  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it  [perf]
 pub enum ryo_cli::output::Spacing  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
@@ -196,38 +217,49 @@ pub trait ryo_cli::output::Encoded: std::fmt::Display  -- SURFACE private: named
 pub fn ryo_cli::output::Encoded::json(&self, &mut dyn std::io::Write, ryo_cli::output::Spacing) -> std::io::Result<()>  -- SURFACE private: with its Encoded  [perf]
 pub fn ryo_cli::output::fail(&(impl std::error::Error + ryo_cli::outcome::remedy::Remedy), ryo_cli::outcome::Outcome) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
 pub fn ryo_cli::output::panicked(&std::panic::PanicHookInfo<'_>)  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
-pub fn ryo_cli::output::present(ryo_cli::output::Format, &impl ryo_cli::output::Encoded, ryo_cli::outcome::Outcome) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
-pub fn ryo_cli::output::quiet(&[std::ffi::OsString])  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
-pub fn ryo_cli::output::stream(ryo_cli::output::Format, ryo_cli::outcome::Outcome, impl FnOnce(Box<dyn std::io::Write + Send>)) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
+pub fn ryo_cli::output::present(&dyn ryo_cli::output::render::interface::Render, &impl ryo_cli::output::Encoded, ryo_cli::outcome::Outcome) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]  [changed: FLAGS 29 Nov: F9: one render adapter, chosen at composition]
+pub fn ryo_cli::output::quiet(&[std::ffi::OsString])  -- removed: FLAGS 29 Nov (F8: the `QUIET` static and its setter go)
+pub fn ryo_cli::output::stream(&dyn ryo_cli::output::render::interface::Render, ryo_cli::outcome::Outcome, impl FnOnce(Box<dyn std::io::Write + Send>)) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]  [changed: FLAGS 29 Nov: F9: one render adapter, chosen at composition]
 pub fn ryo_cli::output::unwritten(&std::io::Error) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
-pub fn ryo_cli::output::written<E>(ryo_cli::output::Format, Box<dyn std::io::Write + Send>, impl FnOnce(Box<dyn std::io::Write + Send>) -> Result<(), E>, impl FnOnce(&std::io::Error) -> E) -> Result<(), E>  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
+pub fn ryo_cli::output::written<E>(&dyn ryo_cli::output::render::interface::Render, Box<dyn std::io::Write + Send>, impl FnOnce(Box<dyn std::io::Write + Send>) -> Result<(), E>, impl FnOnce(&std::io::Error) -> E) -> Result<(), E>  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]  [changed: FLAGS 29 Nov: F9: one render adapter, chosen at composition]
 pub struct ryo_cli::output::dry_run::DryRunSwitch  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
 pub const fn ryo_cli::output::dry_run::DryRunSwitch::dry_run(self) -> ryo_cli::output::dry_run::DryRun  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it  [changed: TM 28 Nov no-bare-bool: was `-> bool`; perf]
-pub fn ryo_cli::output::dry_run::planned(&dyn std::fmt::Display)  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
+pub fn ryo_cli::output::dry_run::planned(&dyn ryo_cli::output::render::interface::Render, &dyn std::fmt::Display)  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]  [changed: FLAGS 29 Nov: F8: no global `QUIET` AtomicBool: the render is passed]
 pub enum ryo_cli::output::dry_run::DryRun  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [new: TM 28 Nov no-bare-bool: what `--dry-run` asks, was `bool`]
 pub ryo_cli::output::dry_run::DryRun::Planned  -- SURFACE private: with its DryRun  [new: TM 28 Nov: was `true`: print what would be written, write nothing]
 pub ryo_cli::output::dry_run::DryRun::Performed  -- SURFACE private: with its DryRun  [new: TM 28 Nov: was `false`]
 pub enum ryo_cli::output::progress::ProgressLine<L>  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [new: OWNER 28 Nov no Option: the two cases of the progress line, named; `Drawn` holds the layer that draws it, `Silent` holds nothing]
 pub ryo_cli::output::progress::ProgressLine::Drawn(L)  -- SURFACE private: with its ProgressLine  [new: OWNER 28 Nov no Option: stderr is a terminal and `--quiet` was not asked]
 pub ryo_cli::output::progress::ProgressLine::Silent  -- SURFACE private: with its ProgressLine  [new: OWNER 28 Nov no Option: stderr is a file or a pipe, or `--quiet` was asked; the command installs no progress layer]
-pub fn ryo_cli::output::progress::layer<S>() -> ryo_cli::output::progress::ProgressLine<impl tracing_subscriber::Layer<S>> where S: tracing::Subscriber + for<'span> tracing_subscriber::registry::LookupSpan<'span>  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: STUB 28 Nov: `impl Layer<S>` is well formed only for `S: tracing::Subscriber` (E0277); the tip's own bound, with `LookupSpan` (cli/src/output/progress.rs:24-25); was `pub fn ryo_cli::output::progress::layer<S>() -> ryo_cli::output::progress::ProgressLine<impl tracing_subscriber::Layer<S>>`; changed: OWNER 28 Nov no Option: was `-> Option<impl tracing_subscriber::Layer<S>>` (Some when stderr is a terminal and `--quiet` was not asked, None otherwise; progress.rs:23); `timings::install_with_events` matches the two variants in place of `progress.is_some()` and `.with(Option<..>)` (timings.rs:92-121, private); the shape is written by the cli spec's `output-progress` template (0.13.0 spec.toml:799 and in Tastemaker's and Asymptote's command lines), so it lands with a new `idiomatic.arch/cli` version (sheet decision 3); the Silent case comes from a flag and the terminal, read once per process: input reading, not a contract between crates, since no crate imports ryo_cli]
+pub fn ryo_cli::output::progress::layer<S>(&dyn ryo_cli::output::render::interface::Render) -> ryo_cli::output::progress::ProgressLine<impl tracing_subscriber::Layer<S>> where S: tracing::Subscriber + for<'span> tracing_subscriber::registry::LookupSpan<'span>  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: STUB 28 Nov: `impl Layer<S>` is well formed only for `S: tracing::Subscriber` (E0277); the tip's own bound, with `LookupSpan` (cli/src/output/progress.rs:24-25); was `pub fn ryo_cli::output::progress::layer<S>() -> ryo_cli::output::progress::ProgressLine<impl tracing_subscriber::Layer<S>>`; changed: OWNER 28 Nov no Option: was `-> Option<impl tracing_subscriber::Layer<S>>` (Some when stderr is a terminal and `--quiet` was not asked, None otherwise; progress.rs:23); `timings::install_with_events` matches the two variants in place of `progress.is_some()` and `.with(Option<..>)` (timings.rs:92-121, private); the shape is written by the cli spec's `output-progress` template (0.13.0 spec.toml:799 and in Tastemaker's and Asymptote's command lines), so it lands with a new `idiomatic.arch/cli` version (sheet decision 3); the Silent case comes from a flag and the terminal, read once per process: input reading, not a contract between crates, since no crate imports ryo_cli]  [changed: FLAGS 29 Nov: F8: no global `QUIET` AtomicBool: the render is passed]
 pub fn ryo_cli::output::progress::settle()  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
 pub mod ryo_cli::timings  -- SURFACE private: a module of private items only  [perf]
-pub enum ryo_cli::timings::Timings  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
+pub enum ryo_cli::timings::Timings  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]  [changed: FLAGS 29 Nov: F10: the parsed `--timings` value only; mapped once to a `TimingsView`; `Phases` is always compiled, no `phase-diagnostic` feature or cfg]
 pub ryo_cli::timings::Timings::Chrome  -- SURFACE private: with its Timings  [perf]
 pub ryo_cli::timings::Timings::Off  -- SURFACE private: with its Timings  [perf]
 pub ryo_cli::timings::Timings::Phases  -- SURFACE private: with its Timings  [perf]
 pub ryo_cli::timings::Timings::Tree  -- SURFACE private: with its Timings  [perf]
 pub struct ryo_cli::timings::TimingsArgs { pub timings: ryo_cli::timings::Timings }  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
-pub enum ryo_cli::timings::TimingsGuard  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
-pub ryo_cli::timings::TimingsGuard::Chrome(Box<dyn std::any::Any + Send>)  -- SURFACE private: with its TimingsGuard  [perf]
-pub ryo_cli::timings::TimingsGuard::Off  -- SURFACE private: with its TimingsGuard  [perf]
-pub ryo_cli::timings::TimingsGuard::Phases(Box<dyn std::any::Any + Send>)  -- SURFACE private: with its TimingsGuard  [perf]
-pub ryo_cli::timings::TimingsGuard::Tree(ryo_cli::timings::TimingsTree, std::time::Instant)  -- SURFACE private: with its TimingsGuard  [perf]
+pub enum ryo_cli::timings::TimingsGuard  -- removed: FLAGS 29 Nov (F10: a timing view adapter, no guard enum)
+pub ryo_cli::timings::TimingsGuard::Chrome(Box<dyn std::any::Any + Send>)  -- removed: FLAGS 29 Nov (F10: a timing view adapter, no guard enum)
+pub ryo_cli::timings::TimingsGuard::Off  -- removed: FLAGS 29 Nov (F10: a timing view adapter, no guard enum)
+pub ryo_cli::timings::TimingsGuard::Phases(Box<dyn std::any::Any + Send>)  -- removed: FLAGS 29 Nov (F10: a timing view adapter, no guard enum)
+pub ryo_cli::timings::TimingsGuard::Tree(ryo_cli::timings::TimingsTree, std::time::Instant)  -- removed: FLAGS 29 Nov (F10: a timing view adapter, no guard enum)
 pub struct ryo_cli::timings::TimingsTree  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
+pub trait ryo_cli::timings::interface::TimingsView: Send + Sync  -- SURFACE private: a private adapter of the command line; named by no use case or port [changed: FLAGS 29 Nov: F10]
+pub fn ryo_cli::timings::interface::TimingsView::install(&self, std::time::Instant, &'static [ryo_cli::timings::EventName]) -> Result<Box<dyn std::any::Any + Send>, tracing::subscriber::SetGlobalDefaultError>  -- SURFACE private: with its TimingsView [changed: FLAGS 29 Nov: F10]
+pub struct ryo_cli::timings::adapters::none::adapter::NoTimings  -- SURFACE private: a private adapter of the command line; named by no use case or port [changed: FLAGS 29 Nov: F10]
+impl ryo_cli::timings::interface::TimingsView for ryo_cli::timings::adapters::none::adapter::NoTimings  -- SURFACE private: an impl of a private trait [changed: FLAGS 29 Nov: F10]
+pub struct ryo_cli::timings::adapters::tree::adapter::TreeTimings  -- SURFACE private: a private adapter of the command line; named by no use case or port [changed: FLAGS 29 Nov: F10]
+impl ryo_cli::timings::interface::TimingsView for ryo_cli::timings::adapters::tree::adapter::TreeTimings  -- SURFACE private: an impl of a private trait [changed: FLAGS 29 Nov: F10]
+pub struct ryo_cli::timings::adapters::chrome::adapter::ChromeTrace  -- SURFACE private: a private adapter of the command line; named by no use case or port [changed: FLAGS 29 Nov: F10]
+impl ryo_cli::timings::interface::TimingsView for ryo_cli::timings::adapters::chrome::adapter::ChromeTrace  -- SURFACE private: an impl of a private trait [changed: FLAGS 29 Nov: F10]
+pub struct ryo_cli::timings::adapters::phases::adapter::PhaseTable  -- SURFACE private: a private adapter of the command line; named by no use case or port [changed: FLAGS 29 Nov: F10]
+impl ryo_cli::timings::interface::TimingsView for ryo_cli::timings::adapters::phases::adapter::PhaseTable  -- SURFACE private: an impl of a private trait [changed: FLAGS 29 Nov: F10]
+pub fn ryo_cli::timings::factory::view(ryo_cli::timings::Timings) -> Box<dyn ryo_cli::timings::interface::TimingsView>  -- SURFACE private: the one place `--timings` is matched; off Linux `PhaseTable::install` answers an error the command prints [changed: FLAGS 29 Nov: F10]
 pub fn ryo_cli::timings::TimingsTree::print(&self, std::time::Duration, &mut impl std::io::Write)  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it  [perf]
-pub fn ryo_cli::timings::install(ryo_cli::timings::Timings, std::time::Instant) -> Result<ryo_cli::timings::TimingsGuard, tracing::subscriber::SetGlobalDefaultError>  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
-pub fn ryo_cli::timings::install_with_events(ryo_cli::timings::Timings, std::time::Instant, &'static [ryo_cli::timings::EventName]) -> Result<ryo_cli::timings::TimingsGuard, tracing::subscriber::SetGlobalDefaultError>  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: TM 28 Nov no-bare-text: was `&'static [&'static str]`; perf]
+pub fn ryo_cli::timings::install(ryo_cli::timings::Timings, std::time::Instant) -> Result<ryo_cli::timings::TimingsGuard, tracing::subscriber::SetGlobalDefaultError>  -- removed: FLAGS 29 Nov (F10: `TimingsView::install` on the view `factory::view` picked)
+pub fn ryo_cli::timings::install_with_events(ryo_cli::timings::Timings, std::time::Instant, &'static [ryo_cli::timings::EventName]) -> Result<ryo_cli::timings::TimingsGuard, tracing::subscriber::SetGlobalDefaultError>  -- removed: FLAGS 29 Nov (F10: `TimingsView::install` on the view `factory::view` picked)
 pub struct ryo_cli::timings::EventName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [new: TM 28 Nov no-bare-text: the name of a tracing event the phases report keeps]
 pub mod ryo_cli::cases  -- SURFACE private: a module of private items only  [perf]
 pub enum ryo_cli::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]

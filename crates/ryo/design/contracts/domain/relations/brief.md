@@ -6,7 +6,7 @@ Owner, 29 Nov, on describe: "crate? delete both." (bead ryo-fmx3.1.13.23.4.131):
 # Work order: domain/relations (bead ryo-fmx3.1.13.23.4.111)
 
 ```
-BEAD: <id>            WORKTREE: <the new branch's worktree>
+BEAD: ryo-fmx3.1.13.23.5.7            WORKTREE: /workspaces/ryo-build/relations   [changed: HANDOFF 29 Nov: was BEAD <id>, WORKTREE <the new branch's worktree>]
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
 1. MOVE (moves.tsv, 467 rows: 197 path-only, 180 signature, 39 rewritten, 3 restored-main, 48 left behind) [changed: REVIEW 29 Nov: J3: counts recounted after LEAK 29 Nov and this review] [changed: RECHECK 29 Nov: N53: + tests/allocations.rs, the last row]
    2a207464c  relations/src/domain/relations/collections/relations/** (78 items x {module, item.rs, item_test.rs, constants.rs}; LEAK 29 Nov: the two one-language relations are left behind for their languages, module files included)

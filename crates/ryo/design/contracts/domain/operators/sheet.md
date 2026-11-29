@@ -398,14 +398,13 @@ that operator, behind a crate-internal trait (the shape is fixed so two builders
 pub(crate) trait OperatorsItem {                                       @new
     type Arguments;                       // the typed arguments (the OperatorCall variant's payload)
     const NAME: OperatorName;
-    fn describe() -> OperatorDescription;                               // today execution_domain describing
     fn shape(arguments: &Self::Arguments, inputs: &[&Shape]) -> Result<Shape, OperatorFault>;   // today Exec::schema
     fn needs(arguments: &Self::Arguments, wanted: &Demand) -> Vec<Demand>;   // what it needs of each input
     fn gate(arguments: &Self::Arguments) -> Gate;                       // today frame.rs gate + screening pass-through
     fn summary(arguments: &Self::Arguments, inputs: &[&StepSummary]) -> StepSummary;   // today Builder::step's arm
-    fn prepare(arguments: &Self::Arguments, symbols: &mut impl Intern) -> Result<Self::Prepared, OperatorFault>;
+    fn prepare<C: Compare>(arguments: &Self::Arguments, inputs: &[&Shape], compare: &C, symbols: &mut impl Intern) -> Result<Self::Prepared, OperatorFault>;   // [changed: HANDOFF 29 Nov: trial FIX 4] (describe dropped with inbound/describe)
     type Prepared: Send + Sync;           // today select_preps / union_preps / antijoin_preps / band shapes
-    fn kernel<S: Tables, I: PlanInputs, R: Resources>(prepared: &Self::Prepared, run: &mut KernelRun<'_, S, I, R>) -> Result<(), OperatorFault>;   // (ADV)
+    fn kernel<D: Run<S>, S: Tables, P: PlanInputs<S>, R: Resources>(prepared: &Self::Prepared, run: &mut KernelRun<'_, D, S, P, R>) -> Result<(), OperatorFault>;   // (ADV) [changed: HANDOFF 29 Nov: trial FIX 4]
 }
 ```
 (ADV) `KernelRun` holds the node's made inputs (readers obtained once for the run), `&I`, `&mut R`, the output
@@ -418,7 +417,7 @@ cell (F8), no shape copied per output table (D2: `Tables::prepare` per node, onc
 and the directory holds the kernel's file(s) and its `cases.rs`. `plan` calls `shape`, `needs`, `gate`, `summary`,
 `prepare` once per node; `run` calls `kernel`. One `match` on `OperatorCall` (macro-generated from the collection)
 replaces `Exec::step`, `Exec::schema`, `visit_slots`, `parameters`, `frame::Op` and `Builder::step`'s arms. The
-functions are a second collection, `FunctionsItem { NAME, kinds, bind (in plan), apply }`, one directory each under `src/compare/collections/functions/` (DOMAIN 28 Nov).
+functions are a second collection, `FunctionsItem { const NAME: Function; const KIND: FunctionKind (MakesText | Tests); fn apply(&[&[u8]], &mut Vec<u8>) -> FunctionAnswer }` (binding a test's written right side is `Compare::bind`), one directory each under `src/compare/collections/functions/` (DOMAIN 28 Nov). [changed: HANDOFF 29 Nov: trial FIX 10]
 
 ### 5d. What changed in the types, line by line
 - `LogicalNode.call: &'p OperatorCall` replaces main's `operation: &'p Operation` (`types.rs:97`). Main's
@@ -623,7 +622,7 @@ crates/domain/idiomatic-sh-ryo-operators/src/
 │   └── collections/operators/
 │       ├── interface.rs          OperatorsItem (crate-private; section 5c's shape)
 │       ├── select.rs             .. 34 item module files
-│       └── select/{item.rs, item_test.rs, constants.rs}   .. 34 item directories
+│       └── select/{item.rs, item_test.rs}   (constants.rs only where moves.tsv names one: base, capture)   .. 34 item directories   [changed: HANDOFF 29 Nov: trial FIX 5]
 ├── kernels.rs
 ├── kernels/                      [new: RECHECK 29 Nov: D2, N52: the concept the listing has (api.txt:374-379, 494-502); profile/ is gone (PROFILING 29 Nov, O2: the ledger is dropped)]
 │   ├── interface.rs              Kernels<S> { kernel } (store-generic at the trait, as Run<S>); its handle KernelPrepare { prepare }
@@ -835,7 +834,7 @@ named (12, 20, 25, 37, 38) and 47 (lost) for room. Figures are the TSV's.
 | 32 | live | filters compiled at plan load; row-id lists borrow the provider's index (cold-list 2.144 -> 0.961 s, then on another base 0.419 -> 0.137 s: two passes, not one chain) | `cold_word.rs`, `cold_pred.rs`, `cold_test.rs`, `cold_text.rs` | compile in `prepare`; the borrowed index is the table sheet's `TableRead::matching` on a lent reader |
 | 34 | lost | typed projection kernel; fused tuple pass (no gain on the second half) | - | nothing to carry (TSV: "nothing to keep") |
 | 36 | live | keyed path deleted: every step made whole (django 13.02 -> 11.98) | `finish.rs` `make_`, `File::memo` | (ADV) `run` makes a node whole once per file and keeps it until `ended()`; no keyed or demand-driven evaluation crosses `run` or `fill` (`Demand::Key` is a plan constant; `fill` once per relation per file). The narrow keyed read that came back (`finish/keyed.rs`, `Exec::probe`; TSV row 36) is pulled inside the kernel as build 139 does (M7) [changed: REVIEW 29 Nov: F1: was "an index over an input made before the kernel", withdrawn by M7] |
-| 42 | live | union and antijoin kernels; the step clock stops calling the system (32.68 -> 24.82) | `union_kernel.rs`, `antijoin_kernel.rs` | `Prepared` per node at `plan`; scratch in `FileBuffers`; no clock in the crate: per-operator CPU, calls and rows at `operators.kernel.<word>` through the injected kit, `AllOff` (every tool Off) in product, so no system call per step in a product build [changed: RECHECK 29 Nov: F1, N58: was "counters only under the `profile` feature"] |  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)]
+| 42 | live | union and antijoin kernels; the step clock stops calling the system (32.68 -> 24.82) | `union_kernel.rs`, `antijoin_kernel.rs` | `Prepared` per node at `plan`; scratch in `FileBuffers`; no clock in the crate: per-operator CPU, calls and rows at `operators.kernel.<word>` through the injected kit, `InstrumentsOff` (every tool Off) in product, so no system call per step in a product build [changed: RECHECK 29 Nov: F1, N58: was "counters only under the `profile` feature"] |  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)] [changed: SIMPLER 29 Nov: owner "simplify it"]
 | 43 | live | two select kernels (17.30 -> 16.73 s, little) | `select_kernel.rs` | `Prepared` per node at `plan` |
 | 41 | live (crate column: execute, programs) | known-empty before the step bracket; per-node data flat at plan load (26.49 -> 18.14) | `known.rs`, `frame.rs`, `finish.rs:1735-1751` | `Gate` computed in `plan`, checked by `run` before any set-up; flat per-node data in `PreparedProgram` (built complete, no `OnceLock`) |
 | 12 | live (language, execute) | fill on first use (not measured) | `Provider::fill` | `PlanInputs::fill(relation, &Demand, &mut FileBuffers<S>)` is a pull: called by `run` the first time a kernel reads the relation in the file, told what is wanted, then read through `facts(relation)` [changed: REVIEW 29 Nov: F1: was `facts(relation, &Demand)`; the demand is `fill`'s] |
@@ -1048,7 +1047,7 @@ CROSSED: per step
 - `OperatorCatalog::shape` (added in this round for the plan's cut) has no caller yet but plan's draft; whether every
   operator's shape is computable from its inputs' shapes alone (the tip's `Exec::schema` reads `run` for host and
   observation schemas) is not checked arm by arm. FACT 29 Nov: read arm by arm (`@2a207464c:crates/ryo/crates/executor/src/finish.rs:1348-1586`, 27 arms): only `base` reads the run for a shape (`native_of(run, rel)`, else `run.catalog(rel)`: the native layout or a declared or host relation's names and kinds, :1361-1367); `select` hands the run to `sel`, which interns its literals and types its items from its sources' shapes (:1586-1610); every other arm reads only its inputs' shapes and its own arguments. So every operator's shape follows from its inputs' shapes, and a base's is its relation's, which `LogicalProgram::input(PlanInput, Shape)` already takes. [changed: FACT 29 Nov: was "not checked arm by arm"]
-- The `profile` feature exports `take_counters`; whether the STEP-COSTS tool can be pointed at it without a second [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+- The the `ryo-profile` binary exports `take_counters`; whether the STEP-COSTS tool can be pointed at it without a second [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
   clock path is not checked. FACT 29 Nov: it cannot: build 139's split is the operator ledger `ryo_values::profile`, a `ThreadTime` per step taken only once `configure` opened the ledger file (`@2a207464c:crates/ryo/crates/values/src/profile.rs:83` to :135), keyed by text name, and execute and cross_file time their stages through it too (`check_session/hosted.rs:163-166`, `check_session/project.rs:423-497`); `take_counters` would be a second clock path. The draft had replaced the ledger, a mechanism change: mechanisms.md M46 (REVERT, added 29 Nov) moves it as it is, `ryo_operators::profile` on the listing, moves.tsv's profile.rs row and the brief changed. [changed: FACT 29 Nov: was "not checked"] [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 - (ADV) Making every producer before its kernel (5b) against the tip's in-kernel pulls: not measured. The tip's kernels
   may stop before pulling a second source when the first is empty; the draft keeps that only where the `Gate` says so.
@@ -1094,11 +1093,11 @@ No point here (one line per place: per cell, per row, per element or per token; 
 Swappable parts injected through `new`: the 34 kernels (build 139's text switch `Exec::step`, plus union, antijoin and select dispatched before it), `Kernels<S>` and its handle `KernelPrepare`, into `PrepareService` and `RunService`; the file-decided early stop (`empty_when`: kinds absent, path test fails, no-row and literal leaves), `Stops<S>`, into `RunService`; function and pattern binding at prepare (regex compile, glob compile, word sets), `Compare`, into `PrepareService`. [changed: RECHECK 29 Nov: N52: the list was cut mid-word; completed from profiling-beads/5-operators.md, with the A2 rename]
 
 Landing-gate lines (per-step points):
-- `operators.kernel.<word>` and the `Kernels::kernel` call that replaces `Exec::step` (per step): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
-- `operators.run` (per emitted node per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
-- `Stops::stopped` and `operators.stop` (per node per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
-- `operators.fill` (per relation per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
-- `operators.kernel.antijoin.probe` (per antijoin run): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
-- `operators.kernel.select.band` (per select run with a probed side): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
-- `operators.kernel.closure.adjacency` (per closure node per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
-- `operators.render` (per render-syntax run): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- `operators.kernel.<word>` and the `Kernels::kernel` call that replaces `Exec::step` (per step): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff. [changed: SIMPLER 29 Nov: owner "simplify it"]
+- `operators.run` (per emitted node per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff. [changed: SIMPLER 29 Nov: owner "simplify it"]
+- `Stops::stopped` and `operators.stop` (per node per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff. [changed: SIMPLER 29 Nov: owner "simplify it"]
+- `operators.fill` (per relation per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff. [changed: SIMPLER 29 Nov: owner "simplify it"]
+- `operators.kernel.antijoin.probe` (per antijoin run): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff. [changed: SIMPLER 29 Nov: owner "simplify it"]
+- `operators.kernel.select.band` (per select run with a probed side): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff. [changed: SIMPLER 29 Nov: owner "simplify it"]
+- `operators.kernel.closure.adjacency` (per closure node per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff. [changed: SIMPLER 29 Nov: owner "simplify it"]
+- `operators.render` (per render-syntax run): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff. [changed: SIMPLER 29 Nov: owner "simplify it"]

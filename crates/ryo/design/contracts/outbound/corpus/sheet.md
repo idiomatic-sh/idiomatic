@@ -719,6 +719,6 @@ No point here (one line per place: per cell, per row, per element or per token; 
 Swappable parts injected through `new`: the corpus itself (disk or given).
 
 Landing-gate lines (per-step points):
-- `corpus.read` (per file version): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff; the stat-family syscall count (`strace -f -c`, row 51) unchanged.
-- `corpus.observe_entry` (per project lookup): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
-- `corpus.stat` (per path checked on a warm run): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff; the warm cells (P5) hold.
+- `corpus.read` (per file version): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff; the stat-family syscall count (`strace -f -c`, row 51) unchanged. [changed: SIMPLER 29 Nov: owner "simplify it"]
+- `corpus.observe_entry` (per project lookup): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff. [changed: SIMPLER 29 Nov: owner "simplify it"]
+- `corpus.stat` (per path checked on a warm run): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff; the warm cells (P5) hold. [changed: SIMPLER 29 Nov: owner "simplify it"]

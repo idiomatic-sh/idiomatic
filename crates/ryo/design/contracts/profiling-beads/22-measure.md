@@ -1,5 +1,8 @@
 # ryo-fmx3.1.13.23.4.166.22: domain/measure
 
+SIMPLER and ADAPTERS 29 Nov (owner: "yes you've amde it too comoplex simplify it"; "the "feature flags" should be different adapters passed in"): this locked spec reads with the one-trait design (profiling.md, top): "the kit" is the injected `I: Instruments` adapter, `Kit::all_off()`/`AllOff` is `InstrumentsOff`, a real tool is a `ryo_profile` adapter passed by an edge (no `profile` feature, no `with_<tool>`, no `RunCounters` slot, no `thread_cpu` read in an engine crate). [changed: SIMPLER 29 Nov: owner "simplify it"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
+
+
 [superseded: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and gate images compose `AllOff` (every slot Off, RunCounters included); `GateKit` is withdrawn; `ThreadCpuClock` and every real tool live in the published crate `ryo_profile` (outbound/profile, OPT-IN 29 Nov: "they can turn it on if they want sure but the default must not be that"); profiling.md O9, O10 and section 1.7 govern where this page says otherwise; this page is kept as the record]
 OWNS: the measuring contract every crate is handed: one injected kit (`Instruments`) holding all eight tools, each slot a real tool or its zero-sized Off, and the typed point a crate names when it enters and leaves a piece of work. (New crate: no summary.md yet. The nearest page, `edges/measure/{api.txt, sheet.md}`, drafts design A, the `Timed<T>` decorators. Design B and the AMENDMENT replace it; see "Removed profiling code".)
 INJECTED TODAY: nothing. The crate is new, and it holds no service, so nothing is injected into it. Its kit is what every other crate takes through `new`.

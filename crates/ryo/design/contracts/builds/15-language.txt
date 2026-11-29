@@ -1,0 +1,9 @@
+BEAD: ryo-fmx3.1.13.23.5.15
+WORKTREE: /workspaces/ryo-build/language
+SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md
+Build one crate: outbound/language. Read /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/BUILD.md first (branch, stubs, rules, what to do when the work order is wrong).
+Your work order: /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/outbound/language/brief.md; with it /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/outbound/language/moves.tsv, tests.tsv and api.txt (sheet.md explains them).
+Branch claude/ryo-tree-language off claude/ryo-tree (after beads .1 and .2), in the worktree above.
+Dependencies: the generated stubs of /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/stub-workspace.py (BUILD.md section 2), never hand-written.
+Done when every command under the brief's DONE WHEN passes.
+A wrong work order: stop on that item, write the exact fix in /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/outbound/language/build-notes.md, carry on.

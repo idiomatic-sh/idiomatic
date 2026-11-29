@@ -164,6 +164,7 @@ The five layers that hold it, cheapest first:
    - no counter or fixture symbol in a release image.
 
 ## 9. Every service is measurable, and every part worth swapping is injected (PROFILING 29 Nov, bead ryo-fmx3.1.13.23.4.166; profiling.md)
+**SIMPLER and ADAPTERS 29 Nov (owner, 29 Nov:** "yes you've amde it too comoplex simplify it"; then: "the "feature flags" should be different adapters passed in"): the kit of nine slots is gone. `ryo_measure` holds one trait, `Instruments` (`enter`, `leave`, `outcome`), its newtypes and one Off, `InstrumentsOff`, which every default composition passes (the product, every gate image, `Linter::new`, the `ryo` binary). Every real tool is one adapter of the same trait in `ryo_profile` (`ClockInstruments`, `AllocationInstruments`, `CountInstruments`, `TraceInstruments`, `InstructionInstruments`, `SampleInstruments`, `HeapInstruments`, `HardwareInstruments`, `RunCounterInstruments`, and `InstrumentsOn` for every tool): what is measured is decided by the adapter an edge passes to `new`. No cargo feature and no runtime tool list anywhere; the command line package ships two binaries, `ryo` (passes `InstrumentsOff`, links no ryo_profile code) and `ryo-profile` (passes `InstrumentsOn` or the one adapter `--tool <name>` names); the `*_metered` images pass an adapter in their `main`. Build 139's printed clock keys are `RunCounterInstruments`' readings at the owners' points (no engine crate reads a clock; execute's `ScanClocks`, scheduler's `ChildCpu`, project's `workers_cpu` are removed). G5 is checked per binary (0 tool symbols in `ryo`, `tm`, `vec`, `vec_ts`, `vec_rust`); G6 is "the `ryo` binary links no ryo_profile code"; `every-tool-has-off` is retired (one Off for the one trait). Text below that speaks of slots, a kit or a `profile` feature is the record. [changed: SIMPLER 29 Nov: owner "simplify it"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
 Owner, 29 Nov: "every single crate needs to have profiling for every type of profiling set on it"; "it must be a first class
 thing"; "why isnt all of the profiling stuff DI'd in? why would you ever have an interface for it?"; "B" ("the tools we're
 injecting in are just part of the logic. we noop them when we dont want to measure"); "the way that we inject tools, we
@@ -183,13 +184,13 @@ that's not good?", then "yes this is right".
 3. **Never inside a per-cell, per-row, per-element or per-token loop.** The sheet says so in one line per such place;
    what runs there is measured out of process by crate (profiling.md rule 5). A per-step point (each kernel run, about
    1 us) is allowed and its brief carries the landing-gate line "+0.2% instructions or less against build 139 on fastapi and
-   dagster, with AllOff".
-4. **Only edges choose tools, and the default is every tool Off.** The product and every gate image compose `AllOff`
-   (`Kit::all_off()`: every slot Off, RunCounters included; it compiles away and no real tool is linked) [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [was:
+   dagster, with InstrumentsOff". [changed: SIMPLER 29 Nov: owner "simplify it"]
+4. **Only edges choose tools, and the default is every tool Off.** The product and every gate image compose `InstrumentsOff` [changed: SIMPLER 29 Nov: owner "simplify it"]
+   (`InstrumentsOff::new()`: every slot Off, RunCounters included; it compiles away and no real tool is linked) [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [was: [changed: SIMPLER 29 Nov: owner "simplify it"]
    `ryo_scheduler::GateKit`, every slot Off but RunCounters, O8, the one real tool allowed in the product kit; withdrawn]. Every
    real tool is an adapter in the published crate `idiomatic-sh-ryo-profile` (`ryo_profile`, outbound/profile), which a caller
-   opts into, never a default: an SDK user passes its kit to `Linter::instrumented`, the command line's `profile` feature (off by
-   default) adds `--profile`, the `*_metered` images pass `metered()` [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]; no engine crate imports `ryo_profile`,
+   opts into, never a default: an SDK user passes its kit to `Linter::instrumented`, the command line package's second binary `ryo-profile` (off by [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
+   default) adds the `ryo-profile` binary, the `*_metered` images pass `InstrumentsOn::new()` [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]; no engine crate imports `ryo_profile`, [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
    calls a clock, an allocator counter, a tracing span or a profiler itself (Tastemaker `service-takes-instruments`,
    `instruments-composed-at-edge`, `no-local-timing`, tm-entries.md section 10). Build 139's printed clocks (the kit's
    RunCounters reads) carry a reading only in a measuring composition (profiling.md 1.7).
@@ -198,6 +199,6 @@ that's not good?", then "yes this is right".
    service, generic, so an edge or a test can swap it. A part stays private only when it is per cell, per row, per element
    or per token, and the sheet says so on one line. Each crate's list is locked in `profiling-beads/<bead>-<crate>.md`.
    Move, don't redesign: this changes seams, not mechanisms.
-6. **The gate.** G1 (+0.2% instructions or less per crate against build 139 with `AllOff`) and G5 (gate-nocopy.md, its own row:
+6. **The gate.** G1 (+0.2% instructions or less per crate against build 139 with `InstrumentsOff`) and G5 (gate-nocopy.md, its own row: [changed: SIMPLER 29 Nov: owner "simplify it"]
    0 real-tool symbols in `tm`, `vec`, `vec_ts`, `vec_rust` and the release `ryo`). Checklist section N holds each crate to
    every measure, one line each; `checks/profiling.py` checks the pages.

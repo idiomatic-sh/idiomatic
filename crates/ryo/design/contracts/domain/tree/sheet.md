@@ -373,7 +373,7 @@ tree's indexes no longer reopens the table contract variant C measured, which is
 ## 9. Checks
 IMPORTS: table, measure
 CROSSED: per cell; `Locate` per file (`next_file`, the line-start fill) [changed: RECHECK-SHARED 29 Nov: N49, N57: `LocateService<I>::new(I)` takes the kit, so measure is imported]
-Outside crates: memchr (`locate/`'s line starts, as core's today); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (CountingAllocator, settlement 4; `RecordingKit` for `tree_enters_every_point`, RECHECK-SHARED 29 Nov), libtest-mimic (the allocations binary), divan (the bench). [changed: RECHECK 29 Nov: N53: was dhat]
+Outside crates: memchr (`locate/`'s line starts, as core's today); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (CountingAllocator, settlement 4; `RecordingInstruments` for `tree_enters_every_point`, RECHECK-SHARED 29 Nov), libtest-mimic (the allocations binary), divan (the bench). [changed: RECHECK 29 Nov: N53: was dhat] [changed: SIMPLER 29 Nov: owner "simplify it"]
 [changed: REVIEW 29 Nov: I4: stated, so the work order's `cargo tree` line expects table and memchr]
 (domain imports only domain; tree is second in the domain order, after table, so it may import table only, and
 relations, operators and the screen, execute and the language import it. `check-graph.py` confirms the IMPORTS line.

@@ -10,6 +10,8 @@ Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch
 tip `043698327d`). Read only through `git -C /workspaces/idiomatic-public-benchmark show|grep|ls-tree|log`. Every
 quote is one line followed by `@rev:path:line`.
 
+FLAGS 29 Nov: F4: `CachePort::keeps`, `CacheKeeping` and the `keeps` point go: lint never asks whether the cache keeps; it calls the kept-run adapter it is handed (`kept_run::factory::off()` or `cached(C)`). `factory::discard` stays (the null `CachePort` of the crate's own tests). [changed: FLAGS 29 Nov: F4]
+
 ## 1. Owns
 What a run keeps for the next run: kept records under kept keys, read once and kept once per lint call.
 

@@ -35,7 +35,7 @@
 # Made 28 Nov (owner: make it now; store decision 1, table decision 5, system review O1): the store holds no tree. The tree
 # section that was here (`FileTree`, `FileTreeWriter`, `KindSet`, 52 lines) is on domain/tree/api.txt, defined there only;
 # the store implements no tree trait. IMPORTS is `table` (DI 28 Nov; was `table, scheduler`): relations was imported only for the tree's words.
-# PROFILING 29 Nov (settlement 5): the `crossings` feature below is dropped; the store's crossing test counts through `RecordingCounts::enters`.
+# PROFILING 29 Nov (settlement 5): the `crossings` feature below is dropped; the store's crossing test counts through `RecordingInstruments::enters`. [changed: SIMPLER 29 Nov: owner "simplify it"]
 # NOCOPY 28 Nov (bead ryo-fmx3.1.13.23.4.116): no `column_into` (left the table listing); one cargo feature, `crossings`, off by default and
 # never in a release build, counts each crossing of the table contract per reader kind (sheet section 6, the table spike C's counters);
 # it adds no public item: it counts into the table fixtures' `Crossings` (`crossings = ["idiomatic-sh-ryo-table/fixtures"]`), read by the store's own tests.

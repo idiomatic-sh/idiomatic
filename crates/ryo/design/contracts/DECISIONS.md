@@ -4,7 +4,7 @@ One section per crate, copied from its one-page summary. My pick is in bold. Own
 
 ## State
 
-189 decisions: 131 accepted, 5 applied, 32 made, 14 settled, 1 precondition, 6 measured, 0 open.
+191 decisions: 133 accepted, 5 applied, 32 made, 14 settled, 1 precondition, 6 measured, 0 open.
 Open: none.
 
 ## 1. domain/table
@@ -637,6 +637,7 @@ Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the 
    Accepted 29 Nov (owner: "B"): the tools are injected through every measuring service's `new`, no-ops in the product.
 2. [accepted] One kit holding every tool, or one port per tool? **One kit.**
    Accepted 29 Nov (owner: "we should have a data structure which holds all of our tools and we inject that").
+   [changed: SIMPLER 29 Nov: owner "simplify it"]: superseded by decision 8: one trait, one adapter injected.
 3. [applied] Its own crate at the bottom of the domain layer, imported by every crate, holding only contracts and offs? **Yes.**
    Applied 29 Nov (my pick, after the owner's silence on profiling.md O1).
 4. [applied] Where the one counting allocator lives? **Here, in the crate proper (std only), for every crate's allocation tests and the metered images.** [changed: RECHECK-SHARED 29 Nov: O3: was "Here, test-only (under `fixtures`)"]
@@ -649,3 +650,10 @@ Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the 
    Applied 29 Nov (the coordinator's call on profiling.md O8: move, don't redesign).
    [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: superseded. The owner: "wrong"; "we noop them when we dont want to measure ... we're just not paying the price to
    run the tooling". The ninth tool stays, Off in the product like every other; its clock is read in the metered images (profiling.md O9).
+   [changed: SIMPLER 29 Nov: owner "simplify it"]: the ninth tool is `ryo_profile::RunCounterInstruments`, an adapter; it prints the clock keys itself (no engine crate reads a clock).
+8. [accepted] Nine tool contracts in one kit, or one trait with one Off? **One trait** (owner, 29 Nov: "yes you've amde it too comoplex
+   simplify it"). Decision 2's kit is superseded: the injected thing is one adapter. [changed: SIMPLER 29 Nov: owner "simplify it"]
+   Accepted 29 Nov (owner: "yes you've amde it too comoplex simplify it").
+9. [accepted] Choosing tools by a cargo feature and a runtime list, or by the adapter passed in? **The adapter passed in** (owner, 29 Nov:
+   "the "feature flags" should be different adapters passed in").
+   Accepted 29 Nov (owner: "the \"feature flags\" should be different adapters passed in"). [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]

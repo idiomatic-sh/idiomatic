@@ -5,7 +5,7 @@ DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the path globs leave this crate f
 REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.155; review.md): the contract cases beside the use case (A2), the ignore adapter split under the file-length budget (D4), the disk-call rows in the ignore adapter's tests (I3), the stat gate on the linter images against build 139 re-measured (F4), every DONE WHEN line a command with its result (I1, I4). Lines changed carry `[changed: REVIEW 29 Nov: ..]`.
 
 ```
-BEAD: <id>            WORKTREE: <the new branch's worktree>
+BEAD: ryo-fmx3.1.13.23.5.18            WORKTREE: /workspaces/ryo-build/corpus   [changed: HANDOFF 29 Nov: was BEAD <id>, WORKTREE <the new branch's worktree>]
 CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-corpus
 SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
 1. MOVE (moves.tsv, 59 rows [changed: RECHECK 29 Nov: I4: recounted by script; was 63] [changed: DATAFLOW 29 Nov: was 79, 17 path-glob rows moved to lint or dropped] [changed: REVIEW 29 Nov: A2: +1, the use case's `fixtures.rs` module file; the contract's destination is `src/inbound/use_cases/corpus/fixtures/contract.rs`]; before: 7 path-only, 13 signature, 24 rewritten, 13 restored-main, 22 left-behind)
@@ -68,7 +68,7 @@ SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.ts
    PlatformPath, NativeSeparator, with_separator or separator public; expose an adapter type; put the FileProject bridge here (language
    may not import corpus); keep the selection memo here (lint's); add a public item or an Option.
 9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/15-corpus.md)  [changed: PROFILING 29 Nov: new item]
-   TAKES INSTRUMENTS: `factory::ignore`, `factory::memory`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_measure::AllOff` in the product and gate images)  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)]
+   TAKES INSTRUMENTS: `factory::ignore`, `factory::memory`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_measure::InstrumentsOff` in the product and gate images)  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)] [changed: SIMPLER 29 Nov: owner "simplify it"]
    POINTS: `corpus.inventory` (`Inventory`); `corpus.inventory.walk` (`InventoryWalk`); `corpus.read` (`Read`) (per step); `corpus.stat` (`Stat`) (per step); `corpus.observe_entry` (`ObserveEntry`) (per step); `corpus.observed` (`Observed`)
       OUTCOMES (`instruments.outcome(point, OutcomeName(..))`, profiling-beads/15-corpus.md): at `corpus.read`: `read`, `missing`, `unreadable`, `unstable`, `too_large` (the answer and the four `CorpusError` variants); at `corpus.stat`: `found`, `missing`; at `corpus.observe_entry`: `file`, `directory`, `nothing`  [changed: RECHECK 29 Nov: N34: the locked spec's outcomes, each counted at its point]
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
@@ -78,12 +78,12 @@ SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.ts
       `FileBytes::bytes` (the bytes lent): none: per-element
    SWAPPABLE PARTS: the corpus itself (disk or given) -> already: the edge picks `ignore` or `memory`; lint holds `Box<dyn CorpusPort>`
    OWNS: P29 (stat family, row 51)
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public factories (`ignore`, `memory`) with `Kit::all_off()` and its `fixtures`: `inventory_and_read`, `stat`, `observe_entry`, `observed`, over both adapters [changed: RECHECK 29 Nov: N36: every call of the port, the crate having no use case; was `inventory_and_read` alone], each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public factories (`ignore`, `memory`) with `InstrumentsOff::new()` and its `fixtures`: `inventory_and_read`, `stat`, `observe_entry`, `observed`, over both adapters [changed: RECHECK 29 Nov: N36: every call of the port, the crate having no use case; was `inventory_and_read` alone], each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent [changed: SIMPLER 29 Nov: owner "simplify it"]
    LANDING GATE:
-      `corpus.read` (per file version): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff; the stat-family syscall count (`strace -f -c`, row 51) unchanged.
-      `corpus.observe_entry` (per project lookup): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
-      `corpus.stat` (per path checked on a warm run): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff; the warm cells (P5) hold.
-   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
+      `corpus.read` (per file version): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff; the stat-family syscall count (`strace -f -c`, row 51) unchanged. [changed: SIMPLER 29 Nov: owner "simplify it"]
+      `corpus.observe_entry` (per project lookup): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff. [changed: SIMPLER 29 Nov: owner "simplify it"]
+      `corpus.stat` (per path checked on a warm run): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff; the warm cells (P5) hold. [changed: SIMPLER 29 Nov: owner "simplify it"]
+   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator) [changed: SIMPLER 29 Nov: owner "simplify it"]
    DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
    DONE WHEN:
    cargo bench -p idiomatic-sh-ryo-corpus --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench

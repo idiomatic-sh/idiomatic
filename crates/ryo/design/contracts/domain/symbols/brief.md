@@ -5,7 +5,7 @@ MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a
 # Work order: domain/symbols (bead ryo-fmx3.1.13.23.4.111)
 
 ```
-BEAD: <id>            WORKTREE: <the new branch's worktree>
+BEAD: ryo-fmx3.1.13.23.5.6            WORKTREE: /workspaces/ryo-build/symbols   [changed: HANDOFF 29 Nov: was BEAD <id>, WORKTREE <the new branch's worktree>]
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
 1. MOVE (moves.tsv, 39 rows: 3 path-only, 8 signature, 23 rewritten (two land in the store: answer::Words), 2 from b4210de05c, 3 left behind)  [changed: REVIEW 29 Nov: I2: recounted; population.rs:12-35 now lands here] [changed: RECHECK 29 Nov: N22: + tests/allocations.rs, the last row]
    2a207464c  language facts/types.rs BaseWords+BaseSet           -> lookup/frozen_dictionary/value.rs (FrozenDictionary)   signature

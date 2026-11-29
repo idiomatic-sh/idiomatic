@@ -23,6 +23,10 @@ Revisions: MAIN `f4ae3bd802`, TIP `2a207464c`. Product code is quoted `text  @re
 repository (`/workspaces/ryo-poc-evidence/next`) are cited as `path:line` with no `@`, because the quote checker reads
 only the product repository.
 
+SIMPLER 29 Nov: `Instruments` has no clock read (`enter`, `leave`, `outcome` only), so this crate reads no thread CPU: build 139's clock keys it fed (`ScanClocks`, `child_cpu`/`worker_cpu`, `workers_cpu`, the `CHECK_SESSION` clock keys) are `ryo_profile::RunCounterInstruments`' readings at this crate's points, printed by that adapter as one `CHECK_SESSION clocks` line under build 139's names; the fields that carried them are removed from api.txt. [changed: SIMPLER 29 Nov: owner "simplify it"]
+
+FLAGS 29 Nov: F13: the collector's `heap-profile` cargo feature goes: `benchmark-collector` (shipping allocator) and a second binary `benchmark-collector-heap` (`src/bin/benchmark-collector-heap.rs`, system allocator); the cargo adapter builds the second by `--bin`, never `--features benchmark/heap-profile`. F16: the harness drops `fixtures = ["ryo/fixtures"]` and the SDK dev-dependency's `features = ["fixtures"]` (the SDK has no such feature); it keeps its own `fixtures = []` for its self dev-dependency. F1: the lint images pass `report::check_session_line()` and write it where build 139 called `print_measurement()`. ADAPTERS: no `metered` feature; each image is its own `[[bin]]` passing its adapter. [changed: FLAGS 29 Nov: F13] [changed: FLAGS 29 Nov: F16] [changed: FLAGS 29 Nov: F1]
+
 ## 1. Owns
 The measurement of Ryo: the linter benchmarks (Python Ruff, TypeScript Oxlint, Rust Clippy) with their rule packs and
 case suites, the shared harness that runs them (`benchmark`, `benchmark-collector`, `benchmark_contracts`,
@@ -282,7 +286,7 @@ The benchmarks offer nothing to Ryo; what is drafted is **what they may name in 
 pub fn ryo::linter::Linter::new(languages, pool, cache) -> Linter                     [main/perf: owner-fixed surface, 24 Nov]
 pub fn ryo::linter::Linter::lint(&self, Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>
 the request/report types, Cache::{None, At}, Languages, WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount) and From<Workers>;
-pub fn ryo::linter::Linter::instrumented(languages, pool, cache, kit) -> Linter         [PROFILING 29 Nov: the *_metered images only, with profile_tools' MeteredKit] [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": `ryo_profile::instruments::types::MeteredKit`]
+pub fn ryo::linter::Linter::instrumented(languages, pool, cache, kit) -> Linter         [PROFILING 29 Nov: the *_metered images only, with profile_tools' InstrumentsOn] [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": `ryo_profile::instruments::types::MeteredKit`]   // [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
 [changed: RECHECK 29 Nov: G1: was `WorkerPool::from(Arc<rayon::ThreadPool>)`, dropped by SDK decision 2 (edges/sdk api.txt:55, :279); `Linter::instrumented` (settlement 6) was not named]
 each language's linked() / linked_with_settings(..)                                   [unchanged]
 (b) the SDK, feature bench-hooks
@@ -348,8 +352,8 @@ micro benches); a name used only inside the harness is not listed. "rename" mean
 | `ryo_python::{linked, linked_with_settings, settings::{PythonParserSettings::new, PythonTargetVersion::{Py310, Py315}}}` [RECONCILE 29 Nov (languages' REVIEW 29 Nov item 1): the Ruff bench (`composition/commands.rs:87, :187, :295`, `measure.rs:295`, `targets.rs:9`) names `ryo_python::settings::parser_settings::value::PythonParserSettings` and `ryo_python::settings::types::PythonTargetVersion`, the D2 paths], `ryo_rust::linked`, `ryo_typescript::linked`, the nine `linked()` | all | same, returning `LanguageConnection` | languages |
 | `ryo::languages::{ParseRequest, Symbols, SourcePath, FileId, ByteSlice, NoteRequest, FieldRequest, all}`, `parse_engine()` | go provider bench | `ryo_language` walk (`linked().walk()`, `WalkRequest`), port | language, languages |
 | `ryo::languages::{NodeTable, FilledColumns, Wanted, FactAnswer, CellWord, Count, ...}`, `ryo_python::walk`, `fixtures::{grown, walking}` | python `fillers` (unregistered) | `FileTree`, `TableFill`, `Demand`, `fixtures::walk()`, port | language, languages, store (G11) |
-| `ryo_core::outbound::scheduler::{rayon, rayon_over, sequential, SchedulerPort, JobCount, JobNumber, WorkerCount}` | core `scheduler` bench | same names in `ryo_scheduler`, the factories taking the kit: `rayon(WorkerCount, I)`, `rayon_over(P, I)`, `sequential(I)`; the bench passes `ryo_measure::Kit::all_off()` [changed: RECHECK-SHARED 29 Nov: G1: the factories take the kit since PROFILING 29 Nov (outbound/scheduler api.txt FACTORIES)] | scheduler |
-| `ryo_core::outbound::corpus::{factory::ignore, CorpusPort, SkippedDirectories}`, `ryo_values::files::{CorpusFile, CorpusInput, CorpusListing, FileBytes}` | core `corpus` bench | `ryo_corpus`; `ignore(root, beside, skipped, I)`, `memory(files, inventory, I)` (the bench passes `ryo_measure::Kit::all_off()`) [changed: RECHECK-SHARED 29 Nov: G1: was `ignore(root, beside, skipped)`: the factories take the kit since PROFILING 29 Nov (outbound/corpus api.txt:107-108)], `inventory(listing)`, `FileVersion.bytes: FileBytes`, adapt [RECONCILE 29 Nov (corpus' REVIEW 29 Nov item 5): was `ignore(root, files, skipped)`, `bytes: Arc<[u8]>`; the corpus brief's strace line is now the price.py strace command over fastapi, hono and ripgrep; the `tm` image runs the pinned old SDK] | corpus |
+| `ryo_core::outbound::scheduler::{rayon, rayon_over, sequential, SchedulerPort, JobCount, JobNumber, WorkerCount}` | core `scheduler` bench | same names in `ryo_scheduler`, the factories taking the kit: `rayon(WorkerCount, I)`, `rayon_over(P, I)`, `sequential(I)`; the bench passes `ryo_measure::InstrumentsOff::new()` [changed: RECHECK-SHARED 29 Nov: G1: the factories take the kit since PROFILING 29 Nov (outbound/scheduler api.txt FACTORIES)] | scheduler | [changed: SIMPLER 29 Nov: owner "simplify it"]
+| `ryo_core::outbound::corpus::{factory::ignore, CorpusPort, SkippedDirectories}`, `ryo_values::files::{CorpusFile, CorpusInput, CorpusListing, FileBytes}` | core `corpus` bench | `ryo_corpus`; `ignore(root, beside, skipped, I)`, `memory(files, inventory, I)` (the bench passes `ryo_measure::InstrumentsOff::new()`) [changed: RECHECK-SHARED 29 Nov: G1: was `ignore(root, beside, skipped)`: the factories take the kit since PROFILING 29 Nov (outbound/corpus api.txt:107-108)], `inventory(listing)`, `FileVersion.bytes: FileBytes`, adapt [RECONCILE 29 Nov (corpus' REVIEW 29 Nov item 5): was `ignore(root, files, skipped)`, `bytes: Arc<[u8]>`; the corpus brief's strace line is now the price.py strace command over fastapi, hono and ripgrep; the `tm` image runs the pinned old SDK] | corpus | [changed: SIMPLER 29 Nov: owner "simplify it"]
 | `ryo_cli::{edge::Edge, resources::edge_at, output::Format::Quiet, outcome::Outcome::Success, six command::run}` | cli `commands` bench | **not carried**: removed on main by the owner (cli spec 0.13.0) | cli (decision of record) |
 | `ryo_executor::{request_input, check_session::{replay, linked::Linked}}`, `Language::{parse_engine, walk_engine, project}` | linter benches, `tm` image | `serde_json`; decision 1 | none needed |
 | `ryo_values` three constants | harness | the harness's literals (decision 3) | none needed |
@@ -624,21 +628,21 @@ CROSSED: per request
    names; then `full.py`, `profile_evidence.rs` and `measure.py` change in one batch and the per-phase comparison with
    build 139 is given up (the totals stay comparable).
    Accepted 29 Nov (owner: accept all picks for now): the seven phase-clock names are kept, each mapped to the new phases.
-   [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: the names and meanings stay; the readings move. The product and every gate image compose `AllOff`, so in
+   [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: the names and meanings stay; the readings move. The product and every gate image compose `InstrumentsOff`, so in [changed: SIMPLER 29 Nov: owner "simplify it"]
    `tm`, `vec`, `vec_ts` and `vec_rust` every clock key (`prep read_parse first second project assembly admission bound_proofs`,
    `worker_cpu`) prints `0`: the line keeps build 139's shape and every key, so `full.py:43-44`'s presence check and the parsers
    hold. The per-phase comparison against build 139 (the `profile` ratchet, `profile_evidence.rs:270`, and any phase check of
    `gate-compare.py`) reads the measuring images: `vec_metered`, `vec_ts_metered`, `vec_rust_metered` run with
-   `RYO_INSTRUMENTS=run_counters` (RunCounters real through `ryo_profile`'s `ThreadCpuClock`, every other slot returning at
+   `RYO_INSTRUMENTS=run_counters` (RunCounters real through `ryo_profile`'s `RunCounterInstruments`, every other slot returning at [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]: superseded: no `RYO_INSTRUMENTS`: `vec_metered` passes `InstrumentsOn`, whose `RunCounterInstruments` prints the `CHECK_SESSION clocks` line
    `enter`). `tm` runs Tastemaker's pinned Ryo (build 139, which prints the clocks itself) until Tastemaker moves; then its
    phase readings come from a `tm_metered` built the same way. Which image each reading comes from:
 
    | Reading | Image |
    |---|---|
-   | judged gate cells (CPU, wall, peak, start-up, warm, one-edit; G1-G3) | `tm`, `vec`, `vec_ts`, `vec_rust` (AllOff), unchanged |
+   | judged gate cells (CPU, wall, peak, start-up, warm, one-edit; G1-G3) | `tm`, `vec`, `vec_ts`, `vec_rust` (InstrumentsOff), unchanged | [changed: SIMPLER 29 Nov: owner "simplify it"]
    | `CHECK_SESSION live` counter keys, `UNANSWERED`, `ADMISSION_EPOCH`, `TM_ROUND_COUNTS`, `HARNESS_STARTUP` | the plain images, as today |
-   | the clock keys and `worker_cpu`; the per-phase comparison against build 139 | `*_metered` with `RYO_INSTRUMENTS=run_counters` (diagnosis, never a judged cell) |
-   | METER rows | `*_metered` (any `RYO_INSTRUMENTS`) |
+   | the clock keys and `worker_cpu`; the per-phase comparison against build 139 | `*_metered` with `RYO_INSTRUMENTS=run_counters` (diagnosis, never a judged cell) | [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]: read: `*_metered` (its `CHECK_SESSION clocks` line)
+   | METER rows | `*_metered` (any `RYO_INSTRUMENTS`) | [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]: read: `*_metered` (every tool, `InstrumentsOn`)
 9. **Costs only the built crates can show (UNKNOWNS.md U-OWN-08).** Example: fourteen costs of UNKNOWNS.md section 2 S6 (plan
    size per rule, the load's plan at start-up, per-file probes and interning, ..). Options: named lines of each crate's
    landing-gate report, or a throwaway spike each before the build. Why: each is bounded by the bar table, the gate fails a
@@ -690,4 +694,4 @@ Composes the kit (no point of its own); see the work order's PROFILE item. The r
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
 - one instruction, sample, heap site or allocator call attributed to a crate: none: per-element
 
-Swappable parts injected through `new`: which kit an image links (AllOff or the real kit); the image's global allocator; the image's linter (composed by the SDK); the image's measurement print; the image build; the observer set; simulated cache and branch misses; the collector's image profile; the workload profile (native, samples, heap, instructions); the start-up clock the image prints (`HARNESS_STARTUP`).
+Swappable parts injected through `new`: which kit an image links (InstrumentsOff or the real kit); the image's global allocator; the image's linter (composed by the SDK); the image's measurement print; the image build; the observer set; simulated cache and branch misses; the collector's image profile; the workload profile (native, samples, heap, instructions); the start-up clock the image prints (`HARNESS_STARTUP`). [changed: SIMPLER 29 Nov: owner "simplify it"]

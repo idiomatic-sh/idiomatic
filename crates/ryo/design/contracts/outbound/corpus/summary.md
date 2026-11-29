@@ -12,7 +12,7 @@ The memory adapter (files given as text) and both fakes were deleted for having 
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`factory::ignore`, `factory::memory`) and call it at 6 named points (`corpus.inventory`, `corpus.inventory.walk`, `corpus.read`, `corpus.stat`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `AllOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public factories. [changed: RECHECK 29 Nov: J3: corpus has factories, no `new`] [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`factory::ignore`, `factory::memory`) and call it at 6 named points (`corpus.inventory`, `corpus.inventory.walk`, `corpus.read`, `corpus.stat`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `InstrumentsOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public factories. [changed: RECHECK 29 Nov: J3: corpus has factories, no `new`] [new: PROFILING 29 Nov] [changed: SIMPLER 29 Nov: owner "simplify it"]
 
 ## The public API
 

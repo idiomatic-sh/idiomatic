@@ -266,7 +266,7 @@ def load():
                     if b.startswith("    ") and indent_owner == lib: mine.append((n, b)); continue
                     m = re.search(r"\b(ryo_[a-z]+)::", b)
                     owner = None
-                    mm = re.match(r"^(?:pub(?: const)? (?:fn|struct|enum|mod|const|trait|type|use) |impl\S* )(ryo_[a-z_]+)::", b)
+                    mm = re.match(r"^(?:#\[[^\]]*\]\s*)*(?:pub(?: const)? (?:fn|struct|enum|mod|const|trait|type|use) |impl\S* )(ryo_[a-z_]+)::", b)  # HANDOFF 29 Nov: a `[derives:]` line starts `#[derive(..)]`
                     if mm: owner = mm.group(1)
                     indent_owner = owner
                     if owner == lib: mine.append((n, b))
@@ -973,9 +973,11 @@ COMPOSITION = """//! The SDK's composition (sheet 5a) as types: each bound `Lint
 //! PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166, profiling-beads/): every service takes the kit through `new`; the product
 //! composes `AllOff` (every slot Off, RunCounters included), a clone to each service. PRODUCT-ALLOFF 29 Nov (owner, on O8:
 //! "wrong"): `ryo_scheduler::GateKit` is withdrawn; the real tools are `ryo_profile`'s, which only `instrumented` callers pass.
-type Kit = ryo_measure::instruments::types::AllOff;
+//! SIMPLER 29 Nov (owner: "simplify it") and ADAPTERS 29 Nov (owner: "feature flags should be different adapters passed in"):
+//! one trait, `Instruments`; the composition passes `InstrumentsOff` (the alias `Kit` below keeps its old local name).
+type Kit = ryo_measure::instruments::service::InstrumentsOff;
 fn kit() -> Kit {
-    ryo_measure::instruments::types::AllOff::all_off()
+    ryo_measure::instruments::service::InstrumentsOff::new()
 }
 type Ops = ryo_operators::operator_catalog::service::OperatorCatalogService<Kit>;
 type Cmp = ryo_operators::compare::service::CompareService<Kit>;
@@ -1031,6 +1033,7 @@ impl ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv for 
     type Stores = Stores;
     type Locate = ryo_tree::LocateService<Kit>;  // RECHECK-SHARED 29 Nov: N49: `Locate` is crossed per file, so its service takes the kit
     type Spread = ryo_cross_file::domain::spread::service::SpreadService<Kit>;
+    type Budget = ryo_cross_file::domain::budget::service::UnboundedBudget;  // FLAGS 29 Nov: F6
     type Instruments = Kit;
 }
 type Cf = ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl<CfEnv>;
@@ -1070,7 +1073,7 @@ fn wire(languages: std::sync::Arc<dyn ryo_language::LanguagePort>,
                        Prices::new(ryo_screen::domain::price::service::PriceService::new(kit()), kit()),
                        ryo_tree::LocateService::new(kit()), kit());
     let cross_file = Cf::new(languages, stores, ryo_tree::LocateService::new(kit()),
-                             ryo_cross_file::domain::spread::service::SpreadService::new(scheduler, kit()), kit());
+                             ryo_cross_file::domain::spread::service::SpreadService::new(scheduler, kit()), ryo_cross_file::domain::budget::service::UnboundedBudget::new(), kit());
     (scan, cross_file)
 }
 // lint's per-worker and per-file calls, as its use case makes them: open the worker's scratch from the injected factory,
@@ -1111,8 +1114,8 @@ fn the_composition_type_checks() {
     shared::<Ex>();
     shared::<Cf>();
     instruments::<Kit>();
-    instruments::<ryo_measure::instruments::types::AllOff>();
-    instruments::<ryo_measure::fixtures::recording_counts::types::RecordingKit>();
+    instruments::<ryo_measure::instruments::service::InstrumentsOff>();
+    instruments::<ryo_measure::fixtures::recording_instruments::service::RecordingInstruments>();
     validate::<ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl<Kit>>();
     let _load_port = ryo_lint::outbound::load::factory::programs::<Ld>;
     let _check_port = ryo_validate::outbound::check::factory::ryoql::<Ck>;

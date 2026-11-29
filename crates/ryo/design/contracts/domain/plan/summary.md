@@ -12,7 +12,7 @@ tests). About 5,900 lines. The new crate holds all of it as one value computed o
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`LowerService::new`, `PassesService::new`, `PartitionService::new`) and call it at 12 named points (`plan.lower`, `plan.lower.pack`, `plan.expansion`, `plan.typing`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `AllOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (2). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`LowerService::new`, `PassesService::new`, `PartitionService::new`) and call it at 12 named points (`plan.lower`, `plan.lower.pack`, `plan.expansion`, `plan.typing`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `InstrumentsOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (2). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov] [changed: SIMPLER 29 Nov: owner "simplify it"]
 
 ## The public API
 

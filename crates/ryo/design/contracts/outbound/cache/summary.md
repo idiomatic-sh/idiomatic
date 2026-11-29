@@ -10,7 +10,7 @@ behind an interface; the whole-session store is not carried.
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`factory::discard`, `factory::file`, `factory::memory`) and call it at 7 named points (`cache.keeps`, `cache.read`, `cache.read.io`, `cache.read.decode`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `AllOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`factory::discard`, `factory::file`, `factory::memory`) and call it at 7 named points (`cache.keeps`, `cache.read`, `cache.read.io`, `cache.read.decode`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `InstrumentsOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov] [changed: SIMPLER 29 Nov: owner "simplify it"]
 
 ## The public API
 
