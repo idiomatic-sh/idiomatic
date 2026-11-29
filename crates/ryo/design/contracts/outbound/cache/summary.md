@@ -10,7 +10,6 @@ behind an interface; the whole-session store is not carried.
 
 ## The public API
 
-
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
 
 Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
@@ -18,8 +17,15 @@ Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY c
 ### USE CASES
 
 ```rust
-// What an edge hands `lint`: one interface every store implements.
-pub trait CacheUseCase: Send + Sync {
+// none: the cache offers no use case; lint holds its port directly (PICKS 29 Nov, pick 5; was `CacheUseCase` here)
+```
+
+### PORTS
+
+```rust
+// The one port, declared here, used by `lint` directly (as the scheduler's): one interface every store implements.
+// ryo_cache::outbound::cache::interface::CachePort (PICKS 29 Nov, pick 5)
+pub trait CachePort: Send + Sync {
     /// Once per lint call, first: does this store keep anything? If not, `lint` makes no key and reads nothing.
     fn keeps(&self) -> CacheKeeping;                       // Keeps | Discards
     /// Once per lint call: the whole store as a value. Nothing kept, another build's or a damaged store reads empty.
@@ -27,7 +33,7 @@ pub trait CacheUseCase: Send + Sync {
     /// Once per lint call, at the end: write it all, atomically, on disk before it returns; unchanged writes nothing.
     fn keep(&self, kept: &Kept) -> Result<(), CacheError>;
 }
-impl<C: CacheUseCase + ?Sized> CacheUseCase for Box<C> { .. }   // one value for an edge that picks a store at run time (lint wraps either)
+impl<C: CachePort + ?Sized> CachePort for Box<C> { .. }   // one value for an edge that picks a store at run time
 impl Kept {
     /// Once per request: did the last run keep this request's scope?
     pub fn find(&self, key: &KeptKey) -> ScopeLookup<'_>;
@@ -47,13 +53,7 @@ impl<'r> RecordReader<'r> { pub fn new(record: &'r KeptRecord) -> Self;
                             pub fn number(&mut self) -> Result<RecordNumber, RecordTruncated>;
                             pub fn bytes(&mut self) -> Result<RecordBytes<'r>, RecordTruncated>; }   // REVIEW 29 Nov: J3, was &'r [u8]
 pub enum CacheError { Unreadable { .. }, Unwritable { .. } }      // each names the CacheDirectory and a CacheFailure
-// The case table every store runs sits beside the trait (src/inbound/use_cases/cache/fixtures/contract.rs). REVIEW 29 Nov: A2
-```
-
-### PORTS
-
-```rust
-// none
+// The case table every store runs sits beside the trait (src/outbound/cache/fixtures/contract.rs). PICKS 29 Nov: pick 5
 ```
 
 ### FACTORIES (not a contract)
@@ -61,9 +61,9 @@ pub enum CacheError { Unreadable { .. }, Unwritable { .. } }      // each names 
 ```rust
 // How an edge builds one, once.
 // The factories, at ryo_cache::outbound::cache::factory (TM 28 Nov: no flat factory; only an edge calls them).
-pub fn file(at: CacheLocation) -> impl CacheUseCase;         // CacheLocation { directory, build }
-pub fn memory() -> impl CacheUseCase;
-pub fn discard() -> impl CacheUseCase;
+pub fn file(at: CacheLocation) -> impl CachePort;         // CacheLocation { directory, build }
+pub fn memory() -> impl CachePort;
+pub fn discard() -> impl CachePort;
 ```
 
 ## The contract: what it promises
@@ -108,9 +108,6 @@ pub fn discard() -> impl CacheUseCase;
    Accepted 29 Nov (owner: sure.): they go with it.
    REVIEW 29 Nov: an eleventh joins them, the old store's stamp test (both of a file's times before the run started): it was
    pointed at a stamp rule no work order carries, since the small store hashes every file and keeps no stamp.
-
-### Open (REVIEW 29 Nov, bead ryo-fmx3.1.13.23.4.154)
-
 8. Where are the cache's three calls (keeps, read, keep) declared? Today the cache offers them as a use case and `lint`
    declares the same three again with an adapter in between; inside the cache that makes its stores implement an
    inbound trait, which the hex layering forbids, and the use case has no body, test or scenario of its own. Options: the
@@ -118,10 +115,12 @@ pub fn discard() -> impl CacheUseCase;
    copy of the trait to satisfy the layers; or a rule exception. **The cache declares the port, `lint` uses it** (one
    trait in place of two, no forwarding adapter; changes lint, the SDK, the command line and the probe; corpus has the
    same shape).
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the cache declares one port, `ryo_cache::outbound::cache::interface::CachePort` (keeps, read, keep), under PORTS; lint holds it as `Arc<dyn CachePort>` directly, as it holds the scheduler's; lint's `CachePort` and its forwarding adapter go, and the edges compose cache's factories straight into `LintPorts.cache`.
 9. The key maker and the record writer and reader are public because `lint` needs them to make keys and write
    records, but no use-case call names them, and the checklist (A2) allows only what the calls reach. **Count the one
    builder and reader of a reachable type as reachable, and keep them public** (otherwise `lint` hashes and frames on
    its own: the frame defined twice).
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the key maker and the record writer and reader stay public: checklist A2 counts the one builder and reader of a reachable type as reachable, so `lint` neither hashes nor frames on its own.
 
 ## Callers to update
 

@@ -633,7 +633,7 @@ From `perf-gains.tsv` (57 rows since the perf-gains review, SYS 28 Nov; read at 
 | 46 | build 133's engine: table form, needs, rule preparation (prep 2.29 -> 1.59) | lost | its `LoadUseCase`, `LoadedRules`, `RefusedRule`, opaque `Programs` are restored (changed) |
 | 48 | fused engine: compiled program cached (compile was 62% of a one-file run) | lost | not carried as a cache (decision 1); its point, compile not repeated per file, is kept by one load per call |
 | 49 | requirement cache per prepared program and reader (requirement programs 5,110 -> 552) | live | [changed: REVIEW 29 Nov: M14: screen's, per worker at `open` as build 139; programs' part is only that `Programs` is fixed after load] `Programs` is fixed and the linked languages are known at load, so screen computes requirements once per (load, language) into its frozen screens; nothing is cached lazily per reader |
-Related rows that depend on this interface though their crate column names another: 6 (one admission: lint calls
+Related rows that depend on this interface though their crate column names another: 6 (one admission: lint calls  [changed: PICKS 29 Nov: pick 14: one admission is a later perf iteration (mechanisms.md M48): row 6 is not this build's: lint's `admit` and `load` both admit, as build 139]
 `load` once per call, the SDK's second admission goes), 14 (a full cache hit prepares nothing: `load` is separate from
 keying and can be skipped), 20 (equal steps shared: one plan), 53 (only file-local programs replayed: `cut(rule)`).
 Room it makes, not yet a gain: the 64 ms RUF100 re-lowering (producers by ordinal) and the 103 ms per-rule typing
@@ -758,6 +758,7 @@ CROSSED: per request (load); per worker and language (bind) [changed: REVIEW 29 
    the exception operators' `prepare` already has, written into PATTERN.md section 7 as "a domain call that interns takes
    `&mut impl Intern`".** The other way, execute interning the words itself, splits the binding code over two crates, which M8
    rules out ("programs owns the binding code").
+   Accepted 29 Nov (owner: "sure whatever those look fine"): `bind` takes the worker's dictionary as an argument (`&mut impl Intern`), lent within the one call and never kept; PATTERN.md section 7 says so (pick 1).
 ## 11. Not checked
 - [REVIEW 29 Nov] The split per rule (`PlannedRule.steps`) and the per-worker merge (`Lower::logical` with `StepNodes`) are
   plan's, drafted by plan's review in the same round; this sheet relies on both as plan's api.txt now lists them. Build 139 binds per (shard, reader) at the start of each
@@ -805,4 +806,4 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 
 - `Bind` is called by execute's `open` (`ScanEnv::Bind`), once per worker and language, as build 139's visit binds (execute's item 3); `Bind::bind` calls `Lower::logical(plan, rules, then)` with the worker's rules and keeps `StepNodes` per worker (plan's item 1). Packs are grouped as `prepare_many` groups them (M11). `ReaderPlan`'s host aliasing and `plan`/`finish` (shared.rs 1-41, 64-84) move here (moves.tsv; was plan's row 110).
 - `RuleRefusal::Module(ryo_ryoql::UnreadFragment)`: a module catalog that does not read refuses each rule of the catalog with `module {id}: {error}` (ryoql's item 1). `Programs::symbols()` is the declared words interned and reserved into `FrozenDictionary::default().layer()` then `freeze`; a worker copies them with `Dictionary::seeded` (symbols' item 8). It reads `PreparedProgram::rule_demands` (operators' item 3).
-- The edges compose `BindService::new(LowerService, PrepareService)` into execute's `ScanUseCaseImpl::new` and `LoadService::new(parse, lower, ProfileService::new())` (programs' item 5, applied on the edges). tm-entries.md: `crate-programs`/`domain-programs` restated, `env-beside-struct` lists `BindEnv`. The intern lend into `bind` (`&mut impl Intern`) and its PATTERN.md wording: WAITING programs 8.10.
+- The edges compose `BindService::new(LowerService, PrepareService)` into execute's `ScanUseCaseImpl::new` and `LoadService::new(parse, lower, ProfileService::new())` (programs' item 5, applied on the edges). tm-entries.md: `crate-programs`/`domain-programs` restated, `env-beside-struct` lists `BindEnv`. The intern lend into `bind` (`&mut impl Intern`) and its PATTERN.md wording: DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) programs 8.10.

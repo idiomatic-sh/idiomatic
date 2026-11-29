@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md): Pick 2: the eight front modules, the parser's three parts (adapter.rs 178-449, 450-797, 798-1160), the grammar's operation shapes and the vocabulary's three tip modules become crate-private sibling concepts (moves.tsv, sheet 5t Files); no file over the length rule. Pick 3: `Parse` keeps two methods and `Check` three, each with its contract (A2 as reworded).
 RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; reconcile.md; sheet section "RECONCILE 29 Nov"): `RyoQlQuery::root` listed; `Alias` gone (`ryo_operators::SourceAlias`); the oracle DONE WHEN line is plan's command.
 Owner, 29 Nov, on describe: "crate? delete both." (bead ryo-fmx3.1.13.23.4.131): the describe concept and the grammar description go; the moves.tsv, tests.tsv and api.txt lines that say `dropped: "crate? delete both."` are the instruction, and override any count or line below that still names them.
 
@@ -70,9 +71,9 @@ SHEET: build/ports/stage2/contracts/domain/ryoql/{sheet.md, api.txt, moves.tsv, 
    or better beyond noise, G3 no more than +0.5%; G4 holds. price-root-split.py's "lower" bucket split into ryo_ryoql and
    ryo_plan (sheet 8).
    EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): each module parsed once per load (row 8), part of the Python
-   start-up estimate (about 235 ms with one admission and one lowering).
+   start-up cells, held at build 139 in this build (one admission, M48, and one lowering, M9, are later perf iterations)  [changed: PICKS 29 Nov: pick 14: one admission is a later perf iteration (mechanisms.md M48): was "start-up estimate (about 235 ms with one admission and one lowering)"].
 6. TASTEMAKER (tm-entries.md): crate-ryoql, domain-ryoql, internal-package-allowlist (table, relations, operators),
-   grammar-lists-every-parser (re-point of line 73: parsers = src/syntax/service.rs, grammar = src/syntax/constants.rs),
+   grammar-lists-every-parser (re-point of line 73: parsers = src/syntax/service.rs, src/program_text/service.rs, src/program_line/service.rs, src/conditions/service.rs, grammar = src/syntax/constants.rs; PICKS 29 Nov, pick 2),
    relation-columns-by-name (line 74 includes ryoql), static-domain-interfaces, env-beside-struct (SyntaxEnv, CheckEnv in
    service.rs), no-cell-copies, crate-layers (ryoql above operators, below plan). The asymptote lock entries keyed
    crates/query_language/** are re-keyed to the new path (sheet 8).

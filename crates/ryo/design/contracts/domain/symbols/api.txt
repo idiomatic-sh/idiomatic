@@ -16,7 +16,7 @@
 # with the declared words (`Dictionary::seeded`, the tip's `declare_words` and `SharedWords::install`; the coordinator's words
 # copied out for closed workers by `Dictionary::share`, the tip's `share_words`), one table, no frozen base under it; (2) a file's
 # words, a `Dictionary` layered over its language's `FrozenDictionary` (`FrozenDictionary::layer`, the tip's `file_words` over
-# `BaseWords`), cleared per file. A lent Symbol column is translated into the run's numbers by its caller through the word cache,
+# `BaseWords`), cleared per file. A lent Symbol column is translated into the run's numbers by the store through the word cache (PICKS 29 Nov, pick 6: execute builds the file's `ryo_table::WordMap` from these calls and hands it once per file to `Tables::write_filled`; was "by its caller"),
 # as build 139 does (`packet.rs:107-120`): that caller needs `Dictionary::base` and `FrozenDictionary::same` (the tip's
 # `base_count` and `base_changed`), so both, and `BodyMatch`, are public again. Answers keep build 139's `answer::Words` in the
 # store (M2): no answer dictionary here. "Owns" no longer says "and" (H1).]

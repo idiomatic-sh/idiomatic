@@ -540,7 +540,7 @@ Left as is: `ProjectPopulation::per_file -> bool` is a yes/no about a rule, not 
   `PlanInputs::subjects() -> Option<&[CellWord]>` and plan's `Crossing.subject: Option<ColumnNumber>`). The tip's
   run-time plan walk (`subject_scope.rs`) is not carried.
 - **Cross-file frame (V6).** Operators' `PlanInputs::phase()`; `PhaseInputs` answers `RunPhase::AfterLastFile(AdmittedSubjects)`.
-- **V3, V4 (execute).** The split borrow: `ScanScratch` lends `(&mut S, &Dictionary)` through `FileBuffers::store` and
+- **V3, V4 (execute).** The split borrow: `ScanScratch` lends `(&mut S, &Dictionary)` through `FileBuffers::store` and  [changed: PICKS 29 Nov: operators 5.10, owner 29 Nov: "that should be DI'd in": no store lend: the cross-file run's own `FileBuffers` (opened from the factory this crate injects) does the store's work: `prepare`, `write`, `population`, `answers`, `release`]
   `Resources::symbols` (operators); `file_tables` gets the language through the `ScanFile` it is called from.
 - **Open:** P4 (`Reuse`, a seeded node result) has no line (no measured row of its own); decision 6 (`roots`) is the
   operators sheet's.
@@ -578,7 +578,7 @@ rows V2, V16, V32, V43, V78 FIXED.
   `evaluate_covered`, `execute_ids`, the closed jobs and `Evaluated`, about 740 lines against the 400-line rule]
 - `src/domain/population.rs`, `population/interface.rs` (`Population`) (nu-hex 0.4.0, DOMAIN 28 Nov: concept 0.2.0, PATTERN.md), `population/service.rs` (+ `service_test.rs`:
   `PopulationService`, `impl Population for PopulationService`), `population/types.rs` (`ProjectReach`), value `population/project_population.rs` +
-  `project_population/value.rs` + `project_population/value_test.rs` (`ProjectPopulation`).
+  `project_population/value.rs` + `project_population/value_test.rs` (`ProjectPopulation<'a, K>`, K = the store's `S::Packed`: its packed blocks per (relation, file); PICKS 29 Nov, pick 4).
 - `src/domain/carry.rs`, `carry/interface.rs` (`Carry`), `carry/service.rs` (+ `service_test.rs`: `CarryService`, `impl Carry for CarryService`,
   and `FileHandover`'s `ryo_execute::CrossFileSink` impl), `carry/types.rs` (`FileHandover`, `Handovers`), value `carry/handover.rs` +
   `handover/value.rs` + `handover/value_test.rs` (`Handover`). The directory was `handover/`; renamed `carry/` so the interface does not
@@ -854,6 +854,7 @@ CROSSED: per file
    `src/domain/population/**` of this crate from `no-cell-copies`, recorded as the owner's exception: no listing changes.
    **My pick: A**: it is build 139's own keying (rows by file), held where the rule puts cells, and the store already
    has the two calls it needs (`pack`, `population`).
+   Accepted 29 Nov (owner: "sure whatever those look fine"): A: the store holds them: `ProjectPopulationUseCaseImpl<P, F>::new(language, profile, stores)` opens a store for the read, the language fills it through `RowWriter`, each relation is packed once per file (`Tables::pack`), and `ProjectPopulation<'a, S::Packed>` holds the blocks; `file_tables` writes each file's share into the lent writers by reading the block in place (build 139's `slice`), so execute's `ProjectTables` signature is unchanged; lint holds `Arc<dyn ProjectPopulationUseCase<S>>` directly and lends the population to the cross-file run as `&dyn ProjectTables`.
 
 ## 11. Not checked
 - Nothing was compiled or run. The draft's signatures are not type-checked: `ProjectPopulation<'a>` borrowing both
@@ -893,8 +894,8 @@ CROSSED: per file
 
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
-- `impl ProjectTables for ProjectPopulation<'_>` has no `<S>`: `file_tables(.., &mut Dictionary, &mut [&mut dyn TableFill])` writes each wanted relation into `fills[n]` (execute's item 2; the lend WAITING execute 10.14). Its contract run is `project_tables_contract` in the fill form.
+- `impl ProjectTables for ProjectPopulation<'_>` has no `<S>`: `file_tables(.., &mut Dictionary, &mut [&mut dyn TableFill])` writes each wanted relation into `fills[n]` (execute's item 2; the lend DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) execute 10.14). Its contract run is `project_tables_contract` in the fill form.
 - `ReceiveUseCase::receive(&self, FileHandover<'_, S>, &ScanScratch<'_, S>)`: it packs nothing (execute packs, M3) and reads words through `ScanScratch::symbols`. `CrossFileRequest<'r>.hosted: &'r [&'r dyn ryo_execute::HostTables]` (lint's, filled into each cross-file job's own store as `open` fills them), so `CrossFileRequest` and `CrossFileRun` lose `<S>`.
 - `CrossFileUseCaseImpl<E: CrossFileEnv>` (form B: `Stores`, `Profile`, `Locate`) and `ProjectPopulationUseCaseImpl<P: Profile>`: the step ledger and the locate code are injected (operators' item 4, tree's item 3); this crate names no `ProfileService` or `LocateService`.
 - Closed workers are seeded with `Dictionary::share` on the coordinator's dictionary (once per phase) and `Dictionary::seeded(&shared)` on each closed worker (the tip's `closed_workers.rs:249`, `:267`; symbols' item 3). A rule's `Crossing.step` maps to a node of a worker's merged plan through `StepNodes::node` (plan's item 3). `on_owner` stays on the scheduler (M19); this crate calls only `run` (scheduler's item 7).
-- tests.tsv: `compact_slots_preserve_report_order_and_duplicates` moved to inbound/lint (project's own item 1); 57 test-group destinations follow `<x>_test/<group>/test.rs`. moves.tsv: rows 80-81 (population.rs 374-673) cite outbound/store, which claims them; row 92 (`bind_tables`) cites inbound/lint, which claims it. Tastemaker aliases are `crate-cross_file`, `nu-hex-cross_file` (project's item 2). WAITING project 11.11 (population cells in the store) for the four public lines of its item 3.
+- tests.tsv: `compact_slots_preserve_report_order_and_duplicates` moved to inbound/lint (project's own item 1); 57 test-group destinations follow `<x>_test/<group>/test.rs`. moves.tsv: rows 80-81 (population.rs 374-673) cite outbound/store, which claims them; row 92 (`bind_tables`) cites inbound/lint, which claims it. Tastemaker aliases are `crate-cross_file`, `nu-hex-cross_file` (project's item 2). DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) project 11.11 (population cells in the store) for the four public lines of its item 3.

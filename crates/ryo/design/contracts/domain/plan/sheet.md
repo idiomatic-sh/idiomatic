@@ -744,6 +744,7 @@ CROSSED: per request
    crate, "one trait per concept, named for its directory, its methods the ones its callers ask for"; `Lower` keeps its
    three methods.** The other way: split `Lower` into `Lower`, `Logical` and `Judge` concepts, each with a service and an
    environment, and validate's factory bound changes to `Judge`.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): checklist A2 now reads, for a domain crate, "one trait per concept, named for its directory, its methods the ones its callers ask for"; `Lower` keeps its three methods (`lower`, `logical`, `judge`).
 
 ## 11. Not checked
 - (ADV) Needs other sheets (adversarial-review.md, "Needs other sheets"). **operators:** `OperatorCall::inputs` and a

@@ -436,7 +436,7 @@ rows V13, V26, V41, V63, V64, V67 (corpus' part) and V75 FIXED.
 - `src/inbound.rs`, `src/inbound/use_cases.rs`, `src/inbound/use_cases/corpus.rs` (`pub mod interface; #[cfg(any(test, feature = "fixtures"))] pub mod fixtures;`) [changed: RECONCILE 29 Nov: the two mod lines written as code, so D2 reads them],
   `src/inbound/use_cases/corpus/interface.rs` (`CorpusUseCase`), `src/inbound/use_cases/corpus/fixtures.rs` (`pub mod contract;`),
   `src/inbound/use_cases/corpus/fixtures/contract.rs` (`check`: the contract cases beside the use case, read by `use-case-methods` as a contract use case).
-- `src/outbound.rs`, `src/outbound/corpus.rs` (`pub mod types; pub mod errors; pub mod factory; pub mod adapters; #[cfg(any(test, feature = "fixtures"))] pub mod fixtures;`) [changed: RECONCILE 29 Nov: its mod lines written as code; no interface: the adapters answer the use case, the shape cache decision 14.8 and this crate's review item 7 ask the owner to rule on (WAITING 14.8)], `src/outbound/corpus/types.rs` (`CorpusEntry`, `CorpusFile`, `CorpusInput`, `CorpusInventory`,
+- `src/outbound.rs`, `src/outbound/corpus.rs` (`pub mod types; pub mod errors; pub mod factory; pub mod adapters; #[cfg(any(test, feature = "fixtures"))] pub mod fixtures;`) [changed: RECONCILE 29 Nov: its mod lines written as code; no interface: the adapters answer the use case, the shape cache decision 14.8 and this crate's review item 7 ask the owner to rule on (DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 14.8)], `src/outbound/corpus/types.rs` (`CorpusEntry`, `CorpusFile`, `CorpusInput`, `CorpusInventory`,
   `CorpusListing`, `ExecutablePermission`, `FileIdentity`, `DeviceNumber`, `InodeNumber`, `FileOrigin`, `FileSize`, `FileVersion`, `InputReadFailure`,
   `Nanoseconds`, `PathStat`, `SkippedDirectories`, `Stamp`, `StampedEntry`), behaviour value `corpus/types/file_bytes.rs` +
   `file_bytes/value.rs` + `file_bytes/value_test.rs` (`FileBytes`), `corpus/errors.rs` (`CorpusError`), `corpus/factory.rs` (`ignore`, `memory`),
@@ -637,6 +637,7 @@ corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/co
    case with its contract beside it (drafted). (B) five one-method use cases built by one factory each over a shared inner value.
    **My pick: A**: it moves build 139's one authority as it is; B adds four traits and a sharing scheme no caller asks for.
    Outbound/cache (three calls) is in the same shape.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): one use case `CorpusUseCase` keeps its five calls, with its contract beside it; checklist A2 now allows several methods per use case.
 
 ## 11. Not checked
 - **The syscall arithmetic.** [ADV] With no stat in a listed inventory, the draft's stats are the tip's by construction
@@ -682,4 +683,4 @@ corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/co
 
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
-- tm-entries.md: `crate-corpus` drops "and path globs"; tm-violations.md's corpus row is "present". perf-gains rows 10, 50, 51 name `CorpusUseCase::read` (through `ryo_lint::CorpusPort`) and `Stamp.origin`'s `FileOrigin::Disk { identity }`. execute's tests.tsv carries the counting test of build 139's `versions` grouping (item 3). benchmarks' sheet: `ignore(root, beside, skipped)`, `inventory(listing)`, `FileVersion.bytes: FileBytes`. mechanisms.md M35 aligned (the memo here, the `FileProject` bridge execute's). Section 5t's two module files now list their mod lines as code. WAITING 14.8 (the adapters answering this crate's own use case, item 7) and 15.7.
+- tm-entries.md: `crate-corpus` drops "and path globs"; tm-violations.md's corpus row is "present". perf-gains rows 10, 50, 51 name `CorpusUseCase::read` (through `ryo_lint::CorpusPort`) and `Stamp.origin`'s `FileOrigin::Disk { identity }`. execute's tests.tsv carries the counting test of build 139's `versions` grouping (item 3). benchmarks' sheet: `ignore(root, beside, skipped)`, `inventory(listing)`, `FileVersion.bytes: FileBytes`. mechanisms.md M35 aligned (the memo here, the `FileProject` bridge execute's). Section 5t's two module files now list their mod lines as code. DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 14.8 (the adapters answering this crate's own use case, item 7) and 15.7.

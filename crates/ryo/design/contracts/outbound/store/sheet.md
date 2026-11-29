@@ -701,6 +701,7 @@ What we get with the pick: build 139's mechanism moved whole: the cache and its 
 **My pick:** the store translates; execute hands it the file's map once per file through one table-listing call, e.g.
 `Tables::write_filled(&mut self, &Self::Prepared, ryo_table::RowCount, &ryo_table::WordMap) -> Self::Writer`, with `WordMap` an
 opaque table value made by execute from the file's `Dictionary` and the worker's. Needs table, execute and symbols (review.md).
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the store translates, as `fact_view` does today: execute builds the file's `ryo_table::WordMap` from the file's `Dictionary` and the worker's (`Dictionary::base`, `FrozenDictionary::same`, as packet.rs:104-120) and hands it once per file through the table listing's one call `Tables::write_filled(&mut self, &Self::Prepared, RowCount, &WordMap) -> Self::Writer` (through `FileBuffers::write_filled`); answers' Symbol cells are then the run's words, decoded through `ScanScratch::symbols`.
 
 ## 11. Not checked
 - The spike: not run (`domain/table/spike.md` absent). Every `impl ryo_table::*` line is UNPROVEN; whether per-cell
@@ -742,4 +743,4 @@ opaque table value made by execute from the file's `Dictionary` and the worker's
 
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
-- `renumber` takes `ryo_table::FileRenumbering`, `WordRenumbering` (item 1). moves.tsv claims answer.rs 1-58, 101-198, 232-260, 268-341 (`answer_rows/value.rs`) and population.rs 374-571 (`population/value.rs`), 572-673 (`carried_block/value.rs`); execute's, symbols' and project's rows cite them (item 3). tests.tsv runs the table's `store_factory/fixtures/contract.rs` cases over `Stores` (table's item 1). perf-gains.tsv row 9 names `StoreFactory::worker(WorkerShare)`. Section 5's `lend` lines are the record (M4). WAITING 13.8 (the word map).
+- `renumber` takes `ryo_table::FileRenumbering`, `WordRenumbering` (item 1). moves.tsv claims answer.rs 1-58, 101-198, 232-260, 268-341 (`answer_rows/value.rs`) and population.rs 374-571 (`population/value.rs`), 572-673 (`carried_block/value.rs`); execute's, symbols' and project's rows cite them (item 3). tests.tsv runs the table's `store_factory/fixtures/contract.rs` cases over `Stores` (table's item 1). perf-gains.tsv row 9 names `StoreFactory::worker(WorkerShare)`. Section 5's `lend` lines are the record (M4). DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 13.8 (the word map).

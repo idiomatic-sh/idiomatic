@@ -67,7 +67,7 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory  [new:
 # ryo_scheduler::{WorkerCount, WorkersAsked, SchedulerPort, outbound::scheduler::factory::rayon}   outbound/scheduler (one pool, `Arc<dyn SchedulerPort>`)
 #   with `ryo_scheduler::inbound::use_cases::workers_to_start::{interface::WorkersToStartUseCase, use_case::WorkersToStartUseCaseImpl}`
 #   [changed: REVIEW 29 Nov: K1, K2: was the free `workers_to_start`, which scheduler's REVIEW 29 Nov made a use case over the machine's count at `new`]
-# ryo_cache::{CacheDirectory, outbound::cache::factory::discard}            outbound/cache (`query run` keeps nothing)
+# ryo_cache::{CacheDirectory, outbound::cache::factory::discard}            outbound/cache (`query run` keeps nothing; PICKS 29 Nov, pick 5: handed straight to `LintPorts.cache` as the cache's own `CachePort`)
 # ryo_store::{Stores, Store}                                                  outbound/store (`Stores::new()` handed to the scan's and the cross-file's `new`, DI 28 Nov; no `worker` call here)
 # ryo_lint::{inbound::use_cases::lint::{interface::LintUseCase, use_case::{LintUseCaseImpl, LintPorts}}, LoadPort, PopulationPort, RefusalPort, Refusal,
 #            outbound::{load::factory::programs, population::factory::project, memory::factory::sysinfo},

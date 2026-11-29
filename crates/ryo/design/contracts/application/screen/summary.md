@@ -12,7 +12,6 @@ still prepared on every worker (as build 139 does; sharing one is a later perf s
 
 ## The public API
 
-
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
 
 Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
@@ -116,14 +115,12 @@ Private now: 13 lines leave the public surface, among them those this page showe
 6. May crates in the same layer import each other when there's no loop (`execute` calls `screen`)? **Yes**, written
    into the plan's import rules.
    Accepted 29 Nov (owner: accept all picks for now): same-layer imports are allowed when there is no loop (`execute` calls `screen`), written into the plan's import rules.
-
-### Open (REVIEW 29 Nov)
-
 7. How do the screen's own words reach a worker's dictionary? **`prepare_screens` writes them into the worker's dictionary
    it is lent**, as build 139 does and as programs' binding and operators' preparation now do. The other way, a frozen
    word list that execute builds the dictionary from, no longer fits, because the binding needs the dictionary first.
    It means one owner-approved exception to "no call takes a dictionary", for the per-worker preparations.
-   REVIEW 29 Nov: open; the listing is drafted to the pick.
+   REVIEW 29 Nov: the listing was drafted to the pick.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): `prepare_screens` writes the screen's own words into the worker's dictionary it is lent, as build 139 does; the lend is PATTERN.md section 7's "lent within one call, never kept" (pick 1), no further exception.
 
 ## Callers to update
 

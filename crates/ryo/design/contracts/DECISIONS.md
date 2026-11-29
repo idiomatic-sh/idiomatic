@@ -1,11 +1,11 @@
 # Every decision, and its state
 
-One section per crate, copied from its one-page summary. My pick is in bold. Owner, 29 Nov: "Accept all picks for now is good": every pick is accepted and applied on the sheets, summaries and work orders, marked "Accepted 29 Nov (owner: accept all picks for now)". An item marked "Made 28 Nov (owner: make it now)" was already applied; one marked "Measured at the gate" is a check on the built code, not a choice. Each entry starts with its state in brackets; the State section lists any decision still open. To change a pick, say so by crate and number.
+One section per crate, copied from its one-page summary. My pick is in bold. Owner, 29 Nov: "Accept all picks for now is good": every pick is accepted and applied on the sheets, summaries and work orders, marked "Accepted 29 Nov (owner: accept all picks for now)". An item marked "Made 28 Nov (owner: make it now)" was already applied; one marked "Measured at the gate" is a check on the built code, not a choice. Each entry starts with its state in brackets; the State section lists any decision still open. To change a pick, say so by crate and number. PICKS 29 Nov (owner, on PENDING.md's fourteen picks: "sure whatever those look fine"): the last 19 open decisions are accepted and applied, marked "Accepted 29 Nov (owner: "sure whatever those look fine")" (operators 5.10 then "that should be DI'd in", language 12.11 then "more types should make you move faster").
 
 ## State
 
-182 decisions: 110 accepted, 32 made, 14 settled, 1 precondition, 6 measured, 19 open.
-Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8, 14.9, 15.7, 17.9, 20.8, 20.9, 21.9.
+182 decisions: 129 accepted, 32 made, 14 settled, 1 precondition, 6 measured, 0 open.
+Open: none.
 
 ## 1. domain/table
 
@@ -63,10 +63,11 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
    dictionary of only the texts the kept findings name**: no lock, and memory does not grow with the workspace.
    Accepted 29 Nov (owner: accept all picks for now): kept findings carry a small frozen dictionary of only the texts they name; no lock-guarded store written while workers run.
    [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M2): kept findings carry build 139's answer words, `answer::Words` behind its lock, filled as each row is typed (`answer.rs:16-22`, `:268-277`, `:326-329`), inside the store's packed answer rows (execute decision 5); a small frozen dictionary is a later perf iteration. The pick above is withdrawn.]
-6. [open] The private layout of both values. Build 139 has two (the run's `Rc` texts, which cannot cross threads, and the
+6. [accepted] The private layout of both values. Build 139 has two (the run's `Rc` texts, which cannot cross threads, and the
    language's word set, each text stored twice); the work order takes the parked one-buffer form, with the run's hash and
    its one probe. **Keep the parked form**: same lookups as build 139, fewer allocations, and the gate judges it.
    [new: REVIEW 29 Nov: owner question]
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the parked one-buffer form for both values, with the run's hash and its one probe; same lookups as build 139, fewer allocations; the gate judges it.
 
 ## 4. domain/relations
 
@@ -110,8 +111,10 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
    its readers**, so nothing aliases the store.
    Accepted 29 Nov (owner: sure.): handles, readers made by the run.
    [changed: REVIEW 29 Nov: C2: `fill` takes the buffers that hold the store, not the store]
-9. [open] (REVIEW 29 Nov, open) The step ledger opens and writes its file from this domain crate. **Hand the lines back and let the SDK edge write them** (`flush -> LedgerLines`, `configure` without a path): no I/O in the domain, the ledger otherwise as build 139's.
-10. [open] (REVIEW 29 Nov, open) `FileBuffers::store` lends the worker's store to the buffers' owner (execute's scratch, every fill). **Keep the one lend and exempt it in C2**: forwarding each store call through `FileBuffers` would only rename the store.
+9. [accepted] (REVIEW 29 Nov) The step ledger opens and writes its file from this domain crate. **Hand the lines back and let the SDK edge write them** (`flush -> LedgerLines`, `configure` without a path): no I/O in the domain, the ledger otherwise as build 139's.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the step ledger hands its lines back: `Profile::open(&self)` with no path and `Profile::flush(&self) -> LedgerLines`; lint returns each round's lines (`LintRound.ledger`) and the SDK edge writes them to the ledger file; no I/O in the domain; the ledger otherwise as build 139's.
+10. [accepted] (REVIEW 29 Nov) `FileBuffers::store` lends the worker's store to the buffers' owner (execute's scratch, every fill). **Keep the one lend and exempt it in C2**: forwarding each store call through `FileBuffers` would only rename the store.
+   Accepted 29 Nov (owner: "sure whatever those look fine"; then "that should be DI'd in"): no exemption: the worker's store enters operators only through the injected `StoreFactory`; `FileBuffers` owns it privately (`store` is pub(crate), reached by `run` inside the crate), and the callers go through the buffers' calls that do the work (`prepare`, `write`, `read`, `answers`, `pack`, `population`, `release`); no public method takes or returns the store, and check-di.py passes with no exemption.
 
 ## 6. domain/ryoql
 
@@ -123,7 +126,7 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
    that is empty when absent: two calls, `check(query)` and `check_parsed(query, &modules)`.**
    Accepted 29 Nov (owner: accept all picks for now): `read_root` is kept, and modules already parsed are a second call: `Check::check(QueryRequest)` parses the query's modules itself, `Check::check_parsed(QueryRequest, &ParsedModules)` reads only the root and takes the parsed modules; `QueryRequest` loses its `modules` field.
 5. [settled] Who owns a request's declared inputs. Settled in the review round: **`HostedRelation` is relations'; `BoundObservationInput` and `ObservationName` are this crate's**.
-6. [open] **File length.** The work order moves the tip's eight front modules (about 1,860 lines without tests) into one
+6. [accepted] **File length.** The work order moves the tip's eight front modules (about 1,860 lines without tests) into one
    `check/service.rs`, the winnow parser and the grammar's operation shapes (1,160 + 353 lines) into `syntax/service.rs`, two
    constants files (376 + 291) into `syntax/constants.rs`, and the whole written vocabulary (about 750 lines) into
    `syntax/types.rs`. Each is over the file-length rule (D4; the tip's 1,160-line parser is already over it, under a lock). The
@@ -135,11 +138,13 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
    concepts re-exported flat, so no file is over the rule and no public item changes (only the module path in each api.txt line,
    which listing-diff.py normalises).** Until you answer, the work order
    builds to the files as drafted.
-7. [open] **A2 for a domain interface.** The checklist asks one method per use case; `Parse` has two, `Check` three, as the code does
+   Accepted 29 Nov (owner: "sure whatever those look fine"): each tip module becomes a crate-private sibling concept named for it (`binding/`, `checking/`, `expanding/`, `linking/`, `remapping/`, `rooting/`, `validation/`, `observation_inputs/`, `operation_shapes/`; the parser's parts `program_text/`, `program_line/`, `conditions/`), its `interface.rs` one `pub(crate)` trait, its code moved verbatim into `service.rs`; the vocabulary split by its three tip modules (`program`, `query_syntax`, `query_tokens`) re-exported flat; no file over the length rule, no public item changed.
+7. [accepted] **A2 for a domain interface.** The checklist asks one method per use case; `Parse` has two, `Check` three, as the code does
    it and as you accepted (decision 4 made `check_parsed` a second call). Tastemaker's `use-case-methods` admits several methods
    beside a `fixtures/contract.rs`, and V34 says the rule does not reach a domain crate. **Pick: keep both as they are, each
    with its contract (`parse/fixtures/contract.rs`, `check/fixtures/contract.rs`, now drafted), and read A2 for domain crates
    as use-case-methods reads it.**
+   Accepted 29 Nov (owner: "sure whatever those look fine"): `Parse` keeps two methods and `Check` three, each with its contract (`parse/fixtures/contract.rs`, `check/fixtures/contract.rs`); checklist A2 now reads several methods per use case, one trait per concept for a domain crate.
 
 ## 7. domain/plan
 
@@ -160,7 +165,7 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
 7. [accepted] The computed-column stop (design-ryoql-lowering.md A): **type computed columns and keep checking**; up to 694 mutant
    oracle rows change from accepted to refused.
    Accepted 29 Nov (owner: accept all picks for now): computed columns are typed and checking continues (design A); up to 694 mutant oracle rows change from accepted to refused.
-8. [open] **Review check A2 for a domain concept.** Example: `Lower` (`src/lower/interface.rs`) has three methods, `lower`,
+8. [accepted] **Review check A2 for a domain concept.** Example: `Lower` (`src/lower/interface.rs`) has three methods, `lower`,
    `logical` and `judge`, with three callers (programs at load, programs' binding per worker, validate per query).
    REVIEW-CHECKLIST.md A2 reads "each use case is one trait with one method named like it"; PATTERN.md section 2 lets a
    domain concept's one interface hold several methods, and Tastemaker's `use-case-methods` reaches nu-hex use cases only
@@ -169,6 +174,7 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
    **Recommend: A2 reads, for a domain crate, "one trait per concept, named for its directory, its methods the ones its
    callers ask for"; `Lower` keeps its three methods.** The other way: split `Lower` into `Lower`, `Logical` and `Judge`
    concepts, each with a service and environment, and validate's factory bound changes to `Judge`.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): checklist A2 now reads, for a domain crate, "one trait per concept, named for its directory, its methods the ones its callers ask for"; `Lower` keeps its three methods (`lower`, `logical`, `judge`).
 
 ## 8. domain/programs
 
@@ -201,9 +207,10 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
 9. [accepted] Four tests whose code has no caller: **restate them** over the load and the fill contract; the builder reports any whose
    behaviour no longer exists.
    Accepted 29 Nov (owner: sure.): restate them.
-10. [open] `bind` interns into the worker's dictionary, which execute owns: take it as an argument (`&mut impl Intern`), the
+10. [accepted] `bind` interns into the worker's dictionary, which execute owns: take it as an argument (`&mut impl Intern`), the
     exception operators' `prepare` already has, or have execute intern the words itself? **As an argument, and write the
     exception into PATTERN.md section 7**; the other way splits the binding code over two crates, which M8 rules out.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): `bind` takes the worker's dictionary as an argument (`&mut impl Intern`), lent within the one call and never kept; PATTERN.md section 7 says so (pick 1).
 
 ## 9. application/screen
 
@@ -223,11 +230,12 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
 6. [accepted] May crates in the same layer import each other when there's no loop (`execute` calls `screen`)? **Yes**, written
    into the plan's import rules.
    Accepted 29 Nov (owner: accept all picks for now): same-layer imports are allowed when there is no loop (`execute` calls `screen`), written into the plan's import rules.
-7. [open] How do the screen's own words reach a worker's dictionary? **`prepare_screens` writes them into the worker's dictionary
+7. [accepted] How do the screen's own words reach a worker's dictionary? **`prepare_screens` writes them into the worker's dictionary
    it is lent**, as build 139 does and as programs' binding and operators' preparation now do. The other way, a frozen
    word list that execute builds the dictionary from, no longer fits, because the binding needs the dictionary first.
    It means one owner-approved exception to "no call takes a dictionary", for the per-worker preparations.
-   REVIEW 29 Nov: open; the listing is drafted to the pick.
+   REVIEW 29 Nov: the listing was drafted to the pick.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): `prepare_screens` writes the screen's own words into the worker's dictionary it is lent, as build 139 does; the lend is PATTERN.md section 7's "lent within one call, never kept" (pick 1), no further exception.
 
 ## 10. application/execute
 
@@ -267,9 +275,10 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
    mutably beside the store**, as build 139 does.
    Accepted 29 Nov (owner: sure.): the dictionary is lent mutably.
    [changed: REVIEW 29 Nov: C2: still lent mutably, now by `open` to lint's `HostTables::fill`, beside a store writer; `ScratchParts` (which handed out the store) goes]
-14. [open] A port execute calls (`HostTables`, `ProjectTables`) is lent the worker's dictionary and a store writer, as the
+14. [accepted] A port execute calls (`HostTables`, `ProjectTables`) is lent the worker's dictionary and a store writer, as the
    language's fill is; the pattern's rule says no method takes a dictionary as an argument. **Lend them, as build 139 writes
-   into the worker's run, and say so in the pattern.** Open (REVIEW 29 Nov).
+   into the worker's run, and say so in the pattern.**
+   Accepted 29 Nov (owner: "sure whatever those look fine"): execute lends `HostTables::fill` and `ProjectTables::file_tables` the worker's dictionary and the store writers for one call, as build 139 writes into the worker's run; PATTERN.md section 7: lent within one call, never kept (pick 1).
 
 ## 11. application/project
 
@@ -299,10 +308,11 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
    [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M17): `Reuse` is carried: a node result seeded from the reuse memo (`session.rs:205-221`) through operators' `FileBuffers::seed`; dropping it is a later perf iteration. The pick above is withdrawn.]
 10. [accepted] Files a cross-file rule could not read were reported once per call. **Per request**, so each report says its own.
    Accepted 29 Nov (owner: sure.): per request.
-11. [open] Where the project's own facts are kept between files. Today they sit in a plain list per file, outside the memory pool
+11. [accepted] Where the project's own facts are kept between files. Today they sit in a plain list per file, outside the memory pool
    for tables, which the "hot data stays in the store" rule refuses. **Keep them in the pool**, packed once per file, so
    each file's share is read from there (this changes four public lines here and the callers in lint, the SDK and the
    command line). The other way: keep today's plain list and exempt this one folder from the rule.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): A: the store holds them: `ProjectPopulationUseCaseImpl<P, F>::new(language, profile, stores)` opens a store for the read, the language fills it through `RowWriter`, each relation is packed once per file (`Tables::pack`), and `ProjectPopulation<'a, S::Packed>` holds the blocks; `file_tables` writes each file's share into the lent writers by reading the block in place (build 139's `slice`), so execute's `ProjectTables` signature is unchanged; lint holds `Arc<dyn ProjectPopulationUseCase<S>>` directly and lends the population to the cross-file run as `&dyn ProjectTables`.
 
 ## 12. outbound/language
 
@@ -327,10 +337,11 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
 10. [accepted] The language reads the project from a value the engine could not build. **Give it the tip's fields** in the language's
    own words.
    Accepted 29 Nov (owner: sure.): the tip's fields.
-11. [open] The test kit (`ryo_language::contract`, test-only) is about 60 items the nine languages write, full of plain numbers, text and
+11. [accepted] The test kit (`ryo_language::contract`, test-only) is about 60 items the nine languages write, full of plain numbers, text and
    `Option` (`node(3)`, `name("x")`, `Fixtures { shape: Option<Shape>, .. }`). Listing them as they are breaks the no-plain-types
    check, which has no test-only exception, while Tastemaker's rules exempt test fixtures. **List them as the tip has them and give
-   the check the fixtures exception Tastemaker has** (or rename about 25 kit types across the nine). Open (REVIEW 29 Nov).
+   the check the fixtures exception Tastemaker has** (or rename about 25 kit types across the nine).
+   Accepted 29 Nov (owner: "sure whatever those look fine"; then "more types should make you move faster"): every kit type named, no test-only exception: the kit (`ryo_language::contract`) is listed in api.txt behind `fixtures`, one line per item as the tip has it otherwise, with each primitive and `Option` given a named type (`NodePlace`, `ExpectedName`, `ExpectedReason`, `ExpectedPath`, `ExpectedSpan`, `ExpectedFlag`, `WalkSource`, `FixtureShape`, `FixtureOracle`, `CollectedWord`, ..; the tip's `Cell`, `Count`, `Shape`, `Point`, `Text` renamed `Expected*` where another listing defines the name); the nine languages' call sites follow languages sheet 5v; check-plain.py is unchanged.
 
 ## 13. outbound/store
 
@@ -353,7 +364,7 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
    +0.2% on fastapi and dagster against build 139** (variant C ran: -0.068% / -0.294%, marked invalid by its noise
    bound), with `pack`/`renumber` inside the same image (RECONCILE 29 Nov, table's REVIEW 29 Nov item 1: `lend` is gone, M4).
    [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): with `pack` (build 139's `World::carry`), `renumber`, `answers` and `column_into` inside the same image; no `lend`. The pick above is withdrawn.] [changed: REMOVED 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"; mechanisms.md M6 REMOVED): no `column_into` in the image; the keyed antijoin's keys are read by cursor]
-8. [open] **How a file's word map reaches the store's translation.** Decision 5's MOVE line keeps build 139's translation in the
+8. [accepted] **How a file's word map reaches the store's translation.** Decision 5's MOVE line keeps build 139's translation in the
    store: a lent Symbol column is read through the word cache, once per column (`fact_view.rs:25`, `Column::Words(&[CellWord],
    &[u32], &FxHashMap<u32,u32>, u32)`: the cells, the base words' run ids, the file's own words' run ids, the base count; perf
    row 39, django 16.29 -> 13.93 CPU-s). No listing line hands those maps to the store: `TableFill` has only `take` and
@@ -363,6 +374,7 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
    RowCount, &ryo_table::WordMap) -> Self::Writer`, `WordMap` an opaque table value made by execute from the file's `Dictionary`
    and the worker's (as `packet.rs:104-120` makes it). Why: the cache and its one-pass translation stay where build 139 reads
    lent columns, behind the cursor; nothing is copied out. Needs table, execute and symbols (review.md).
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the store translates, as `fact_view` does today: execute builds the file's `ryo_table::WordMap` from the file's `Dictionary` and the worker's (`Dictionary::base`, `FrozenDictionary::same`, as packet.rs:104-120) and hands it once per file through the table listing's one call `Tables::write_filled(&mut self, &Self::Prepared, RowCount, &WordMap) -> Self::Writer` (through `FileBuffers::write_filled`); answers' Symbol cells are then the run's words, decoded through `ScanScratch::symbols`.
 
 ## 14. outbound/cache
 
@@ -386,17 +398,19 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
    Accepted 29 Nov (owner: sure.): they go with it.
    REVIEW 29 Nov: an eleventh joins them, the old store's stamp test (both of a file's times before the run started): it was
    pointed at a stamp rule no work order carries, since the small store hashes every file and keeps no stamp.
-8. [open] Where are the cache's three calls (keeps, read, keep) declared? Today the cache offers them as a use case and `lint`
+8. [accepted] Where are the cache's three calls (keeps, read, keep) declared? Today the cache offers them as a use case and `lint`
    declares the same three again with an adapter in between; inside the cache that makes its stores implement an
    inbound trait, which the hex layering forbids, and the use case has no body, test or scenario of its own. Options: the
    cache declares one port and `lint` uses it directly (as the scheduler does); or keep the use case and add a third
    copy of the trait to satisfy the layers; or a rule exception. **The cache declares the port, `lint` uses it** (one
    trait in place of two, no forwarding adapter; changes lint, the SDK, the command line and the probe; corpus has the
    same shape).
-9. [open] The key maker and the record writer and reader are public because `lint` needs them to make keys and write
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the cache declares one port, `ryo_cache::outbound::cache::interface::CachePort` (keeps, read, keep), under PORTS; lint holds it as `Arc<dyn CachePort>` directly, as it holds the scheduler's; lint's `CachePort` and its forwarding adapter go, and the edges compose cache's factories straight into `LintPorts.cache`.
+9. [accepted] The key maker and the record writer and reader are public because `lint` needs them to make keys and write
    records, but no use-case call names them, and the checklist (A2) allows only what the calls reach. **Count the one
    builder and reader of a reachable type as reachable, and keep them public** (otherwise `lint` hashes and frames on
    its own: the frame defined twice).
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the key maker and the record writer and reader stay public: checklist A2 counts the one builder and reader of a reachable type as reachable, so `lint` neither hashes nor frames on its own.
 
 ## 15. outbound/corpus
 
@@ -416,10 +430,11 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
 6. [accepted] One corpus value per root per call, with the listing passed to `inventory`, rather than one per request? **One per
    root per call**: requests over one root share reads and disk lookups, as today.
    Accepted 29 Nov (owner: accept all picks for now): one corpus value per root per call, the listing passed to `inventory`.
-7. [open] One use case with five calls, or five use cases of one call each? The review checklist says one call per use case;
+7. [accepted] One use case with five calls, or five use cases of one call each? The review checklist says one call per use case;
    Tastemaker allows several when the use case's contract cases sit beside it, as they now do. The five calls share one
    memo and one value per root per call, as build 139's one `Environment` does. **My pick: keep one use case with its
    contract beside it**; five would need four more traits and a way to share the value that no caller asks for.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): one use case `CorpusUseCase` keeps its five calls, with its contract beside it; checklist A2 now allows several methods per use case.
 
 ## 16. outbound/scheduler
 
@@ -476,9 +491,10 @@ Open: 3.6, 5.9, 5.10, 6.6, 6.7, 7.8, 8.10, 9.7, 10.14, 11.11, 12.11, 13.8, 14.8,
 8. [accepted] Main's report also carried per-call work counts, rows per feature, cross-file hand-overs and project dependencies; nothing
    fills them at the tip. **Drop all four.**
    Accepted 29 Nov (owner: sure.): drop all four; the code behind them stays behind.
-9. [open] The report names `rows`, `columns` (query run's table, a finding's columns, a host's rows) and `Slot` (a value or
+9. [accepted] The report names `rows`, `columns` (query run's table, a finding's columns, a host's rows) and `Slot` (a value or
    nothing) read like the layout words the review checklist bans (B5). They are the SDK's names for what users see, not
    how memory is laid out. **Keep the names; the layout rule is about storage.**
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the report keeps `rows`, `columns` and `Slot`: they are lint's report words for what users see, not a memory layout; checklist B5 is about storage.
 
 ## 18. inbound/validate
 
@@ -525,14 +541,16 @@ Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the 
    without lower names such as `RuleId`. **Widen the rule: an edge may also re-export the types an inbound request or
    report names.**
    Accepted 29 Nov (owner: accept all picks for now): the rule is widened: an edge may also re-export the types an inbound request or report names.
-8. [open] (REVIEW 29 Nov, open) Do the five `ryo::languages` names stay a resource of their own, or join `ryo::linter` beside
+8. [accepted] (REVIEW 29 Nov) Do the five `ryo::languages` names stay a resource of their own, or join `ryo::linter` beside
    `Languages`? A file of only re-exports is what Tastemaker's `hollow-artifacts` refuses, so the build's `tm check`
    cannot pass as drafted. **Fold them into `ryo::linter`**: one file fewer; every caller already rewrites these paths.
    Cost: today's `ryo::languages::*` paths change.
-9. [open] (REVIEW 29 Nov, open) The review's A2 says each use case is one trait with one method. The SDK's are entry functions
+   Accepted 29 Nov (owner: "sure whatever those look fine"): fold them into `ryo::linter`: the five names are re-exported there beside `Languages`; `src/resources/languages.rs` goes, so `hollow-artifacts` has nothing to refuse; today's `ryo::languages::*` paths change.
+9. [accepted] (REVIEW 29 Nov) The review's A2 says each use case is one trait with one method. The SDK's are entry functions
    (`Linter::new`, `Linter::lint`, `query::run`, `query::validate`), as its Tastemaker spec places them and as you set on
    24 Nov ("new" and "lint"). **A2 reads "entry" for an edge**; making them traits would make every user import a trait
    to call `lint`.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): checklist A2 reads "entry" for an edge: the SDK's use cases are plain functions (`Linter::new`, `Linter::lint`, `query::run`, `query::validate`), as its Tastemaker spec places them; no trait to import.
 
 ## 21. edges/cli
 
@@ -545,6 +563,7 @@ Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the 
    new spec version for all three command lines? The review says cut; I said keep. **You decide.** The progress line's
    two named cases (above, in place of "maybe a layer") need that new spec version too.
    Accepted 29 Nov (owner: accept all picks for now): keep the surface the cli spec writes (the sheet's own pick: no new `idiomatic.arch/cli` version for this build).
+   [changed: PICKS 29 Nov: pick 10 (cli 21.9): Ryo's command line is checked against `idiomatic.arch/cli` 0.14.0: superseded by decision 9 (cli spec 0.14.0)]
 4. [accepted] One language list in place of three generated ones. **One list.**
    Accepted 29 Nov (owner: accept all picks for now): one language list.
 5. [made] The replay suite (61 tests) proves lint through the SDK, not the command line. Made 28 Nov (owner: make it now): **keep it
@@ -556,13 +575,14 @@ Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the 
    Accepted 29 Nov (owner: sure.): kept.
 8. [accepted] The smoke tests run only at release, as the command line's spec places them. **Release-only.**
    Accepted 29 Nov (owner: sure.): release-only.
-9. [open] Which version of the shared command-line spec Ryo's command line is checked against. The spec's current version
+9. [accepted] Which version of the shared command-line spec Ryo's command line is checked against. The spec's current version
    writes each file whole: a progress layer that is "maybe a layer" (`Option`), an exit code as a bare `u8`, a dry run
    as a bare `bool`, and every item public. This listing follows your later rules instead (no `Option`, no bare types
    even in the command line, only the use cases public), so under the current version Tastemaker fails it, and
    decision 3's accepted "no new spec version" cannot hold beside them. **Recommend: a new version (0.14.0) whose
    templates write this listing's shapes, used by Ryo alone; Tastemaker's and Asymptote's command lines keep theirs
    until they move. Decision 3 then reads "superseded by decision 9".**
+   Accepted 29 Nov (owner: "sure whatever those look fine"): a new version, `idiomatic.arch/cli` 0.14.0, whose templates write this listing's shapes (`ProgressLine { Drawn, Silent }`, `ExitStatus`, `DryRun`, `RemedyText`, `EventName`, Ryo's typed `Edge`, every item but `resources::{command, run}` `pub(crate)`), locked by Ryo's `tastemaker.lock` alone (tm-entries.md section 4); Tastemaker's and Asymptote's command lines keep 0.13.0 until they move. Decision 3 now reads "superseded by decision 9".
 
 ## 22. languages
 
@@ -598,6 +618,7 @@ Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the 
    **Restore both**, with `profile_tools` as the one Linux adapter.
    [changed: REVIEW 29 Nov: I1: for your audit] As built: main's port and its own Linux adapter come back as they were (jemalloc heap dumps and perf), used by the three linters' profile step as on main; `profile_tools` (heaptrack, perf, Callgrind) stays the collector's `profile` command's library. It cannot be the port's adapter without changing what the port measures (sheet 10.4). **Recommend: keep this reading.** The other way is a new port over `profile_tools`, which is a redesign.
    Accepted 29 Nov (owner: accept all picks for now): `ProfileUseCase` and `ProfileToolsPort` are restored, `profile_tools` the one Linux adapter.
+   Accepted 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 12): as main had it: main's `ProfileToolsPort`, its `ProfileUseCase` and its own `linux` adapter (jeprof, perf) come back as they were, called by the three linters' `composition/profile.rs`; `profile_tools` stays the collector's `profile` library (tools/profile_tools, crate `crate-profile-tools`) and implements no port.
 5. [precondition] Repair the gate before the build, as one batch (review B9): **a precondition, not a pick**: retire G1 and G3, fix the rest with one planted failure each, copy the build-139 images, re-take build 139's cells.
 6. [accepted] Three tests fail at build 139 (the harness's `measure_corpus`, the Ruff bench's two `succeeds`). **Fix all three
    before the build; if one's behaviour is gone on purpose, you rule on it by name and the test changes, never

@@ -12,7 +12,6 @@ Core's old `LintUseCase` trait (541 lines with its types) has no implementor; th
 
 ## The public API
 
-
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
 
 Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
@@ -25,7 +24,7 @@ Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY c
 // memory budget is given when the rows use case is built, not per call.
 pub trait LintUseCase: Send + Sync {
     /// Once per call: many requests in, one result per request out, in request order.
-    fn lint(&self, requests: Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>;
+    fn lint(&self, requests: Vec<LintRequest>) -> LintRound;   // PICKS 29 Nov, pick 7: LintRound { reports: Vec<Result<LintReport, LintError>>, ledger: LedgerLines }
 }
 pub trait RowsUseCase: Send + Sync {
     /// Once per `query run`: run the queries over a folder and answer the finished table, held to a memory budget.
@@ -52,11 +51,8 @@ pub trait MemoryPort: Send + Sync {
     fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError>;
 }
 // Added by the surface pass (bead .115): in api.txt, not shown on this page before.
-pub trait CachePort: Send + Sync {
-    fn keep(&self, &ryo_cache::Kept) -> Result<(), ryo_cache::CacheError>;
-    fn keeps(&self) -> ryo_cache::CacheKeeping;
-    fn read(&self) -> Result<ryo_cache::Kept, ryo_cache::CacheError>;
-}
+// PICKS 29 Nov: pick 5: no `CachePort` here: lint holds the cache's own `ryo_cache::..::CachePort`; pick 4: no `PopulationPort`:
+// lint holds `Arc<dyn ryo_cross_file::..::ProjectPopulationUseCase<S>>`; pick 7: `lint` answers `LintRound { reports, ledger }`.
 pub trait CorpusPort: Send + Sync {
     fn inventory(&self, ryo_corpus::CorpusListing) -> Result<ryo_corpus::CorpusInventory, ryo_corpus::CorpusError>;
     fn observe_entry(&self, ryo_language::SourcePath<'_>) -> ryo_language::ObservedEntryState;
@@ -94,8 +90,6 @@ pub fn print_measurement();   // benchmark builds only: prints the `CHECK_SESSIO
 pub fn memory::factory::sysinfo(MemoryBudget) -> impl MemoryPort;
 pub fn load::factory::programs<L: ryo_programs::Load + 'static>(L) -> impl LoadPort;
 pub fn screens::factory::screen(Box<dyn ryo_screen::PrepareScreensUseCase>) -> impl ScreensPort;
-pub fn population::factory::project(Box<dyn ryo_cross_file::ProjectPopulationUseCase>) -> impl PopulationPort;
-pub fn cache::factory::cache<C: ryo_cache::CacheUseCase + 'static>(C) -> impl CachePort;
 pub fn path_globs::factory::globset() -> impl PathGlobsPort;   // DATAFLOW 29 Nov: the globset adapter itself, moved from corpus
 ```
 
@@ -163,12 +157,10 @@ The per-file parts are type parameters fixed at build time (no indirect call per
 8. Main's report also carried per-call work counts, rows per feature, cross-file hand-overs and project dependencies; nothing
    fills them at the tip. **Drop all four.**
    Accepted 29 Nov (owner: sure.): drop all four; the code behind them stays behind.
-
-### Open (REVIEW 29 Nov)
-
 9. The report names `rows`, `columns` (query run's table, a finding's columns, a host's rows) and `Slot` (a value or
    nothing) read like the layout words the review checklist bans (B5). They are the SDK's names for what users see, not
    how memory is laid out. **Keep the names; the layout rule is about storage.**
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the report keeps `rows`, `columns` and `Slot`: they are lint's report words for what users see, not a memory layout; checklist B5 is about storage.
 
 ## Callers to update
 

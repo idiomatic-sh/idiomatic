@@ -380,6 +380,21 @@ languages' call sites at the tip, by `git grep` at 2a207464c, change at the buil
   `file_rows_test.rs`): `SymbolText::{Text, NoBytes, NotUtf8}`.
 No listing line of the nine changes for this (their listings name none of these calls).
 
+**Kit call sites (PICKS 29 Nov, pick 11; owner: "sure whatever those look fine"; then "more types should make you move faster"; language 12.11).** Every primitive and `Option` of the test kit
+`ryo_language::contract` is named (outbound/language api.txt), so the nine languages' fixtures and contract tests write
+(no test-only exception; a builder applies these rewrites mechanically in each moved fixture file, nothing else changes):
+- `node(3)` -> `node(NodePlace(3))`; `want_node(3)` -> `want_node(NodePlace(3))`.
+- `name("x")` -> `name(ExpectedName("x"))`; `unknown("r")` -> `unknown(ExpectedReason("r"))`; `want_name`/`want_unknown` likewise.
+- `file("p")` -> `file(ExpectedPath("p"))`; `want_file` likewise.
+- `span((a, b), (c, d))` -> `span(ExpectedSpan { from: ExpectedPoint { line: Line(a), column: LineColumn(b) }, to: ExpectedPoint { line: Line(c), column: LineColumn(d) } })`; `want_span` likewise.
+- `number(n)` -> `number(Integer(n))`; `want_number(n)` -> `want_number(Integer(n))`; `want_flag(b)` -> `want_flag(ExpectedFlag(b))`.
+- `Fixtures { shape: Some(s), .. }` -> `shape: FixtureShape::Walked(s)`, `None` -> `FixtureShape::Unwalked`; `oracle: Some(o)` -> `FixtureOracle::Checked(o)`, `None` -> `FixtureOracle::Unchecked`.
+- `Shape::{Walk, Standard, Reference}` -> `ExpectedShape::{..}`; a `LibraryWalk` or `Oracle` function takes `WalkSource<'_>` (was `&str`) and an oracle answers `Vec<OracleFinding>` (was `Vec<String>`).
+- `Cell` -> `ExpectedCell` (its `Name`/`Unknown`/`File` hold `CellText`, `Node` a `Position`, `Flag` an `ExpectedFlag`); `Count` -> `ExpectedNumber`; `Point` -> `ExpectedPoint`; `Stretch` -> `ExpectedStretch` (`located: Locating`); `FileName` -> `ExpectedFileName`; `Text` -> `ExpectedText`.
+- `Expected { relation, rows }` holds `ExpectedFolder` and `Vec<ExpectedCells>`; `ManifestExpected::of(ManifestCase("c"))`; `Unfilled` holds `ExpectedFolder`, `ExpectedColumnName`, `Unshown::Word(ExpectedWord(..))`.
+- `written(out, symbols, (files, text), (shown, relation), unknowns)` -> `written(out, symbols, WrittenFiles { files, text }, WrittenRelation { shown, relation }, unknowns)`; `point_of(text, offset)` takes `ByteSlice` and `Offset`.
+- `Collect.words` holds `CollectedWord`; `Collect::rows()` answers `CollectedRow`; `Collect::count` answers `Count`.
+
 ### 5w. Enum variants listed (ENUMS 28 Nov, bead .114)
 Each language's `cases::Word` (`Succeeds`, `Refuses`, `Fails`, `Rejects`) and, in go, markdown, python, rust and toml,
 `cases::Selection` (`Matches`, `Differs`) list main's variants. python's `fixtures::walking::Seen` lists the tip's nine,

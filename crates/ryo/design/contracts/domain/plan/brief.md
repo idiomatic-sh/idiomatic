@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md): Pick 14: the Python start-up and one-worker CPU cells are held at build 139 (one admission is a later perf iteration, mechanisms.md M48).
 MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M9 each pack (a module catalog's queries, or one rule with its producers, M11) is lowered alone and split into one plan per rule (`PlannedRule.steps`, lower.rs:175-204), and the per-worker merge of those plans (`ReaderPlan::append`, shared.rs:42-63) is `Lower::logical(plan, rules, ..)`, called at execute's `open`, answering `StepNodes` (build 139's `Bound.slots`). Each is stated in the sheet's decision 4 (its MOVE line) and the listing. [changed: REVIEW 29 Nov: M9 applied to the listing, sheet and work order; was "M9 the reader-plan merge moves to execute's `open`, per worker" with the one pack plan left in place]
 
 ```
@@ -68,13 +69,14 @@ SHEET: build/ports/stage2/contracts/domain/plan/{sheet.md, api.txt, moves.tsv, t
    ryo_plan and ryo_ryoql separately.
    EXPECTED IMPROVEMENTS gate-outcome.md assigns to this crate, shared with programs and lint (its "one lowering per load" row, rows
    1 and 8, and the "one admission and lowering" cells), each with the cell that must show it:
-   - Python start-up (zero files; dagster, Django, pandas, fastapi rows): about 235 ms against build 139's 317.9 ms (estimate:
-     one admission, bead ryo-fmx3.1.13.19, removes the empty epoch's 19 ms; RUF100's 64 ms re-lowering, T1:3).
-   - Python total CPU, one worker: dagster about 19.75 (b139 19.89), Django about 8.81 (8.89), pandas about 10.85 (10.93), fastapi
-     about 2.11 (2.19) CPU-s: -0.083 s of start-up each (T1:3).
+   - Python start-up (zero files; dagster, Django, pandas, fastapi rows): held at build 139 (nf139 297.8-299.1 ms): one admission
+     (bead ryo-fmx3.1.13.19) is a later perf iteration (mechanisms.md M48) and RUF100's 64 ms re-lowering stays (M11).
+   - Python total CPU, one worker: held at build 139 (nf139 dagster 18.167, Django 8.195, pandas 10.260, fastapi 1.990 CPU-s).
+     [changed: PICKS 29 Nov: pick 14: one admission is a later perf iteration (mechanisms.md M48): was "about 235 ms against build 139's 317.9 ms (estimate: one admission .. removes the empty
+     epoch's 19 ms ..)" and "dagster about 19.75 (b139 19.89) .. -0.083 s of start-up each"]
    Under MOVE (mechanisms.md M9, M11) this crate moves build 139's lowering as it is: each pack lowered once as today, and RUF100
    lowered with its producers' text as today (M11), so none of the 64 ms is this crate's to remove in this build: a cell that does not
-   show its figure is OWED on programs and lint (one admission; M11's later perf iteration), not on plan. gate-outcome.md's estimate
+   show its figure is OWED on no crate in this build (one admission, M48, and M11 are later perf iterations; PICKS 29 Nov, pick 14), not on plan. gate-outcome.md's estimate
    still counts the 64 ms (review.md "Needs other crates"). [changed: REVIEW 29 Nov: F4: the four CPU cells were missing; M11: was
    "with RUF100 lowered in the same batch as its 410 producers"]
 6. TASTEMAKER (tm-entries.md): crate-plan, domain-plan, internal-package-allowlist (table, symbols, relations, operators, ryoql),

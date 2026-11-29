@@ -441,23 +441,44 @@ crates/domain/idiomatic-sh-ryo-ryoql/src/
 │   ├── shared_program.rs
 │   └── shared_program/{value.rs, value_test.rs}              SharedProgram
 ├── check.rs
-└── check/
-    ├── interface.rs          Check
-    ├── service.rs            CheckService<E>, CheckEnv, impl Check (syntax, names, links, declarations, parameter types: the
-    │                         front checks; the tip's eight front modules as private functions)
-    ├── service_test.rs
-    ├── fixtures.rs, fixtures/contract.rs                     the fixture Check; the cases every Check implementer runs
-    ├── constants.rs          the front modules' constants
-    ├── types.rs              QueryRequest, CheckedQuery, BoundObservationInput, ObservationBindingName, ObservationColumn,
-    │                         ObservationName, PlanParameter, RefusedKind, RefusalMessage, RefusedQuery (+ From<CheckError>)
-    └── errors.rs             CheckError
+├── check/
+│   ├── interface.rs          Check
+│   ├── service.rs            CheckService<E>, CheckEnv, impl Check (syntax, names, links, declarations, parameter types: the
+│   │                         front checks, calling the eight front concepts below)
+│   ├── service_test.rs
+│   ├── fixtures.rs, fixtures/contract.rs                     the fixture Check; the cases every Check implementer runs
+│   ├── types.rs              QueryRequest, CheckedQuery, BoundObservationInput, ObservationBindingName, ObservationColumn,
+│   │                         ObservationName, PlanParameter, RefusedKind, RefusalMessage, RefusedQuery (+ From<CheckError>)
+│   └── errors.rs             CheckError
+│   [changed: PICKS 29 Nov: pick 2: oversized moved files split into crate-private concepts (ryoql 6.6): every concept below is crate-private: `interface.rs` one `pub(crate)` trait whose
+│   methods are the tip module's `pub(crate)` entry functions, `service.rs` its `<Dir>Service` with the module's code moved verbatim,
+│   plus the module's own `types.rs`, `constants.rs`, `errors.rs` and tests as moves.tsv sends them; was "check/constants.rs, the
+│   front modules' constants" and the eight modules as private functions of check/service.rs]
+├── binding.rs, binding/{interface.rs, service.rs, service_test.rs, types.rs}                       (tip domain/binding)
+├── checking.rs, checking/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}       (tip domain/checking)
+├── expanding.rs, expanding/{interface.rs, service.rs, service_test.rs, constants.rs}               (tip domain/expanding)
+├── linking.rs, linking/{interface.rs, service.rs, service_test.rs, errors.rs}                      (tip domain/linking)
+├── observation_inputs.rs, observation_inputs/{interface.rs, service.rs, service_test.rs, errors.rs} (tip domain/observation_inputs)
+├── remapping.rs, remapping/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}     (tip domain/remapping)
+├── rooting.rs, rooting/{interface.rs, service.rs, service_test.rs}                                 (tip domain/rooting)
+├── validation.rs, validation/{interface.rs, service.rs, service_test.rs, types.rs, errors.rs}      (tip domain/validation)
+├── operation_shapes.rs, operation_shapes/{interface.rs, service.rs, constants.rs}                  (tip domain/syntax service and constants 8-291)
+├── program_text.rs, program_text/{interface.rs, service.rs}        (winnow adapter.rs 178-449: the whole text, modules, signatures)
+├── program_line.rs, program_line/{interface.rs, service.rs}        (adapter.rs 450-797: one line, the right side of a `let`)
+├── conditions.rs, conditions/{interface.rs, service.rs}            (adapter.rs 798-1160: conditions, operands, arguments, words)
+├── program.rs, program/types.rs              the written program's vocabulary (values program/types.rs 1-130, 135-200), re-exported flat
+├── query_syntax.rs, query_syntax/types.rs    (values query_syntax/types.rs), re-exported flat
+└── query_tokens.rs, query_tokens/{types.rs, constants.rs}   (values query_tokens/types.rs 1-25, 101-241; its constants), re-exported flat
 ```
 Outside src/ (not under D2): the crate's tests directory holds bdd.rs (the cucumber runner, moves.tsv row 187), which declares
 check/acceptance.rs, the steps of check/acceptance.feature (the two typecheck scenarios restated against Check) [REVIEW 29 Nov: D2:
 were in src/check/].
 The tip's `inbound/use_cases/{typecheck, describe}`, `outbound/{syntax, catalog}` and `domain/*` folders go (no-hex-folders);
 the front's private parts (binding, checking, expanding, linking, remapping, rooting, validation, observation_inputs) are
-private functions of `check/service.rs` [changed: REVIEW 29 Nov: I1: was "or, where one outgrows a file, a private sibling
+crate-private sibling concepts, as are the parser's three parts and the grammar's operation shapes, and the vocabulary is split by
+its three tip modules (`program`, `query_syntax`, `query_tokens`), so no moved file is over the file-length rule and no public item
+changes (only the module path of the vocabulary's api.txt lines, which listing-diff.py normalises) [changed: PICKS 29 Nov: pick 2: oversized moved files split into crate-private concepts; was
+"private functions of `check/service.rs`"] [changed: REVIEW 29 Nov: I1: was "or, where one outgrows a file, a private sibling
 concept; that split is the builder's"; the file length of `check/service.rs`, `syntax/service.rs`, `syntax/types.rs` and
 `syntax/constants.rs` is put to the owner, summary decision 6].
 Rows V21, V37, V38, V67, V74, V82 of tm-violations.md, PENDING above, are resolved by this pattern (domain-interfaces.md section 9).
@@ -665,12 +686,14 @@ CROSSED: per request
    methods are the module's `pub(crate)` entry functions; its code moved verbatim into `service.rs`), the parser's parts the
    same, and the vocabulary in three private concepts named for the tip modules it came from (`program`, `query_syntax`,
    `query_tokens`), re-exported flat.**
+   Accepted 29 Nov (owner: "sure whatever those look fine"): each tip module becomes a crate-private sibling concept named for it (`binding/`, `checking/`, `expanding/`, `linking/`, `remapping/`, `rooting/`, `validation/`, `observation_inputs/`, `operation_shapes/`; the parser's parts `program_text/`, `program_line/`, `conditions/`), its `interface.rs` one `pub(crate)` trait, its code moved verbatim into `service.rs`; the vocabulary split by its three tip modules (`program`, `query_syntax`, `query_tokens`) re-exported flat; no file over the length rule, no public item changed.
 7. **A2 (one method per use case) for a domain interface** (REVIEW 29 Nov). Example: `Parse` has `modules` and `rules` (as the
    executor does it, adv B2), `Check` has `check`, `check_parsed` (decision 4, accepted) and `locate`. Why: the checklist's A2
    says one method; Tastemaker's `use-case-methods` admits several beside a `fixtures/contract.rs`, and tm-violations V34 says it
    does not reach a domain crate. What we get: the shapes the code and decision 4 already have. **Recommend: keep both, each
    with its `fixtures/contract.rs` (Parse's drafted, Check's added in this review), and read A2 for domain crates as
    use-case-methods reads it.**
+   Accepted 29 Nov (owner: "sure whatever those look fine"): `Parse` keeps two methods and `Check` three, each with its contract (`parse/fixtures/contract.rs`, `check/fixtures/contract.rs`); checklist A2 now reads several methods per use case, one trait per concept for a domain crate.
 
 ## 11. Not checked
 - Every reader of the moved vocabulary outside ryoql (program, query_syntax, query_tokens, query_bindings,
@@ -712,4 +735,4 @@ CROSSED: per request
 
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
-- `RyoQlQuery::root(&self) -> QueryView<'_>` listed beside `modules()` (validate's item 1). `Alias` is gone: `ColumnReference.alias` and `QuerySource.alias` are `ryo_operators::SourceAlias` (operators' item 5). `lint-path-never-checks` is placed (tm-entries.md 9d). The DONE WHEN oracle line is plan's command (plan's item 6). WAITING 6.6 and 6.7.
+- `RyoQlQuery::root(&self) -> QueryView<'_>` listed beside `modules()` (validate's item 1). `Alias` is gone: `ColumnReference.alias` and `QuerySource.alias` are `ryo_operators::SourceAlias` (operators' item 5). `lint-path-never-checks` is placed (tm-entries.md 9d). The DONE WHEN oracle line is plan's command (plan's item 6). DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 6.6 and 6.7.

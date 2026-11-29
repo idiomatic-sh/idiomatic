@@ -14,7 +14,6 @@ as the released version did.
 
 ## The public API
 
-
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
 
 Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
@@ -85,6 +84,7 @@ by the shared Tastemaker spec for command lines, which Tastemaker's and Asymptot
    new spec version for all three command lines? The review says cut; I said keep. **You decide.** The progress line's
    two named cases (above, in place of "maybe a layer") need that new spec version too.
    Accepted 29 Nov (owner: accept all picks for now): keep the surface the cli spec writes (the sheet's own pick: no new `idiomatic.arch/cli` version for this build).
+   [changed: PICKS 29 Nov: pick 10 (cli 21.9): Ryo's command line is checked against `idiomatic.arch/cli` 0.14.0: superseded by decision 9 (cli spec 0.14.0)]
 4. One language list in place of three generated ones. **One list.**
    Accepted 29 Nov (owner: accept all picks for now): one language list.
 5. The replay suite (61 tests) proves lint through the SDK, not the command line. Made 28 Nov (owner: make it now): **keep it
@@ -96,9 +96,6 @@ by the shared Tastemaker spec for command lines, which Tastemaker's and Asymptot
    Accepted 29 Nov (owner: sure.): kept.
 8. The smoke tests run only at release, as the command line's spec places them. **Release-only.**
    Accepted 29 Nov (owner: sure.): release-only.
-
-### Open (REVIEW 29 Nov)
-
 9. Which version of the shared command-line spec Ryo's command line is checked against. The spec's current version
    writes each file whole: a progress layer that is "maybe a layer" (`Option`), an exit code as a bare `u8`, a dry run
    as a bare `bool`, and every item public. This listing follows your later rules instead (no `Option`, no bare types
@@ -106,6 +103,7 @@ by the shared Tastemaker spec for command lines, which Tastemaker's and Asymptot
    decision 3's accepted "no new spec version" cannot hold beside them. **Recommend: a new version (0.14.0) whose
    templates write this listing's shapes, used by Ryo alone; Tastemaker's and Asymptote's command lines keep theirs
    until they move. Decision 3 then reads "superseded by decision 9".**
+   Accepted 29 Nov (owner: "sure whatever those look fine"): a new version, `idiomatic.arch/cli` 0.14.0, whose templates write this listing's shapes (`ProgressLine { Drawn, Silent }`, `ExitStatus`, `DryRun`, `RemedyText`, `EventName`, Ryo's typed `Edge`, every item but `resources::{command, run}` `pub(crate)`), locked by Ryo's `tastemaker.lock` alone (tm-entries.md section 4); Tastemaker's and Asymptote's command lines keep 0.13.0 until they move. Decision 3 now reads "superseded by decision 9".
 
 ## Callers to update
 

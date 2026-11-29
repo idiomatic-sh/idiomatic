@@ -363,7 +363,8 @@ its `mod` lines and its resource's `pub use` lines]
 - `src/resources/query.rs` (resource: `pub mod run; pub mod validate;` and the `ryo::query` re-exports), `resources/query/run.rs` and
   `resources/query/validate.rs` (module files: `mod` lines only), `resources/query/run/{entry,composition,errors}.rs` (`RunError` in
   errors.rs), `resources/query/validate/{entry,composition}.rs`.
-- `src/resources/languages.rs` (resource: the five `ryo::languages` re-exports and nothing else; decision 8).
+- [changed: PICKS 29 Nov: pick 10 (sdk 20.8): the five `ryo::languages` names fold into `ryo::linter`; `languages.rs` goes] no `src/resources/languages.rs`: the five re-exports (`LanguageConnection`, `LanguageName`, `Recognition`,
+  `SourcePath`, `PrimaryFileRole`) are `ryo::linter`'s, beside `Languages`; was "`src/resources/languages.rs` (resource: the five `ryo::languages` re-exports and nothing else; decision 8)".
 - `src/domain.rs`, `src/domain/wiring.rs` (module files: `mod` lines only), `src/domain/wiring/types.rs` (the six private marker
   types and `SdkRefusal`, shared by the three compositions; the `sdk` spec's `domain`, `domain-concept` and `domain-types` templates).
 
@@ -428,7 +429,7 @@ where 5s could not be built (below).
      the cache directory beneath the root is main's `store_skip` (decision 3; the 8 restored cases of tests.tsv);
    - `given_corpus: Box::new(|given| Box::new(ryo_lint::outbound::corpus::factory::corpus(ryo_corpus::outbound::corpus::factory::memory(given, GivenProjectInventory::default()))))`;
    - `globs: Arc::new(ryo_lint::outbound::path_globs::factory::globset())`;
-   - `cache: Arc<dyn ryo_lint::CachePort>`: `Cache::None` -> `Arc::new(ryo_lint::outbound::cache::factory::cache(ryo_cache::outbound::cache::factory::discard()))`,
+   - `cache: Arc<dyn ryo_cache::outbound::cache::interface::CachePort>`: `Cache::None` -> `Arc::new(ryo_cache::outbound::cache::factory::discard())` [changed: PICKS 29 Nov: pick 5: the cache's own port, no lint wrapper; was `Arc<dyn ryo_lint::CachePort>` over `ryo_lint::outbound::cache::factory::cache(..)`],
      `Cache::At(path)` -> the same over `ryo_cache::outbound::cache::factory::file(CacheLocation { directory: CacheDirectory(path), build })`, `build` the
      `BuildIdentity` the cache sheet's decision 2 fixes, made here once (row 2);
    - `scheduler`, `workers`: the pool's `Arc<dyn SchedulerPort>` (a clone) and its `WorkerCount`;
@@ -527,7 +528,7 @@ From `perf-gains.tsv`, the rows whose crate column names `edges/sdk`:
 | 37 | allocator swap and per-worker pools (jemalloc -14 to -17%) | the SDK names no allocator (`#[global_allocator]` is in the command line, the benchmark, the lint images and Asymptote only, by `git grep` at the tip) and keeps none; the pools are the store's, opened per job on the job's thread (ADV: `move |active| stores.worker(active)`; the store is not `Send`, so lint's `S: Send` must go) |
 | 52 | plain composition; teardown skipped by forgetting the services (CPU 52.4 -> 29.7 s; store 291 MB -> 2,477,287 bytes) | the documented promise of `lint` stays: when it returns, everything the cache keeps is on disk, so a host may `std::mem::forget` the linter (Tastemaker does: `std::mem::forget(composed);  @2a207464c:crates/tastemaker/cli/src/resources/workspace/check/command.rs:82`) or `process::exit` (the lint image: `exit_process(outcome)  @2a207464c:crates/ryo/crates/executor/benches/lint_image/main.rs:204`). No `Drop` impl of the SDK does work |
 | 54 (crate column store; scheduler) | per-worker pool budget (ten workers, peak down 7 to 10%; SYS 28 Nov: the one-worker 1,257.5 -> 480.1 MiB is row 7's) | (ADV) `Stores::new()` once in `new`; lint opens `stores.worker(active)` in each job with the workers active in it, as the tip's `PoolBudget::for_workers(shards.len())`. The first draft's `Stores::new(pool's WorkerCount)` divided by the pool size, so a round with fewer files than workers kept a tenth of the pool where the tip keeps half or all (store adv S3): lost |
-| 6, 10 (SDK files at the tip) | one admission per pack; request keys once per rule text | (ADV) the SDK's `admit`, `call_cache.rs` and `sdk_request.rs` leave for lint and cache; the SDK hashes and admits nothing, so the tip's double admission (row 6) goes |
+| 6, 10 (SDK files at the tip) | one admission per pack; request keys once per rule text | (ADV) the SDK's `admit`, `call_cache.rs` and `sdk_request.rs` leave for lint and cache; the SDK hashes and admits nothing, so the tip's double admission (row 6) goes |  [changed: PICKS 29 Nov: pick 14: one admission is a later perf iteration (mechanisms.md M48): the SDK still admits nothing; the double admission moves whole into lint (entry.rs's `admit`) and programs (`Admission::prepare`), as build 139]
 | 13 (parked) | frozen prepared set shared by workers | (ADV) `Linter: Send + Sync`: every handle is `Send + Sync`; the prepared set is lint's |
 
 **Under this draft, which of the 48 history changes would have landed inside the SDK alone?** None of the measured
@@ -658,6 +659,7 @@ CROSSED: per request
    caller already rewrites these paths (`Language` becomes `LanguageConnection`, Tastemaker stays pinned). The cost:
    `ryo::languages::*` paths users write today change. **Pick: fold them into `ryo::linter`.** Until the owner answers,
    the listing keeps decision 4 as accepted, and D2 stays FAIL for this one file (review.md).
+   Accepted 29 Nov (owner: "sure whatever those look fine"): fold them into `ryo::linter`: the five names are re-exported there beside `Languages`; `src/resources/languages.rs` goes, so `hollow-artifacts` has nothing to refuse; today's `ryo::languages::*` paths change.
 9. **(REVIEW 29 Nov) Review check A2 for an edge.** Example: A2 reads "each use case is one trait with one method named
    like it"; the SDK's USE CASES are entry functions (`Linter::new`, `Linter::lint`, `query::run`, `query::validate`), as
    the `sdk` spec places them ("one public function per resource and entry"; PATTERN.md section 4) and as the owner set
@@ -665,6 +667,7 @@ CROSSED: per request
    trait would make a Ryo user import a trait to call `lint`, and puts a second form beside the spec the SDK is checked
    by. **Pick: A2 reads "entry" for an edge: each entry one function, nothing public but its signature's types and the
    re-exports decision 7 admits.** The review scores A2 FAIL as written until the owner answers.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): checklist A2 reads "entry" for an edge: the SDK's use cases are plain functions (`Linter::new`, `Linter::lint`, `query::run`, `query::validate`), as its Tastemaker spec places them; no trait to import.
 
 ## 11. Not checked
 - **Cross-sheet names** (check-types.py's "defined nowhere" pass, run at the end of this revision): every type this
@@ -698,4 +701,4 @@ CROSSED: per request
 
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
-- The composition (sheet 5r) adds `BindService::new(LowerService, PrepareService)` to execute's `ScanUseCaseImpl::new`, with `PrepareScreensUseCaseImpl::new()`, `ProfileService::new()` and `LocateService::default()`; `ProfileService::new()` also to the load, cross-file, the population and lint; `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` into `LintPorts.spread`; lint's `refusal` is the private `SdkRefusal` over the composed `ValidateUseCaseImpl` (only validate's `Refused` is spanned); `query::run` composes `RowsUseCaseImpl` per call and holds `Box<dyn RowsUseCase>`; `From<Workers>` calls `WorkersToStartUseCaseImpl::new(machine).workers_to_start(..)`; `WorkerPool::over` builds nothing; the SDK takes `Languages` from its caller. IMPORTS gains `tree` (`LocateService`). The cache is `Arc<dyn ryo_lint::CachePort>` (lines 7, 11, 190, 211, 319, 684 are the pre-SURFACE record). tests.tsv owns `validate_accepts_each_operator_example`. tm-entries.md: the SDK spec's `reexports` example names `ryo_lint::PathGlobsError`, `test-contracts` lists sheet 5r's paths, `the-sdk-picks-nothing-below` placed. check-files.py admits the sdk spec's `resource` template. WAITING 20.8, 20.9.
+- The composition (sheet 5r) adds `BindService::new(LowerService, PrepareService)` to execute's `ScanUseCaseImpl::new`, with `PrepareScreensUseCaseImpl::new()`, `ProfileService::new()` and `LocateService::default()`; `ProfileService::new()` also to the load, cross-file, the population and lint; `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` into `LintPorts.spread`; lint's `refusal` is the private `SdkRefusal` over the composed `ValidateUseCaseImpl` (only validate's `Refused` is spanned); `query::run` composes `RowsUseCaseImpl` per call and holds `Box<dyn RowsUseCase>`; `From<Workers>` calls `WorkersToStartUseCaseImpl::new(machine).workers_to_start(..)`; `WorkerPool::over` builds nothing; the SDK takes `Languages` from its caller. IMPORTS gains `tree` (`LocateService`). The cache is `Arc<dyn ryo_lint::CachePort>` (lines 7, 11, 190, 211, 319, 684 are the pre-SURFACE record). tests.tsv owns `validate_accepts_each_operator_example`. tm-entries.md: the SDK spec's `reexports` example names `ryo_lint::PathGlobsError`, `test-contracts` lists sheet 5r's paths, `the-sdk-picks-nothing-below` placed. check-files.py admits the sdk spec's `resource` template. DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 20.8, 20.9.

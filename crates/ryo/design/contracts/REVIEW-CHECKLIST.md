@@ -10,7 +10,7 @@ decides it and cites the line. The scripts' current findings for the re-review a
 | # | Check | How |
 |---|---|---|
 | A1 | `api.txt` has exactly three public sections, USE CASES, PORTS and FACTORIES (not a contract), then NO LONGER PUBLIC | Script: listing sections |
-| A2 | Each use case is one trait with one method named like it, and nothing else is public except types reachable from those signatures | Read + Tastemaker `use-case-methods` |
+| A2 | Each use case is one trait named like its directory, its methods the ones its drafted callers ask for (several methods per use case allowed, each with its contract cases beside it, `fixtures/contract.rs`); a domain crate's concept is the same: one trait per concept named for its directory; an edge's use cases are its "entry" functions (the SDK's plain functions, `Linter::new`, `Linter::lint`, `query::run`, `query::validate`), not traits. Nothing else is public except types reachable from those signatures, and the one builder and reader of a reachable type (a key maker, a record writer and reader) count as reachable. [changed: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md picks 3 and 10; plan 7.8, ryoql 6.7, corpus 15.7, cache 14.9, sdk 20.9): was "Each use case is one trait with one method named like it, and nothing else is public except types reachable from those signatures"] | Read + Tastemaker `use-case-methods` |
 | A3 | Each port is declared by the crate that uses it, or by a shared crate when several unrelated crates use it and the sheet names them | Read |
 | A4 | Everything an implementer needs to implement a port is public (trait, associated types, every type in its signatures, constructors) | Stub compile: adapters and fixtures build |
 | A5 | Everything else is private, with a reason under NO LONGER PUBLIC | Stub compile: private items are `pub(crate)`; probe fails if reached |
@@ -30,8 +30,8 @@ decides it and cites the line. The scripts' current findings for the re-review a
 | # | Check | How |
 |---|---|---|
 | C1 | Long-lived dependencies (factories, catalogs, scheduler, cache, corpus) are injected once, through `new` | Read |
-| C2 | No method of a use case or port takes or returns the worker's store or a store type (a `Tables`-bound parameter, `Self::Store`, `ryo_store::Store`, `StoreFactory`, `ryo_store::Stores`); only `new` and factory functions take a store factory, and none takes a worker store, so per-worker state is made from the injected factory into the worker's scratch | Script: `checks/check-di.py` |
-| C3 | Methods take only what they act on (a file, a request, a rule) | Read |
+| C2 | No method of a use case or port takes or returns the worker's store or a store type (a `Tables`-bound parameter, `Self::Store`, `ryo_store::Store`, `StoreFactory`, `ryo_store::Stores`); only `new` and factory functions take a store factory, and none takes a worker store, so per-worker state is made from the injected factory into the worker's scratch. No exemption: the buffers own the worker's store privately and do its work for their callers (`FileBuffers::{prepare, write, read, answers, pack, population, release}`; operators 5.10; owner, 29 Nov: "that should be DI'd in") [changed: PICKS 29 Nov] | Script: `checks/check-di.py` |
+| C3 | Methods take only what they act on (a file, a request, a rule), plus the worker's dictionary and store writers lent within one call and never kept (PATTERN.md section 7) [changed: PICKS 29 Nov: pick 1] | Read |
 | C4 | Injected types are generic parameters, and a service with more than three dependencies, or holding another crate's service, has exactly one environment trait | Read |
 | C5 | `dyn` appears only where crossed once per call or per file, and never on a domain trait (except the fill sink) | Tastemaker `static-domain-interfaces` |
 | C6 | Only edges name concrete implementations | Tastemaker `factory-calls` |

@@ -12,7 +12,6 @@ tests). About 5,900 lines. The new crate holds all of it as one value computed o
 
 ## The public API
 
-
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. One public
 concept, `lower/`, behind one interface; five crate-private concepts do its work (expansion, typing, passes, kind check,
 partition), each behind its own `pub(crate)` trait.
@@ -138,9 +137,6 @@ columns, once, beside the step), `Passes` (pushdown and axis marks), `KindCheck`
 7. The computed-column stop (design-ryoql-lowering.md A): **type computed columns and keep checking**; up to 694 mutant
    oracle rows change from accepted to refused.
    Accepted 29 Nov (owner: accept all picks for now): computed columns are typed and checking continues (design A); up to 694 mutant oracle rows change from accepted to refused.
-
-### Open (REVIEW 29 Nov, bead ryo-fmx3.1.13.23.4.147)
-
 8. **Review check A2 for a domain concept.** Example: `Lower` (`src/lower/interface.rs`) has three methods, `lower`,
    `logical` and `judge`, with three callers (programs at load, programs' binding per worker, validate per query).
    REVIEW-CHECKLIST.md A2 reads "each use case is one trait with one method named like it"; PATTERN.md section 2 lets a
@@ -150,13 +146,13 @@ columns, once, beside the step), `Passes` (pushdown and axis marks), `KindCheck`
    **Recommend: A2 reads, for a domain crate, "one trait per concept, named for its directory, its methods the ones its
    callers ask for"; `Lower` keeps its three methods.** The other way: split `Lower` into `Lower`, `Logical` and `Judge`
    concepts, each with a service and environment, and validate's factory bound changes to `Judge`.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): checklist A2 now reads, for a domain crate, "one trait per concept, named for its directory, its methods the ones its callers ask for"; `Lower` keeps its three methods (`lower`, `logical`, `judge`).
 
 ## Callers to update
 
 Needs after REVIEW 29 Nov (M9, B5; review.md "Needs other crates"): programs calls `logical(plan, rules, ..)` from its
 binding at execute's `open` and keeps `StepNodes` per worker; screen and cross_file map `Crossing.step` through
 `StepNodes::node` and read `Crossing.bound: CrossingBound`.
-
 
 Applied 28 Nov (reconcile): `Crossing.subject` is operators' `SubjectScope`; screen and project follow.
 

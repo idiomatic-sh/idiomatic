@@ -417,11 +417,11 @@ rows V12, V67 (cache's part) and V85 FIXED.
   +600 M instructions).
 
 **Files (TM 28 Nov).**
-- `src/lib.rs`: `pub mod inbound; pub mod outbound; pub mod domain; #[cfg(test)] mod cases;` and the flat re-exports of the USE CASES and FACTORIES types (moves.tsv row 4). [changed: REVIEW 29 Nov: D2: follows SURFACE 28 Nov, which moved the trait to the use case; was `pub mod outbound; pub mod domain;` with `cache/interface.rs` (`CachePort`) and `cache/fixtures/` under outbound]
-- `src/inbound.rs` (`pub mod use_cases;`), `src/inbound/use_cases.rs` (`pub mod cache;`), `src/inbound/use_cases/cache.rs` (`pub mod interface; mod use_case; #[cfg(test)] mod fixtures;`),
-  `cache/interface.rs` (`CacheUseCase`), `cache/use_case.rs` (the `Box<C>` forwarding impl), `cache/fixtures.rs`, `cache/fixtures/contract.rs` (`check`: the case table every adapter runs; beside the use case, so
-  `use-case-methods` reads it as a contract use case), `cache/fixtures/fake.rs` + `cache/fixtures/fake_test.rs`.
-- `src/outbound.rs` (`pub mod cache;`), `src/outbound/cache.rs`, `cache/types.rs` (`CacheKeeping`, `CacheLocation`, `CacheDirectory`, `BuildIdentity`, `CacheFailure`), `cache/errors.rs` (`CacheError`),
+- `src/lib.rs`: `pub mod outbound; pub mod domain; #[cfg(test)] mod cases;` and the flat re-exports of the PORTS and FACTORIES types (moves.tsv row 4) [changed: PICKS 29 Nov: pick 5: the cache declares one port, `CachePort`, and lint uses it directly (cache 14.8): was `pub mod inbound; ..` and the USE CASES types]. [changed: REVIEW 29 Nov: D2: follows SURFACE 28 Nov, which moved the trait to the use case; was `pub mod outbound; pub mod domain;` with `cache/interface.rs` (`CachePort`) and `cache/fixtures/` under outbound]
+- [changed: PICKS 29 Nov: pick 5: the cache declares one port, `CachePort`, and lint uses it directly (cache 14.8): no `src/inbound/`; the trait, its forwarding impl and the contract sit at the port: was `src/inbound/use_cases/cache/{interface, use_case}.rs` and `cache/fixtures/`]
+- `src/outbound.rs` (`pub mod cache;`), `src/outbound/cache.rs` (`pub mod interface; pub mod types; pub mod errors; pub mod factory; pub(crate) mod adapters; #[cfg(test)] mod fixtures;`),
+  `cache/interface.rs` (`CachePort` and the `Box<C>` forwarding impl), `cache/fixtures.rs`, `cache/fixtures/contract.rs` (`check`: the case table every adapter runs),
+  `cache/fixtures/fake.rs` + `cache/fixtures/fake_test.rs`, `cache/types.rs` (`CacheKeeping`, `CacheLocation`, `CacheDirectory`, `BuildIdentity`, `CacheFailure`), `cache/errors.rs` (`CacheError`),
   `cache/factory.rs` (`discard`, `file`, `memory`), `cache/adapters.rs`, `cache/adapters/{discard,file,memory}.rs` + `cache/adapters/{discard,file,memory}/adapter.rs` (`CacheDiscardAdapter`, `CacheFileAdapter`,
   `CacheMemoryAdapter`, pub(crate)) + `adapter_test.rs`, `cache/adapters/file/constants.rs`, `cache/adapters/file/schemas.rs` (+ `schemas_test.rs`: the on-disk form).
 - `src/domain/records.rs`, `records/interface.rs` (`Records`) (nu-hex 0.4.0, DOMAIN 28 Nov: concept 0.2.0, PATTERN.md), `records/service.rs` (+ `service_test.rs`: `RecordsService`,
@@ -590,6 +590,7 @@ CROSSED: per request
    same three calls crossed once per lint call. What it changes elsewhere: lint (api.txt:158-161, :198 and its adapter), the
    SDK and command-line compositions, `checks/dataflow_paths.py` (`sdk_cache`, the command line's `cache`); corpus has the
    same shape (`CorpusUseCase`). **My pick: (a).**
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the cache declares one port, `ryo_cache::outbound::cache::interface::CachePort` (keeps, read, keep), under PORTS; lint holds it as `Arc<dyn CachePort>` directly, as it holds the scheduler's; lint's `CachePort` and its forwarding adapter go, and the edges compose cache's factories straight into `LintPorts.cache`.
 9. **Whether the key and record codecs count as reachable from the use case (REVIEW 29 Nov: A2).** Example: `KeyWriter`,
    `RecordWriter`, `RecordReader` and their field types (`KeyField`, `RecordBytes`, `RecordNumber`, `RecordTruncated`) appear
    in no signature of `CacheUseCase` or of the types it reaches (`Kept`, `ScopeLookup`, `KeptScope`, `KeptKey`, `KeptRecord`);
@@ -600,6 +601,7 @@ CROSSED: per request
    (`KeptRecord::writer()`), which `types.rs` forbids (no inherent impl) and which changes the probe's calls. Why: A2 as
    written leaves public only what a use-case signature reaches. What we get with (a): one definition of the key and
    the frame, no line changed. **My pick: (a).**
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the key maker and the record writer and reader stay public: checklist A2 counts the one builder and reader of a reachable type as reachable, so `lint` neither hashes nor frames on its own.
 
 ## 11. Not checked
 - No figure here was re-measured; all come from bead ryo-fmx3.1.11.14 and `engine/STATE.md:8610-8613, 8865, 10975`.
@@ -637,4 +639,4 @@ CROSSED: per request
 
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
-- edges/sdk and inbound/lint now name `Arc<dyn ryo_lint::CachePort>` over this crate's `CacheUseCase` (lint's imports line restated; the SDK sheet's earlier `Box<dyn CachePort>` lines, 7, 11, 190, 211, 319, 684, are the pre-SURFACE record, superseded by its section 5r line 431). benchmarks' `edit_matrix.py` reads `.ryo_cache/findings.bin` (moves row: the builder writes it). WAITING 14.8, 14.9.
+- edges/sdk and inbound/lint now name `Arc<dyn ryo_lint::CachePort>` over this crate's `CacheUseCase` (lint's imports line restated; the SDK sheet's earlier `Box<dyn CachePort>` lines, 7, 11, 190, 211, 319, 684, are the pre-SURFACE record, superseded by its section 5r line 431). benchmarks' `edit_matrix.py` reads `.ryo_cache/findings.bin` (moves row: the builder writes it). DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 14.8, 14.9.

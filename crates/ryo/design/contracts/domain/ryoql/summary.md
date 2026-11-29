@@ -14,7 +14,6 @@ with its own copy of the front door; that moves in here.
 
 ## The public API
 
-
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Three
 concepts, each a directory holding one interface and its service; `lib.rs` re-exports them flat.
 [changed: REVIEW 29 Nov: this page matched the listing of 28 Nov (with `describe`, `Syntax::grammar`, `QueryRequest.modules`, no
@@ -132,9 +131,6 @@ No `dyn`, no `Arc`, no factory function: callers hold each interface as a type p
    that is empty when absent: two calls, `check(query)` and `check_parsed(query, &modules)`.**
    Accepted 29 Nov (owner: accept all picks for now): `read_root` is kept, and modules already parsed are a second call: `Check::check(QueryRequest)` parses the query's modules itself, `Check::check_parsed(QueryRequest, &ParsedModules)` reads only the root and takes the parsed modules; `QueryRequest` loses its `modules` field.
 5. Who owns a request's declared inputs. Settled in the review round: **`HostedRelation` is relations'; `BoundObservationInput` and `ObservationName` are this crate's**.
-
-### Open (REVIEW 29 Nov, for the owner)
-
 6. **File length.** The work order moves the tip's eight front modules (about 1,860 lines without tests) into one
    `check/service.rs`, the winnow parser and the grammar's operation shapes (1,160 + 353 lines) into `syntax/service.rs`, two
    constants files (376 + 291) into `syntax/constants.rs`, and the whole written vocabulary (about 750 lines) into
@@ -147,11 +143,13 @@ No `dyn`, no `Arc`, no factory function: callers hold each interface as a type p
    concepts re-exported flat, so no file is over the rule and no public item changes (only the module path in each api.txt line,
    which listing-diff.py normalises).** Until you answer, the work order
    builds to the files as drafted.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): each tip module becomes a crate-private sibling concept named for it (`binding/`, `checking/`, `expanding/`, `linking/`, `remapping/`, `rooting/`, `validation/`, `observation_inputs/`, `operation_shapes/`; the parser's parts `program_text/`, `program_line/`, `conditions/`), its `interface.rs` one `pub(crate)` trait, its code moved verbatim into `service.rs`; the vocabulary split by its three tip modules (`program`, `query_syntax`, `query_tokens`) re-exported flat; no file over the length rule, no public item changed.
 7. **A2 for a domain interface.** The checklist asks one method per use case; `Parse` has two, `Check` three, as the code does
    it and as you accepted (decision 4 made `check_parsed` a second call). Tastemaker's `use-case-methods` admits several methods
    beside a `fixtures/contract.rs`, and V34 says the rule does not reach a domain crate. **Pick: keep both as they are, each
    with its contract (`parse/fixtures/contract.rs`, `check/fixtures/contract.rs`, now drafted), and read A2 for domain crates
    as use-case-methods reads it.**
+   Accepted 29 Nov (owner: "sure whatever those look fine"): `Parse` keeps two methods and `Check` three, each with its contract (`parse/fixtures/contract.rs`, `check/fixtures/contract.rs`); checklist A2 now reads several methods per use case, one trait per concept for a domain crate.
 
 Settled by the design and no longer asked: the older lowering (deleted; its typed checks are plan's), where the validate
 report and kind check go (plan), `Parse` as its own concept, and who owns the request's inputs (applied).
@@ -159,7 +157,6 @@ report and kind check go (plan), `Parse` as its own concept, and who owns the re
 ## Callers to update
 
 Needed after the review (29 Nov; review.md, Needs other crates): programs refuses a catalog with `UnreadFragment`; plan reads the vocabulary now listed; tm-entries.md carries `lint-path-never-checks`.
-
 
 Applied 28 Nov (reconcile). validate: `UnknownKind.origin: Attribution`; sdk: re-exports `ryo::query::Attribution`.
 

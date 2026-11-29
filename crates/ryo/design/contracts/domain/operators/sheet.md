@@ -387,7 +387,7 @@ pub fn ryo_operators::Run::run<S: Tables>(&self, &PreparedProgram, PlanNodeId, &
   ends with the buffers); `ended()` is public (execute ends each file); the fill takes the buffers, not the store
   (`PlanInputs::fill(&mut self, RelationInput, &Demand, &mut FileBuffers<S>)`, C2), and its implementer writes the filled
   relation through `FileBuffers::store()`; `store()` stays the one lend of the worker's store, to the buffers' owner (owner
-  question 10 of section 10)]
+  question 10 of section 10)] [changed: PICKS 29 Nov (owner, 29 Nov: "that should be DI'd in"; operators 5.10): `store()` is pub(crate); the implementer writes through the buffers' `prepare`/`write`, and the owner reads, packs and releases through `read`, `answers`, `pack`, `population`, `release`]
 - Crossing: `plan` once per request; `run` once per emitted node per file (the driver's `exec.eval` per emit today).
   No kernel, cell or row crosses.
 
@@ -628,8 +628,9 @@ crates/domain/idiomatic-sh-ryo-operators/src/
 ├── profile/
 │   ├── interface.rs              Profile (the step ledger, M46)   [new: REVIEW 29 Nov: the tree had no profile/]
 │   ├── service.rs                ProfileService, impl Profile (build 139's ledger statics and ThreadTime clock)
-│   └── types.rs                  LedgerQuery, LedgerText, LedgerPhase, LedgerNode, LedgerKind, LedgerScope, LedgerStart,
-│                                 LedgerEntry, LedgerRun
+│   ├── types.rs                  LedgerQuery, LedgerText, LedgerPhase, LedgerNode, LedgerKind, LedgerScope, LedgerStart,
+│                                 LedgerEntry, LedgerRun, LedgerLines, LedgerLine   [changed: PICKS 29 Nov: pick 7]
+│   └── errors.rs                 ProfileError (`open`'s refusal)   [new: PICKS 29 Nov: pick 7]
 ├── compare.rs
 └── compare/
     ├── interface.rs              Compare
@@ -729,7 +730,7 @@ Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/datafl
 
 Each api.txt line changed is tagged `[changed: REVIEW 29 Nov: <check>: ..]` or `[new: REVIEW 29 Nov: ..]`.
 - **C2.** `PlanInputs::fill(&mut self, RelationInput, &Demand, &mut FileBuffers<S>)`: the fill reaches the store through the
-  buffers that hold it, so no method takes the store. `FileBuffers::store` still returns it (decision 10).
+  buffers that hold it, so no method takes the store. `FileBuffers::store` still returns it (decision 10). [changed: PICKS 29 Nov (owner, 29 Nov: "that should be DI'd in"; operators 5.10): no longer: `store` is pub(crate) and the buffers do the store's work for their callers]
 - **A1.** The `Profile` ledger (interface, seven methods, `Ledger*` types) is in USE CASES; `ProfileService`, its impls and its
   one factory `ProfileService::new` (A6) are in FACTORIES; `Default` goes (a second constructor).
 - **A2/A4.** The SURFACE pass made private what callers need: `FileBuffers::ended` (execute ends each file),
@@ -990,6 +991,7 @@ CROSSED: per step
    writing the file it was told (`configure` becomes `open(&self)`, no path); (c) the ledger moves to an outbound crate.
    **Recommend: (b)**: no I/O in the domain, the ledger's clock and keys unchanged, one write at the edge as today's one
    flush; it changes the two edge calls (SDK `configure`, lint's round `flush`) only.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the step ledger hands its lines back: `Profile::open(&self)` with no path and `Profile::flush(&self) -> LedgerLines`; lint returns each round's lines (`LintRound.ledger`) and the SDK edge writes them to the ledger file; no I/O in the domain; the ledger otherwise as build 139's.
 10. **(REVIEW 29 Nov, C2) `FileBuffers::store(&mut self) -> &mut S`.** Example: execute's `ScanScratch::store` (host tables,
    located answers, their release) and every `PlanInputs::fill` implementer write into the worker's store through it.
    checks/check-di.py fails it ("returns the worker's store"); PATTERN.md section 7 allows it ("A scratch may lend its own state
@@ -997,6 +999,7 @@ CROSSED: per step
    lend of a store it owns to its owner; (b) `FileBuffers` forwards each store call its owners make (`write`, `answers`,
    `pack`, `population`, `release`), a second copy of `Tables`' surface. **Recommend: (a)**: one lend, the compiler keeps the
    store on its worker, and (b) only renames the store.
+   Accepted 29 Nov (owner: "sure whatever those look fine"; then "that should be DI'd in"): no exemption: the worker's store enters operators only through the injected `StoreFactory`; `FileBuffers` owns it privately (`store` is pub(crate), reached by `run` inside the crate), and the callers go through the buffers' calls that do the work (`prepare`, `write`, `read`, `answers`, `pack`, `population`, `release`); no public method takes or returns the store, and check-di.py passes with no exemption.
 
 ## 11. Not checked
 - The argument structs' fields: names only; the 37 tip types are said to move unchanged, not compared field by field
@@ -1049,4 +1052,4 @@ CROSSED: per step
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
 - `Profile` is injected by its holders (execute's `ScanEnv::Profile`, cross_file's `CrossFileEnv::Profile` and `ProjectPopulationUseCaseImpl<P>`, programs' `LoadEnv::Profile`, lint's `LintEnv::Profile`); the edges call `ProfileService::new()` (item 4). ryoql names `ryo_operators::SourceAlias` and its `Alias` is gone (item 5). Select reads `NodeColumn::Ordinal` and sorts views by ordinal with `TreeRead::ordinal_of` (tree's item 4). The restored `kernels` and `graphs` benches build over the table's reference store, not `ryo_store` (store's item 6; PATTERN.md section 7).
-- WAITING operators 5.10 (`FileBuffers::store`, check-di's one line) and 5.9 (the step ledger's I/O from this domain crate).
+- Decided 29 Nov (PICKS): operators 5.10 (`FileBuffers::store` pub(crate); the buffers do the store's work) and 5.9 (the ledger hands its lines back). [was: DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING)]

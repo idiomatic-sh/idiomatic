@@ -15,7 +15,6 @@ binding behind one call, so a later perf step can bind once for every worker wit
 
 ## The public API
 
-
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
 
 Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
@@ -143,12 +142,10 @@ Private now: 1 item leaves the public surface, among them those this page showed
 9. Four tests whose code has no caller: **restate them** over the load and the fill contract; the builder reports any whose
    behaviour no longer exists.
    Accepted 29 Nov (owner: sure.): restate them.
-
-### Open (REVIEW 29 Nov)
-
 10. `bind` interns into the worker's dictionary, which execute owns: take it as an argument (`&mut impl Intern`), the
     exception operators' `prepare` already has, or have execute intern the words itself? **As an argument, and write the
     exception into PATTERN.md section 7**; the other way splits the binding code over two crates, which M8 rules out.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): `bind` takes the worker's dictionary as an argument (`&mut impl Intern`), lent within the one call and never kept; PATTERN.md section 7 says so (pick 1).
 
 ## Callers to update
 
@@ -157,7 +154,6 @@ REVIEW 29 Nov (review.md, "Needs other crates"): execute (`ScanEnv` gains `Bind`
 worker's `BoundPrograms`; `ScreenLanguage.number` goes), project (`Programs::cut` unchanged; `symbols` unchanged), lint
 (headings from `Programs::emit` -> `PlanEmit`, or from the worker's `BoundPrograms`), sdk and cli (compose `BindService`, give
 `LoadService::new` a `ProfileService` in place of `PrepareService`), plan (each rule's own plan out of `lower`), the probe.
-
 
 Applied 28 Nov (reconcile). execute 5b/5s: `FileLanguage::Claimed(n)` calls `reads(rule, n)`/`input(i, n)`, `Unclaimed` calls `reads_unclaimed`/`input_unclaimed`; screen 5o, 5b and its api.txt comment: `prepare` reads `reads`, `prepare_unclaimed` reads `reads_unclaimed`; system-review S5: `input` plus `input_unclaimed`.
 

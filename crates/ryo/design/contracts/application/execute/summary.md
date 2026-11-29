@@ -11,7 +11,6 @@ keeps only "run one file"; the rest goes to the crates that own it.
 
 ## The public API
 
-
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
 
 Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
@@ -153,12 +152,10 @@ stays a type, never a `dyn` object, so the hot path makes no indirect calls.
    mutably beside the store**, as build 139 does.
    Accepted 29 Nov (owner: sure.): the dictionary is lent mutably.
    [changed: REVIEW 29 Nov: C2: still lent mutably, now by `open` to lint's `HostTables::fill`, beside a store writer; `ScratchParts` (which handed out the store) goes]
-
-### Open (REVIEW 29 Nov)
-
 14. A port execute calls (`HostTables`, `ProjectTables`) is lent the worker's dictionary and a store writer, as the
    language's fill is; the pattern's rule says no method takes a dictionary as an argument. **Lend them, as build 139 writes
-   into the worker's run, and say so in the pattern.** Open (REVIEW 29 Nov).
+   into the worker's run, and say so in the pattern.**
+   Accepted 29 Nov (owner: "sure whatever those look fine"): execute lends `HostTables::fill` and `ProjectTables::file_tables` the worker's dictionary and the store writers for one call, as build 139 writes into the worker's run; PATTERN.md section 7: lent within one call, never kept (pick 1).
 
 ## Callers to update
 

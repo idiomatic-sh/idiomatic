@@ -13,7 +13,6 @@ helpers), the release and repeat bookkeeping (`replay/readers.rs`, `closed_worke
 
 ## The public API
 
-
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
 
 Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
@@ -23,9 +22,9 @@ Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY c
 ```rust
 // What the crate offers: three use cases, one method each (TM 28 Nov), at ryo_cross_file::inbound::use_cases::<dir>::interface.
 // `lint` calls them.
-pub trait ProjectPopulationUseCase: Send + Sync {
+pub trait ProjectPopulationUseCase<S: Tables>: Send + Sync {   // PICKS 29 Nov, pick 4: the cells in the store
     /// Once per project per run, before the first file: the project's own facts, lent to each file's visit.
-    fn project_population<'a>(&'a self, programs: &'a Programs, inputs: ProjectInputs<'a>) -> ProjectPopulation<'a>;
+    fn project_population<'a>(&'a self, programs: &'a Programs, inputs: ProjectInputs<'a>) -> ProjectPopulation<'a, S::Packed>;
 }
 // DI 28 Nov (PATTERN.md rule 3): no method takes a store or is generic over one.
 pub trait ReceiveUseCase<S: Tables>: Send + Sync {
@@ -44,15 +43,15 @@ impl<S: Tables> Handover<S> { pub fn new(programs: &Programs) -> Self; pub fn fi
 impl<S: Tables> ryo_execute::CrossFileSink<S> for FileHandover<'_, S> { /* rows, none, notes, manifest */ }
 pub struct Handovers<S>(pub Vec<Handover<S>>);
 // The project's facts: lent to each file through execute's port; may this rule read them per file?
-impl<S: Tables> ryo_execute::ProjectTables<S> for ProjectPopulation<'_> { /* file_tables */ }
-impl ProjectPopulation<'_> { pub fn per_file(&self, rule: RuleOrdinal) -> ProjectReach; }   // PerFile | WholeProject
+impl<K: TableRead + Send + Sync + 'static> ryo_execute::ProjectTables for ProjectPopulation<'_, K> { /* file_tables: the file's packed blocks read in place into the lent writers */ }
+impl<K> ProjectPopulation<'_, K> { pub fn per_file(&self, rule: RuleOrdinal) -> ProjectReach; }   // PerFile | WholeProject
 // What goes in.
 pub struct ProjectInputs<'a> { inventory: &'a [FilePath], observe: &'a (dyn FileProject + Sync) }
 pub struct CrossFileRun<'r, S> { programs: &'r Programs, requests: &'r [CrossFileRequest<'r, S>],
                                  budget: &'r (dyn Fn(RuleOrdinal) -> BudgetCheck + Sync) }   // Fits | Exceeds
 pub struct CrossFileRequest<'r, S> { project: RequestProject<'r>, rules: &'r [RuleOrdinal],
                                      files: &'r [RequestFile<'r>], hosted: &'r [S::Packed] }   // REVIEW 29 Nov: packed, as api.txt (was S::Table)
-pub enum RequestProject<'r> { Read(&'r ProjectPopulation<'r>), NotRead }
+pub enum RequestProject<'r> { Read(&'r dyn ryo_execute::ProjectTables), NotRead }   // PICKS 29 Nov, pick 4
 pub enum RequestFile<'r> { Read { file: FileId, version: &'r FileVersion }, Unread(FileId) }
 // What comes out, once per run.
 pub struct CrossFileAnswers<S> { rules: Vec<CrossFileAnswer<S>>, words: FrozenDictionary, unread: Box<[RequestUnread]> }   // PICKS 29 Nov: per request
@@ -129,13 +128,11 @@ impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) 
    [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M17): `Reuse` is carried: a node result seeded from the reuse memo (`session.rs:205-221`) through operators' `FileBuffers::seed`; dropping it is a later perf iteration. The pick above is withdrawn.]
 10. Files a cross-file rule could not read were reported once per call. **Per request**, so each report says its own.
    Accepted 29 Nov (owner: sure.): per request.
-
-### Open
-
 11. Where the project's own facts are kept between files. Today they sit in a plain list per file, outside the memory pool
    for tables, which the "hot data stays in the store" rule refuses. **Keep them in the pool**, packed once per file, so
    each file's share is read from there (this changes four public lines here and the callers in lint, the SDK and the
    command line). The other way: keep today's plain list and exempt this one folder from the rule.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): A: the store holds them: `ProjectPopulationUseCaseImpl<P, F>::new(language, profile, stores)` opens a store for the read, the language fills it through `RowWriter`, each relation is packed once per file (`Tables::pack`), and `ProjectPopulation<'a, S::Packed>` holds the blocks; `file_tables` writes each file's share into the lent writers by reading the block in place (build 139's `slice`), so execute's `ProjectTables` signature is unchanged; lint holds `Arc<dyn ProjectPopulationUseCase<S>>` directly and lends the population to the cross-file run as `&dyn ProjectTables`.
 
 ## Callers to update
 

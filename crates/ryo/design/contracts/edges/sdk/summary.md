@@ -34,6 +34,7 @@ impl Linter {
     pub fn new(languages: Languages, pool: WorkerPool, cache: Cache) -> Self;
     /// Once per round of work: lint every request; one answer per request, in order.
     pub fn lint(&self, requests: Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>;
+    pub fn ledger(&self, path: &Path) -> Result<(), io::Error>;   // PICKS 29 Nov, pick 7: opens the step ledger; each later `lint` writes its round's lines there
 }
 // The caller's own choices: the only types defined here besides `Linter` and `RunError`.
 #[non_exhaustive] pub enum Cache { None, At(PathBuf) }   // no kept cache, or one kept in this directory
@@ -53,7 +54,7 @@ pub fn query::validate(languages: &Languages, request: ValidateRequest) -> Resul
 pub use ryo_lint::{LintRequest, LintReport, LintError, Rule, Finding, Corpus, RunRequest, RunReport, ..};  // ryo::linter, ryo::query
 pub use ryo_validate::{ValidateRequest, ValidateReport, ValidateError};                                  // ryo::query
 pub use ryo_ryoql::{RyoQlQuery, QueryText, RefusedQuery, Attribution, ..}; pub use ryo_plan::{RuleId, WrittenText};
-pub use ryo_language::{Languages, LanguageConnection, Recognition, SourcePath, PrimaryFileRole, ..};      // ryo::linter, ryo::languages
+pub use ryo_language::{Languages, LanguageConnection, Recognition, SourcePath, PrimaryFileRole, ..};      // ryo::linter (PICKS 29 Nov, pick 10: was ryo::linter, ryo::languages)
 #[cfg(feature = "bench-hooks")] pub use ryo_lint::print_measurement;                                      // ryo::linter
 ```
 
@@ -119,14 +120,16 @@ pub use ryo_language::{Languages, LanguageConnection, Recognition, SourcePath, P
    without lower names such as `RuleId`. **Widen the rule: an edge may also re-export the types an inbound request or
    report names.**
    Accepted 29 Nov (owner: accept all picks for now): the rule is widened: an edge may also re-export the types an inbound request or report names.
-8. (REVIEW 29 Nov, open) Do the five `ryo::languages` names stay a resource of their own, or join `ryo::linter` beside
+8. (REVIEW 29 Nov) Do the five `ryo::languages` names stay a resource of their own, or join `ryo::linter` beside
    `Languages`? A file of only re-exports is what Tastemaker's `hollow-artifacts` refuses, so the build's `tm check`
    cannot pass as drafted. **Fold them into `ryo::linter`**: one file fewer; every caller already rewrites these paths.
    Cost: today's `ryo::languages::*` paths change.
-9. (REVIEW 29 Nov, open) The review's A2 says each use case is one trait with one method. The SDK's are entry functions
+   Accepted 29 Nov (owner: "sure whatever those look fine"): fold them into `ryo::linter`: the five names are re-exported there beside `Languages`; `src/resources/languages.rs` goes, so `hollow-artifacts` has nothing to refuse; today's `ryo::languages::*` paths change.
+9. (REVIEW 29 Nov) The review's A2 says each use case is one trait with one method. The SDK's are entry functions
    (`Linter::new`, `Linter::lint`, `query::run`, `query::validate`), as its Tastemaker spec places them and as you set on
    24 Nov ("new" and "lint"). **A2 reads "entry" for an edge**; making them traits would make every user import a trait
    to call `lint`.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): checklist A2 reads "entry" for an edge: the SDK's use cases are plain functions (`Linter::new`, `Linter::lint`, `query::run`, `query::validate`), as its Tastemaker spec places them; no trait to import.
 
 ## Callers to update
 

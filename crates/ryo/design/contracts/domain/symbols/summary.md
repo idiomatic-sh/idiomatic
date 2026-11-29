@@ -13,7 +13,6 @@ file's words stay two dictionaries, as in build 139, both made of this crate's t
 
 ## The public API
 
-
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Two concepts,
 each a directory holding one interface (`interface.rs`) and its implementation (`service.rs`); the root re-exports every
 name flat, so callers write `ryo_symbols::Lookup`, `ryo_symbols::TextId`.
@@ -141,13 +140,11 @@ not sealed: a test fixture or a second backend implements the same trait.
    dictionary of only the texts the kept findings name**: no lock, and memory does not grow with the workspace.
    Accepted 29 Nov (owner: accept all picks for now): kept findings carry a small frozen dictionary of only the texts they name; no lock-guarded store written while workers run.
    [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M2): kept findings carry build 139's answer words, `answer::Words` behind its lock, filled as each row is typed (`answer.rs:16-22`, `:268-277`, `:326-329`), inside the store's packed answer rows (execute decision 5); a small frozen dictionary is a later perf iteration. The pick above is withdrawn.]
-
-### Open (REVIEW 29 Nov: one owner question)
-
 6. The private layout of both values. Build 139 has two (the run's `Rc` texts, which cannot cross threads, and the
    language's word set, each text stored twice); the work order takes the parked one-buffer form, with the run's hash and
    its one probe. **Keep the parked form**: same lookups as build 139, fewer allocations, and the gate judges it.
    [new: REVIEW 29 Nov: owner question]
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the parked one-buffer form for both values, with the run's hash and its one probe; same lookups as build 139, fewer allocations; the gate judges it.
 
 **Full detail for a builder:** `sheet.md` (about 580 lines) and `api.txt` (about 160 lines). You don't need them to decide.
 

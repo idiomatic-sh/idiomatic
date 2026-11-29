@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md): Pick 7: `Profile::open(&self)` (no path) and `Profile::flush(&self) -> LedgerLines`; no file I/O in this crate (profile/errors.rs holds `ProfileError`). Operators 5.10 (owner: "that should be DI'd in"): `FileBuffers::store` is pub(crate); the buffers do the store's work for their callers (`prepare`, `write`, `read`, `answers`, `pack`, `population`, `release`); no exemption anywhere.
 RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; reconcile.md; sheet section "RECONCILE 29 Nov"): test groups follow the one rule `<x>_test/<group>/test.rs` (moves.tsv, tests.tsv); its holders inject `Profile` (`ProfileService::new()` is called by the edges only).
 MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M6 REMOVED 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"): the keyed antijoin reads its probe keys through the store's `Copy` cursor and dedups through `distinct`, no `column_into`; M7 `run` evaluates as `Exec::eval` (producers pulled inside a kernel, keyed probes); M8 `PreparedProgram` is made per worker; M17 `FileBuffers::seed`; M46 (29 Nov) the step ledger `ryo_operators::profile` moves as build 139's `ryo_values::profile` (its clock taken only once configured), and STEP-COSTS reads it. Each is stated in the sheet's decision (its MOVE line) and the listing.
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): no change to build: `Profile`'s callers are execute, project, programs and lint (their CALLS lines).
@@ -27,7 +28,7 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
               moves.tsv's dropped rows)   [changed: REVIEW 29 Nov: I1: the line still sent them to the dropped `describe`]
    2a207464c  execution/src/inbound/use_cases/metadata/*               -> operator_catalog/{interface, service, service_test}.rs
    2a207464c  matching/src/domain/{globbing, matching}/*               -> compare/bound_comparison/{value, value_test}.rs
-   2a207464c  crates/ryo/crates/values/src/profile.rs                 -> profile/{interface, service, types}.rs (M46; the ledger as build 139's)
+   2a207464c  crates/ryo/crates/values/src/profile.rs                 -> profile/{interface, service, types, errors}.rs (M46; the ledger as build 139's, its lines handed back by `flush`, no file: PICKS 29 Nov, pick 7)
    f4ae3bd802 crates/ryo/crates/operators/** (461 files)               -> prepare/ (plan use case, LogicalProgram, PhysicalPlan ->
               PreparedProgram, rewrites), run/ (run use case, FileBuffers, fixtures, the 27 case-table files), each kernel
               -> its operator's item, each domain module -> its operator/compare, comparisons -> function items,
@@ -49,7 +50,7 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
    it. The 34 operator items and 14 function items are crate-private (OperatorsItem, FunctionsItem, RewritesItem, KernelRun).
    Files exactly as sheet 5t "Files": prepare/, run/, operator_catalog/ (collections/operators: 34 item directories), compare/
    (collections/functions: 14 item directories), profile/; every file named by its primitive; no inbound/, outbound/, application/, domain/.
-   `PlanInputs::fill` takes `&mut FileBuffers<S>` (C2, REVIEW 29 Nov): the implementers write the fill through `FileBuffers::store`.
+   `PlanInputs::fill` takes `&mut FileBuffers<S>` (C2, REVIEW 29 Nov): the implementers write the fill through the buffers' `prepare` and `write`; `FileBuffers::store` is pub(crate) (PICKS 29 Nov, "that should be DI'd in").
 3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree, idiomatic-sh-ryo-symbols. Outside: regex (or regex-automata, as
    matching used), heck, hashbrown, rustc-hash, num-bigint, unicode-width, thiserror. Not globset. Features: `fixtures` (test
    store, run fixtures, contract cases) and `profile` (NodeCounters, take_counters), both off by default and dev-only for callers.
@@ -103,7 +104,7 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
 8. DO NOT: add a public item that is not in api.txt; remove a contract (Prepare, Run, OperatorCatalog, Compare, PlanInputs, Resources);
    add a second path or an environment switch; dispatch on an operator's name as text; hold a reader, a store or a dictionary
    layer as a `dyn`; copy cells out of the store (no owned cell list in a type; no exception, not even the keyed antijoin's probe keys: M6 REMOVED 29 Nov); import relations, ryoql, plan,
-   language or matching; put a clock or counter in a product build outside the `profile` feature (the step ledger excepted: M46, its clock runs only once `configure` opened it, as build 139's).
+   language or matching; put a clock or counter in a product build outside the `profile` feature (the step ledger excepted: M46, its clock runs only once `open` opened it, as build 139's; PICKS 29 Nov, pick 7: was `configure`).
 
 DECIDED: DECISIONS.md 5.1, accepted 29 Nov (owner: accept all picks for now): run generic over the store, Run<S>, the store opened in FileBuffers from the injected factory; sheet decision 1
 DECIDED: DECISIONS.md 5.2, accepted 29 Nov (owner: accept all picks for now): the two calls are the contract; shape, gate, screening are PreparedProgram reads; OperatorCatalog and Compare beside them; sheet decision 2

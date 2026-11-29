@@ -561,6 +561,7 @@ CROSSED: per cell
    private to the two `value.rs` files, so a later perf iteration can change it inside this crate alone. Options: (A) the parked
    form; (B) build 139's `Rc` form with `Arc` in place of `Rc` for both values. **Recommend A**: same hash and probe count as
    build 139's run dictionary, fewer allocations, and the gate (G1 +0.2% for `ryo_symbols`, allocator calls +0.5%) judges it.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the parked one-buffer form for both values, with the run's hash and its one probe; same lookups as build 139, fewer allocations; the gate judges it.
 
 ## 11. Not checked
 - Quotes: all 86 `@rev:path:line` quotes in this sheet (82 before the adversarial review, 4 added by it **[adv]**) were
@@ -601,4 +602,4 @@ CROSSED: per cell
 
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
-- The sheet's and listing's mentions of the language's `fixed` as `WalkEngine::fixed_ids` are stale: under decision 3 (B), restored by M13, `fixed` is place + 1 in the file's own words (`Connection::fixed`); `NumberedWalk` needs only `FrozenDictionary::layer`, `Dictionary::clear` and `Intern::reserve` (outbound/language's item 4). execute seeds with `Dictionary::seeded(programs.symbols())`; cross_file seeds closed workers with `share` then `seeded`. moves.tsv rows 39-40 cite outbound/store, which claims answer.rs's `Words` (store's item 3). The per-file translation (`Dictionary::base`, `FrozenDictionary::same`, `base_word_sym`) and its one owner: WAITING store 13.8. WAITING 3.6.
+- The sheet's and listing's mentions of the language's `fixed` as `WalkEngine::fixed_ids` are stale: under decision 3 (B), restored by M13, `fixed` is place + 1 in the file's own words (`Connection::fixed`); `NumberedWalk` needs only `FrozenDictionary::layer`, `Dictionary::clear` and `Intern::reserve` (outbound/language's item 4). execute seeds with `Dictionary::seeded(programs.symbols())`; cross_file seeds closed workers with `share` then `seeded`. moves.tsv rows 39-40 cite outbound/store, which claims answer.rs's `Words` (store's item 3). The per-file translation (`Dictionary::base`, `FrozenDictionary::same`, `base_word_sym`) and its one owner: DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) store 13.8. DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 3.6.

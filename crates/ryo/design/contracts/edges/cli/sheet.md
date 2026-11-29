@@ -404,7 +404,7 @@ this crate's own marker names, `discard()` for the cache and its own language li
    - `given_corpus: Box::new(|given| Box::new(ryo_lint::outbound::corpus::factory::corpus(ryo_corpus::outbound::corpus::factory::memory(given, GivenProjectInventory::default()))))`
      (never called: `query run` always walks a root; `LintPorts` names both);
    - `globs: Arc::new(ryo_lint::outbound::path_globs::factory::globset())`;
-   - `cache: Arc::new(ryo_lint::outbound::cache::factory::cache(ryo_cache::outbound::cache::factory::discard()))` (`query run` keeps nothing);
+   - `cache: Arc::new(ryo_cache::outbound::cache::factory::discard())` (`query run` keeps nothing) [changed: PICKS 29 Nov: pick 5: was wrapped by `ryo_lint::outbound::cache::factory::cache`];
    - `scheduler: pool.scheduler` and `workers: pool.workers`.
 5. `rows = RowsUseCaseImpl::new(RowsPorts { lint: ports, memory: Arc::new(ryo_lint::outbound::memory::factory::sysinfo(budget)) })`;
    `budget` is `MemoryBudget::Machine` for `--memory-budget 0` and `MemoryBudget::Bytes(n)` otherwise (the tip's
@@ -590,6 +590,7 @@ CROSSED: per request
    generated contract tests name the tree by path; with that version it cuts to `resources::run`, `resources::command`,
    `edge_at` and the test support, and Tastemaker's and Asymptote's command lines take the same version.
    Accepted 29 Nov (owner: accept all picks for now): keep the surface the cli spec writes (the sheet's own pick: no new `idiomatic.arch/cli` version for this build).
+   [changed: PICKS 29 Nov: pick 10 (cli 21.9): superseded by decision 9 (cli spec 0.14.0)]
 4. **One language list.** Example: `linked()` (languages.rs:25), `linked_connections()` (:40), `linked_sdk()` (:72) and
    `skipped()` (:97), all written by `build.rs`. Why: three lists of one thing, two of them public for tests. What we get:
    one `connections()` building `ryo_language::Languages`, the skips read from each connection's walk engine
@@ -640,6 +641,7 @@ CROSSED: per request
    alone; Tastemaker's and Asymptote's command lines keep 0.13.0 until they move (no work order edits `crates/tastemaker`,
    gate-outcome.md). **Recommend: 0.14.0 for Ryo's command line only, drafted in tm-entries.md section 4 by the reconcile pass;
    decision 3 reads "superseded by decision 9".**
+   Accepted 29 Nov (owner: "sure whatever those look fine"): a new version, `idiomatic.arch/cli` 0.14.0, whose templates write this listing's shapes (`ProgressLine { Drawn, Silent }`, `ExitStatus`, `DryRun`, `RemedyText`, `EventName`, Ryo's typed `Edge`, every item but `resources::{command, run}` `pub(crate)`), locked by Ryo's `tastemaker.lock` alone (tm-entries.md section 4); Tastemaker's and Asymptote's command lines keep 0.13.0 until they move. Decision 3 now reads "superseded by decision 9".
 
 ## 11. Not checked
 
@@ -669,4 +671,4 @@ CROSSED: per request
 
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
-- The composition (sheet 5r) as the SDK's above, plus `ryo_python::linked` (the command line links its languages), `WorkersToStartUseCaseImpl::new(machine)` with `.workers_to_start(asked)` where it called the free `workers_to_start`, and lint's `refusal` as `Arc::new(CliRefusal(validate))` over its `ValidateUseCaseImpl` (`answered` drops its after-call wording of `Unrunnable`). IMPORTS gains `tree`. moves.tsv: scenarios.rs and the replay rule are left behind to benchmarks; governing.rs (35-81) and manifests.rs (6-11, 33-55, 108-141) carry the inline-query tests and `workspace()`; main.rs keeps `mod governing;`/`mod manifests;`; base.rs drops `mod rules` and `parameter`; the workspace members list the three linter-bench packages. tests.tsv: the 18 scenario rows go, the three inline-query tests are carried. tm-entries.md: the alias is `crate-cli`, the cli line takes main's `probe` and `languages`; the cli spec 0.14.0 draft is WAITING 21.9. check-files.py admits the cli spec's `resource` and `command-module`.
+- The composition (sheet 5r) as the SDK's above, plus `ryo_python::linked` (the command line links its languages), `WorkersToStartUseCaseImpl::new(machine)` with `.workers_to_start(asked)` where it called the free `workers_to_start`, and lint's `refusal` as `Arc::new(CliRefusal(validate))` over its `ValidateUseCaseImpl` (`answered` drops its after-call wording of `Unrunnable`). IMPORTS gains `tree`. moves.tsv: scenarios.rs and the replay rule are left behind to benchmarks; governing.rs (35-81) and manifests.rs (6-11, 33-55, 108-141) carry the inline-query tests and `workspace()`; main.rs keeps `mod governing;`/`mod manifests;`; base.rs drops `mod rules` and `parameter`; the workspace members list the three linter-bench packages. tests.tsv: the 18 scenario rows go, the three inline-query tests are carried. tm-entries.md: the alias is `crate-cli`, the cli line takes main's `probe` and `languages`; the cli spec 0.14.0 draft is DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 21.9. check-files.py admits the cli spec's `resource` and `command-module`.

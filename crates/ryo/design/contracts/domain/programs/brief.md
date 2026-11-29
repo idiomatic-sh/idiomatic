@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md): Pick 14: `load` moves `Admission::prepare` as it is and admits again what lint re-shaped (mechanisms.md M48); no start-up improvement is credited to this crate.
 RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; reconcile.md; sheet section "RECONCILE 29 Nov"): `RuleRefusal::Module(UnreadFragment)`; `ReaderPlan`'s host aliasing and `plan`/`finish` (shared.rs 1-41, 64-84) move into `bind/service.rs` (moves.tsv).
 MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M8 binding and the reader-plan merge run per worker at execute's `open` (decision 2); M9 plans split per query and lowered per catalog (decisions 3, 7); M10 language facts asked at `open` (decision 5); M11 producers carried with their text (decision 4). Each is stated in the sheet's decision (its MOVE line) and the listing.
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the load calls the operators' `Profile::query` per rule text (check_session/replay/batch.rs:236) (api.txt `# DATAFLOW` CALLS line).
@@ -62,11 +63,12 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
    Gate cells: start-up (Python, TypeScript, Rust; Python 317.9 ms at build 139), the ten-worker wall and one-edit cells, each at build
    139 or better beyond its noise floor; G1 instructions in ryo_programs and the total no more than +0.2% (fastapi, dagster, hono,
    ripgrep, root); G2 peak at build 139 or better beyond noise; G3, G4 hold.
-   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): the double admission removed with lint's one load per call (bead
-   ryo-fmx3.1.13.19): the empty epoch (19 ms of Python start-up) and the SDK's second admission go; the cell is Python start-up,
-   expected below 317.9 ms by more than its noise floor (about 299 ms, estimate). gate-outcome.md's "about 235 ms" also counts RUF100's
-   re-lowering (64 ms), which M11 keeps, and its ten-worker targets count the frozen set (row 13), which M8 parks: both are restated in
-   gate-outcome.md by the reconcile pass (review.md, needs other crates); until then neither is owed by this crate.
+   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): none of its own. One admission (bead ryo-fmx3.1.13.19) is a later
+   perf iteration (mechanisms.md M48): `load` admits what lint's `admit` re-shaped, as build 139's `Admission::prepare` does, the
+   empty epoch included, so the Python start-up cells are held at build 139 (nf139), never below it by this crate; RUF100's
+   re-lowering (M11) and the frozen set (row 13, M8) are later perf iterations too.  [changed: PICKS 29 Nov: pick 14: one admission is a later perf iteration (mechanisms.md M48): was "the double
+   admission removed with lint's one load per call .. the cell is Python start-up, expected below 317.9 ms by more than its noise floor
+   (about 299 ms, estimate) .."]
 6. TASTEMAKER (tm-entries.md): crate-programs, domain-programs (contracts = [], item-trait = []), internal-package-allowlist (table,
    symbols, relations, operators, ryoql, plan), static-domain-interfaces, env-beside-struct (LoadEnv in load/service.rs, BindEnv in
    bind/service.rs), no-cell-copies, crate-layers (programs above plan, below language and scheduler).

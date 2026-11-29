@@ -389,6 +389,10 @@ crates/domain/idiomatic-sh-ryo-table/src/
     ├── shape/
     │   ├── value.rs           Shape: `From<Vec<ShapeColumn>>`, `columns`, `column_number` (`pub(crate)`)
     │   └── value_test.rs      main's `a_column_past_the_row_is_refused`, restated by name (section 6d)
+    ├── word_map.rs            `pub mod value;` `#[cfg(test)] mod value_test;`   [new: PICKS 29 Nov: pick 6 (store 13.8): the word map is the store's one call]
+    ├── word_map/
+    │   ├── value.rs           WordMap: `new`, `own` (the maps build 139's packet makes once per file, packet.rs:104-120)
+    │   └── value_test.rs      a map made from base and own words answers each word's run number
     ├── fixtures.rs            `pub mod contract; pub mod allocations; pub mod crossings; pub mod store;` only
     └── fixtures/
         ├── contract.rs        the cases every store runs (sections 6d, 6e; tests.tsv rows naming contract.rs)
@@ -829,4 +833,4 @@ later pass must settle.
 
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
-- `Tables::renumber(&mut self, Self::Packed, FileRenumbering<'_>, WordRenumbering<'_>)`: the two maps are named (store's item 1, B5). tm-entries.md's `domain-table` says each contract concept is an interface and its `fixtures/contract.rs`, no service. The word map hand-off (store's item 2, lint's item 5: a lookup lent by `Tables::Answers`) is WAITING store 13.8.
+- `Tables::renumber(&mut self, Self::Packed, FileRenumbering<'_>, WordRenumbering<'_>)`: the two maps are named (store's item 1, B5). tm-entries.md's `domain-table` says each contract concept is an interface and its `fixtures/contract.rs`, no service. The word map hand-off (store's item 2, lint's item 5: a lookup lent by `Tables::Answers`) is DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) store 13.8.

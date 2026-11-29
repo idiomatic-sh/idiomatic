@@ -12,7 +12,6 @@ the operator by its name as text, in five separate lists. The new crate keeps on
 
 ## The public API
 
-
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Four concepts,
 each a directory with one interface and its service (domain pattern, 28 Nov): `prepare/`, `run/`, `operator_catalog/`,
 `compare/`. Everything is re-exported at the root, so callers write `ryo_operators::Prepare`.
@@ -52,7 +51,7 @@ pub trait Compare { fn bind(&self, function: Function, literal: TextBytes<'_>) -
 // `regex`.
 // profile/interface.rs: build 139's step ledger (M46), called by execute, project, programs and lint.
 pub trait Profile {
-    fn configure(&self, path: &Path) -> Result<(), io::Error>;  fn flush(&self) -> Result<(), io::Error>;   // decision 9
+    fn open(&self) -> Result<(), ProfileError>;  fn flush(&self) -> LedgerLines;   // decision 9 (PICKS 29 Nov, pick 7: was `configure(&self, path: &Path)`, `flush -> Result<(), io::Error>`)
     fn query(..); fn scope(..) -> LedgerScope; fn enter(..) -> LedgerEntry; fn rows_in(..); fn leave(..);
 }
 // services, built once by an edge: PrepareService::new(), RunService::new(), OperatorCatalogService::new(), CompareService::new(),
@@ -156,11 +155,10 @@ names, services and catalog methods are settled by the domain pattern and are no
    its readers**, so nothing aliases the store.
    Accepted 29 Nov (owner: sure.): handles, readers made by the run.
    [changed: REVIEW 29 Nov: C2: `fill` takes the buffers that hold the store, not the store]
-
-### Open (REVIEW 29 Nov)
-
-9. (REVIEW 29 Nov, open) The step ledger opens and writes its file from this domain crate. **Hand the lines back and let the SDK edge write them** (`flush -> LedgerLines`, `configure` without a path): no I/O in the domain, the ledger otherwise as build 139's.
-10. (REVIEW 29 Nov, open) `FileBuffers::store` lends the worker's store to the buffers' owner (execute's scratch, every fill). **Keep the one lend and exempt it in C2**: forwarding each store call through `FileBuffers` would only rename the store.
+9. (REVIEW 29 Nov) The step ledger opens and writes its file from this domain crate. **Hand the lines back and let the SDK edge write them** (`flush -> LedgerLines`, `configure` without a path): no I/O in the domain, the ledger otherwise as build 139's.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): the step ledger hands its lines back: `Profile::open(&self)` with no path and `Profile::flush(&self) -> LedgerLines`; lint returns each round's lines (`LintRound.ledger`) and the SDK edge writes them to the ledger file; no I/O in the domain; the ledger otherwise as build 139's.
+10. (REVIEW 29 Nov) `FileBuffers::store` lends the worker's store to the buffers' owner (execute's scratch, every fill). **Keep the one lend and exempt it in C2**: forwarding each store call through `FileBuffers` would only rename the store.
+   Accepted 29 Nov (owner: "sure whatever those look fine"; then "that should be DI'd in"): no exemption: the worker's store enters operators only through the injected `StoreFactory`; `FileBuffers` owns it privately (`store` is pub(crate), reached by `run` inside the crate), and the callers go through the buffers' calls that do the work (`prepare`, `write`, `read`, `answers`, `pack`, `population`, `release`); no public method takes or returns the store, and check-di.py passes with no exemption.
 
 ## Callers to update
 

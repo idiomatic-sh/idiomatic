@@ -9,7 +9,7 @@ NOCOPY 28 Nov (bead ryo-fmx3.1.13.23.4.116): section 8, hot data stays in the st
 ## 1. The rule in four lines
 1. Logic is a **concept**: a directory holding one interface (`interface.rs`) and its implementation (`service.rs`).
 2. Every file is named by its **primitive** (the table below). Concepts, values and items are **directories**; no file carries a concept's name except Rust's module file `<dir>.rs` beside its directory, which holds only `mod` lines.
-3. **Dependencies are injected at construction** (section 7; DI 28 Nov). A service takes its long-lived collaborators in `new` and holds each as a generic parameter bounded by its interface (A); once it holds another crate's service or more than three collaborators, one environment trait `E: <Name>Env` names them (B); `dyn` only at a boundary crossed once per call or per file (C). Per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch. A method takes only the entity it acts on; only edges name concrete types; tests inject a fixture of the same interface.
+3. **Dependencies are injected at construction** (section 7; DI 28 Nov). A service takes its long-lived collaborators in `new` and holds each as a generic parameter bounded by its interface (A); once it holds another crate's service or more than three collaborators, one environment trait `E: <Name>Env` names them (B); `dyn` only at a boundary crossed once per call or per file (C). Per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch. A method takes only the entity it acts on, plus what its caller lends it within that one call (section 7, "lent within one call, never kept"; PICKS 29 Nov, pick 1); only edges name concrete types; tests inject a fixture of the same interface.
 4. A domain crate is only concepts. Application, outbound and inbound crates are the same concepts plus use cases, ports and adapters (nu-hex), because they touch the outside.
 
 ## 2. The primitives (files)
@@ -105,10 +105,21 @@ execute, project, screen, lint and the operators' run inputs.
   them on the worker's thread into the worker's scratch (`ScanWorkers::open(inputs, share) -> ScanScratch`,
   `FileBuffers::open(&stores, share)`). The store asks no `Send`, so the compiler keeps it on that worker.
 - **Methods take only the entity.** A method takes what it acts on (the file, the hand-over, the run) and, on a per-worker
-  path, the worker's scratch; never a store, a factory or a dictionary layer as an argument of their own, and no method is
+  path, the worker's scratch; never a store, a factory or a dictionary layer as an argument of their own (except the lend within one call below; PICKS 29 Nov, pick 1), and no method is
   generic over the store (`scan` has no `<S: Tables>`: the store type is fixed by the factory the edge injects, `Self::Store`,
   or by a trait's own parameter, `Run<S>`, `ReceiveUseCase<S>`). Constructors (`new`, `open`) are where dependencies go in.
-  A scratch lends its owner only its dictionary, shared (`ScanScratch::symbols`); `ScanScratch::store`, `parts` are gone (RECONCILE 29 Nov, execute's REVIEW 29 Nov item 8). The one rule for lending the worker's dictionary and writers into a call (`HostTables::fill`, `ProjectTables::file_tables`, `Bind::bind`, `prepare_screens`, operators' `prepare`) and the buffers' `FileBuffers::store` is WAITING on the owner (screen 9.7, programs 8.10, execute 10.14; operators 5.10).
+  A scratch lends its owner only its dictionary, shared (`ScanScratch::symbols`); `ScanScratch::store`, `parts` are gone (RECONCILE 29 Nov, execute's REVIEW 29 Nov item 8). [changed: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 1; screen 9.7, programs 8.10, execute 10.14, operators 5.10): was "The one rule for lending .. is WAITING on the owner"]
+- **Lent within one call, never kept** (PICKS 29 Nov, pick 1; owner: "sure whatever those look fine"). Within one call, the
+  worker's dictionary (`&mut Dictionary`, or `&mut impl Intern` in a domain call that interns) and the worker's store writers
+  (`&mut dyn TableFill`, one per filled relation) may be lent to a callee: `HostTables::fill`, `ProjectTables::file_tables`,
+  programs' `Bind::bind`, the screen's `prepare_screens` and operators' `prepare`, as build 139 writes into the worker's run. The
+  callee writes through what it is lent and returns; it never keeps it (no field, no value it returns borrows it, no clone).
+  The lender is the owner of the worker's scratch (execute's `open` and `scan`); a lent item is never lent on to a third call.
+  The worker's store is never lent: it enters operators only through the injected `StoreFactory` (`FileBuffers::open`), the
+  buffers own it privately (`FileBuffers::store` is pub(crate), reached by `run` inside operators), and the buffers' owner
+  (execute's scratch, every `PlanInputs::fill`, the cross-file run) goes through the buffers' calls that do the store's work:
+  `prepare`, `write`, `read`, `answers`, `pack`, `population`, `release` (operators 5.10; owner, 29 Nov: "that should be DI'd in").
+  No exemption in REVIEW-CHECKLIST.md C2 or `checks/check-di.py`.
 - **Only edges name concrete types.** `ryo_store::Stores`, the `Env` marker types and the services' concrete parameters
   appear in the SDK's and the command line's compositions alone; a library crate never depends on an implementation of
   its own collaborators, not even as a dev-dependency.

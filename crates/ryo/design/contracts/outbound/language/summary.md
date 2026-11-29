@@ -13,7 +13,6 @@ plus three more homes: core (`LanguagePort`, `LanguageConnection`), the SDK (`La
 
 ## The public API
 
-
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
 
 Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
@@ -259,13 +258,11 @@ Private now: 1 item leaves the public surface. Each is listed with its reason un
 10. The language reads the project from a value the engine could not build. **Give it the tip's fields** in the language's
    own words.
    Accepted 29 Nov (owner: sure.): the tip's fields.
-
-### Open (REVIEW 29 Nov)
-
 11. The test kit (`ryo_language::contract`, test-only) is about 60 items the nine languages write, full of plain numbers, text and
    `Option` (`node(3)`, `name("x")`, `Fixtures { shape: Option<Shape>, .. }`). Listing them as they are breaks the no-plain-types
    check, which has no test-only exception, while Tastemaker's rules exempt test fixtures. **List them as the tip has them and give
-   the check the fixtures exception Tastemaker has** (or rename about 25 kit types across the nine). Open (REVIEW 29 Nov).
+   the check the fixtures exception Tastemaker has** (or rename about 25 kit types across the nine).
+   Accepted 29 Nov (owner: "sure whatever those look fine"; then "more types should make you move faster"): every kit type named, no test-only exception: the kit (`ryo_language::contract`) is listed in api.txt behind `fixtures`, one line per item as the tip has it otherwise, with each primitive and `Option` given a named type (`NodePlace`, `ExpectedName`, `ExpectedReason`, `ExpectedPath`, `ExpectedSpan`, `ExpectedFlag`, `WalkSource`, `FixtureShape`, `FixtureOracle`, `CollectedWord`, ..; the tip's `Cell`, `Count`, `Shape`, `Point`, `Text` renamed `Expected*` where another listing defines the name); the nine languages' call sites follow languages sheet 5v; check-plain.py is unchanged.
 
 ## Callers to update
 

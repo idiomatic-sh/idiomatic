@@ -31,10 +31,8 @@ _LINT_PARTS = [
     "ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl::new",
     "ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl::new",
     "ryo_lint::outbound::load::factory::programs",
-    "ryo_lint::outbound::population::factory::project",
     "ryo_lint::outbound::corpus::factory::corpus",
     "ryo_lint::outbound::path_globs::factory::globset",
-    "ryo_lint::outbound::cache::factory::cache",
     "ryo_corpus::outbound::corpus::factory::ignore",
     "ryo_corpus::outbound::corpus::factory::memory",
     "ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl::new",
@@ -91,7 +89,7 @@ _LINT_BODY = [
     _s("lint", "language", "LanguagePort::kind_vocabularies", "-> `KindVocabularies` (one `LinkedLanguage` each, made by lint)", "run", "owned"),
     _s("lint", "programs (adapter)", "LoadPort::load", "`LoadRequest` -> `LoadedRules { programs: Programs }`", "run", "borrowed request, owned `Programs`"),
     _s("lint", "language", "WalkEngine::vocabulary", "`WalkVocabulary` (each language's `ScreenLanguage` for `ScanLanguage.screen`)", "run (per language)", "owned"),
-    _s("lint", "project (adapter)", "PopulationPort::project_population", "`&Programs`, `ProjectInputs` -> `ProjectPopulation`", "run (per root)", "borrowed (`observe`: lint's `FileProject` over its corpus value)"),
+    _s("lint", "project", "ProjectPopulationUseCase::project_population", "`&Programs`, `ProjectInputs` -> `ProjectPopulation<S::Packed>` (packed blocks of the store, pick 4)", "run (per root)", "borrowed (`observe`: lint's `FileProject` over its corpus value)"),
     _s("lint", "lint (globset adapter)", "PathGlobsPort::select", "`&[FilePath]`, `&PathGlobs` -> `ListedNumber`", "run (per rule)", "borrowed in, out-list"),
     _s("lint", "scheduler", "SchedulerPort::run", "`Box<dyn FnMut(JobNumber) + Send>`", "run", "jobs borrow the run's `Programs`, screen offers, host tables, population; each job owns a `Handover`"),
     _s("lint (job)", "execute", "ScanWorkers::open", "`ScanInputs { programs, rules, languages, paths, hosted: &[&dyn HostTables] }`, `WorkerShare` -> `ScanScratch<Store>`", "worker", "borrowed inputs; the scratch owns the worker's store (from the injected `Stores`), dictionary, bound programs and screens"),
@@ -125,14 +123,14 @@ _CROSS = [
     _s("lint", "symbols", "Lookup::text", "`TextId` -> `TextBytes` (over `CrossFileAnswers.words`)", "run (per symbol cell)", "borrowed; copied once into the finding (decoded at the end)"),
 ]
 _CACHE_COLD = [
-    _s("lint", "cache (adapter)", "CachePort::keeps", "-> `CacheKeeping`", "run", "owned"),
+    _s("lint", "cache", "CachePort::keeps", "-> `CacheKeeping`", "run", "owned"),
     _s("lint", "cache", "KeyWriter::key", "-> `KeptKey` (after `KeyWriter::field(KeyField)`)", "run (scope), file (content)", "owned key"),
     _s("lint", "cache", "RecordWriter::record", "-> `KeptRecord` (after `number` and `bytes`)", "file", "owned bytes (the findings, encoded)"),
     _s("lint", "cache", "Kept::put", "`KeptKey`, `KeptScope`", "run (per scope)", "owned"),
-    _s("lint", "cache (adapter)", "CachePort::keep", "`&Kept`", "run", "borrowed; written to disk before `lint` returns (named point)"),
+    _s("lint", "cache", "CachePort::keep", "`&Kept`", "run", "borrowed; written to disk before `lint` returns (named point)"),
 ]
 _CACHE_WARM = [
-    _s("lint", "cache (adapter)", "CachePort::read", "-> `Kept`", "run", "owned snapshot"),
+    _s("lint", "cache", "CachePort::read", "-> `Kept`", "run", "owned snapshot"),
     _s("lint", "cache", "Kept::find", "`&KeptKey` -> `ScopeLookup::Found(&KeptScope)`", "run (per request)", "borrowed scope"),
     _s("lint (job)", "corpus (adapter)", "CorpusPort::read", "`&CorpusEntry` -> `FileVersion` (hashed into the content key)", "file", "owned, dropped at once on a hit"),
     _s("lint", "cache", "RecordReader::bytes", "-> `RecordBytes` (a `RecordReader` over the hit's record)", "file (hit)", "borrowed; findings replayed, no load, no scan"),
@@ -148,7 +146,7 @@ the file and decodes every row (`EveryRow`), and answers the finished `RunReport
 `l4_screen_offers`, `l5_population`, `l6_job`, `x_scan_body` and `l9_rows_report`.""",
         "steps": [_s("command line", "scheduler", "WorkersToStartUseCase::workers_to_start", "`WorkersAsked` -> `WorkerCount` (over `WorkersToStartUseCaseImpl::new(WorkerCount)`)", "run", "owned"),
                   _s("command line", "scheduler", "factory::rayon", "`WorkerCount` -> `impl SchedulerPort`", "run", "`Arc<dyn SchedulerPort>` (handle), shared with cross-file"),
-                  _s("command line", "cache", "factory::discard", "-> `impl CacheUseCase` (wrapped by lint's `factory::cache` as its `CachePort`)", "run", "owned")]
+                  _s("command line", "cache", "factory::discard", "-> `impl CachePort` (the cache's own port, held by lint directly; PICKS 29 Nov, pick 5)", "run", "owned")]
                  + [_s("command line", "language", "ryo_python::linked", "`LanguageConnection`", "run", "owned")] + _COMPOSE +
                  [_s("command line", "lint", "factory::sysinfo", "`MemoryBudget` -> `impl MemoryPort`", "run", "owned, `Arc<dyn MemoryPort>` into `RowsPorts.memory`"),
                   _s("command line", "lint", "RowsUseCaseImpl::new", "`RowsPorts { lint: LintPorts<E>, memory }`", "run", "owned, held as `Box<dyn RowsUseCase>`"),
@@ -168,7 +166,7 @@ probe's functions are `b_bench`, `b_cold`, `b_warm`, the shared lint body (`l1_c
         "steps": [_s("bench adapter", "scheduler", "factory::rayon_over", "the pool (10 threads) -> `impl SchedulerPort`", "run", "handle"),
                   _s("bench adapter", "SDK", "WorkerPool::over", "`Arc<dyn SchedulerPort>`, `WorkerCount(10)`", "run", "handle"),
                   _s("bench adapter", "SDK", "Linter::new", "`Languages`, `WorkerPool`, `Cache::At(dir)`", "run", "owned"),
-                  _s("SDK", "cache", "factory::file", "`CacheLocation { directory, build }` -> `impl CacheUseCase`", "run", "owned")]
+                  _s("SDK", "cache", "factory::file", "`CacheLocation { directory, build }` -> `impl CachePort`", "run", "owned")]
                  + _COMPOSE +
                  [_s("bench adapter", "SDK", "Linter::lint", "`Vec<LintRequest>` -> `Vec<Result<LintReport, LintError>>`", "run (cold)", "requests moved; reports plain data"),
                   _s("SDK", "lint", "LintUseCase::lint", "`Vec<LintRequest>`", "run", "moved")]
@@ -347,7 +345,7 @@ pub fn compose_validate(port: Arc<dyn ryo_language::LanguagePort>) -> ryo_valida
 
 // ---------------------------------------------------------------- the edge's composition (SDK `Linter::new`, cli `query run`)
 pub fn compose_ports(languages: ryo_language::Languages, scheduler: Arc<dyn ryo_scheduler::SchedulerPort>,
-                     workers: ryo_scheduler::WorkerCount, cache: Arc<dyn ryo_lint::CachePort>) -> Ports {
+                     workers: ryo_scheduler::WorkerCount, cache: Arc<dyn ryo_cache::outbound::cache::interface::CachePort>) -> Ports {
     let port: Arc<dyn ryo_language::LanguagePort> = Arc::new(ryo_language::outbound::language::factory::linked(languages));
     let stores = ryo_store::Stores::new();
     let lower = || Lw::new(ryo_operators::CompareService::new(), <ryo_relations::CatalogService as Default>::default(),
@@ -359,9 +357,9 @@ pub fn compose_ports(languages: ryo_language::Languages, scheduler: Arc<dyn ryo_
     ryo_lint::inbound::use_cases::lint::use_case::LintPorts {
         languages: Arc::clone(&port),
         load: Arc::new(ryo_lint::outbound::load::factory::programs(load)),
-        population: Arc::new(ryo_lint::outbound::population::factory::project(Box::new(
-            ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl::new(Arc::clone(&port),
-                ryo_operators::ProfileService::new())))),
+        // PICKS 29 Nov (pick 4): the population's cells in the store; lint holds the use case directly (no `PopulationPort`)
+        population: Arc::new(ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl::new(Arc::clone(&port),
+                ryo_operators::ProfileService::new(), stores.clone())),
         scan: Ex::new(ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl::new(), ryo_operators::RunService::new(),
                       stores.clone(), bind, ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl::new(),
                       ryo_operators::ProfileService::new(), <ryo_tree::LocateService as Default>::default()),
@@ -385,7 +383,7 @@ pub fn compose_ports(languages: ryo_language::Languages, scheduler: Arc<dyn ryo_
     }
 }
 pub fn compose(languages: ryo_language::Languages, scheduler: Arc<dyn ryo_scheduler::SchedulerPort>,
-               workers: ryo_scheduler::WorkerCount, cache: Arc<dyn ryo_lint::CachePort>) -> Lint {
+               workers: ryo_scheduler::WorkerCount, cache: Arc<dyn ryo_cache::outbound::cache::interface::CachePort>) -> Lint {
     ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl::new(compose_ports(languages, scheduler, workers, cache))
 }
 
@@ -401,8 +399,8 @@ pub fn a_query_run(root: std::path::PathBuf, queries: Vec<ryo_ryoql::RyoQlQuery>
     let workers = machine.workers_to_start(ryo_scheduler::WorkersAsked(0));
     let scheduler: Arc<dyn ryo_scheduler::SchedulerPort> =
         Arc::new(ryo_scheduler::outbound::scheduler::factory::rayon(ryo_scheduler::WorkerCount(workers.0)));
-    let cache: Arc<dyn ryo_lint::CachePort> =
-        Arc::new(ryo_lint::outbound::cache::factory::cache(ryo_cache::outbound::cache::factory::discard()));
+    let cache: Arc<dyn ryo_cache::outbound::cache::interface::CachePort> =
+        Arc::new(ryo_cache::outbound::cache::factory::discard());
     let lint = compose_ports(ryo_language::Languages(vec![ryo_python::linked()]), scheduler, workers, cache);
     let memory: Arc<dyn ryo_lint::MemoryPort> = Arc::new(ryo_lint::outbound::memory::factory::sysinfo(ryo_lint::MemoryBudget::Machine));
     let rows: Box<dyn ryo_lint::inbound::use_cases::rows::interface::RowsUseCase> = Box::new(
@@ -485,7 +483,7 @@ pub fn l4_screen_language<'a>(offer: &'a ScreenOffer, connection: &ryo_language:
 
 /// step 5: the project population (once per root) and each rule's files (once per rule)
 pub fn l5_population<'a>(ports: &'a Ports, programs: &'a ryo_programs::Programs, inventory: &'a [ryo_language::FilePath],
-                         observe: &'a Repository<'a>) -> ryo_cross_file::ProjectPopulation<'a> {
+                         observe: &'a Repository<'a>) -> ryo_cross_file::ProjectPopulation<'a, <Store as ryo_table::Tables>::Packed> {
     ports.population.project_population(programs, ryo_cross_file::ProjectInputs { inventory, observe })
 }
 pub fn l5_select(ports: &Ports, rule: &ryo_lint::Rule, paths: &[ryo_language::FilePath]) -> Vec<ryo_lint::ListedNumber> {
@@ -528,7 +526,7 @@ pub struct JobOut { pub findings: Vec<ryo_lint::Finding>, pub handover: ryo_cros
 /// scan, decode, receive; close
 pub fn l6_job(ports: &Ports, inputs: ryo_execute::ScanInputs<'_>, share: ryo_table::WorkerShare, corpus: &dyn ryo_lint::CorpusPort,
               files: &[ryo_corpus::CorpusEntry], rules: &[ryo_execute::EnabledRule], rule: &ryo_plan::RuleId,
-              observe: &Repository<'_>, population: &ryo_cross_file::ProjectPopulation<'_>, out: &mut JobOut) {
+              observe: &Repository<'_>, population: &ryo_cross_file::ProjectPopulation<'_, <Store as ryo_table::Tables>::Packed>, out: &mut JobOut) {
     use ryo_execute::inbound::use_cases::scan::interface::{ScanUseCase as _, ScanWorkers as _};
     use ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase as _;
     let paths = inputs.paths;
@@ -559,7 +557,7 @@ pub fn l6_job(ports: &Ports, inputs: ryo_execute::ScanInputs<'_>, share: ryo_tab
 pub fn l6_workers(ports: &Ports, programs: &ryo_programs::Programs, linked: &[ryo_programs::LinkedLanguage], offers: &[ScreenOffer],
                   hosts: &RequestHosts, paths: &[ryo_language::FilePath], corpus: &dyn ryo_lint::CorpusPort,
                   shards: &[Vec<ryo_corpus::CorpusEntry>], rules: &[ryo_execute::EnabledRule], rule: &ryo_plan::RuleId,
-                  observe: &Repository<'_>, population: &ryo_cross_file::ProjectPopulation<'_>) -> Vec<JobOut> {
+                  observe: &Repository<'_>, population: &ryo_cross_file::ProjectPopulation<'_, <Store as ryo_table::Tables>::Packed>) -> Vec<JobOut> {
     let connections = ports.languages.connections();
     let screens: Vec<ryo_screen::ScreenLanguage<'_>> = offers.iter().zip(connections.iter()).map(|(offer, connection)| l4_screen_language(offer, connection)).collect();
     let languages: Vec<ryo_execute::ScanLanguage<'_>> = connections.iter().zip(linked).zip(&screens)
@@ -588,7 +586,7 @@ pub fn l6_workers(ports: &Ports, programs: &ryo_programs::Programs, linked: &[ry
 }
 
 /// step 7: the cross-file run over the jobs' hand-overs; its answers are read in place, packed
-pub fn l7_cross_file(ports: &Ports, programs: &ryo_programs::Programs, population: &ryo_cross_file::ProjectPopulation<'_>,
+pub fn l7_cross_file(ports: &Ports, programs: &ryo_programs::Programs, population: &ryo_cross_file::ProjectPopulation<'_, <Store as ryo_table::Tables>::Packed>,
                      hosts: &RequestHosts, versions: &[ryo_corpus::FileVersion], outs: Vec<JobOut>, rule: &ryo_plan::RuleId) -> Vec<ryo_lint::Finding> {
     use ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase as _;
     use ryo_symbols::Lookup as _;
@@ -711,16 +709,16 @@ pub fn b_bench(pool: Arc<rayon::ThreadPool>, cache: std::path::PathBuf, requests
 }
 
 /// the SDK's `Linter::new` over `Cache::At`: the kept cache's adapter wrapped by lint's factory
-pub fn sdk_cache(directory: &std::path::Path) -> Arc<dyn ryo_lint::CachePort> {
+pub fn sdk_cache(directory: &std::path::Path) -> Arc<dyn ryo_cache::outbound::cache::interface::CachePort> {
     let location = ryo_cache::CacheLocation { directory: ryo_cache::CacheDirectory(directory.to_string_lossy().into()),
                                               build: ryo_cache::BuildIdentity("build".into()) };
-    Arc::new(ryo_lint::outbound::cache::factory::cache(ryo_cache::outbound::cache::factory::file(location)))
+    Arc::new(ryo_cache::outbound::cache::factory::file(location))
 }
 
 // ---------------------------------------------------------------- execute's body for one file (inside `scan`)
 /// execute's per-file view: the screen's `ScreenFile` and the operators' `PlanInputs` and `Resources`, over the worker's store
 pub struct FileView<'w> {
-    pub store: &'w Store,
+    pub facts: ryo_store::WorkerReader<'w>,   // PICKS 29 Nov (operators 5.10): made by the buffers (`FileBuffers::read`), borrowing the table
     pub tree: &'w ryo_tree::FileTree,
     pub tables: &'w [ryo_store::WorkerTable],
     pub source: &'w [u8],
@@ -734,8 +732,7 @@ impl ryo_screen::ScreenFile for FileView<'_> {
     fn any_word(&self, _relation: ryo_relations::Relation, _column: ryo_table::ColumnNumber,
                 _matches: impl FnMut(ryo_symbols::TextId) -> ryo_screen::WordMatch) -> ryo_screen::WordScan { ryo_screen::WordScan::Unknown }
     fn facts(&self, _relation: ryo_relations::Relation) -> ryo_screen::Facts<Self::Reader<'_>> {
-        use ryo_table::Tables as _;
-        ryo_screen::Facts::Rows(self.store.read(&self.tables[0]))
+        ryo_screen::Facts::Rows(self.facts)
     }
     fn complete(&self) -> ryo_screen::Completeness { todo!() }
     fn path(&self) -> ryo_language::SourcePath<'_> { ryo_language::SourcePath(self.path) }
@@ -780,7 +777,7 @@ pub fn x_scan_body(stores: &Stores, programs: &ryo_programs::Programs, connectio
     use ryo_programs::Bind as _;
     use ryo_screen::inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase as _;
     use ryo_screen::inbound::use_cases::screen::interface::ScreenUseCase as _;
-    use ryo_table::{TableWrite as _, Tables as _};
+    use ryo_table::TableWrite as _;
     let screen = ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl::new();
     let prepare = ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl::new();
     let run = ryo_operators::RunService::new();
@@ -798,15 +795,16 @@ pub fn x_scan_body(stores: &Stores, programs: &ryo_programs::Programs, connectio
     let request = ryo_language::WalkRequest { path: ryo_language::SourcePath("a.py"), file: ryo_relations::FileId(0), source: ryo_language::ByteSlice(source.0),
                                               naming: ryo_language::LanguageNaming::Detected, notes: ryo_language::NoteRequest::Wanted,
                                               fields: ryo_language::FieldRequest::Wanted };
-    let prepared = buffers.store().prepare(shape);
+    let prepared = buffers.prepare(shape);
     let mut on_file = |file: ryo_language::NumberedFile<'_>, _symbols: &mut ryo_language::Symbols| {
         let mut verdicts = Vec::new();
         let mut scratch = ryo_screen::ScreenScratch::default();
         let emit = bound.emit(ryo_operators::RuleOrdinal(0));
-        let mut writer = buffers.store().write(&prepared, ryo_table::RowCount(0));
+        let mut writer = buffers.write(&prepared, ryo_table::RowCount(0));
         // the contents screen before the fill (M15), over the tree alone
         let unfilled: [ryo_store::WorkerTable; 0] = [];
-        let before = FileView { store: &*buffers.store(), tree: file.tree, tables: &unfilled, source: source.0, path: "a.py" };
+        let empty = buffers.write(&prepared, ryo_table::RowCount(0)).finish();
+        let before = FileView { facts: buffers.read(&empty), tree: file.tree, tables: &unfilled, source: source.0, path: "a.py" };
         screen.screen(&screens, ryo_screen::ScreenPass::Contents, rules, &before, &mut scratch, &mut verdicts);
         // the language fills into the store's writer, numbering the file's words in its own words (the visit's `fact_words`)
         let _answer = file.facts.fill(relation, &ryo_operators::Demand::Exists, file.fact_words, &mut writer);
@@ -814,7 +812,8 @@ pub fn x_scan_body(stores: &Stores, programs: &ryo_programs::Programs, connectio
         let tables = [table];
         // the checks screen after it, reading the file's facts in place through readers of the worker's store, which `FileBuffers`
         // owns; the operators' inputs are handles (D2), so `run` takes the buffers mutably with no reader of their store alive
-        let view = FileView { store: &*buffers.store(), tree: file.tree, tables: &tables, source: source.0, path: "a.py" };
+        let facts = buffers.read(&tables[0]);
+        let view = FileView { facts, tree: file.tree, tables: &tables, source: source.0, path: "a.py" };
         screen.screen(&screens, ryo_screen::ScreenPass::Checks, rules, &view, &mut scratch, &mut verdicts);
         let mut inputs = FileInputs { tree: file.tree, tables: &tables };
         let mut resources = FileResources { source: source.0, path: "a.py", words: &mut words };

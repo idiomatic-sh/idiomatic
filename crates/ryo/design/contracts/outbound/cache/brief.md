@@ -1,32 +1,32 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md): Pick 5: the cache declares `CachePort` (src/outbound/cache/interface.rs) and lint holds it as `Arc<dyn ryo_cache::CachePort>`; no `src/inbound/`, no use case, no forwarding adapter in lint. Pick 3: the key maker and the record writer and reader stay public (A2: the one builder and reader of a reachable type).
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-cache
 SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
 1. MOVE (moves.tsv, 94 rows: 1 path-only, 5 signature, 27 rewritten, 1 restored-main, 9 from-branch, 51 left-behind) [changed: REVIEW 29 Nov: I2: was 80 rows, 37 left-behind, before the CONSIST and FACT coverage rows]
-   f4ae3bd802 crates/ryo/crates/core/src/outbound/lint_store/interface.rs 26-39,95-106 -> src/inbound/use_cases/cache/interface.rs   rewritten (CacheUseCase: keeps, read, keep)
-   new        src/inbound/use_cases/cache/use_case.rs                                    the Box<C> forwarding impl
+   f4ae3bd802 crates/ryo/crates/core/src/outbound/lint_store/interface.rs 26-39,95-106 -> src/outbound/cache/interface.rs   rewritten (CachePort: keeps, read, keep; with the Box<C> forwarding impl)  [changed: PICKS 29 Nov: pick 5: the cache declares one port, `CachePort`, and lint uses it directly (cache 14.8): was src/inbound/use_cases/cache/{interface, use_case}.rs, CacheUseCase]
    f4ae3bd802 .../lint_store/{types.rs, errors.rs, factory.rs}       -> src/outbound/cache/ same names    signature (CacheKeeping, CacheLocation, CacheError, CacheFailure; postcard -> file)
    f4ae3bd802 .../lint_store/adapters/{discard, memory}/             -> src/outbound/cache/adapters/{discard, memory}/   rewritten over Kept
    ba657e79b  crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs (claude/kept-cache-findings-only)
               640-728 load/publish  -> adapters/file/{adapter.rs, schemas.rs}; 25-29 -> adapters/file/constants.rs; 43,47-69 -> domain/records/types.rs;
               65-69,179-186,376-381 -> domain/records/kept/value.rs; 374,422-425 -> key_writer/value.rs; 525-542 -> record_reader/value.rs;
               479-488 -> record_writer/value.rs; the records service and crate-internal Records trait are new (5u)
-   f4ae3bd802 .../lint_store/fixtures/{contract.rs, fake.rs, fake_test.rs} -> src/inbound/use_cases/cache/fixtures/ (cfg test)   rewritten
+   f4ae3bd802 .../lint_store/fixtures/{contract.rs, fake.rs, fake_test.rs} -> src/outbound/cache/fixtures/ (cfg test)   rewritten  [changed: PICKS 29 Nov: pick 5: at the port again]
               [changed: REVIEW 29 Nov: A2: beside the use case they prove, so use-case-methods reads CacheUseCase as a contract; was src/outbound/cache/fixtures/]
    f4ae3bd802 crates/ryo/crates/core/benches/performance/lint_store/bench.rs -> benches/performance/cache/bench.rs   restored-main
    LEFT BEHIND main lint_store/adapters/postcard/** and ReadStore/OldRowBatch, fixtures/{handed, tables}.rs, values domain/stores (no table or word kept);
                tip executor replay/stored.rs, stored/{request_answers, shards}.rs, stored_block.rs (whole-session store, decision 14.1);
                tip sdk session/call_cache.rs (lint's); K's plan/replay/remember/execute/answer codecs (to inbound/lint), tree walk (dropped),
                build_identity (to the edge, decision 14.2), files_evaluated (SDK hooks)
-2. BUILD TO api.txt (50 public lines: 45 USE CASES, 0 PORTS, 5 FACTORIES) [changed: REVIEW 29 Nov: A1: was 44 (38, 0, 6)]. The built crate's generated listing must equal it.
-   The trait is ryo_cache::inbound::use_cases::cache::interface::CacheUseCase; factories at ryo_cache::outbound::cache::factory::*;
+2. BUILD TO api.txt (50 public lines: 0 USE CASES, 45 PORTS, 5 FACTORIES) [changed: PICKS 29 Nov: pick 5: was 45 USE CASES, 0 PORTS] [changed: REVIEW 29 Nov: A1: was 44 (38, 0, 6)]. The built crate's generated listing must equal it.
+   The trait is ryo_cache::outbound::cache::interface::CachePort (PICKS 29 Nov, pick 5; was ryo_cache::inbound::use_cases::cache::interface::CacheUseCase); factories at ryo_cache::outbound::cache::factory::*;
    no public line returns or holds an Option; no fixture is public.
 3. MAY IMPORT: no Ryo crate. Outside: blake3, thiserror. Dev: tempfile, divan, a counting global allocator in the test (no new crate).
 4. TESTS (tests.tsv, 56 rows; 27 in this crate: 4 carried, 6 restated, 17 new; 11 dropped with the whole-session store). The contract
-   (src/inbound/use_cases/cache/fixtures/contract.rs: 4 carried main cases, the damaged case and the restored-rows case restated, 7 new)
-   runs over file, memory, discard, the fake and Box<dyn CacheUseCase> over each. The other 18 rows are end-to-end proofs carried by the
+   (src/outbound/cache/fixtures/contract.rs: 4 carried main cases, the damaged case and the restored-rows case restated, 7 new)
+   runs over file, memory, discard, the fake and Box<dyn CachePort> over each. The other 18 rows are end-to-end proofs carried by the
    edges/sdk, edges/cli, inbound/lint and Tastemaker work orders and the listing check; they must also pass before this crate is done.
    [changed: REVIEW 29 Nov: I3: was "41 rows; 25 in this crate"; the stamp test is dropped (no stamp rule), the hosted-identity rows go to key_writer/value_test.rs]
 5. PERF TO HOLD: perf rows 2 (store holds findings only: no plan, table or frontier block crosses), 10 (keys made only when keeps() is

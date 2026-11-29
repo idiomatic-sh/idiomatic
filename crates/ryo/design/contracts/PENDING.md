@@ -2,6 +2,8 @@
 
 Answer "all picks" or name the numbers to change. Each pick is my recommendation; detail is on the crate's summary.md.
 
+DECIDED (owner, 29 Nov: "sure whatever those look fine"): every pick below is accepted.
+
 | # | Crate | Question | My pick |
 |---|---|---|---|
 | 1 | PATTERN.md | Within one call, may the dictionary and the writers be lent to a callee? | Yes, lent within the call, never kept |
@@ -20,3 +22,5 @@ Answer "all picks" or name the numbers to change. Each pick is my recommendation
 | 14 | programs / lint | "One admission" (requests checked once, not twice) | A later perf iteration: out of the drafts; start-up held at build 139 |
 
 Then: the owner audits the 22 summary.md pages (sheet beads .3 to .24 close on that) and lifts the build-139 freeze.
+
+APPLIED 29 Nov (bead ryo-fmx3.1.13.23.4): every pick is on the sheets, summaries, work orders and listings, tagged `[changed: PICKS 29 Nov: ..]`; each crate's decision reads "Accepted 29 Nov (owner: "sure whatever those look fine")"; DECISIONS.md has 0 open. Two picks changed after the owner's later words: operators 5.10 (pick 1's store half) has no exemption ("that should be DI'd in": `FileBuffers::store` is pub(crate); the buffers do the store's work), and pick 11 is option (b) ("more types should make you move faster": every kit type named). reconcile.md section 5 has the checks.

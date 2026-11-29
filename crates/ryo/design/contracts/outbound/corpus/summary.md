@@ -12,7 +12,6 @@ The memory adapter (files given as text) and both fakes were deleted for having 
 
 ## The public API
 
-
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
 
 Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
@@ -110,13 +109,11 @@ pub struct CorpusFake;   // fixtures feature: a fake corpus for other crates' te
 6. One corpus value per root per call, with the listing passed to `inventory`, rather than one per request? **One per
    root per call**: requests over one root share reads and disk lookups, as today.
    Accepted 29 Nov (owner: accept all picks for now): one corpus value per root per call, the listing passed to `inventory`.
-
-### Open (REVIEW 29 Nov)
-
 7. One use case with five calls, or five use cases of one call each? The review checklist says one call per use case;
    Tastemaker allows several when the use case's contract cases sit beside it, as they now do. The five calls share one
    memo and one value per root per call, as build 139's one `Environment` does. **My pick: keep one use case with its
    contract beside it**; five would need four more traits and a way to share the value that no caller asks for.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): one use case `CorpusUseCase` keeps its five calls, with its contract beside it; checklist A2 now allows several methods per use case.
 
 ## Callers to update
 

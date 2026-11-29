@@ -744,6 +744,7 @@ CROSSED: per file
    What we get with (b): build 139's mechanism and ids, one rule for the three per-worker preparations. The cost is a
    per-worker exception to PATTERN.md rule 3 for interning at preparation. **Recommend (b)**: the listing is drafted to it.
    The owner should confirm the exception once, for programs, operators and screen together.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): `prepare_screens` writes the screen's own words into the worker's dictionary it is lent, as build 139 does; the lend is PATTERN.md section 7's "lent within one call, never kept" (pick 1), no further exception.
 
 ## 11. Not checked
 - Quotes: all 61 `@rev:path:line` quotes in this sheet were re-checked by script against `git show "REV:PATH" |
@@ -783,5 +784,5 @@ CROSSED: per file
 
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
-- Execute's `open` prepares the screens per worker, after `Bind::bind`, over that worker's `BoundPrograms` and dictionary (M14); lint's `ScreensPort` is gone, and `PrepareScreensUseCase` is held by execute's `ScanEnv::PrepareScreens`. The screen reads `BoundPrograms::{plan, reads, crossings, emit}` (programs' item 2), never `Programs::plan` or `Programs::reads(rule, language)`, which programs withdrew; `Crossing.bound`, not `Crossing.rows`, and `StepNodes::node` for a crossing's step (plan's item 3). It reads `PreparedProgram::summary` and `StepSummary` (operators' item 3). The lend of the worker's dictionary into `prepare_screens` is WAITING screen 9.7.
+- Execute's `open` prepares the screens per worker, after `Bind::bind`, over that worker's `BoundPrograms` and dictionary (M14); lint's `ScreensPort` is gone, and `PrepareScreensUseCase` is held by execute's `ScanEnv::PrepareScreens`. The screen reads `BoundPrograms::{plan, reads, crossings, emit}` (programs' item 2), never `Programs::plan` or `Programs::reads(rule, language)`, which programs withdrew; `Crossing.bound`, not `Crossing.rows`, and `StepNodes::node` for a crossing's step (plan's item 3). It reads `PreparedProgram::summary` and `StepSummary` (operators' item 3). The lend of the worker's dictionary into `prepare_screens` is DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) screen 9.7.
 - gate-outcome.md row 13 no longer names this crate (a later perf iteration); `test-only-features` lists `idiomatic-sh-ryo-screen/fixtures` (tm-entries.md 6a).
