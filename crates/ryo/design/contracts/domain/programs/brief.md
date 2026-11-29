@@ -175,6 +175,7 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/programs && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_programs-profile --crate ryo_programs   prints nothing
 
 5. WRITE THE TESTS (tests.tsv, 49 rows)
+   (Row numbers below count the data rows of tests.tsv from 1, after the column header.)
    5 carried, 27 restated, 17 new = 49.
    | What it proves | Tests (tests.tsv row) | Kind |
    |---|---|---|

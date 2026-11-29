@@ -216,6 +216,7 @@ operators' catalog, `CheckService` a `Syntax` and relations' catalog, `ParseServ
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/ryoql && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_ryoql-profile --crate ryo_ryoql   prints nothing
 
 5. WRITE THE TESTS (tests.tsv, 44 rows)
+   (Row numbers below count the data rows of tests.tsv from 1, after the column header.)
    10 carried, 6 restated, 26 new, 2 dropped with describe (rows 13, 14: write neither) = 44.
    | What it proves | Tests (tests.tsv row) | Kind |
    |---|---|---|

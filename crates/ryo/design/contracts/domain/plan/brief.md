@@ -202,6 +202,7 @@ catalog's queries, or one rule with its producers, M11) is lowered alone and spl
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/plan && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_plan-profile --crate ryo_plan   prints nothing
 
 5. WRITE THE TESTS (tests.tsv, 98 rows)
+   (Row numbers below count the data rows of tests.tsv from 1, after the column header.)
    4 carried, 37 restated, 57 new = 98.
    | What it proves | Tests (tests.tsv row) | Kind |
    |---|---|---|
