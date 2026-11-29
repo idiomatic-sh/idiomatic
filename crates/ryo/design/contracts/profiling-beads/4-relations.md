@@ -1,4 +1,6 @@
 # ryo-fmx3.1.13.23.4.166.4: domain/relations
+
+[superseded: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and gate images compose `AllOff` (every slot Off, RunCounters included); `GateKit` is withdrawn; `ThreadCpuClock` and every real tool live in the published crate `ryo_profile` (outbound/profile, OPT-IN 29 Nov: "they can turn it on if they want sure but the default must not be that"); profiling.md O9, O10 and section 1.7 govern where this page says otherwise; this page is kept as the record]
 OWNS: The relation catalog: what each relation declares, down to the words and typed cells its rows are written in.
 INJECTED TODAY: none. Four unit services, each `Clone + Copy + Default` with no `new` and no field: `pub struct ryo_relations::catalog::service::CatalogService` (api.txt:454), `pub struct ryo_relations::description::service::DescriptionService` (:459), `pub struct ryo_relations::terms::service::TermsService` (:464), `pub struct ryo_relations::cells::service::CellsService` (:469). Callers hold `R: Catalog` (and the others) as type parameters.
 

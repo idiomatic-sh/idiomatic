@@ -10,11 +10,10 @@ flow before we commit."
 
 # ------------------------------------------------------------------ the edges' compositions (private in their sheets, 5a/5j)
 _LINT_PARTS = [
-    # RECHECK-SHARED 29 Nov (K1): the kit (`Kit::all_off`, and `thread_cpu`, the factory `ryo_scheduler::GateKit` composes) and every
+    # RECHECK-SHARED 29 Nov (K1): the kit (`Kit::all_off`; PRODUCT-ALLOFF 29 Nov: no `thread_cpu`, `GateKit` is withdrawn) and every
     # part PROFILING 29 Nov injects through `new` (operators' kernels and stops, plan's passes and partition, screen's price, clauses
     # and witness run, execute's screening pass, project's spread), which the probe already composes
     "ryo_measure::instruments::kit::value::Kit::all_off",
-    "ryo_scheduler::outbound::run_clock::factory::thread_cpu",
     "ryo_operators::kernels::service::KernelsService::new",
     "ryo_operators::stops::service::StopsService::new",
     "ryo_plan::passes::service::PassesService::new",
@@ -280,10 +279,11 @@ use std::sync::Arc;
 pub fn got<T, E>(r: Result<T, E>) -> T { match r { Ok(t) => t, Err(_) => todo!() } }
 
 // ---------------------------------------------------------------- the edges' marker types (sheets 5j)
-pub type Kit = ryo_scheduler::GateKit;
-/// PROFILING 29 Nov: the gate kit every service takes through `new` (every slot Off but RunCounters, O8)
+pub type Kit = ryo_measure::instruments::types::AllOff;
+/// PROFILING 29 Nov: the kit every service takes through `new`; PRODUCT-ALLOFF 29 Nov (owner, on O8: "wrong"): `AllOff` in the
+/// product and every gate image, every slot Off, RunCounters included
 pub fn kit() -> Kit {
-    ryo_measure::instruments::types::AllOff::all_off().with_run_counters(ryo_scheduler::outbound::run_clock::factory::thread_cpu())
+    ryo_measure::instruments::types::AllOff::all_off()
 }
 pub type Ops = ryo_operators::operator_catalog::service::OperatorCatalogService<Kit>;
 pub type Cmp = ryo_operators::compare::service::CompareService<Kit>;
@@ -303,6 +303,11 @@ impl ryo_plan::lower::service::LowerEnv for LwEnv {
     type Instruments = Kit;
 }
 pub type Lw = ryo_plan::lower::service::LowerService<LwEnv>;
+/// OPT-IN 29 Nov (owner: "they can turn it on if they want sure but the default must not be that"): an SDK user opts in by
+/// depending on `ryo_profile` and passing its kit to `Linter::instrumented`; the default `Linter::new` composes `AllOff`
+pub fn opt_in(languages: ryo::linter::Languages, pool: ryo::linter::WorkerPool, cache: ryo::linter::Cache) -> ryo::linter::Linter {
+    ryo::linter::Linter::instrumented(languages, pool, cache, ryo_profile::instruments::service::metered())
+}
 pub fn lower_service() -> Lw {
     Lw::new(Cmp::new(kit()), <ryo_relations::CatalogService as Default>::default(), Ops::new(kit()),
             ryo_plan::passes::service::PassesService::new(kit()), ryo_plan::partition::service::PartitionService::new(kit()), kit())

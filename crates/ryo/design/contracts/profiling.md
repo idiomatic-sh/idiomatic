@@ -19,6 +19,10 @@ Owner, 29 Nov (verbatim):
   way we are necessarily including all of our tools in every single instance of it."
 - "Yes and then this needs to be enforced for Tastemaker"
 - on the step ledger: "what is ledger why would you need that" / "who calls it"
+- on O8 (the run-counters clock real in the product and gate images, its adapter in the scheduler): "wrong"; the product
+  runs with every tool a no-op: "we noop them when we dont want to measure ... we're just not paying the price to run the
+  tooling" [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]
+- on turning the tools on: "they can turn it on if they want sure but the default must not be that" [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]
 
 Governing rules: dependency injection through `new` (PATTERN.md rule 3), move don't redesign (build 139's measurement
 mechanisms move as they are, M18 `ScanClocks`; the dormant M46 ledger is dropped, O2), no language or benchmark-rule
@@ -50,7 +54,7 @@ files); the evidence scripts (`price-line-run.py`, `price-root-split.py` `PRICE_
    (spans for tracing viewers), `Instructions` (Callgrind collection around a point), `Samples` (perf markers), `Heap` (a
    heap snapshot at a point), `Hardware` (cache and branch counters where the host supports them), `RunCounters` (build
    139's printed run counters: the thread CPU clock behind `ScanClocks`, `spread`'s `child_cpu` and the `CHECK_SESSION live`
-   phase keys; O8, decided 29 Nov); and `enter(point)`, `leave(start, rows_in, rows_out)` and `outcome(point, outcome)`,
+   phase keys; Off in the product and every gate image, real only in a measuring composition, section 1.7) [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]; and `enter(point)`, `leave(start, rows_in, rows_out)` and `outcome(point, outcome)`,
    which drive every slot at once. A new tool is a new slot, so every service has it. [changed: PROFILING 29 Nov: nine
    slots, RunCounters added (O8); names `PointName`, `RowsIn`, `RowsOut`, `OutcomeName` as profiling-beads/22-measure.md]
 3. **Every service takes the kit through `new`.** Every public constructor of a service, adapter or use-case implementation
@@ -61,14 +65,18 @@ files); the evidence scripts (`price-line-run.py`, `price-root-split.py` `PRICE_
    kernel or function worth seeing, with the rows it read and made. Points are one `<Crate>Point` enum in the crate's
    `types.rs`, each mapping to a stable `PointName` name (`operators.kernel.select`). No point inside a per-cell, per-row,
    per-element or per-token loop; the sheet says so in one line per such place.
-4. **Only edges choose tools.** The product and every gate image compose `ryo_scheduler::GateKit`
-   (`Kit::all_off().with_run_counters(thread_cpu())`: every slot Off, `#[inline]` and empty, but RunCounters, whose real
-   adapter `ThreadCpuClock` is the scheduler's outbound adapter and reads the clock build 139 already reads, so `CHECK_SESSION`
-   prints as build 139 and the binary is today's code: O8); the `*_metered` images (O6) pass the real tools of
-   `tools/profile_tools`, the one home of the profiling tools, through the SDK's `Linter::instrumented(.., kit)` (the SDK
-   never depends on profile_tools and has no `metered` feature; settlement 6). [changed: PROFILING 29 Nov: GateKit, O8] No engine crate imports
-   profile_tools or calls a clock, an allocator counter, a tracing span or a profiler itself. No feature flag in an engine
-   crate, no attribute, no wrapper.
+4. **Only edges choose tools, and the default is every tool Off.** The product and every gate image compose `AllOff`
+   (`Kit::all_off()`: every slot Off, RunCounters included, each `#[inline]` and empty; no real tool in the binary): the
+   SDK's `Linter::new`, the command line's default build, the `tm`, `vec`, `vec_ts` and `vec_rust` images. [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] The real
+   tools, every one (the eight of the kit and RunCounters' `ThreadCpuClock`), live in one published crate,
+   `idiomatic-sh-ryo-profile` (library `ryo_profile`, `crates/ryo/crates/outbound/idiomatic-sh-ryo-profile`, contracts
+   folder `outbound/profile`), which depends only on `ryo_measure` and outside crates. Turning them on is the caller's
+   choice, never the default (O10): an SDK user depends on `ryo_profile` and passes its kit to the public
+   `Linter::instrumented(languages, pool, cache, kit)` (the SDK never depends on `ryo_profile` and has no feature); the
+   command line has one cargo feature, `profile`, off by default, which adds the optional dependency and a `--profile` flag;
+   the `*_metered` images (O6) pass `ryo_profile::instruments::service::metered()` through `Linter::instrumented`. [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]
+   No engine crate imports `ryo_profile` or calls a clock, an allocator counter, a tracing span or a profiler itself. No
+   feature flag in an engine crate, no attribute, no wrapper.
 5. **Every part worth swapping on its own is injected through `new`** (a kernel collection, a set of checks, a phase, a
    stage, a pool, a parse or a fill strategy), generic, so an edge or a test can swap it; it stays private only when it is
    per cell, per row, per element or per token, said on one line. [changed: PROFILING 29 Nov: settlement 2: table, tree,
@@ -105,9 +113,10 @@ ryo_measure::allocations::counting_allocator::value::CountingAllocator<A> (std o
 # fixtures (test-only): RecordingCounts (events, enters), RecordingKit, contract::{reports_every_point, tool_contract}
 ```
 
-The real tools are adapters of these contracts in `tools/profile_tools` (benchmarks sheet, bead .23): a clock over `cpu-time`,
-an allocations reader, a `tracing` forwarder, Callgrind client requests, perf markers, a heap snapshot, hardware counters. The
-RunCounters slot's real adapter is the scheduler's `ThreadCpuClock`, composed in every image by `ryo_scheduler::GateKit` (O8).
+The real tools are adapters of these contracts in `ryo_profile` (outbound/profile; the adapters of bead .23): a clock over
+`cpu-time`, an allocations reader, a `tracing` forwarder, Callgrind client requests, perf markers, a heap snapshot, hardware
+counters, and RunCounters' `ThreadCpuClock` (moved out of the scheduler, which holds no real tool). No default build composes
+any of them. [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]
 
 ### 1.3 How a crate reports, by construction
 
@@ -116,7 +125,7 @@ RunCounters slot's real adapter is the scheduler's `ThreadCpuClock`, composed in
 | A. The kit at the crate's points | per point: calls, thread CPU, wall, self CPU, off-CPU, latency histogram (clock); allocations and bytes (allocations); rows in and out (counts); spans (trace); Callgrind collection, perf markers, heap snapshots, hardware counters (the other four) | one `I: Instruments` in each service's `new`; one `<Crate>Point` enum; `enter`/`leave` at each point | the product and gate compose `AllOff`: zero-sized slots, empty `#[inline]` methods, gone after monomorphisation (G1, G5) |
 | B. Out of process, by crate | instructions, call counts, samples, simulated cache and branch misses, heap sites, peak contribution, allocator calls and bytes, I/O calls and bytes | nothing | an observer wraps the process; a normal run has none |
 | C. The crate's bench | per bench time at N and 4N, growth; and, under every observer, every process measure for the crate alone | `benches/performance.rs` (languages: their `provider` bench) through the public `new` and `fixtures` | a separate binary; never in a product build |
-| D. Build 139's run counters, moved as they are | `CHECK_SESSION live` keys, `HARNESS_STARTUP`, `UNANSWERED`, `ADMISSION_EPOCH`, `TM_ROUND_COUNTS`, `ryo::node_counters`, `ScanClocks` (M18) | what the drafts already carry (benchmarks decision 8, M18) | as build 139: the gate compares against it (see O8 for the clock they read) |
+| D. Build 139's run counters, moved as they are | `CHECK_SESSION live` keys, `HARNESS_STARTUP`, `UNANSWERED`, `ADMISSION_EPOCH`, `TM_ROUND_COUNTS`, `ryo::node_counters`, `ScanClocks` (M18) | what the drafts already carry (benchmarks decision 8, M18) | the counter keys are counts, printed by every image as build 139; the clock keys (`prep read_parse first second project assembly admission bound_proofs`, `worker_cpu`) read the kit's RunCounters slot, so they carry a reading only in a measuring composition and print `0` with `AllOff` (section 1.7) [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] |
 
 ### 1.4 Where the numbers come out
 
@@ -145,7 +154,7 @@ RunCounters slot's real adapter is the scheduler's `ThreadCpuClock`, composed in
 | api.txt gate (A7) | every service's `new` line shows its `I: Instruments` (or `E::Instruments`); the crate's `<Crate>Point` and its `point` are on the listing | every listing |
 | Tastemaker (tm-entries.md section 10) | `service-takes-instruments`, `instruments-composed-at-edge`, `measure-is-pure`, `every-tool-has-off`, `no-local-timing`; `test-only-features` gains `idiomatic-sh-ryo-measure/fixtures` | five rules |
 | Checks | `checks/profiling.py static` over every sheet set; `checks/profiling.py outputs` over the collector's output; `check-graph.py` with `measure` first in the domain order | new script; check-graph data |
-| Gate | G4 extended (gate-nocopy.md): 0 symbols matching `profile_tools|RecordingCounts` (beside the test-only names) in `tm`, `vec`, `vec_ts`, `vec_rust` and the release `ryo`; G1 (+0.2% instructions per crate against build 139) with `AllOff` | G4 extended |
+| Gate | G5 (gate-nocopy.md): 0 real-tool symbols (`ryo_profile`, `idiomatic_sh_ryo_profile`, `profile_tools`, `ThreadCpuClock`, `RecordingCounts`) in the default builds `tm`, `vec`, `vec_ts`, `vec_rust` and `ryo`; G6: an install with cargo's defaults leaves the command line's `profile` feature off; G1 (+0.2% instructions per crate against build 139) with `AllOff` [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"] | G5, G6 |
 
 ### 1.6 What this changes in other sheets
 
@@ -164,12 +173,22 @@ settlements: each constructor the spec names takes `I: Instruments` (api.txt, ta
 price, clauses and witness run, execute's screening pass, project's cross-file spread, language's numbered walk and linked
 project); each brief's PROFILE item (section 6.1); each tests.tsv's `<crate>_enters_every_point`; each summary's "How it is
 measured"; each sheet's PROFILING section (its no-point lines); the SDK's `Linter::instrumented`; the cli's restored bench;
-the store's `crossings` feature dropped; the compositions (SDK stub, composition probe) on `ryo_scheduler::GateKit`. Table,
+the store's `crossings` feature dropped; the compositions (SDK stub, composition probe) on `AllOff` [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]. Table,
 symbols and relations take no kit (each sheet's one line, settlement 2). [changed: RECHECK-SHARED 29 Nov: was "Table, tree, symbols and relations";
 tree's `LocateService<I>::new(I)` takes the kit (`Locate` is crossed per file) with its `TreePoint`; the callers place points at
 the once-per-file calls of the four (execute, project, language, lint; profiling-beads/2-tree.md, 3-symbols.md, 4-relations.md)]
 
 ---
+
+### 1.7 Which image each reading comes from  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]
+
+| Reading | Image | Why |
+|---|---|---|
+| The judged gate cells: CPU, wall, peak, start-up, warm, one-edit (G1-G3 included) | `tm`, `vec`, `vec_ts`, `vec_rust` (`AllOff`) | unchanged; the product as shipped, no tool paid for |
+| `CHECK_SESSION live` counter keys (`calls requests failed_calls programs bindings sources reads parses distinct_pairs skipped evaluated productive empty refused literal_positions certified_pairs requirement_programs requirement_bindings visit_projects`), `UNANSWERED`, `ADMISSION_EPOCH`, `TM_ROUND_COUNTS`, `HARNESS_STARTUP` | any image; the gate reads the plain ones | counts, not tools: summed as build 139 sums them |
+| Build 139's printed clocks: the phase keys `prep read_parse first second project assembly admission bound_proofs` (`ScanClocks`, M18; lint's own phases), `spread`'s `child_cpu`, `worker_cpu` (benchmarks decision 8) | `vec_metered`, `vec_ts_metered`, `vec_rust_metered` with `RYO_INSTRUMENTS=run_counters` (only the RunCounters slot reads; the other slots return at `enter`); the per-phase comparison against build 139 runs there, never judged | they read the kit's RunCounters slot; with `AllOff` its `thread_cpu()` answers `ThreadCpu(0.0)`, so every clock key prints `0` (the line keeps build 139's shape and every key, so `full.py`, `profile_evidence.rs` and `measure.py` parse it); build 139 printed them in every image. No dedicated image: `RYO_INSTRUMENTS=run_counters` already composes only RunCounters' reads |
+| METER rows (every tool at every point) | the `*_metered` images; the command line's `profile` build with `--profile`; an SDK user's `Linter::instrumented` | the real kit, chosen by the caller |
+| Out-of-process measures by crate (section 2, M2, M3) | any image, under an observer | the observer wraps the process |
 
 ## 2. Every measurable: inventory
 
@@ -310,15 +329,15 @@ no crate is covered on every measure today; after M1-M6 every applicable cell is
 
 | # | Mechanism | Closes | Cost when off | Owner crate | Built from |
 |---|---|---|---|---|---|
-| M1 | The injected kit (domain/measure): every service takes `I: Instruments` through `new` and calls `enter`/`leave` at its typed points; the edges compose `Kit::all_off()` (product, gate) or the real tools (metered images); METER rows through `print_measurement` [changed: PROFILING 29 Nov: the kit, was the `Meter` contract with `#[metered]` decorators] | P7, P8, P9, P34, P35, and P11's per-worker part (points in the scheduler's job sets), P12's in-process part; at a point also P6 (samples markers), P13 (Callgrind collection), P15-P17 (hardware), P19 (heap snapshots), P21/P22 (allocations) | zero: `AllOff`'s slots are zero-sized with empty `#[inline]` methods; G1 and G5 (gate-nocopy.md) prove it on every gate image | ryo_measure (contracts and Offs); tools/profile_tools (the real tools); scheduler (`ThreadCpuClock`, RunCounters' real adapter, O8); each crate (its points) | the dormant ledger's 48 call sites (the first points) and its columns; M18's `cpu-time` clock (now a profile_tools adapter) |
+| M1 | The injected kit (domain/measure): every service takes `I: Instruments` through `new` and calls `enter`/`leave` at its typed points; the edges compose `Kit::all_off()` (product, gate, every default build) or the real tools of ryo_profile (metered images, the command line's `profile` build, an SDK user's `Linter::instrumented`) [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]; METER rows through `print_measurement` [changed: PROFILING 29 Nov: the kit, was the `Meter` contract with `#[metered]` decorators] | P7, P8, P9, P34, P35, and P11's per-worker part (points in the scheduler's job sets), P12's in-process part; at a point also P6 (samples markers), P13 (Callgrind collection), P15-P17 (hardware), P19 (heap snapshots), P21/P22 (allocations) | zero: `AllOff`'s slots are zero-sized with empty `#[inline]` methods; G1 and G5 (gate-nocopy.md) prove it on every gate image | ryo_measure (contracts and Offs); ryo_profile (outbound/profile: every real tool, `ThreadCpuClock` included) [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]; each crate (its points) | the dormant ledger's 48 call sites (the first points) and its columns; M18's `cpu-time` clock (now a profile_tools adapter) |
 | M2 | Crate attribution of every observer: `benchmark-collector profile <target> --by-crate`; source file of each instruction, sample, heap site, allocator call and I/O call to its package (`cargo metadata` manifest dirs; `crate-map-from-moves.tsv` for build 139); one `by-crate.json` | P6, P12, P14, P15, P16, P20, P21, P22, P29, P30 per crate | zero: out of process | benchmarks (`tools/profile_tools`, `attribute/service.rs`; collector application `profile_by_crate`) | `price-root-split.py` `PRICE_BY_CRATE` (Callgrind by file and line, today), `price-callgraph.py` (edges), `price-malloc-calls.py` (allocator entry points), `price-heap.c` (stacks); the scripts' logic moves into the collector so Ryo, Tastemaker and Asymptote all get it (`benchmark-collector profile` is already their shared command) |
 | M3 | Four observers added to `profile_tools::Observer` (one enum, `lib.rs:39-47`): `CacheSim` (Cachegrind with `--cache-sim=yes --branch-sim=yes`), `Counters` (`perf stat` software events always; hardware events where supported, recorded `unsupported` otherwise), `Io` (an LD_PRELOAD shim beside `heap.so` over libc's open/read/write/stat family, recording count, bytes and the native return stack, as `price-heap.c` does for malloc), `OffCpu` (`perf sched` where tracepoints are permitted); and the launcher of `Native` reads `/proc/<pid>/{io,status}` and every `/proc/<pid>/task/*/stat` at exit (`waitid` with `WNOWAIT`, then reap) and GNU time gains `%F %R %w %c` | P15, P16, P17, P26, P27, P28, P29, P30, P11 (per-thread CPU), P7 where permitted | zero: out of process | benchmarks (`tools/profile_tools`) | `Observer::{Native, Samples, Heap, Instructions}` and `price-heap.c`'s hook pattern |
 | M4 | Every crate's benches as a profile target: `[[bench]]` divan targets per crate, one bench per public use case or service method, through the crate's public `new` (with `Kit::all_off()`) and its `fixtures` [changed: PROFILING 29 Nov: was "per metered method"], each at N and 4N printing `ns-per-element`, `ns-per-element-4n`, `growth-percent`; `benchmark-collector bench crate:<lib>` and `profile crate:<lib>` (builds with `cargo bench --no-run`, runs the binary under any observer); one Asymptote operation template `performance/{crate}` | P1, P2, P18, P19, P26, P27, P28 per crate; P13-P16, P20-P22 for crates no gate workload runs; P36, P37 | zero: separate binaries | each crate writes its bench file (inputs are crate-specific); the runner, template, lock family and observers are benchmarks' | the fillers bench's three measures (benchmarks G11), the corpus/scheduler/harness divan benches |
 | M5 | Build profile: `benchmark-collector build-profile`: `cargo build --release --timings` (per-unit durations from the report's unit data), and `nm -S --size-sort -C` of each image grouped by crate path prefix | P39, P40 | zero: build-time only | benchmarks | none today |
-| M6 | One counting allocator: `ryo_measure::allocations::counting_allocator::value::CountingAllocator` (in ryo_measure proper, std only, not under `fixtures`), the one definition both the engine crates' allocation tests (a dev-dependency) and the `*_metered` images (their `#[global_allocator]`) install; the allocations slot's real adapter in tools/profile_tools reads its counts in the metered images [changed: PROFILING 29 Nov: settlement 4] [changed: RECHECK-SHARED 29 Nov: was `ryo_measure::fixtures::allocation::service::CountingAllocator` (test-only)] | P23 (symbols, screen), P24 (tree), and the allocation keys at every point | zero: installed only by a metered image's or a test's `#[global_allocator]` | ryo_measure (the allocator); tools/profile_tools (the allocations adapter that reads it) [changed: RECHECK-SHARED 29 Nov: was "tools/profile_tools"] | PATTERN.md section 8 layer 4; lint's `tests/allocation.rs` (`blocks-per-file-beyond-parser`) |
+| M6 | One counting allocator: `ryo_measure::allocations::counting_allocator::value::CountingAllocator` (in ryo_measure proper, std only, not under `fixtures`), the one definition both the engine crates' allocation tests (a dev-dependency) and the `*_metered` images (their `#[global_allocator]`) install; the allocations slot's real adapter in ryo_profile (outbound/profile) reads its counts [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"] in the metered images [changed: PROFILING 29 Nov: settlement 4] [changed: RECHECK-SHARED 29 Nov: was `ryo_measure::fixtures::allocation::service::CountingAllocator` (test-only)] | P23 (symbols, screen), P24 (tree), and the allocation keys at every point | zero: installed only by a metered image's or a test's `#[global_allocator]` | ryo_measure (the allocator); ryo_profile (the allocations adapter that reads it) [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"] [changed: RECHECK-SHARED 29 Nov: was "tools/profile_tools"] | PATTERN.md section 8 layer 4; lint's `tests/allocation.rs` (`blocks-per-file-beyond-parser`) |
 
-Owner rules held: no mechanism adds a feature or a clock to an engine crate (the kit is injected; M18 stays as build 139
-prints it, O8; M46 is dropped, O2); no point name or report names a language or a rule (point names are
+Owner rules held: no mechanism adds a feature or a clock to an engine crate (the kit is injected; M18's keys keep build
+139's names and meaning, read in the measuring images, section 1.7 [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]; M46 is dropped, O2); no point name or report names a language or a rule (point names are
 `<crate>.<concept>.<point>`; a language crate's own points are inside `languages/`, which L1 allows; no rule id is ever a
 point); every public item is a newtype or an enum (no `Option`, no bare primitive; `&'static str` sits inside
 `PointName`). [changed: PROFILING 29 Nov: kit design]
@@ -351,7 +370,7 @@ It holds one line per measure of section 2 (P10 gone), one line per tool of the 
 Lint-path crates (P13 `T`) also carry, where missing (lint, sdk, cli): `for p in fastapi dagster hono ripgrep; do
 PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py
 "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a CRATE <lib> line within +0.2% for each and no
-BREACH line`. Every DO NOT gains: "time, count or trace anything outside the injected kit; import profile_tools; build a
+BREACH line`. Every DO NOT gains: "time, count or trace anything outside the injected kit; import ryo_profile [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]; build a
 kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop".
 
 ### 6.2 Values per crate
@@ -378,18 +397,21 @@ DECIDED 29 Nov. O1 and O2 to O7 had no answer from the owner after the question;
 O2 was revised after the owner asked "what is ledger why would you need that" and "who calls it": build 139's ledger is
 dormant (below), so it is dropped, not moved. The design of section 1 is the owner's own: "B", then the one kit
 ("we should have a data structure which holds all of our tools and we inject that"), then "Yes and then this needs to be
-enforced for Tastemaker". O8 is decided by the coordinator (RunCounters, the gate kit).
+enforced for Tastemaker". O8 was decided by the coordinator (RunCounters real in the gate kit) and is superseded by the
+owner's "wrong" (O9); O10 is the owner's. [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]
 
 | # | Decision | Pick |
 |---|---|---|
-| O1 | Profiling as its own crate `ryo_measure` at the bottom of the graph, every crate importing it | **Yes** (applied 29 Nov as my pick after the owner's silence). [changed: PROFILING 29 Nov: kit design: it holds the kit contract, each tool's contract and its Off, `Kit`, `AllOff`; no derive package, no attribute; the real tools are tools/profile_tools adapters; the edges choose `Kit::all_off()` or the real tools] |
+| O1 | Profiling as its own crate `ryo_measure` at the bottom of the graph, every crate importing it | **Yes** (applied 29 Nov as my pick after the owner's silence). [changed: PROFILING 29 Nov: kit design: it holds the kit contract, each tool's contract and its Off, `Kit`, `AllOff`; no derive package, no attribute; the real tools are ryo_profile adapters (O10); the edges choose `Kit::all_off()` or the real tools] |
 | O2 | ~~Move the step ledger (`ryo_operators::profile`, M46, accepted in operators by PICKS pick 7) into `ryo_measure`; `RowCount` in its calls becomes `LedgerRows`~~ | [changed: PROFILING 29 Nov: O2 REVISED: there is no step ledger. Facts checked at build 139 (2a207464c): `ryo_values::profile` (values/src/profile.rs) has 48 enter/leave call sites in the executor and one flush in the SDK, but `configure` (which opens its file) is called nowhere since commit d93a15aab4 (26 Nov), so every `enter` returns at profile.rs:84. It is dormant. **Dropped as its own concept**: per-operator and per-stage CPU, runs, rows in and rows out come from the kit at the crates' points (the clock's and the counts' METER rows, metered images only), the same columns, so old reports compare. Removed: operators' `Profile`, `ProfileService` and `Ledger*` types, the Env `Profile` slots, `LintRound` and `Linter::ledger`; PICKS pick 7 annotated; M46 SUPERSEDED. The gate is unaffected: no gate image has run the ledger since 26 Nov] |
 | O3 | One counting allocator (one definition; used by the metered images and the benches) | **Yes** (applied as my pick). [changed: PROFILING 29 Nov: settlement 4: `ryo_measure::fixtures::allocation::service::CountingAllocator` under the test-only `fixtures` feature (std only; the crate's one `unsafe impl GlobalAlloc`, the language's requirement); engine crates' allocation tests take it as a dev-dependency; the allocations slot's real adapter in tools/profile_tools reads the counts in the metered images] [changed: RECHECK-SHARED 29 Nov: ONE definition, in ryo_measure proper (`allocations::counting_allocator::value::CountingAllocator`), std only, not under `fixtures`: the metered images and the engine crates' tests both install it, so `test-only-features` needs no entry for it; `measure-is-pure` reads "depends on no crate; holds contracts, Off types and the std-only counting allocator"] |
 | O4 | The command line's bench: the owner removed the never-run `commands` bench (cli spec 0.13.0, "owner, option 1"); the new rule needs one bench per crate | **Restore it as the cli's `performance` bench**, run by the Asymptote template, so it is never "never-run" again (applied as my pick) |
 | O5 | Hardware counters (P17): this host's PMU is unsupported | **Record `unsupported` here; use Cachegrind's simulated misses (P15, P16); run P17 only where a PMU host exists.** No paid CI (applied as my pick) |
 | O6 | A fourth image family (`*_metered`) for the in-process measures, never used for a bar cell | **Yes**: the bar images stay byte-for-byte `AllOff` (applied as my pick) |
 | O7 | In-process measures on domain concepts crossed per request (ryoql, plan, programs, relations' catalog, operators' prepare and run) | **Yes, through the kit's points** (applied as my pick); tree and symbols carry no point inside their per-element and per-token calls [changed: PROFILING 29 Nov: was "through the same decorator"]. [changed: RECHECK-SHARED 29 Nov: relations: none, settlement 2: every catalog call answers one element, so relations takes no kit and its catalog is timed at its callers' points; tree's `Locate` (per file) takes the kit] |
-| O8 | DECIDED 29 Nov by the coordinator ("move, don't redesign: build 139 pays this cost already"): build 139's printed run counters (`ScanClocks`, `spread`'s `child_cpu`, the `CHECK_SESSION live` clocks, `prep`/`admission`/`assembly`, `worker_cpu`) become ONE kit tool, `RunCounters` (the ninth slot, with its Off); the product and gate images compose `ryo_scheduler::GateKit` (`Kit::all_off().with_run_counters(thread_cpu())`), so `CHECK_SESSION` prints as build 139 and benchmarks decision 8 holds; `no-local-timing` has no exception: the clocks are read only through the kit. Was OPEN: Build 139's printed clocks read `cpu-time` in every image: M18 `ScanClocks` (execute; `CHECK_SESSION live` keys `read_parse first second`) and M33 `spread`'s `child_cpu` (scheduler; printed as `worker_cpu`). Under `no-local-timing` they must read an injected clock; under `AllOff` that clock is Off, and those keys, which `full.py` and the gate's phase checks read, would print zeros | **My pick: those two clocks are build 139's product counters, not profiling: keep them as they are and give `no-local-timing` a narrower scope by its rule text (it names the kit's tools: tracing spans, allocator counters, profiler clients; not the `cpu-time` phase clock).** Owner to decide; no exemption is written meanwhile, and the two crates' beads (.10 execute, .16 scheduler) stop on it |
+| O8 | **SUPERSEDED 29 Nov by the owner: "wrong"** (O9). Now: the product and every gate image compose `AllOff`, RunCounters Off; `GateKit` is withdrawn; `ThreadCpuClock` moved to `ryo_profile`. [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] Was: DECIDED 29 Nov by the coordinator ("move, don't redesign: build 139 pays this cost already"): build 139's printed run counters (`ScanClocks`, `spread`'s `child_cpu`, the `CHECK_SESSION live` clocks, `prep`/`admission`/`assembly`, `worker_cpu`) become ONE kit tool, `RunCounters` (the ninth slot, with its Off); the product and gate images compose `ryo_scheduler::GateKit` (`Kit::all_off().with_run_counters(thread_cpu())`), so `CHECK_SESSION` prints as build 139 and benchmarks decision 8 holds; `no-local-timing` has no exception: the clocks are read only through the kit. Was OPEN: Build 139's printed clocks read `cpu-time` in every image: M18 `ScanClocks` (execute; `CHECK_SESSION live` keys `read_parse first second`) and M33 `spread`'s `child_cpu` (scheduler; printed as `worker_cpu`). Under `no-local-timing` they must read an injected clock; under `AllOff` that clock is Off, and those keys, which `full.py` and the gate's phase checks read, would print zeros | **My pick: those two clocks are build 139's product counters, not profiling: keep them as they are and give `no-local-timing` a narrower scope by its rule text (it names the kit's tools: tracing spans, allocator counters, profiler clients; not the `cpu-time` phase clock).** Owner to decide; no exemption is written meanwhile, and the two crates' beads (.10 execute, .16 scheduler) stop on it |
+| O9 | The product's kit | **The owner's, 29 Nov: "wrong" (on O8); "we noop them when we dont want to measure ... we're just not paying the price to run the tooling".** The product and every gate image compose `AllOff` (every slot Off, RunCounters included); no real tool in any product or gate composition; build 139's printed clocks read only in the measuring images (section 1.7); the judged gate cells are unchanged. [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] |
+| O10 | Who turns the tools on | **The owner's, 29 Nov: "they can turn it on if they want sure but the default must not be that".** Every real tool in one published crate, `idiomatic-sh-ryo-profile` (`ryo_profile`), at `crates/ryo/crates/outbound/idiomatic-sh-ryo-profile`, depending only on `ryo_measure` and outside crates. Placed by the tree rules: `tools/` is unpublished (PLAN.md Appendix A section 1), an edge never imports an edge (check-graph.py: edges import domain, outbound, application, inbound, languages), so the command line could not depend on it under `edges/`; an outbound crate imports only domain, every edge may import it, and an outside clock or profiler client is named only in an adapter (`client-at-adapter`). The SDK's `Linter::new` composes `AllOff`; the public `Linter::instrumented(languages, pool, cache, kit)` is how an SDK user opts in (depending on `ryo_profile` themselves; the SDK never depends on it and has no feature). The command line: one cargo feature `profile`, off by default (`default = []`), adding the optional dependency and a `--profile` flag that composes `metered()` and prints its METER rows; the default `ryo` holds no profiling code. Engine crates have no features. G5 and `instruments-composed-at-edge` judge the default builds; G6 proves an install with cargo's defaults leaves `profile` off. The out-of-process observer runner of build 139 (`tools/profile_tools`: `Observer`, `observe`, `report`, by-crate attribution) is the collector's library, not a kit tool, and stays in `tools/` unpublished (its public `Option` fields would need a redesign to publish; move, don't redesign). [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"] |
 
 The one-edit bar is not changed by any line here. (levers.md section 6 proposes a new one-edit target; that line is marked
 "owner to decide; bar unchanged".)
@@ -403,7 +425,8 @@ usage: profiling.py static [FOLDER ...]         (default: every crate folder of 
 ```
 - Crates: the folders of check-graph.py's tree (`domain/*`, `application/*`, `outbound/*`, `inbound/*`, `edges/*`,
   `languages`) plus `benchmarks`, less a folder whose sheet.md starts `DROPPED` (inbound/describe). Engine crates: every
-  one but `domain/measure` (it defines the kit), `edges/sdk`, `edges/cli` (they compose it) and `benchmarks` (the tools).
+  one but `domain/measure` (it defines the kit), `edges/sdk`, `edges/cli` (they compose it), `outbound/profile` (the real tools)
+  and `benchmarks` (the images) [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"].
 - `static` prints one line per failure, `<FOLDER> <N-line> <what>`, and checks:
   1. (N56) brief.md has a `<n>. PROFILE` item with the labels TAKES INSTRUMENTS, POINTS, NOT MEASURED AT A POINT,
      SWAPPABLE PARTS, OWNS, BENCH and a `DONE WHEN:` line, and each command line under it ends in an expected result
@@ -420,7 +443,8 @@ usage: profiling.py static [FOLDER ...]         (default: every crate folder of 
   6. (N57) every crate that takes the kit: the sheet's IMPORTS line names `measure`, and the brief's MAY IMPORT item
      names `measure`; a language reaches it through `ryo_language`'s re-export, so its IMPORTS line is `language`. [changed: RECHECK-SHARED 29 Nov: was "every crate but measure and benchmarks"; the rule the script applies, as REVIEW-CHECKLIST N57]
   7. (N53) engine crates: no api.txt item line, moves.tsv destination or note, or brief MAY IMPORT names `profile_tools`,
-     `idiomatic-sh-profile-tools`, `Kit::all_on`, or a real tool type.
+     `idiomatic-sh-profile-tools`, `ryo_profile`, `idiomatic-sh-ryo-profile`, `Kit::all_on`, or a real tool type (outbound/profile,
+     the tools' home, is not an engine crate for this check, as `benchmarks` was not) [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"].
   8. (N58) every crate: no api.txt item line (above `# NO LONGER PUBLIC`, tag dropped) names `ryo_operators::Profile`,
      `profile::interface::Profile`, `LedgerLines`, `LintRound`, `#[metered]`, `#[unmetered`, `ryo_measure::Meter`,
      `Timed<`, or an Env `::Profile` slot.
@@ -451,4 +475,4 @@ usage: profiling.py static [FOLDER ...]         (default: every crate folder of 
   gate cell depends on the image carrying it. Not traced why the image lacks it.
 - P11's per-worker split assumes a point per job set in the scheduler; per-job busy time comes from the per-thread CPU at
   exit (M3), not from points.
-- O8 is decided (RunCounters in the gate kit); whether `ThreadCpuClock`'s read costs exactly what build 139's `thread_cpu` costs is G1's to show.
+- ~~O8 is decided (RunCounters in the gate kit); whether `ThreadCpuClock`'s read costs exactly what build 139's `thread_cpu` costs is G1's to show.~~ [superseded: PRODUCT-ALLOFF 29 Nov: O9: the gate images compose `AllOff`, so no clock read is paid there; the measuring images' phase readings carry `metered()`'s per-point check of the other slots and the counting allocator, so the per-phase comparison against build 139 is a diagnosis, never a judged cell]

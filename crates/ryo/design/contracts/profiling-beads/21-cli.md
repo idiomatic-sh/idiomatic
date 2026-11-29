@@ -1,4 +1,6 @@
 # ryo-fmx3.1.13.23.4.166.21: edges/cli
+
+[superseded: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and gate images compose `AllOff` (every slot Off, RunCounters included); `GateKit` is withdrawn; `ThreadCpuClock` and every real tool live in the published crate `ryo_profile` (outbound/profile, OPT-IN 29 Nov: "they can turn it on if they want sure but the default must not be that"); profiling.md O9, O10 and section 1.7 govern where this page says otherwise; this page is kept as the record]
 OWNS: the `ryo` program: it turns one command line (`ryo query run ...`) into one call of a use case, prints the answer in the chosen format, and exits with the right code.
 INJECTED TODAY: nothing. The command line is an edge, and it composes its own use cases (the two edges share nothing). `ryo_cli::resources::run(RootPath, WorkerCount) -> ExitCode` (edges/cli/api.txt:51) is the one entry. The two commands compose per run (api.txt:78-103; sheet 5r):
 - `query run`: `RowsUseCaseImpl::new(RowsPorts { lint: LintPorts<CliLint>, memory: Arc::new(sysinfo(budget)) })`, with `WorkersToStartUseCaseImpl`, `LoadService::new(parse, lower)`, `SyntaxService::new(OperatorCatalogService::new())`, `Stores::new()`, `BindService`, `PrepareScreensUseCaseImpl::new()`, `LocateService::default()`, `SpreadUseCaseImpl::new(..)` and `CliRefusal`;

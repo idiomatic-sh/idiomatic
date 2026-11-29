@@ -12,7 +12,7 @@ the operator by its name as text, in five separate lists. The new crate keeps on
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`PrepareService::new`, `RunService::new`, `OperatorCatalogService::new`, `CompareService::new`, `KernelsService::new`, `StopsService::new`) and call it at 12 named points (`operators.prepare`, `operators.prepare.<word`, `operators.compare.bind.<function`, `operators.catalog.shape`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (3). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`PrepareService::new`, `RunService::new`, `OperatorCatalogService::new`, `CompareService::new`, `KernelsService::new`, `StopsService::new`) and call it at 12 named points (`operators.prepare`, `operators.prepare.<word`, `operators.compare.bind.<function`, `operators.catalog.shape`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `AllOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (3). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
 
 ## The public API
 

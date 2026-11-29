@@ -14,7 +14,8 @@ lands. Every figure is paired: the build under test and build 139 are measured i
 | G2 | peak memory (maximum resident set) | no workload worse than build 139 beyond its measured noise floor (gate-outcome.md; was +0.5% until 29 Nov), median of three passes | the nine benches of `window-nine.sh`; root through `tm-int/scripts/full.py`'s `heap` mode, once its paths move to `gate-paths.conf` (gate-repair.md, Known limits) |
 | G3 | allocator calls per bench, counted by Callgrind | no workload more than build 139's count **+0.5%** | as G1 |
 | G4 | no test-only code in a release image | 0 symbols matching `Crossings`, `CountingStore` or `CountingAllocator` in any image | the four images the gate builds (`tm`, `vec`, `vec_ts`, `vec_rust`) |
-| G5 | no real measuring tool in a release image (PROFILING 29 Nov, settlement 8: its own row) | 0 symbols matching `profile_tools` or `RecordingCounts` in any image; the kit composed there is `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8) | the four gate images and the release `ryo` | [new: PROFILING 29 Nov: the instruments kit's real tools (tools/profile_tools adapters) and its test recorder stay out of every release image]
+| G5 | no real measuring tool in a release image (PROFILING 29 Nov, settlement 8: its own row) | 0 symbols matching `profile_tools` or `RecordingCounts` in any image; the kit composed there is `ryo_measure::AllOff` (every slot Off, RunCounters included, O8) | the four gate images and the release `ryo` | [new: PROFILING 29 Nov: the instruments kit's real tools (tools/profile_tools adapters) and its test recorder stay out of every release image]  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)]  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: zero allowed real-tool symbols: 0 matching `ryo_profile|idiomatic_sh_ryo_profile|profile_tools|ThreadCpuClock|RecordingCounts` in the default builds `tm`, `vec`, `vec_ts`, `vec_rust` and `ryo`; the kit there is `AllOff`; the command line's `profile` build and the `*_metered` images may hold them and are never gate images] [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]]
+| G6 | an install with cargo's defaults leaves the command line's `profile` feature off (OPT-IN 29 Nov, owner: "they can turn it on if they want sure but the default must not be that") | `profile` absent from the `default` features of `idiomatic-sh-ryo`, and the default dependency tree holds no `idiomatic-sh-ryo-profile` | the command line's manifest | [new: OPT-IN 29 Nov] |
 
 The other layers are gated where they already run. Layer 2: PLAN.md section 9, "every crate's generated listing equals its
 `api.txt`" (`cargo public-api`, prior-art.md row 11; no script yet). Layer 3: the direction rules with the tree-built `tm`,
@@ -100,9 +101,16 @@ Build 139: `$REFERENCE_IMAGES` (`/workspaces/ryo-reference-images/2a207464c`, re
 must print 0 for each image. The store's `crossings` feature and the table's `fixtures` feature are `[dev-dependencies]` only
 (tm-entries.md 6c), so a release build carries neither. This line proves it on the binary.
 
-**G5, release images (PROFILING 29 Nov).** `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust,ryo} | grep -cE 'profile_tools|RecordingCounts'`
-must print 0 for each image: the product composes `ryo_scheduler::GateKit`, so no real tool of tools/profile_tools and no test
-recorder reaches a release image (profiling.md section 1).
+**G5, release images (PROFILING 29 Nov).** `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust,ryo} | grep -cE 'ryo_profile|idiomatic_sh_ryo_profile|profile_tools|ThreadCpuClock|RecordingCounts'`
+[changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"] [was: `'profile_tools|RecordingCounts'`]
+must print 0 for each default build: the product composes `ryo_measure::AllOff`, so no real tool of `ryo_profile` and no test  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)]
+recorder reaches a release image (profiling.md section 1). Zero symbols are allowed: no tool is real in any product or gate
+composition, RunCounters included.
+
+**G6, the default install (OPT-IN 29 Nov).** `cargo metadata --format-version 1 --no-deps --manifest-path
+crates/ryo/crates/edges/idiomatic-sh-ryo/Cargo.toml` shows `idiomatic-sh-ryo`'s `default` features without `profile`, and
+`cargo tree -p idiomatic-sh-ryo --edges normal --prefix none | grep -c idiomatic-sh-ryo-profile` prints 0, so an install with
+cargo's defaults builds no real tool; the same `cargo tree` with `--features profile` prints 1 or more (the planted case).
 
 ## What each line catches, and what it does not
 

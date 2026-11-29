@@ -339,6 +339,7 @@ Tastemaker allowed are typed, and V67's flat factories are gone from its composi
 - `src/output.rs` (`Format`, `FormatSwitch`, `Spacing`, `Encoded`, `fail`, `panicked`, `present`, `quiet`, `stream`, `unwritten`, `written`),
   `src/output/dry_run.rs` (`DryRunSwitch`, `DryRun`, `planned`), `src/output/progress.rs`, `src/output/schemas.rs` (+ test).
 - `src/timings.rs` (`Timings`, `TimingsArgs`, `TimingsGuard`, `TimingsTree`, `install`, `install_with_events`, `EventName`).
+- `src/profile.rs` (mod lines, `#[cfg(feature = "profile")]`), `src/profile/service.rs` (the global `--profile` flag: composes `ryo_profile::instruments::service::metered()` and writes its METER rows after the command; private, so in no listing)  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]
 - `src/languages.rs` (`linked`: the one file that names the nine languages, `no-language-names`' exception), `src/cases.rs` (the case harness).
 
 ### 5j. Injection (DI 28 Nov, bead ryo-fmx3.1.13.23.4.114; PATTERN.md rule 3)
@@ -544,7 +545,8 @@ active worker count as the `WorkerShare` (store review S3; lint's `LintPorts.wor
 
 ## 9. Checks
 
-IMPORTS: lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators, tree, screen, execute, project, relations, table, languages, measure (describe dropped 29 Nov, owner: "crate? delete both."; measure: the edge composes `ryo_scheduler::GateKit` for every build and has no metered build by settlement 6)
+IMPORTS: lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators, tree, screen, execute, project, relations, table, languages, measure, profile (profile: optional, behind the feature `profile` only, off by default; OPT-IN 29 Nov, owner: "they can turn it on if they want sure but the default must not be that"; describe dropped 29 Nov, owner: "crate? delete both."; measure: the edge composes `ryo_measure::AllOff` for every build and has no metered build by settlement 6)
+[changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)] (on the IMPORTS line above: the edge composes `AllOff`)
 [changed: RECHECK 29 Nov: N57, N58: the line above said the edge composes `MeterOff` and `MeterClock`, the withdrawn meter design's names]
 [changed: PROFILING 29 Nov: IMPORTS + measure: the edge composes the meter every service takes through `new` (domain/measure)]
 CROSSED: per request
@@ -682,6 +684,6 @@ Composes the kit (no point of its own); see the work order's PROFILE item.
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
 - one cell rendered: none: per-cell
 
-Swappable parts injected through `new`: the kit the command line composes; `--timings` tree (the user's own timing view, a tracing subscriber); the global allocator.
+Swappable parts injected through `new`: the kit the command line composes (`AllOff` by default; `metered()` under `--profile` in the `profile` build, [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]); `--timings` tree (the user's own timing view, a tracing subscriber); the global allocator.
 
-The bench (O4, settlement 7): `benches/performance.rs` is restored as the cli's `performance` bench (moves.tsv row), one bench per command, run by the Asymptote template; the never-run `commands` bench stays deleted (cli spec 0.13.0, "owner, option 1"). The cli composes `ryo_scheduler::GateKit` and has no `metered` feature (settlement 6).
+The bench (O4, settlement 7): `benches/performance.rs` is restored as the cli's `performance` bench (moves.tsv row), one bench per command, run by the Asymptote template; the never-run `commands` bench stays deleted (cli spec 0.13.0, "owner, option 1"). The cli composes `ryo_measure::AllOff` and has no `metered` feature (settlement 6). [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": one cargo feature `profile`, off by default (`default` names the languages only, never `profile`), adding the optional dependency idiomatic-sh-ryo-profile and the global `--profile` flag (src/profile.rs, src/profile/service.rs): with `--profile` the command composes `ryo_profile::instruments::service::metered()` instead of `AllOff` and, after the command, writes the kit's `lines()` (the METER rows) to stderr; without the feature the flag, the dependency and every real-tool symbol are absent (G5, G6)]  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)]

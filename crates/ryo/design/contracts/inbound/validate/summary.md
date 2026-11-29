@@ -10,7 +10,7 @@ the same call and composes the query language's check and the plan's judgement, 
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`ValidateUseCaseImpl::new`) and call it at 5 named points (`validate.validate`, `validate.validate.kinds`, `validate.validate.check`, `validate.validate.judge`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (3). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`ValidateUseCaseImpl::new`) and call it at 5 named points (`validate.validate`, `validate.validate.kinds`, `validate.validate.check`, `validate.validate.judge`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `AllOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (3). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
 
 ## The public API
 
@@ -53,7 +53,7 @@ pub trait JudgePort { fn judge(..) -> Result<JudgedQuery, PlanError>; }         
 ```rust
 // How an edge builds it, once: the query check (ryoql), the plan's judge (plan) and the language port.
 // TM 28 Nov: two ports of this crate, each with one adapter, and the language port; PROFILING 29 Nov: one type parameter,
-// the edge's measuring kit `I: Instruments` (`ryo_scheduler::GateKit` in the product). [changed: RECHECK 29 Nov: J3: the kit added]
+// the edge's measuring kit `I: Instruments` (`ryo_measure::AllOff` in the product). [changed: RECHECK 29 Nov: J3: the kit added]  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)]
 impl<I: Instruments> ValidateUseCaseImpl<I> { pub fn new(ports: ValidatePorts<I>) -> Self; }
 pub struct ValidatePorts<I> { check: Arc<dyn CheckPort>, judge: Arc<dyn JudgePort>, language: Arc<dyn LanguagePort>, instruments: I }
 // The crate's measuring points, each with its stable name (`validate.validate.check` ..).

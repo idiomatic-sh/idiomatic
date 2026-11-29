@@ -30,7 +30,8 @@ TIP = "2a207464c"
 FOLDERS = ["domain/measure", "domain/table", "domain/tree", "domain/symbols", "domain/relations", "domain/operators", "domain/ryoql",
            "domain/plan", "domain/programs", "application/screen", "application/execute", "application/project",
            "outbound/language", "outbound/store", "outbound/cache", "outbound/corpus", "outbound/scheduler",
-           "inbound/lint", "inbound/validate", "inbound/describe", "edges/sdk", "edges/cli", "languages", "benchmarks"]
+           "inbound/lint", "inbound/validate", "inbound/describe", "edges/sdk", "edges/cli", "languages", "benchmarks",
+           "outbound/profile"]  # OPT-IN 29 Nov: the published crate of every real tool
 NO_SOURCE = {"-", "new", ""}
 
 

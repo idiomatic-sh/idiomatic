@@ -10,7 +10,7 @@ evidence repository. Today eight internal Ryo names are reached by benchmarks; a
 
 
 
-**How it is measured.** It does the measuring: tools/profile_tools holds the real tools behind the kit's slots, the collector attributes every observer by crate (`--by-crate`), and the metered images pass the real kit through `Linter::instrumented`. Its own benches stay as drafted. [new: PROFILING 29 Nov]
+**How it is measured.** It does the measuring: `ryo_profile` (outbound/profile, published) holds the real tools behind the kit's slots [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"] [was: tools/profile_tools], the plain images and `tm` compose `AllOff` and read build 139's clock keys only from the metered images [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8], the collector attributes every observer by crate (`--by-crate`), and the metered images pass the real kit through `Linter::instrumented`. Its own benches stay as drafted. [new: PROFILING 29 Nov]
 
 ## The public API
 

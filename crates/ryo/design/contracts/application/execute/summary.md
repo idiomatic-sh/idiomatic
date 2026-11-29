@@ -11,7 +11,7 @@ keeps only "run one file"; the rest goes to the crates that own it.
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`ScanUseCaseImpl::new`, `ScreeningPassService::new`) and call it at 21 named points (`execute.open`, `execute.open.host_tables`, `execute.share`, `execute.scan`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`ScanUseCaseImpl::new`, `ScreeningPassService::new`) and call it at 21 named points (`execute.open`, `execute.open.host_tables`, `execute.share`, `execute.scan`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `AllOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
 
 ## The public API
 
@@ -52,7 +52,7 @@ pub enum RuleAnswer<S> { Empty { .. }, Rows { rows: S::Answers, .. }, Refused(Fi
 pub struct ScanCounters { skipped, certified, evaluated, productive, empty, .., distinct_pairs, literal_positions, visit_projects, clocks: ScanClocks }
 impl ScanScratch { fn open_counters(&self) -> OpenCounters; }   // requirement_bindings, requirement_programs, per worker (RECHECK 29 Nov: build 139's CHECK_SESSION keys)
 pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
-// `clocks` are build 139's `read_parse`, `first`, `second`, read through the kit's RunCounters slot (O8) [changed: RECHECK 29 Nov: J3]
+// `clocks` are build 139's `read_parse`, `first`, `second`, read through the kit's RunCounters slot (O8) [changed: RECHECK 29 Nov: J3] [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and every gate image compose `AllOff`, so these RunCounters reads answer `ThreadCpu(0.0)` and the clock keys print 0 there; their readings come from the measuring images (`*_metered` with `RYO_INSTRUMENTS=run_counters`), where the per-phase comparison with build 139 runs (profiling.md 1.7)]
 ```
 
 ### PORTS

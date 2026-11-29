@@ -549,7 +549,8 @@ At the tip the opposite held: rows 10 (call cache), 13 (workers), 14 (warm store
 | `sdk/benches/performance.rs` | an empty divan main at both revisions | rewritten as the PROFILE bench: `linter/new`, `linter/lint`, `query/run`, `query/validate` at N and 4N (brief item 10) [changed: RECHECK 29 Nov: N36: was "nothing to keep"] |
 
 ## 9. Checks
-IMPORTS: lint, validate, programs, ryoql, plan, operators, relations, table, tree, screen, execute, project, language, store, cache, corpus, scheduler, measure (describe dropped 29 Nov, owner: "crate? delete both."; measure: the edge composes `ryo_scheduler::GateKit` in `Linter::new` for the product and gate images and takes the caller's kit in `Linter::instrumented` for the metered images)
+IMPORTS: lint, validate, programs, ryoql, plan, operators, relations, table, tree, screen, execute, project, language, store, cache, corpus, scheduler, measure (describe dropped 29 Nov, owner: "crate? delete both."; measure: the edge composes `ryo_measure::AllOff` in `Linter::new` for the product and gate images and takes the caller's kit in `Linter::instrumented` for the metered images)
+[changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)] (on the IMPORTS line above: the edge composes `AllOff`)
 [changed: RECHECK 29 Nov: N57, N58: the line above said the edge composes `MeterOff` and `MeterClock`, the withdrawn meter design's names]
 [changed: PROFILING 29 Nov: IMPORTS + measure: the edge composes the meter every service takes through `new` (domain/measure)]
 CROSSED: per request
@@ -712,4 +713,4 @@ Composes the kit and opens two private points on the kit `Linter` holds, `sdk.li
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
 - none
 
-Swappable parts injected through `new`: the kit the SDK composes (`GateKit` in `new`, the caller's in `instrumented`); `print_measurement`: build 139's lines (the metered image writes its kit's METER lines) [changed: RECHECK 29 Nov: N52: as brief item 10]; `SdkRefusal` (lint's `RefusalPort` over validate); the scheduler pool; the walk of a request's corpus; the owner-thread hop.
+Swappable parts injected through `new`: the kit the SDK composes (`AllOff` in `new`, the caller's in `instrumented`); `print_measurement`: build 139's lines (the metered image writes its kit's METER lines) [changed: RECHECK 29 Nov: N52: as brief item 10]; `SdkRefusal` (lint's `RefusalPort` over validate); the scheduler pool; the walk of a request's corpus; the owner-thread hop.  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)]

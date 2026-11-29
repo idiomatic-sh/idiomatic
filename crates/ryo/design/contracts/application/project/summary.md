@@ -13,7 +13,7 @@ helpers), the release and repeat bookkeeping (`replay/readers.rs`, `closed_worke
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`CrossFileUseCaseImpl::new`, `ProjectPopulationUseCaseImpl::new`, `ReceiveUseCaseImpl::new`, `SpreadService::new`) and call it at 25 named points (`cross_file.project_population`, `cross_file.population.files`, `cross_file.population.entries`, `cross_file.population.observe`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`CrossFileUseCaseImpl::new`, `ProjectPopulationUseCaseImpl::new`, `ReceiveUseCaseImpl::new`, `SpreadService::new`) and call it at 25 named points (`cross_file.project_population`, `cross_file.population.files`, `cross_file.population.entries`, `cross_file.population.observe`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `AllOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
 
 ## The public API
 

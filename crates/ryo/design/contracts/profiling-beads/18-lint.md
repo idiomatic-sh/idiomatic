@@ -1,4 +1,6 @@
 # ryo-fmx3.1.13.23.4.166.18: inbound/lint
+
+[superseded: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and gate images compose `AllOff` (every slot Off, RunCounters included); `GateKit` is withdrawn; `ThreadCpuClock` and every real tool live in the published crate `ryo_profile` (outbound/profile, OPT-IN 29 Nov: "they can turn it on if they want sure but the default must not be that"); profiling.md O9, O10 and section 1.7 govern where this page says otherwise; this page is kept as the record]
 OWNS: one run of rule requests over files, answered per request (`lint`) or as one finished table (`rows`): it takes a list of lint requests, runs them all as one job and hands back one report, or one refusal, per request, in the order they were asked.
 INJECTED TODAY (inbound/lint/api.txt as of 29 Nov 15:05):
 - `LintUseCaseImpl::new(LintPorts<E>) -> Self where E: LintEnv` (api.txt:183). `LintPorts<E>` (api.txt:181) holds these fields:

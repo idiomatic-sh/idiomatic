@@ -12,7 +12,7 @@ through the port, and keeps `on_owner` for that session (build 139's mechanism, 
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`SpreadUseCaseImpl::new`, `WorkersToStartUseCaseImpl::new`, `factory::rayon`, `factory::rayon_over`, `factory::sequential`) and call it at 5 named points (`scheduler.spread`, `scheduler.run`, `scheduler.job`, `scheduler.on_owner`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`SpreadUseCaseImpl::new`, `WorkersToStartUseCaseImpl::new`, `factory::rayon`, `factory::rayon_over`, `factory::sequential`) and call it at 5 named points (`scheduler.spread`, `scheduler.run`, `scheduler.job`, `scheduler.on_owner`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `AllOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
 
 ## The public API
 
@@ -69,9 +69,8 @@ WorkersToStartUseCaseImpl::new(machine: WorkerCount, instruments: I) -> Self;   
 pub fn rayon(workers: WorkerCount, instruments: I) -> impl SchedulerPort;
 pub fn rayon_over<P: AsRef<rayon::ThreadPool> + Send + Sync + 'static>(pool: P, instruments: I) -> impl SchedulerPort;
 pub fn sequential(instruments: I) -> impl SchedulerPort;
-// Build 139's printed run counters behind the kit (O8): the one real tool of the product and gate images.
-pub fn run_clock::factory::thread_cpu() -> ThreadCpuClock;   // RunCounters' real adapter over the thread CPU clock
-pub type GateKit = Kit<ClockOff, .., HardwareOff, ThreadCpuClock>;   // every slot Off but RunCounters
+// [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: no real tool here; `ThreadCpuClock` and `thread_cpu()` moved to ryo_profile, `GateKit` withdrawn
+// (the product composes `AllOff`); `spread`'s `child_cpu` reads the kit's RunCounters slot, `ChildCpu(0.0)` with `AllOff`.
 pub enum SchedulerPoint { Spread, Run, Job, OnOwner, WorkersToStart }   // the crate's measuring points
 // Behind the `fixtures` feature, for other crates' tests: SchedulerFake { outcome: FakeOutcome { Runs, Fails } },
 // CountingSchedulerFake { blocks } (heap blocks per job).
@@ -96,7 +95,7 @@ call per job (per file at most), and routing the proof of concept through the po
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `scheduler` depends on one Ryo crate, `measure` (the kit); outside crates only `rayon`, `thiserror` and `cpu-time` (and `dhat` for the test fakes). Any other import fails to build. `Send`/`Sync` on the port and jobs are checked too. Proposed: `rayon` in no other engine crate's manifest, so nothing else can spread jobs. `cpu-time` is named only by the `ThreadCpuClock` adapter; `spread` reads its clock through the kit. [changed: RECHECK 29 Nov: J3: was "depends on no Ryo crate .. `spread`'s clock adds `cpu-time`"] | every build |
+| Rust compiler and `Cargo.toml` | `scheduler` depends on one Ryo crate, `measure` (the kit); outside crates only `rayon` and `thiserror` (and `dhat` for the test fakes) [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]. Any other import fails to build. `Send`/`Sync` on the port and jobs are checked too. Proposed: `rayon` in no other engine crate's manifest, so nothing else can spread jobs. `spread` reads its clock through the kit; `cpu-time` is not in this crate (`ThreadCpuClock` is ryo_profile's) [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]. [changed: RECHECK 29 Nov: J3: was "depends on no Ryo crate .. `spread`'s clock adds `cpu-time`"] | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-scheduler` and `nu-hex-scheduler` (both new); `port-takes-no-settings` with its scenario `scheduler-tells-its-worker-count`; drafted: `one-place-spreads-jobs` (only an adapter names rayon) and this crate's `fixtures` under `test-only-features`. | pre-commit and CI |
 | Contract tests in the crate | The contract (every job once, never more at once than workers) against both adapters, plus new rows: a `run` from inside `on_owner` at 1, 2 and 10 workers, `on_owner` on one thread every call, a worker stays on one thread, closures dropped on the caller's thread, and the shared `Arc<dyn>` form runs every job once. Adapter and fake tests, `spread` tests (job order, empty set, active count, refusal, allocations, off-thread CPU), 3 `workers_to_start` cases. | `cargo test` |

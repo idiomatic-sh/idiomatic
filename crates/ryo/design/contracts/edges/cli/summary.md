@@ -14,7 +14,7 @@ as the released version did.
 
 
 
-**How it is measured.** It holds no point of its own: it composes the measuring kit and hands a clone to every service's `new`: the gate kit (every tool off but build 139's run counters, so `CHECK_SESSION` prints as build 139) in the product and gate images. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov]
+**How it is measured.** It holds no point of its own: it composes the measuring kit and hands a clone to every service's `new`: `AllOff` (every tool off) in the product and gate images [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]; with the opt-in feature `profile` (off by default), `--profile` runs the command on the real tools of `ryo_profile` and prints their METER rows [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov]
 
 ## The public API
 

@@ -647,3 +647,5 @@ Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the 
    Applied 29 Nov (my pick, revised after the owner asked "what is ledger why would you need that" and "who calls it").
 7. [applied] How build 139's printed run counters (the phase clocks of `CHECK_SESSION`) survive? **As a ninth tool, the one tool the product turns on.**
    Applied 29 Nov (the coordinator's call on profiling.md O8: move, don't redesign).
+   [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: superseded. The owner: "wrong"; "we noop them when we dont want to measure ... we're just not paying the price to
+   run the tooling". The ninth tool stays, Off in the product like every other; its clock is read in the metered images (profiling.md O9).

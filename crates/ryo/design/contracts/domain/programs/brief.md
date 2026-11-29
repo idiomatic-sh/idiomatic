@@ -87,7 +87,7 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
    pack into one plan, or lower a catalog's rules together when one has an observation (M9); name an observing rule's producers
    without their text (M11); give load or bind an error type; import language; hold Parse, Lower, Prepare or the instruments kit as `dyn`.  [changed: RECHECK 29 Nov: C5: was "Parse, Lower, Prepare or Profile": the ledger is dropped (O2)]
 9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/8-programs.md)  [changed: PROFILING 29 Nov: new item]
-   TAKES INSTRUMENTS: `LoadService::new`, `BindService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
+   TAKES INSTRUMENTS: `LoadService::new`, `BindService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_measure::AllOff` in the product and gate images)  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)]
    POINTS: `programs.load` (`Load`); `programs.load.parse` (`LoadParse`); `programs.load.lower` (`LoadLower`); `programs.load.assemble` (`LoadAssemble`); `programs.bind` (`Bind`); `programs.bind.rule` (`BindRule`)
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
       Each rule's text recorded in the step ledger: none: dropped with the ledger (dormant since d93a15aab4). No point replaces it, because no point is per rule text in this crate  [changed: RECHECK 29 Nov: N51: the line was cut after "No"; completed from profiling-beads/8-programs.md]
@@ -97,7 +97,7 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `load/*`, `bind/*`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE: none (no per-step point)
    MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
-   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
    DONE WHEN:
    cargo bench -p idiomatic-sh-ryo-programs --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
    benchmark-collector profile crate:ryo_programs --by-crate --observers all --out /tmp/ryo_programs-profile   exits 0 and writes /tmp/ryo_programs-profile/by-crate.json

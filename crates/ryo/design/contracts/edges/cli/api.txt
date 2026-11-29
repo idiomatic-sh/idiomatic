@@ -104,11 +104,15 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory  [new:
 #   `LocateService::default()` (to execute and cross-file) and `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` (to lint);  [changed: RECHECK-SHARED 29 Nov: N52, N49: the store takes its column pool, `Stores::new(ColumnPoolService::new(), kit.clone())`; `LocateService::new(kit.clone())` takes the kit (`Locate` is crossed per file)]
 #   it CALLS `ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase` where it called the free `workers_to_start`.
 # PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166; profiling.md section 1): the composition makes one kit, `Kit::all_off()` in the release
-#   `ryo` and the real tools of tools/profile_tools in a metered build, hands a clone to every service's `new`, and prints the kit's
+#   `ryo` and the real tools of `ryo_profile` in a metered build, hands a clone to every service's `new`, and prints the kit's  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
 #   METER rows after a run: it CALLS `ryo_measure::instruments::interface::Instruments` (`lines`).
 #   [changed: RECHECK 29 Nov: N48, N53, J3: the lines above are the morning's; as settled (settlement 6, O8; sheet section PROFILING 29 Nov) the composition
-#   makes `ryo_scheduler::GateKit` in every build, the release `ryo` included, hands a clone to every service's `new`, has no metered build
+#   makes `ryo_measure::AllOff` in every build, the release `ryo` included, hands a clone to every service's `new`, has no metered build  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)]
 #   and calls no `lines`: it names `ryo_measure::instruments::interface::Instruments` only as the bound of the services it composes]
+# [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]: the default build makes `AllOff`; the one cargo feature `profile` (off by default) adds the optional
+#   dependency idiomatic-sh-ryo-profile and the global `--profile` flag, which composes `ryo_profile::instruments::service::metered()`
+#   and writes its METER rows; its items are private (src/profile.rs, src/profile/service.rs), so no line here; the listing is read
+#   without `profile`.
 
 # NO LONGER PUBLIC
 # DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `ryo operator list|describe` and `ryo relation list|describe` go, these private lines with them:

@@ -1,4 +1,6 @@
 # ryo-fmx3.1.13.23.4.166.3: domain/symbols
+
+[superseded: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and gate images compose `AllOff` (every slot Off, RunCounters included); `GateKit` is withdrawn; `ThreadCpuClock` and every real tool live in the published crate `ryo_profile` (outbound/profile, OPT-IN 29 Nov: "they can turn it on if they want sure but the default must not be that"); profiling.md O9, O10 and section 1.7 govern where this page says otherwise; this page is kept as the record]
 OWNS: The run's dictionary: every distinct text (a name, a string) gets one small number, and a number gives its text back.
 INJECTED TODAY: none. The crate has no service and no constructor taking a collaborator: two concepts (`lookup/`, `intern/`) implemented on two values, `FrozenDictionary` and `Dictionary` (api.txt FACTORIES: none). The values are made by `Dictionary::seeded(&FrozenDictionary)`, `FrozenDictionary::layer(&self)`, `Dictionary::share(&self)` and `Dictionary::freeze(self)`.
 

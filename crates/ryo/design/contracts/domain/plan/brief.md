@@ -105,7 +105,7 @@ SHEET: build/ports/stage2/contracts/domain/plan/{sheet.md, api.txt, moves.tsv, t
    compute the cut from a run (exec.schema) instead of OperatorCatalog::shape; add a per-call read to operators for the cut; change a
    refusal text; import language, matching or values; hold Compare, Catalog or OperatorCatalog as `dyn`.
 9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/7-plan.md)  [changed: PROFILING 29 Nov: new item]
-   TAKES INSTRUMENTS: `LowerService::new`, `PassesService::new`, `PartitionService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
+   TAKES INSTRUMENTS: `LowerService::new`, `PassesService::new`, `PartitionService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_measure::AllOff` in the product and gate images)  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)]
    POINTS: `plan.lower` (`Lower`); `plan.lower.pack` (`LowerPack`); `plan.expansion` (`Expansion`); `plan.typing` (`Typing`); `plan.passes.uses` (`PassUses`); `plan.passes.semijoins` (`PassSemijoins`); `plan.passes.counts` (`PassCounts`); `plan.passes.axes` (`PassAxes`); `plan.partition` (`Partition`); `plan.kind_check` (`KindCheck`); `plan.logical` (`Logical`); `plan.judge` (`Judge`)
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
       Step numbering (hash-consing one step): none: per-element
@@ -117,7 +117,7 @@ SHEET: build/ports/stage2/contracts/domain/plan/{sheet.md, api.txt, moves.tsv, t
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `lower/*`, `passes/*`, `partition/*`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE: none (no per-step point)
    MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
-   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
    DONE WHEN:
    cargo bench -p idiomatic-sh-ryo-plan --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
    benchmark-collector profile crate:ryo_plan --by-crate --observers all --out /tmp/ryo_plan-profile   exits 0 and writes /tmp/ryo_plan-profile/by-crate.json

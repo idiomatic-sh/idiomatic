@@ -1,4 +1,6 @@
 # ryo-fmx3.1.13.23.4.166.1: domain/table
+
+[superseded: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and gate images compose `AllOff` (every slot Off, RunCounters included); `GateKit` is withdrawn; `ThreadCpuClock` and every real tool live in the published crate `ryo_profile` (outbound/profile, OPT-IN 29 Nov: "they can turn it on if they want sure but the default must not be that"); profiling.md O9, O10 and section 1.7 govern where this page says otherwise; this page is kept as the record]
 OWNS: Says what a table is (columns, their kinds, rows, cells), in logical words only; it holds no data and runs no code: the store implements it, every other crate reads it.
 INJECTED TODAY: none. `table` has no service and no constructor (api.txt:143 "# none: an edge builds nothing here"); `tables/` and `store_factory/` are contract concepts the store implements. The store itself is already injected into its callers: `pub trait ryo_table::store_factory::interface::StoreFactory: Sync` (api.txt:99), handed in at `new` by execute (`ScanEnv::Stores`), project (`CrossFileUseCaseImpl<F>`) and operators (`FileBuffers::open`).
 

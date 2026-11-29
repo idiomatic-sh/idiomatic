@@ -1,4 +1,6 @@
 # ryo-fmx3.1.13.23.4.166.23: benchmarks (tools/benchmark, tools/profile_tools, crates/ryo/benchmarks/lint_images)
+
+[superseded: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and gate images compose `AllOff` (every slot Off, RunCounters included); `GateKit` is withdrawn; `ThreadCpuClock` and every real tool live in the published crate `ryo_profile` (outbound/profile, OPT-IN 29 Nov: "they can turn it on if they want sure but the default must not be that"); profiling.md O9, O10 and section 1.7 govern where this page says otherwise; this page is kept as the record]
 OWNS: measuring Ryo: rule-by-rule parity with Ruff, Oxlint and Clippy, and the speed, memory, start-up and warm figures of every cell in the plan's bar table. It is not a crate of the product and owns no product concept. After this bead it is also the one home of the real profiling tools: the `ryo_measure` adapters in `tools/profile_tools`, the `*_metered` images, and the by-crate attribution.
 INJECTED TODAY: nothing measuring.
 - The images call `sdk::Linter::new(languages, workers, cache)` (TIP crates/ryo/crates/executor/benches/lint_image/main.rs:144) and `sdk::print_measurement()` (:157), with `ryo = { .., features = ["bench-hooks"] }` (crates/ryo/crates/executor/benches/lint_image/Cargo.toml:28).

@@ -5,13 +5,13 @@ measurable work through its `new` like any other collaborator, with one slot per
 counts, trace, instructions, samples, heap, hardware, and build 139's run counters). A service calls the kit at its own named points (each public
 method, and inside it each phase, stage, kernel or function worth seeing, with the rows it read and made). Every slot is
 either a real tool or that tool's "off", which does nothing and compiles away. The product and every gate image are handed
-the kit with every slot off but build 139's run counters (so their `CHECK_SESSION` lines print as today); the metered images are handed the real tools, which print METER lines.
+the kit with every slot off, the run counters included (so they pay for no tool; build 139's clock keys are read in the metered images) [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]; the metered images, the command line's `profile` build and any SDK user who asks are handed the real tools of `ryo_profile`, which print METER lines [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"].
 [new: PROFILING 29 Nov]
 
 **Where that code is today.** Nowhere as a crate. Build 139 has a step ledger (`ryo_values::profile`) that nothing has
 switched on since 26 Nov (its `configure` is called nowhere), and phase clocks inside the executor. The ledger is dropped;
-its 48 call sites are where the crates' first points go. The phase clocks stay as build 139 prints them. The real tools
-(clocks, the profiler clients) live with the other profiling tools in tools/profile_tools; the run counters' clock is the scheduler's.
+its 48 call sites are where the crates' first points go. The phase clocks keep build 139's names and meaning, read in the metered images. The real tools
+(clocks, the profiler clients, the run counters' clock) all live in `ryo_profile` (outbound/profile) [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"].
 
 **How it is measured.** By its own bench (the all-off kit must cost what an empty bench costs) and out of process by
 crate like every other crate. It holds the contracts of measuring, so it has no points of its own.
@@ -44,7 +44,7 @@ pub struct MeterLines(pub Vec<MeterLine>);  pub struct MeterLine(pub Box<str>);
 ### PORTS
 
 ```rust
-// One per tool, each the same shape; a tools/profile_tools adapter implements it, and so does its Off here.
+// One per tool, each the same shape; a `ryo_profile` adapter implements it [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"], and so does its Off here.
 pub trait Clock: Clone + Send + Sync {
     type Start;
     fn enter(&self, point: PointName) -> Self::Start;
@@ -60,7 +60,7 @@ pub trait Clock: Clone + Send + Sync {
 ClockOff::new() -> Self;                  // .. one zero-sized Off per tool
 pub struct Kit<C, A, N, T, I, S, H, W, R>;   // one tool per slot; implements Instruments
 Kit::all_off() -> AllOff;                 // every slot off: what tests and benches compose; the product and gate images compose
-                                          // `ryo_scheduler::GateKit` (all off but RunCounters) [changed: RECHECK 29 Nov: J3: was "the product's and every gate image's kit"]
+                                          // `AllOff` in the product and every gate image [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [was: `ryo_scheduler::GateKit` (all off but RunCounters)]
 Kit::with_clock(self, clock) -> Kit<..>;  // .. one per slot: a metered image picks its tools one by one
 CountingAllocator::new(System);           // the one counting allocator (std only): every crate's allocation test and the metered images install it
 // behind `fixtures`: RecordingCounts (records every point; `enters` counts them), RecordingKit, the contract checks
@@ -105,5 +105,7 @@ CountingAllocator::new(System);           // the one counting allocator (std onl
    Applied 29 Nov (my pick, revised after the owner asked "what is ledger why would you need that" and "who calls it").
 7. How build 139's printed run counters (the phase clocks of `CHECK_SESSION`) survive? **As a ninth tool, the one tool the product turns on.**
    Applied 29 Nov (the coordinator's call on profiling.md O8: move, don't redesign).
+   [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: superseded. The owner: "wrong"; "we noop them when we dont want to measure ... we're just not paying the price to
+   run the tooling". The ninth tool stays, Off in the product like every other; its clock is read in the metered images (profiling.md O9).
 
 **Full detail for a builder:** `sheet.md` and `api.txt`. You don't need them to decide.

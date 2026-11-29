@@ -1,4 +1,6 @@
 # ryo-fmx3.1.13.23.4.166.6: domain/ryoql
+
+[superseded: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and gate images compose `AllOff` (every slot Off, RunCounters included); `GateKit` is withdrawn; `ThreadCpuClock` and every real tool live in the published crate `ryo_profile` (outbound/profile, OPT-IN 29 Nov: "they can turn it on if they want sure but the default must not be that"); profiling.md O9, O10 and section 1.7 govern where this page says otherwise; this page is kept as the record]
 OWNS: Reads RyoQL, the language rules are written in: turns query text into a checked program, or a refusal a person can read with its place in the text, running the front checks (syntax, names, links, declarations, parameter types) (summary.md).
 INJECTED TODAY:
 - `SyntaxService` takes operators' catalog: `pub fn ryo_ryoql::syntax::service::SyntaxService::new(E::Operators) -> Self where E: ryo_ryoql::syntax::service::SyntaxEnv` (api.txt:253; `SyntaxEnv::Operators: ryo_operators::OperatorCatalog + Send + Sync`, api.txt:262).

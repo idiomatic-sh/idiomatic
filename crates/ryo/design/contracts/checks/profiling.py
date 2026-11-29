@@ -15,7 +15,7 @@ static (default: every crate folder that is not DROPPED) prints `<FOLDER> <N-lin
   N42 engine crates with points: tests.tsv has `<crate>_enters_every_point`;
   N57 every crate that takes the kit names `measure` in IMPORTS and MAY IMPORT; a language reaches it through `ryo_language`'s
       re-export (RECHECK-SHARED 29 Nov: the rule as REVIEW-CHECKLIST N57 states it);
-  N53 engine crates: no `profile_tools`, `idiomatic-sh-profile-tools` or `Kit::all_on` on the listing, the moves or the
+  N53 engine crates: no `profile_tools`, `idiomatic-sh-profile-tools`, `ryo_profile`, `ThreadCpuClock`, `GateKit` or `Kit::all_on` on the listing, the moves or the
       brief's MAY IMPORT;
   N58 every crate: no item of the withdrawn designs (the `Profile` ledger, `LedgerLines`, `LintRound`, `#[metered]`,
       `#[unmetered`, `ryo_measure::Meter`, `Timed<`, an Env `::Profile` slot) on the listing;
@@ -31,13 +31,29 @@ LAYERS = ("domain", "application", "outbound", "inbound", "edges")
 COMPOSERS = {"edges/sdk", "edges/cli"}
 TOOLS_FOLDER = "benchmarks"
 MEASURE = "domain/measure"
+# OPT-IN 29 Nov (owner: "they can turn it on if they want sure but the default must not be that"): every real tool lives in the
+# published crate idiomatic-sh-ryo-profile (outbound/profile); like measure it is not an engine crate for N49/N50/N42/N53
+PROFILE = "outbound/profile"
 LABELS = ["TAKES INSTRUMENTS:", "POINTS:", "NOT MEASURED AT A POINT:", "SWAPPABLE PARTS:", "OWNS:", "BENCH:", "DONE WHEN:"]
 RESULT = re.compile(r"\b(prints|exits|writes|passes)\b")
 GATE_LINE = "+0.2% instructions or less against build 139 on fastapi and dagster, with AllOff"
-REAL_TOOL = re.compile(r"profile_tools|idiomatic-sh-profile-tools|Kit::all_on")
+REAL_TOOL = re.compile(r"profile_tools|idiomatic-sh-profile-tools|ryo_profile|idiomatic-sh-ryo-profile|ThreadCpuClock|GateKit|Kit::all_on")  # PRODUCT-ALLOFF 29 Nov: + GateKit, ThreadCpuClock (owner "wrong" on O8); OPT-IN 29 Nov: + ryo_profile
 WITHDRAWN = re.compile(r"ryo_operators::Profile\b|profile::interface::Profile\b|\bLedgerLines\b|\bLintRound\b|#\[metered\]|"
                        r"#\[unmetered|ryo_measure::Meter\b|\bTimed<|Env::Profile\b")
 LINT_PATH = {"inbound/lint", "edges/sdk", "edges/cli"}
+
+
+def untagged(text):
+    """text without its bracketed history tags (`[changed: ..]`, `[new: ..]`, `[superseded: ..]`), nested brackets included"""
+    out, depth = [], 0
+    i = 0
+    while i < len(text):
+        if depth == 0 and re.match(r"\[(changed|new|superseded|derives)\b", text[i:]):
+            depth = 1; i += 1; continue
+        if depth:
+            depth += {"[": 1, "]": -1}.get(text[i], 0); i += 1; continue
+        out.append(text[i]); i += 1
+    return "".join(out)
 
 
 def read(path):
@@ -140,7 +156,7 @@ def may_import(brief):
 def check_static(folder, files, out):
     sheet, api, brief = files.get("sheet.md", ""), files.get("api.txt", ""), files.get("brief.md", "")
     tests, moves = files.get("tests.tsv", ""), files.get("moves.tsv", "")
-    engine = folder not in COMPOSERS | {TOOLS_FOLDER, MEASURE}
+    engine = folder not in COMPOSERS | {TOOLS_FOLDER, MEASURE, PROFILE}
     items = listing(api)
     say = lambda n, what: out.append(f"{folder} {n} {what}")
     body = profile_item(brief)
@@ -188,15 +204,17 @@ def check_static(folder, files, out):
             if "PointName(" in l and "::types::" not in l.split("PointName(")[0]:
                 say("N50", f"`PointName(` outside a types line: {l[:100]}")
         hits = [l for _, l in items if REAL_TOOL.search(l)]
-        hits += [r for r in moves.split("\n") if REAL_TOOL.search(r)]
-        if REAL_TOOL.search(may_import(brief)):
+        # PRODUCT-ALLOFF 29 Nov: a row's or MAY IMPORT's history tags (`[changed: ..]`, `[new: ..]`) record what left; only the text
+        # outside them is the crate's dependency or file
+        hits += [r for r in moves.split("\n") if REAL_TOOL.search(untagged(r))]
+        if REAL_TOOL.search(untagged(may_import(brief))):
             hits.append("brief MAY IMPORT")
         for h in hits:
             say("N53", f"names a real tool: {h[:100]}")
     takes_kit = body is not None and not (label_text(body, "TAKES INSTRUMENTS:") or "").lower().startswith("none:") or folder in COMPOSERS
     # N57 (RECHECK-SHARED 29 Nov): every crate that takes the kit names `measure`; a language reaches it through `ryo_language`'s
     # re-export (`ryo_language::Instruments`; languages decision 8), so its IMPORTS line is `language`
-    if folder not in (MEASURE, TOOLS_FOLDER, "languages") and takes_kit:
+    if folder not in (MEASURE, TOOLS_FOLDER, PROFILE, "languages") and takes_kit:
         if "measure" not in re.sub(r"\(.*?\)", "", imports_line(sheet)).replace("`", ""):
             say("N57", "the sheet's IMPORTS line does not name `measure`")
         if "measure" not in may_import(brief):

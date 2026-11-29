@@ -1,4 +1,6 @@
 # ryo-fmx3.1.13.23.4.166.13: outbound/store
+
+[superseded: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and gate images compose `AllOff` (every slot Off, RunCounters included); `GateKit` is withdrawn; `ThreadCpuClock` and every real tool live in the published crate `ryo_profile` (outbound/profile, OPT-IN 29 Nov: "they can turn it on if they want sure but the default must not be that"); profiling.md O9, O10 and section 1.7 govern where this page says otherwise; this page is kept as the record]
 OWNS: Owns the run's tables in memory: where their cells sit and the pool their columns come from are one concern here, because the pool is a pool of columns.
 INJECTED TODAY: none. `pub fn ryo_store::Stores::new() -> ryo_store::Stores` (api.txt:127) takes nothing; `pub fn ryo_store::Stores::worker(&self, ryo_table::WorkerShare) -> ryo_store::Store` (api.txt:64) opens each worker's `Store` from it. The store is itself injected into execute, project and operators as `ryo_table::StoreFactory` (bead .1).
 

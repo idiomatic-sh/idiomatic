@@ -13,7 +13,7 @@ plus three more homes: core (`LanguagePort`, `LanguageConnection`), the SDK (`La
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`factory::linked`, `NumberedWalk::new`, `LinkedProject::new`; RECHECK 29 Nov: J3) and call it at 22 named points (`language.vocabulary`, `language.open`, `language.walk`, `language.walk.syntax`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`factory::linked`, `NumberedWalk::new`, `LinkedProject::new`; RECHECK 29 Nov: J3) and call it at 22 named points (`language.vocabulary`, `language.open`, `language.walk`, `language.walk.syntax`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `AllOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
 
 ## The public API
 

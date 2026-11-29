@@ -1,4 +1,6 @@
 # ryo-fmx3.1.13.23.4.166.5: domain/operators
+
+[superseded: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and gate images compose `AllOff` (every slot Off, RunCounters included); `GateKit` is withdrawn; `ThreadCpuClock` and every real tool live in the published crate `ryo_profile` (outbound/profile, OPT-IN 29 Nov: "they can turn it on if they want sure but the default must not be that"); profiling.md O9, O10 and section 1.7 govern where this page says otherwise; this page is kept as the record]
 OWNS: Says what every query operator means (its name, arguments, output columns and the code that computes it), turns a rule's program into a prepared plan once, and runs that plan's steps on one file when asked (summary.md).
 INJECTED TODAY: nothing. Every service is a unit service built with no collaborator:
 - `pub fn ryo_operators::prepare::service::PrepareService::new() -> Self` (api.txt:427)

@@ -68,7 +68,7 @@ SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.ts
    PlatformPath, NativeSeparator, with_separator or separator public; expose an adapter type; put the FileProject bridge here (language
    may not import corpus); keep the selection memo here (lint's); add a public item or an Option.
 9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/15-corpus.md)  [changed: PROFILING 29 Nov: new item]
-   TAKES INSTRUMENTS: `factory::ignore`, `factory::memory`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
+   TAKES INSTRUMENTS: `factory::ignore`, `factory::memory`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_measure::AllOff` in the product and gate images)  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)]
    POINTS: `corpus.inventory` (`Inventory`); `corpus.inventory.walk` (`InventoryWalk`); `corpus.read` (`Read`) (per step); `corpus.stat` (`Stat`) (per step); `corpus.observe_entry` (`ObserveEntry`) (per step); `corpus.observed` (`Observed`)
       OUTCOMES (`instruments.outcome(point, OutcomeName(..))`, profiling-beads/15-corpus.md): at `corpus.read`: `read`, `missing`, `unreadable`, `unstable`, `too_large` (the answer and the four `CorpusError` variants); at `corpus.stat`: `found`, `missing`; at `corpus.observe_entry`: `file`, `directory`, `nothing`  [changed: RECHECK 29 Nov: N34: the locked spec's outcomes, each counted at its point]
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
@@ -84,7 +84,7 @@ SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.ts
       `corpus.observe_entry` (per project lookup): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
       `corpus.stat` (per path checked on a warm run): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff; the warm cells (P5) hold.
    MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
-   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
    DONE WHEN:
    cargo bench -p idiomatic-sh-ryo-corpus --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
    benchmark-collector profile crate:ryo_corpus --by-crate --observers all --out /tmp/ryo_corpus-profile   exits 0 and writes /tmp/ryo_corpus-profile/by-crate.json

@@ -1,4 +1,6 @@
 # ryo-fmx3.1.13.23.4.166.9: application/screen
+
+[superseded: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and gate images compose `AllOff` (every slot Off, RunCounters included); `GateKit` is withdrawn; `ThreadCpuClock` and every real tool live in the published crate `ryo_profile` (outbound/profile, OPT-IN 29 Nov: "they can turn it on if they want sure but the default must not be that"); profiling.md O9, O10 and section 1.7 govern where this page says otherwise; this page is kept as the record]
 OWNS: Before a file's rules run, decides for each one whether it can find anything in that file: no (skip it), maybe (run it), only through inputs carried from other files, or "exactly these nodes" (no run needed) (summary.md "What it does").
 INJECTED TODAY: nothing. `pub fn ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl::new() -> Self` (api.txt:116) and `pub fn ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl::new() -> Self` (api.txt:119). The fifteen crate-private concept services (sheet 5x) are unit services called statically; relations' `Description::class_of` is called statically (api.txt:132).
 

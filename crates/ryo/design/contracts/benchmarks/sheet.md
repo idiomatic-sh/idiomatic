@@ -282,7 +282,7 @@ The benchmarks offer nothing to Ryo; what is drafted is **what they may name in 
 pub fn ryo::linter::Linter::new(languages, pool, cache) -> Linter                     [main/perf: owner-fixed surface, 24 Nov]
 pub fn ryo::linter::Linter::lint(&self, Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>
 the request/report types, Cache::{None, At}, Languages, WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount) and From<Workers>;
-pub fn ryo::linter::Linter::instrumented(languages, pool, cache, kit) -> Linter         [PROFILING 29 Nov: the *_metered images only, with profile_tools' MeteredKit]
+pub fn ryo::linter::Linter::instrumented(languages, pool, cache, kit) -> Linter         [PROFILING 29 Nov: the *_metered images only, with profile_tools' MeteredKit] [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": `ryo_profile::instruments::types::MeteredKit`]
 [changed: RECHECK 29 Nov: G1: was `WorkerPool::from(Arc<rayon::ThreadPool>)`, dropped by SDK decision 2 (edges/sdk api.txt:55, :279); `Linter::instrumented` (settlement 6) was not named]
 each language's linked() / linked_with_settings(..)                                   [unchanged]
 (b) the SDK, feature bench-hooks
@@ -531,7 +531,7 @@ This is the inventory sheet; every other sheet's part 8 points here. Where a she
   re-taken once, as one recorded change.
 
 ## 9. Checks
-IMPORTS: sdk, python, typescript, rust, measure (measure: tools/profile_tools implements its eight tool contracts and the `*_metered` images install its `CountingAllocator`; the linter benches and the images; the `tm` image also the other six languages and Tastemaker; [changed: REVIEW 29 Nov: A1, D5: tools/benchmark's moved Ryo tests also the other six languages, as dev-dependencies]); `tools/` sits outside the tree's directions; (ADV) a language's provider benches also language (its own contract), and the micro-benches their own crate
+IMPORTS: sdk, python, typescript, rust, measure, profile (measure: the `*_metered` images install its `CountingAllocator` [changed: OPT-IN 29 Nov: was "tools/profile_tools implements its eight tool contracts and"]; profile: the `*_metered` images' real kit, behind lint_images' feature `metered` (OPT-IN 29 Nov); the linter benches and the images; the `tm` image also the other six languages and Tastemaker; [changed: REVIEW 29 Nov: A1, D5: tools/benchmark's moved Ryo tests also the other six languages, as dev-dependencies]); `tools/` sits outside the tree's directions; (ADV) a language's provider benches also language (its own contract), and the micro-benches their own crate
 [changed: RECHECK 29 Nov: D5: + measure, as brief item 3's PROFILING tag already allows]
 CROSSED: per request
 - No layout word: no benchmark names a table, a column or a row type after part 5 (d).
@@ -624,6 +624,21 @@ CROSSED: per request
    names; then `full.py`, `profile_evidence.rs` and `measure.py` change in one batch and the per-phase comparison with
    build 139 is given up (the totals stay comparable).
    Accepted 29 Nov (owner: accept all picks for now): the seven phase-clock names are kept, each mapped to the new phases.
+   [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: the names and meanings stay; the readings move. The product and every gate image compose `AllOff`, so in
+   `tm`, `vec`, `vec_ts` and `vec_rust` every clock key (`prep read_parse first second project assembly admission bound_proofs`,
+   `worker_cpu`) prints `0`: the line keeps build 139's shape and every key, so `full.py:43-44`'s presence check and the parsers
+   hold. The per-phase comparison against build 139 (the `profile` ratchet, `profile_evidence.rs:270`, and any phase check of
+   `gate-compare.py`) reads the measuring images: `vec_metered`, `vec_ts_metered`, `vec_rust_metered` run with
+   `RYO_INSTRUMENTS=run_counters` (RunCounters real through `ryo_profile`'s `ThreadCpuClock`, every other slot returning at
+   `enter`). `tm` runs Tastemaker's pinned Ryo (build 139, which prints the clocks itself) until Tastemaker moves; then its
+   phase readings come from a `tm_metered` built the same way. Which image each reading comes from:
+
+   | Reading | Image |
+   |---|---|
+   | judged gate cells (CPU, wall, peak, start-up, warm, one-edit; G1-G3) | `tm`, `vec`, `vec_ts`, `vec_rust` (AllOff), unchanged |
+   | `CHECK_SESSION live` counter keys, `UNANSWERED`, `ADMISSION_EPOCH`, `TM_ROUND_COUNTS`, `HARNESS_STARTUP` | the plain images, as today |
+   | the clock keys and `worker_cpu`; the per-phase comparison against build 139 | `*_metered` with `RYO_INSTRUMENTS=run_counters` (diagnosis, never a judged cell) |
+   | METER rows | `*_metered` (any `RYO_INSTRUMENTS`) |
 9. **Costs only the built crates can show (UNKNOWNS.md U-OWN-08).** Example: fourteen costs of UNKNOWNS.md section 2 S6 (plan
    size per rule, the load's plan at start-up, per-file probes and interning, ..). Options: named lines of each crate's
    landing-gate report, or a throwaway spike each before the build. Why: each is bounded by the bar table, the gate fails a

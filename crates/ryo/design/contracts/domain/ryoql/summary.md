@@ -14,7 +14,7 @@ with its own copy of the front door; that moves in here.
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`SyntaxService::new`, `ParseService::new`, `CheckService::new`; RECHECK 29 Nov: J3: `ParseService::new` added) and call it at 12 named points (`ryoql.parse.modules`, `ryoql.parse.rules`, `ryoql.syntax.read`, `ryoql.syntax.fragment`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`SyntaxService::new`, `ParseService::new`, `CheckService::new`; RECHECK 29 Nov: J3: `ParseService::new` added) and call it at 12 named points (`ryoql.parse.modules`, `ryoql.parse.rules`, `ryoql.syntax.read`, `ryoql.syntax.fragment`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it `AllOff` (every tool off, the run counters included), so it costs nothing there [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
 
 ## The public API
 

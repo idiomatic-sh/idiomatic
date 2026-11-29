@@ -1,5 +1,7 @@
 # Locking down the profiling-by-DI beads (ryo-fmx3.1.13.23.4.166.1 to .23)
 
+[superseded: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and gate images compose `AllOff` (every slot Off, RunCounters included); `GateKit` is withdrawn; `ThreadCpuClock` and every real tool live in the published crate `ryo_profile` (outbound/profile, OPT-IN 29 Nov: "they can turn it on if they want sure but the default must not be that"); profiling.md O9, O10 and section 1.7 govern where this page says otherwise; this page is kept as the record]
+
 Owner, 29 Nov (verbatim): "why isnt all of the profiling stuff DI'd in? why would you ever have an interface for it?" /
 "ok so enumerate over every single crate as a bead and fix this" / on the wrapper being blind below a crate's injected
 collaborators: "huh. well that's not good?" / on the fix: "yes this is right" / "eumerwte over each bead and lock it down".

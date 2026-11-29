@@ -1,4 +1,6 @@
 # ryo-fmx3.1.13.23.4.166.7: domain/plan
+
+[superseded: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and gate images compose `AllOff` (every slot Off, RunCounters included); `GateKit` is withdrawn; `ThreadCpuClock` and every real tool live in the published crate `ryo_profile` (outbound/profile, OPT-IN 29 Nov: "they can turn it on if they want sure but the default must not be that"); profiling.md O9, O10 and section 1.7 govern where this page says otherwise; this page is kept as the record]
 OWNS: When rules load, lowers each pack of the request once and splits it into one plan per rule, and decides up front what each rule's plan needs: which steps run per file, what crosses between files, and which kind words are unknown; each worker then merges the plans of its rules into one program through `logical` (summary.md).
 INJECTED TODAY:
 - `LowerService` takes operators' comparisons, relations' catalog and operators' catalog: `pub fn ryo_plan::lower::service::LowerService::new(E::Compare, E::Catalog, E::Operators) -> Self where E: ryo_plan::lower::service::LowerEnv` (api.txt:167; `LowerEnv::Compare: ryo_operators::Compare + Send + Sync`, `LowerEnv::Catalog: ryo_relations::Catalog + Send + Sync`, `LowerEnv::Operators: ryo_operators::OperatorCatalog + Send + Sync`, api.txt:170-172).

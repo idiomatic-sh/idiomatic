@@ -184,11 +184,15 @@ that's not good?", then "yes this is right".
    what runs there is measured out of process by crate (profiling.md rule 5). A per-step point (each kernel run, about
    1 us) is allowed and its brief carries the landing-gate line "+0.2% instructions or less against build 139 on fastapi and
    dagster, with AllOff".
-4. **Only edges choose tools.** The product and every gate image compose `ryo_scheduler::GateKit` (every slot Off, which
-   compiles away, but RunCounters, build 139's printed clocks, O8); the `*_metered` images compose the real tools, which are
-   adapters in tools/profile_tools, through `Linter::instrumented`; no engine crate imports
-   profile_tools, calls a clock, an allocator counter, a tracing span or a profiler itself (Tastemaker
-   `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing`, tm-entries.md section 10).
+4. **Only edges choose tools, and the default is every tool Off.** The product and every gate image compose `AllOff`
+   (`Kit::all_off()`: every slot Off, RunCounters included; it compiles away and no real tool is linked) [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [was:
+   `ryo_scheduler::GateKit`, every slot Off but RunCounters, O8, the one real tool allowed in the product kit; withdrawn]. Every
+   real tool is an adapter in the published crate `idiomatic-sh-ryo-profile` (`ryo_profile`, outbound/profile), which a caller
+   opts into, never a default: an SDK user passes its kit to `Linter::instrumented`, the command line's `profile` feature (off by
+   default) adds `--profile`, the `*_metered` images pass `metered()` [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]; no engine crate imports `ryo_profile`,
+   calls a clock, an allocator counter, a tracing span or a profiler itself (Tastemaker `service-takes-instruments`,
+   `instruments-composed-at-edge`, `no-local-timing`, tm-entries.md section 10). Build 139's printed clocks (the kit's
+   RunCounters reads) carry a reading only in a measuring composition (profiling.md 1.7).
 5. **A part worth swapping on its own is injected through `new`, never built privately** (owner: "yes this is right"):
    a kernel collection, a set of checks, a phase, a stage, a pool, a parse or a fill strategy is a collaborator of its
    service, generic, so an edge or a test can swap it. A part stays private only when it is per cell, per row, per element

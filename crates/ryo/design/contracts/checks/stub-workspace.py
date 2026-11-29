@@ -45,7 +45,8 @@ LOCK = os.environ.get("STUB_LOCK")  # crates/ryo/Cargo.lock at 2a207464c, copied
 FOLDERS = ["domain/measure", "domain/table", "domain/tree", "domain/symbols", "domain/relations", "domain/operators", "domain/ryoql",
            "domain/plan", "domain/programs", "outbound/scheduler", "outbound/store", "outbound/cache",
            "outbound/language", "outbound/corpus", "application/screen", "application/execute", "application/project",
-           "inbound/lint", "inbound/validate", "edges/sdk", "edges/cli", "languages"]  # inbound/describe dropped 29 Nov (owner: "crate? delete both."); domain/measure added PROFILING 29 Nov
+           "inbound/lint", "inbound/validate", "edges/sdk", "edges/cli", "languages",
+           "outbound/profile"]  # inbound/describe dropped 29 Nov (owner: "crate? delete both."); domain/measure added PROFILING 29 Nov; outbound/profile added OPT-IN 29 Nov
 LANGUAGES = ["css", "go", "html", "json", "markdown", "python", "rust", "toml", "typescript"]
 # crates/ryo/Cargo.toml [workspace.dependencies] at 2a207464c (tracing-subscriber pinned to its Cargo.lock version)
 EXTERNAL = {"rayon": '"=1.12.0"', "blake3": '"=1.8.6"', "hashbrown": '"=0.17.1"', "rustc-hash": '"=2.1.3"',
@@ -970,10 +971,11 @@ COMPOSITION = """//! The SDK's composition (sheet 5a) as types: each bound `Lint
 //! SURFACE 28 Nov (bead .115, PATTERN.md section 7): the parser, the checker, the lowering and the load service hold other
 //! crates' services, so each takes one environment (form B); the edge names the four marker types below.
 //! PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166, profiling-beads/): every service takes the kit through `new`; the product
-//! composes the gate kit (`ryo_scheduler::GateKit`: every slot Off but RunCounters, O8), a clone to each service.
-type Kit = ryo_scheduler::GateKit;
+//! composes `AllOff` (every slot Off, RunCounters included), a clone to each service. PRODUCT-ALLOFF 29 Nov (owner, on O8:
+//! "wrong"): `ryo_scheduler::GateKit` is withdrawn; the real tools are `ryo_profile`'s, which only `instrumented` callers pass.
+type Kit = ryo_measure::instruments::types::AllOff;
 fn kit() -> Kit {
-    ryo_measure::instruments::types::AllOff::all_off().with_run_counters(ryo_scheduler::outbound::run_clock::factory::thread_cpu())
+    ryo_measure::instruments::types::AllOff::all_off()
 }
 type Ops = ryo_operators::operator_catalog::service::OperatorCatalogService<Kit>;
 type Cmp = ryo_operators::compare::service::CompareService<Kit>;

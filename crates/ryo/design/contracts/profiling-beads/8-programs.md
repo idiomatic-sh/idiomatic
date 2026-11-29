@@ -1,4 +1,6 @@
 # ryo-fmx3.1.13.23.4.166.8: domain/programs
+
+[superseded: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and gate images compose `AllOff` (every slot Off, RunCounters included); `GateKit` is withdrawn; `ThreadCpuClock` and every real tool live in the published crate `ryo_profile` (outbound/profile, OPT-IN 29 Nov: "they can turn it on if they want sure but the default must not be that"); profiling.md O9, O10 and section 1.7 govern where this page says otherwise; this page is kept as the record]
 OWNS: Takes a lint call's rules as text and lowers them once per call (`load`), as build 139 admits them; then, once per worker and language, binds the rules that worker needs and merges them into the worker's own plan (`bind`), as build 139's visit does before its first file (summary.md).
 INJECTED TODAY:
 - `LoadService` takes ryoql's parse and plan's lowering: `pub fn ryo_programs::load::service::LoadService::new(E::Parse, E::Lower) -> Self where E: ryo_programs::load::service::LoadEnv` (api.txt:140; `LoadEnv::Parse: ryo_ryoql::Parse`, `LoadEnv::Lower: ryo_plan::Lower`, api.txt:151-152).

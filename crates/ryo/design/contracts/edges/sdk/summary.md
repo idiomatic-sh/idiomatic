@@ -18,7 +18,7 @@ the wiring and the public names. Most of its 739 public items (the language-auth
 
 
 
-**How it is measured.** It composes the measuring kit and hands a clone to every service's `new`, and opens two points of its own on the kit the linter holds, `sdk.linter.new` and `sdk.linter.lint` ([changed: RECHECK 29 Nov: N50: was "It holds no point of its own"]): the gate kit (every tool off but build 139's run counters, so `CHECK_SESSION` prints as build 139) in the product and gate images, and the caller's kit through `Linter::instrumented` in the metered images. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov]
+**How it is measured.** It composes the measuring kit and hands a clone to every service's `new`, and opens two points of its own on the kit the linter holds, `sdk.linter.new` and `sdk.linter.lint` ([changed: RECHECK 29 Nov: N50: was "It holds no point of its own"]): `AllOff` (every tool off) in the product and gate images [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters], and the caller's kit through `Linter::instrumented`: the metered images, or any SDK user who depends on `ryo_profile` and passes its kit [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov]
 
 ## The public API
 
@@ -38,7 +38,7 @@ impl Linter {
     pub fn new(languages: Languages, pool: WorkerPool, cache: Cache) -> Self;
     /// Once per round of work: lint every request; one answer per request, in order.
     pub fn lint(&self, requests: Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>;
-    /// As `new`, with the measuring kit given by the caller (the metered images and the tools pass the real tools).
+    /// As `new`, with the measuring kit given by the caller: the opt-in (depend on `ryo_profile`, pass `metered()`); `new` is all off.  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]
     pub fn instrumented<K: Instruments>(languages: Languages, pool: WorkerPool, cache: Cache, kit: K) -> Self;  // [changed: RECHECK 29 Nov: J3: replaces `ledger` (dropped, PROFILING 29 Nov O2), which the block still showed; `instrumented` is on the listing]
 }
 // The caller's own choices: the only types defined here besides `Linter` and `RunError`.

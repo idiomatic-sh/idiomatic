@@ -1,5 +1,7 @@
 # ryo-fmx3.1.13.23.4.166.12: outbound/language
 
+[superseded: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and gate images compose `AllOff` (every slot Off, RunCounters included); `GateKit` is withdrawn; `ThreadCpuClock` and every real tool live in the published crate `ryo_profile` (outbound/profile, OPT-IN 29 Nov: "they can turn it on if they want sure but the default must not be that"); profiling.md O9, O10 and section 1.7 govern where this page says otherwise; this page is kept as the record]
+
 OWNS: "The contract every language (python, go, rust and the other six) implements: recognise a file, walk it into a tree,
 fill its relations when a rule asks, read the repository's manifests; plus the one value a linked language is."
 (summary.md:7-8)

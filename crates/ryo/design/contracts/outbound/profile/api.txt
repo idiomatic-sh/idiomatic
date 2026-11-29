@@ -1,0 +1,66 @@
+# idiomatic-sh-ryo-profile  library ryo_profile
+#
+# The drafted public interface of outbound/profile (new crate, OPT-IN 29 Nov, bead ryo-fmx3.1.13.23.4.166; folder
+# crates/ryo/crates/outbound/idiomatic-sh-ryo-profile). One public item per line, sorted within each group; each line ends
+# with two spaces and one tag. Every line is new.
+# STATUS: drafted 29 Nov 2026; not agreed by the owner.
+# Owns: every real measuring tool, one adapter per `ryo_measure` tool contract, and the metered kit that composes them.
+# Owner, 29 Nov, on O8: "wrong" ("we noop them when we dont want to measure ... we're just not paying the price to run the
+# tooling"); then: "they can turn it on if they want sure but the default must not be that". So the product and every gate
+# image compose `ryo_measure::AllOff`, and the real tools are a published crate a caller opts into: an SDK user depends on it
+# and passes `metered()` (or any kit built from these adapters with `Kit::with_<tool>`) to `ryo::linter::Linter::instrumented`;
+# the command line's `profile` feature (off by default) depends on it for `--profile`; the `*_metered` images use it. No
+# engine crate, the SDK and the default command line never depend on it (G5, Tastemaker `instruments-composed-at-edge`).
+# Imports: measure only, and outside crates (cpu-time, tracing, tikv-jemalloc-ctl, Callgrind client requests, perf). No features.
+# Each adapter keeps its per-point state per thread inside itself (a per-thread stack), so every `Start` is `Unmeasured`.
+# Concepts: one directory per tool (service.rs: the adapter), instruments/ (types.rs: `MeteredKit`; service.rs: the factories).
+
+# USE CASES
+# none: the crate offers no use case of its own; it implements `ryo_measure`'s tool contracts (below) for a caller to compose.
+
+# PORTS (the domain contracts it implements: `ryo_measure`'s nine tool contracts)
+impl ryo_measure::clock::interface::Clock for ryo_profile::clock::service::ThreadClock  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]
+pub type ryo_profile::clock::service::ThreadClock::Start = ryo_measure::instruments::types::Unmeasured  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the state is kept per thread inside the adapter]
+impl ryo_measure::allocations::interface::Allocations for ryo_profile::allocations::service::CountingAllocations  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]
+pub type ryo_profile::allocations::service::CountingAllocations::Start = ryo_measure::instruments::types::Unmeasured  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the state is kept per thread inside the adapter]
+impl ryo_measure::counts::interface::Counts for ryo_profile::counts::service::RowCounts  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]
+pub type ryo_profile::counts::service::RowCounts::Start = ryo_measure::instruments::types::Unmeasured  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the state is kept per thread inside the adapter]
+impl ryo_measure::trace::interface::Trace for ryo_profile::trace::service::TracingTrace  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]
+pub type ryo_profile::trace::service::TracingTrace::Start = ryo_measure::instruments::types::Unmeasured  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the state is kept per thread inside the adapter]
+impl ryo_measure::instructions::interface::Instructions for ryo_profile::instructions::service::CallgrindInstructions  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]
+pub type ryo_profile::instructions::service::CallgrindInstructions::Start = ryo_measure::instruments::types::Unmeasured  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the state is kept per thread inside the adapter]
+impl ryo_measure::samples::interface::Samples for ryo_profile::samples::service::PerfSamples  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]
+pub type ryo_profile::samples::service::PerfSamples::Start = ryo_measure::instruments::types::Unmeasured  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the state is kept per thread inside the adapter]
+impl ryo_measure::heap::interface::Heap for ryo_profile::heap_snapshot::service::HeapSnapshots  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]
+pub type ryo_profile::heap_snapshot::service::HeapSnapshots::Start = ryo_measure::instruments::types::Unmeasured  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the state is kept per thread inside the adapter]
+impl ryo_measure::hardware::interface::Hardware for ryo_profile::hardware::service::HardwareCounters  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]
+pub type ryo_profile::hardware::service::HardwareCounters::Start = ryo_measure::instruments::types::Unmeasured  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the state is kept per thread inside the adapter]
+impl ryo_measure::run_counters::interface::RunCounters for ryo_profile::run_counters::service::ThreadCpuClock  [new: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]
+pub type ryo_profile::run_counters::service::ThreadCpuClock::Start = ryo_measure::instruments::types::Unmeasured  [new: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the state is kept per thread inside the adapter]
+
+# FACTORIES (not a contract)
+pub struct ryo_profile::clock::service::ThreadClock { .. }  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real `Clock`: thread CPU and wall at enter and leave, self time, a log2 latency histogram; a per-thread table (cpu-time); moved from tools/profile_tools/src/clock/service.rs]  [derives: Clone, Debug]
+pub struct ryo_profile::allocations::service::CountingAllocations { .. }  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real `Allocations`: allocator calls and bytes on the calling thread between enter and leave, read from `ryo_measure`'s `CountingAllocator` (settlement 4)]  [derives: Clone, Debug]
+pub struct ryo_profile::counts::service::RowCounts { .. }  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real `Counts`: calls, rows in, rows out and outcomes per point]  [derives: Clone, Debug]
+pub struct ryo_profile::trace::service::TracingTrace { .. }  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real `Trace`: one `tracing` span per point]  [derives: Clone, Debug]
+pub struct ryo_profile::instructions::service::CallgrindInstructions { .. }  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real `Instructions`: Callgrind toggle-collect at enter and leave; a no-op outside Valgrind]  [derives: Clone, Debug]
+pub struct ryo_profile::samples::service::PerfSamples { .. }  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real `Samples`: perf `--control fifo:` enable and disable at enter and leave]  [derives: Clone, Debug]
+pub struct ryo_profile::heap_snapshot::service::HeapSnapshots { .. }  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real `Heap`: jemalloc `stats.allocated` and `stats.resident` at leave (tikv-jemalloc-ctl)]  [derives: Clone, Debug]
+pub struct ryo_profile::hardware::service::HardwareCounters { .. }  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real `Hardware`: cycles, instructions, cache and branch misses through perf_event_open; `unsupported` where the PMU refuses (O5)]  [derives: Clone, Debug]
+pub struct ryo_profile::run_counters::service::ThreadCpuClock { .. }  [new: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the real `RunCounters`: build 139's printed run counters: `thread_cpu` reads `cpu_time::ThreadTime` (build 139's `thread_cpu`, executor bench_support.rs:3); `enter`/`leave` keep nothing (the keys are summed by their owners as build 139 sums them); `lines` empty; moved from the scheduler (`ryo_scheduler::outbound::run_clock::adapters::thread_cpu::adapter::ThreadCpuClock`), which holds no real tool now]  [derives: Clone, Debug]
+pub type ryo_profile::instruments::types::MeteredKit = ryo_measure::instruments::kit::value::Kit<ryo_profile::clock::service::ThreadClock, ryo_profile::allocations::service::CountingAllocations, ryo_profile::counts::service::RowCounts, ryo_profile::trace::service::TracingTrace, ryo_profile::instructions::service::CallgrindInstructions, ryo_profile::samples::service::PerfSamples, ryo_profile::heap_snapshot::service::HeapSnapshots, ryo_profile::hardware::service::HardwareCounters, ryo_profile::run_counters::service::ThreadCpuClock>  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": every slot a real adapter; was tools/profile_tools/src/instruments/types.rs, with RunCounters the scheduler's `ThreadCpuClock`]
+pub fn ryo_profile::instruments::service::metered() -> ryo_profile::instruments::types::MeteredKit  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": reads `RYO_INSTRUMENTS` once (a comma list of tool names, every tool when unset); a tool not listed returns at `enter` and writes no row; `RYO_INSTRUMENTS=run_counters` is the measuring images' phase-clock reading (profiling.md 1.7)]
+pub fn ryo_profile::instruments::service::clock() -> ryo_profile::clock::service::ThreadClock  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the one factory of `ThreadClock`]
+pub fn ryo_profile::instruments::service::allocations() -> ryo_profile::allocations::service::CountingAllocations  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the one factory of `CountingAllocations`]
+pub fn ryo_profile::instruments::service::counts() -> ryo_profile::counts::service::RowCounts  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the one factory of `RowCounts`]
+pub fn ryo_profile::instruments::service::trace() -> ryo_profile::trace::service::TracingTrace  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the one factory of `TracingTrace`]
+pub fn ryo_profile::instruments::service::instructions() -> ryo_profile::instructions::service::CallgrindInstructions  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the one factory of `CallgrindInstructions`]
+pub fn ryo_profile::instruments::service::samples() -> ryo_profile::samples::service::PerfSamples  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the one factory of `PerfSamples`]
+pub fn ryo_profile::instruments::service::heap() -> ryo_profile::heap_snapshot::service::HeapSnapshots  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the one factory of `HeapSnapshots`]
+pub fn ryo_profile::instruments::service::hardware() -> ryo_profile::hardware::service::HardwareCounters  [new: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the one factory of `HardwareCounters`]
+pub fn ryo_profile::instruments::service::thread_cpu() -> ryo_profile::run_counters::service::ThreadCpuClock  [new: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the one factory of `ThreadCpuClock`]
+
+# NO LONGER PUBLIC
+# Nothing: a new crate. Its adapters were drafted 29 Nov in tools/profile_tools (benchmarks, bead .23; unpublished) and
+# `ThreadCpuClock` with its factory `thread_cpu()` in outbound/scheduler (O8, superseded); the build-139 observer runner of
+# tools/profile_tools (`Observer`, `observe`, `report`) stays there, the collector's library, not a kit tool (profiling.md O10).

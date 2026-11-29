@@ -29,6 +29,11 @@ Each restated cell keeps its old text in a `[RECONCILE 29 Nov: was ..]` tag.
   off (`Kit::all_off()`, domain/measure), so every cell above is measured on build 139's code path: G1 (+0.2% instructions or
   less per crate) and G5 (gate-nocopy.md, its own row: 0 `profile_tools` or `RecordingCounts` symbols in `tm`, `vec`, `vec_ts`,
   `vec_rust` and the release `ryo`) prove it. The `*_metered` images, which compose the real tools, never stand for a bar cell.
+  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: every slot Off includes RunCounters (no `GateKit`), so build 139's printed phase clocks are not gate cells here:
+  they are read in the measuring images (profiling.md 1.7); the judged cells (CPU, wall, peak, start-up, warm, one-edit) are
+  unchanged. G5 now counts every real-tool symbol (`ryo_profile`, `idiomatic_sh_ryo_profile`, `profile_tools`, `ThreadCpuClock`,
+  `RecordingCounts`) in the default builds, and G6 proves an install with cargo's defaults leaves the command line's `profile`
+  feature off [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"].
 - **Gate (the floor; a breach fails the landing).** Each bar cell must be no worse than build 139 beyond that cell's measured
   noise floor. Concretely, `median(new) <= median(b139) x (1 + NF)`. Both medians come from the same quiet window, three passes
   each. This replaces "no cell more than 0.5% worse than build 139". The gate never compares against a recorded figure. Build 139

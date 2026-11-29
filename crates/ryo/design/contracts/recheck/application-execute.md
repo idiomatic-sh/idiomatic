@@ -1,5 +1,7 @@
 # Recheck 29 Nov: application/execute
 
+[superseded: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: the product and gate images compose `AllOff` (every slot Off, RunCounters included); `GateKit` is withdrawn; `ThreadCpuClock` and every real tool live in the published crate `ryo_profile` (outbound/profile, OPT-IN 29 Nov: "they can turn it on if they want sure but the default must not be that"); profiling.md O9, O10 and section 1.7 govern where this page says otherwise; this page is kept as the record]
+
 Bead ryo-fmx3.1.13.23.4.166.10 (locked spec profiling-beads/10-execute.md), epic ryo-fmx3.1.13.23.4. Brief: briefs/RECHECK-29NOV.md.
 Scripts run from the contracts folder after the fixes: check-plain, check-types, check-di, check-files, check-graph,
 check-workorders, check-quotes, check-ledger, leaks, dataflow, coverage (0 failures), `profiling.py static application/execute`

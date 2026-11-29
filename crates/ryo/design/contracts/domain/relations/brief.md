@@ -110,7 +110,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
    BENCH: benches/performance.rs (divan, harness = false) through the four unit services built by `Default` (no `new` takes a kit: the crate takes none) and its `fixtures`: one bench per method of `Catalog`, `Description`, `Terms` and `Cells`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent [changed: RECHECK 29 Nov: N36: `Cells` added (every public use case and service method); was "through the crate's public `new` with `Kit::all_off()`", which no service here has]
    LANDING GATE: none (no per-step point)
    MAY IMPORT gains: nothing in [dependencies] (the crate takes no kit); dev only: idiomatic-sh-ryo-measure (CountingAllocator, item 3; no feature: it is in the crate proper) [changed: RECHECK-SHARED 29 Nov: O3: was with features ["fixtures"]]
-   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
    DONE WHEN:
    cargo bench -p idiomatic-sh-ryo-relations --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
    benchmark-collector profile crate:ryo_relations --by-crate --observers all --out /tmp/ryo_relations-profile   exits 0 and writes /tmp/ryo_relations-profile/by-crate.json
