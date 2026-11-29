@@ -31,7 +31,6 @@ _LINT_PARTS = [
     "ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl::new",
     "ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl::new",
     "ryo_lint::outbound::load::factory::programs",
-    "ryo_lint::outbound::corpus::factory::corpus",
     "ryo_lint::outbound::path_globs::factory::globset",
     "ryo_corpus::outbound::corpus::factory::ignore",
     "ryo_corpus::outbound::corpus::factory::memory",
@@ -85,15 +84,16 @@ _COMPOSE = [
     _s("edge", "lint", "LintUseCaseImpl::new", "`LintPorts<E>`", "run", "owned (form B, `LintEnv`; corpus factories boxed closures)"),
 ]
 _LINT_BODY = [
-    _s("lint", "corpus (adapter)", "CorpusPort::inventory", "`CorpusListing` -> `CorpusInventory`", "run (per root)", "owned listing in, owned inventory out"),
+    _s("lint", "corpus", "CorpusPort::inventory", "`CorpusListing` -> `CorpusInventory`", "run (per root)", "owned listing in, owned inventory out"),
     _s("lint", "language", "LanguagePort::kind_vocabularies", "-> `KindVocabularies` (one `LinkedLanguage` each, made by lint)", "run", "owned"),
     _s("lint", "programs (adapter)", "LoadPort::load", "`LoadRequest` -> `LoadedRules { programs: Programs }`", "run", "borrowed request, owned `Programs`"),
     _s("lint", "language", "WalkEngine::vocabulary", "`WalkVocabulary` (each language's `ScreenLanguage` for `ScanLanguage.screen`)", "run (per language)", "owned"),
     _s("lint", "project", "ProjectPopulationUseCase::project_population", "`&Programs`, `ProjectInputs` -> `ProjectPopulation<S::Packed>` (packed blocks of the store, pick 4)", "run (per root)", "borrowed (`observe`: lint's `FileProject` over its corpus value)"),
     _s("lint", "lint (globset adapter)", "PathGlobsPort::select", "`&[FilePath]`, `&PathGlobs` -> `ListedNumber`", "run (per rule)", "borrowed in, out-list"),
+    _s("lint", "execute", "ScanWorkers::share", "`ScanInputs { programs, rules, languages, paths, hosted: &[&dyn HostTables] }` -> `Shared` (FIXES 29 Nov, levers.md L7: the inputs themselves at build 139)", "run", "borrowed inputs moved in; nothing bound or copied"),
     _s("lint", "scheduler", "SchedulerPort::run", "`Box<dyn FnMut(JobNumber) + Send>`", "run", "jobs borrow the run's `Programs`, screen offers, host tables, population; each job owns a `Handover`"),
-    _s("lint (job)", "execute", "ScanWorkers::open", "`ScanInputs { programs, rules, languages, paths, hosted: &[&dyn HostTables] }`, `WorkerShare` -> `ScanScratch<Store>`", "worker", "borrowed inputs; the scratch owns the worker's store (from the injected `Stores`), dictionary, bound programs and screens"),
-    _s("lint (job)", "corpus (adapter)", "CorpusPort::read", "`&CorpusEntry` -> `FileVersion`", "file", "owned bytes, dropped after the file"),
+    _s("lint (job)", "execute", "ScanWorkers::open", "`&Shared`, `WorkerShare` -> `ScanScratch<Store>`", "worker", "borrowed inputs; the scratch owns the worker's store (from the injected `Stores`), dictionary, bound programs and screens"),
+    _s("lint (job)", "corpus", "CorpusPort::read", "`&CorpusEntry` -> `FileVersion`", "file", "owned bytes, dropped after the file"),
     _s("lint (job)", "project", "Handover::file", "-> `FileHandover<'_, S>`", "file", "borrowed (one file's intake)"),
     _s("lint (job)", "execute", "ScanUseCase::scan", "`ScanFile`, `&mut ScanScratch`, `&mut FileAnswers`, `&mut X: CrossFileSink` (project's `FileHandover`) -> `ScanCounters`", "file", "file and tables borrowed; answers stay in the worker's store (`S::Answers`)"),
     _s("lint (job)", "symbols", "ScanScratch::symbols", "-> `&Dictionary` (the worker's words, lent shared)", "file", "borrowed: answers decoded in place"),
@@ -132,7 +132,7 @@ _CACHE_COLD = [
 _CACHE_WARM = [
     _s("lint", "cache", "CachePort::read", "-> `Kept`", "run", "owned snapshot"),
     _s("lint", "cache", "Kept::find", "`&KeptKey` -> `ScopeLookup::Found(&KeptScope)`", "run (per request)", "borrowed scope"),
-    _s("lint (job)", "corpus (adapter)", "CorpusPort::read", "`&CorpusEntry` -> `FileVersion` (hashed into the content key)", "file", "owned, dropped at once on a hit"),
+    _s("lint (job)", "corpus", "CorpusPort::read", "`&CorpusEntry` -> `FileVersion` (hashed into the content key)", "file", "owned, dropped at once on a hit"),
     _s("lint", "cache", "RecordReader::bytes", "-> `RecordBytes` (a `RecordReader` over the hit's record)", "file (hit)", "borrowed; findings replayed, no load, no scan"),
 ]
 
@@ -365,13 +365,14 @@ pub fn compose_ports(languages: ryo_language::Languages, scheduler: Arc<dyn ryo_
                       ryo_operators::ProfileService::new(), <ryo_tree::LocateService as Default>::default()),
         receive: Rv::new(),
         cross_file: Cf::new(port, Arc::clone(&scheduler), stores, ryo_operators::ProfileService::new(), <ryo_tree::LocateService as Default>::default()),
-        disk_corpus: Box::new(|root: &ryo_language::RootPath, given: Vec<ryo_corpus::CorpusFile>| -> Box<dyn ryo_lint::CorpusPort> {
-            Box::new(ryo_lint::outbound::corpus::factory::corpus(ryo_corpus::outbound::corpus::factory::ignore(
-                ryo_language::RootPath(root.0.clone()), given, ryo_corpus::SkippedDirectories(Vec::new()))))
+        disk_corpus: Box::new(|root: &ryo_language::RootPath, given: Vec<ryo_corpus::CorpusFile>| -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> {
+            // FIXES 29 Nov (pick 5's fix applied to corpus): the corpus's own port, boxed; no lint wrapper
+            Box::new(ryo_corpus::outbound::corpus::factory::ignore(
+                ryo_language::RootPath(root.0.clone()), given, ryo_corpus::SkippedDirectories(Vec::new())))
         }),
-        given_corpus: Box::new(|given: Vec<ryo_corpus::CorpusFile>| -> Box<dyn ryo_lint::CorpusPort> {
-            Box::new(ryo_lint::outbound::corpus::factory::corpus(ryo_corpus::outbound::corpus::factory::memory(
-                given, <ryo_language::GivenProjectInventory as Default>::default())))
+        given_corpus: Box::new(|given: Vec<ryo_corpus::CorpusFile>| -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> {
+            Box::new(ryo_corpus::outbound::corpus::factory::memory(
+                given, <ryo_language::GivenProjectInventory as Default>::default()))
         }),
         globs: Arc::new(ryo_lint::outbound::path_globs::factory::globset()),
         cache,
@@ -410,7 +411,7 @@ pub fn a_query_run(root: std::path::PathBuf, queries: Vec<ryo_ryoql::RyoQlQuery>
 
 // ---------------------------------------------------------------- lint's body, as lint writes it (paths a, b, c)
 /// The repository view lint hands the language and the population: its corpus value, as a `FileProject`.
-pub struct Repository<'c> { pub corpus: &'c dyn ryo_lint::CorpusPort, pub scope: ryo_language::ProjectSearchScope }
+pub struct Repository<'c> { pub corpus: &'c dyn ryo_corpus::outbound::corpus::interface::CorpusPort, pub scope: ryo_language::ProjectSearchScope }
 impl ryo_language::FileProject for Repository<'_> {
     fn entry(&self, path: &std::path::Path) -> ryo_language::ObservedEntryState {
         self.corpus.observe_entry(ryo_language::SourcePath(path.to_str().unwrap_or_default()))
@@ -429,7 +430,7 @@ impl ryo_execute::HostTables for RequestHosts {
 }
 
 /// step 1: the root's corpus value and its listed paths, once per root
-pub fn l1_corpus(ports: &Ports, root: &ryo_language::RootPath) -> (Box<dyn ryo_lint::CorpusPort>, Vec<ryo_language::FilePath>) {
+pub fn l1_corpus(ports: &Ports, root: &ryo_language::RootPath) -> (Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort>, Vec<ryo_language::FilePath>) {
     let corpus = (ports.disk_corpus)(root, Vec::new());
     let inventory = got(corpus.inventory(ryo_corpus::CorpusListing::Walked));
     let mut paths = Vec::new();
@@ -524,13 +525,14 @@ pub struct JobOut { pub findings: Vec<ryo_lint::Finding>, pub handover: ryo_cros
 
 /// step 6, inside one job: open the worker (it binds, prepares the screens and fills the host tables), then per file read,
 /// scan, decode, receive; close
-pub fn l6_job(ports: &Ports, inputs: ryo_execute::ScanInputs<'_>, share: ryo_table::WorkerShare, corpus: &dyn ryo_lint::CorpusPort,
+pub fn l6_job(ports: &Ports, shared: &<Ex as ryo_execute::inbound::use_cases::scan::interface::ScanWorkers>::Shared<'_>, share: ryo_table::WorkerShare, corpus: &dyn ryo_corpus::outbound::corpus::interface::CorpusPort,
               files: &[ryo_corpus::CorpusEntry], rules: &[ryo_execute::EnabledRule], rule: &ryo_plan::RuleId,
               observe: &Repository<'_>, population: &ryo_cross_file::ProjectPopulation<'_, <Store as ryo_table::Tables>::Packed>, out: &mut JobOut) {
     use ryo_execute::inbound::use_cases::scan::interface::{ScanUseCase as _, ScanWorkers as _};
     use ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase as _;
-    let paths = inputs.paths;
-    let mut scratch = ports.scan.open(inputs, share);
+    // FIXES 29 Nov (levers.md L7, row 13's seam): the worker opens over the call's shared part; it still binds per worker (M8)
+    let paths = shared.paths;
+    let mut scratch = ports.scan.open(shared, share);
     let mut answers = ryo_execute::FileAnswers { rules: Vec::new() };
     for (n, entry) in files.iter().enumerate() {
         let read = corpus.read(entry);
@@ -555,7 +557,7 @@ pub fn l6_job(ports: &Ports, inputs: ryo_execute::ScanInputs<'_>, share: ryo_tab
 
 /// step 6: the jobs over the scheduler, each with its own hand-over
 pub fn l6_workers(ports: &Ports, programs: &ryo_programs::Programs, linked: &[ryo_programs::LinkedLanguage], offers: &[ScreenOffer],
-                  hosts: &RequestHosts, paths: &[ryo_language::FilePath], corpus: &dyn ryo_lint::CorpusPort,
+                  hosts: &RequestHosts, paths: &[ryo_language::FilePath], corpus: &dyn ryo_corpus::outbound::corpus::interface::CorpusPort,
                   shards: &[Vec<ryo_corpus::CorpusEntry>], rules: &[ryo_execute::EnabledRule], rule: &ryo_plan::RuleId,
                   observe: &Repository<'_>, population: &ryo_cross_file::ProjectPopulation<'_, <Store as ryo_table::Tables>::Packed>) -> Vec<JobOut> {
     let connections = ports.languages.connections();
@@ -572,11 +574,14 @@ pub fn l6_workers(ports: &Ports, programs: &ryo_programs::Programs, linked: &[ry
     let sources = &sources;
     let ordinals = &ordinals;
     let hosted = &hosted;
+    // FIXES 29 Nov (levers.md L7): `share` once per call, before the jobs are spread; each job opens over `&shared`
+    use ryo_execute::inbound::use_cases::scan::interface::ScanWorkers as _;
+    let shared = ports.scan.share(ryo_execute::ScanInputs { programs, rules: ordinals, languages, paths: sources, hosted });
+    let shared = &shared;
     let mut jobs: Vec<Box<dyn FnMut(ryo_scheduler::JobNumber) + Send + '_>> = outs.iter_mut().zip(shards)
         .map(|(out, files)| -> Box<dyn FnMut(ryo_scheduler::JobNumber) + Send + '_> {
             Box::new(move |_job: ryo_scheduler::JobNumber| {
-                let inputs = ryo_execute::ScanInputs { programs, rules: ordinals, languages, paths: sources, hosted };
-                l6_job(ports, inputs, ryo_table::WorkerShare(ryo_table::Count(workers.0)), corpus, files, rules, rule, observe, population, out);
+                l6_job(ports, shared, ryo_table::WorkerShare(ryo_table::Count(workers.0)), corpus, files, rules, rule, observe, population, out);
             })
         })
         .collect();

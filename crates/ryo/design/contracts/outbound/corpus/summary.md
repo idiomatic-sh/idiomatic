@@ -19,8 +19,16 @@ Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY c
 ### USE CASES
 
 ```rust
-// The files: implemented by the disk adapter and the memory adapter.
-pub trait CorpusUseCase: Send + Sync {
+// None: corpus offers no use case. Its one port, `CorpusPort` below, is what lint, the SDK and the command line hold.
+// [changed: FIXES 29 Nov (pick 5's fix applied to corpus, as the cache's): was the use case `CorpusUseCase`, wrapped by lint's own `CorpusPort`]
+```
+
+### PORTS
+
+```rust
+// The files, at ryo_corpus::outbound::corpus::interface (main's place): implemented by the disk adapter and the memory adapter;
+// lint holds it directly behind its two corpus factories (`Box<dyn CorpusPort>`, form C: once per root, once per file).
+pub trait CorpusPort: Send + Sync {
     /// Once per request: the files it covers. A listed request makes no disk call at all.
     fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError>;
     /// Once per file version, inside the worker that scans it: the bytes, shared, with their stamp.
@@ -32,7 +40,7 @@ pub trait CorpusUseCase: Send + Sync {
     /// Once per run, for the kept store: every path `observe_entry` asked the disk about.
     fn observed(&self, into: &mut Vec<EntryObservation>);
 }
-// The cases every implementation runs, beside the use case (fixtures feature): check(&impl CorpusUseCase).
+// The cases every implementation runs, beside the port (fixtures feature): check(&impl CorpusPort).
 // Path globs: moved to lint with its `PathGlobsPort` (DATAFLOW 29 Nov).
 // What goes in and comes out.
 pub enum CorpusListing { Walked, Listed(Vec<FilePath>) }
@@ -45,26 +53,20 @@ pub enum PathStat { Found(StampedEntry), Missing }
 pub enum CorpusError { Missing { path, reason }, Unreadable { .. }, Unstable { .. }, TooLarge { .. } }
 ```
 
-### PORTS
-
-```rust
-// None: corpus uses no port. Lint declares the port it calls (`ryo_lint::CorpusPort`) and adapts it to `CorpusUseCase`.
-```
-
 ### FACTORIES (not a contract)
 
 ```rust
 // How an edge builds them, once per root per call.
 // The factories, at ryo_corpus::outbound::corpus::factory; only an edge calls them (`globset()` is lint's now, DATAFLOW 29 Nov).
-pub fn ignore(root: RootPath, beside: Vec<CorpusFile>, skipped: SkippedDirectories) -> impl CorpusUseCase;
-pub fn memory(files: Vec<CorpusFile>, inventory: GivenProjectInventory) -> impl CorpusUseCase;
+pub fn ignore(root: RootPath, beside: Vec<CorpusFile>, skipped: SkippedDirectories) -> impl CorpusPort;
+pub fn memory(files: Vec<CorpusFile>, inventory: GivenProjectInventory) -> impl CorpusPort;
 pub struct CorpusFile { executable, path, bytes: FileBytes }   pub struct SkippedDirectories(..);
 pub struct CorpusFake;   // fixtures feature: a fake corpus for other crates' tests
 ```
 
 ## The contract: what it promises
 
-1. **One place touches source files.** Every read, stat and existence check of a source file goes through `CorpusUseCase`;
+1. **One place touches source files.** Every read, stat and existence check of a source file goes through `CorpusPort`;
    nothing else in the engine opens one. [changed: SEMANTIC 29 Nov (bead .163): was "nothing else in the run opens one",
    which forbade what build 139 already allows a language and what a relation backed by another library (a type checker)
    needs (REVIEW-CHECKLIST.md M2): for a `Repository::Disk` request a language's project reader may read below the root
@@ -113,7 +115,7 @@ pub struct CorpusFake;   // fixtures feature: a fake corpus for other crates' te
    Tastemaker allows several when the use case's contract cases sit beside it, as they now do. The five calls share one
    memo and one value per root per call, as build 139's one `Environment` does. **My pick: keep one use case with its
    contract beside it**; five would need four more traits and a way to share the value that no caller asks for.
-   Accepted 29 Nov (owner: "sure whatever those look fine"): one use case `CorpusUseCase` keeps its five calls, with its contract beside it; checklist A2 now allows several methods per use case.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): one use case `CorpusUseCase` keeps its five calls, with its contract beside it; checklist A2 now allows several methods per use case. [changed: FIXES 29 Nov: pick 5's fix applied to corpus: the one use case is now the one port `ryo_corpus::outbound::corpus::interface::CorpusPort`, its five calls and its contract beside it unchanged; lint holds it directly]
 
 ## Callers to update
 

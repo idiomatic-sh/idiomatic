@@ -161,7 +161,7 @@ Notes are given only where the table needs a reason.
 ## 3. Not levers, and why
 
 - **In the build already, not future:**
-  - K, the findings-only kept store (M26), with 5b' (cross-file answers replayed on a full hit, owed at the gate);
+  - K, the findings-only kept store (M26), with 5b' (cross-file answers replayed on a full hit, part of the draft; not owed at the gate since K's Django warm 87 ms is inside NF 6.67% [changed: FIXES 29 Nov: was "owed at the gate"]);
   - variant C's table (M25);
   - the whole-call memo dropped (M27);
   - the per-worker budget (row 54);

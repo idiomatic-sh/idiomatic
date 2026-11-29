@@ -399,9 +399,9 @@ this crate's own marker names, `discard()` for the cache and its own language li
    - `population: Arc::new(ryo_lint::outbound::population::factory::project(Box::new(ProjectPopulationUseCaseImpl::new(Arc::clone(&port)))))`;
    - `scan: ScanUseCaseImpl::<CliScan>::new(ScreenUseCaseImpl::new(), RunService::new(), stores.clone())`; `receive: ReceiveUseCaseImpl::new()`;
      `cross_file: CrossFileUseCaseImpl::new(Arc::clone(&port), Arc::clone(&pool.scheduler), stores)`;
-   - `disk_corpus: Box::new(move |root, given| Box::new(ryo_lint::outbound::corpus::factory::corpus(ryo_corpus::outbound::corpus::factory::ignore(RootPath(root.0.clone()), given, edge.skipped.clone()))))`
+   - `disk_corpus: Box::new(move |root, given| Box::new(ryo_corpus::outbound::corpus::factory::ignore(RootPath(root.0.clone()), given, edge.skipped.clone())))` [changed: FIXES 29 Nov: pick 5's fix applied to corpus: the corpus's own `CorpusPort`, boxed with no wrapper; was wrapped by `ryo_lint::outbound::corpus::factory::corpus`]
      (`edge.skipped`: the linked languages' skipped directories, `Languages::skipped`'s keys, and the store directory, as `edge_at` builds them today);
-   - `given_corpus: Box::new(|given| Box::new(ryo_lint::outbound::corpus::factory::corpus(ryo_corpus::outbound::corpus::factory::memory(given, GivenProjectInventory::default()))))`
+   - `given_corpus: Box::new(|given| Box::new(ryo_corpus::outbound::corpus::factory::memory(given, GivenProjectInventory::default())))` [changed: FIXES 29 Nov: pick 5's fix applied to corpus: the corpus's own `CorpusPort`, boxed with no wrapper; was wrapped by `ryo_lint::outbound::corpus::factory::corpus`]
      (never called: `query run` always walks a root; `LintPorts` names both);
    - `globs: Arc::new(ryo_lint::outbound::path_globs::factory::globset())`;
    - `cache: Arc::new(ryo_cache::outbound::cache::factory::discard())` (`query run` keeps nothing) [changed: PICKS 29 Nov: pick 5: was wrapped by `ryo_lint::outbound::cache::factory::cache`];

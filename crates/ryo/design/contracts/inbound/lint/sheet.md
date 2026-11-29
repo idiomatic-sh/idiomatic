@@ -651,7 +651,7 @@ CROSSED: per request
 - **Isolation.** Replacing lint's implementation touches only this crate; a perf change to admission, decoding, the
   cache's ordering or the request-to-file map lands here alone (section 7). Adding a language touches nothing here.
 - **nu-hex inside.** `src/inbound/use_cases/{lint, rows}` (traits, impls, parts), `src/outbound/{memory, load, screens,
-  population, cache, corpus, path_globs}` (ports, one adapter each, fakes and contracts under `fixtures`),
+  path_globs}` [changed: FIXES 29 Nov: `corpus` goes (pick 5's fix applied to corpus), as `population` and `cache` went with picks 4 and 5] (ports, one adapter each, fakes and contracts under `fixtures`),
   `src/domain/{admit, route, decode}` (private concepts, no I/O; 5t Files). [changed: REVIEW 29 Nov: D3: was
   `src/domain/{requests, reports, admission, decoding}` and the memory port alone, which the Files list did not hold]
 - **Tastemaker.** New entries `crate-lint`, `nu-hex-lint`; the stale `pipeline` spec (tip line 113) re-pointed to
@@ -798,3 +798,20 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 - `LintPorts` gains `refusal: Arc<dyn RefusalPort>` (`RefusalPort::refusal(RyoQlQuery, &[HostedRelation]) -> Refusal { Spanned(RefusedQuery), Unspanned }`, the SDK's item 1): lint asks it for a rule it refuses past `MissingParameter` and the kind check (build 139's `rule_error` order) and answers `LintError::Rule { id, error }` for `Spanned`, `Unrunnable` for `Unspanned`; section 5s's "the edge calls validate on the text of each `Unrunnable` rule" (and lines 246, 408, 438-439, 633) is superseded. `spread: E::Spread` (scheduler's item 1) and `profile: E::Profile` (operators' item 4) too.
 - Lint implements execute's `HostTables` privately (`RequestHosts`, over each request's `HostRelation`s; `bind_tables`, hosted.rs:56-134, claimed in moves.tsv) and hands it as `ScanInputs.hosted` and `CrossFileRequest.hosted`; it no longer makes or packs host tables in a worker's store (execute's item 1). It decodes answers through `ScanScratch::symbols` (the lookup lent by `Tables::Answers`, lint's item 5: DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) store 13.8). `RunReport`'s columns come from a worker's `BoundPrograms::emit` node shape (`PreparedProgram::shape`) or plan's `JudgedQuery.headings`; `Programs::emit(rule)` answers plan's `PlanEmit` (programs' item 4).
 - tests.tsv gains `compact_slots_preserve_report_order_and_duplicates` (from application/project). The edges compose `RowsUseCaseImpl::new(RowsPorts { lint, memory })` per `query run` (items 1-3). DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 17.9 (the rows/columns names in the report types).
+
+## FIXES 29 Nov (bead ryo-fmx3.1.13.23.4)
+
+- **Row 13's seam (levers.md L7; execute's listing).** Step 6 calls `scan.share(inputs)` once per call, before
+  `LintEnv::Spread`, and each job calls `scan.open(&shared, share)` in place of `scan.open(inputs, share)`. Behaviour is build
+  139's: each worker still binds its programs, prepares its screens and makes its host tables at `open`. No lint line changes.
+  [changed: FIXES 29 Nov: was `scan.open(inputs, share)` per job, with `ScanInputs` built per job]
+- **The corpus port (pick 5's fix applied to corpus).** Lint holds the corpus's own port,
+  `ryo_corpus::outbound::corpus::interface::CorpusPort`, behind `disk_corpus` and `given_corpus` (`Box<dyn CorpusPort>`, form C:
+  `inventory` once per root, `read` once per file), as it holds the cache's `CachePort`. Lint's own `CorpusPort`, its
+  forwarding adapter (`src/outbound/corpus/adapters/corpus/adapter.rs`) and its factory `outbound::corpus::factory::corpus`
+  are gone; its recording fake is `src/inbound/use_cases/lint/fixtures/corpus.rs`, run against the corpus's own contract
+  (`ryo_corpus::outbound::corpus::fixtures::contract::check`). Where this sheet above says `ryo_lint::CorpusPort` or wraps a
+  corpus factory with `factory::corpus`, read the corpus's port, held directly. [changed: FIXES 29 Nov: was lint's
+  `CorpusPort` over corpus's `CorpusUseCase` through a forwarding adapter (SURFACE 28 Nov)]
+- **The cross-file request (project's FIXES 29 Nov).** Step 7 hands each request's population as
+  `RequestProject::Read(&population)` with `P = ProjectPopulation<'_, S::Packed>`, statically dispatched; was `&dyn ProjectTables`.

@@ -434,7 +434,7 @@ Open: none.
    Tastemaker allows several when the use case's contract cases sit beside it, as they now do. The five calls share one
    memo and one value per root per call, as build 139's one `Environment` does. **My pick: keep one use case with its
    contract beside it**; five would need four more traits and a way to share the value that no caller asks for.
-   Accepted 29 Nov (owner: "sure whatever those look fine"): one use case `CorpusUseCase` keeps its five calls, with its contract beside it; checklist A2 now allows several methods per use case.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): one use case `CorpusUseCase` keeps its five calls, with its contract beside it; checklist A2 now allows several methods per use case. [changed: FIXES 29 Nov: pick 5's fix applied to corpus: the one use case is now the one port `ryo_corpus::outbound::corpus::interface::CorpusPort`, its five calls and its contract beside it unchanged; lint holds it directly]
 
 ## 16. outbound/scheduler
 

@@ -197,7 +197,7 @@ pub use ryo::query::ValidateRequest = ryo_validate::ValidateRequest  [changed: t
 #   with `ryo_lint::inbound::use_cases::rows::use_case::{RowsUseCaseImpl, RowsPorts}`
 #   [changed: REVIEW 29 Nov: K1: lint's REVIEW 29 Nov (A2) split `rows` out of `LintUseCase`; `query::run` builds `RowsUseCaseImpl::new(RowsPorts
 #   { lint, memory })` and calls `rows(request)` once]
-# Built, not called (REVIEW 29 Nov: K1): lint's port adapter `ryo_lint::outbound::corpus::factory::corpus` wraps corpus' adapters into lint's `CorpusPort` (PICKS 29 Nov, pick 5: the cache needs no wrapper: was also `ryo_lint::outbound::cache::factory::cache` into lint's `CachePort`), and `ryo_lint::outbound::path_globs::factory::globset` makes its
+# Built, not called (REVIEW 29 Nov: K1): corpus' factories `ignore` and `memory` return its own `CorpusPort`, boxed as lint's corpus factories with no wrapper (FIXES 29 Nov: pick 5's fix applied to corpus: was wrapped by `ryo_lint::outbound::corpus::factory::corpus` into lint's `CorpusPort`; PICKS 29 Nov, pick 5: the cache needs no wrapper either), and `ryo_lint::outbound::path_globs::factory::globset` makes its
 #   `PathGlobsPort` (checks/dataflow_paths.py `compose`); lint's `RefusalPort` and `Refusal` are listed (RECONCILE 29 Nov; review.md, "Needs other crates" 1).
 # Filled, not called (REVIEW 29 Nov: K1): the six environments SyntaxEnv (ryoql), CheckEnv (ryoql), LowerEnv (plan), LoadEnv (programs),
 #   ScanEnv (execute) and LintEnv (lint), each by one private marker type (sheet 5r)

@@ -20,45 +20,43 @@ flowchart LR
   subgraph inbound
     subgraph ryo_lint["lint"]
       n116[("lint body")]
-      n117[/"CorpusPort"/]
-      n118[/"LoadPort"/]
-      n119[/"MemoryPort"/]
-      n120[/"PathGlobsPort"/]
-      n121[/"RefusalPort"/]
-      n122["LintUseCase"]
-      n123{{"LintEnv"}}
-      n124[("LintUseCaseImpl")]
-      n125(["LintUseCaseImpl::new()"])
-      n126["RowsUseCase"]
-      n127[("RowsUseCaseImpl")]
-      n128(["RowsUseCaseImpl::new()"])
-      n129(["factory::corpus()"])
-      n130(["factory::programs()"])
-      n131(["factory::sysinfo()"])
-      n132(["factory::globset()"])
-      n133(["print_measurement()"])
+      n117[/"LoadPort"/]
+      n118[/"MemoryPort"/]
+      n119[/"PathGlobsPort"/]
+      n120[/"RefusalPort"/]
+      n121["LintUseCase"]
+      n122{{"LintEnv"}}
+      n123[("LintUseCaseImpl")]
+      n124(["LintUseCaseImpl::new()"])
+      n125["RowsUseCase"]
+      n126[("RowsUseCaseImpl")]
+      n127(["RowsUseCaseImpl::new()"])
+      n128(["factory::programs()"])
+      n129(["factory::sysinfo()"])
+      n130(["factory::globset()"])
+      n131(["print_measurement()"])
     end
     subgraph ryo_validate["validate"]
-      n262[("validate body")]
-      n263[/"CheckPort"/]
-      n264[/"JudgePort"/]
-      n265["ValidateUseCase"]
-      n266[("ValidateUseCaseImpl")]
-      n267(["ValidateUseCaseImpl::new()"])
-      n268(["factory::ryoql()"])
-      n269(["factory::plan()"])
+      n260[("validate body")]
+      n261[/"CheckPort"/]
+      n262[/"JudgePort"/]
+      n263["ValidateUseCase"]
+      n264[("ValidateUseCaseImpl")]
+      n265(["ValidateUseCaseImpl::new()"])
+      n266(["factory::ryoql()"])
+      n267(["factory::plan()"])
     end
   end
   subgraph application
     subgraph ryo_screen["screen"]
-      n222[("screen body")]
-      n223[/"ScreenFile"/]
-      n224["PrepareScreensUseCase"]
-      n225[("PrepareScreensUseCaseImpl")]
-      n226(["PrepareScreensUseCaseImpl::new()"])
-      n227["ScreenUseCase"]
-      n228[("ScreenUseCaseImpl")]
-      n229(["ScreenUseCaseImpl::new()"])
+      n220[("screen body")]
+      n221[/"ScreenFile"/]
+      n222["PrepareScreensUseCase"]
+      n223[("PrepareScreensUseCaseImpl")]
+      n224(["PrepareScreensUseCaseImpl::new()"])
+      n225["ScreenUseCase"]
+      n226[("ScreenUseCaseImpl")]
+      n227(["ScreenUseCaseImpl::new()"])
     end
     subgraph ryo_execute["execute"]
       n38[("execute body")]
@@ -89,28 +87,28 @@ flowchart LR
   end
   subgraph outbound
     subgraph ryo_scheduler["scheduler"]
-      n210[/"SchedulerPort"/]
-      n211["SpreadUseCase"]
-      n212[("SpreadUseCaseImpl")]
-      n213(["SpreadUseCaseImpl::new()"])
-      n214["WorkersToStartUseCase"]
-      n215[("WorkersToStartUseCaseImpl")]
-      n216(["WorkersToStartUseCaseImpl::new()"])
-      n217(["factory::rayon()"])
-      n218(["factory::rayon_over()"])
-      n219(["factory::sequential()"])
-      n220[("CountingSchedulerFake")]
-      n221[("SchedulerFake")]
+      n208[/"SchedulerPort"/]
+      n209["SpreadUseCase"]
+      n210[("SpreadUseCaseImpl")]
+      n211(["SpreadUseCaseImpl::new()"])
+      n212["WorkersToStartUseCase"]
+      n213[("WorkersToStartUseCaseImpl")]
+      n214(["WorkersToStartUseCaseImpl::new()"])
+      n215(["factory::rayon()"])
+      n216(["factory::rayon_over()"])
+      n217(["factory::sequential()"])
+      n218[("CountingSchedulerFake")]
+      n219[("SchedulerFake")]
     end
     subgraph ryo_store["store"]
-      n230[("AnswerRows")]
-      n231[("PackedTable")]
-      n232[("Store")]
-      n233[("Stores")]
-      n234(["Stores::new()"])
-      n235[("WorkerColumn")]
-      n236[("WorkerReader")]
-      n237[("WorkerWriter")]
+      n228[("AnswerRows")]
+      n229[("PackedTable")]
+      n230[("Store")]
+      n231[("Stores")]
+      n232(["Stores::new()"])
+      n233[("WorkerColumn")]
+      n234[("WorkerReader")]
+      n235[("WorkerWriter")]
     end
     subgraph ryo_cache["cache"]
       n8[("CacheDirectory")]
@@ -180,9 +178,9 @@ flowchart LR
       n115(["factory::linked()"])
     end
     subgraph ryo_corpus["corpus"]
-      n18["CorpusUseCase"]
-      n19(["factory::ignore()"])
-      n20(["factory::memory()"])
+      n18(["factory::ignore()"])
+      n19(["factory::memory()"])
+      n20[/"CorpusPort"/]
     end
   end
   subgraph languages
@@ -211,169 +209,169 @@ flowchart LR
       n58(["linked()"])
     end
     subgraph ryo_markdown["markdown"]
-      n134[("markdown body")]
-      n135(["fixtures::expected()"])
-      n136(["fixtures::walk()"])
-      n137(["linked()"])
+      n132[("markdown body")]
+      n133(["fixtures::expected()"])
+      n134(["fixtures::walk()"])
+      n135(["linked()"])
     end
     subgraph ryo_python["python"]
-      n169[("python body")]
-      n170(["contracts::pep621()"])
-      n171(["contracts::pip()"])
-      n172(["contracts::pipenv()"])
-      n173(["contracts::poetry()"])
-      n174(["contracts::uv()"])
-      n175(["fixtures::expected()"])
-      n176(["fixtures::walk()"])
-      n177(["fixtures::walk_with_settings()"])
-      n178(["linked()"])
-      n179(["linked_with_settings()"])
-      n180(["PythonParserSettings::new()"])
+      n167[("python body")]
+      n168(["contracts::pep621()"])
+      n169(["contracts::pip()"])
+      n170(["contracts::pipenv()"])
+      n171(["contracts::poetry()"])
+      n172(["contracts::uv()"])
+      n173(["fixtures::expected()"])
+      n174(["fixtures::walk()"])
+      n175(["fixtures::walk_with_settings()"])
+      n176(["linked()"])
+      n177(["linked_with_settings()"])
+      n178(["PythonParserSettings::new()"])
     end
     subgraph ryo_rust["rust"]
-      n194[("rust body")]
-      n195(["contracts::project()"])
-      n196(["fixtures::expected()"])
-      n197(["fixtures::walk()"])
-      n198(["linked()"])
+      n192[("rust body")]
+      n193(["contracts::project()"])
+      n194(["fixtures::expected()"])
+      n195(["fixtures::walk()"])
+      n196(["linked()"])
     end
     subgraph ryo_toml["toml"]
-      n248[("toml body")]
-      n249(["fixtures::expected()"])
-      n250(["fixtures::walk()"])
-      n251(["linked()"])
+      n246[("toml body")]
+      n247(["fixtures::expected()"])
+      n248(["fixtures::walk()"])
+      n249(["linked()"])
     end
     subgraph ryo_typescript["typescript"]
-      n258[("typescript body")]
-      n259(["fixtures::expected()"])
-      n260(["fixtures::walk()"])
-      n261(["linked()"])
+      n256[("typescript body")]
+      n257(["fixtures::expected()"])
+      n258(["fixtures::walk()"])
+      n259(["linked()"])
     end
   end
   subgraph domain
     subgraph ryo_table["table"]
-      n242[/"StoreFactory"/]
-      n243[/"ColumnRead"/]
-      n244[/"TableFill"/]
-      n245[/"TableRead"/]
-      n246[/"TableWrite"/]
-      n247[/"Tables"/]
+      n240[/"StoreFactory"/]
+      n241[/"ColumnRead"/]
+      n242[/"TableFill"/]
+      n243[/"TableRead"/]
+      n244[/"TableWrite"/]
+      n245[/"Tables"/]
     end
     subgraph ryo_tree["tree"]
-      n252["Locate"]
-      n253[("LocateService")]
-      n254[("FileTree")]
-      n255["TreeRead"]
-      n256[("FileTreeWriter")]
-      n257["TreeWrite"]
+      n250["Locate"]
+      n251[("LocateService")]
+      n252[("FileTree")]
+      n253["TreeRead"]
+      n254[("FileTreeWriter")]
+      n255["TreeWrite"]
     end
     subgraph ryo_symbols["symbols"]
-      n238[("Dictionary")]
-      n239["Intern"]
-      n240[("FrozenDictionary")]
-      n241["Lookup"]
+      n236[("Dictionary")]
+      n237["Intern"]
+      n238[("FrozenDictionary")]
+      n239["Lookup"]
     end
     subgraph ryo_relations["relations"]
-      n181[("relations body")]
-      n182[/"RelationsItem"/]
-      n183["Catalog"]
-      n184[("CatalogService")]
-      n185["Cells"]
-      n186[("CellsService")]
-      n187["Description"]
-      n188[("DescriptionService")]
-      n189[/"RowWriter"/]
-      n190[/"Rows"/]
-      n191[/"Term"/]
-      n192["Terms"]
-      n193[("TermsService")]
+      n179[("relations body")]
+      n180[/"RelationsItem"/]
+      n181["Catalog"]
+      n182[("CatalogService")]
+      n183["Cells"]
+      n184[("CellsService")]
+      n185["Description"]
+      n186[("DescriptionService")]
+      n187[/"RowWriter"/]
+      n188[/"Rows"/]
+      n189[/"Term"/]
+      n190["Terms"]
+      n191[("TermsService")]
     end
     subgraph ryo_operators["operators"]
-      n138[("operators body")]
-      n139["Compare"]
-      n140[("CompareService")]
-      n141(["CompareService::new()"])
-      n142["OperatorCatalog"]
-      n143[("OperatorCatalogService")]
-      n144(["OperatorCatalogService::new()"])
-      n145["Prepare"]
-      n146[("PrepareService")]
-      n147(["PrepareService::new()"])
-      n148["Profile"]
-      n149[("ProfileService")]
-      n150(["ProfileService::new()"])
-      n151[/"PlanInputs"/]
-      n152[/"Resources"/]
-      n153["Run"]
-      n154[("RunService")]
-      n155(["RunService::new()"])
+      n136[("operators body")]
+      n137["Compare"]
+      n138[("CompareService")]
+      n139(["CompareService::new()"])
+      n140["OperatorCatalog"]
+      n141[("OperatorCatalogService")]
+      n142(["OperatorCatalogService::new()"])
+      n143["Prepare"]
+      n144[("PrepareService")]
+      n145(["PrepareService::new()"])
+      n146["Profile"]
+      n147[("ProfileService")]
+      n148(["ProfileService::new()"])
+      n149[/"PlanInputs"/]
+      n150[/"Resources"/]
+      n151["Run"]
+      n152[("RunService")]
+      n153(["RunService::new()"])
     end
     subgraph ryo_ryoql["ryoql"]
-      n199["Check"]
-      n200{{"CheckEnv"}}
-      n201[("CheckService")]
-      n202(["CheckService::new()"])
-      n203["Parse"]
-      n204[("ParseService")]
-      n205(["ParseService::new()"])
-      n206[/"Syntax"/]
-      n207{{"SyntaxEnv"}}
-      n208[("SyntaxService")]
-      n209(["SyntaxService::new()"])
+      n197["Check"]
+      n198{{"CheckEnv"}}
+      n199[("CheckService")]
+      n200(["CheckService::new()"])
+      n201["Parse"]
+      n202[("ParseService")]
+      n203(["ParseService::new()"])
+      n204[/"Syntax"/]
+      n205{{"SyntaxEnv"}}
+      n206[("SyntaxService")]
+      n207(["SyntaxService::new()"])
     end
     subgraph ryo_plan["plan"]
-      n156["Lower"]
-      n157{{"LowerEnv"}}
-      n158[("LowerService")]
-      n159(["LowerService::new()"])
+      n154["Lower"]
+      n155{{"LowerEnv"}}
+      n156[("LowerService")]
+      n157(["LowerService::new()"])
     end
     subgraph ryo_programs["programs"]
-      n160[("programs body")]
-      n161["Bind"]
-      n162{{"BindEnv"}}
-      n163[("BindService")]
-      n164(["BindService::new()"])
-      n165["Load"]
-      n166{{"LoadEnv"}}
-      n167[("LoadService")]
-      n168(["LoadService::new()"])
+      n158[("programs body")]
+      n159["Bind"]
+      n160{{"BindEnv"}}
+      n161[("BindService")]
+      n162(["BindService::new()"])
+      n163["Load"]
+      n164{{"LoadEnv"}}
+      n165[("LoadService")]
+      n166(["LoadService::new()"])
     end
   end
   n1 -.->|"implements"| n25
   n1 -.->|"implements"| n44
-  n1 -.->|"implements"| n121
-  n1 -.->|"implements"| n123
-  n1 -.->|"implements"| n157
-  n1 -.->|"implements"| n162
-  n1 -.->|"implements"| n166
-  n1 -.->|"implements"| n200
-  n1 -.->|"implements"| n207
-  n1 -.->|"implements"| n214
+  n1 -.->|"implements"| n120
+  n1 -.->|"implements"| n122
+  n1 -.->|"implements"| n155
+  n1 -.->|"implements"| n160
+  n1 -.->|"implements"| n164
+  n1 -.->|"implements"| n198
+  n1 -.->|"implements"| n205
+  n1 -.->|"implements"| n212
   n1 -->|"passes Kept, CacheError, CacheKeeping"| n12
-  n1 -->|"passes LintRequest, LintRound"| n122
-  n1 -->|"passes RunRequest, RunReport, LintError"| n126
-  n1 -->|"passes JobNumber, JobCount, SchedulerError"| n210
-  n1 -->|"passes WorkersAsked, WorkerCount"| n214
-  n1 -->|"passes ValidateRequest, ValidateReport, ValidateError"| n265
+  n1 -->|"passes LintRequest, LintRound"| n121
+  n1 -->|"passes RunRequest, RunReport, LintError"| n125
+  n1 -->|"passes JobNumber, JobCount, SchedulerError"| n208
+  n1 -->|"passes WorkersAsked, WorkerCount"| n212
+  n1 -->|"passes ValidateRequest, ValidateReport, ValidateError"| n263
   n13 -.->|"implements"| n25
   n13 -.->|"implements"| n44
-  n13 -.->|"implements"| n121
-  n13 -.->|"implements"| n123
-  n13 -.->|"implements"| n157
-  n13 -.->|"implements"| n162
-  n13 -.->|"implements"| n166
-  n13 -.->|"implements"| n200
-  n13 -.->|"implements"| n207
-  n13 -.->|"implements"| n214
+  n13 -.->|"implements"| n120
+  n13 -.->|"implements"| n122
+  n13 -.->|"implements"| n155
+  n13 -.->|"implements"| n160
+  n13 -.->|"implements"| n164
+  n13 -.->|"implements"| n198
+  n13 -.->|"implements"| n205
+  n13 -.->|"implements"| n212
   n13 -->|"passes LanguageConnection, KindVocabularies, LinkedNames"| n70
-  n13 -->|"passes LintRequest, LintRound"| n122
-  n13 -->|"passes RunRequest, RunReport, LintError"| n126
-  n13 -->|"passes FileId, ChildOrdinal, NodeId"| n185
-  n13 -->|"passes JobNumber, JobCount, SchedulerError"| n210
-  n13 -->|"passes WorkersAsked, WorkerCount"| n214
-  n13 -->|"passes ValidateRequest, ValidateReport, ValidateError"| n265
-  n21 -->|"passes ProfileError, LedgerQuery, LedgerText"| n148
-  n21 -->|"passes OptionalCapability, Relation, Class"| n187
+  n13 -->|"passes LintRequest, LintRound"| n121
+  n13 -->|"passes RunRequest, RunReport, LintError"| n125
+  n13 -->|"passes FileId, ChildOrdinal, NodeId"| n183
+  n13 -->|"passes JobNumber, JobCount, SchedulerError"| n208
+  n13 -->|"passes WorkersAsked, WorkerCount"| n212
+  n13 -->|"passes ValidateRequest, ValidateReport, ValidateError"| n263
+  n21 -->|"passes ProfileError, LedgerQuery, LedgerText"| n146
+  n21 -->|"passes OptionalCapability, Relation, Class"| n185
   n34 -.->|"implements"| n60
   n34 -.->|"implements"| n64
   n34 -.->|"implements"| n66
@@ -396,23 +394,23 @@ flowchart LR
   n34 -->|"passes WrittenTarget, TargetReach, SourcePath"| n109
   n34 -->|"passes Lossless, Offset, TableBuilder"| n111
   n34 -->|"passes Support, ManifestReader, Package"| n113
-  n34 -->|"passes Offset, NameText, KindBits"| n257
-  n38 -.->|"implements"| n151
-  n38 -.->|"implements"| n152
-  n38 -.->|"implements"| n223
+  n34 -->|"passes Offset, NameText, KindBits"| n255
+  n38 -.->|"implements"| n149
+  n38 -.->|"implements"| n150
+  n38 -.->|"implements"| n221
   n38 -->|"passes ObservedEntryState, ProjectSearchScope"| n62
-  n38 -->|"passes ProfileError, LedgerQuery, LedgerText"| n148
-  n38 -->|"passes RelationInput, FactRows, Demand"| n151
-  n38 -->|"passes CellWord, TextBytes, RenderRequests"| n152
-  n38 -->|"passes PreparedProgram, PlanNodeId, FileBuffers"| n153
-  n38 -->|"passes Programs, BindRequest, BoundPrograms"| n161
-  n38 -->|"passes DeclaredTerm, Symbol, Wordness"| n192
-  n38 -->|"passes Relation, ColumnNumber, TextId"| n223
-  n38 -->|"passes Programs, BoundPrograms, ScreenTarget"| n224
-  n38 -->|"passes Screens, ScreenPass, RuleOrdinal"| n227
-  n38 -->|"passes CellWord"| n244
-  n38 -->|"passes Shape, RowCount, WordMap"| n247
-  n38 -->|"passes PlaceBytes, Offset, Place"| n252
+  n38 -->|"passes ProfileError, LedgerQuery, LedgerText"| n146
+  n38 -->|"passes RelationInput, FactRows, Demand"| n149
+  n38 -->|"passes CellWord, TextBytes, RenderRequests"| n150
+  n38 -->|"passes PreparedProgram, PlanNodeId, FileBuffers"| n151
+  n38 -->|"passes Programs, BindRequest, BoundPrograms"| n159
+  n38 -->|"passes DeclaredTerm, Symbol, Wordness"| n190
+  n38 -->|"passes Relation, ColumnNumber, TextId"| n221
+  n38 -->|"passes Programs, BoundPrograms, ScreenTarget"| n222
+  n38 -->|"passes Screens, ScreenPass, RuleOrdinal"| n225
+  n38 -->|"passes CellWord"| n242
+  n38 -->|"passes Shape, RowCount, WordMap"| n245
+  n38 -->|"passes PlaceBytes, Offset, Place"| n250
   n47 -.->|"implements"| n60
   n47 -.->|"implements"| n64
   n47 -.->|"implements"| n66
@@ -435,7 +433,7 @@ flowchart LR
   n47 -->|"passes WrittenTarget, TargetReach, SourcePath"| n109
   n47 -->|"passes Lossless, Offset, TableBuilder"| n111
   n47 -->|"passes Support, ManifestReader, Package"| n113
-  n47 -->|"passes Offset, NameText, KindBits"| n257
+  n47 -->|"passes Offset, NameText, KindBits"| n255
   n51 -.->|"implements"| n60
   n51 -.->|"implements"| n64
   n51 -.->|"implements"| n66
@@ -458,7 +456,7 @@ flowchart LR
   n51 -->|"passes WrittenTarget, TargetReach, SourcePath"| n109
   n51 -->|"passes Lossless, Offset, TableBuilder"| n111
   n51 -->|"passes Support, ManifestReader, Package"| n113
-  n51 -->|"passes Offset, NameText, KindBits"| n257
+  n51 -->|"passes Offset, NameText, KindBits"| n255
   n55 -.->|"implements"| n60
   n55 -.->|"implements"| n64
   n55 -.->|"implements"| n66
@@ -481,192 +479,193 @@ flowchart LR
   n55 -->|"passes WrittenTarget, TargetReach, SourcePath"| n109
   n55 -->|"passes Lossless, Offset, TableBuilder"| n111
   n55 -->|"passes Support, ManifestReader, Package"| n113
-  n55 -->|"passes Offset, NameText, KindBits"| n257
+  n55 -->|"passes Offset, NameText, KindBits"| n255
   n59 -.->|"implements"| n61
   n59 -.->|"implements"| n63
   n59 -.->|"implements"| n73
-  n59 -.->|"implements"| n190
+  n59 -.->|"implements"| n188
   n116 -.->|"implements"| n40
   n116 -.->|"implements"| n62
   n116 -->|"passes Kept, CacheError, CacheKeeping"| n12
+  n116 -->|"passes CorpusListing, CorpusInventory, CorpusError"| n20
   n116 -->|"passes FileId, CrossingOutput, PartialRead"| n39
   n116 -->|"passes Shape, HostedNumber, Dictionary"| n40
   n116 -->|"passes ScanFile, ScanScratch, FileAnswers"| n42
   n116 -->|"passes LanguageConnection, KindVocabularies, LinkedNames"| n70
-  n116 -->|"passes ProfileError, LedgerQuery, LedgerText"| n148
-  n116 -->|"passes LoadRequest, LoadedRules"| n165
-  n116 -->|"passes JobNumber, JobCount, SchedulerError"| n210
-  n116 -->|"passes Spread, SchedulerError"| n211
-  n116 -->|"passes TextCount, TextBytes, TextLookup"| n241
-  n116 -->|"passes RowNumber, CellWord"| n243
-  n116 -->|"passes ColumnNumber, CellKind, RowCount"| n245
-  n116 -->|"passes Shape, RowCount, WordMap"| n247
-  n134 -.->|"implements"| n60
-  n134 -.->|"implements"| n64
-  n134 -.->|"implements"| n66
-  n134 -.->|"implements"| n67
-  n134 -.->|"implements"| n72
-  n134 -.->|"implements"| n82
-  n134 -->|"passes TableBuilder, KindBits, Offset"| n83
-  n134 -->|"passes Dictionary, FixedWord, TextId"| n85
-  n134 -->|"passes FloatBits, FloatBuffer, NameText"| n87
-  n134 -->|"passes Elements, Position, Children"| n89
-  n134 -->|"passes TableBuilder, Position, ExpansionId"| n91
-  n134 -->|"passes SourcePath, ManifestName, PrimaryFileRole"| n93
-  n134 -->|"passes FlowEdgeKind, NameText, FlowStepKind"| n95
-  n134 -->|"passes RetainedKeyIndex, Position, KeyWordPush"| n97
-  n134 -->|"passes Symbols, NameStart, Bytes"| n99
-  n134 -->|"passes Symbols, Noted, Symbol"| n101
-  n134 -->|"passes ObservedEntries, EntryObservation, FilePath"| n103
-  n134 -->|"passes ShapeKey, Position, ShapeClass"| n105
-  n134 -->|"passes Symbols, ByteSlice, NameText"| n107
-  n134 -->|"passes WrittenTarget, TargetReach, SourcePath"| n109
-  n134 -->|"passes Lossless, Offset, TableBuilder"| n111
-  n134 -->|"passes Support, ManifestReader, Package"| n113
-  n134 -->|"passes Offset, NameText, KindBits"| n257
-  n138 -->|"passes TextBytes, TextId"| n239
-  n160 -->|"passes ProfileError, LedgerQuery, LedgerText"| n148
-  n169 -.->|"implements"| n60
-  n169 -.->|"implements"| n64
-  n169 -.->|"implements"| n66
-  n169 -.->|"implements"| n67
-  n169 -.->|"implements"| n72
-  n169 -.->|"implements"| n82
-  n169 -->|"passes TableBuilder, KindBits, Offset"| n83
-  n169 -->|"passes Dictionary, FixedWord, TextId"| n85
-  n169 -->|"passes FloatBits, FloatBuffer, NameText"| n87
-  n169 -->|"passes Elements, Position, Children"| n89
-  n169 -->|"passes TableBuilder, Position, ExpansionId"| n91
-  n169 -->|"passes SourcePath, ManifestName, PrimaryFileRole"| n93
-  n169 -->|"passes FlowEdgeKind, NameText, FlowStepKind"| n95
-  n169 -->|"passes RetainedKeyIndex, Position, KeyWordPush"| n97
-  n169 -->|"passes Symbols, NameStart, Bytes"| n99
-  n169 -->|"passes Symbols, Noted, Symbol"| n101
-  n169 -->|"passes ObservedEntries, EntryObservation, FilePath"| n103
-  n169 -->|"passes ShapeKey, Position, ShapeClass"| n105
-  n169 -->|"passes Symbols, ByteSlice, NameText"| n107
-  n169 -->|"passes WrittenTarget, TargetReach, SourcePath"| n109
-  n169 -->|"passes Lossless, Offset, TableBuilder"| n111
-  n169 -->|"passes Support, ManifestReader, Package"| n113
-  n169 -->|"passes Offset, NameText, KindBits"| n257
-  n181 -.->|"implements"| n182
-  n181 -.->|"implements"| n189
-  n181 -.->|"implements"| n191
-  n194 -.->|"implements"| n60
-  n194 -.->|"implements"| n64
-  n194 -.->|"implements"| n66
-  n194 -.->|"implements"| n67
-  n194 -.->|"implements"| n72
-  n194 -.->|"implements"| n82
-  n194 -->|"passes TableBuilder, KindBits, Offset"| n83
-  n194 -->|"passes Dictionary, FixedWord, TextId"| n85
-  n194 -->|"passes FloatBits, FloatBuffer, NameText"| n87
-  n194 -->|"passes Elements, Position, Children"| n89
-  n194 -->|"passes TableBuilder, Position, ExpansionId"| n91
-  n194 -->|"passes SourcePath, ManifestName, PrimaryFileRole"| n93
-  n194 -->|"passes FlowEdgeKind, NameText, FlowStepKind"| n95
-  n194 -->|"passes RetainedKeyIndex, Position, KeyWordPush"| n97
-  n194 -->|"passes Symbols, NameStart, Bytes"| n99
-  n194 -->|"passes Symbols, Noted, Symbol"| n101
-  n194 -->|"passes ObservedEntries, EntryObservation, FilePath"| n103
-  n194 -->|"passes ShapeKey, Position, ShapeClass"| n105
-  n194 -->|"passes Symbols, ByteSlice, NameText"| n107
-  n194 -->|"passes WrittenTarget, TargetReach, SourcePath"| n109
-  n194 -->|"passes Lossless, Offset, TableBuilder"| n111
-  n194 -->|"passes Support, ManifestReader, Package"| n113
-  n194 -->|"passes Offset, NameText, KindBits"| n257
-  n222 -->|"passes OptionalCapability, Relation, Class"| n187
-  n248 -.->|"implements"| n60
-  n248 -.->|"implements"| n64
-  n248 -.->|"implements"| n66
-  n248 -.->|"implements"| n67
-  n248 -.->|"implements"| n72
-  n248 -.->|"implements"| n82
-  n248 -->|"passes TableBuilder, KindBits, Offset"| n83
-  n248 -->|"passes Dictionary, FixedWord, TextId"| n85
-  n248 -->|"passes FloatBits, FloatBuffer, NameText"| n87
-  n248 -->|"passes Elements, Position, Children"| n89
-  n248 -->|"passes TableBuilder, Position, ExpansionId"| n91
-  n248 -->|"passes SourcePath, ManifestName, PrimaryFileRole"| n93
-  n248 -->|"passes FlowEdgeKind, NameText, FlowStepKind"| n95
-  n248 -->|"passes RetainedKeyIndex, Position, KeyWordPush"| n97
-  n248 -->|"passes Symbols, NameStart, Bytes"| n99
-  n248 -->|"passes Symbols, Noted, Symbol"| n101
-  n248 -->|"passes ObservedEntries, EntryObservation, FilePath"| n103
-  n248 -->|"passes ShapeKey, Position, ShapeClass"| n105
-  n248 -->|"passes Symbols, ByteSlice, NameText"| n107
-  n248 -->|"passes WrittenTarget, TargetReach, SourcePath"| n109
-  n248 -->|"passes Lossless, Offset, TableBuilder"| n111
-  n248 -->|"passes Support, ManifestReader, Package"| n113
-  n248 -->|"passes Offset, NameText, KindBits"| n257
-  n258 -.->|"implements"| n60
-  n258 -.->|"implements"| n64
-  n258 -.->|"implements"| n66
-  n258 -.->|"implements"| n67
-  n258 -.->|"implements"| n72
-  n258 -.->|"implements"| n82
-  n258 -->|"passes TableBuilder, KindBits, Offset"| n83
-  n258 -->|"passes Dictionary, FixedWord, TextId"| n85
-  n258 -->|"passes FloatBits, FloatBuffer, NameText"| n87
-  n258 -->|"passes Elements, Position, Children"| n89
-  n258 -->|"passes TableBuilder, Position, ExpansionId"| n91
-  n258 -->|"passes SourcePath, ManifestName, PrimaryFileRole"| n93
-  n258 -->|"passes FlowEdgeKind, NameText, FlowStepKind"| n95
-  n258 -->|"passes RetainedKeyIndex, Position, KeyWordPush"| n97
-  n258 -->|"passes Symbols, NameStart, Bytes"| n99
-  n258 -->|"passes Symbols, Noted, Symbol"| n101
-  n258 -->|"passes ObservedEntries, EntryObservation, FilePath"| n103
-  n258 -->|"passes ShapeKey, Position, ShapeClass"| n105
-  n258 -->|"passes Symbols, ByteSlice, NameText"| n107
-  n258 -->|"passes WrittenTarget, TargetReach, SourcePath"| n109
-  n258 -->|"passes Lossless, Offset, TableBuilder"| n111
-  n258 -->|"passes Support, ManifestReader, Package"| n113
-  n258 -->|"passes Offset, NameText, KindBits"| n257
-  n262 -->|"passes LanguageConnection, KindVocabularies, LinkedNames"| n70
+  n116 -->|"passes ProfileError, LedgerQuery, LedgerText"| n146
+  n116 -->|"passes LoadRequest, LoadedRules"| n163
+  n116 -->|"passes JobNumber, JobCount, SchedulerError"| n208
+  n116 -->|"passes Spread, SchedulerError"| n209
+  n116 -->|"passes TextCount, TextBytes, TextLookup"| n239
+  n116 -->|"passes RowNumber, CellWord"| n241
+  n116 -->|"passes ColumnNumber, CellKind, RowCount"| n243
+  n116 -->|"passes Shape, RowCount, WordMap"| n245
+  n132 -.->|"implements"| n60
+  n132 -.->|"implements"| n64
+  n132 -.->|"implements"| n66
+  n132 -.->|"implements"| n67
+  n132 -.->|"implements"| n72
+  n132 -.->|"implements"| n82
+  n132 -->|"passes TableBuilder, KindBits, Offset"| n83
+  n132 -->|"passes Dictionary, FixedWord, TextId"| n85
+  n132 -->|"passes FloatBits, FloatBuffer, NameText"| n87
+  n132 -->|"passes Elements, Position, Children"| n89
+  n132 -->|"passes TableBuilder, Position, ExpansionId"| n91
+  n132 -->|"passes SourcePath, ManifestName, PrimaryFileRole"| n93
+  n132 -->|"passes FlowEdgeKind, NameText, FlowStepKind"| n95
+  n132 -->|"passes RetainedKeyIndex, Position, KeyWordPush"| n97
+  n132 -->|"passes Symbols, NameStart, Bytes"| n99
+  n132 -->|"passes Symbols, Noted, Symbol"| n101
+  n132 -->|"passes ObservedEntries, EntryObservation, FilePath"| n103
+  n132 -->|"passes ShapeKey, Position, ShapeClass"| n105
+  n132 -->|"passes Symbols, ByteSlice, NameText"| n107
+  n132 -->|"passes WrittenTarget, TargetReach, SourcePath"| n109
+  n132 -->|"passes Lossless, Offset, TableBuilder"| n111
+  n132 -->|"passes Support, ManifestReader, Package"| n113
+  n132 -->|"passes Offset, NameText, KindBits"| n255
+  n136 -->|"passes TextBytes, TextId"| n237
+  n158 -->|"passes ProfileError, LedgerQuery, LedgerText"| n146
+  n167 -.->|"implements"| n60
+  n167 -.->|"implements"| n64
+  n167 -.->|"implements"| n66
+  n167 -.->|"implements"| n67
+  n167 -.->|"implements"| n72
+  n167 -.->|"implements"| n82
+  n167 -->|"passes TableBuilder, KindBits, Offset"| n83
+  n167 -->|"passes Dictionary, FixedWord, TextId"| n85
+  n167 -->|"passes FloatBits, FloatBuffer, NameText"| n87
+  n167 -->|"passes Elements, Position, Children"| n89
+  n167 -->|"passes TableBuilder, Position, ExpansionId"| n91
+  n167 -->|"passes SourcePath, ManifestName, PrimaryFileRole"| n93
+  n167 -->|"passes FlowEdgeKind, NameText, FlowStepKind"| n95
+  n167 -->|"passes RetainedKeyIndex, Position, KeyWordPush"| n97
+  n167 -->|"passes Symbols, NameStart, Bytes"| n99
+  n167 -->|"passes Symbols, Noted, Symbol"| n101
+  n167 -->|"passes ObservedEntries, EntryObservation, FilePath"| n103
+  n167 -->|"passes ShapeKey, Position, ShapeClass"| n105
+  n167 -->|"passes Symbols, ByteSlice, NameText"| n107
+  n167 -->|"passes WrittenTarget, TargetReach, SourcePath"| n109
+  n167 -->|"passes Lossless, Offset, TableBuilder"| n111
+  n167 -->|"passes Support, ManifestReader, Package"| n113
+  n167 -->|"passes Offset, NameText, KindBits"| n255
+  n179 -.->|"implements"| n180
+  n179 -.->|"implements"| n187
+  n179 -.->|"implements"| n189
+  n192 -.->|"implements"| n60
+  n192 -.->|"implements"| n64
+  n192 -.->|"implements"| n66
+  n192 -.->|"implements"| n67
+  n192 -.->|"implements"| n72
+  n192 -.->|"implements"| n82
+  n192 -->|"passes TableBuilder, KindBits, Offset"| n83
+  n192 -->|"passes Dictionary, FixedWord, TextId"| n85
+  n192 -->|"passes FloatBits, FloatBuffer, NameText"| n87
+  n192 -->|"passes Elements, Position, Children"| n89
+  n192 -->|"passes TableBuilder, Position, ExpansionId"| n91
+  n192 -->|"passes SourcePath, ManifestName, PrimaryFileRole"| n93
+  n192 -->|"passes FlowEdgeKind, NameText, FlowStepKind"| n95
+  n192 -->|"passes RetainedKeyIndex, Position, KeyWordPush"| n97
+  n192 -->|"passes Symbols, NameStart, Bytes"| n99
+  n192 -->|"passes Symbols, Noted, Symbol"| n101
+  n192 -->|"passes ObservedEntries, EntryObservation, FilePath"| n103
+  n192 -->|"passes ShapeKey, Position, ShapeClass"| n105
+  n192 -->|"passes Symbols, ByteSlice, NameText"| n107
+  n192 -->|"passes WrittenTarget, TargetReach, SourcePath"| n109
+  n192 -->|"passes Lossless, Offset, TableBuilder"| n111
+  n192 -->|"passes Support, ManifestReader, Package"| n113
+  n192 -->|"passes Offset, NameText, KindBits"| n255
+  n220 -->|"passes OptionalCapability, Relation, Class"| n185
+  n246 -.->|"implements"| n60
+  n246 -.->|"implements"| n64
+  n246 -.->|"implements"| n66
+  n246 -.->|"implements"| n67
+  n246 -.->|"implements"| n72
+  n246 -.->|"implements"| n82
+  n246 -->|"passes TableBuilder, KindBits, Offset"| n83
+  n246 -->|"passes Dictionary, FixedWord, TextId"| n85
+  n246 -->|"passes FloatBits, FloatBuffer, NameText"| n87
+  n246 -->|"passes Elements, Position, Children"| n89
+  n246 -->|"passes TableBuilder, Position, ExpansionId"| n91
+  n246 -->|"passes SourcePath, ManifestName, PrimaryFileRole"| n93
+  n246 -->|"passes FlowEdgeKind, NameText, FlowStepKind"| n95
+  n246 -->|"passes RetainedKeyIndex, Position, KeyWordPush"| n97
+  n246 -->|"passes Symbols, NameStart, Bytes"| n99
+  n246 -->|"passes Symbols, Noted, Symbol"| n101
+  n246 -->|"passes ObservedEntries, EntryObservation, FilePath"| n103
+  n246 -->|"passes ShapeKey, Position, ShapeClass"| n105
+  n246 -->|"passes Symbols, ByteSlice, NameText"| n107
+  n246 -->|"passes WrittenTarget, TargetReach, SourcePath"| n109
+  n246 -->|"passes Lossless, Offset, TableBuilder"| n111
+  n246 -->|"passes Support, ManifestReader, Package"| n113
+  n246 -->|"passes Offset, NameText, KindBits"| n255
+  n256 -.->|"implements"| n60
+  n256 -.->|"implements"| n64
+  n256 -.->|"implements"| n66
+  n256 -.->|"implements"| n67
+  n256 -.->|"implements"| n72
+  n256 -.->|"implements"| n82
+  n256 -->|"passes TableBuilder, KindBits, Offset"| n83
+  n256 -->|"passes Dictionary, FixedWord, TextId"| n85
+  n256 -->|"passes FloatBits, FloatBuffer, NameText"| n87
+  n256 -->|"passes Elements, Position, Children"| n89
+  n256 -->|"passes TableBuilder, Position, ExpansionId"| n91
+  n256 -->|"passes SourcePath, ManifestName, PrimaryFileRole"| n93
+  n256 -->|"passes FlowEdgeKind, NameText, FlowStepKind"| n95
+  n256 -->|"passes RetainedKeyIndex, Position, KeyWordPush"| n97
+  n256 -->|"passes Symbols, NameStart, Bytes"| n99
+  n256 -->|"passes Symbols, Noted, Symbol"| n101
+  n256 -->|"passes ObservedEntries, EntryObservation, FilePath"| n103
+  n256 -->|"passes ShapeKey, Position, ShapeClass"| n105
+  n256 -->|"passes Symbols, ByteSlice, NameText"| n107
+  n256 -->|"passes WrittenTarget, TargetReach, SourcePath"| n109
+  n256 -->|"passes Lossless, Offset, TableBuilder"| n111
+  n256 -->|"passes Support, ManifestReader, Package"| n113
+  n256 -->|"passes Offset, NameText, KindBits"| n255
+  n260 -->|"passes LanguageConnection, KindVocabularies, LinkedNames"| n70
+  n252 -.->|"implements"| n253
   n254 -.->|"implements"| n255
-  n256 -.->|"implements"| n257
-  n253 -.->|"implements"| n252
+  n251 -.->|"implements"| n250
+  n236 -.->|"implements"| n237
   n238 -.->|"implements"| n239
-  n240 -.->|"implements"| n241
-  n238 -.->|"implements"| n241
-  n184 -.->|"implements"| n183
-  n184 -->|"calls"| n181
-  n188 -.->|"implements"| n187
-  n188 -->|"calls"| n181
-  n193 -.->|"implements"| n192
-  n193 -->|"calls"| n181
+  n236 -.->|"implements"| n239
+  n182 -.->|"implements"| n181
+  n182 -->|"calls"| n179
   n186 -.->|"implements"| n185
-  n186 -->|"calls"| n181
-  n146 -.->|"implements"| n145
-  n146 -->|"calls"| n138
-  n154 -.->|"implements"| n153
-  n154 -->|"calls"| n138
-  n143 -.->|"implements"| n142
-  n143 -->|"calls"| n138
-  n140 -.->|"implements"| n139
-  n140 -->|"calls"| n138
-  n149 -.->|"implements"| n148
-  n149 -->|"calls"| n138
-  n208 -.->|"implements"| n206
-  n204 -.->|"implements"| n203
-  n201 -.->|"implements"| n199
-  n158 -.->|"implements"| n156
-  n167 -.->|"implements"| n165
-  n167 -->|"calls"| n160
-  n163 -.->|"implements"| n161
-  n163 -->|"calls"| n160
-  n212 -.->|"implements"| n211
-  n215 -.->|"implements"| n214
-  n220 -.->|"implements"| n210
-  n221 -.->|"implements"| n210
-  n233 -.->|"implements"| n242
-  n232 -.->|"implements"| n247
+  n186 -->|"calls"| n179
+  n191 -.->|"implements"| n190
+  n191 -->|"calls"| n179
+  n184 -.->|"implements"| n183
+  n184 -->|"calls"| n179
+  n144 -.->|"implements"| n143
+  n144 -->|"calls"| n136
+  n152 -.->|"implements"| n151
+  n152 -->|"calls"| n136
+  n141 -.->|"implements"| n140
+  n141 -->|"calls"| n136
+  n138 -.->|"implements"| n137
+  n138 -->|"calls"| n136
+  n147 -.->|"implements"| n146
+  n147 -->|"calls"| n136
+  n206 -.->|"implements"| n204
+  n202 -.->|"implements"| n201
+  n199 -.->|"implements"| n197
+  n156 -.->|"implements"| n154
+  n165 -.->|"implements"| n163
+  n165 -->|"calls"| n158
+  n161 -.->|"implements"| n159
+  n161 -->|"calls"| n158
+  n210 -.->|"implements"| n209
+  n213 -.->|"implements"| n212
+  n218 -.->|"implements"| n208
+  n219 -.->|"implements"| n208
+  n231 -.->|"implements"| n240
   n230 -.->|"implements"| n245
-  n231 -.->|"implements"| n245
-  n236 -.->|"implements"| n245
-  n235 -.->|"implements"| n243
-  n237 -.->|"implements"| n246
-  n237 -.->|"implements"| n244
+  n228 -.->|"implements"| n243
+  n229 -.->|"implements"| n243
+  n234 -.->|"implements"| n243
+  n233 -.->|"implements"| n241
+  n235 -.->|"implements"| n244
+  n235 -.->|"implements"| n242
   n80 -.->|"implements"| n60
   n80 -->|"calls"| n59
   n81 -.->|"implements"| n60
@@ -707,10 +706,10 @@ flowchart LR
   n110 -->|"calls"| n59
   n112 -.->|"implements"| n111
   n112 -->|"calls"| n59
-  n225 -.->|"implements"| n224
-  n225 -->|"calls"| n222
-  n228 -.->|"implements"| n227
-  n228 -->|"calls"| n222
+  n223 -.->|"implements"| n222
+  n223 -->|"calls"| n220
+  n226 -.->|"implements"| n225
+  n226 -->|"calls"| n220
   n45 -.->|"implements"| n42
   n45 -->|"calls"| n38
   n45 -.->|"implements"| n43
@@ -724,38 +723,37 @@ flowchart LR
   n29 -->|"calls"| n21
   n32 -.->|"implements"| n31
   n32 -->|"calls"| n21
-  n124 -.->|"implements"| n122
-  n124 -->|"calls"| n116
-  n127 -.->|"implements"| n126
-  n127 -->|"calls"| n116
-  n266 -.->|"implements"| n265
-  n266 -->|"calls"| n262
-  n147 -->|"calls"| n138
-  n155 -->|"calls"| n138
-  n144 -->|"calls"| n138
-  n141 -->|"calls"| n138
-  n150 -->|"calls"| n138
-  n168 -->|"calls"| n160
-  n164 -->|"calls"| n160
+  n123 -.->|"implements"| n121
+  n123 -->|"calls"| n116
+  n126 -.->|"implements"| n125
+  n126 -->|"calls"| n116
+  n264 -.->|"implements"| n263
+  n264 -->|"calls"| n260
+  n145 -->|"calls"| n136
+  n153 -->|"calls"| n136
+  n142 -->|"calls"| n136
+  n139 -->|"calls"| n136
+  n148 -->|"calls"| n136
+  n166 -->|"calls"| n158
+  n162 -->|"calls"| n158
   n115 -->|"calls"| n59
   n69 -->|"calls"| n59
   n75 -->|"calls"| n59
-  n226 -->|"calls"| n222
-  n229 -->|"calls"| n222
+  n224 -->|"calls"| n220
+  n227 -->|"calls"| n220
   n46 -->|"calls"| n38
   n27 -->|"calls"| n21
   n30 -->|"calls"| n21
   n33 -->|"calls"| n21
-  n131 -->|"calls"| n116
-  n130 -->|"calls"| n116
   n129 -->|"calls"| n116
-  n132 -->|"calls"| n116
-  n133 -->|"calls"| n116
-  n125 -->|"calls"| n116
   n128 -->|"calls"| n116
-  n268 -->|"calls"| n262
-  n269 -->|"calls"| n262
-  n267 -->|"calls"| n262
+  n130 -->|"calls"| n116
+  n131 -->|"calls"| n116
+  n124 -->|"calls"| n116
+  n127 -->|"calls"| n116
+  n266 -->|"calls"| n260
+  n267 -->|"calls"| n260
+  n265 -->|"calls"| n260
   n6 -->|"calls"| n1
   n7 -->|"calls"| n1
   n3 -->|"calls"| n1
@@ -778,150 +776,151 @@ flowchart LR
   n58 -->|"calls"| n55
   n56 -->|"calls"| n55
   n57 -->|"calls"| n55
-  n137 -->|"calls"| n134
-  n135 -->|"calls"| n134
-  n136 -->|"calls"| n134
-  n178 -->|"calls"| n169
-  n179 -->|"calls"| n169
-  n175 -->|"calls"| n169
-  n176 -->|"calls"| n169
-  n177 -->|"calls"| n169
-  n170 -->|"calls"| n169
-  n171 -->|"calls"| n169
-  n172 -->|"calls"| n169
-  n173 -->|"calls"| n169
-  n174 -->|"calls"| n169
-  n180 -->|"calls"| n169
-  n198 -->|"calls"| n194
-  n196 -->|"calls"| n194
-  n197 -->|"calls"| n194
-  n195 -->|"calls"| n194
-  n251 -->|"calls"| n248
-  n249 -->|"calls"| n248
-  n250 -->|"calls"| n248
-  n261 -->|"calls"| n258
-  n259 -->|"calls"| n258
-  n260 -->|"calls"| n258
-  n247 -->|"passes ColumnNumber, CellKind, RowCount"| n245
-  n247 -->|"passes CellWord, RowNumber, ColumnNumber"| n246
-  n247 -->|"passes CellWord"| n244
-  n245 -->|"passes RowNumber, CellWord"| n243
-  n246 -->|"passes ColumnNumber, CellKind, RowCount"| n245
-  n242 -->|"passes Shape, RowCount, WordMap"| n247
-  n239 -.-|"extends"| n241
-  n192 -->|"calls"| n191
-  n145 -->|"passes TextBytes, TextId"| n239
-  n153 -->|"passes RelationInput, FactRows, Demand"| n151
-  n153 -->|"passes CellWord, TextBytes, RenderRequests"| n152
-  n151 -->|"passes SyntaxAcceptance, Position, Count"| n255
-  n207 -->|"passes OperatorName, OperatorCall, Shape"| n142
-  n200 -->|"passes QueryView, WrittenProgram, SyntaxError"| n206
-  n200 -->|"passes Relation, Column, NameRef"| n183
-  n157 -->|"passes Function, TextBytes, BoundComparison"| n139
-  n157 -->|"passes Relation, Column, NameRef"| n183
-  n157 -->|"passes OperatorName, OperatorCall, Shape"| n142
-  n161 -->|"passes TextBytes, TextId"| n239
-  n162 -->|"passes CheckedQuery, KindVocabularies, JudgedQuery"| n156
-  n162 -->|"passes LogicalProgram, PreparedProgram, OperatorFault"| n145
-  n166 -->|"passes QueryModuleCatalog, ParsedModules, UnreadFragment"| n203
-  n166 -->|"passes CheckedQuery, KindVocabularies, JudgedQuery"| n156
-  n166 -->|"passes ProfileError, LedgerQuery, LedgerText"| n148
+  n135 -->|"calls"| n132
+  n133 -->|"calls"| n132
+  n134 -->|"calls"| n132
+  n176 -->|"calls"| n167
+  n177 -->|"calls"| n167
+  n173 -->|"calls"| n167
+  n174 -->|"calls"| n167
+  n175 -->|"calls"| n167
+  n168 -->|"calls"| n167
+  n169 -->|"calls"| n167
+  n170 -->|"calls"| n167
+  n171 -->|"calls"| n167
+  n172 -->|"calls"| n167
+  n178 -->|"calls"| n167
+  n196 -->|"calls"| n192
+  n194 -->|"calls"| n192
+  n195 -->|"calls"| n192
+  n193 -->|"calls"| n192
+  n249 -->|"calls"| n246
+  n247 -->|"calls"| n246
+  n248 -->|"calls"| n246
+  n259 -->|"calls"| n256
+  n257 -->|"calls"| n256
+  n258 -->|"calls"| n256
+  n245 -->|"passes ColumnNumber, CellKind, RowCount"| n243
+  n245 -->|"passes CellWord, RowNumber, ColumnNumber"| n244
+  n245 -->|"passes CellWord"| n242
+  n243 -->|"passes RowNumber, CellWord"| n241
+  n244 -->|"passes ColumnNumber, CellKind, RowCount"| n243
+  n240 -->|"passes Shape, RowCount, WordMap"| n245
+  n237 -.-|"extends"| n239
+  n190 -->|"calls"| n189
+  n143 -->|"passes TextBytes, TextId"| n237
+  n151 -->|"passes RelationInput, FactRows, Demand"| n149
+  n151 -->|"passes CellWord, TextBytes, RenderRequests"| n150
+  n149 -->|"passes SyntaxAcceptance, Position, Count"| n253
+  n205 -->|"passes OperatorName, OperatorCall, Shape"| n140
+  n198 -->|"passes QueryView, WrittenProgram, SyntaxError"| n204
+  n198 -->|"passes Relation, Column, NameRef"| n181
+  n155 -->|"passes Function, TextBytes, BoundComparison"| n137
+  n155 -->|"passes Relation, Column, NameRef"| n181
+  n155 -->|"passes OperatorName, OperatorCall, Shape"| n140
+  n159 -->|"passes TextBytes, TextId"| n237
+  n160 -->|"passes CheckedQuery, KindVocabularies, JudgedQuery"| n154
+  n160 -->|"passes LogicalProgram, PreparedProgram, OperatorFault"| n143
+  n164 -->|"passes QueryModuleCatalog, ParsedModules, UnreadFragment"| n201
+  n164 -->|"passes CheckedQuery, KindVocabularies, JudgedQuery"| n154
+  n164 -->|"passes ProfileError, LedgerQuery, LedgerText"| n146
   n114 -->|"passes FileFacts"| n63
   n114 -.-|"extends"| n65
-  n65 -->|"passes ReportText, Missing, FileId"| n190
-  n65 -->|"passes CellWord"| n244
+  n65 -->|"passes ReportText, Missing, FileId"| n188
+  n65 -->|"passes CellWord"| n242
   n65 -->|"passes ObservedEntryState, ProjectSearchScope"| n62
   n63 -->|"passes FileCompleteness, Relation, Demand"| n61
-  n113 -->|"calls"| n189
-  n85 -->|"passes ReportText, Missing, FileId"| n190
+  n113 -->|"calls"| n187
+  n85 -->|"passes ReportText, Missing, FileId"| n188
   n85 -->|"passes Dictionary, Demand"| n64
   n85 -->|"passes Dictionary, Demand, SyntaxChildRow"| n65
-  n85 -->|"passes CellKind, Relation"| n182
+  n85 -->|"passes CellKind, Relation"| n180
   n85 -->|"passes Dictionary, Column, CellWord"| n67
   n77 -->|"passes WalkRequest, RelationNeeds, FileRelation"| n73
   n73 -->|"passes ObservedEntryState, ProjectSearchScope"| n62
   n73 -->|"passes FileCompleteness, Relation, Demand"| n61
-  n61 -->|"passes CellWord"| n244
+  n61 -->|"passes CellWord"| n242
   n61 -->|"passes ObservedEntryState, ProjectSearchScope"| n62
-  n76 -->|"calls"| n189
-  n70 -->|"calls"| n189
+  n76 -->|"calls"| n187
+  n70 -->|"calls"| n187
   n64 -->|"passes Dictionary, Demand, SyntaxChildRow"| n65
-  n64 -->|"passes ReportText, Missing, FileId"| n190
-  n64 -->|"passes CellKind, Relation"| n182
+  n64 -->|"passes ReportText, Missing, FileId"| n188
+  n64 -->|"passes CellKind, Relation"| n180
   n67 -->|"passes Dictionary, Demand, SyntaxChildRow"| n65
-  n67 -->|"passes ReportText, Missing, FileId"| n190
-  n67 -->|"passes CellKind, Relation"| n182
+  n67 -->|"passes ReportText, Missing, FileId"| n188
+  n67 -->|"passes CellKind, Relation"| n180
   n67 -.-|"extends"| n64
-  n72 -->|"passes CellKind, Relation"| n182
+  n72 -->|"passes CellKind, Relation"| n180
   n72 -.-|"extends"| n82
-  n224 -->|"passes TextBytes, TextId"| n239
-  n227 -->|"passes Relation, ColumnNumber, TextId"| n223
-  n223 -->|"passes SyntaxAcceptance, Position, Count"| n255
-  n223 -->|"passes ColumnNumber, CellKind, RowCount"| n245
+  n222 -->|"passes TextBytes, TextId"| n237
+  n225 -->|"passes Relation, ColumnNumber, TextId"| n221
+  n221 -->|"passes SyntaxAcceptance, Position, Count"| n253
+  n221 -->|"passes ColumnNumber, CellKind, RowCount"| n243
   n42 -->|"passes FileId, CrossingOutput, PartialRead"| n39
   n42 -->|"passes ObservedEntryState, ProjectSearchScope"| n62
   n42 -->|"passes FileId, Bytes, FileLanguage"| n41
   n42 -.-|"extends"| n43
   n43 -->|"passes Shape, HostedNumber, Dictionary"| n40
-  n43 -->|"passes Shape, RowCount, WordMap"| n247
-  n41 -->|"passes CellWord"| n244
-  n40 -->|"passes CellWord"| n244
-  n44 -->|"passes WorkerShare"| n242
-  n44 -->|"passes Screens, ScreenPass, RuleOrdinal"| n227
-  n44 -->|"passes PreparedProgram, PlanNodeId, FileBuffers"| n153
-  n44 -->|"passes Programs, BindRequest, BoundPrograms"| n161
-  n44 -->|"passes Programs, BoundPrograms, ScreenTarget"| n224
-  n44 -->|"passes ProfileError, LedgerQuery, LedgerText"| n148
-  n44 -->|"passes PlaceBytes, Offset, Place"| n252
+  n43 -->|"passes Shape, RowCount, WordMap"| n245
+  n41 -->|"passes CellWord"| n242
+  n40 -->|"passes CellWord"| n242
+  n44 -->|"passes WorkerShare"| n240
+  n44 -->|"passes Screens, ScreenPass, RuleOrdinal"| n225
+  n44 -->|"passes PreparedProgram, PlanNodeId, FileBuffers"| n151
+  n44 -->|"passes Programs, BindRequest, BoundPrograms"| n159
+  n44 -->|"passes Programs, BoundPrograms, ScreenTarget"| n222
+  n44 -->|"passes ProfileError, LedgerQuery, LedgerText"| n146
+  n44 -->|"passes PlaceBytes, Offset, Place"| n250
   n28 -->|"passes ObservedEntryState, ProjectSearchScope"| n62
+  n24 -->|"passes FileId, Bytes, FileLanguage"| n41
   n24 -->|"passes Shape, HostedNumber, Dictionary"| n40
-  n24 -->|"passes Shape, RowCount, WordMap"| n247
-  n25 -->|"passes WorkerShare"| n242
-  n25 -->|"passes ProfileError, LedgerQuery, LedgerText"| n148
-  n25 -->|"passes PlaceBytes, Offset, Place"| n252
-  n123 -->|"passes ScanFile, ScanScratch, FileAnswers"| n42
-  n123 -->|"passes FileHandover, ScanScratch"| n31
-  n123 -->|"passes ScanInputs, WorkerShare, ScanScratch"| n43
-  n123 -->|"passes CrossFileRun, Handovers, CrossFileAnswers"| n24
-  n123 -->|"passes Spread, SchedulerError"| n211
-  n123 -->|"passes ProfileError, LedgerQuery, LedgerText"| n148
-  n154 -->|"passes Shape, RowCount, WordMap"| n247
-  n208 -->|"calls"| n207
-  n204 -->|"passes QueryView, WrittenProgram, SyntaxError"| n206
-  n201 -->|"calls"| n200
-  n158 -->|"calls"| n157
-  n167 -->|"calls"| n166
-  n163 -->|"calls"| n162
+  n24 -->|"passes Shape, RowCount, WordMap"| n245
+  n25 -->|"passes WorkerShare"| n240
+  n25 -->|"passes ProfileError, LedgerQuery, LedgerText"| n146
+  n25 -->|"passes PlaceBytes, Offset, Place"| n250
+  n122 -->|"passes ScanFile, ScanScratch, FileAnswers"| n42
+  n122 -->|"passes FileHandover, ScanScratch"| n31
+  n122 -->|"passes ScanInputs, WorkerShare, ScanScratch"| n43
+  n122 -->|"passes CrossFileRun, Handovers, CrossFileAnswers"| n24
+  n122 -->|"passes Spread, SchedulerError"| n209
+  n122 -->|"passes ProfileError, LedgerQuery, LedgerText"| n146
+  n152 -->|"passes Shape, RowCount, WordMap"| n245
+  n206 -->|"calls"| n205
+  n202 -->|"passes QueryView, WrittenProgram, SyntaxError"| n204
+  n199 -->|"calls"| n198
+  n156 -->|"calls"| n155
+  n165 -->|"calls"| n164
+  n161 -->|"calls"| n160
   n0 -->|"passes Support, ManifestReader, Package"| n113
   n74 -->|"passes OptionalCapability, ParseConfigurationIdentity, Relation"| n114
   n45 -->|"calls"| n44
-  n22 -->|"passes Shape, RowCount, WordMap"| n247
-  n23 -->|"passes ColumnNumber, CellKind, RowCount"| n245
+  n22 -->|"passes Shape, RowCount, WordMap"| n245
+  n23 -->|"passes ColumnNumber, CellKind, RowCount"| n243
   n26 -->|"calls"| n25
-  n29 -->|"passes ProfileError, LedgerQuery, LedgerText"| n148
-  n29 -->|"passes Shape, RowCount, WordMap"| n247
-  n29 -->|"passes WorkerShare"| n242
-  n32 -->|"passes Shape, RowCount, WordMap"| n247
-  n124 -->|"calls"| n123
-  n127 -->|"calls"| n123
-  n147 ==>|"builds"| n146
-  n155 ==>|"builds"| n154
-  n144 ==>|"builds"| n143
-  n141 ==>|"builds"| n140
-  n150 ==>|"builds"| n149
-  n209 ==>|"builds"| n208
-  n205 ==>|"builds"| n204
-  n202 ==>|"builds"| n201
-  n159 ==>|"builds"| n158
-  n168 ==>|"builds"| n167
-  n164 ==>|"builds"| n163
-  n217 -.->|"implements"| n210
-  n218 -.->|"implements"| n210
-  n219 -.->|"implements"| n210
-  n213 ==>|"builds"| n212
-  n212 -->|"passes JobNumber, JobCount, SchedulerError"| n210
-  n216 ==>|"builds"| n215
-  n234 ==>|"builds"| n233
+  n29 -->|"passes ProfileError, LedgerQuery, LedgerText"| n146
+  n29 -->|"passes Shape, RowCount, WordMap"| n245
+  n29 -->|"passes WorkerShare"| n240
+  n32 -->|"passes Shape, RowCount, WordMap"| n245
+  n123 -->|"calls"| n122
+  n126 -->|"calls"| n122
+  n145 ==>|"builds"| n144
+  n153 ==>|"builds"| n152
+  n142 ==>|"builds"| n141
+  n139 ==>|"builds"| n138
+  n148 ==>|"builds"| n147
+  n207 ==>|"builds"| n206
+  n203 ==>|"builds"| n202
+  n200 ==>|"builds"| n199
+  n157 ==>|"builds"| n156
+  n166 ==>|"builds"| n165
+  n162 ==>|"builds"| n161
+  n215 -.->|"implements"| n208
+  n216 -.->|"implements"| n208
+  n217 -.->|"implements"| n208
+  n211 ==>|"builds"| n210
+  n210 -->|"passes JobNumber, JobCount, SchedulerError"| n208
+  n214 ==>|"builds"| n213
+  n232 ==>|"builds"| n231
   n9 -.->|"implements"| n12
   n10 -.->|"implements"| n12
   n11 -.->|"implements"| n12
@@ -930,52 +929,50 @@ flowchart LR
   n68 -->|"passes OptionalCapability, ParseConfigurationIdentity, Relation"| n77
   n68 -->|"passes Relation, Coverage, ProjectRequest"| n76
   n75 ==>|"builds"| n74
-  n19 -.->|"implements"| n18
-  n20 -.->|"implements"| n18
-  n226 ==>|"builds"| n225
-  n229 ==>|"builds"| n228
+  n18 -.->|"implements"| n20
+  n19 -.->|"implements"| n20
+  n224 ==>|"builds"| n223
+  n227 ==>|"builds"| n226
   n46 ==>|"builds"| n45
   n27 ==>|"builds"| n26
   n26 -->|"passes LanguageConnection, KindVocabularies, LinkedNames"| n70
-  n26 -->|"passes JobNumber, JobCount, SchedulerError"| n210
+  n26 -->|"passes JobNumber, JobCount, SchedulerError"| n208
   n30 ==>|"builds"| n29
   n29 -->|"passes LanguageConnection, KindVocabularies, LinkedNames"| n70
   n33 ==>|"builds"| n32
-  n131 -.->|"implements"| n119
-  n130 -.->|"implements"| n118
-  n130 -->|"passes LoadRequest, LoadedRules"| n165
-  n129 -.->|"implements"| n117
-  n129 -->|"passes CorpusListing, CorpusInventory, CorpusError"| n18
-  n132 -.->|"implements"| n120
-  n125 ==>|"builds"| n124
-  n124 -->|"passes LanguageConnection, KindVocabularies, LinkedNames"| n70
-  n124 -->|"passes LoadRequest, LoadedRules"| n118
-  n124 -->|"passes Programs, ProjectInputs, ProjectPopulation"| n28
-  n124 -->|"passes ScanInputs, WorkerShare, ScanScratch"| n43
-  n124 -->|"passes CorpusListing, CorpusInventory, CorpusError"| n117
-  n124 -->|"passes Glob, PathGlobs, PathGlobsError"| n120
-  n124 -->|"passes Kept, CacheError, CacheKeeping"| n12
-  n124 -->|"passes RyoQlQuery, HostedRelation, Refusal"| n121
-  n124 -->|"passes JobNumber, JobCount, SchedulerError"| n210
-  n128 ==>|"builds"| n127
-  n127 -->|"passes MemoryBytes, MemoryError"| n119
-  n127 -->|"passes LanguageConnection, KindVocabularies, LinkedNames"| n70
-  n127 -->|"passes LoadRequest, LoadedRules"| n118
-  n127 -->|"passes Programs, ProjectInputs, ProjectPopulation"| n28
-  n127 -->|"passes ScanInputs, WorkerShare, ScanScratch"| n43
-  n127 -->|"passes CorpusListing, CorpusInventory, CorpusError"| n117
-  n127 -->|"passes Glob, PathGlobs, PathGlobsError"| n120
-  n127 -->|"passes Kept, CacheError, CacheKeeping"| n12
-  n127 -->|"passes RyoQlQuery, HostedRelation, Refusal"| n121
-  n127 -->|"passes JobNumber, JobCount, SchedulerError"| n210
-  n268 -.->|"implements"| n263
-  n268 -->|"passes QueryRequest, CheckedQuery, CheckError"| n199
-  n269 -.->|"implements"| n264
-  n269 -->|"passes CheckedQuery, KindVocabularies, JudgedQuery"| n156
-  n267 ==>|"builds"| n266
-  n266 -->|"passes QueryRequest, CheckedQuery, CheckError"| n263
-  n266 -->|"passes CheckedQuery, KindVocabularies, JudgedQuery"| n264
-  n266 -->|"passes LanguageConnection, KindVocabularies, LinkedNames"| n70
+  n129 -.->|"implements"| n118
+  n128 -.->|"implements"| n117
+  n128 -->|"passes LoadRequest, LoadedRules"| n163
+  n130 -.->|"implements"| n119
+  n124 ==>|"builds"| n123
+  n123 -->|"passes LanguageConnection, KindVocabularies, LinkedNames"| n70
+  n123 -->|"passes LoadRequest, LoadedRules"| n117
+  n123 -->|"passes Programs, ProjectInputs, ProjectPopulation"| n28
+  n123 -->|"passes ScanInputs, WorkerShare, ScanScratch"| n43
+  n123 -->|"passes CorpusListing, CorpusInventory, CorpusError"| n20
+  n123 -->|"passes Glob, PathGlobs, PathGlobsError"| n119
+  n123 -->|"passes Kept, CacheError, CacheKeeping"| n12
+  n123 -->|"passes RyoQlQuery, HostedRelation, Refusal"| n120
+  n123 -->|"passes JobNumber, JobCount, SchedulerError"| n208
+  n127 ==>|"builds"| n126
+  n126 -->|"passes MemoryBytes, MemoryError"| n118
+  n126 -->|"passes LanguageConnection, KindVocabularies, LinkedNames"| n70
+  n126 -->|"passes LoadRequest, LoadedRules"| n117
+  n126 -->|"passes Programs, ProjectInputs, ProjectPopulation"| n28
+  n126 -->|"passes ScanInputs, WorkerShare, ScanScratch"| n43
+  n126 -->|"passes CorpusListing, CorpusInventory, CorpusError"| n20
+  n126 -->|"passes Glob, PathGlobs, PathGlobsError"| n119
+  n126 -->|"passes Kept, CacheError, CacheKeeping"| n12
+  n126 -->|"passes RyoQlQuery, HostedRelation, Refusal"| n120
+  n126 -->|"passes JobNumber, JobCount, SchedulerError"| n208
+  n266 -.->|"implements"| n261
+  n266 -->|"passes QueryRequest, CheckedQuery, CheckError"| n197
+  n267 -.->|"implements"| n262
+  n267 -->|"passes CheckedQuery, KindVocabularies, JudgedQuery"| n154
+  n265 ==>|"builds"| n264
+  n264 -->|"passes QueryRequest, CheckedQuery, CheckError"| n261
+  n264 -->|"passes CheckedQuery, KindVocabularies, JudgedQuery"| n262
+  n264 -->|"passes LanguageConnection, KindVocabularies, LinkedNames"| n70
   n14 ==>|"builds"| n71
   n17 ==>|"builds"| n8
   n37 ==>|"builds"| n68
@@ -990,140 +987,137 @@ flowchart LR
   n58 ==>|"builds"| n68
   n56 ==>|"builds"| n78
   n57 -.->|"implements"| n114
-  n137 ==>|"builds"| n68
-  n135 ==>|"builds"| n78
-  n136 -.->|"implements"| n114
-  n178 ==>|"builds"| n68
-  n179 ==>|"builds"| n68
-  n175 ==>|"builds"| n78
-  n176 -.->|"implements"| n114
-  n177 -.->|"implements"| n114
+  n135 ==>|"builds"| n68
+  n133 ==>|"builds"| n78
+  n134 -.->|"implements"| n114
+  n176 ==>|"builds"| n68
+  n177 ==>|"builds"| n68
+  n173 ==>|"builds"| n78
+  n174 -.->|"implements"| n114
+  n175 -.->|"implements"| n114
+  n168 -.->|"implements"| n113
+  n169 -.->|"implements"| n113
   n170 -.->|"implements"| n113
   n171 -.->|"implements"| n113
   n172 -.->|"implements"| n113
-  n173 -.->|"implements"| n113
-  n174 -.->|"implements"| n113
-  n198 ==>|"builds"| n68
-  n196 ==>|"builds"| n78
-  n197 -.->|"implements"| n114
-  n195 -.->|"implements"| n113
-  n251 ==>|"builds"| n68
-  n249 ==>|"builds"| n78
-  n250 -.->|"implements"| n114
-  n261 ==>|"builds"| n68
-  n259 ==>|"builds"| n78
-  n260 -.->|"implements"| n114
-  n5 -->|"passes JobNumber, JobCount, SchedulerError"| n210
+  n196 ==>|"builds"| n68
+  n194 ==>|"builds"| n78
+  n195 -.->|"implements"| n114
+  n193 -.->|"implements"| n113
+  n249 ==>|"builds"| n68
+  n247 ==>|"builds"| n78
+  n248 -.->|"implements"| n114
+  n259 ==>|"builds"| n68
+  n257 ==>|"builds"| n78
+  n258 -.->|"implements"| n114
+  n5 -->|"passes JobNumber, JobCount, SchedulerError"| n208
   n16 ==>|"builds"| n115
-  n16 ==>|"builds"| n234
-  n16 ==>|"builds"| n141
-  n16 ==>|"builds"| n144
-  n16 ==>|"builds"| n147
-  n16 ==>|"builds"| n155
-  n16 ==>|"builds"| n150
-  n16 ==>|"builds"| n209
-  n16 ==>|"builds"| n205
-  n16 ==>|"builds"| n159
-  n16 ==>|"builds"| n168
-  n16 ==>|"builds"| n164
-  n16 ==>|"builds"| n226
-  n16 ==>|"builds"| n229
+  n16 ==>|"builds"| n232
+  n16 ==>|"builds"| n139
+  n16 ==>|"builds"| n142
+  n16 ==>|"builds"| n145
+  n16 ==>|"builds"| n153
+  n16 ==>|"builds"| n148
+  n16 ==>|"builds"| n207
+  n16 ==>|"builds"| n203
+  n16 ==>|"builds"| n157
+  n16 ==>|"builds"| n166
+  n16 ==>|"builds"| n162
+  n16 ==>|"builds"| n224
+  n16 ==>|"builds"| n227
   n16 ==>|"builds"| n46
   n16 ==>|"builds"| n33
   n16 ==>|"builds"| n27
   n16 ==>|"builds"| n30
-  n16 ==>|"builds"| n213
-  n16 ==>|"builds"| n130
-  n16 ==>|"builds"| n129
-  n16 ==>|"builds"| n132
-  n16 ==>|"builds"| n19
-  n16 ==>|"builds"| n20
-  n16 ==>|"builds"| n125
-  n16 -->|"passes LintRequest, LintRound"| n122
-  n16 ==>|"builds"| n202
-  n16 ==>|"builds"| n268
-  n16 ==>|"builds"| n269
-  n16 ==>|"builds"| n267
-  n16 -->|"passes ValidateRequest, ValidateReport, ValidateError"| n265
+  n16 ==>|"builds"| n211
   n16 ==>|"builds"| n128
-  n16 -->|"passes RunRequest, RunReport, LintError"| n126
-  n16 ==>|"builds"| n131
-  n16 ==>|"builds"| n178
-  n16 ==>|"builds"| n216
-  n16 -->|"passes WorkersAsked, WorkerCount"| n214
-  n16 ==>|"builds"| n217
+  n16 ==>|"builds"| n130
+  n16 ==>|"builds"| n18
+  n16 ==>|"builds"| n19
+  n16 ==>|"builds"| n124
+  n16 -->|"passes LintRequest, LintRound"| n121
+  n16 ==>|"builds"| n200
+  n16 ==>|"builds"| n266
+  n16 ==>|"builds"| n267
+  n16 ==>|"builds"| n265
+  n16 -->|"passes ValidateRequest, ValidateReport, ValidateError"| n263
+  n16 ==>|"builds"| n127
+  n16 -->|"passes RunRequest, RunReport, LintError"| n125
+  n16 ==>|"builds"| n129
+  n16 ==>|"builds"| n176
+  n16 ==>|"builds"| n214
+  n16 -->|"passes WorkersAsked, WorkerCount"| n212
+  n16 ==>|"builds"| n215
   n16 ==>|"builds"| n9
   n4 ==>|"builds"| n115
-  n4 ==>|"builds"| n234
-  n4 ==>|"builds"| n141
-  n4 ==>|"builds"| n144
-  n4 ==>|"builds"| n147
-  n4 ==>|"builds"| n155
-  n4 ==>|"builds"| n150
-  n4 ==>|"builds"| n209
-  n4 ==>|"builds"| n205
-  n4 ==>|"builds"| n159
-  n4 ==>|"builds"| n168
-  n4 ==>|"builds"| n164
-  n4 ==>|"builds"| n226
-  n4 ==>|"builds"| n229
+  n4 ==>|"builds"| n232
+  n4 ==>|"builds"| n139
+  n4 ==>|"builds"| n142
+  n4 ==>|"builds"| n145
+  n4 ==>|"builds"| n153
+  n4 ==>|"builds"| n148
+  n4 ==>|"builds"| n207
+  n4 ==>|"builds"| n203
+  n4 ==>|"builds"| n157
+  n4 ==>|"builds"| n166
+  n4 ==>|"builds"| n162
+  n4 ==>|"builds"| n224
+  n4 ==>|"builds"| n227
   n4 ==>|"builds"| n46
   n4 ==>|"builds"| n33
   n4 ==>|"builds"| n27
   n4 ==>|"builds"| n30
-  n4 ==>|"builds"| n213
+  n4 ==>|"builds"| n211
+  n4 ==>|"builds"| n128
   n4 ==>|"builds"| n130
-  n4 ==>|"builds"| n129
-  n4 ==>|"builds"| n132
+  n4 ==>|"builds"| n18
   n4 ==>|"builds"| n19
-  n4 ==>|"builds"| n20
-  n4 ==>|"builds"| n125
-  n4 -->|"passes LintRequest, LintRound"| n122
-  n4 ==>|"builds"| n202
-  n4 ==>|"builds"| n268
-  n4 ==>|"builds"| n269
+  n4 ==>|"builds"| n124
+  n4 -->|"passes LintRequest, LintRound"| n121
+  n4 ==>|"builds"| n200
+  n4 ==>|"builds"| n266
   n4 ==>|"builds"| n267
-  n4 -->|"passes ValidateRequest, ValidateReport, ValidateError"| n265
+  n4 ==>|"builds"| n265
+  n4 -->|"passes ValidateRequest, ValidateReport, ValidateError"| n263
   n4 ==>|"builds"| n10
   n4 ==>|"builds"| n9
-  n3 -->|"passes LintRequest, LintRound"| n122
+  n3 -->|"passes LintRequest, LintRound"| n121
   n6 ==>|"builds"| n115
-  n6 ==>|"builds"| n234
-  n6 ==>|"builds"| n141
-  n6 ==>|"builds"| n144
-  n6 ==>|"builds"| n147
-  n6 ==>|"builds"| n155
-  n6 ==>|"builds"| n150
-  n6 ==>|"builds"| n209
-  n6 ==>|"builds"| n205
-  n6 ==>|"builds"| n159
-  n6 ==>|"builds"| n168
-  n6 ==>|"builds"| n164
-  n6 ==>|"builds"| n226
-  n6 ==>|"builds"| n229
+  n6 ==>|"builds"| n232
+  n6 ==>|"builds"| n139
+  n6 ==>|"builds"| n142
+  n6 ==>|"builds"| n145
+  n6 ==>|"builds"| n153
+  n6 ==>|"builds"| n148
+  n6 ==>|"builds"| n207
+  n6 ==>|"builds"| n203
+  n6 ==>|"builds"| n157
+  n6 ==>|"builds"| n166
+  n6 ==>|"builds"| n162
+  n6 ==>|"builds"| n224
+  n6 ==>|"builds"| n227
   n6 ==>|"builds"| n46
   n6 ==>|"builds"| n33
   n6 ==>|"builds"| n27
   n6 ==>|"builds"| n30
-  n6 ==>|"builds"| n213
-  n6 ==>|"builds"| n130
-  n6 ==>|"builds"| n129
-  n6 ==>|"builds"| n132
-  n6 ==>|"builds"| n19
-  n6 ==>|"builds"| n20
-  n6 ==>|"builds"| n125
-  n6 -->|"passes LintRequest, LintRound"| n122
-  n6 ==>|"builds"| n202
-  n6 ==>|"builds"| n268
-  n6 ==>|"builds"| n269
-  n6 ==>|"builds"| n267
-  n6 -->|"passes ValidateRequest, ValidateReport, ValidateError"| n265
+  n6 ==>|"builds"| n211
   n6 ==>|"builds"| n128
-  n6 -->|"passes RunRequest, RunReport, LintError"| n126
-  n6 ==>|"builds"| n131
+  n6 ==>|"builds"| n130
+  n6 ==>|"builds"| n18
+  n6 ==>|"builds"| n19
+  n6 ==>|"builds"| n124
+  n6 -->|"passes LintRequest, LintRound"| n121
+  n6 ==>|"builds"| n200
+  n6 ==>|"builds"| n266
+  n6 ==>|"builds"| n267
+  n6 ==>|"builds"| n265
+  n6 -->|"passes ValidateRequest, ValidateReport, ValidateError"| n263
+  n6 ==>|"builds"| n127
+  n6 -->|"passes RunRequest, RunReport, LintError"| n125
+  n6 ==>|"builds"| n129
   n6 ==>|"builds"| n9
-  n7 ==>|"builds"| n202
-  n7 ==>|"builds"| n268
-  n7 ==>|"builds"| n269
+  n7 ==>|"builds"| n200
+  n7 ==>|"builds"| n266
   n7 ==>|"builds"| n267
-  n7 -->|"passes ValidateRequest, ValidateReport, ValidateError"| n265
+  n7 ==>|"builds"| n265
+  n7 -->|"passes ValidateRequest, ValidateReport, ValidateError"| n263

@@ -899,3 +899,23 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 - `CrossFileUseCaseImpl<E: CrossFileEnv>` (form B: `Stores`, `Profile`, `Locate`) and `ProjectPopulationUseCaseImpl<P: Profile>`: the step ledger and the locate code are injected (operators' item 4, tree's item 3); this crate names no `ProfileService` or `LocateService`.
 - Closed workers are seeded with `Dictionary::share` on the coordinator's dictionary (once per phase) and `Dictionary::seeded(&shared)` on each closed worker (the tip's `closed_workers.rs:249`, `:267`; symbols' item 3). A rule's `Crossing.step` maps to a node of a worker's merged plan through `StepNodes::node` (plan's item 3). `on_owner` stays on the scheduler (M19); this crate calls only `run` (scheduler's item 7).
 - tests.tsv: `compact_slots_preserve_report_order_and_duplicates` moved to inbound/lint (project's own item 1); 57 test-group destinations follow `<x>_test/<group>/test.rs`. moves.tsv: rows 80-81 (population.rs 374-673) cite outbound/store, which claims them; row 92 (`bind_tables`) cites inbound/lint, which claims it. Tastemaker aliases are `crate-cross_file`, `nu-hex-cross_file` (project's item 2). DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) project 11.11 (population cells in the store) for the four public lines of its item 3.
+
+## FIXES 29 Nov (bead ryo-fmx3.1.13.23.4): `RequestProject::Read` crossed per file, so generic
+
+[changed: FIXES 29 Nov: pick 4 had made the request's population `&dyn ryo_execute::ProjectTables` (form C, "once per call or per file")]
+- **Where it is crossed.** Lint builds `RequestProject::Read(population)` once per request per call (lint sheet 5b step 7;
+  `checks/dataflow_paths.py` `l7_cross_file`). The dyn method is called inside this crate's run. `ProjectTables` has one method,
+  `file_tables`, and the run reads a request's population through it once per file of every cross-file job that reads the
+  project. Build 139 reads the population once per worker (`source.local()`) and hands it to every job (`p`,
+  `@2a207464c:crates/ryo/crates/executor/src/check_session/replay/closed_workers.rs:277-288`). So it is crossed more than once
+  per call, at least once per file.
+- **Made generic.** `RequestProject<'r, P>` with `Read(&'r P)`, `CrossFileRequest<'r, P>` and `CrossFileRun<'r, P>`, each with
+  `P: ryo_execute::ProjectTables + ?Sized = dyn ryo_execute::ProjectTables`, and `cross_file<P: ProjectTables + ?Sized>(&self,
+  CrossFileRun<'_, P>, ..)`. Lint passes its population as it is, `P = ProjectPopulation<'_, S::Packed>` (from
+  `ProjectPopulationUseCase<S>` over the scan's store, which `LintEnv::CrossFile` shares), so `file_tables` is statically
+  dispatched. No store is named: `P` is the population's type, not the store's.
+- **The default.** `dyn ProjectTables` is the type a caller with no population type at hand names (a run whose requests are
+  all `NotRead`, the SDK's composition type check). Lint never crosses it.
+- **Unchanged.** `ScanFile.project_tables: &dyn ProjectTables` is execute's, crossed once per file by `scan` (execute's sheet,
+  form C). The cross-file use case is held as `LintEnv::CrossFile` (form B), so a generic method costs no object safety.
+

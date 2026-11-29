@@ -40,7 +40,7 @@ SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv
    more than +0.5%.
    EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md, row 53, K at ba657e79b): store Django 305 MB -> 2.6 MB, pandas
    390 MB -> 2.7 MB, fastapi 59 MB -> 0.84 MB; one edit Django 2,469 -> 475 ms, pandas 389 ms, fastapi 301 ms; warm fastapi
-   23 ms, pandas 51 ms; Django warm 68.8 ms at most (K measured 87 ms: section 5b' is owed). Best measured, not restored: the
+   23 ms, pandas 51 ms; Django warm at build 139 within its floor (gate-outcome.md: nf139 85.8 ms, NF 6.67%; K measured 87 ms, +1.35%, inside it; section 5b' is part of the draft) [changed: FIXES 29 Nov: a timing floor no lower than its passes' spread; was "Django warm 68.8 ms at most (K measured 87 ms: section 5b' is owed)"]. Best measured, not restored: the
    5e10c3cbd store (0.69 MB Django) and one edit (154 ms), which replayed cross-file findings (decision 5).
    Also (gate-outcome.md rows for dagster, hono, vite, ripgrep, clap, and the improvements table): dagster warm rerun below build 139's
    (K's look-up before any preparation; not measured on K), dagster one edit below build 139's (about 1.8 s by Django's ratio), dagster

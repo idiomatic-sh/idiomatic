@@ -432,11 +432,8 @@ rows V13, V26, V41, V63, V64, V67 (corpus' part) and V75 FIXED.
 
 **Files (TM 28 Nov; TM 29 Nov: full paths, so the stub layout places each type where named, and the `TryFrom` in `schemas.rs` by its listing's `[FILE ..]` tag; stubs-specs.tsv).**
 [changed: REVIEW 29 Nov: D2, D4, A2: this list now matches moves.tsv; it named `outbound/corpus/interface.rs` (`CorpusPort`), "the two ports" in lib.rs, `ListedNumber` (lint's) and the contract under `outbound/corpus/fixtures/`]
-- `src/lib.rs`: `pub mod inbound; pub mod outbound; #[cfg(test)] mod cases;` and the flat re-exports of the types, the errors and `FileBytes`; `src/cases.rs` (the case harness).
-- `src/inbound.rs`, `src/inbound/use_cases.rs`, `src/inbound/use_cases/corpus.rs` (`pub mod interface; #[cfg(any(test, feature = "fixtures"))] pub mod fixtures;`) [changed: RECONCILE 29 Nov: the two mod lines written as code, so D2 reads them],
-  `src/inbound/use_cases/corpus/interface.rs` (`CorpusUseCase`), `src/inbound/use_cases/corpus/fixtures.rs` (`pub mod contract;`),
-  `src/inbound/use_cases/corpus/fixtures/contract.rs` (`check`: the contract cases beside the use case, read by `use-case-methods` as a contract use case).
-- `src/outbound.rs`, `src/outbound/corpus.rs` (`pub mod types; pub mod errors; pub mod factory; pub mod adapters; #[cfg(any(test, feature = "fixtures"))] pub mod fixtures;`) [changed: RECONCILE 29 Nov: its mod lines written as code; no interface: the adapters answer the use case, the shape cache decision 14.8 and this crate's review item 7 ask the owner to rule on (DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 14.8)], `src/outbound/corpus/types.rs` (`CorpusEntry`, `CorpusFile`, `CorpusInput`, `CorpusInventory`,
+- `src/lib.rs`: `pub mod outbound; #[cfg(test)] mod cases;` and the flat re-exports of the types, the errors and `FileBytes`; `src/cases.rs` (the case harness). [changed: FIXES 29 Nov (pick 5's fix applied to corpus): no `inbound` module: the use case's files (`src/inbound.rs`, `src/inbound/use_cases.rs`, `src/inbound/use_cases/corpus.rs`, `.../corpus/interface.rs`, `.../corpus/fixtures.rs`, `.../corpus/fixtures/contract.rs`) become the port's, below]
+- `src/outbound.rs`, `src/outbound/corpus.rs` (`pub mod interface; pub mod types; pub mod errors; pub mod factory; pub mod adapters; #[cfg(any(test, feature = "fixtures"))] pub mod fixtures;`) [changed: FIXES 29 Nov: + `interface`: the port `CorpusPort` sits here, as on main (f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/interface.rs:10); was "no interface: the adapters answer the use case"], `src/outbound/corpus/interface.rs` (`CorpusPort`), `src/outbound/corpus/fixtures.rs` (`pub mod contract; pub mod fake;`), `src/outbound/corpus/fixtures/contract.rs` (`check`: the cases every implementer of the port runs), `src/outbound/corpus/types.rs` (`CorpusEntry`, `CorpusFile`, `CorpusInput`, `CorpusInventory`,
   `CorpusListing`, `ExecutablePermission`, `FileIdentity`, `DeviceNumber`, `InodeNumber`, `FileOrigin`, `FileSize`, `FileVersion`, `InputReadFailure`,
   `Nanoseconds`, `PathStat`, `SkippedDirectories`, `Stamp`, `StampedEntry`), behaviour value `corpus/types/file_bytes.rs` +
   `file_bytes/value.rs` + `file_bytes/value_test.rs` (`FileBytes`), `corpus/errors.rs` (`CorpusError`), `corpus/factory.rs` (`ignore`, `memory`),
@@ -498,7 +495,7 @@ table); hand out a copy instead of the given `Arc` (caught by an `Arc::ptr_eq` r
 |---|---|---|---|
 | 50 | file versions shared by inode and content (Ryo workspace: 38,645 shared versions; 23,076,649 duplicate source bytes avoided; `build/tm-int/ONE-PATH.md:129`) | live | [ADV] one corpus value per (root, given files) per call, so requests over one root share it, as they share the tip's root id; the caller reads each (value, path) once, and for one path seen under several values `stat`s each and calls `read` once per `Stamp.identity`, as the tip does (`check_session.rs:782`); `FileVersion.bytes` is an `Arc` shared by every slot. The content half (equal bytes under two identities, keyed with the permission and the project environment, `check_session.rs:799`) stays in execute, comparing `FileVersion.bytes`; it needs no new call |
 | 51 | a listed file's absence known from the read made of it (stat-family calls on the Tastemaker check 119,444 -> 57,985; +2.0% CPU removed; `engine/STATE.md:11167`, `:11175`) | live | [ADV] a listed inventory makes no syscall and absence comes only from `read` (`CorpusError::Missing`), exactly the tip's mechanism; `closed_workers.rs:33`, `host_columns.rs:15` and `batch.rs:740` are answered by the read, so the draft makes at most the tip's stats. The check: stat-family syscalls on the Tastemaker check at or below 57,985, on one worker and on many |
-| 4 | a project environment only for files whose language uses the project (`perf-gains.tsv` row 4) | live | `CorpusUseCase::observe_entry` is asked only by a `FileProject` lookup and memoised per path for the value's life; the corpus builds nothing per file, so a file whose language uses no project costs it nothing (the bridge and its "no `FileProject`" choice are execute's and lint's) [changed: REVIEW 29 Nov: F1: was in the work order's PERF only] |
+| 4 | a project environment only for files whose language uses the project (`perf-gains.tsv` row 4) | live | `CorpusPort::observe_entry` [changed: FIXES 29 Nov: was `CorpusUseCase::observe_entry`] is asked only by a `FileProject` lookup and memoised per path for the value's life; the corpus builds nothing per file, so a file whose language uses no project costs it nothing (the bridge and its "no `FileProject`" choice are execute's and lint's) [changed: REVIEW 29 Nov: F1: was in the work order's PERF only] |
 | 10 | keys only when the cache keeps (`perf-gains.tsv` row 10) | live | a read makes no content hash (decision 3); a file's identity is `Stamp.origin`'s `FileOrigin::Disk { identity }`, the one type the cache keys with (it was `Stamp.identity` before the no-Option pass) [changed: REVIEW 29 Nov: F1: was prose below the table only] |
 | 55 (SYS 28 Nov: added to perf-gains.tsv by its review) | literal include lists probe the sorted listing (52,833 probes replace 9,416,109 inventory visits; rule checks and path selection 1.879 -> 0.976 CPU-s; `engine/STATE.md:6746`), and prefix ranges where cheaper by count (2,917,414 matcher visits avoided on Ryo; `engine/STATE.md:7130`) | live, in the SDK | `PathGlobsUseCase::select` over a sorted `&[FilePath]`, with `PathGlobs` concrete; **a finding for the perf-gain inventory: a landed gain with no row**  [changed: DATAFLOW 29 Nov: held in lint now, with the path globs (lint sheet 7, section 5df)] |
 
@@ -637,7 +634,7 @@ corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/co
    case with its contract beside it (drafted). (B) five one-method use cases built by one factory each over a shared inner value.
    **My pick: A**: it moves build 139's one authority as it is; B adds four traits and a sharing scheme no caller asks for.
    Outbound/cache (three calls) is in the same shape.
-   Accepted 29 Nov (owner: "sure whatever those look fine"): one use case `CorpusUseCase` keeps its five calls, with its contract beside it; checklist A2 now allows several methods per use case.
+   Accepted 29 Nov (owner: "sure whatever those look fine"): one use case `CorpusUseCase` keeps its five calls, with its contract beside it; checklist A2 now allows several methods per use case. [changed: FIXES 29 Nov: pick 5's fix applied to corpus: the one use case is now the one port `ryo_corpus::outbound::corpus::interface::CorpusPort`, its five calls and its contract beside it unchanged; lint holds it directly]
 
 ## 11. Not checked
 - **The syscall arithmetic.** [ADV] With no stat in a listed inventory, the draft's stats are the tip's by construction
@@ -684,3 +681,21 @@ corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/co
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
 - tm-entries.md: `crate-corpus` drops "and path globs"; tm-violations.md's corpus row is "present". perf-gains rows 10, 50, 51 name `CorpusUseCase::read` (through `ryo_lint::CorpusPort`) and `Stamp.origin`'s `FileOrigin::Disk { identity }`. execute's tests.tsv carries the counting test of build 139's `versions` grouping (item 3). benchmarks' sheet: `ignore(root, beside, skipped)`, `inventory(listing)`, `FileVersion.bytes: FileBytes`. mechanisms.md M35 aligned (the memo here, the `FileProject` bridge execute's). Section 5t's two module files now list their mod lines as code. DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 14.8 (the adapters answering this crate's own use case, item 7) and 15.7.
+
+## FIXES 29 Nov (bead ryo-fmx3.1.13.23.4): the cache's layering fix applied to corpus (pick 5)
+
+[changed: FIXES 29 Nov: was the use case `ryo_corpus::inbound::use_cases::corpus::interface::CorpusUseCase`, which lint wrapped in its own
+`ryo_lint::CorpusPort` through a forwarding adapter (`src/outbound/corpus/adapters/corpus/adapter.rs`) and `factory::corpus` (SURFACE 28 Nov)]
+- **The problem.** Corpus is an outbound crate: its adapters read the disk. They implemented an inbound use-case trait, and lint
+  declared a second trait with the same five calls only to forward to it. That is the cache's problem, which pick 5 settled.
+- **The fix, as the cache's.** Corpus declares one port, `ryo_corpus::outbound::corpus::interface::CorpusPort` (main's name and
+  place), with the same five calls (`inventory`, `read`, `stat`, `observe_entry`, `observed`) and its contract
+  `outbound::corpus::fixtures::contract::check` beside it. The factories `ignore` and `memory` return `impl CorpusPort`. USE
+  CASES is empty; the 47 lines it held are the port and the values it reaches, under PORTS.
+- **Its callers hold it directly.** Lint's `disk_corpus` and `given_corpus` return `Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort>`
+  (form C: `inventory` once per root, `read` once per file, `observe_entry` once per lookup, as before). The SDK's and the
+  command line's closures box `ignore(..)` and `memory(..)` with no wrapper; the probe (`checks/dataflow_paths.py`) does the same.
+  Lint's `CorpusPort`, its adapter and its `factory::corpus` are deleted; its recording fake moves to
+  `src/inbound/use_cases/lint/fixtures/corpus.rs`, run against this crate's contract.
+- **No mechanism changes.** No call, type or crossing moves; one `dyn` hop per call is removed (the forwarding adapter).
+

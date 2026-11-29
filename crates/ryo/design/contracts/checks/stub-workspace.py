@@ -1025,7 +1025,8 @@ fn wire(screen: ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseI
 // scan with project's hand-over as the sink, then receive into the same scratch; after the last file the cross-file run
 fn per_worker(ex: &Ex, inputs: ryo_execute::ScanInputs<'_>, share: ryo_table::WorkerShare) {
     use ryo_execute::inbound::use_cases::scan::interface::ScanWorkers as _;
-    let scratch: ryo_execute::ScanScratch<'_, Store> = ex.open(inputs, share);
+    let shared = ex.share(inputs);
+    let scratch: ryo_execute::ScanScratch<'_, Store> = ex.open(&shared, share);
     scratch.close();
 }
 fn per_file(ex: &Ex, rv: &Rv, file: ryo_execute::ScanFile<'_>, scratch: &mut ryo_execute::ScanScratch<'_, Store>,
@@ -1062,13 +1063,13 @@ fn the_composition_type_checks() {
     let _check_port = ryo_validate::outbound::check::factory::ryoql::<Ck>;
     let _judge_port = ryo_validate::outbound::judge::factory::plan::<Lw>;
     let _new = Lint::new;
-    // SURFACE 28 Nov (bead .115): lint declares the corpus and path-globs ports; the edge wraps the adapter crates' use cases
-    // with lint's factories. PICKS 29 Nov (pick 5): the cache declares its own `CachePort`, which the edge hands lint directly
+    // SURFACE 28 Nov (bead .115): lint declares the path-globs port. FIXES 29 Nov (pick 5's fix applied to corpus): the corpus
+    // declares its own `CorpusPort`, which the edge hands lint directly, unwrapped. PICKS 29 Nov (pick 5): the cache declares its own `CachePort`, which the edge hands lint directly
     let _cache_port: std::sync::Arc<dyn ryo_cache::outbound::cache::interface::CachePort> = std::sync::Arc::new(ryo_cache::outbound::cache::factory::discard());
     // DATAFLOW 29 Nov: the path-globs concept is lint's (moved from corpus): lint's own globset factory answers its port
     let _globs_port = ryo_lint::outbound::path_globs::factory::globset();
     let _corpus_port = |files: Vec<ryo_corpus::CorpusFile>, given: ryo_language::GivenProjectInventory|
-        ryo_lint::outbound::corpus::factory::corpus(ryo_corpus::outbound::corpus::factory::memory(files, given));
+        -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> { Box::new(ryo_corpus::outbound::corpus::factory::memory(files, given)) };
     let _wired: (ryo_programs::LoadService<LdEnv>, ryo_plan::LowerService<LwEnv>) = (
         ryo_programs::LoadService::new(ryo_ryoql::ParseService::new(Syn::new(ryo_operators::OperatorCatalogService::new())),
             Lw::new(ryo_operators::CompareService::new(), <ryo_relations::CatalogService as Default>::default(), ryo_operators::OperatorCatalogService::new()),

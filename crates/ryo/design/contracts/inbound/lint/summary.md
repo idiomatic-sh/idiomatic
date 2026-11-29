@@ -53,13 +53,8 @@ pub trait MemoryPort: Send + Sync {
 // Added by the surface pass (bead .115): in api.txt, not shown on this page before.
 // PICKS 29 Nov: pick 5: no `CachePort` here: lint holds the cache's own `ryo_cache::..::CachePort`; pick 4: no `PopulationPort`:
 // lint holds `Arc<dyn ryo_cross_file::..::ProjectPopulationUseCase<S>>`; pick 7: `lint` answers `LintRound { reports, ledger }`.
-pub trait CorpusPort: Send + Sync {
-    fn inventory(&self, ryo_corpus::CorpusListing) -> Result<ryo_corpus::CorpusInventory, ryo_corpus::CorpusError>;
-    fn observe_entry(&self, ryo_language::SourcePath<'_>) -> ryo_language::ObservedEntryState;
-    fn observed(&self, &mut Vec<ryo_language::EntryObservation>);
-    fn read(&self, &ryo_corpus::CorpusEntry) -> Result<ryo_corpus::FileVersion, ryo_corpus::CorpusError>;
-    fn stat(&self, &ryo_language::FilePath) -> Result<ryo_corpus::PathStat, ryo_corpus::CorpusError>;
-}
+// FIXES 29 Nov: no `CorpusPort` here either (pick 5's fix applied to corpus): `disk_corpus` and `given_corpus` return
+// `Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort>`, the corpus's own port, with no forwarding adapter.
 pub trait PathGlobsPort: Send + Sync {
     fn compile(&self, &[Glob]) -> Result<PathGlobs, PathGlobsError>;
     fn parse(&self, &Glob) -> Result<(), PathGlobsError>;
@@ -75,6 +70,7 @@ pub enum PathGlobsError { Refused { glob: GlobSchema, reason: GlobRefusal } }
 ```rust
 // How an edge builds it, once: every crate lint calls, named, in one struct.
 // `disk_corpus(root, beside)` makes a corpus over a folder; `given_corpus(files)` one over files held in memory.
+// FIXES 29 Nov: each returns the corpus's own `CorpusPort`, boxed; the scan's `share(inputs)` is called once per call, `open(&shared, share)` per job.
 // TM 28 Nov: what is crossed once per call or request is an `Arc<dyn ..Port>` (LoadPort, ScreensPort, PopulationPort are lint's
 // own, one adapter each). DI 28 Nov (PATTERN.md rule 3, form B): the three use cases lint holds are one environment the edge
 // names; lint holds no store and no opener: the factory is injected into scan and cross-file, which open the worker stores.

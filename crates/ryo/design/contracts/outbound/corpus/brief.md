@@ -1,3 +1,4 @@
+FIXES 29 Nov (bead ryo-fmx3.1.13.23.4; sheet section "FIXES 29 Nov"): corpus declares one port, `ryo_corpus::outbound::corpus::interface::CorpusPort` (main's name and place), with its contract beside it; no use case; lint's forwarding adapter, its `CorpusPort` and `factory::corpus` are deleted (inbound/lint's work order). No call changes.
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the path globs leave this crate for lint (sheet 5df, dataflow.md D19): drop `src/inbound/use_cases/path_globs/**` and `src/outbound/path_globs/**`, the `globset` dependency, the globs fake and contract; their 15 moves.tsv rows and 11 tests.tsv rows are lint's work order now (2 rows dropped: the use-case module file and the `Box<P>` forwarding). The lines of this order that name path globs (MOVE, BUILD's `path_globs`, `globset` under MAY IMPORT, the path-globs contract under TESTS, row 55 under PERF, `PathGlobsFake` under G4, the `globset` grep under DONE WHEN, DECIDED 15.2's one implementation and 15.4's globs fake) now hold for lint; the corpus crate is checked without them.
 
@@ -8,7 +9,7 @@ BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-corpus
 SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
 1. MOVE (moves.tsv, 63 rows [changed: DATAFLOW 29 Nov: was 79, 17 path-glob rows moved to lint or dropped] [changed: REVIEW 29 Nov: A2: +1, the use case's `fixtures.rs` module file; the contract's destination is `src/inbound/use_cases/corpus/fixtures/contract.rs`]; before: 7 path-only, 13 signature, 24 rewritten, 13 restored-main, 22 left-behind)
-   f4ae3bd802 crates/ryo/crates/core/src/outbound/corpus/interface.rs        -> src/inbound/use_cases/corpus/interface.rs        signature (CorpusUseCase: inventory(listing), read -> FileVersion, stat, observe_entry, observed)
+   f4ae3bd802 crates/ryo/crates/core/src/outbound/corpus/interface.rs        -> src/outbound/corpus/interface.rs        signature (CorpusPort, at main's place: inventory(listing), read -> FileVersion, stat, observe_entry, observed) [changed: FIXES 29 Nov: pick 5's fix applied to corpus: was -> src/inbound/use_cases/corpus/interface.rs (CorpusUseCase); the four inbound module-file rows go, moves.tsv 59 rows]
    2a207464c  .../core/src/outbound/corpus/{corpus.rs, types.rs, errors.rs, adapters/ignore/**} -> src/outbound/corpus/ same names   path-only / signature;
               adapters/ignore/adapter.rs rewritten (no stat of listed paths, one fstat per read, Missing from the read, memoised observe_entry)
               [changed: REVIEW 29 Nov: D4: adapters/ignore/adapter.rs stays under the 400-line file-length budget (about 414 lines if everything lands in it:
@@ -26,8 +27,8 @@ SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.ts
                executor Source::seen/is_absent (absence from the read), impl FileProject for Environment (to application/execute, decision 15.1),
                host_columns::executable (Stamp.executable), the slot grouping of `versions` (execute); ryo_matching's three path methods (folded
                privately); the SDK's CallCache (inbound/lint); the tip's orphan adapters/memory.rs and memory-less factory
-2. BUILD TO api.txt (52 public lines: 47 USE CASES, 0 PORTS, 5 FACTORIES [changed: REVIEW 29 Nov: A7: was "71 public lines: 53 USE CASES, 2 PORTS, 16 FACTORIES", counted before DATAFLOW 29 Nov]). The built crate's generated listing must equal it.
-   Use cases at ryo_corpus::inbound::use_cases::corpus::interface, its contract cases beside it at ..::corpus::fixtures::contract (REVIEW 29 Nov: A2); factories at ryo_corpus::outbound::corpus::factory (DATAFLOW 29 Nov: path_globs is lint's);
+2. BUILD TO api.txt (52 public lines: 0 USE CASES, 47 PORTS, 5 FACTORIES [changed: FIXES 29 Nov: pick 5's fix applied to corpus: was 47 USE CASES, 0 PORTS]; before: (52 public lines: 47 USE CASES, 0 PORTS, 5 FACTORIES [changed: REVIEW 29 Nov: A7: was "71 public lines: 53 USE CASES, 2 PORTS, 16 FACTORIES", counted before DATAFLOW 29 Nov]). The built crate's generated listing must equal it.
+   The port at ryo_corpus::outbound::corpus::interface::CorpusPort, its contract cases beside it at ryo_corpus::outbound::corpus::fixtures::contract (FIXES 29 Nov: pick 5's fix, as the cache's; no use case; lint, the SDK and the command line hold the port directly; was the use case at ryo_corpus::inbound::use_cases::corpus::interface); factories at ryo_corpus::outbound::corpus::factory (DATAFLOW 29 Nov: path_globs is lint's);
    the two adapters are pub(crate) (no public CorpusAdapter); no Option in a public line; contracts and fakes behind `fixtures`.
 3. MAY IMPORT: ryo_language (FilePath, RootPath, SourcePath, EntryObservation, ObservedEntryState, GivenProjectInventory, ByteSlice, Bytes).
    Outside: ignore, thiserror (DATAFLOW 29 Nov: globset is lint's). Not rayon. Dev: tempfile, divan, the crate itself with `fixtures`.
@@ -35,7 +36,7 @@ SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.ts
    The corpus contract (5 main rows, 3 new) runs over ignore, memory and the fake; [changed: REVIEW 29 Nov: I3: the rows that count disk calls
    (no syscall in a listed inventory, one disk lookup per path, one fstat per read, one identity per path) are rows of the ignore adapter's
    adapter_test.rs, counted by a `#[cfg(test)]` counter field of `CorpusIgnoreAdapter` (instance-owned: `stateless-adapters` refuses a static)
-   that every stat, metadata and fstat call of the adapter goes through; a contract over `&impl CorpusUseCase` cannot read one] (DATAFLOW 29 Nov: the path-globs contract,
+   that every stat, metadata and fstat call of the adapter goes through; a contract over `&impl CorpusPort` cannot read one] (DATAFLOW 29 Nov: the path-globs contract,
    the scan-equality table first, runs in lint over globset and PathGlobsFake).
 5. PERF TO HOLD: perf rows 50 (versions shared by identity; FileBytes is a shared handle), 51 (a listed inventory makes no syscall;
    absence from the read) (DATAFLOW 29 Nov: 55, the literal probe and prefix ranges in select, is lint's), 4 and 10 (one Stamp type; no content key in FileVersion).

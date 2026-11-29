@@ -73,7 +73,7 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory  [new:
 #            outbound::{load::factory::programs, population::factory::project, memory::factory::sysinfo},
 #            RunRequest, RunReport, Heading, Row, RowLimit, Slot, Cell, Unread, LintError, MemoryBudget}   inbound/lint
 #   with `ryo_lint::inbound::use_cases::rows::{interface::RowsUseCase, use_case::{RowsUseCaseImpl, RowsPorts}}` and
-#   `ryo_lint::outbound::{cache::factory::cache, corpus::factory::corpus}` (wrapping cache's and corpus' adapters as lint's ports)
+#   no lint wrapper: cache's and corpus' factories return their own ports, held directly (PICKS 29 Nov pick 5; FIXES 29 Nov for corpus; was `ryo_lint::outbound::{cache::factory::cache, corpus::factory::corpus}`)
 #   [changed: REVIEW 29 Nov: K1, K2: lint's REVIEW 29 Nov split `rows` out of `LintUseCase`; `query run` builds
 #   `RowsUseCaseImpl::new(RowsPorts { lint: LintPorts<CliLint>, memory: Arc::new(sysinfo(budget)) })` and calls `rows(request)` once]
 # ryo_validate::{inbound::use_cases::validate::{interface::ValidateUseCase, use_case::{ValidateUseCaseImpl, ValidatePorts}}, CheckPort, JudgePort,

@@ -1009,3 +1009,22 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 - Host tables: lint's private `RequestHosts` implements `HostTables` (execute's item 1); `open` fills them through `HostTables::fill` (lend DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) execute 10.14). Lint decodes answers through `ScanScratch::symbols`.
 - The screens' `fixtures` feature is a dev-dependency here, to run `screen/fixtures/contract.rs` (screen's item 1). tests.tsv gains `one_path_seen_under_two_corpus_values_with_one_disk_identity_is_read_once` (corpus' item 3: this crate keeps build 139's `versions` grouping). M33's helper is `SpreadUseCase::spread` (scheduler's item 6). `ReaderPlan`'s code is programs' (`bind/service.rs`) and plan's (`logical`), not this crate's file (plan's item 2, programs' item 6).
 - moves.tsv: rows 47 and 100-103 (answer.rs into the store's `answer_rows/value.rs`) now cite outbound/store, which claims them (store's item 3); row 68's note no longer says the language interns into the worker's layer (M13; the per-file translation's owner DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) store 13.8); every test-group destination follows the one rule `<x>_test/<group>/test.rs` (127 rows).
+
+## FIXES 29 Nov (bead ryo-fmx3.1.13.23.4): row 13's seam on the listing (levers.md L7)
+
+[changed: FIXES 29 Nov: was `ScanWorkers::open<'p>(&self, ScanInputs<'p>, WorkerShare) -> ScanScratch<'p, Self::Store>`, with no place
+that lives for one call and that every worker reads]
+- **The seam.** `ScanWorkers::Shared<'p>: Sync`, `share(&self, ScanInputs<'p>) -> Self::Shared<'p>` (once per call, by lint, before
+  it spreads the jobs) and `open(&self, &'s Self::Shared<'p>, WorkerShare) -> ScanScratch<'s, Self::Store>` (once per worker).
+  `ScanUseCaseImpl<E>::Shared<'p> = ScanInputs<'p>`.
+- **Behaviour unchanged (move, not redesign).** At build 139 `share` moves the inputs in (they are borrows) and binds nothing.
+  Each worker's `open` binds its programs, merges its reader plan, prepares its screens, seeds its dictionary and makes its
+  host tables, exactly as section 5j and decision 2 say, as build 139's visit set-up does (check_session.rs:883-991; M8, M12,
+  M14). No figure moves: the ten-worker cells stay at build 139 (gate-outcome.md).
+- **What it buys.** Row 13 (the frozen prepared set) can land later inside this crate: `Shared` holds the bound programs, the
+  screens and a frozen call-level dictionary (`Dictionary::freeze`, each worker `FrozenDictionary::layer()`), and `share`
+  does the bind once. No listing line changes then, only `Shared`'s type and two bodies here, beside the private `Sync` work
+  in operators and screen (levers.md L7, section 5).
+- **Crossing.** `share` once per call; `open` once per worker; static (form A/B, the use case is `LintEnv::Scan`). `Shared`
+  borrows what `ScanInputs` borrows, so nothing is copied. No `Option`, no bare primitive.
+- **Test.** `share_binds_nothing` (tests.tsv, seams group) counts `intern` and `bind` calls across `share`: zero now.

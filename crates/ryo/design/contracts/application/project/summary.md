@@ -51,7 +51,8 @@ pub struct CrossFileRun<'r, S> { programs: &'r Programs, requests: &'r [CrossFil
                                  budget: &'r (dyn Fn(RuleOrdinal) -> BudgetCheck + Sync) }   // Fits | Exceeds
 pub struct CrossFileRequest<'r, S> { project: RequestProject<'r>, rules: &'r [RuleOrdinal],
                                      files: &'r [RequestFile<'r>], hosted: &'r [S::Packed] }   // REVIEW 29 Nov: packed, as api.txt (was S::Table)
-pub enum RequestProject<'r> { Read(&'r dyn ryo_execute::ProjectTables), NotRead }   // PICKS 29 Nov, pick 4
+pub enum RequestProject<'r, P: ryo_execute::ProjectTables + ?Sized = dyn ryo_execute::ProjectTables> { Read(&'r P), NotRead }   // PICKS 29 Nov, pick 4; FIXES 29 Nov: generic (read per file in the run), lint's P is ProjectPopulation<'_, S::Packed>
+// CrossFileRun<'r, P> and CrossFileRequest<'r, P> carry the same P; cross_file<P>(&self, CrossFileRun<'_, P>, ..) [changed: FIXES 29 Nov: was `Read(&'r dyn ryo_execute::ProjectTables)`]
 pub enum RequestFile<'r> { Read { file: FileId, version: &'r FileVersion }, Unread(FileId) }
 // What comes out, once per run.
 pub struct CrossFileAnswers<S> { rules: Vec<CrossFileAnswer<S>>, words: FrozenDictionary, unread: Box<[RequestUnread]> }   // PICKS 29 Nov: per request

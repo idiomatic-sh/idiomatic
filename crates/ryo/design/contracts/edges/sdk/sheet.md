@@ -425,9 +425,9 @@ where 5s could not be built (below).
    - `population: Arc::new(ryo_lint::outbound::population::factory::project(Box::new(ProjectPopulationUseCaseImpl::new(Arc::clone(&port)))))`;
    - `scan: ScanUseCaseImpl::<SdkScan>::new(ScreenUseCaseImpl::new(), RunService::new(), stores.clone())`; `receive: ReceiveUseCaseImpl::new()`;
      `cross_file: CrossFileUseCaseImpl::new(port, Arc::clone(&scheduler), stores)`;
-   - `disk_corpus: Box::new(move |root, given| Box::new(ryo_lint::outbound::corpus::factory::corpus(ryo_corpus::outbound::corpus::factory::ignore(RootPath(root.0.clone()), given, SkippedDirectories(skips + the cache directory beneath root)))))`:
+   - `disk_corpus: Box::new(move |root, given| Box::new(ryo_corpus::outbound::corpus::factory::ignore(RootPath(root.0.clone()), given, SkippedDirectories(skips + the cache directory beneath root))))` [changed: FIXES 29 Nov: pick 5's fix applied to corpus: the corpus's own `CorpusPort`, boxed with no wrapper; was wrapped by `ryo_lint::outbound::corpus::factory::corpus`]:
      the cache directory beneath the root is main's `store_skip` (decision 3; the 8 restored cases of tests.tsv);
-   - `given_corpus: Box::new(|given| Box::new(ryo_lint::outbound::corpus::factory::corpus(ryo_corpus::outbound::corpus::factory::memory(given, GivenProjectInventory::default()))))`;
+   - `given_corpus: Box::new(|given| Box::new(ryo_corpus::outbound::corpus::factory::memory(given, GivenProjectInventory::default())))` [changed: FIXES 29 Nov: pick 5's fix applied to corpus: the corpus's own `CorpusPort`, boxed with no wrapper; was wrapped by `ryo_lint::outbound::corpus::factory::corpus`];
    - `globs: Arc::new(ryo_lint::outbound::path_globs::factory::globset())`;
    - `cache: Arc<dyn ryo_cache::outbound::cache::interface::CachePort>`: `Cache::None` -> `Arc::new(ryo_cache::outbound::cache::factory::discard())` [changed: PICKS 29 Nov: pick 5: the cache's own port, no lint wrapper; was `Arc<dyn ryo_lint::CachePort>` over `ryo_lint::outbound::cache::factory::cache(..)`],
      `Cache::At(path)` -> the same over `ryo_cache::outbound::cache::factory::file(CacheLocation { directory: CacheDirectory(path), build })`, `build` the
