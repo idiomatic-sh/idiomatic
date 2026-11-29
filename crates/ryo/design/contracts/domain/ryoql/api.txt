@@ -4,13 +4,14 @@
 # Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
 # DOMAIN 28 Nov (bead ryo-fmx3.1.13.23.4.107 phase B; PATTERN.md, domain-interfaces.md section 6, design-ryoql-lowering.md's
 # ryoql half): four concepts, each an interface and its service: `syntax/` (Syntax, SyntaxService), `parse/` (Parse,
-# ParseService<S>), `check/` (Check, CheckService<S, C>), `describe/` (Describe, DescribeService<S>). Each line's path shows
+# ParseService<S>), `check/` (Check, CheckService<S, C>) (`describe/` dropped 29 Nov). Each line's path shows
 # its concept directory and primitive file (`ryo_ryoql::check::interface::Check`, `ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery`);
 # src/lib.rs re-exports every listed item flat, so signatures name them `ryo_ryoql::Name`. Lines whose name or shape the
 # pattern or the lowering design changed are tagged `[changed: DOMAIN 28 Nov: was ..]`; a line that only moved to its
 # concept path keeps its tag. The `*UseCase`/`*Port` names, `CatalogPort` and its adapter, `Relations`, `CatalogError`,
 # `CheckError::Catalog`, the two factories and `Checked` leave (section NO LONGER PUBLIC). The older lowering is deleted
 # in the same landing; ryoql owns the syntax, the parse and the front checks; the typed checks are plan's.
+# DROPPED 29 Nov (owner: "crate? delete both."): the `describe/` concept (Describe, DescribeService, DescribeReport, DescribeError) and the grammar description it answered (`Syntax::grammar`, Grammar, Production, ProductionForm, ProductionName) go; three concepts remain, and the crate-private GRAMMAR rows stay for grammar-lists-every-parser and the examples test (12 lines, under NO LONGER PUBLIC).
 # Owns: RyoQL text in, checked query out. It does NOT lower to the plan, run the typed checks that need an input's columns,
 # judge the plan, or check kinds against languages: those are domain/plan's. No layout word appears in any signature.
 # A quoted-from-code line carries @<rev>:<path>:<line> in the sheet, section 5; this listing carries only the tag.
@@ -43,16 +44,11 @@
 
 # USE CASES
 pub trait ryo_ryoql::syntax::interface::Syntax: Send + Sync  [changed: DOMAIN 28 Nov: was `ryo_ryoql::SyntaxPort` (a domain crate has no port; kind-suffix 0.2.0); `Send + Sync` as on main]
-pub fn ryo_ryoql::syntax::interface::Syntax::grammar(&self) -> ryo_ryoql::Grammar  [changed: DOMAIN 28 Nov: was `SyntaxPort::grammar`; main]
 pub fn ryo_ryoql::syntax::interface::Syntax::read(&self, ryo_ryoql::QueryView<'_>) -> Result<ryo_ryoql::WrittenProgram, ryo_ryoql::SyntaxError>  [changed: DOMAIN 28 Nov: was `SyntaxPort::read`; main]
 pub fn ryo_ryoql::syntax::interface::Syntax::read_bundle(&self, &ryo_ryoql::RyoQlQuery) -> Result<ryo_ryoql::ParsedQueryBundle, ryo_ryoql::SyntaxError>  [changed: DOMAIN 28 Nov: was `SyntaxPort::read_bundle`; main's `read_bundle(&self, bundle: &QueryBundle)`, the bundle under its new name]
 pub fn ryo_ryoql::syntax::interface::Syntax::read_fragment(&self, &ryo_ryoql::QuerySourceId, ryo_ryoql::QueryView<'_>) -> Result<ryo_ryoql::FragmentProgram, ryo_ryoql::SyntaxError>  [changed: DOMAIN 28 Nov: was `SyntaxPort::read_fragment`; perf]
 pub fn ryo_ryoql::syntax::interface::Syntax::read_root(&self, &ryo_ryoql::RyoQlQuery) -> Result<ryo_ryoql::WrittenProgram, ryo_ryoql::SyntaxError>  [changed: DOMAIN 28 Nov: was `SyntaxPort::read_root`; main's `read_root(&self, bundle: &QueryBundle)`, the bundle under its new name]
 pub struct ryo_ryoql::syntax::types::FragmentProgram  [changed: moved from values::program]
-pub struct ryo_ryoql::syntax::types::Grammar(pub Vec<ryo_ryoql::Production>)  [changed: moved from values::descriptions with Production, ProductionName, ProductionForm]
-pub struct ryo_ryoql::syntax::types::Production { pub name: ryo_ryoql::ProductionName, pub form: ryo_ryoql::ProductionForm, pub example: ryo_operators::Example }  [changed: moved from values::descriptions (review B1: named by `Grammar`, defined nowhere); `Example` is operators' (with `OperatorDescription`), one type for RyoQL example text]
-pub struct ryo_ryoql::syntax::types::ProductionForm(pub Box<str>)  [changed: moved from values::descriptions]
-pub struct ryo_ryoql::syntax::types::ProductionName(pub Box<str>)  [changed: moved from values::descriptions]
 pub struct ryo_ryoql::syntax::types::ParsedQueryBundle { pub root: ryo_ryoql::WrittenProgram, pub fragments: std::collections::BTreeMap<ryo_ryoql::QuerySourceId, ryo_ryoql::FragmentProgram> }  [changed: moved from values::program]
 pub struct ryo_ryoql::syntax::types::QueryOrigin  [changed: moved from values::query_tokens]
 pub struct ryo_ryoql::syntax::types::QuerySpan { pub start: ryo_ryoql::ByteOffset, pub end: ryo_ryoql::ByteOffset }  [changed: moved from values::query_tokens; SYS 28 Nov: fields listed, validate builds `RefusedQuery` from them (validate B2)]
@@ -127,10 +123,6 @@ pub enum ryo_ryoql::check::errors::CheckError::ObservationInputs { message: ryo_
 pub enum ryo_ryoql::check::errors::CheckError::Syntax { span: ryo_ryoql::QuerySpan, message: ryo_ryoql::RefusalMessage }  [changed: TM 28 Nov no-bare-text: was `message: String`; main]
 pub enum ryo_ryoql::check::errors::CheckError::Type { span: ryo_ryoql::QuerySpan, message: ryo_ryoql::RefusalMessage }  [changed: TM 28 Nov no-bare-text: was `message: String`; main]
 pub enum ryo_ryoql::check::errors::CheckError::UnknownRelation { name: ryo_relations::RelationName, span: ryo_ryoql::QuerySpan }  [changed: TM 28 Nov no-bare-text: was `name: String`; main]
-pub trait ryo_ryoql::describe::interface::Describe  [changed: DOMAIN 28 Nov: was `ryo_ryoql::DescribeUseCase` (V21); main]
-pub fn ryo_ryoql::describe::interface::Describe::describe(&self) -> Result<ryo_ryoql::DescribeReport, ryo_ryoql::DescribeError>  [changed: DOMAIN 28 Nov: was `DescribeUseCase::describe`; main]
-pub struct ryo_ryoql::describe::types::DescribeReport { pub grammar: ryo_ryoql::Grammar }  [main]
-pub enum ryo_ryoql::describe::errors::DescribeError {}  [changed: ENUMS 28 Nov (bead .114): written `{}`: no variant on purpose, as the tip's `pub enum .. {}` (2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/describe/errors.rs:5); the call cannot fail and the SDK's pinned `Result` keeps its name; before: main]
 
 # PORTS
 # none: this crate needs no port
@@ -145,9 +137,6 @@ impl<S: ryo_ryoql::Syntax> ryo_ryoql::Parse for ryo_ryoql::parse::service::Parse
 pub struct ryo_ryoql::check::service::CheckService<E>  [changed: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment (relations' catalog beside the parser; no bound on the struct); was `pub struct ryo_ryoql::check::service::CheckService<S: ryo_ryoql::Syntax, C: ryo_relations::Catalog>`]  [changed: DOMAIN 28 Nov: was `CheckUseCaseImpl` holding `Arc<dyn SyntaxPort>` and `Arc<dyn CatalogPort>`; the catalog is read through relations' interface, so `CatalogPort`, its adapter and `Relations` go]
 pub fn ryo_ryoql::check::service::CheckService::new(E::Syntax, E::Catalog) -> Self where E: ryo_ryoql::check::service::CheckEnv  [changed: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment; was `pub fn ryo_ryoql::check::service::CheckService::new(S, C) -> Self`]  [changed: DOMAIN 28 Nov: was `CheckUseCaseImpl::new(std::sync::Arc<dyn ryo_ryoql::SyntaxPort>, std::sync::Arc<dyn ryo_ryoql::CatalogPort>)`]
 impl<E: ryo_ryoql::check::service::CheckEnv> ryo_ryoql::Check for ryo_ryoql::check::service::CheckService<E>  [changed: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment; was `impl<S: ryo_ryoql::Syntax, C: ryo_relations::Catalog + Send + Sync> ryo_ryoql::Check for ryo_ryoql::check::service::CheckService<S, C>`]  [changed: STUB 28 Nov: `Check: Send + Sync` holds for `CheckService<S, C>` only when `C` is `Send + Sync` (`Syntax` already is); E0277 without it; as plan's `LowerService` impl bounds its `R: Catalog + Send + Sync`; was `impl<S: ryo_ryoql::Syntax, C: ryo_relations::Catalog> ryo_ryoql::Check for ryo_ryoql::check::service::CheckService<S, C>`; new: DOMAIN 28 Nov]
-pub struct ryo_ryoql::describe::service::DescribeService<S: ryo_ryoql::Syntax>  [changed: DOMAIN 28 Nov: was `DescribeUseCaseImpl` holding `Arc<dyn SyntaxPort>`]
-pub fn ryo_ryoql::describe::service::DescribeService::new(S) -> Self  [changed: DOMAIN 28 Nov: was `DescribeUseCaseImpl::new(std::sync::Arc<dyn ryo_ryoql::SyntaxPort>)`]
-impl<S: ryo_ryoql::Syntax> ryo_ryoql::Describe for ryo_ryoql::describe::service::DescribeService<S>  [new: DOMAIN 28 Nov]
 pub trait ryo_ryoql::syntax::service::SyntaxEnv: Send + Sync  [new: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the parser's environment, beside its struct (`src/syntax/service.rs`, tm-entries.md env-beside-struct)]
 pub type ryo_ryoql::syntax::service::SyntaxEnv::Operators: ryo_operators::OperatorCatalog + Send + Sync  [new: SURFACE 28 Nov (bead .115): was the parameter `O`]
 pub trait ryo_ryoql::check::service::CheckEnv: Send + Sync  [new: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the checker's environment, beside its struct (`src/check/service.rs`, tm-entries.md env-beside-struct)]
@@ -155,6 +144,19 @@ pub type ryo_ryoql::check::service::CheckEnv::Syntax: ryo_ryoql::Syntax  [new: S
 pub type ryo_ryoql::check::service::CheckEnv::Catalog: ryo_relations::Catalog + Send + Sync  [new: SURFACE 28 Nov (bead .115): was the parameter `C`]
 
 # NO LONGER PUBLIC
+# DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the describe capability goes, these lines with it:
+pub fn ryo_ryoql::syntax::interface::Syntax::grammar(&self) -> ryo_ryoql::Grammar  -- dropped: "crate? delete both."
+pub struct ryo_ryoql::syntax::types::Grammar(pub Vec<ryo_ryoql::Production>)  -- dropped: "crate? delete both."
+pub struct ryo_ryoql::syntax::types::Production { pub name: ryo_ryoql::ProductionName, pub form: ryo_ryoql::ProductionForm, pub example: ryo_operators::Example }  -- dropped: "crate? delete both."
+pub struct ryo_ryoql::syntax::types::ProductionForm(pub Box<str>)  -- dropped: "crate? delete both."
+pub struct ryo_ryoql::syntax::types::ProductionName(pub Box<str>)  -- dropped: "crate? delete both."
+pub trait ryo_ryoql::describe::interface::Describe  -- dropped: "crate? delete both."
+pub fn ryo_ryoql::describe::interface::Describe::describe(&self) -> Result<ryo_ryoql::DescribeReport, ryo_ryoql::DescribeError>  -- dropped: "crate? delete both."
+pub struct ryo_ryoql::describe::types::DescribeReport { pub grammar: ryo_ryoql::Grammar }  -- dropped: "crate? delete both."
+pub enum ryo_ryoql::describe::errors::DescribeError {}  -- dropped: "crate? delete both."
+pub struct ryo_ryoql::describe::service::DescribeService<S: ryo_ryoql::Syntax>  -- dropped: "crate? delete both."
+pub fn ryo_ryoql::describe::service::DescribeService::new(S) -> Self  -- dropped: "crate? delete both."
+impl<S: ryo_ryoql::Syntax> ryo_ryoql::Describe for ryo_ryoql::describe::service::DescribeService<S>  -- dropped: "crate? delete both."
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 pub struct ryo_ryoql::syntax::types::ParameterDeclaration { pub parameter: ryo_ryoql::WrittenParameter, pub kind: ryo_ryoql::DeclaredType, pub span: ryo_ryoql::QuerySpan }  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [changed: DOMAIN 28 Nov: was `kind: TypeName` (tip program/types.rs:153); design-ryoql-lowering.md section 2: the declared type is resolved at parse, so plan reads kinds without ryoql's private `parameter_kind_named`]
 pub enum ryo_ryoql::syntax::types::DeclaredType  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [new: DOMAIN 28 Nov: design-ryoql-lowering.md section 2: a declared parameter type, resolved at parse]

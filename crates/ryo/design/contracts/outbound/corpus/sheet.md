@@ -613,10 +613,10 @@ corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/co
   keyed per (authority, overlay, reader) (`entry.rs:439`), so a corpus value per (root, given files) per call matches it
   (decision 6); a walked corpus is still walked once per request (`inventory(Walked)`), as the tip's `walk.rs` does.
 - **The orphan file** `C/adapters/memory.rs` at the tip (declared by nothing) and whether the tip's `memory/adapter.rs`
-  is absent (it is absent from `ls-tree`; the module file is all that is left).
+  is absent (it is absent from `ls-tree`; the module file is all that is left). FACT 29 Nov: `git ls-tree -r 2a207464c crates/ryo/crates/core/src/outbound/corpus` lists `adapters/memory.rs` and no `adapters/memory/` directory: the module file is the only thing left. [changed: FACT 29 Nov]
 - **`project_test.rs`** and the project tests that exercise `Authority::observe`: not read.
 - **Tastemaker:** which existing rule would hold "no `std::fs` read of a source file outside outbound"; not looked up.
-- **`SourceView`'s new home** (named as leaving the concept): not settled; inbound/lint is a guess.
+- FACT 29 Nov: **`SourceView`'s new home** is domain/tree's `PlaceBytes`, read by `Locate::place_of` (domain/tree api.txt:223): its only readers at the tip are `core/src/domain/finish/service.rs` and `core/src/inbound/use_cases/lint/coordinates.rs` (`git grep -lw SourceView 2a207464c`), both moved to domain/tree's `locate` concept. [changed: FACT 29 Nov: was "not settled; inbound/lint is a guess"]
 - **The perf-gain row** for the path selection (section 7): the figures are quoted from `engine/STATE.md` lines 6746 and
   7130 as written; their commits (`2fd0b6d686`, "Prune SDK glob selection with sorted inventory ranges", and the admission
   batch) were not matched figure by figure.

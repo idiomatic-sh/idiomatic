@@ -17,6 +17,7 @@ CONCEPT = re.compile(r"^ryo[a-z_]*::([a-z_][a-z0-9_]*::)+(" + PRIMITIVES + r")::
 CONCEPT_ITEM = re.compile(r"^\s*pub (?:struct|enum|trait|type|union|const|static|fn|macro) (ryo_[a-z_]+)::(?:[a-z_][a-z0-9_]*::)+(?:" + PRIMITIVES + r")::([A-Za-z_][A-Za-z0-9_]*)\b")
 for dirpath, _, files in os.walk(ROOT):
     if "api.txt" not in files or "/inputs" in dirpath: continue
+    if open(os.path.join(dirpath, "api.txt"), errors="replace").readline().startswith("DROPPED"): continue  # a dropped crate (owner 29 Nov: "crate? delete both.")
     rel = os.path.relpath(dirpath, ROOT)
     section = ""
     for line in open(os.path.join(dirpath, "api.txt"), errors="replace"):
@@ -33,6 +34,7 @@ defined = {(m.group(1).rstrip(":"), m.group(2)) for m in []}
 tops = set()
 for dirpath, _, files in os.walk(ROOT):
     if "api.txt" not in files or "/inputs" in dirpath: continue
+    if open(os.path.join(dirpath, "api.txt"), errors="replace").readline().startswith("DROPPED"): continue  # a dropped crate (owner 29 Nov: "crate? delete both.")
     lib = None
     for line in open(os.path.join(dirpath, "api.txt"), errors="replace"):
         if line.startswith("# NO LONGER PUBLIC"): break
@@ -48,6 +50,7 @@ for dirpath, _, files in os.walk(ROOT):
 nowhere = collections.defaultdict(set)
 for dirpath, _, files in os.walk(ROOT):
     if "api.txt" not in files or "/inputs" in dirpath: continue
+    if open(os.path.join(dirpath, "api.txt"), errors="replace").readline().startswith("DROPPED"): continue  # a dropped crate (owner 29 Nov: "crate? delete both.")
     rel = os.path.relpath(dirpath, ROOT); section = ""
     for line in open(os.path.join(dirpath, "api.txt"), errors="replace"):
         if line.startswith("# NO LONGER PUBLIC"): break

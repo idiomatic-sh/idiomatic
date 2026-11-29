@@ -14,6 +14,7 @@
 # The per-file names, settled by review B2: `Symbols` and `ByteSlice` here, `Symbol` and `NO_SYMBOL` in relations,
 # `NameText` the table's, `TextHash` in relations beside the cross-file name.
 # No layout word in any signature: NodeTable, NodeTableBuilder, FilledColumns, FactColumn are absent on purpose.
+# DROPPED 29 Nov (owner: "crate? delete both."): `LanguagePort::{relations, supports}` and their answers (RelationList, Answers, RelationAnswer, Absence) go: describe's two relation use cases were their only callers (8 lines, under NO LONGER PUBLIC).
 # STATUS: drafted, revised after review.md (28 Nov). Not agreed by the owner.
 # Adversarial review (28 Nov, adversarial-review.md): lines changed by it say "ADV" in their tag. The fill hands each
 # column over by value (the table listing's `TableFill::column(Vec<CellWord>)`) and needs a pooled column from the sink
@@ -134,8 +135,6 @@ pub fn ryo_language::LanguagePort::linked(&self) -> ryo_language::LinkedNames  [
 pub fn ryo_language::LanguagePort::project(&self, &ryo_language::ProjectToRead<'_>, &mut ryo_language::Symbols, &mut dyn ryo_relations::RowWriter) -> Result<ryo_language::ProjectAnswer, ryo_language::LanguageError>  [main]
 pub fn ryo_language::LanguagePort::project_entries(&self, &ryo_language::ProjectToRead<'_>) -> ryo_language::ProjectEntries  [main]
 pub fn ryo_language::LanguagePort::reads_manifest(&self, &ryo_language::FilePath) -> ryo_language::ManifestReading  [main]
-pub fn ryo_language::LanguagePort::relations(&self) -> Result<ryo_language::RelationList, ryo_language::LanguageError>  [main]
-pub fn ryo_language::LanguagePort::supports(&self, ryo_relations::Relation) -> ryo_language::Answers  [main]
 pub fn ryo_language::LanguagePort::unknown_reasons(&self) -> ryo_language::UnknownReasons  [main]
 pub struct ryo_language::ByteSlice<'a>(pub &'a [u8])  [main]
 pub struct ryo_language::Symbols  [main: one file's name table (`symbols::Symbols(SymbolsEngine)`), named at the root because the visit, the project path and corpus name it (review B1)]
@@ -255,15 +254,9 @@ pub fn ryo_language::absent<T>(ryo_relations::AbsenceCause) -> ryo_language::Sup
 pub fn ryo_language::reads<T>(T) -> ryo_language::Support<T>  [main]
 pub fn ryo_language::reads_manifests<I: ryo_language::ManifestItem>() -> ryo_language::Support<ryo_language::ManifestReader<I::Relation, I::Derived>>  [changed: STUB 28 Nov (bead .110): was `pub fn ryo_language::reads_manifests(..)` with no signature; the tip's (inbound/use_cases/project/service.rs:89), which names `ManifestItem`'s `Relation` and `Derived`; was tagged main]
 # the language port's answers, moved from core
-pub struct ryo_language::Answers(pub Vec<ryo_language::RelationAnswer>)  [changed: moved from core]
 pub struct ryo_language::ProjectAnswer  [changed: moved from core]
 pub struct ryo_language::ProjectToRead<'a>  [changed: moved from core]
 pub struct ryo_language::RefusedManifest  [changed: moved from core]
-pub struct ryo_language::RelationAnswer { pub language: ryo_relations::LanguageName, pub absence: ryo_language::Absence, pub unknowns: &'static [ryo_relations::UnknownName] }  [changed: moved from core (core outbound/language/types.rs:103); Made 28 Nov (describe item 3): its three fields written out, as the tip's]
-pub struct ryo_language::RelationList(pub Vec<ryo_relations::Relation>)  [changed: moved from core]
-pub enum ryo_language::Absence  [changed: moved from core (types.rs:93)]
-pub enum ryo_language::Absence::Reads  [main: the language reads the relation]
-pub enum ryo_language::Absence::Because(ryo_relations::AbsenceCause)  [main: Made 28 Nov: variants written out, as the tip's]
 pub enum ryo_language::LanguageError  [changed: moved from core]
 pub enum ryo_language::LanguageError::Catalog { reason: ryo_language::ToolMessage }  [changed: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/core/src/outbound/language/errors.rs:5; the tip's `reason: String`: no bare text (the language's `ToolMessage`)]
 pub enum ryo_language::LanguageError::Manifest { reason: ryo_language::ToolMessage }  [changed: ENUMS 28 Nov (bead .114): the tip's `reason: String`: no bare text (the language's `ToolMessage`)]
@@ -692,6 +685,15 @@ impl ryo_language::domain::targets::interface::Targets for ryo_language::domain:
 impl ryo_language::domain::trees::interface::Trees for ryo_language::domain::trees::service::TreesService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
 
 # NO LONGER PUBLIC
+# DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the describe capability goes, these lines with it:
+pub fn ryo_language::LanguagePort::relations(&self) -> Result<ryo_language::RelationList, ryo_language::LanguageError>  -- dropped: "crate? delete both."
+pub fn ryo_language::LanguagePort::supports(&self, ryo_relations::Relation) -> ryo_language::Answers  -- dropped: "crate? delete both."
+pub struct ryo_language::Answers(pub Vec<ryo_language::RelationAnswer>)  -- dropped: "crate? delete both."
+pub struct ryo_language::RelationAnswer { pub language: ryo_relations::LanguageName, pub absence: ryo_language::Absence, pub unknowns: &'static [ryo_relations::UnknownName] }  -- dropped: "crate? delete both."
+pub struct ryo_language::RelationList(pub Vec<ryo_relations::Relation>)  -- dropped: "crate? delete both."
+pub enum ryo_language::Absence  -- dropped: "crate? delete both."
+pub enum ryo_language::Absence::Reads  -- dropped: "crate? delete both."
+pub enum ryo_language::Absence::Because(ryo_relations::AbsenceCause)  -- dropped: "crate? delete both."
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 pub fn ryo_language::file_source<'a, 'f, W: ryo_language::Fillers>(&'a mut W::File<'f>) -> impl ryo_language::FactSource + 'a  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
 # Before 28 Nov (surface): items that left the public interface earlier.
@@ -721,7 +723,7 @@ pub trait ryo_language::domain::answers::types::declared::Syntax  -- the seal of
 pub struct ryo_language::domain::answers::types::Reader<R, M>  -- with ReadItem
 pub enum ryo_language::domain::answers::types::SemanticAnswers<'a, M>  -- with Semantics
 pub struct ryo_language::domain::answers::types::Reads  -- with Reader
-pub enum ryo_language::domain::answers::types::Expansions  -- with Reader (8 word hits outside the crate, not read: confirm before the build)
+pub enum ryo_language::domain::answers::types::Expansions  -- with Reader (8 word hits outside the crate, not read: confirm before the build) [changed: FACT 29 Nov: was "not read: confirm before the build"; read at 2a207464c: the hits outside `crates/language` are the SDK's re-export (sdk/src/resources/languages.rs, its macros/reads.rs, sdk/api.txt), one ui-test stderr, two rust corpus fixture texts and tastemaker.toml: no engine code names it]
 pub struct ryo_language::inbound::use_cases::parse::types::ParseRequest<'a>  -- WalkRequest (its `notes` and `fields` move there; `bytes` is `source`)
 pub enum ryo_language::inbound::use_cases::parse::errors::ParseError  -- WalkError (one error; its `Library { reason }` kept there)
 pub struct ryo_language::inbound::use_cases::parse::types::KindNames  -- `WalkVocabulary::kinds`
@@ -755,7 +757,7 @@ pub ryo_language::domain::diagnostics::{impact_name, phase_name}  -- private
 pub ryo_language::domain::elements::{Completion, CompletionRequirement, KindSum, NativeColumns, NativeReader, NodeAccess, SourceOrder, TableState, clear_elements, decode_for, embedded_source_at, expanded_positions, field_at, field_name_at, native_table, origin_at, reads_any, real_count, retained_parse, size_at, syntax_acceptance, take_semantics}  -- private (22)
 pub ryo_language::domain::expansions::{append_embedded, embedded_expressions, write_embedded}  -- private
 pub ryo_language::domain::flow::FlowGraph; pub ryo_language::domain::flow_table::{add_flow_block, add_flow_edge, add_flow_member, add_flow_step, flow_of}  -- private
-pub ryo_language::domain::keys::{BucketLink, KeyDigest, KeyRecord, KeyRecordIndex, KeyState, KeyWordIndex, WordRange, key_class_at}  -- private (KeyState stays public if a kept signature names it: not checked)
+pub ryo_language::domain::keys::{BucketLink, KeyDigest, KeyRecord, KeyRecordIndex, KeyState, KeyWordIndex, WordRange, key_class_at}  -- private (KeyState stays public if a kept signature names it: not checked) [changed: FACT 29 Nov: `KeyState` is named outside `crates/language` only by the SDK re-export and tastemaker.toml (`git grep -lw` at 2a207464c), so private]
 pub ryo_language::domain::kind_index::index_kinds; pub ryo_language::domain::project_context::ProjectInventoryCompleteness  -- private
 pub ryo_language::domain::shapes::{KeptShapeWords, rewrite_shape_words}; pub ryo_language::domain::symbols::{Generation, QuerySymbols, hash_in, hash_of, name_made_across, places_mut}  -- private
 pub ryo_language::domain::targets::{PathPart, Scheme}  -- private
@@ -767,7 +769,7 @@ pub trait ryo_core::outbound::language::interface::LanguagePort  -- moved here (
 pub struct ryo_core::outbound::language::adapters::use_case::connection::LanguageConnection  -- moved here, without `parse`
 pub fn ryo_core::outbound::language::factory::use_case(..)  -- `Languages` (the edge collects the linked languages)
 pub struct ryo_core::outbound::language::types::LanguageBuild(pub Box<str>)  -- `ryo_language::LanguageBuild` (one definition)
-pub struct ryo_core::outbound::language::types::{ProjectNotes, NoteWriting, SourceSelection, FileToRead, FileReading, RoleWriting}  -- left from main's parse, walk and begin_semantics methods; whether anything names them is not checked
+pub struct ryo_core::outbound::language::types::{ProjectNotes, NoteWriting, SourceSelection, FileToRead, FileReading, RoleWriting}  -- left from main's parse, walk and begin_semantics methods; whether anything names them is not checked [changed: FACT 29 Nov: at 2a207464c `ProjectNotes` and `RoleWriting` have no user outside core/src/outbound/language/types.rs; `NoteWriting`, `SourceSelection`, `FileToRead`, `FileReading` are named only by core's language adapter (adapters/use_case/adapter.rs) and fake (fixtures/fake.rs), which go with core's language port]
 pub struct ryo_values::domain::descriptions::types::LanguageName(pub Box<str>)  -- `ryo_relations::LanguageName` (one definition, on the relations listing, because plan names it: review B1; the first draft of this listing defined it here)
 pub struct ryo_sdk::domain::language::types::Language  -- `ryo_language::LanguageConnection` (name, build, configuration_identity, skips, primary_role are its engines' answers)
 pub fn ryo_sdk::resources::languages::macros::link::{link, walking}  -- `ryo_language::link`, one call

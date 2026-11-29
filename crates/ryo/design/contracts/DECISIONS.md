@@ -4,7 +4,7 @@ One section per crate, copied from its one-page summary. My pick is in bold. Own
 
 ## State
 
-152 decisions: 98 accepted, 32 made, 15 settled, 1 precondition, 6 measured, 0 open.
+146 decisions: 93 accepted, 32 made, 14 settled, 1 precondition, 6 measured, 0 open.
 Open: none.
 
 ## 1. domain/table
@@ -353,21 +353,7 @@ Open: none.
 
 ## 19. inbound/describe
 
-1. [settled] The relation pair keeps the language port though it only lists the catalog. Settled by the review: **keep the port** and its tested failure path.
-2. [accepted] An operator's written name had no type. **Operators list it (`find`, `word`) and this crate uses `word`**, one lookup instead of describing all.
-   Accepted 29 Nov (owner: accept all picks for now): operators list an operator's written name (`find`, `word`) and this crate uses `word`.
-3. [accepted] The grammar description (`ryo::query::describe`) stays in `ryoql`, and the SDK keeps building it there.
-   **Leave it in `ryoql`**: re-offering it here would define a one-call use case twice.
-   Accepted 29 Nov (owner: accept all picks for now): the grammar description stays in `ryoql`; the SDK keeps building it there.
-4. [accepted] The relation and operator counts are pinned as literals in four places each (this crate, its feature, the SDK, the
-   command line), so adding one relation edits four crates. **Pin each count once, where the list is defined**; here
-   the tests compare against the catalog's own length, in the documented order.
-   Accepted 29 Nov (owner: accept all picks for now): each count is pinned once, where its list is defined; this crate's tests compare against the catalog's own length.
-5. [accepted] The operator use cases are handed the operators' catalog instead of reaching into the old engine for it.
-   **Hand it in (`new(catalog)`)**: this crate builds nothing, and a test can pass a fake.
-   Accepted 29 Nov (owner: accept all picks for now): the operator use cases are handed the catalog (`new(catalog)`).
-6. [accepted] Tastemaker's `hex-cohesion` sees two hexes here: the operator pair (over the operators' catalog) and the relation pair (over the language port) share no port, domain concept or service (row V72). The literal fixes are two crates, or a concept both pairs really use. **One crate; give the operator report its output columns as `ColumnDescription` (the type relation columns already use), so all four use cases name the one `description` concept** (needs operators' `OperatorDescription` to list its output columns; a builder checks it).
-   Accepted 29 Nov (owner: accept all picks for now): one crate; the operator report gives its output columns as `ColumnDescription`, so all four use cases name the one `description` concept.
+Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the crate and the describe capability are gone, and its decisions with them; its number stays unused so no later number moves (the record is the folder, each file headed DROPPED).
 
 ## 20. edges/sdk
 

@@ -29,6 +29,14 @@ lets the rebuild move every engine file without breaking a single measurement. (
 directions: a language's provider benches name their own crate and `ryo_language`, the contract that crate implements
 (today they reach it through `ryo::languages::*`, which the draft moves to `ryo_language`).
 
+Owner, 29 Nov, on describe: "crate? delete both." (bead ryo-fmx3.1.13.23.4.131), then "tm explain and tm list can disappear
+later when we move tm onto the latest ryo release". Tastemaker stays on its pinned Ryo release; when Tastemaker moves to
+the new Ryo release, its adapter's relations/relation/operators/operator/grammar calls
+(`crates/tastemaker/crates/core/src/outbound/analysis/adapters/ryo/adapter.rs` at 2a207464c) and `tm explain` / `tm list`
+are removed then. No work order of this rebuild edits crates/tastemaker; the `tm` image and the Tastemaker benchmark
+project and check bench keep building Tastemaker on its pinned Ryo until that move. The command line's
+`benches/performance/{operator,relation}` (list and describe) go with the commands (edges/cli moves.tsv).
+
 ## 2. On main (f4ae3bd802)
 What exists, by group. Lines are Rust lines with tests (`git grep -c ''` over `.rs`); tests are `#[test]` lines;
 scenarios are `Scenario:` lines.

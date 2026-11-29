@@ -1,5 +1,6 @@
 # idiomatic-sh-ryo-operators  library ryo_operators
 #
+# DROPPED 29 Nov (owner: "crate? delete both."): `OperatorCatalog::describe` and the operator description it answered (OperatorDescription, Purpose, FieldDescription, FieldName, FieldRequirement, OptionLine, Example) go: describe and ryoql's grammar description were their only readers; `operators`, `shape`, `name`, `word`, `find` stay (plan, ryoql, programs and validate call them), and each OperatorsItem loses `describe` (10 lines, under NO LONGER PUBLIC).
 # The drafted public interface of domain/operators, one public item per line, sorted within each group.
 # Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
 # A quoted-from-code line carries @<rev>:<path>:<line> in the sheet, section 5; this listing carries only the tag.
@@ -113,7 +114,6 @@ pub fn ryo_operators::run::file_buffers::value::FileBuffers::store(&mut self) ->
 pub struct ryo_operators::run::file_buffers::value::FileBuffers<S: ryo_table::Tables>  [changed: DOMAIN 28 Nov: was `TablePort` -> `ryo_table::Tables` (table's rename); changed: generic over the store; fields private as on main; main's ten public methods and five counter types go behind `run` (NO LONGER PUBLIC)]
 # -- reads beside the two calls (no execution) --
 pub trait ryo_operators::operator_catalog::interface::OperatorCatalog  [changed: DOMAIN 28 Nov: was `ryo_operators::CatalogUseCase`; named for `operator_catalog/`; a concept interface may hold several methods (V34); changed: the tip's `MetadataUseCase` (execution, 2 methods) moved to the crate that owns what it describes]
-pub fn ryo_operators::operator_catalog::interface::OperatorCatalog::describe(&self, ryo_operators::OperatorName) -> ryo_operators::OperatorDescription  [changed: DOMAIN 28 Nov: was `ryo_operators::CatalogUseCase::describe`; named for `operator_catalog/`; a concept interface may hold several methods (V34); changed: tip `MetadataUseCase::describe(&self, operator: QueryOperator) -> OperatorDescription`]
 pub fn ryo_operators::operator_catalog::interface::OperatorCatalog::operators(&self) -> &'static [ryo_operators::OperatorName]  [changed: DOMAIN 28 Nov: was `ryo_operators::CatalogUseCase::operators`; named for `operator_catalog/`; a concept interface may hold several methods (V34); changed: tip `MetadataUseCase::operators(&self) -> &'static [QueryOperator]`; the 34 names a query writes (Join among them, Base not)]
 pub fn ryo_operators::operator_catalog::interface::OperatorCatalog::shape(&self, &ryo_operators::OperatorCall, &[&ryo_table::Shape]) -> Result<ryo_table::Shape, ryo_operators::OperatorFault>  [changed: DOMAIN 28 Nov: was `ryo_operators::CatalogUseCase::shape`; named for `operator_catalog/`; a concept interface may hold several methods (V34); new: ADV 28 Nov: the output shape of one call from the shapes of ALL its inputs in order (nodes, relations, tree, frontier, observation, host rows: the caller passes each; `Base`'s one input is its relation), executing nothing; what the plan's cut needs before `plan` (plan sheet decision 1); the tip asks a throwaway run, `exec.schema(run, i)` in partition.rs]
 pub fn ryo_operators::operator_catalog::interface::OperatorCatalog::find(&self, ryo_operators::OperatorWord<'_>) -> ryo_operators::OperatorLookup  [changed: DOMAIN 28 Nov: was `ryo_operators::OperatorName::find(OperatorWord<'_>)`, an associated function of a `types.rs` enum, which holds no inherent impl (V80); changed: TM 28 Nov no-bare-text: was `find(&str)`; changed: OWNER 28 Nov no Option: was `named(&str) -> Option<OperatorName>` (SYS 28 Nov), query_language's crate-private `operator_named` (domain/syntax/constants.rs:66), a linear find over the names, not a map; answers `Base` only for its written word; called by ryoql's parser and validate; describe does not call it (reconcile 28 Nov: describe matches the reader's text against `word` of each operator `operators()` lists, so `base` is never described)]
@@ -168,23 +168,14 @@ pub enum ryo_operators::operator_catalog::types::OperatorLookup  [changed: OWNER
 pub enum ryo_operators::operator_catalog::types::OperatorLookup::Named(ryo_operators::OperatorName)  [changed: OWNER 28 Nov no Option: was `Some`: the text is an operator's written word]
 pub enum ryo_operators::operator_catalog::types::OperatorLookup::Unknown  [changed: OWNER 28 Nov no Option: was `None`: no operator is written so (the parser's and validate's "unknown operator", describe's not-found)]
 pub struct ryo_operators::operator_catalog::types::OperatorWord<'a>(pub &'a str)  [new: TM 28 Nov no-bare-text: an operator's written word (`join`, `group-count`, ..), what `word` answers and `find` reads; the parser, validate and describe pass the text they hold]
-# The description a reader of the catalog gets (inbound/describe reads its fields): values::descriptions' operator
-# half, moved to its owner (review B1: `Purpose` was named by describe and defined nowhere).
-pub enum ryo_operators::operator_catalog::types::FieldRequirement  [changed: moved from values::descriptions]
-pub enum ryo_operators::operator_catalog::types::FieldRequirement::Optional  [perf]
-pub enum ryo_operators::operator_catalog::types::FieldRequirement::Required  [perf]
-pub struct ryo_operators::operator_catalog::types::Example(pub Box<str>)  [changed: moved from values::descriptions; RyoQL text that shows an operator or a grammar production (ryoql's `Production` names it)]
-pub struct ryo_operators::operator_catalog::types::FieldDescription { pub name: ryo_operators::FieldName, pub summary: ryo_operators::Purpose, pub required: ryo_operators::FieldRequirement }  [changed: moved from values::descriptions]
-pub struct ryo_operators::operator_catalog::types::FieldName(pub Box<str>)  [changed: moved from values::descriptions]
-pub struct ryo_operators::operator_catalog::types::OperatorDescription { pub name: ryo_operators::OperatorName, pub summary: ryo_operators::Purpose, pub fields: Vec<ryo_operators::FieldDescription>, pub options: Vec<ryo_operators::OptionLine>, pub example: ryo_operators::Example }  [changed: values' `OperatorDescription` moved to its owner; `name` is the typed `OperatorName`, not values' `OperatorName(Box<str>)`]
-pub struct ryo_operators::operator_catalog::types::OptionLine(pub Box<str>)  [changed: moved from values::descriptions]
-pub struct ryo_operators::operator_catalog::types::Purpose(pub Box<str>)  [changed: moved from values::descriptions; what an operator or a field does, in a sentence]
 # The argument structs: fields carried from `values::finish_plans::arguments` at the tip (37 public types in
 # `arguments/*/types.rs`), moved, not changed, except where tagged; the eight `[new]` ones are the operators the
 # tip passes as `Unlisted` text, drafted from main's typed `Operation` variants where main had them.
 pub struct ryo_operators::operator_catalog::types::AntijoinArguments  [perf]
 pub struct ryo_operators::operator_catalog::types::AsOfArguments  [perf]
-pub struct ryo_operators::operator_catalog::types::AxisArguments  [perf]
+pub struct ryo_operators::operator_catalog::types::AxisArguments  [changed: FACT 29 Nov: the tip's `AxisArguments { from, relation, direction, domain }` (values finish_plans/arguments/walks/types.rs:20) gains `exists: ExistsMark`, the mark the tip keeps beside it in `AxisStep` (finish_plans/types.rs:386) and which `OperatorCall::Axis(AxisArguments)` dropped; without it the axis kernel cannot keep a start at its first admitted relative (walk.rs:26, :90, :109; sheet 7a); the plan sheet 5d already says the mark lives here; perf]
+pub enum ryo_operators::operator_catalog::types::ExistsMark  [changed: FACT 29 Nov: moved from values (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:399), written by plan's existence pass, read by the axis kernel]
+pub enum ryo_operators::operator_catalog::types::ExistsMark::{Unmarked, Marked}  [changed: FACT 29 Nov: the tip's two variants: every relative is a row, or a start keeps one row when it has an admitted relative]
 pub struct ryo_operators::operator_catalog::types::CaptureArguments  [perf]
 pub struct ryo_operators::operator_catalog::types::CyclesArguments { pub edges: ryo_operators::StepNumber, pub source: ryo_table::ColumnName, pub destination: ryo_table::ColumnName }  [new: CONSIST 28 Nov (bead .111 item i): fields from main's `Operation::Cycles` (f4ae3bd802:crates/ryo/crates/values/src/domain/plans/types.rs:306) in the tip's argument convention (an input is the `StepNumber` of its step, a column is named by `ColumnName`, a parameter by `ParameterName`, as `GroupOrderArguments`)]
 pub struct ryo_operators::operator_catalog::types::EdgeArguments  [perf]
@@ -207,7 +198,7 @@ pub struct ryo_operators::operator_catalog::types::ProjectArguments  [perf]
 pub struct ryo_operators::operator_catalog::types::RankArguments { pub from: ryo_operators::StepNumber, pub column: ryo_table::ColumnName, pub sets: ryo_operators::ParameterName }  [new: CONSIST 28 Nov (bead .111 item i): fields from main's `Operation::Rank` (f4ae3bd802:crates/ryo/crates/values/src/domain/plans/types.rs:171) in the tip's argument convention (an input is the `StepNumber` of its step, a column is named by `ColumnName`, a parameter by `ParameterName`, as `GroupOrderArguments`)]
 pub struct ryo_operators::operator_catalog::types::RenderSyntaxArguments  [perf]
 pub struct ryo_operators::operator_catalog::types::ReplaceArguments  [perf]
-pub struct ryo_operators::operator_catalog::types::SelectArguments  [changed: tip `SelectStep`]
+pub struct ryo_operators::operator_catalog::types::SelectArguments  [changed: tip `SelectStep`, whole: its `probe: ProbeMark` (semijoin: the kept rows' scan stops at the first partner, band.rs:100-102) and `count: CountMark` come with it, not only `sources`/`columns`/`condition` (FACT 29 Nov: sheet 7a)]
 pub struct ryo_operators::operator_catalog::types::SetArguments { pub left: ryo_operators::StepNumber, pub right: ryo_operators::StepNumber }  [new: CONSIST 28 Nov (bead .111 item i): fields from main's `Operation::Intersection` and `Operation::Difference` (f4ae3bd802:crates/ryo/crates/values/src/domain/plans/types.rs:118) in the tip's argument convention (an input is the `StepNumber` of its step, a column is named by `ColumnName`, a parameter by `ParameterName`, as `GroupOrderArguments`)]
 pub struct ryo_operators::operator_catalog::types::SourceMatchesArguments  [perf]
 pub struct ryo_operators::operator_catalog::types::SpanBetweenArguments  [perf]
@@ -346,7 +337,7 @@ impl ryo_operators::Compare for ryo_operators::compare::service::CompareService 
 
 # pub(crate) trait OperatorsItem   src/operator_catalog/collections/operators/interface.rs; one item directory per operator,
 #                                  src/operator_catalog/collections/operators/<name>/{item.rs, item_test.rs, constants.rs}: NAME,
-#                                  Arguments, describe, shape, needs, gate, summary, prepare, kernel, cases       [changed: DOMAIN 28 Nov: was src/domain/operators/<name>/]
+#                                  Arguments, shape, needs, gate, summary, prepare, kernel, cases       [changed: DOMAIN 28 Nov: was src/domain/operators/<name>/]
 #                                  prepare takes `&mut impl ryo_symbols::Intern` (was `InternUseCase`)
 #                                  ADV 28 Nov: kernel<S: Tables, I: PlanInputs, R: Resources> takes
 #                                  KernelRun<'_, S, I, R> (run/types.rs, crate-private; generic, never dyn: the spike's planted
@@ -368,6 +359,17 @@ impl ryo_operators::Compare for ryo_operators::compare::service::CompareService 
 #       pub(crate) KeptRoom, Poolable (main: the pool is the store's, table sheet 5a).
 
 # NO LONGER PUBLIC
+# DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the describe capability goes, these lines with it:
+pub fn ryo_operators::operator_catalog::interface::OperatorCatalog::describe(&self, ryo_operators::OperatorName) -> ryo_operators::OperatorDescription  -- dropped: "crate? delete both."
+pub enum ryo_operators::operator_catalog::types::FieldRequirement  -- dropped: "crate? delete both."
+pub enum ryo_operators::operator_catalog::types::FieldRequirement::Optional  -- dropped: "crate? delete both."
+pub enum ryo_operators::operator_catalog::types::FieldRequirement::Required  -- dropped: "crate? delete both."
+pub struct ryo_operators::operator_catalog::types::Example(pub Box<str>)  -- dropped: "crate? delete both."
+pub struct ryo_operators::operator_catalog::types::FieldDescription { pub name: ryo_operators::FieldName, pub summary: ryo_operators::Purpose, pub required: ryo_operators::FieldRequirement }  -- dropped: "crate? delete both."
+pub struct ryo_operators::operator_catalog::types::FieldName(pub Box<str>)  -- dropped: "crate? delete both."
+pub struct ryo_operators::operator_catalog::types::OperatorDescription { pub name: ryo_operators::OperatorName, pub summary: ryo_operators::Purpose, pub fields: Vec<ryo_operators::FieldDescription>, pub options: Vec<ryo_operators::OptionLine>, pub example: ryo_operators::Example }  -- dropped: "crate? delete both."
+pub struct ryo_operators::operator_catalog::types::OptionLine(pub Box<str>)  -- dropped: "crate? delete both."
+pub struct ryo_operators::operator_catalog::types::Purpose(pub Box<str>)  -- dropped: "crate? delete both."
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 # -- the prepared program: built once per request, shared by every worker --
 pub enum ryo_operators::prepare::types::ColumnOrigin  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [new: where an output column comes from, for screening]

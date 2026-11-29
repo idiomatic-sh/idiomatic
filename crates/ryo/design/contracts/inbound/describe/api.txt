@@ -1,3 +1,4 @@
+DROPPED 29 Nov (owner: "crate? delete both.")
 # idiomatic-sh-ryo-describe  library ryo_describe
 #
 # The drafted public interface of inbound/describe, one public item per line, grouped and sorted within each group.

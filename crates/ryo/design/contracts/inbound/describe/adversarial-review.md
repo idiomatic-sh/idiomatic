@@ -1,3 +1,4 @@
+DROPPED 29 Nov (owner: "crate? delete both.")
 # Adversarial review: inbound/describe (bead ryo-fmx3.1.13.23.4.69, 28 Nov 2026)
 Reviewer: fresh, wrote nothing here. Read: COMMON.md, this sheet.md and api.txt in full, review.md, perf-gains.tsv,
 domain/table/spike.md, and the listings this one names (operators, relations, language, table, plus sdk and cli as

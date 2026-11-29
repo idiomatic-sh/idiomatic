@@ -1,4 +1,5 @@
 # language: one page
+DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `LanguagePort::{relations, supports}` and `RelationList`, `Answers`, `RelationAnswer`, `Absence` go (describe's relation use cases were their only callers); the linked adapter and the fake lose them. Sections below that name them are the record.
 
 **What it does.** The contract every language (python, go, rust and the other six) implements: recognise a file, walk
 it into a tree, fill its relations when a rule asks, read the repository's manifests; plus the one value a linked language is.

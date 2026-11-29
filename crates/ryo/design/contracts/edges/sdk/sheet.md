@@ -1,4 +1,5 @@
 # edges/sdk
+DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `query::describe`, `operator::{list, describe}`, `relation::{list, describe}` and the `ryo::operator` and `ryo::relation` resources go with their tests (api.txt header and NO LONGER PUBLIC; moves.tsv and tests.tsv rows say so); `describe` leaves IMPORTS. Tastemaker stays on its pinned Ryo release (brief item 8). Sections below that name these calls are the record.
 STATUS: drafted (28 Nov 2026; not reviewed, not agreed by the owner)
 Revised after review.md (28 Nov): four re-export paths no listing defined are corrected (B1), `query run`'s table is
 re-exported from inbound/lint instead of shaped here (B8), lint takes the corpus factory this sheet asked for (B7), and
@@ -415,7 +416,7 @@ At the tip the opposite held: rows 10 (call cache), 13 (workers), 14 (warm store
 | `sdk/benches/performance.rs` | an empty divan main at both revisions | nothing to keep |
 
 ## 9. Checks
-IMPORTS: lint, validate, describe, programs, ryoql, plan, operators, relations, table, screen, execute, project, language, store, cache, corpus, scheduler
+IMPORTS: lint, validate, programs, ryoql, plan, operators, relations, table, screen, execute, project, language, store, cache, corpus, scheduler (describe dropped 29 Nov, owner: "crate? delete both.")
 CROSSED: per request
 
 - Imports: an edge imports inbound and "the factories of the crates they compose" (Appendix A section 2). Every Ryo
@@ -517,7 +518,7 @@ CROSSED: per request
   table's `RowCount` is used). Their bodies were not re-read beyond the defining line.
 - (ADV) Reconciled: the `operator` and `relation` lines use the describe, operators and relations listings' names
   (5c); the fields of those types were read at their defining lines only.
-- Whether `ryo::query::ObservationScope` has any reader outside the SDK (only the SDK's own use at the tip was seen).
+- Whether `ryo::query::ObservationScope` has any reader outside the SDK (only the SDK's own use at the tip was seen). FACT 29 Nov: one reader outside the SDK: the python Ruff bench test `languages/python/benchmarks/linters/ruff/engine_test/authored_queries_test.rs` (plus `tastemaker.toml`'s allowlist); `git grep -lw ObservationScope 2a207464c`. [changed: FACT 29 Nov]
 - (ADV) Settled: ryoql's `TryFrom<&str> for RyoQlQuery` answers `QueryBundleError` (`BlankRootText`), so
   `RyoQlQuerySchemaError` goes (ryoql api.txt:100).
 - Which of main's 29 lint-entry case rows and 20 fixtures have no successor among the tip's 42 integration tests: the

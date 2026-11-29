@@ -1,3 +1,4 @@
+DROPPED 29 Nov (owner: "crate? delete both.")
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 # inbound/describe: the work order (bead ryo-fmx3.1.13.23.4.111)
 

@@ -6,8 +6,12 @@
 # A re-export is written `pub use ryo::<resource>::<Name> = <defining crate>::<Name>`: the SDK defines nothing it re-exports;
 # the fields and variants of a re-exported type are on its owner's listing and are not repeated here.
 # Owns: what a user of Ryo calls, and the composition behind it ("the edge owned by the sdk composes", owner 2 Oct). It builds
-# every port and use case once in `Linter::new` (or per call for the four catalog and query calls) and hands them down.
-# It does NOT lint, validate, describe, parse, keep, list files or schedule: each is the crate it composes.
+# every port and use case once in `Linter::new` (or per call for the two query calls) and hands them down.
+# It does NOT lint, validate, parse, keep, list files or schedule: each is the crate it composes.
+# DROPPED 29 Nov (owner, bead ryo-fmx3.1.13.23.4.131: "crate? delete both."): `query::describe`, `operator::{list, describe}`,
+# `relation::{list, describe}`, the `ryo::operator` and `ryo::relation` resources and every type only they reached (39 lines,
+# listed under NO LONGER PUBLIC); inbound/describe is not built. Public items after the drop: 97 (136 less 39); the counts below
+# are before it.
 # No layout word in any signature. Lines marked UNPROVEN name a type of ryo_table and stand only once
 # domain/table/spike.md records a pass.
 # STATUS: drafted 28 Nov. Not reviewed, not agreed. Revised after review.md (28 Nov): the four `ryo_lint` paths no
@@ -114,7 +118,6 @@ pub use ryo::languages::LanguageName = ryo_relations::LanguageName  [changed: AD
 pub use ryo::languages::Recognition = ryo_language::Recognition  [main]
 pub use ryo::languages::PrimaryFileRole = ryo_language::PrimaryFileRole  [main: SYS 28 Nov: the benchmarks' images name it (benchmarks A3a)]
 pub use ryo::languages::SourcePath = ryo_language::SourcePath  [main: SYS 28 Nov: the benchmarks' images name it (benchmarks A3a)]
-pub fn ryo::query::describe() -> Result<ryo::query::DescribeReport, ryo::query::DescribeError>  [perf]
 pub fn ryo::query::run(ryo::linter::Languages, &ryo::linter::WorkerPool, ryo::linter::MemoryBudget, ryo::query::RunRequest) -> Result<ryo::query::RunReport, ryo::query::RunError>  [perf]
 pub fn ryo::query::validate(&ryo::linter::Languages, ryo::query::ValidateRequest) -> Result<ryo::query::ValidateReport, ryo::query::ValidateError>  [perf]
 pub use ryo::query::Heading = ryo_lint::Heading  [changed: the tip's SDK-defined `query::Heading`, moved to inbound/lint with the shaping (review B8)]
@@ -134,8 +137,6 @@ pub use ryo::query::ObservationBindingName = ryo_ryoql::ObservationBindingName  
 pub use ryo::query::ObservationColumn = ryo_ryoql::ObservationColumn  [changed: SYS 28 Nov: as `ObservationBindingName`]
 pub use ryo::query::Attribution = ryo_ryoql::Attribution  [changed: OWNER 28 Nov no Option: validate's `UnknownKind.origin` and ryoql's `RefusedQuery.origin` are `Attribution::{Located(QueryOrigin), Unlocated}` (was `Option<QueryOrigin>` on `UnknownKind`); re-exported so a user can match it, in place of the tip SDK's `Some`/`None` match (schemas.rs:251-266)]
 pub use ryo::query::CatalogContent = ryo_ryoql::CatalogContent  [changed: moved from the SDK's query types; added to the ryoql listing in the review round (sheet decision 5)]
-pub use ryo::query::DescribeError = ryo_ryoql::DescribeError  [changed: the SDK's own `query::describe::errors::DescribeError` goes; ryoql's (its listing)]
-pub use ryo::query::DescribeReport = ryo_ryoql::DescribeReport  [changed: the SDK's own `query::describe::types::DescribeReport` goes; ryoql's `{ grammar: Grammar }` (its listing)]
 pub use ryo::query::QueryBundleError = ryo_ryoql::QueryBundleError  [changed: moved from the SDK's query errors; added to the ryoql listing in the review round (sheet decision 5)]
 pub use ryo::query::QueryModuleCatalog = ryo_ryoql::QueryModuleCatalog  [changed: moved from the SDK's query types with `try_new` and `content`; added to the ryoql listing in the review round (sheet decision 5)]
 pub use ryo::query::QueryModuleSource = ryo_ryoql::QueryModuleSource  [changed: moved from the SDK's query types with `try_new`; added to the ryoql listing in the review round (sheet decision 5)]
@@ -150,42 +151,6 @@ pub use ryo::query::StepCount = ryo_operators::StepCount  [changed: moved from t
 pub use ryo::query::ValidateError = ryo_validate::ValidateError  [changed: the SDK's 7-variant mirror of ryoql's `CheckError` goes; validate's `{ Refused, Uncompilable, UnknownKind }` (its listing; sheet decision 1)]
 pub use ryo::query::ValidateReport = ryo_validate::ValidateReport  [changed: the SDK's copy goes; validate's (its listing)]
 pub use ryo::query::ValidateRequest = ryo_validate::ValidateRequest  [changed: the SDK's `{ observations, query, hosted: Vec<HostDeclaration> }` goes; validate's `{ observations, text, hosted: Vec<HostedRelation> }` (its listing)]
-pub fn ryo::operator::describe(ryo::operator::DescribeOperatorRequest) -> Result<ryo::operator::DescribeOperatorReport, ryo::operator::DescribeOperatorError>  [changed: ADV: the tip's `describe(DescribeRequest) -> Result<DescribeReport, DescribeError>`, written with inbound/describe's names; the request's `name` is text (describe listing)]
-pub fn ryo::operator::list() -> Result<ryo::operator::ListOperatorsReport, ryo::operator::ListOperatorsError>  [changed: ADV: the tip's `list() -> Result<ListReport, ListError>`, written with inbound/describe's names]
-pub use ryo::operator::DescribeOperatorError = ryo_describe::DescribeOperatorError  [changed: ADV: the tip SDK's `operator::DescribeError`]
-pub use ryo::operator::DescribeOperatorReport = ryo_describe::DescribeOperatorReport  [changed: ADV: the tip SDK's `operator::DescribeReport`]
-pub use ryo::operator::DescribeOperatorRequest = ryo_describe::DescribeOperatorRequest  [changed: ADV: the tip SDK's `operator::DescribeRequest { name: OperatorName }`; `name` is text now]
-pub use ryo::operator::Example = ryo_operators::Example  [changed: ADV: the tip SDK's `operator::Example`; the operators' (not describe's)]
-pub use ryo::operator::FieldDescription = ryo_operators::FieldDescription  [changed: ADV: the tip SDK's; the operators']
-pub use ryo::operator::FieldName = ryo_operators::FieldName  [changed: ADV: the tip SDK's; the operators']
-pub use ryo::operator::FieldRequirement = ryo_operators::FieldRequirement  [changed: ADV: the tip SDK's `operator::Requirement`, which no listing defines; the operators' name]
-pub use ryo::operator::ListOperatorsError = ryo_describe::ListOperatorsError  [changed: ADV: the tip SDK's `operator::ListError`]
-pub use ryo::operator::ListOperatorsReport = ryo_describe::ListOperatorsReport  [changed: ADV: the tip SDK's `operator::ListReport`]
-pub use ryo::operator::OperatorCatalog = ryo_operators::OperatorCatalog  [new: DOMAIN 28 Nov: an operator's written word is `OperatorCatalog::word` (was the inherent `OperatorName::word`, V80); Tastemaker's adapter prints `OperatorSummary.name` through it]
-pub use ryo::operator::OperatorCatalogService = ryo_operators::OperatorCatalogService  [new: DOMAIN 28 Nov: the service that answers `OperatorCatalog` (`new()`), so a caller outside the workspace can ask the word]
-pub use ryo::operator::OperatorDescription = ryo_operators::OperatorDescription  [changed: ADV: the tip SDK's; the operators' (not describe's)]
-pub use ryo::operator::OperatorName = ryo_operators::OperatorName  [changed: ADV: moved here from `ryo::query`; the SDK's text newtype `OperatorName(pub Box<str>)` is the operators' typed written name, carried by `OperatorSummary.name` and `OperatorDescription.name`; read as text through `OperatorName::word` (operators' to add: describe adv)]
-pub use ryo::operator::OperatorSummary = ryo_describe::OperatorSummary  [changed: ADV: the tip SDK's; `name` is the typed `OperatorName`]
-pub use ryo::operator::OptionLine = ryo_operators::OptionLine  [changed: ADV: the tip SDK's `operator::Choice`, which no listing defines; the operators' name]
-pub use ryo::operator::Purpose = ryo_operators::Purpose  [changed: ADV: the tip SDK's; the operators']
-pub fn ryo::relation::describe(ryo::linter::Languages, ryo::relation::DescribeRelationRequest) -> Result<ryo::relation::DescribeRelationReport, ryo::relation::DescribeRelationError>  [changed: ADV: the tip's `describe(Languages, DescribeRequest) -> Result<DescribeReport, DescribeError>`, written with inbound/describe's names]
-pub fn ryo::relation::list() -> Result<ryo::relation::ListRelationsReport, ryo::relation::ListRelationsError>  [changed: ADV: the tip's `list() -> Result<ListReport, ListError>`, written with inbound/describe's names]
-pub use ryo::relation::AbsenceReason = ryo_describe::AbsenceReason  [changed: ADV: the tip SDK's `relation::Reason`, which no listing defines]
-pub use ryo::relation::ColumnDescription = ryo_describe::ColumnDescription  [changed: ADV: the tip SDK's; `name` is the table's `ColumnName`; OWNER 28 Nov no Option: `words` is describe's `ColumnWords`; UNPROVEN]
-pub use ryo::relation::ColumnKind = ryo_describe::ColumnKind  [changed: ADV: the tip SDK's]
-pub use ryo::relation::ColumnWords = ryo_describe::ColumnWords  [new: OWNER 28 Nov no Option: what `ColumnDescription.words` holds, `AnyText` or `Closed(words)`, in place of a word list that was empty for any text]
-pub use ryo::relation::DescribeRelationError = ryo_describe::DescribeRelationError  [changed: ADV: the tip SDK's `relation::DescribeError`]
-pub use ryo::relation::DescribeRelationReport = ryo_describe::DescribeRelationReport  [changed: ADV: the tip SDK's `relation::DescribeReport`]
-pub use ryo::relation::DescribeRelationRequest = ryo_describe::DescribeRelationRequest  [changed: ADV: the tip SDK's `relation::DescribeRequest`; `name` is the relations' `RelationName`]
-pub use ryo::relation::Holds = ryo_relations::Holds  [changed: ADV: the tip SDK's `Holds(pub Box<str>)`; the relations' `Holds(pub &'static str)`]
-pub use ryo::relation::KindWord = ryo_relations::KindWord  [changed: ADV: the tip SDK's; the relations' (one definition)]
-pub use ryo::relation::LanguageDescription = ryo_describe::LanguageDescription  [changed: ADV: the tip SDK's; OWNER 28 Nov no Option: no `reason` field, the reason is in `RelationReadability::DoesNotRead`]
-pub use ryo::relation::ListRelationsError = ryo_describe::ListRelationsError  [changed: ADV: the tip SDK's `relation::ListError`]
-pub use ryo::relation::ListRelationsReport = ryo_describe::ListRelationsReport  [changed: ADV: the tip SDK's `relation::ListReport`]
-pub use ryo::relation::RelationDescription = ryo_describe::RelationDescription  [changed: ADV: the tip SDK's]
-pub use ryo::relation::RelationReadability = ryo_describe::RelationReadability  [changed: ADV: the tip SDK's `relation::Reading`, which no listing defines; OWNER 28 Nov no Option: `DoesNotRead(AbsenceReason)` carries the reason, `Reads` none]
-pub use ryo::relation::RelationSummary = ryo_describe::RelationSummary  [changed: ADV: the tip SDK's]
-pub use ryo::relation::UnknownName = ryo_relations::UnknownName  [changed: ADV: the tip SDK's; the relations']
 
 # PORTS
 # none: this crate needs no port
@@ -199,17 +164,14 @@ pub use ryo::relation::UnknownName = ryo_relations::UnknownName  [changed: ADV: 
 #   RowLimit, RunRequest, RunReport, Heading, Row, print_measurement and the 42 above}                         inbound/lint
 # ryo_validate::{inbound::use_cases::validate::{interface::ValidateUseCase, use_case::{ValidateUseCaseImpl, ValidatePorts}}, CheckPort, JudgePort,
 #   outbound::{check::factory::ryoql, judge::factory::plan}, ValidateRequest, ValidateReport, ValidateError}   inbound/validate
-# ryo_describe::{inbound::use_cases::{describe_operator, describe_relation, list_operators, list_relations}::*, OperatorCatalogPort,
-#   outbound::operator_catalog::factory::operators, and the 19 types above}                                    inbound/describe
 # ryo_programs::LoadService (DOMAIN 28 Nov: the domain pattern's `<Dir>Service`, PATTERN.md)                 domain/programs
-# ryo_ryoql::{CheckService, ParseService, DescribeService, SyntaxService, QuerySpan, QueryOrigin,
-#   Attribution, RefusedQuery, BoundObservationInput, DescribeReport, DescribeError, RyoQlQuery, QueryModuleCatalog, QueryModuleSource,
+# ryo_ryoql::{CheckService, ParseService, SyntaxService, QuerySpan, QueryOrigin,
+#   Attribution, RefusedQuery, BoundObservationInput, RyoQlQuery, QueryModuleCatalog, QueryModuleSource,
 #   CatalogContent, QueryBundleError, ObservationName}                                                          domain/ryoql
 # ryo_plan::{LowerService, RuleId, JudgedQuery}; RuleIdSchemaError                                        domain/plan
-# ryo_operators::{CompareService, PrepareService, RunService, OperatorCatalogService, OperatorName, OperatorDescription, StepCount,
-#   Purpose, Example, FieldDescription, FieldName, FieldRequirement, OptionLine, OperatorCatalog}            domain/operators
-# ryo_relations::{CatalogService, RelationName, HostedRelation, HostedColumn, HostRelationName, HostColumnName, HostKind, LanguageName, Holds,
-#   KindWord, UnknownName}                                                                                    domain/relations
+# ryo_operators::{CompareService, PrepareService, RunService, OperatorCatalogService, StepCount}            domain/operators
+# ryo_relations::{CatalogService, RelationName, HostedRelation, HostedColumn, HostRelationName, HostColumnName, HostKind, LanguageName}
+#                                                                                                            domain/relations
 # ryo_table::{CellKind, ColumnName, RowCount, ByteSpan}                                                       domain/table
 # ryo_screen::inbound::use_cases::{prepare_screens::use_case::PrepareScreensUseCaseImpl, screen::use_case::ScreenUseCaseImpl};
 # ryo_execute::{inbound::use_cases::scan::use_case::ScanUseCaseImpl, ProviderFault};
@@ -226,6 +188,46 @@ pub use ryo::relation::UnknownName = ryo_relations::UnknownName  [changed: ADV: 
 
 # NO LONGER PUBLIC
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+# DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the describe capability goes, these lines with it:
+pub fn ryo::query::describe() -> Result<ryo::query::DescribeReport, ryo::query::DescribeError>  -- dropped: "crate? delete both."
+pub use ryo::query::DescribeError = ryo_ryoql::DescribeError  -- dropped: "crate? delete both."
+pub use ryo::query::DescribeReport = ryo_ryoql::DescribeReport  -- dropped: "crate? delete both."
+pub fn ryo::operator::describe(ryo::operator::DescribeOperatorRequest) -> Result<ryo::operator::DescribeOperatorReport, ryo::operator::DescribeOperatorError>  -- dropped: "crate? delete both."
+pub fn ryo::operator::list() -> Result<ryo::operator::ListOperatorsReport, ryo::operator::ListOperatorsError>  -- dropped: "crate? delete both."
+pub use ryo::operator::DescribeOperatorError = ryo_describe::DescribeOperatorError  -- dropped: "crate? delete both."
+pub use ryo::operator::DescribeOperatorReport = ryo_describe::DescribeOperatorReport  -- dropped: "crate? delete both."
+pub use ryo::operator::DescribeOperatorRequest = ryo_describe::DescribeOperatorRequest  -- dropped: "crate? delete both."
+pub use ryo::operator::Example = ryo_operators::Example  -- dropped: "crate? delete both."
+pub use ryo::operator::FieldDescription = ryo_operators::FieldDescription  -- dropped: "crate? delete both."
+pub use ryo::operator::FieldName = ryo_operators::FieldName  -- dropped: "crate? delete both."
+pub use ryo::operator::FieldRequirement = ryo_operators::FieldRequirement  -- dropped: "crate? delete both."
+pub use ryo::operator::ListOperatorsError = ryo_describe::ListOperatorsError  -- dropped: "crate? delete both."
+pub use ryo::operator::ListOperatorsReport = ryo_describe::ListOperatorsReport  -- dropped: "crate? delete both."
+pub use ryo::operator::OperatorCatalog = ryo_operators::OperatorCatalog  -- dropped: "crate? delete both."
+pub use ryo::operator::OperatorCatalogService = ryo_operators::OperatorCatalogService  -- dropped: "crate? delete both."
+pub use ryo::operator::OperatorDescription = ryo_operators::OperatorDescription  -- dropped: "crate? delete both."
+pub use ryo::operator::OperatorName = ryo_operators::OperatorName  -- dropped: "crate? delete both."
+pub use ryo::operator::OperatorSummary = ryo_describe::OperatorSummary  -- dropped: "crate? delete both."
+pub use ryo::operator::OptionLine = ryo_operators::OptionLine  -- dropped: "crate? delete both."
+pub use ryo::operator::Purpose = ryo_operators::Purpose  -- dropped: "crate? delete both."
+pub fn ryo::relation::describe(ryo::linter::Languages, ryo::relation::DescribeRelationRequest) -> Result<ryo::relation::DescribeRelationReport, ryo::relation::DescribeRelationError>  -- dropped: "crate? delete both."
+pub fn ryo::relation::list() -> Result<ryo::relation::ListRelationsReport, ryo::relation::ListRelationsError>  -- dropped: "crate? delete both."
+pub use ryo::relation::AbsenceReason = ryo_describe::AbsenceReason  -- dropped: "crate? delete both."
+pub use ryo::relation::ColumnDescription = ryo_describe::ColumnDescription  -- dropped: "crate? delete both."
+pub use ryo::relation::ColumnKind = ryo_describe::ColumnKind  -- dropped: "crate? delete both."
+pub use ryo::relation::ColumnWords = ryo_describe::ColumnWords  -- dropped: "crate? delete both."
+pub use ryo::relation::DescribeRelationError = ryo_describe::DescribeRelationError  -- dropped: "crate? delete both."
+pub use ryo::relation::DescribeRelationReport = ryo_describe::DescribeRelationReport  -- dropped: "crate? delete both."
+pub use ryo::relation::DescribeRelationRequest = ryo_describe::DescribeRelationRequest  -- dropped: "crate? delete both."
+pub use ryo::relation::Holds = ryo_relations::Holds  -- dropped: "crate? delete both."
+pub use ryo::relation::KindWord = ryo_relations::KindWord  -- dropped: "crate? delete both."
+pub use ryo::relation::LanguageDescription = ryo_describe::LanguageDescription  -- dropped: "crate? delete both."
+pub use ryo::relation::ListRelationsError = ryo_describe::ListRelationsError  -- dropped: "crate? delete both."
+pub use ryo::relation::ListRelationsReport = ryo_describe::ListRelationsReport  -- dropped: "crate? delete both."
+pub use ryo::relation::RelationDescription = ryo_describe::RelationDescription  -- dropped: "crate? delete both."
+pub use ryo::relation::RelationReadability = ryo_describe::RelationReadability  -- dropped: "crate? delete both."
+pub use ryo::relation::RelationSummary = ryo_describe::RelationSummary  -- dropped: "crate? delete both."
+pub use ryo::relation::UnknownName = ryo_relations::UnknownName  -- dropped: "crate? delete both."
 # Before 28 Nov (surface): items that left the public interface earlier.
 # On main (f4ae3bd802): 675 named items (sheet 5g). Gone, besides what the tip had already dropped:
 # [changed: CONSIST 28 Nov (item g): this dropped line sat above NO LONGER PUBLIC, so the public count read 151; it is not public]

@@ -124,7 +124,7 @@ pub fn ryo_values::domain::files::service::with_separator(PlatformPath<'_>, Nati
 pub fn ryo_values::domain::files::service::input_path(&CorpusInput) -> &FilePath  -- private (its callers are the adapters)
 pub fn ryo_values::domain::files::constants::separator() -> &'static str  -- private (the adapters' and the globs')
 pub struct ryo_values::domain::files::types::FileNumber(pub u32)  -- not this concept and named by nothing outside `values` at the tip; `ryo_relations::FileId` is the run's file number
-pub struct ryo_values::domain::files::types::SourceView<'a>(pub &'a [u8])  -- not this concept (line starts for findings, core's `finish` and lint's `coordinates`); to inbound/lint, not checked
+pub struct ryo_values::domain::files::types::SourceView<'a>(pub &'a [u8])  -- not this concept (line starts for findings, core's `finish` and lint's `coordinates`); to domain/tree as `ryo_tree::PlaceBytes` (the bytes `Locate::place_of` reads, domain/tree api.txt:223) [changed: FACT 29 Nov: was `to inbound/lint, not checked`; its only readers at 2a207464c are core/src/domain/finish/service.rs and core/src/inbound/use_cases/lint/coordinates.rs, both domain/tree's `Locate` (domain/tree moves rows for those paths)]
 pub trait ryo_execution::outbound::matching::interface::MatchingPort  -- replaced by `PathGlobsUseCase`
 pub fn ryo_execution::outbound::matching::fixtures::contract::answer(..)  -- private to the globs contract
 pub trait ryo_matching::inbound::use_cases::matching::interface::MatchingUseCase::{compile_globs, parse_glob, match_globs}  -- 3 of 11 methods: here, private; the other 8 to domain/operators (its sheet)

@@ -1,3 +1,4 @@
+DROPPED 29 Nov (owner: "crate? delete both.")
 # inbound/describe
 STATUS: drafted (28 Nov 2026; bead ryo-fmx3.1.13.23.4.20). Not reviewed, not agreed.
 Revised after review.md (28 Nov): decisions 1 (keep the language port) and 2 (a typed written operator name, which is

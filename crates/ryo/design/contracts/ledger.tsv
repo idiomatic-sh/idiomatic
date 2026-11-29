@@ -40,11 +40,11 @@ f4ae3bd802	benchmark	crates/ryo/crates/benchmark/src/outbound/suite/interface.rs
 f4ae3bd802	benchmark	crates/ryo/crates/benchmark/src/outbound/suite/interface.rs	17	SuitePort	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
 f4ae3bd802	benchmark	crates/ryo/crates/benchmark/src/outbound/worker/interface.rs	7	WorkerPort	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
 f4ae3bd802	benchmark	crates/ryo/crates/benchmark/src/outbound/workspace/interface.rs	31	WorkspacePort	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
-f4ae3bd802	core	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/interface.rs	7	DescribeOperatorUseCase	pub			inbound/describe	carried-or-changed (see sheet)
-f4ae3bd802	core	crates/ryo/crates/core/src/inbound/use_cases/describe_relation/interface.rs	7	DescribeRelationUseCase	pub			inbound/describe	carried-or-changed (see sheet)
+f4ae3bd802	core	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/interface.rs	7	DescribeOperatorUseCase	pub			inbound/describe	dropped: "crate? delete both."
+f4ae3bd802	core	crates/ryo/crates/core/src/inbound/use_cases/describe_relation/interface.rs	7	DescribeRelationUseCase	pub			inbound/describe	dropped: "crate? delete both."
 f4ae3bd802	core	crates/ryo/crates/core/src/inbound/use_cases/lint/interface.rs	7	LintUseCase	pub			inbound/lint	carried-or-changed (see sheet)
-f4ae3bd802	core	crates/ryo/crates/core/src/inbound/use_cases/list_operators/interface.rs	7	ListOperatorsUseCase	pub			inbound/describe	carried-or-changed (see sheet)
-f4ae3bd802	core	crates/ryo/crates/core/src/inbound/use_cases/list_relations/interface.rs	7	ListRelationsUseCase	pub			inbound/describe	carried-or-changed (see sheet)
+f4ae3bd802	core	crates/ryo/crates/core/src/inbound/use_cases/list_operators/interface.rs	7	ListOperatorsUseCase	pub			inbound/describe	dropped: "crate? delete both."
+f4ae3bd802	core	crates/ryo/crates/core/src/inbound/use_cases/list_relations/interface.rs	7	ListRelationsUseCase	pub			inbound/describe	dropped: "crate? delete both."
 f4ae3bd802	core	crates/ryo/crates/core/src/inbound/use_cases/open/interface.rs	7	OpenUseCase	pub			inbound/lint	carried-or-changed (see sheet)
 f4ae3bd802	core	crates/ryo/crates/core/src/inbound/use_cases/validate/interface.rs	8	ValidateUseCase	pub			inbound/validate	carried-or-changed (see sheet)
 f4ae3bd802	core	crates/ryo/crates/core/src/outbound/corpus/interface.rs	10	CorpusPort	pub			outbound/corpus	carried-or-changed (see sheet)
@@ -110,7 +110,7 @@ f4ae3bd802	operators	crates/ryo/crates/operators/src/inbound/use_cases/plan/inte
 f4ae3bd802	operators	crates/ryo/crates/operators/src/inbound/use_cases/run/interface.rs	32	RunUseCase	pub			domain/operators	carried-or-changed (see sheet); renamed Run (DOMAIN 28 Nov)
 f4ae3bd802	operators	crates/ryo/crates/operators/src/outbound/matching/interface.rs	9	MatchingPort	pub			domain/operators	carried-or-changed (see sheet)
 f4ae3bd802	query_language	crates/ryo/crates/query_language/src/inbound/use_cases/compile/interface.rs	8	CompileUseCase	pub			domain/ryoql	carried-or-changed (see sheet)
-f4ae3bd802	query_language	crates/ryo/crates/query_language/src/inbound/use_cases/describe/interface.rs	7	DescribeUseCase	pub			domain/ryoql	carried-or-changed (see sheet); renamed Describe (DOMAIN 28 Nov)
+f4ae3bd802	query_language	crates/ryo/crates/query_language/src/inbound/use_cases/describe/interface.rs	7	DescribeUseCase	pub			domain/ryoql	dropped: "crate? delete both."
 f4ae3bd802	query_language	crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/interface.rs	8	TypecheckUseCase	pub			inbound/validate	carried-or-changed (see sheet)
 f4ae3bd802	query_language	crates/ryo/crates/query_language/src/outbound/catalog/interface.rs	7	CatalogPort	pub			domain/ryoql	carried-or-changed (see sheet); removed DOMAIN 28 Nov: ryoql reads relations' Catalog (CheckService<S, C: Catalog>)
 f4ae3bd802	query_language	crates/ryo/crates/query_language/src/outbound/syntax/interface.rs	9	SyntaxPort	pub			domain/ryoql	carried-or-changed (see sheet); renamed Syntax (DOMAIN 28 Nov)
@@ -199,11 +199,11 @@ f4ae3bd802	lang:typescript	crates/ryo/languages/typescript/src/outbound/syntax/i
 2a207464c	benchmark	crates/ryo/crates/benchmark/src/outbound/suite/interface.rs	17	SuitePort	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
 2a207464c	benchmark	crates/ryo/crates/benchmark/src/outbound/worker/interface.rs	7	WorkerPort	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
 2a207464c	benchmark	crates/ryo/crates/benchmark/src/outbound/workspace/interface.rs	31	WorkspacePort	pub			benchmarks	carried (tools/benchmark, unchanged in the rebuild; benchmarks sheet)
-2a207464c	core	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/interface.rs	7	DescribeOperatorUseCase	pub			inbound/describe	carried
-2a207464c	core	crates/ryo/crates/core/src/inbound/use_cases/describe_relation/interface.rs	7	DescribeRelationUseCase	pub			inbound/describe	carried
+2a207464c	core	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/interface.rs	7	DescribeOperatorUseCase	pub			inbound/describe	dropped: "crate? delete both."
+2a207464c	core	crates/ryo/crates/core/src/inbound/use_cases/describe_relation/interface.rs	7	DescribeRelationUseCase	pub			inbound/describe	dropped: "crate? delete both."
 2a207464c	core	crates/ryo/crates/core/src/inbound/use_cases/lint/interface.rs	7	LintUseCase	pub			inbound/lint	carried
-2a207464c	core	crates/ryo/crates/core/src/inbound/use_cases/list_operators/interface.rs	7	ListOperatorsUseCase	pub			inbound/describe	carried
-2a207464c	core	crates/ryo/crates/core/src/inbound/use_cases/list_relations/interface.rs	7	ListRelationsUseCase	pub			inbound/describe	carried
+2a207464c	core	crates/ryo/crates/core/src/inbound/use_cases/list_operators/interface.rs	7	ListOperatorsUseCase	pub			inbound/describe	dropped: "crate? delete both."
+2a207464c	core	crates/ryo/crates/core/src/inbound/use_cases/list_relations/interface.rs	7	ListRelationsUseCase	pub			inbound/describe	dropped: "crate? delete both."
 2a207464c	core	crates/ryo/crates/core/src/inbound/use_cases/validate/interface.rs	8	ValidateUseCase	pub			inbound/validate	carried
 2a207464c	core	crates/ryo/crates/core/src/outbound/corpus/interface.rs	10	CorpusPort	pub			outbound/corpus	carried
 2a207464c	core	crates/ryo/crates/core/src/outbound/language/interface.rs	15	LanguagePort	pub			outbound/language	carried
@@ -243,7 +243,7 @@ f4ae3bd802	lang:typescript	crates/ryo/languages/typescript/src/outbound/syntax/i
 2a207464c	language	crates/ryo/crates/language/src/inbound/use_cases/walk/types.rs	30	FileVisit	pub			outbound/language	carried
 2a207464c	language	crates/ryo/crates/language/src/inbound/use_cases/walk/types.rs	98	WalkEngine	pub			outbound/language	carried
 2a207464c	matching	crates/ryo/crates/matching/src/inbound/use_cases/matching/interface.rs	10	MatchingUseCase	pub			domain/operators	carried
-2a207464c	query_language	crates/ryo/crates/query_language/src/inbound/use_cases/describe/interface.rs	7	DescribeUseCase	pub			domain/ryoql	carried; renamed Describe (DOMAIN 28 Nov)
+2a207464c	query_language	crates/ryo/crates/query_language/src/inbound/use_cases/describe/interface.rs	7	DescribeUseCase	pub			domain/ryoql	dropped: "crate? delete both."
 2a207464c	query_language	crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/interface.rs	9	TypecheckUseCase	pub			inbound/validate	carried
 2a207464c	query_language	crates/ryo/crates/query_language/src/outbound/catalog/interface.rs	7	CatalogPort	pub			domain/ryoql	carried; removed DOMAIN 28 Nov: ryoql reads relations' Catalog (CheckService<S, C: Catalog>)
 2a207464c	query_language	crates/ryo/crates/query_language/src/outbound/syntax/interface.rs	9	SyntaxPort	pub			domain/ryoql	carried; renamed Syntax (DOMAIN 28 Nov)

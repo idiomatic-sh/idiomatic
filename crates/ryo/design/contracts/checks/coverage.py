@@ -111,7 +111,7 @@ for crate in FOLDERS:
     p = os.path.join(ROOT, crate, "moves.tsv")
     for n, raw in enumerate(open(p, encoding="utf-8"), 1):
         line = raw.rstrip("\n")
-        if not line.strip() or line.lstrip("# ").startswith("DRAFT") or line.startswith("source_rev\t"):
+        if not line.strip() or line.lstrip("# ").startswith(("DRAFT", "DROPPED")) or line.startswith("source_rev\t"):
             continue
         c = line.split("\t")
         if len(c) != 6:

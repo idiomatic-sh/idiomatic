@@ -11,6 +11,7 @@ MAY = {"domain": {"domain"}, "outbound": {"domain", "outbound"}, "languages": {"
 crates, imports, fails = {}, {}, 0
 for dirpath, _, files in os.walk(ROOT):
     if "sheet.md" not in files or "/inputs" in dirpath: continue
+    if open(os.path.join(dirpath, "sheet.md"), errors="replace").readline().startswith("DROPPED"): continue  # owner 29 Nov: "crate? delete both."
     rel = os.path.relpath(dirpath, ROOT)
     if rel.startswith(("briefs", "benchmarks", "checks")): continue
     folder = rel.split("/")[0]; name = rel.split("/")[-1]

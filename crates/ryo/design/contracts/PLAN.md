@@ -67,7 +67,7 @@ Decided by the owner in this discussion, and binding on everything below:
 - **The sheet validates; the work order instructs:** "we then need to hit the ground running so when we build we just
   follow insturctions".
 - `symbols` is a crate; the functions live in the operators' domain; the five SDK list and describe calls stay for
-  now; the eight new contracts and three small changes "look good" as a list.
+  now (superseded 29 Nov: "crate? delete both." they go with the describe crate); the eight new contracts and three small changes "look good" as a list.
 - On the plan as it stands here: "ok this is fine."
 
 ## 2. The situation, for someone with no context
@@ -189,6 +189,14 @@ imports those and never another `inbound` crate; `edges` import `inbound` and co
 addition and is NOT yet agreed by the owner. Tools (`benchmark`, `benchmark_contracts`, `profile_tools`) move to the
 top-level `tools/`, unpublished.
 
+Owner, 29 Nov, on `inbound/describe`: "crate? delete both." The crate and the capability go (bead ryo-fmx3.1.13.23.4.131): no
+`idiomatic-sh-ryo-describe`; the SDK's `query::describe`, `operator::{list, describe}`, `relation::{list, describe}` and
+the command line's `ryo operator list|describe` and `ryo relation list|describe` are removed with their tests and
+benches; `inbound` holds `lint` and `validate`. Tastemaker stays on its pinned Ryo release; its `tm explain` and
+`tm list` lose Ryo's listing only when it moves to the new release (owner: "tm explain and tm list can disappear later
+when we move tm onto the latest ryo release"). The folder `inbound/describe/` stays as the record, each file headed
+DROPPED.
+
 ## 5. What is produced
 
 One sheet and one drafted public interface per proposed crate, all on the same template; a sheet for the
@@ -199,7 +207,7 @@ order a builder can follow without making a choice.
 - domain: `table`, `symbols`, `relations`, `operators`, `ryoql`, `plan`, `programs`
 - application: `screen`, `execute`, `project`
 - outbound: `language`, `store`, `cache`, `corpus`, `scheduler`
-- inbound: `lint`, `validate`, `describe`
+- inbound: `lint`, `validate` (`describe` dropped 29 Nov, owner: "crate? delete both.")
 - edges: `sdk`, the command line
 - the nine languages: one sheet, with a line per language where it differs
 - **benchmarks and measurement (sheet 22):** every benchmark we wrote, on main and on the perf tip: the
@@ -722,7 +730,8 @@ paths are under `crates/ryo/crates/` at `2a207464c` unless they start with `crat
   describe_operator}`, `core/src/application/metadata`, ryoql's `describe`; the SDK's `resources/{relation,
   operator, query/describe}`. One product caller: Tastemaker's adapter
   (`crates/tastemaker/crates/core/src/outbound/analysis/adapters/ryo/adapter.rs:161-220`) for `tm explain` and
-  `tm list`. Decided: the five SDK calls stay for now.
+  `tm list`. Decided: the five SDK calls stay for now. Superseded 29 Nov (owner: "crate? delete both."): the crate, the five SDK
+  calls and the four commands go; Tastemaker stays on its pinned Ryo release.
 - The SDK. `crates/ryo/crates/sdk` (6,667 lines; `api.txt` 3,642 lines). Surface fixed by the owner on 24 Nov:
   exactly `Linter::new(languages, pool, cache)` and `Linter::lint(&self, Vec<LintRequest>) ->
   Vec<Result<LintReport, LintError>>`. Compare main's surface (an earlier `Linter::new` with a memory budget).
@@ -1026,8 +1035,8 @@ crates/ryo/crates
 ├── languages                    idiomatic-sh-ryo-{python,typescript,rust,go,html,css,markdown,json,toml}
 ├── inbound                      what the product does
 │   ├── idiomatic-sh-ryo-lint         requests in, reports out
-│   ├── idiomatic-sh-ryo-validate     is this query valid
-│   └── idiomatic-sh-ryo-describe     list and describe operators, relations, the query language
+│   └── idiomatic-sh-ryo-validate     is this query valid
+│       (idiomatic-sh-ryo-describe dropped 29 Nov, owner: "crate? delete both.")
 └── edges
     ├── idiomatic-sh-ryo-sdk
     └── idiomatic-sh-ryo              the command line
@@ -1452,7 +1461,7 @@ pub trait ValidateUseCase: Send + Sync { fn validate(&self, request: ValidateReq
 
 It composes ryoql's `check`, plan's `lower` and `unknown_kind`, with the languages' kind vocabularies handed in.
 
-### 3.18 inbound/describe  [exists]
+### 3.18 inbound/describe  [DROPPED 29 Nov (owner: "crate? delete both."): the crate and the capability go; what follows is the record]
 
 ```rust
 pub trait ListRelationsUseCase    { fn list_relations(&self) -> Result<ListRelationsReport, ListRelationsError>; }
@@ -1473,17 +1482,16 @@ impl Linter {
 }
 query::run(Languages, &WorkerPool, MemoryBudget, RunRequest) -> Result<RunReport, RunError>
 query::validate(&Languages, ValidateRequest) -> Result<ValidateReport, ValidateError>
-query::describe() -> Result<DescribeReport, DescribeError>
-operator::list() -> Result<ListReport, ListError>      operator::describe(DescribeRequest) -> Result<DescribeReport, DescribeError>
-relation::list() -> Result<ListReport, ListError>      relation::describe(Languages, DescribeRequest) -> Result<DescribeReport, DescribeError>
 ```
+
+Owner, 29 Nov: "crate? delete both." `query::describe`, `operator::{list, describe}` and `relation::{list, describe}` are dropped.
 
 It becomes thin: it builds the ports (worker pool, corpus walker, memory probe, store, cache), hands them to the use
 cases, and re-exports their types.
 
 ### 3.20 edges: the command line  [exists]
 
-`ryo operator list|describe`, `ryo query run|validate`, `ryo relation list|describe`. Each builds its ports, calls one
+`ryo query run|validate` (`ryo operator list|describe` and `ryo relation list|describe` dropped 29 Nov, owner: "crate? delete both."). Each builds its ports, calls one
 inbound use case and renders. Five of the six build `core` use cases themselves today; `query run` goes through the
 SDK and moves onto `inbound/lint`.
 
@@ -1595,6 +1603,10 @@ part of the work, not of this draft.
   build the same core use cases themselves, so one thing has two paths today. In the tree both edges call the
   `describe` use cases. They follow the owner's resource-then-verb rule; whether five functions become fewer is his.
 - "ok whatever fine for now": the five SDK list and describe calls stay as they are for now.
+- Owner, 29 Nov, asked whether to delete the describe crate and keep the commands, or delete both: "crate? delete both."
+  The crate, the five SDK calls and the four commands go (bead ryo-fmx3.1.13.23.4.131). Then: "tm explain and tm list
+  can disappear later when we move tm onto the latest ryo release": Tastemaker stays on its pinned Ryo release, and no
+  work order of this rebuild edits crates/tastemaker.
 - "but ok this plan, how can we implement it?" ANSWER GIVEN: five steps (one brief; seven scopers at once drafting
   the 21 sheets; one scope review; the ledger and index; the owner reads from `table`). It can run inside plan mode
   (each scoper writes its sheets into its own plan file under ~/.claude/plans/, gathered by me, moved to the evidence

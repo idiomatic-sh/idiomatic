@@ -89,6 +89,7 @@ lines = []
 for dirpath, _, files in sorted(os.walk(ROOT)):
     if "api.txt" not in files or "/inputs" in dirpath: continue
     p = os.path.join(dirpath, "api.txt")
+    if open(p, errors="replace").readline().startswith("DROPPED"): continue  # owner 29 Nov: "crate? delete both."
     lines += check(p, os.path.relpath(p, ROOT))
 for l in lines: print(l)
 print(f"check-plain: {len(lines)} lines with a bare primitive or an Option", file=sys.stderr)

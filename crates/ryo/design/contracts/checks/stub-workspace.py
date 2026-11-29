@@ -36,7 +36,7 @@ LOCK = os.environ.get("STUB_LOCK")  # crates/ryo/Cargo.lock at 2a207464c, copied
 FOLDERS = ["domain/table", "domain/tree", "domain/symbols", "domain/relations", "domain/operators", "domain/ryoql",
            "domain/plan", "domain/programs", "outbound/scheduler", "outbound/store", "outbound/cache",
            "outbound/language", "outbound/corpus", "application/screen", "application/execute", "application/project",
-           "inbound/lint", "inbound/validate", "inbound/describe", "edges/sdk", "edges/cli", "languages"]
+           "inbound/lint", "inbound/validate", "edges/sdk", "edges/cli", "languages"]  # inbound/describe dropped 29 Nov (owner: "crate? delete both.")
 LANGUAGES = ["css", "go", "html", "json", "markdown", "python", "rust", "toml", "typescript"]
 # crates/ryo/Cargo.toml [workspace.dependencies] at 2a207464c (tracing-subscriber pinned to its Cargo.lock version)
 EXTERNAL = {"rayon": '"=1.12.0"', "blake3": '"=1.8.6"', "hashbrown": '"=0.17.1"', "rustc-hash": '"=2.1.3"',
@@ -954,16 +954,11 @@ fn lint<T: ryo_lint::inbound::use_cases::lint::interface::LintUseCase>() {}
 fn load<T: ryo_programs::Load + 'static>() {}
 fn lower<T: ryo_plan::Lower + 'static>() {}
 fn check<T: ryo_ryoql::Check + 'static>() {}
-fn describe<T: ryo_ryoql::Describe>() {}
 fn scan<T: ryo_execute::inbound::use_cases::scan::interface::ScanUseCase<Store = Store>>() {}
 fn tables<T: ryo_table::Tables>() {}
 fn factory<T: ryo_table::StoreFactory<Store = Store> + Clone + Send + Sync>() {}
 fn operators<T: ryo_operators::OperatorCatalog + Send + Sync + 'static>() {}
 fn shared<T: Send + Sync>() {}
-fn describe_operator<T: ryo_describe::inbound::use_cases::describe_operator::interface::DescribeOperatorUseCase>() {}
-fn describe_relation<T: ryo_describe::inbound::use_cases::describe_relation::interface::DescribeRelationUseCase>() {}
-fn list_operators<T: ryo_describe::inbound::use_cases::list_operators::interface::ListOperatorsUseCase>() {}
-fn list_relations<T: ryo_describe::inbound::use_cases::list_relations::interface::ListRelationsUseCase>() {}
 fn validate<T: ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase>() {}
 // the edge's wiring: the factory handed to the two use cases that open worker stores, at `new`
 fn wire(screen: ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl, languages: std::sync::Arc<dyn ryo_language::LanguagePort>,
@@ -1002,7 +997,6 @@ fn the_composition_type_checks() {
     load::<Ld>();
     lower::<Lw>();
     check::<Ck>();
-    describe::<ryo_ryoql::DescribeService<Syn>>();
     scan::<Ex>();
     tables::<Store>();
     factory::<Stores>();
@@ -1010,15 +1004,10 @@ fn the_composition_type_checks() {
     shared::<Lint>();
     shared::<Ex>();
     shared::<Cf>();
-    describe_operator::<ryo_describe::inbound::use_cases::describe_operator::use_case::DescribeOperatorUseCaseImpl>();
-    describe_relation::<ryo_describe::inbound::use_cases::describe_relation::use_case::DescribeRelationUseCaseImpl>();
-    list_operators::<ryo_describe::inbound::use_cases::list_operators::use_case::ListOperatorsUseCaseImpl>();
-    list_relations::<ryo_describe::inbound::use_cases::list_relations::use_case::ListRelationsUseCaseImpl>();
     validate::<ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl>();
     let _load_port = ryo_lint::outbound::load::factory::programs::<Ld>;
     let _check_port = ryo_validate::outbound::check::factory::ryoql::<Ck>;
     let _judge_port = ryo_validate::outbound::judge::factory::plan::<Lw>;
-    let _operator_port = ryo_describe::outbound::operator_catalog::factory::operators::<ryo_operators::OperatorCatalogService>;
     let _new = Lint::new;
     // SURFACE 28 Nov (bead .115): lint declares the cache, corpus and path-globs ports; the edge wraps the adapter crates'
     // use cases with lint's factories

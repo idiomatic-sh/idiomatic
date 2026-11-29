@@ -1,4 +1,5 @@
 # domain/relations
+DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `Description::summary` and `Holds` go (describe's relation listing was their one reader), and each relation item's `summary()` constant with them. Sections below that name them are the record.
 STATUS: drafted (28 Nov 2026; reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.5.
 Domain pattern (28 Nov): the crate is four concepts behind interfaces (`catalog/` with `Catalog` and its collection of 80 items, `description/` with `Description`, `terms/` with `Terms`, `cells/` with `Cells`) and one contract (`row_writer/` with `RowWriter`), the 43 free functions becoming those interfaces' methods on unit services (section 5g; bead ryo-fmx3.1.13.23.4.107 phase B).
 Revised after review.md (28 Nov): the per-file `Symbol`, `NO_SYMBOL` and `TextHash` stay here and `NameText` goes to the table (B2), the shared names other sheets use are defined here (B1: `RelationName`, `LanguageName`, `KindWord`, `KindVocabulary`, `KindVocabularies`, the host declaration), the 80-relation generated family is listed as one item, decision 3 keeps the wrapper ports, the typed cells and the cross-file name wait on the table spike, and section 7 is re-checked against perf-gains.tsv with the aim-3 list.
@@ -702,8 +703,8 @@ cross-file name stays here with the typed cells (decision 2, made). Nothing is h
 - The link between perf gains 31, 44, 39, 3 and specific commits here is by date and subject, not by reading
   `engine/STATE.md`.
 - Whether the SDK's re-export of `NodeExtent`, `RelationSize`, `FactColumn` (tip only) has a user in the language
-  crates.
-- Build 133: not read for this crate (CONTRACT-SHEETS.md says the crate is the same there).
+  crates. FACT 29 Nov: in `crates/ryo/languages/` at 2a207464c `NodeExtent` and `RelationSize` have no user; `FactColumn` is named in 9 files (`git grep -lw`). [changed: FACT 29 Nov]
+- Build 133: not read for this crate (CONTRACT-SHEETS.md says the crate is the same there). FACT 29 Nov: `git diff --stat f0219b3b3 2a207464c -- crates/ryo/crates/relations` is 6 files, +8 -169: build 133 still has `is_declaring` and `capability_relation` with their tests, which the tip deleted and decision 4 restores from main; nothing else differs. [changed: FACT 29 Nov]
 - Doctest counts are fence counts halved, not a run of `cargo test --doc`.
 - No `tm check` on a skeleton of the drafted listing (the scoper's step); no check script exists yet.
 - **Cross-sheet, from this revision:** needs inbound/lint, inbound/describe, edges/sdk: `ryo_language::LanguageName`

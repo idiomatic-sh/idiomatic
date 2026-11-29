@@ -1,4 +1,5 @@
 # ryoql: one page
+DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the `describe/` concept (`Describe`, `DescribeService`, `DescribeReport`, `DescribeError`) and the grammar description (`Syntax::grammar`, `Grammar`, `Production`, `ProductionForm`, `ProductionName`) go, with the describe test and scenario; the crate-private GRAMMAR rows stay for grammar-lists-every-parser and the examples test. Sections below that name them are the record.
 
 **What it does.** Reads RyoQL, the language rules are written in: turns query text into a checked program, or a
 refusal a person can read with its place in the text. It runs the front checks (syntax, names, links, declarations,

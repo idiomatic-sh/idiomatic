@@ -1,4 +1,5 @@
 # relations: one page
+DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `Description::summary` and `Holds` go (describe's relation listing was their one reader), and each relation item's `summary()` constant with them. Sections below that name them are the record.
 
 **What it does.** The catalog of tables: which relations exist (80 of them), their columns, what each column holds,
 and how each relation's rows come about. Pure data and compile-time code; it runs nothing.

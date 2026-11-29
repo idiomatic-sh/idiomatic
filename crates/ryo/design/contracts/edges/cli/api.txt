@@ -10,6 +10,8 @@
 # checked by grep against every other api.txt on 28 Nov: none is defined elsewhere.
 # The draft follows main's cli spec 0.13.0: the owner removed the `commands` bench there ("owner, option 1", spec
 # CHANGELOG); the tip still carries it under 0.12.3. Sheet section 8.
+# DROPPED 29 Nov (owner: "crate? delete both."): the operator and relation commands and their four describe remedies go
+# (27 private lines, under NO LONGER PUBLIC); two commands remain, `query run|validate`. There was no `query describe` command.
 # Owns: one `ryo` command line turned into one call of an inbound use case, its answer printed in the chosen format.
 # No other crate may import ryo_cli (Tastemaker rule import-directions forbids `ryo_cli::*`); its public items exist for
 # its own binary and its own integration tests.
@@ -57,9 +59,7 @@ pub fn ryo_cli::resources::run(ryo_language::RootPath, ryo_scheduler::WorkerCoun
 #            RunRequest, RunReport, Heading, Row, RowLimit, Slot, Cell, Unread, LintError, MemoryBudget}   inbound/lint
 # ryo_validate::{inbound::use_cases::validate::{interface::ValidateUseCase, use_case::{ValidateUseCaseImpl, ValidatePorts}}, CheckPort, JudgePort,
 #               outbound::{check::factory::ryoql, judge::factory::plan}, ValidateRequest, ValidateReport, ValidateError}   inbound/validate
-# ryo_describe::{inbound::use_cases::{list_relations, describe_relation, list_operators, describe_operator}::*, OperatorCatalogPort,
-#               outbound::operator_catalog::factory::operators, requests, reports and errors}   inbound/describe
-# ryo_language::{LanguagePort, outbound::language::factory::linked}; ryo_operators::OperatorCatalogService   composed by query validate and the operator commands
+# ryo_language::{LanguagePort, outbound::language::factory::linked}; ryo_operators::OperatorCatalogService   composed by query validate
 # ryo_programs::LoadService; ryo_ryoql::{CheckService, ParseService, SyntaxService}; ryo_relations::CatalogService (unit value);
 # ryo_plan::LowerService; ryo_operators::{PrepareService, RunService, CompareService}   (DOMAIN 28 Nov: the domain pattern's `<Dir>Service`s,
 #   each `new()` but relations' unit `CatalogService`; was `*UseCaseImpl`, `syntax::winnow`, `catalog::language`)
@@ -70,33 +70,43 @@ pub fn ryo_cli::resources::run(ryo_language::RootPath, ryo_scheduler::WorkerCoun
 # the nine languages' `linked() -> ryo_language::LanguageConnection`          languages sheet (drafted)
 
 # NO LONGER PUBLIC
+# DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `ryo operator list|describe` and `ryo relation list|describe` go, these private lines with them:
+pub mod ryo_cli::resources::operator  -- dropped: "crate? delete both."
+pub mod ryo_cli::resources::operator::describe  -- dropped: "crate? delete both."
+pub mod ryo_cli::resources::operator::describe::command  -- dropped: "crate? delete both."
+pub mod ryo_cli::resources::operator::list  -- dropped: "crate? delete both."
+pub mod ryo_cli::resources::operator::list::command  -- dropped: "crate? delete both."
+pub mod ryo_cli::resources::relation  -- dropped: "crate? delete both."
+pub mod ryo_cli::resources::relation::describe  -- dropped: "crate? delete both."
+pub mod ryo_cli::resources::relation::describe::command  -- dropped: "crate? delete both."
+pub mod ryo_cli::resources::relation::list  -- dropped: "crate? delete both."
+pub mod ryo_cli::resources::relation::list::command  -- dropped: "crate? delete both."
+pub enum ryo_cli::resources::operator::OperatorCommand  -- dropped: "crate? delete both."
+pub ryo_cli::resources::operator::OperatorCommand::Describe(ryo_cli::resources::operator::describe::command::DescribeArguments)  -- dropped: "crate? delete both."
+pub ryo_cli::resources::operator::OperatorCommand::List(ryo_cli::resources::operator::list::command::ListArguments)  -- dropped: "crate? delete both."
+pub fn ryo_cli::resources::operator::run(ryo_cli::resources::operator::OperatorCommand, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- dropped: "crate? delete both."
+pub struct ryo_cli::resources::operator::describe::command::DescribeArguments  -- dropped: "crate? delete both."
+pub fn ryo_cli::resources::operator::describe::command::run(ryo_cli::resources::operator::describe::command::DescribeArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- dropped: "crate? delete both."
+pub struct ryo_cli::resources::operator::list::command::ListArguments  -- dropped: "crate? delete both."
+pub fn ryo_cli::resources::operator::list::command::run(ryo_cli::resources::operator::list::command::ListArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- dropped: "crate? delete both."
+pub enum ryo_cli::resources::relation::RelationCommand  -- dropped: "crate? delete both."
+pub ryo_cli::resources::relation::RelationCommand::Describe(ryo_cli::resources::relation::describe::command::DescribeArguments)  -- dropped: "crate? delete both."
+pub ryo_cli::resources::relation::RelationCommand::List(ryo_cli::resources::relation::list::command::ListArguments)  -- dropped: "crate? delete both."
+pub fn ryo_cli::resources::relation::run(ryo_cli::resources::relation::RelationCommand, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- dropped: "crate? delete both."
+pub struct ryo_cli::resources::relation::describe::command::DescribeArguments  -- dropped: "crate? delete both."
+pub fn ryo_cli::resources::relation::describe::command::run(ryo_cli::resources::relation::describe::command::DescribeArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- dropped: "crate? delete both."
+pub struct ryo_cli::resources::relation::list::command::ListArguments  -- dropped: "crate? delete both."
+pub fn ryo_cli::resources::relation::list::command::run(ryo_cli::resources::relation::list::command::ListArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- dropped: "crate? delete both."
+impl ryo_cli::outcome::remedy::Remedy for ryo_describe::{ListRelationsError, DescribeRelationError, ListOperatorsError, DescribeOperatorError}  -- dropped: "crate? delete both."
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 pub fn ryo_cli::resources::edge_at(ryo_language::RootPath, ryo_language::RootPath, ryo_scheduler::WorkerCount, ryo_cli::output::Format) -> ryo_cli::edge::Edge  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: the root paths are the language contract's `RootPath` (moved from ryo_language::inbound::use_cases::project::types), the machine's thread count is the scheduler's `WorkerCount` in place of values' `MachineWorkers` (scheduler sheet)]
 pub mod ryo_cli::edge  -- SURFACE private: a module of private items only  [perf]
 pub struct ryo_cli::edge::Edge { pub start: ryo_language::RootPath, pub here: ryo_language::RootPath, pub store: ryo_cache::CacheDirectory, pub skipped: ryo_corpus::SkippedDirectories, pub format: ryo_cli::output::Format, pub machine: ryo_scheduler::WorkerCount }  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [changed: TM 28 Nov no-bare-text: was `pub store: Box<str>`; changed: `skipped` is the corpus' `SkippedDirectories` (moved from core::outbound::corpus), `machine` the scheduler's `WorkerCount`, the roots the language contract's `RootPath`; main's `build: BuildIdentity` and `store: CacheDirectory` stay gone as at the tip]
-pub mod ryo_cli::resources::operator  -- SURFACE private: a module of private items only  [perf]
-pub mod ryo_cli::resources::operator::describe  -- SURFACE private: a module of private items only  [perf]
-pub mod ryo_cli::resources::operator::describe::command  -- SURFACE private: a module of private items only  [perf]
-pub mod ryo_cli::resources::operator::list  -- SURFACE private: a module of private items only  [perf]
-pub mod ryo_cli::resources::operator::list::command  -- SURFACE private: a module of private items only  [perf]
 pub mod ryo_cli::resources::query  -- SURFACE private: a module of private items only  [perf]
 pub mod ryo_cli::resources::query::run  -- SURFACE private: a module of private items only  [perf]
 pub mod ryo_cli::resources::query::run::command  -- SURFACE private: a module of private items only  [perf]
 pub mod ryo_cli::resources::query::validate  -- SURFACE private: a module of private items only  [perf]
 pub mod ryo_cli::resources::query::validate::command  -- SURFACE private: a module of private items only  [perf]
-pub mod ryo_cli::resources::relation  -- SURFACE private: a module of private items only  [perf]
-pub mod ryo_cli::resources::relation::describe  -- SURFACE private: a module of private items only  [perf]
-pub mod ryo_cli::resources::relation::describe::command  -- SURFACE private: a module of private items only  [perf]
-pub mod ryo_cli::resources::relation::list  -- SURFACE private: a module of private items only  [perf]
-pub mod ryo_cli::resources::relation::list::command  -- SURFACE private: a module of private items only  [perf]
-pub enum ryo_cli::resources::operator::OperatorCommand  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
-pub ryo_cli::resources::operator::OperatorCommand::Describe(ryo_cli::resources::operator::describe::command::DescribeArguments)  -- SURFACE private: with its OperatorCommand  [perf]
-pub ryo_cli::resources::operator::OperatorCommand::List(ryo_cli::resources::operator::list::command::ListArguments)  -- SURFACE private: with its OperatorCommand  [perf]
-pub fn ryo_cli::resources::operator::run(ryo_cli::resources::operator::OperatorCommand, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
-pub struct ryo_cli::resources::operator::describe::command::DescribeArguments  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
-pub fn ryo_cli::resources::operator::describe::command::run(ryo_cli::resources::operator::describe::command::DescribeArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
-pub struct ryo_cli::resources::operator::list::command::ListArguments  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
-pub fn ryo_cli::resources::operator::list::command::run(ryo_cli::resources::operator::list::command::ListArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
 pub enum ryo_cli::resources::query::QueryCommand  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
 pub ryo_cli::resources::query::QueryCommand::Run(ryo_cli::resources::query::run::command::RunArguments)  -- SURFACE private: with its QueryCommand  [perf]
 pub ryo_cli::resources::query::QueryCommand::Validate(ryo_cli::resources::query::validate::command::ValidateArguments)  -- SURFACE private: with its QueryCommand  [perf]
@@ -105,14 +115,6 @@ pub struct ryo_cli::resources::query::run::command::RunArguments  -- SURFACE pri
 pub fn ryo_cli::resources::query::run::command::run(ryo_cli::resources::query::run::command::RunArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: calls inbound/lint's `LintUseCase::rows` over a `LintUseCaseImpl` the command composes (decisions 1 and 2) in place of `ryo_sdk::query::run`; the command builds `ryo_lint::RunRequest` from its arguments and prints the `RunReport` it gets back, shaping nothing (review B8); an `Unrunnable` rule is worded by asking inbound/validate, as the SDK does (review B); ADV: the `Unrunnable` id is the query's place from 1, so the command keeps the queries to hand validate the one refused; the composition uses `ryo_cache::discard()`, one `Arc::new(ryo_scheduler::rayon(workers))` shared by lint and project, and `Stores::new()` with `move |active| stores.worker(active)` (sheet section 5); `--limit`'s default is `ryo_lint::RowLimit::DEFAULT.0` (20, a `usize` field) in place of core's constant; signature unchanged]
 pub struct ryo_cli::resources::query::validate::command::ValidateArguments  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
 pub fn ryo_cli::resources::query::validate::command::run(ryo_cli::resources::query::validate::command::ValidateArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
-pub enum ryo_cli::resources::relation::RelationCommand  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
-pub ryo_cli::resources::relation::RelationCommand::Describe(ryo_cli::resources::relation::describe::command::DescribeArguments)  -- SURFACE private: with its RelationCommand  [perf]
-pub ryo_cli::resources::relation::RelationCommand::List(ryo_cli::resources::relation::list::command::ListArguments)  -- SURFACE private: with its RelationCommand  [perf]
-pub fn ryo_cli::resources::relation::run(ryo_cli::resources::relation::RelationCommand, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
-pub struct ryo_cli::resources::relation::describe::command::DescribeArguments  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
-pub fn ryo_cli::resources::relation::describe::command::run(ryo_cli::resources::relation::describe::command::DescribeArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
-pub struct ryo_cli::resources::relation::list::command::ListArguments  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
-pub fn ryo_cli::resources::relation::list::command::run(ryo_cli::resources::relation::list::command::ListArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
 pub mod ryo_cli::outcome  -- SURFACE private: a module of private items only  [perf]
 pub mod ryo_cli::outcome::remedy  -- SURFACE private: a module of private items only  [perf]
 pub enum ryo_cli::outcome::Outcome  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
@@ -131,7 +133,6 @@ pub fn ryo_cli::outcome::remedy::Remedy::next(&self) -> ryo_cli::outcome::remedy
 pub struct ryo_cli::outcome::remedy::RemedyText(pub String)  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [new: TM 28 Nov no-bare-text: what to fix, or the command to run next, as the remedy line prints it]
 impl ryo_cli::outcome::remedy::Remedy for ryo_lint::LintError  -- SURFACE private: an impl on a private type  [changed: one impl for inbound/lint's one `LintError`, in place of the tip's two (core's dead `LintError` and the SDK's `query::RunError`); ADV: `LintError` is `#[non_exhaustive]`, so the match keeps one `_ => Next::Report` arm as the tip's `RunError` impl does (sheet decision 6)]
 impl ryo_cli::outcome::remedy::Remedy for ryo_validate::ValidateError  -- SURFACE private: an impl on a private type  [changed: core's `ValidateError` -> inbound/validate's]
-impl ryo_cli::outcome::remedy::Remedy for ryo_describe::{ListRelationsError, DescribeRelationError, ListOperatorsError, DescribeOperatorError}  -- SURFACE private: an impl on a private type  [changed: core's four -> inbound/describe's]
 impl ryo_cli::outcome::remedy::Remedy for tracing::subscriber::SetGlobalDefaultError  -- SURFACE private: an impl on a private type  [perf]
 pub mod ryo_cli::output  -- SURFACE private: a module of private items only  [perf]
 pub mod ryo_cli::output::dry_run  -- SURFACE private: a module of private items only  [perf]

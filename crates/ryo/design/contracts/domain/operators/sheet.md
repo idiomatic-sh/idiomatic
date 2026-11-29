@@ -1,4 +1,5 @@
 # domain/operators
+DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `OperatorCatalog::describe`, `OperatorDescription`, `Purpose`, `FieldDescription`, `FieldName`, `FieldRequirement`, `OptionLine`, `Example` and each OperatorsItem's `describe` go (their readers were describe and ryoql's grammar description); `operators`, `shape`, `name`, `word`, `find` stay. Sections below that name them are the record.
 STATUS: drafted (28 Nov 2026; bead ryo-fmx3.1.13.23.4.6; reviewed, not agreed)
 Domain pattern (28 Nov): four concepts behind interfaces (`Prepare`, `Run`, `OperatorCatalog`, `Compare`) with their `<Dir>Service`s, `OperatorCall::name` and `OperatorName::{word, find}` moved onto `OperatorCatalog`, five values, every file named by primitive (sections 5u, 5t).
 Revised after review.md (28 Nov): defines `StepNumber`, `Purpose` and the description types (B1), drops `FixedWords` and names `TextId` (B2), keeps `OperatorName::Join` as a written name, closes `FileBuffers`' internals behind `run` (C), adds the ledger fates (D), re-checks section 7 row by row against perf-gains.tsv and adds the aim-3 list.

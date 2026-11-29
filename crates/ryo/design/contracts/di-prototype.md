@@ -2,9 +2,9 @@
 
 STATUS: 28 Nov 2026, bead ryo-fmx3.1.13.23.4.113; not reviewed. Workspace `/workspaces/idiomatic-target/ryo-di-prototype/`, source kept in
 `di-prototype/`. Owner: DI "makes testing so much easier"; storage swappable (rows -> columns) without changing a contract.
-**Evidence level: COMPILE ONLY.** `cargo check -D warnings` passes on all four crates with every test target. The tests
-and the benchmark were **NOT RUN**: the shell guard allows a test run only for a package a branch changes, and builds
-only in integration trees. The PM is asking the owner whether to allow them; the commands are in section 6.
+**Evidence level: TESTS RUN, TIMING NOT RUN** (29 Nov 2026, bead ryo-fmx3.1.13.23.4.123). `cargo check -D warnings` passes on all
+four crates with every test target, and all 5 tests pass (section 6, "Test results"). The A vs C timing was **NOT RUN**: the shell
+guard refuses `cargo run` outside an integration tree (section 6).
 
 ## 1. The answer, in five lines
 1. Yes, DI suits Rust crates. It is the same idea as Python's `__init__(self, client)`: the clients go in at `new`, and methods take only the file.
@@ -82,7 +82,7 @@ per-worker rule is checked by the compiler, not by convention.
 | the swap | the type at the `new` call | 1 line in the edge's `Env` impl | the `Box::new(..)` at the edge |
 | contract work | none | none | a second, object-safe trait set plus a blanket bridge (`DynTable` erased, `finish(self: Box<Self>)`, `into_any`) |
 | per-cell read | inlined, no call | as A (monomorphised) | 1 indirect call; per table, 1 `Box` and 1 downcast |
-| runtime, 10M cell reads A vs C | **NOT RUN** (`edge/src/bin/bench.rs`) | | |
+| runtime, 10M cell reads A vs C | **NOT RUN**: guard refuses `cargo run` for a builder (section 6) (`edge/src/bin/bench.rs`) | | |
 
 C's per-cell cost is already measured here: the table spike priced `dyn TableRead` at about 5 instructions per `cell`/`at`, **+0.28% on
 fastapi, +0.67% on dagster** (`domain/table/spike.md`, "Planted bug"), over the gate's +0.2% bar: C fails the gate for `Tables`.
@@ -133,7 +133,30 @@ Proposed text for PATTERN.md section 1, line 3 (replacing it; not applied):
 > boundary is crossed at most once per file, or where the type is unknown at build time. Tests inject a fixture of the same
 > interface; a crate never depends on an implementation of its own collaborators, not even as a dev-dependency.
 
-Commands not run (the guard requires the owner's go): from `/workspaces/idiomatic-target/ryo-di-prototype`,
+**Test results (29 Nov 2026, bead ryo-fmx3.1.13.23.4.123).** Run the builder's way: a worktree of `/workspaces/idiomatic-public-benchmark`
+on the local branch `claude/di-prototype` from `origin/claude/ryo-consolidation`, with the prototype as its own Cargo workspace in
+`scratch/di-prototype/` (no product crate touched), committed locally (089136e324, never pushed). Each package ran as
+`RUSTFLAGS="-D warnings" flock /workspaces/.cargo-build.lock cargo test -p <pkg> --target-dir /workspaces/idiomatic-target/idiomatic-di-prototype`.
+Afterwards the worktree, the branch and the target dir were removed.
+
+| package | test | result |
+|---|---|---|
+| execute | `a_generic::tests::scan_writes_one_row_per_match_through_the_injected_store` | pass |
+| execute | `b_env::tests::scan_writes_one_row_per_match_through_the_injected_store` | pass |
+| execute | `c_dyn::tests::scan_writes_one_row_per_match_through_the_injected_store` | pass |
+| edge | `tests::every_shape_and_every_store_finds_the_same_rows_on_four_workers` | pass |
+| store | doctest `RowStore (line 27)`, compile_fail (a `RowStore` moved into a spawned thread does not compile) | pass |
+| table | no tests | n/a |
+
+**Timing: NOT RUN, refused by the guard.** `flock /workspaces/.cargo-build.lock flock /workspaces/.cargo-build-2.lock cargo run --release -p edge --bin bench --target-dir /workspaces/idiomatic-target/idiomatic-di-prototype`
+was blocked by `builder_check` in `/workspaces/ryo-hooks/.claude/hooks/guard_shell.py`. Outside an integration tree (a branch matching
+`claude/(checkpoint-N|fused-integration|int-batch|ryo-consolidation)` or a `/workspaces/ryo-perf-*` path), a builder may run only three cargo commands:
+`cargo check` into the check target, `cargo test`/`nextest run` of one changed package, and `cargo bench ... -- verify-cases|verify-reference-cases`.
+Every other verb, `run` included, returns BUILDERS_AUTHOR ("Builders author; the integrator compiles"). A timing bench (`-- measure` etc.) is the
+integrator's too. Nothing was renamed or rerouted to get around it. To get the A vs C figure (median of 5; `bench.rs` currently prints best of 7),
+the command above has to run in an integration tree, or the owner has to allow it.
+
+Commands as first written (superseded by the results above): from `/workspaces/idiomatic-target/ryo-di-prototype`,
 `RUSTFLAGS="-D warnings" flock /workspaces/.cargo-build.lock cargo test -p execute --target-dir /workspaces/idiomatic-check-target/ryo-di-prototype`
 (then the same for `-p edge`, and `-p store` for the `compile_fail` doctest), and
 `flock /workspaces/.cargo-build.lock flock /workspaces/.cargo-build-2.lock cargo run --release -p edge --bin bench --target-dir /workspaces/idiomatic-check-target/ryo-di-prototype`.

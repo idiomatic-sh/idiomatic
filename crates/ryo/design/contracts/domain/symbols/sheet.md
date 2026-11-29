@@ -521,7 +521,7 @@ CROSSED: per cell
   `X/check_session.rs:845`); whether per-file work is spread over several `Run`s, and so whether "every worker
   prepares every program again (1.637 s against 0.351 s)" (plan §8.2) describes the tip, was not traced. The figure
   is the plan's, not re-measured.
-- Whether anything on the tip still compares main's `Name` by hash; whether `check_spellings` survives.
+- Whether anything on the tip still compares main's `Name` by hash; whether `check_spellings` survives. FACT 29 Nov: `check_spellings` survives only inside `execution_domain/src/domain/spelling/` (service and test; `git grep -lw` at 2a207464c), which is left behind (domain/programs work order; owner question UNKNOWNS.md U-OWN-03). [changed: FACT 29 Nov]
 - The caller counts in section 3 are `git grep` line counts, not call graphs; `.texts` is not separated from other
   structs' fields named `texts`.
 - Perf rows 13, 21, 22, 39 are quoted from the plan and `perf-history.md`; no measurement was taken. The cost of

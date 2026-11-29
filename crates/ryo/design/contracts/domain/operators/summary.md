@@ -1,4 +1,5 @@
 # operators: one page
+DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `OperatorCatalog::describe`, `OperatorDescription`, `Purpose`, `FieldDescription`, `FieldName`, `FieldRequirement`, `OptionLine`, `Example` and each OperatorsItem's `describe` go (their readers were describe and ryoql's grammar description); `operators`, `shape`, `name`, `word`, `find` stay. Sections below that name them are the record.
 
 **What it does.** Says what every query operator means (its name, arguments, output columns and the code that computes
 it), turns a rule's program into a prepared plan once, and runs that plan's steps on one file when asked.

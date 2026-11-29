@@ -893,7 +893,7 @@ CROSSED: per file
   and project both call (project decision 8)]
 - **The tip's `Clock` timings** (`prepare`, `read_parse`, `screen`, `evaluate`, ...) are dropped from the contract on the claim
   that only `node_runs` and `nodes_made` are read outside the executor (found in `entry.rs:404-405` and the two benchmark
-  files); other readers of `Clock` under `bench-hooks` were not searched.
+  files); other readers of `Clock` under `bench-hooks` were not searched. FACT 29 Nov: no reader of the executor's `Clock` exists outside `crates/executor` at 2a207464c (`git grep -w Clock`: the command line's `cli/src/timings.rs:178` and the harness's `benchmark/src/application/measurement/phases.rs:11` are their own structs of that name). [changed: FACT 29 Nov: was "other readers ... were not searched"]
 - **Checks.** `check-quotes.py` and `check-types.py` were run over the folder after this revision (counts in the final
   report); no type of this listing is defined twice. The revision added no quote.
 - **Tastemaker** entries for the new crate (`crate-execute`, `nu-hex-execute`, a `fact-reads-through-lookup` like main's lines

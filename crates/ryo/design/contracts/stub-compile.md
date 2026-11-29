@@ -1,5 +1,10 @@
 # The drafted contracts, compiled together (bead ryo-fmx3.1.13.23.4.110)
 
+Re-run 29 Nov after the describe drop (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): 21 listings, 29 crates
+(no idiomatic-sh-ryo-describe; drop `-p idiomatic-sh-ryo-describe` from the command below), 836 definitions, 122 impls;
+cold `cargo check --all-targets` with `-D warnings`: **0 errors, 0 warnings**. The composition probe no longer asserts the
+four describe use cases, ryoql's `DescribeService` or the operator-catalog port factory.
+
 STATUS: done 28 Nov 2026. The 22 listings, written out as 30 Rust crates, type-check together with
 `-D warnings`: **0 errors, 0 warnings**. Getting there took 22 defects in 14 classes, each fixed in the sheets and tagged
 `[changed: STUB 28 Nov: ..]` (61 api.txt lines, plus section 5 and summary lines where they quote the code). The bead's

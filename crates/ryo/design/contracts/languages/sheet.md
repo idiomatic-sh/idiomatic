@@ -506,7 +506,7 @@ the work order do not carry empty files. **My pick:** yes, listed `left-behind` 
   relation names in python's `fills!` (49); manifest relations were excluded by path.
 - Whether the four manifest cases python lost (7dac50ba0e) test behaviour the walk's notes now give.
 - Asymptote locks that may key on the deleted provider benches; the benchmarks sheet's question.
-- Whether python's `settings` dir (43 lines) holds public items (only `settings.rs` was counted).
+- Whether python's `settings` dir (43 lines) holds public items (only `settings.rs` was counted). FACT 29 Nov: the dir holds one file, `languages/python/src/settings/constants.rs`, beside `settings.rs` (`git ls-tree` at 2a207464c); its 10 items are all `pub(super) const` (parse configuration identities), so no public item. [changed: FACT 29 Nov]
 - What `ryo_language` must re-export: enumerated on its listing (37 lines, the 80-relation family as one), from the
   names this listing and the nine languages' imports use; whether the nine name anything else of the SDK's 195
   re-exports was not checked line by line.

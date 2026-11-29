@@ -14,6 +14,9 @@ words, entry N for sheet decision N. This script
 - fails when a `BLOCKED ON OWNER` line of a brief.md, moves.tsv or tests.tsv cites no `DECISIONS.md <crate>.<N>`, cites
   a number that does not exist, cites a decision that is no longer open, or cites another crate's decision without naming
   that crate's folder; a `DECIDED: DECISIONS.md <crate>.<N>` line must cite one that exists and is not open.
+A dropped crate (its sheet.md starts `DROPPED`: inbound/describe, owner 29 Nov: "crate? delete both.") keeps its number,
+so no later number moves; its DECISIONS.md section is one line, its decisions count in no state, its START.md row is gone,
+and its own BLOCKED/DECIDED lines are not checked (a citation of its number fails).
 Prints nothing when all agree."""
 import os, re, sys
 
@@ -23,6 +26,7 @@ FOLDERS = ["domain/table", "domain/tree", "domain/symbols", "domain/relations", 
            "outbound/language", "outbound/store", "outbound/cache", "outbound/corpus", "outbound/scheduler",
            "inbound/lint", "inbound/validate", "inbound/describe", "edges/sdk", "edges/cli", "languages", "benchmarks"]
 ITEM = re.compile(r"^(?:\*\*)?(\d+)\.\s")
+DROPPED = {c for c in FOLDERS if open(os.path.join(ROOT, c, "sheet.md"), encoding="utf-8").readline().startswith("DROPPED")}
 fails = []
 
 
@@ -64,6 +68,10 @@ def state(ls):
 
 counts, sections, states = {}, [], {}
 for i, crate in enumerate(FOLDERS, 1):
+    if crate in DROPPED:
+        counts[crate] = 0
+        sections.append((i, crate, None))
+        continue
     sheet = open(os.path.join(ROOT, crate, "sheet.md"), encoding="utf-8").read().split("\n")
     nums = [int(ITEM.match(l).group(1)) for l in section(sheet, r"^## 10\.") if ITEM.match(l)]
     if nums != list(range(1, len(nums) + 1)):
@@ -101,6 +109,9 @@ out += ["## State", "", f"{len(states)} decisions: " + ", ".join(f"{tally[s]} {s
 for i, crate, entries in sections:
     out.append(f"## {i}. {crate}")
     out.append("")
+    if entries is None:
+        out += ['Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the crate and the describe capability are gone, and its decisions with them; its number stays unused so no later number moves (the record is the folder, each file headed DROPPED).', ""]
+        continue
     for n, ls in entries:
         first = re.sub(r"^(\d+)\.\s", lambda m: f"{m.group(1)}. [{states[(i, n)]}] ", ls[0], count=1)
         out += [first] + ls[1:]
@@ -114,6 +125,7 @@ number = {c: i for i, c in enumerate(FOLDERS, 1)}
 # START.md: the Decisions column
 sp = os.path.join(ROOT, "START.md")
 start = open(sp, encoding="utf-8").read().split("\n")
+start = [l for l in start if not (re.match(r"^\| \d+ \| `([a-z/]+)` \|", l) and re.match(r"^\| \d+ \| `([a-z/]+)` \|", l).group(1) in DROPPED)]
 for k, l in enumerate(start):
     m = re.match(r"^\| (\d+) \| `([a-z/]+)` \|", l)
     if m and m.group(2) in counts:
@@ -126,6 +138,8 @@ open(sp, "w", encoding="utf-8").write("\n".join(start))
 
 # BLOCKED ON OWNER and DECIDED lines
 for crate in FOLDERS:
+    if crate in DROPPED:
+        continue
     for fn in ("brief.md", "moves.tsv", "tests.tsv"):
         p = os.path.join(ROOT, crate, fn)
         for n, l in enumerate(open(p, encoding="utf-8"), 1):

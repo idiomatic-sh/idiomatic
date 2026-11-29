@@ -87,3 +87,11 @@ One reviewer per crate checks every line below against that crate's `api.txt`, `
 | J1 | Every quoted signature matches the code at its revision | Script: `check-quotes.py` |
 | J2 | The ledger has no trait without a fate | Script: `check-ledger.py` |
 | J3 | The one-page summary matches the listing, in plain words | Read |
+
+## L. No leaks (owner, 29 Nov: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates")
+| # | Check | How |
+|---|---|---|
+| L1 | No language concept in any crate outside `languages/`: no language name (Python, TypeScript, Rust, Go, ...), no language-specific node kind, field, relation or word in a listing, sheet, moved file or test | Script: `checks/leaks.py` + Tastemaker `no-language-names` |
+| L2 | No linter or benchmark rule concept in any Ryo crate: no rule id or code (Ruff, Oxlint, Clippy, e.g. `E722`, `F401`), no relation, column, operator, function or special case that exists for one rule or one linter | Script: `checks/leaks.py` |
+| L3 | Every relation, kind and word the engine names is declared by a language through the language contract, never hard-coded in `domain`, `application`, `outbound`, `inbound` or the edges | Script + Read |
+| L4 | Benchmark rule packs, cases and references live only under `tools/` and `languages/*/benchmarks/`; no Ryo crate reads them | Script: `checks/leaks.py` + `check-graph.py` |
