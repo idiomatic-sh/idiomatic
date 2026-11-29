@@ -369,7 +369,7 @@ TypeScript and Rust were first measured by nf139:
    | N58 | no withdrawn design | `profiling.py static` prints nothing | Builder |
    | N59 | crate in every measure | `profiling.py outputs /tmp/ryo_cli-profile --crate ryo_cli` prints no MISSING line | Integrator |
 
-   115 lines: 87 applicable, 28 n/a (A3, D3, N3, N5, N7, N8, N9, N10, N22, N23, N24, N30, N31, N32, N33, N34, N37, N40-N47,
+   115 lines: 88 applicable, 27 n/a (A3, D3, N3, N5, N7, N8, N9, N10, N22, N23, N24, N30, N31, N32, N33, N34, N37, N40-N47,
    N50, N55).
 
 9. DONE WHEN:
