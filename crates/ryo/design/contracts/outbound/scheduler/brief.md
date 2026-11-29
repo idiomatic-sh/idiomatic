@@ -56,8 +56,6 @@ brackets):
 
 - Read: api.txt (the interface you must produce, 43 public lines); sheet.md sections 5 (the drafted interface, limits
   (a)-(c) of `run`), 5t (files and Tastemaker), 6 (proof), 7 (perf), 8 (benchmarks), 9 (checks), PROFILING; BUILD.md step 3.
-- api.txt wins where a moves.tsv note or the sheet's Files list still names `ChildCpu`, `Spread.child_cpu`, a private
-  `thread_cpu`, `cpu-time` or `FakeOutcome`: those left the crate (the measuring trait reads no clock; flags-audit F12).
 - Your dependencies are the generated stubs (BUILD.md step 3):
   `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`, then
   `STUB_LOCK=<scratch>/Cargo.lock python3 $C/checks/stub-workspace.py $C <out>`. The crate is its own workspace root (empty
@@ -182,7 +180,7 @@ brackets):
      its impl, `FailingSchedulerFake` and its impl.
    - Derives: write each `[derives: ..]` tag of api.txt as `#[derive(..)]` (10 tags); derive impls are not listing lines.
    - NOT public: `impl SchedulerPort for Arc<P>`; the free `spread` and `workers_to_start`; the contract (`CASES`, `check`,
-     cfg test); the adapters; `FakeOutcome`; `ChildCpu`; every line under NO LONGER PUBLIC.
+     cfg test); the adapters; every line under NO LONGER PUBLIC (`ChildCpu` among them; `FakeOutcome` is not written at all).
 
 4. DEPENDENCY INJECTION AND NO FLAGS
    a) Constructors:
@@ -241,7 +239,7 @@ brackets):
 5. WRITE THE TESTS (tests.tsv, 38 rows: 14 carried, 8 restated, 16 new)
    In this crate: 35 rows (the bench among them). Elsewhere: the listing check, the Tastemaker rule, and
    `spread_counts_only_the_cpu_of_jobs_off_the_calling_thread` (moved to ryo_profile's run_counters/service_test.rs).
-   Every adapter test and every fake runs `contract::check`. Rows that say `FakeOutcome::Fails` use `FailingSchedulerFake`.
+   Every adapter test and every fake runs `contract::check`.
    | Group | Tests (file) |
    |---|---|
    | Contract (fixtures/contract.rs) | carried `every_job_runs_once`, `no_jobs_run_no_job`; restated `run_from_inside_on_owner_runs_every_job_once_over_one_worker`, `.._over_two_workers`, `.._over_ten_workers`; new `a_worker_stays_on_one_thread_for_the_whole_run`, `a_shared_scheduler_runs_every_job_once` (`Arc<dyn>` by deref), `the_closures_are_dropped_on_the_callers_thread`, `on_owner_lands_on_one_thread_every_call`, `run_enters_one_job_point_per_job_on_its_thread` (`RecordingInstruments`) |

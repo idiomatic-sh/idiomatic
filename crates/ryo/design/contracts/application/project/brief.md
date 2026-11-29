@@ -92,13 +92,12 @@ idiomatic-sh-ryo-cross_file/
   src/domain/evaluate.rs  evaluate/interface.rs  evaluate/service.rs  evaluate/service_test.rs
   src/domain/spread.rs  spread/interface.rs (CrossFileSpread, pub)  spread/service.rs (SpreadService)  spread/service_test.rs
   src/domain/spread/fixtures/contract.rs
-  src/domain/budget.rs  budget/interface.rs (RuleBudget)  budget/service.rs (UnboundedBudget)
+  src/domain/budget.rs  budget/interface.rs (RuleBudget)  budget/service.rs (UnboundedBudget)  budget/service_test.rs
 ```
    Each crate-private concept: `<c>.rs` (mod lines), `interface.rs` (one `pub(crate)` trait), `service.rs` (`<C>Service`, stateless).
    `CrossFileSpread` and `RuleBudget` are public (a PORT and a FACTORIES trait); `CrossFilePoint` lives in cross_file/types.rs as `pub(crate)`.
-   The budget concept (F6) has no moves.tsv row: its two files are new (api.txt:154-158).
-2. MOVE THE CODE (moves.tsv, 90 rows)
-   Counts by kind: 65 rewritten + 12 left-behind + 6 restored-133 + 4 restored-main + 2 path-only + 1 signature = 90.
+2. MOVE THE CODE (moves.tsv, 94 rows)
+   Counts by kind: 69 rewritten + 12 left-behind + 6 restored-133 + 4 restored-main + 2 path-only + 1 signature = 94.
    Revisions: X = 2a207464c:crates/ryo/crates/executor/src (build 139), E = f0219b3b3:crates/ryo/crates/engine/src (133),
    M = f4ae3bd802 (main). Destinations are under src/ unless shown; "new" rows (source `-`) are files this crate creates.
 
@@ -116,7 +115,7 @@ idiomatic-sh-ryo-cross_file/
    | inbound/use_cases/cross_file/types.rs | 1 new | the request and answer types of api.txt |
    | inbound/use_cases/cross_file/acceptance.feature, acceptance.rs, use_case_test.rs | E/.../project/ three files restored-133 | the two scenarios; the runner over `CrossFileUseCaseImpl` with fixtures; the restated main suites go under `use_case_test/` |
    | inbound/use_cases/cross_file/fixtures.rs, fixtures/contract.rs | 2 new | the cases every `CrossFileUseCase` implementation runs, with the planted bugs of sheet section 6 |
-   | domain.rs | 1 new | `pub mod` lines of the eight concepts |
+   | domain.rs | 1 new | `pub mod` lines of the eight concepts (budget among them) |
    | domain/population.rs, interface.rs, types.rs, service_test.rs | 4 new | crate-internal `Population { reach, populate }`; `ProjectReach { PerFile, WholeProject }`; `reach` over a two-file `Programs` |
    | domain/population/service.rs | X/check_session/project.rs:342-582 rewritten | `collect`: the project's relations read once per project through `LanguagePort::project` |
    | domain/population/project_population.rs, value.rs, value_test.rs | 1 new; X/check_session/project.rs:21-51, 122-182, 183-276 rewritten; X/check_session/project_test.rs path-only | `Layout` made opaque as `ProjectPopulation<'a, K>` (K = the store's `S::Packed`, one block per (relation, file)); `slice` is the body of `ProjectTables::file_tables` (reads the file's block in place into the lent fills); `reads_in_visit` becomes `per_file(rule)`; the two population tests |
@@ -133,6 +132,7 @@ idiomatic-sh-ryo-cross_file/
    | domain/evaluate.rs, interface.rs, service_test.rs | 3 new | `Evaluate { program }` |
    | domain/evaluate/service.rs | X/check_session/hosted.rs:136-185, X/finish/session.rs:33-284 rewritten | `execute_ids` and `evaluate_covered`: one cross-file program through `Run::run` with the request's hosted tables, `PlanInputs::phase() -> RunPhase::AfterLastFile`; answers packed by `Tables::answers` |
    | domain/spread.rs, interface.rs, service_test.rs | 3 new | `CrossFileSpread` (pub, a PORT) |
+   | domain/budget.rs, interface.rs, service.rs, service_test.rs | 4 new | `RuleBudget { check(RuleOrdinal) -> BudgetCheck }` (pub), called once per cross-file rule; `UnboundedBudget` (`new()`, always `Fits`); `an_unbounded_budget_fits_every_rule` |
    | domain/spread/service.rs | X/check_session/replay/closed_workers.rs:188-331 rewritten | `Job`, `run`: the cross-file jobs through `SchedulerPort::run` only for a large cohort (no kept store, more than one worker, at least 128 works, more than one rule group, batch.rs:766), each job opening its store from the injected factory with its `WorkerShare` |
    | tests/allocations.rs, tests/crossings.rs | 2 new | NOCOPY 6n |
    | crates/ryo/crates/outbound/idiomatic-sh-ryo-store/src/domain/tables/{population,carried_block}/value.rs | X/finish/population.rs:374-571, 572-673 (2 rows, rewritten) | moved by outbound/store, not by you |
@@ -228,8 +228,8 @@ idiomatic-sh-ryo-cross_file/
    benchmark-collector profile crate:ryo_cross_file --by-crate --observers all --out /tmp/ryo_cross_file-profile   exits 0 and writes /tmp/ryo_cross_file-profile/by-crate.json
    python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static application/project && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file   prints nothing
 
-5. WRITE THE TESTS (tests.tsv, 93 rows)
-   Counts: 75 restated, 5 carried, 13 new = 93.
+5. WRITE THE TESTS (tests.tsv, 94 rows)
+   Counts: 75 restated, 5 carried, 14 new = 94.
    Restated: main's project-phase boundary suite by group, through `cross_file` (its 11 cutting, rewrites and lineage tests go
    to domain/plan); refusal_order/frontiers; core cross_file (rendering goes to execute); project budget; file-analysis
    manifest; project_input; frontier_coverage; project_pass; frontiers; project_source; 8 compile_fail doctests; the tip's
@@ -238,7 +238,7 @@ idiomatic-sh-ryo-cross_file/
    Carried: the shared-frontier test, the 2 population tests, execute's `ProjectTables` and `CrossFileSink` contract cases run
    against `ProjectPopulation` and `FileHandover`. New: 3 allocation and 1 crossing test (NOCOPY), the planted-bug contract,
    the silent-file and read-once tests, the run-once tests, the points test, the spread contract and swapped-spread test, the
-   listing check. `a_declaration_is_told_by_its_content_not_by_the_room_it_was_in` goes to outbound/store.
+   budget's service test, the listing check. `a_declaration_is_told_by_its_content_not_by_the_room_it_was_in` goes to outbound/store.
    Fakes: the scheduler's fixture, a recording `CrossFileSpread`; contract cases in cross_file/fixtures/contract.rs and
    domain/spread/fixtures/contract.rs. Each test by name, grouped by file and what it proves:
    src/inbound/use_cases/cross_file/use_case_test/applicability/test.rs (restated, 1): through `cross_file`: the project...
@@ -340,6 +340,8 @@ idiomatic-sh-ryo-cross_file/
       `cross_file_contract`
    src/domain/carry/handover/value_test.rs (new, 1): a `FileHandover` no sink method was called on adds nothing to the `H...
       `handover_keeps_nothing_of_a_silent_file`
+   src/domain/budget/service_test.rs (new, 1): `UnboundedBudget` answers `Fits` for every rule
+      `an_unbounded_budget_fits_every_rule`
    src/domain/population/service_test.rs (new, 1): `populate` asks the language for each project relation once per project
       `population_reads_each_relation_once`
    src/domain/carry/service_test.rs (carried, 1): `FileHandover` passes execute's `CrossFileSink` contract cases (the por...

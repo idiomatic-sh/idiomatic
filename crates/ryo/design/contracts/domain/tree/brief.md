@@ -42,15 +42,16 @@ values made by `FileTree::default` and `writer`; they take nothing. `LocateServi
   the words), 5x (`Locate`), 5t (Files), 7 (perf), 8 (benchmarks), 9 (checks), PROFILING, BUILD.md step 3.
 - Your dependencies are the generated stubs (BUILD.md step 3). Ryo crates you import: idiomatic-sh-ryo-table (`Position`,
   `Offset`, `ByteSpan`, `Count`, `NameText` only), idiomatic-sh-ryo-measure (`LocateService<I>`'s kit). Outside: memchr
-  =2.8.3 (build 139's workspace version). Dev: idiomatic-sh-ryo-measure with `features = ["fixtures"]`, libtest-mimic =0.8.2
-  (main's workspace version; not in build 139's lock), divan =0.1.21. The stubs have no `fixtures` feature: leave it off the
+  =2.8.3 (build 139's workspace version). Dev: idiomatic-sh-ryo-measure with `features = ["fixtures"]`, divan =0.1.21
+  (build 139's lock). No libtest-mimic: `CountingAllocator::counts` reads only the calling thread, so the allocation tests
+  are ordinary `#[test]` functions under the default harness. The stubs have no `fixtures` feature: leave it off the
   stub dev-dependency (BUILD.md step 3), so `tree_enters_every_point` is a STUB-GAP until bead .26.
 
 1. CREATE THE CRATE
    Cargo.toml: package idiomatic-sh-ryo-tree, lib ryo_tree. `[dependencies]`: idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure,
    memchr =2.8.3. `[dev-dependencies]`: idiomatic-sh-ryo-measure with `features = ["fixtures"]` (`CountingAllocator`,
-   `RecordingInstruments`), libtest-mimic =0.8.2, divan =0.1.21. `[features]`: `fixtures = []` (the recording `TreeWrite`),
-   nothing else. `[[test]] name = "allocations", harness = false`. `[[bench]] name = "performance", harness = false`.
+   `RecordingInstruments`), divan =0.1.21. `[features]`: `fixtures = []` (the recording `TreeWrite`), nothing else.
+   No `[[test]]` table (both test files are ordinary targets). `[[bench]] name = "performance", harness = false`.
    As its own workspace root in your worktree: an empty `[workspace]` table, build 139's lock beside it.
    The tree to create (sheet.md 5t; every file under 400 lines, no ignore):
    ```
@@ -60,7 +61,7 @@ values made by `FileTree::default` and `writer`; they take nothing. `LocateServi
    ├── LICENSE                         from language (path-only)
    ├── benches/performance.rs
    ├── tests/
-   │   ├── allocations.rs              harness = false, CountingAllocator as #[global_allocator], two libtest-mimic trials
+   │   ├── allocations.rs              CountingAllocator as #[global_allocator], two #[test] functions (default harness)
    │   └── points.rs                   tree_enters_every_point
    └── src/
        ├── lib.rs                      mod lines and the flat `pub use` of the listing's names
@@ -96,8 +97,8 @@ values made by `FileTree::default` and `writer`; they take nothing. `LocateServi
            ├── file_tree_writer.rs     file_tree_writer/{value.rs, value_test.rs}
    ```
 
-2. MOVE THE CODE (moves.tsv, 112 rows)
-   Count per kind: path-only 30, signature 26, rewritten 31, restored-main 1, left-behind 24 (sum 112).
+2. MOVE THE CODE (moves.tsv, 113 rows)
+   Count per kind: path-only 30, signature 26, rewritten 32, restored-main 1, left-behind 24 (sum 113).
    L = 2a207464c:crates/ryo/crates/language/src/domain; T = crates/ryo/crates/domain/idiomatic-sh-ryo-tree.
 
    | Concept | Source (rev:path:lines) | Destination | Kind | What changes |
@@ -144,13 +145,11 @@ values made by `FileTree::default` and `writer`; they take nothing. `LocateServi
    | locate | 2a207464c:core/src/domain/finish/service.rs:24-58 | T/src/locate/service.rs | path-only | `fill_line_starts`, `place_in`: private free functions (memchr) |
    | locate | 2a207464c:core/src/domain/finish/types.rs:1-26 | T/src/locate/types.rs | signature | `FileLine`, `ColumnNumber`, `Point` are the public `Line`, `LineColumn`, `Place`; `LineStarts` private |
    | locate | new | T/src/locate.rs, T/src/locate/interface.rs | rewritten (2 rows) | module file; `pub trait Locate { place_of, next_file }` |
-   | crate | f4ae3bd802:language/tests/allocation.rs | T/tests/allocations.rs | restored-main | the harness-less binary with `ryo_measure::allocations::counting_allocator::value::CountingAllocator` |
+   | crate | f4ae3bd802:language/tests/allocation.rs | T/tests/allocations.rs | restored-main | a test binary of its own, default harness: `#[global_allocator] static ALLOCATOR: CountingAllocator<System> = CountingAllocator::new(System);` and two `#[test]` functions, each reading `ALLOCATOR.counts()` (its own thread) before and after: main's, declared as `reading_allocates_as_the_parser_library_does` inside `mod allocation { mod language { .. } }` so libtest reports `allocation::language::reading_allocates_as_the_parser_library_does`, with that full name in its assertion message; and `tree_reads_cross_no_owned_cell` |
    | crate | new | T/tests/points.rs | rewritten | `tree_enters_every_point` |
+   | crate | new | T/benches/performance.rs | rewritten | the divan bench of BENCH (item 4), through the public constructors only, no `fixtures` |
    | crate | new | T/src/lib.rs, T/Cargo.toml, T/README.md | rewritten (3 rows) | mod lines and flat `pub use`; manifest as item 1; the Owns sentence |
    | crate | 2a207464c:language/LICENSE | T/LICENSE | path-only | the crate licence |
-
-   Also create (named by the old work order's BENCH and item 6b; no moves.tsv row): `benches/performance.rs`. Write the
-   missing row in build-notes.md.
 
    LEFT BEHIND (24 rows):
    - L/node_table/types.rs:158-174: a second `ByteSpan` (ryo_table's `ByteSpan` is the one).
@@ -218,13 +217,13 @@ values made by `FileTree::default` and `writer`; they take nothing. `LocateServi
    SWAPPABLE PARTS: the tree (a second `TreeRead`/`TreeWrite` backend): already generic at every reader
          (`ryo_screen::ScreenFile::Tree: ryo_tree::TreeRead`, operators' `PlanInputs::Tree`); `Locate` injected as `LocateService<I>`
    OWNS: none
-   BENCH: benches/performance.rs (divan, harness = false) through the public constructors (`FileTree::default`,
-         `FileTree::writer`, `LocateService::new(InstrumentsOff::new())`) and `fixtures`: `tree/write`, `tree/read`, one bench
+   BENCH: benches/performance.rs (divan, harness = false) through the public constructors only (`FileTree::default`,
+         `FileTree::writer` and its real `FileTreeWriter`, `LocateService::new(InstrumentsOff::new())`; no `fixtures`): `tree/write`, `tree/read`, one bench
          per method of `TreeRead` (`tree_read/<method>`, 23), `TreeWrite` (`tree_write/<method>`, 12) and `Locate`
          (`locate/place_of`, `locate/next_file`), each at N and 4N elements printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE: none (no per-step point)
    MAY IMPORT: table (idiomatic-sh-ryo-table), measure (idiomatic-sh-ryo-measure, `LocateService<I>`'s kit); outside memchr;
-         dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator), libtest-mimic, divan
+         dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator), divan
    DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate;
          put a point inside a per-element or per-row loop
    DONE WHEN:
@@ -334,7 +333,7 @@ values made by `FileTree::default` and `writer`; they take nothing. `LocateServi
    | H1 | owns one thing | "One file's syntax tree." (sheet.md:18) | Builder |
    | H2 | each lever changeable inside one crate | sheet.md section 7 Aim 3 | Builder |
    | I1 | no open choice; DONE WHEN commands | `python3 checks/check-workorders.py C` prints nothing for tree | Builder |
-   | I2 | moves.tsv covers every file | `python3 checks/coverage.py` 0 failures (the bench: see item 2) | Builder |
+   | I2 | moves.tsv covers every file | `python3 checks/coverage.py` 0 failures | Builder |
    | I3 | tests carried or explained | the tip's 11 case rows and main's allocation test carried; no port | Builder |
    | I4 | DONE WHEN commands run as written | item 9; `$GATE_TAG` defined in place | Builder |
    | I5 | contracts compile together | `python3 checks/stub-workspace.py` + cargo check 0/0 | Builder |

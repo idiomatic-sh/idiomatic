@@ -446,7 +446,7 @@ rows V3, V17, V33, V52, V58, V79 of tm-violations.md.
   (`PrepareScreensUseCaseImpl`), `prepare_screens/types.rs` (`ScreenTarget`, `ScreenLanguage`, `RelationOffer`, `Offered`, `Numbering`, `Availability`),
   `prepare_screens/use_case_test.rs`.
 - `src/inbound/use_cases/screen.rs`, `screen/interface.rs` (`ScreenUseCase`), `screen/use_case.rs` (`ScreenUseCaseImpl`), `screen/types.rs`
-  (`ScreenFile`, the value trait execute implements; `Verdict`, `ScreenPass` [changed: REVIEW 29 Nov: I1: M15's two calls], `Completeness`, `ProjectionCoverage`, `Facts`, `PositionWords`, `RowsKnown`, `WordScan`, `WordMatch`),
+  (`ScreenFile`, the value trait execute implements; `Verdict`, [changed: REVIEW 29 Nov: I1: M15's two calls], `Completeness`, [changed: GAPS 29 Nov: gap 8: `ScreenPass` dropped from the Files list (F2)] `ProjectionCoverage`, `Facts`, `PositionWords`, `RowsKnown`, `WordScan`, `WordMatch`),
   `screen/use_case_test.rs`, `screen/fixtures/fake.rs` (a small `ScreenFile` for the tests).
 - `src/domain/screening.rs` (mod lines), `screening/interface.rs` (`Screening`) (nu-hex 0.4.0, DOMAIN 28 Nov: concept 0.2.0, PATTERN.md), `screening/service.rs` (+ `service_test.rs`):
   `ScreeningService` and `impl Screening for ScreeningService`, the pair decisions both use cases call [changed: CONSIST 28 Nov: the

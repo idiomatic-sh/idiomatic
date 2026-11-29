@@ -241,7 +241,7 @@ exist. Corrected below.
   with the tip's rayon override (`adapter.rs:50-66` at 2a207464c: pool thread 0 directly when already there, `install` on
   a one-thread pool, `broadcast` to worker 0 otherwise, the `expect("session owner")` on the broadcast mutex kept);
   sequential, `SchedulerFake` and `CountingSchedulerFake` call the job once on the calling thread; a pool that could not
-  be built and `FakeOutcome::Fails` answer `Unavailable`. d2502dca4's three rows are contract rows again under their own
+  be built and `FailingSchedulerFake` answer `Unavailable` [changed: GAPS 29 Nov: gap 6: F12, was `FakeOutcome`]. d2502dca4's three rows are contract rows again under their own
   names (`run` from inside `on_owner`, 1, 2 and 10 workers), and a new row holds the doc's promise that every call of
   `on_owner` on one scheduler lands on one thread.]
 - `sequential()`: restored from main with its adapter and its 2 test functions; the core bench workload needs it and
@@ -299,7 +299,7 @@ rows V65 and V67 (scheduler's part) FIXED.
 - `impl SchedulerPort for Arc<P>` goes (`no-sync-in-public-api`): a holder of `Arc<dyn SchedulerPort>` calls through it by deref.
 - `SchedulerError::Unavailable.reason: SchedulerFailure` (errors too, owner).
 - The fakes sit at the port's `fixtures/fake.rs` (`nu-hex/core-fakes`); `CountingSchedulerFake.blocks` counts in `JobCount`, and
-  `SchedulerFake.outcome: FakeOutcome { Runs, Fails }` replaces `fails: bool`.
+  `SchedulerFake` (runs) and `FailingSchedulerFake` (fails) replace `fails: bool` [changed: GAPS 29 Nov: gap 6: F12, was `FakeOutcome`].
 
 **Files (TM 28 Nov; REVIEW 29 Nov: D2, D3).**
 - `src/lib.rs`: `pub mod inbound; pub mod outbound; #[cfg(test)] mod cases;` and the flat `pub use` of `SchedulerPort`, `JobCount`, `JobNumber`, `WorkerCount`,
@@ -308,10 +308,10 @@ rows V65 and V67 (scheduler's part) FIXED.
 - `src/outbound/scheduler.rs`, `scheduler/interface.rs` (`SchedulerPort`), `scheduler/types.rs` (`JobCount`, `JobNumber`, `WorkerCount`, `WorkersAsked`,
   `SchedulerFailure`), `scheduler/errors.rs` (`SchedulerError`), `scheduler/factory.rs` (`rayon`, `rayon_over`, `sequential`), `scheduler/adapters.rs`,
   `scheduler/adapters/{rayon,rayon_over,sequential}/adapter.rs` + `adapter_test.rs`, `scheduler/fixtures/fake.rs` (`SchedulerFake`, `CountingSchedulerFake`,
-  `FakeOutcome`), `scheduler/fixtures/contract.rs`.
+  `FailingSchedulerFake`), `scheduler/fixtures/contract.rs`. [changed: GAPS 29 Nov: gap 6: SIMPLER 29 Nov (the trait reads no clock: ChildCpu, Spread.child_cpu, the private thread_cpu and cpu-time left the crate) and FLAGS 29 Nov F12 (two fakes, no FakeOutcome), as api.txt; was `FakeOutcome` in fake.rs]
 - `src/inbound.rs` (`pub mod use_cases;`), `src/inbound/use_cases.rs` (`pub mod spread; pub mod workers_to_start;`).
-- `src/inbound/use_cases/spread.rs` (`mod` lines), `spread/interface.rs` (`SpreadUseCase`), `spread/types.rs` (`Spread`, `ChildCpu`), `spread/use_case.rs`
-  (`SpreadUseCaseImpl<I>`, its `impl SpreadUseCase`; the jobs' CPU read through the kit's RunCounters slot, O8) [changed: RECHECK 29 Nov: N48, N53: was "the private `thread_cpu` clock"], `spread/use_case_test.rs`.
+- `src/inbound/use_cases/spread.rs` (`mod` lines), `spread/interface.rs` (`SpreadUseCase`), `spread/types.rs` (`Spread`), `spread/use_case.rs`
+  (`SpreadUseCaseImpl`, its `impl SpreadUseCase`; each job entered as `scheduler.job`, no CPU read) [changed: GAPS 29 Nov: gap 6: SIMPLER 29 Nov (the trait reads no clock: ChildCpu, Spread.child_cpu, the private thread_cpu and cpu-time left the crate) and FLAGS 29 Nov F12 (two fakes, no FakeOutcome), as api.txt; was `ChildCpu` in types.rs and "the jobs' CPU read through the kit's RunCounters slot, O8"] [changed: RECHECK 29 Nov: N48, N53: was "the private `thread_cpu` clock"], `spread/use_case_test.rs`.
 - `SchedulerPoint` in `scheduler/types.rs`; `tests/points.rs` (`scheduler_enters_every_point`)  [new: RECHECK 29 Nov: D2: the PROFILING 29 Nov files (moves.tsv row 60) on this list] [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: the `src/outbound/run_clock*` files (`RunCounterInstruments`, `thread_cpu()`) and `GateKit` left; the run_clock row is outbound/profile's [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
 - `src/inbound/use_cases/workers_to_start.rs` (`mod` lines), `workers_to_start/interface.rs` (`WorkersToStartUseCase`), `workers_to_start/types.rs` (`WorkersAsked`),
   `workers_to_start/use_case.rs` (`WorkersToStartUseCaseImpl`), `workers_to_start/use_case_test.rs`.
@@ -332,7 +332,7 @@ rows V65 and V67 (scheduler's part) FIXED.
 | contract (2 rows, peak <= workers) against rayon and sequential | main `fixtures/contract.rs` | carried |
 | `run_from_inside_on_owner_runs_every_job_once_over_{one,two,ten}_workers` | d2502dca4 rayon test | restated as contract rows of `run` (a `run` from inside a job of another `run`), since `on_owner` goes (review B5) [changed: REVIEW 29 Nov: I3: contract rows under d2502dca4's own names, a `run` from inside `on_owner`, since `on_owner` stays (M19); every adapter and fake runs them] |
 | every call of `on_owner` on one scheduler lands on one thread | none (the tip's doc, `interface.rs:9-10`) | **missing**: new contract row (REVIEW 29 Nov: I3) |
-| `on_owner` over a pool that could not be built, and over `FakeOutcome::Fails`, answers `Unavailable` | none | **missing**: new rows in the rayon adapter's and the fake's `refuses` (REVIEW 29 Nov: I3) |
+| `on_owner` over a pool that could not be built, and over `FailingSchedulerFake`, answers `Unavailable` [changed: GAPS 29 Nov: gap 6: F12, was `FakeOutcome`] | none | **missing**: new rows in the rayon adapter's and the fake's `refuses` (REVIEW 29 Nov: I3) |
 | `a_set_of_jobs_is_one_port_call_and_answers_in_admission_order`, `an_empty_set_is_one_call_with_no_jobs` | d2502dca4 `jobs.rs` | restated as `spread` tests (REVIEW 29 Nov: in `spread/use_case_test.rs`, through `SpreadUseCaseImpl` over a recording fake port) |
 | jobs run on the calling thread add nothing to `child_cpu`; a job on another thread adds its own thread CPU | build 139 `jobs.rs:13-15` | **missing**: new `spread` row (REVIEW 29 Nov: G2, M33) |
 | a worker stays on one thread for the whole run | none | **missing**: new contract row |

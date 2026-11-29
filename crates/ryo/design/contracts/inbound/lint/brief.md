@@ -24,7 +24,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
 |---|---|---|---|---|
 | Compiles clean | `cargo check --all-targets --all-features` with `-Dwarnings` | exit 0, 0 warnings | Builder (stubs), Integrator (real tree) | bead .21; bead .26 |
 | Public interface equals api.txt | `cargo public-api -sss` through `checks/listing-diff.py ryo_lint` | prints nothing (192 public lines: 128 USE CASES, 33 PORTS, 31 FACTORIES) | Builder | bead .21 |
-| Every tests.tsv test passes | `cargo test -p idiomatic-sh-ryo-lint --features fixtures`, the SDK's 8 lint test files | 158 in-crate tests by name (161 rows less the bench row and the 2 screens contract rows, not built), 42 SDK tests, 0 ignored | Builder (stub-free ones), Integrator (all) | bead .21; bead .26 |
+| Every tests.tsv test passes | `cargo test -p idiomatic-sh-ryo-lint --features fixtures`, the SDK's 8 lint test files | 158 in-crate tests by name (161 rows less the bench row and the 2 dropped screens contract rows), 42 SDK tests, 0 ignored | Builder (stub-free ones), Integrator (all) | bead .21; bead .26 |
 | Checklist A-N | item 8 below | every line PASS or `n/a` with its reason | Builder and Integrator, per line | bead .21; bead .26 |
 | Findings identical to build 139 | `short-check.sh` 12 workloads; `landing-gate.sh` step 1 | every workload equal to its reference | Integrator | bead .26 |
 | G1 instructions, this crate | `PRICE_BY_CRATE=1 price-root-split.py`, CRATE ryo_lint against build 139's mapped functions (sdk lint session + executor ranges, crate map from moves.tsv) | +0.2% or less on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | Integrator | bead .26 |
@@ -87,18 +87,18 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
                                  fixtures.rs fixtures/{fake,contract}.rs
    src/outbound/path_globs/      interface.rs types.rs errors.rs schemas.rs schemas_test.rs factory.rs adapters.rs
                                  adapters/globset.rs adapters/globset/{adapter,adapter_test}.rs fixtures.rs fixtures/{fake,fake_test,contract}.rs
-   src/outbound/session_report/  interface.rs factory.rs adapters/{off,check_session_line,node_counters_event}/adapter.rs fixtures/fake.rs (RecordingSessionReport)
-   src/outbound/kept_run/        interface.rs factory.rs adapters/{off,cached}/adapter.rs
-   src/outbound/budget/          factory.rs adapters/resident_memory/adapter.rs
+   src/outbound/session_report/  interface.rs types.rs (RoundTally) factory.rs adapters.rs adapters/{off,check_session_line,node_counters_event}.rs
+                                 adapters/{off,check_session_line,node_counters_event}/adapter.rs fixtures.rs fixtures/fake.rs (RecordingSessionReport)
+   src/outbound/kept_run/        interface.rs types.rs (ScopeInputs, KeptRound) factory.rs adapters.rs adapters/{off,cached}.rs adapters/{off,cached}/adapter.rs
+   src/outbound/budget/          factory.rs adapters.rs adapters/resident_memory.rs adapters/resident_memory/adapter.rs
    tests/allocation.rs tests/bdd.rs tests/points.rs tests/measurement.rs tests/fixtures/operators/<30 operators>/{expected.rs,input.ryoql}
    benches/performance.rs benches/performance/lint/bench.rs
    ```
-   Module files `<dir>.rs` hold only `mod` lines. `session_report`, `kept_run` and `budget` are not rows of moves.tsv: build
-   them from api.txt (PORTS and FACTORIES) and flags-audit.md F1, F3, F4, F6, with the code moved from the rows named in item 2.
+   Module files `<dir>.rs` hold only `mod` lines.
 
-2. MOVE THE CODE (moves.tsv, 243 rows)
+2. MOVE THE CODE (moves.tsv, 270 rows)
 
-   Counts by kind: rewritten 66, path-only 75, signature 12, restored-main 42, left-behind 46, new 2 = 243.
+   Counts by kind: rewritten 83, path-only 75, signature 12, restored-main 42, left-behind 56, new 2 = 270.
    Revisions: `2a207464c` is build 139, `f4ae3bd802` is main. `sdk/` = `crates/ryo/crates/sdk/src/resources/linter/lint/`.
 
    | Destination concept | Source -> destination | Kind | What changes |
@@ -117,7 +117,9 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
    | domain/route (6) | 2a207464c executor check_session/report_slots.rs:1-66,68-167, worker.rs:28-53, worker.rs:108-133 -> route/service.rs; new -> route.rs, route/interface.rs, route/service_test.rs | rewritten | `Route`: request-and-rule to `RuleOrdinal`, per-version request lists, sharding by size times requests |
    | outbound/memory (14) | 2a207464c core/src/outbound/memory{.rs,/adapters.rs,/adapters/sysinfo.rs,/adapters/sysinfo/adapter.rs,/adapter_test.rs,/errors.rs,/interface.rs,/fixtures/contract.rs} -> same (8 path-only); memory/factory.rs (signature); sdk domain/capacity/types.rs:30-39 -> memory/types.rs (rewritten); values runs/types.rs:10-20 -> memory/types.rs (signature); f4ae3bd802 memory/fixtures.rs, fixtures/fake.rs, fixtures/fake_test.rs (restored-main) | path-only 8, signature 2, rewritten 1, restored-main 3 | main's memory port verbatim; `sysinfo(MemoryBudget)` at `ryo_lint::outbound::memory::factory`; `MemoryBudget`, `MemoryBytes` defined here once; the fake main lost restored |
    | outbound/load (10) | new -> load.rs, interface.rs, factory.rs, adapters.rs, adapters/programs.rs, adapters/programs/{adapter,adapter_test}.rs, fixtures.rs, fixtures/{fake,contract}.rs | rewritten | `LoadPort`, one adapter calling `ryo_programs::Load::load`, a recording fake, its contract |
-   | outbound/screens (10) | new -> screens.rs, screens/{interface,factory,adapters}.rs, adapters/screen.rs, adapters/screen/{adapter,adapter_test}.rs, fixtures.rs, fixtures/{fake,contract}.rs | rewritten | NOT BUILT: `ScreensPort`, its adapter and `factory::screen` are gone (sheet RECONCILE 29 Nov; api.txt NO LONGER PUBLIC): execute prepares the screens per worker (M14). Write each of the 10 rows in build-notes.md as "not built: RECONCILE" |
+   | outbound/session_report (13) | new -> session_report.rs, interface.rs, types.rs, factory.rs, adapters.rs, adapters/{off,check_session_line,node_counters_event}.rs and their adapter.rs, fixtures.rs, fixtures/fake.rs | rewritten | F1, F3: `SessionReportPort::round(&RoundTally)` once per call; `off` does nothing; `CheckSessionLineAdapter` sums rounds and `write` prints build 139's lines (print_measurement's body, no static); `NodeCountersEventAdapter` emits `ryo::node_counters` (entry.rs:405, out of decode); `RecordingSessionReport` |
+   | outbound/kept_run (9) | new -> kept_run.rs, interface.rs, types.rs, factory.rs, adapters.rs, adapters/{off,cached}.rs and their adapter.rs | rewritten | F4: `KeptRunPort { lookup, keep }`, `ScopeInputs`, `KeptRound`; `off` makes no key and reads nothing; `KeptRunCachedAdapter<C>` is the use case's step 2 and keep moved whole |
+   | outbound/budget (5) | new -> budget.rs, factory.rs, adapters.rs, adapters/resident_memory.rs, adapters/resident_memory/adapter.rs | rewritten | F6: `resident_memory(M) -> impl RuleBudget`; `ResidentMemoryBudget<M>` answers `Exceeds` past `memory.budget()`, main's `within(..)` |
    | outbound/path_globs (15) | f4ae3bd802 execution outbound/matching{.rs,/interface.rs} -> path_globs{.rs,/interface.rs} (rewritten); matching/factory.rs -> factory.rs (signature); matching/adapters.rs, adapters/globset.rs (path-only); matching/fixtures.rs, fixtures/fake.rs, fixtures/fake_test.rs (restored-main); fixtures/contract.rs (signature); 2a207464c sdk session/call_cache.rs:13-114,161-215 -> adapters/globset/adapter.rs (rewritten); f4ae3bd802 adapters/globset/adapter.rs (rewritten, folded in); adapter_test.rs (signature); new errors.rs (rewritten); 2a207464c sdk schemas.rs:19-27,40-54 -> schemas.rs (signature); sdk types.rs:36-49 -> types.rs (signature) | rewritten 5, signature 5, path-only 2, restored-main 3 | `PathGlobsPort { compile, parse, select }`; `factory::globset()`; build 139's fast `PathFilter` (literals probe the sorted listing, prefixed patterns search ranges; row 55) is the adapter; `MatchingFake` renamed `PathGlobsFake`; `TryFrom<GlobSchema> for Glob` in schemas.rs; `PathGlobsError { Refused { glob, reason } }` |
    | tests (2) | f4ae3bd802 core/tests/allocation.rs -> tests/allocation.rs (restored-main); 2a207464c core/tests/bdd.rs -> tests/bdd.rs (rewritten) | restored-main, rewritten | whole-path allocation test restated on `LintUseCaseImpl` (lint-allocation-test); bdd runner with lint's module only |
    | tests/fixtures/operators (60) | 2a207464c core/tests/fixtures/operators/<op>/{expected.rs, input.ryoql}, 30 operators -> same | path-only | the per-operator cases the restored `fixtures/operators.rs` reads |
@@ -125,9 +127,10 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
    | benches (2) | new -> benches/performance.rs, benches/performance/lint/bench.rs | new | divan main; `lint/lint` and `rows/rows` over the fake language through `new` with `InstrumentsOff::new()` |
 
 
-   LEFT BEHIND (46 rows; take nothing from them):
+   LEFT BEHIND (56 rows; take nothing from them):
    | Source | Why |
    |---|---|
+   | new: the 10 `src/outbound/screens` rows (screens.rs, interface, factory, adapters, adapter, adapter_test, fixtures, fake, contract) | not built: `ScreensPort` is gone (RECONCILE 29 Nov, M14); execute prepares the screens per worker at `open` |
    | f4ae3bd802 core lint use_case_test/project_budget{.rs, /fixtures.rs, /test.rs} | the 6 rows go to project's budget guard |
    | f4ae3bd802 core open/{interface,types,errors}.rs | OpenUseCase folds into lint (decision 5) |
    | f4ae3bd802 core lint/use_case.rs, lint/service.rs | main's old-engine implementation; the body is build 139's session |
@@ -225,8 +228,8 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
 
 5. WRITE THE TESTS (tests.tsv, 211 rows)
 
-   All rows: restated 125, carried 14, new 72 = 211. In this crate: 161 rows (restated 118, carried 13, new 30), of which one
-   is the bench row and 2 are the screens contract rows (not built), so 158 tests by name. Elsewhere: 42 in edges/sdk's tests (new), 6 in project's budget guard (restated),
+   All rows: restated 125, carried 14, new 70, dropped 2 = 211. In this crate: 161 rows (restated 118, carried 13, new 28, dropped 2),
+   of which one is the bench row and 2 are the dropped screens contract rows, so 158 tests by name. Elsewhere: 42 in edges/sdk's tests (new), 6 in project's budget guard (restated),
    1 in corpus (restated), 1 in the command line (the 45 frozen `query run` answers, carried).
 
    | What it proves | File | Tests |
@@ -244,7 +247,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
    | the contract every LintUseCase runs | lint/fixtures/contract.rs (1) | check |
    | private helpers | lint/service_test.rs (1), lint/service.rs (1), cases_test.rs (1) | a_later_request_on_the_same_overlay_that_lists_a_project_file_gives_it_the_environment, delivery_skips_only_confirmed_empty_answers_within_the_range, succeeds |
    | memory port (carried) | memory adapter_test.rs (7), memory fixtures/fake_test.rs (6) | the_machine_says_what_a_run_may_use..., succeeds, refuses ...; a_fake_with_memory_to_spare_reports_it ... fails |
-   | port contracts (new) | load adapter_test.rs, load fixtures/contract.rs, screens adapter_test.rs, screens fixtures/contract.rs, lint fixtures/cache.rs, lint fixtures/corpus.rs (1 each) | load_programs_adapter_passes_the_contract, load_fake_passes_the_contract, screens_screen_adapter_passes_the_contract, screens_fake_passes_the_contract, cache_fake_passes_the_contract, corpus_fake_passes_the_contract |
+   | port contracts (new) | load adapter_test.rs, load fixtures/contract.rs, lint fixtures/cache.rs, lint fixtures/corpus.rs (1 each) | load_programs_adapter_passes_the_contract, load_fake_passes_the_contract, cache_fake_passes_the_contract, corpus_fake_passes_the_contract (the two screens contract rows are dropped: `ScreensPort` is gone) |
    | path globs | path_globs fixtures/contract.rs (4), adapters/globset/adapter_test.rs (5), fixtures/fake_test.rs (1), schemas_test.rs (1) | a_star_crosses_no_slash_and_two_stars_cross_any, a_path_that_matches_nothing_has_no_hits, a_glob_that_is_not_one_is_refused, select_equals_a_plain_scan; succeeds, refuses, select_allocates_by_selection_not_by_path, succeeds, refuses; succeeds; TryFrom for Glob refusals |
    | allocation (F3, N22) | tests/allocation.rs (3) | the_big_blocks_of_a_run_are_bounded_by_the_workers_and_the_rules, a_big_block_allocated_again_for_each_file_breaks_the_bound, scan_allocations_do_not_grow_with_the_cell_count |
    | crossing (N23) | lint/use_case_test.rs | findings_decode_with_no_owned_cell_copy (owned_cell 0, reads in place) |
@@ -253,7 +256,6 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
    | bench (N36) | benches/performance/lint/bench.rs (1) | lint/lint, rows/rows |
    | SDK lint tests (with edges/sdk) | sdk tests/lint.rs 5, lint_cache.rs 7, lint_host.rs 3, lint_parse.rs 2, lint_provider.rs 7, lint_refusals.rs 8, lint_unadvertised.rs 2, lint_unread.rs 8 | 42 tests (tests.tsv rows) |
 
-   The 2 screens contract rows go with the screens rows of item 2 (not built); list them in build-notes.md beside those rows.
 
 6. HOLD THE PERFORMANCE
 
@@ -442,7 +444,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
       git grep -nE 'RefCell<HashMap|completed_calls|ryo_executor|ryo_core|ryo_values|bench-hooks|static MEASURED|print_measurement' -- crates/ryo/crates/inbound/idiomatic-sh-ryo-lint/src   prints nothing
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static inbound/lint   prints nothing
    INTEGRATOR (bead .26 runs these when the crate joins; not yours):
-      cargo test -p idiomatic-sh-ryo-lint --features fixtures   passes the 158 tests of tests.tsv whose destination is in this crate (161 rows less the bench row and the 2 screens contract rows, not built), by name, 0 ignored
+      cargo test -p idiomatic-sh-ryo-lint --features fixtures   passes the 158 tests of tests.tsv whose destination is in this crate and whose fate is not dropped (161 rows less the bench row and the 2 dropped screens contract rows), by name, 0 ignored
       cargo test -p idiomatic-sh-ryo-sdk --test lint --test lint_cache --test lint_host --test lint_parse --test lint_provider --test lint_refusals --test lint_unadvertised --test lint_unread   passes the 42 (with the edges/sdk build)
       cargo tree -p idiomatic-sh-ryo-lint -e normal --depth 1 --prefix none   lists exactly the 16 Ryo crates of "Before you start", globset, sysinfo, thiserror
       (cd crates/ryo && ../../target/release/tm check)   exits 0 with no finding under crates/inbound/idiomatic-sh-ryo-lint

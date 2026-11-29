@@ -64,7 +64,7 @@ Who passes one: an SDK user (`Linter::instrumented(.., cache, adapter, report)`)
 |---|---|---|
 | Rust compiler and `Cargo.toml` | One Ryo dependency, `measure`; each outside client in its adapter only; no feature. | every build |
 | The listing check | The built crate's public API equals `api.txt` line for line (52 public lines). | every gate |
-| Tastemaker rules | `crate-profile`, `outbound-profile`, `internal-package-allowlist`, `instruments-composed-at-edge`, `no-local-timing`. | pre-commit and CI |
+| Tastemaker rules | `crate-profile`, `nu-hex-profile`, `internal-package-allowlist`, `instruments-composed-at-edge`, `no-local-timing`. | pre-commit and CI |
 | Contract tests in the crate | 11 rows: each adapter passes `tool_contract` and its rows parse as METER rows; hardware `unsupported` where refused; the run clocks; `InstrumentsOn` writes every tool's rows. | `cargo test` |
 | The gate against build 139 | G5: 0 tool symbols in `ryo`, `tm`, `vec`, `vec_ts`, `vec_rust`; G6: the `ryo` binary links no ryo_profile code. | once, at the end of the build |
 

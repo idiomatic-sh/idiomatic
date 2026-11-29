@@ -359,7 +359,8 @@ Every line obeys the rules of tm-rules.md that reach this crate (`crate-sdk`, th
 its `mod` lines and its resource's `pub use` lines]
 - `src/lib.rs`: `mod resources;`, `mod domain;` and `pub use resources::{linter, query};`.
 - `src/resources.rs`: the two `pub mod` lines. [changed: RECHECK 29 Nov: D2, J3: was `{languages, linter, query}` and three lines: `languages.rs` is not built (pick 10, below)]
-- `src/resources/linter.rs` (resource: `pub mod lint;` and the `ryo::linter` re-exports), `resources/linter/lint.rs` (module file:
+- `src/resources/linter/cache.rs` and `src/resources/linter/report.rs` (module files: `mod composition;` and the `pub use` of their two factories), `resources/linter/cache/composition.rs` (`off`, `at`), `resources/linter/report/composition.rs` (`off`, `check_session_line`) [changed: GAPS 29 Nov: gap 12: the F1 and F5 factories placed, as moves.tsv].
+- `src/resources/linter.rs` (resource: `pub mod lint; pub mod cache; pub mod report;` and the `ryo::linter` re-exports), `resources/linter/lint.rs` (module file:
   `mod` lines only), `resources/linter/lint/entry.rs` (`Linter::lint`), `resources/linter/lint/composition.rs` (`Linter::new`: the one
   place that builds lint's use case, ports and adapters over the marker types of `src/domain/wiring/types.rs`, sheet 5r),
   `resources/linter/lint/types.rs` (`Linter`, `Cache`, `WorkerPool`, `Workers`), `resources/linter/lint/contract.rs` (lint's

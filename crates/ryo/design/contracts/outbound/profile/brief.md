@@ -40,14 +40,16 @@ crate and every gate image never name it. It has no points of its own: a point i
   listed item; where it still speaks of tool traits, factories or `RYO_INSTRUMENTS`, section 0 wins), section 9 (directions),
   BUILD.md step 3.
 - Your dependencies are the generated stubs (BUILD.md step 3). Ryo crates you import: idiomatic-sh-ryo-measure only.
-  Outside crates, each named only in its adapter: cpu-time =1.0.0, tracing =0.1.44 (build 139's workspace versions),
-  tikv-jemalloc-ctl, crabgrind (the Valgrind client requests), perf-event2 (perf_event_open). The last three are not in build
-  139's workspace; the contracts pin no version: add the version cargo resolves offline and record it in build-notes.md.
+  Outside crates, each named only in its adapter: cpu-time =1.0.0, tracing =0.1.44 (build 139's lock),
+  tikv-jemalloc-ctl =0.6.1 (the release of build 139's locked tikv-jemalloc-sys 0.6.1; 0.7 would add a second jemalloc-sys),
+  crabgrind =0.6.0 (the Valgrind client requests; the newest release at least two weeks old), perf-event2 =0.7.4
+  (perf_event_open; the newest release). The last three are not in build 139's lock: cargo adds them to your worktree's lock.
 
 1. CREATE THE CRATE
    Cargo.toml: package idiomatic-sh-ryo-profile, lib ryo_profile, published (crates.io: `publish` not false; version and
    metadata as the other published Ryo crates).
-   `[dependencies]`: idiomatic-sh-ryo-measure; cpu-time =1.0.0, tracing =0.1.44, tikv-jemalloc-ctl, crabgrind, perf-event2.
+   `[dependencies]`: idiomatic-sh-ryo-measure; cpu-time =1.0.0, tracing =0.1.44, tikv-jemalloc-ctl =0.6.1, crabgrind =0.6.0,
+   perf-event2 =0.7.4.
    No other Ryo crate. `[dev-dependencies]`: idiomatic-sh-ryo-measure with `features = ["fixtures"]` (the stub has no
    `fixtures`, so leave it off in your worktree, BUILD.md step 3). `[features]`: none at all.
    As its own workspace root in your worktree: an empty `[workspace]` table, build 139's lock beside it.
@@ -190,7 +192,8 @@ crate and every gate image never name it. It has no points of its own: a point i
 7. TASTEMAKER ENTRIES
    - `crate-profile` (`idiomatic.arch/crate`, distribution crates-io, tm-entries.md:608)
    - `idiomatic.arch/internal-package-allowlist` with `allowed-packages = ["idiomatic-sh-ryo-measure"]` (tm-entries.md:600)
-   - `outbound-profile` (the `nu-hex` 0.4.0 outbound spec entry, named in sheet.md section 5t)
+   - `nu-hex-profile` (the `nu-hex` 0.4.0 entry, tm-entries.md 10d; its placement of this crate's paths is the tm-steward's
+     open item there, not yours: build the paths api.txt lists)
    - `instruments-composed-at-edge`: this crate is the one place a real tool type is defined (excluded from the rule's scope);
      only an edge's binary or a caller of `Linter::instrumented` names it (tm-entries.md:655)
    - `no-local-timing` (`client-at-adapter`): an outside clock or profiler is named only in an adapter here (tm-entries.md:658)
@@ -219,13 +222,13 @@ crate and every gate image never name it. It has no points of its own: a point i
    | C5 | `dyn` only where crossed once | no `dyn`: `grep -rn 'dyn ' src` prints nothing | Builder |
    | C6 | only edges name concrete implementations | engine crates never name it (`instruments-composed-at-edge`) | Integrator |
    | C7 | a fixture can implement the trait; a test drives fakes | n/a: it is the real implementations; each runs measure's `tool_contract` | - |
-   | D1 | spec matches namespace | outbound: `nu-hex` 0.4.0 (`outbound-profile`) | Integrator |
+   | D1 | spec matches namespace | outbound: `nu-hex` 0.4.0 (`nu-hex-profile`, tm-entries.md 10d) | Integrator |
    | D2 | files are concept dir + primitive | `python3 checks/check-files.py C` prints nothing for profile; tree equals item 1 | Builder |
    | D3 | one trait per concept, implemented in service.rs | each adapter's `service.rs` implements `Instruments` | Builder |
    | D4 | no long file, no catch-all name | small files | Builder |
    | D5 | imports only what directions allow | outbound imports domain: measure only; sheet IMPORTS equals MAY IMPORT; `python3 checks/check-graph.py` | Builder |
    | E1 | no open tm-violations.md row | none (new crate) | Integrator |
-   | E2 | `crate-profile` and spec entry exist | tm-entries.md:608; `outbound-profile` (see item 7) | Integrator |
+   | E2 | `crate-profile` and spec entry exist | tm-entries.md:608; `nu-hex-profile` (tm-entries.md 10d) | Integrator |
    | E3 | rules with old paths re-listed | n/a: no old path | - |
    | E4 | new rules drafted | `instruments-composed-at-edge`, `no-local-timing` (tm-entries.md 10b) | Integrator |
    | F1 | each live gain names a listing item | n/a: no perf-gains row | - |
@@ -298,7 +301,7 @@ crate and every gate image never name it. It has no points of its own: a point i
       cargo test -p idiomatic-sh-ryo-profile   passes: the 11 rows of tests.tsv, none ignored
       cargo tree -p idiomatic-sh-ryo-profile --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo-' | grep -qx 1   exits 0 (measure is the one Ryo dependency)
       nm --defined-only "$OUTDIR"/tm "$OUTDIR"/vec "$OUTDIR"/vec_ts "$OUTDIR"/vec_rust "$OUTDIR"/ryo | grep -cE 'ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsOn|ClockInstruments|RunCounterInstruments|RecordingInstruments'   prints 0 (G5, G6; OUTDIR is the image directory of `one-engine/scripts/build.sh REV OUTDIR`, gate-nocopy.md:26)
-      tm check crates/ryo   passes crate-profile, outbound-profile, instruments-composed-at-edge, no-local-timing with no new violation
+      tm check crates/ryo   passes crate-profile, instruments-composed-at-edge with no new violation; nu-hex-profile and no-local-timing as tm-entries.md 10d settles
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/profile   prints nothing
 
 10. DO NOT

@@ -41,7 +41,7 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
 | Bar-cell rule, every cell | gate-outcome.md:41-53 | no cell worse than build 139 beyond that cell's measured noise floor: build 139 re-measured in the same window, medians of three passes, NF from nf139 (never "+0.5%"); an expected improvement that does not show is OWED | Integrator | at join and gate |
 | Per-step landing gate | none: this crate has no per-step point | n/a | - | - |
 | Expected improvement | none of its own: one admission (M48), RUF100's re-lowering (M11) and the frozen set (row 13, M8) are later perf iterations; the Python start-up cells are held at build 139 (nf139), never below it by this crate (gate-outcome.md:440-447) | - | Integrator | at join |
-| Crate bench | `cargo bench .. --bench performance` | prints the three growth measures for `load/*`, `bind/*` | Integrator | after .25 joins |
+| Crate bench | `cargo bench .. --bench performance` | prints the three growth measures for `load/rules`, `bind/rules` | Integrator | after .25 joins |
 | Crate profile | `benchmark-collector profile crate:ryo_programs` + `profiling.py outputs` | by-crate.json written; no `MISSING` line | Integrator | after .25 joins |
 
 ## Before you start
@@ -89,8 +89,8 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
    ```
    No errors.rs, constants.rs, collections/, fixtures/ or acceptance files. No OnceLock, Mutex, Rc or RefCell in the crate.
 
-2. MOVE THE CODE (moves.tsv, 61 rows)
-   Counts: 26 rewritten (11 of them new files, source `-`), 12 restored-133, 5 restored-main, 18 left-behind = 61.
+2. MOVE THE CODE (moves.tsv, 63 rows)
+   Counts: 28 rewritten (13 of them new files, source `-`), 12 restored-133, 5 restored-main, 18 left-behind = 63.
    B133 = f0219b3b3:crates/ryo/crates/engine/src, X = 2a207464c:crates/ryo/crates/executor/src,
    M = f4ae3bd802:crates/ryo/crates/execution.
    | Destination | Rows | Source -> destination | Kind | What changes |
@@ -103,7 +103,9 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
    | load/service_test.rs (from build 139 and main) | 6 | X/check_session/kinds_test.rs; M compile_rules use_case_test.rs 99-135, rule_compilation service_test.rs 40-174, compile_rules and prepare acceptance.feature, tests/boundary_contract/compiled_rules/test.rs | 1 rewritten, 5 restored-main | the 5 kind tests driven through load (a fake language, leaks.md item 19); main's rows restated ("A repeated rule id is refused" -> inbound/lint) |
    | load/programs/value_test.rs | 1 | new | new | Send + Sync; Clone shares; two loads give equal reads; nothing changes after load |
    | bind/ | 9 | X/check_session.rs 549-600, 601-706, 951-958 and 975-991; X/check_session/shared.rs 1-41, 64-84; X/finish.rs 490-497; new interface, bound_programs/{value, value_test}, service_test | 5 rewritten, 4 new | Bindings, FactMask, requested_facts, Bound's per-rule, per-language half -> `RuleReads`; `bind` (reads, reads_unclaimed for a language with no parser) per worker and language at execute's open (M8); the per-visit merge -> `Lower::logical` inside `Bind::bind` (M9); `ReaderPlan`'s host aliasing (`add`, 17-40) and `plan`/`finish` (64-84); Plan.emits -> `BoundEmit { node, subject, key }` by number |
-   (Rows: 6 + 5 + 1 + 6 + 9 + 6 + 1 + 9 = 43 moved, 18 left behind = 61.)
+   | tests/points.rs | 1 | new | new | `programs_enters_every_point` over test-local fixture Parse and Lower and `RecordingInstruments::new()` |
+   | benches/performance.rs | 1 | new | new | the bench of item 4 d (BENCH): `BenchEnv` over the real Parse, Lower and Prepare, `load/rules`, `bind/rules` at N = 64 and 4N = 256 |
+   (Rows: 6 + 5 + 1 + 6 + 9 + 6 + 1 + 9 + 1 + 1 = 45 moved, 18 left behind = 63.)
 
    LEFT BEHIND (18 rows):
    | What | Rows | Why |
@@ -166,7 +168,7 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
       A literal alternative interned while binding: none: per-token
    SWAPPABLE PARTS: The parser and the lowering, swappable -> `ryo_ryoql::Parse`, `ryo_plan::Lower` (existing, through LoadEnv); The lowering and the prepare, swappable at bind -> `ryo_plan::Lower`, `ryo_operators::Prepare` (existing, through BindEnv)
    OWNS: P38
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()` and its `fixtures`: `load/*`, `bind/*`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` only (no `fixtures` feature): a bench-local `BenchEnv` implementing `LoadEnv` and `BindEnv` with the real `ParseService`, `LowerService`, `PrepareService` composed as the SDK edge composes them, every adapter `InstrumentsOff::new()`; N = 64 and 4N = 256 generated `select` rules (`rule_<k>`, no pack read); `load/rules`, `bind/rules`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE: none (no per-step point)
    MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
    DONE WHEN: (Integrator, after benchmarks (.25) joins; the same three lines are in item 9 INTEGRATOR)
@@ -213,12 +215,12 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
    | G3 | `python3 .../price-malloc-calls.py <tag> $p` | the same five |
    | Findings, start-up, ten-worker wall, peak (G2) | `images.sh` then `landing-gate.sh` | the gate's workloads, build 139's images |
    | One-edit cells | the window-nine run of item 9 | the nine benches |
-   | Crate bench and profile | `cargo bench`, `benchmark-collector profile`, `profiling.py` | the crate's fixtures at N and 4N |
+   | Crate bench and profile | `cargo bench`, `benchmark-collector profile`, `profiling.py` | `load/rules`, `bind/rules` at N = 64 and 4N = 256 generated rules |
 
 6b. THE BENCHMARKS THAT PROVE IT
    | Benchmark | What it proves for this crate | Command | Pass | Builder or Integrator |
    |---|---|---|---|---|
-   | The crate's own `benches/performance.rs` (divan) | `load/*`, `bind/*` grow linearly; Asymptote `performance/programs` lock entries | `cargo bench -p idiomatic-sh-ryo-programs --bench performance -- --sample-count 3` | exits 0, prints ns-per-element, ns-per-element-4n, growth-percent per bench | Integrator |
+   | The crate's own `benches/performance.rs` (divan) | `load/rules`, `bind/rules` grow linearly; Asymptote `performance/programs` lock entries | `cargo bench -p idiomatic-sh-ryo-programs --bench performance -- --sample-count 3` | exits 0, prints ns-per-element, ns-per-element-4n, growth-percent per bench | Integrator |
    | Linter parity (Ruff 12,770 of 13,167, Oxlint 2,644 of 2,687, Clippy 1,015 of 1,015) | every rule still loads and binds to the same findings | `ONE_PATH_IMAGES=/workspaces/idiomatic-target/programs-landing-images TIP_TREE=$(git rev-parse --show-toplevel) TIP_PYTHON_PACK=$(git rev-parse --show-toplevel)/crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/three-scores.py gate$(git rev-parse --short=9 HEAD)` (benchmarks/brief.md item 7) | prints `SCORES ruff 12770 of 13167 \| oxlint 2644 of 2687 \| clippy 1015 of 1015` | Integrator (once benchmarks joins) |
    | Per-rule compile and case times (P38, `bench-verify`) | `compile-ms`, `max-case-ms`, `total-ms` (Asymptote 1,742, 1,745, 1,744 entries) through `verify_cases` (benchmarks/sheet.md:518-520) | the benchmarks crate's `benchmark-collector bench` line (benchmarks/brief.md item 7) | each exits 0 with build 139's PASS, FAIL, DEFERRED counts | Integrator |
    | Landing gate | findings, start-up, ten-worker wall, peak | the images.sh + landing-gate.sh line of item 9 | prints "landing-gate: PASS" | Integrator |
@@ -335,7 +337,7 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
    | N33 | rows in and out | counts rows carry rules in and out at `programs.load` | Integrator |
    | N34 | outcomes | refused or accepted shows as rows in less rows out at `programs.load` | Integrator |
    | N35 | growth at N and 4N | BENCH line of item 4 d | Integrator |
-   | N36 | micro-bench of every use case through public `new` with `InstrumentsOff::new()` | `load/*`, `bind/*` | Integrator |
+   | N36 | micro-bench of every use case through public `new` with `InstrumentsOff::new()` | `load/rules`, `bind/rules` | Integrator |
    | N37 | per-rule compile and case times | `compile-ms`, `max-case-ms`, `total-ms` still run (item 6b) | Integrator |
    | N38 | binary size by crate | `P39-binary-bytes` | Integrator |
    | N39 | compile time by crate | `P40-compile-s` | Integrator |

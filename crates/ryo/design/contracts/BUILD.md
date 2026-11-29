@@ -150,6 +150,12 @@ code lost.
    `crates/ryo/tastemaker/`. New version folders only; a frozen version is never edited.
 4. Land the rewritten `crates/ryo/tastemaker.toml` (tm-entries.md sections 1-3, 9, 10) and re-resolve its lock, so every
    builder's branch has its crate's Tastemaker entries.
+   Its two rows, in moves.tsv form (`checks/coverage.py` reads them here; no crate's moves.tsv carries them, and no crate
+   builder edits either file) [changed: GAPS 29 Nov: gap 13: moved from edges/cli/moves.tsv]:
+   ```
+2a207464c	crates/ryo/tastemaker.toml		crates/ryo/tastemaker.toml	rewritten	[CONSIST 28 Nov, coverage] the product's Tastemaker entries, rewritten to tm-entries.md (every crate's lines, the re-points of its section 3) [FACT 29 Nov: read @2a207464c:crates/ryo/tastemaker.toml (193 lines; no items (module file, manifest, licence, readme or data)); source present and the range inside the file; destination as stated] [changed: PICKS 29 Nov: DECISIONS.md domain/programs 8 accepted (owner: sure.): the builder drops lines 16-17 (the execution seam's words), which go with the seam] [changed: SCOPE-R1 29 Nov: scope review S9(2): landed by bead .1 on claude/ryo-tree before any crate builder starts, with C/tm-assets copied in, so every builder's branch carries the entries; this builder does not edit it] [changed: GAPS 29 Nov: gap 13: moved here from edges/cli/moves.tsv: the workspace file is this bead's, not the command line builder's]
+2a207464c	crates/ryo/tastemaker.lock		crates/ryo/tastemaker.lock	rewritten	[CONSIST 28 Nov, coverage] re-resolved by tm for the new definition versions (tm-entries.md section 4) [FACT 29 Nov: read @2a207464c:crates/ryo/tastemaker.lock (242 lines; no items (module file, manifest, licence, readme or data)); source present and the range inside the file; destination as stated] [changed: SCOPE-R1 29 Nov: scope review S9(2): landed by bead .1 on claude/ryo-tree before any crate builder starts, with C/tm-assets copied in, so every builder's branch carries the entries; this builder does not edit it] [changed: GAPS 29 Nov: gap 13: moved here from edges/cli/moves.tsv: the workspace file is this bead's, not the command line builder's]
+   ```
 
 Done when: `git log --oneline 2a207464c..claude/ryo-tree` lists main's 5 commits; the workspace builds as before;
 `cargo tree --manifest-path crates/tastemaker/Cargo.toml -i idiomatic-sh-ryo-sdk` shows the git source at `2a207464c`;
@@ -223,6 +229,15 @@ Join the crate branches in layer order: domain; outbound and languages; applicat
 For each joined crate:
 - rewrite its manifest to the tree's form (no `[workspace]`, Ryo dependencies as paths inside `crates/ryo/crates/`,
   workspace dependencies as build 139 has them, features as its `moves.tsv` says) and add it to the workspace members.
+- add its package to `crates/ryo/release-plz.toml`'s crate list and re-resolve `crates/ryo/Cargo.lock` offline.
+
+The workspace's own three files are this bead's alone (no crate builder edits them), in moves.tsv form (`checks/coverage.py`
+reads them here) [changed: GAPS 29 Nov: gap 13: moved from edges/cli/moves.tsv]:
+```
+2a207464c	crates/ryo/Cargo.toml		crates/ryo/Cargo.toml	rewritten	[CONSIST 28 Nov, coverage] the product's workspace: members the 23 crates' folders under crates/<layer>/ (PLAN section 4) and `crates/languages/*/benchmarks/linters/*`, the three linter-bench packages (members at the tip, 2a207464c:crates/ryo/Cargo.toml:2; benchmarks brief 7 tests them through this workspace) [changed: RECONCILE 29 Nov: benchmarks' REVIEW 29 Nov item 4]; the old members (core, executor, execution, execution_domain, query_language, matching, values, sdk, language, relations, cli, languages/*) go; [workspace.dependencies] as at the tip [FACT 29 Nov: read @2a207464c:crates/ryo/Cargo.toml (317 lines; no items (module file, manifest, licence, readme or data)); source present and the range inside the file; destination as stated] [changed: SCOPE-R1 29 Nov: scope review S9(4): written by bead .26 layer by layer (BUILD.md section 3: members join as their layer joins; build 139's members leave at the domain join); this builder does not edit it] [changed: GAPS 29 Nov: gap 13: moved here from edges/cli/moves.tsv: the workspace file is this bead's, not the command line builder's]
+2a207464c	crates/ryo/Cargo.lock		crates/ryo/Cargo.lock	rewritten	[CONSIST 28 Nov, coverage] regenerated offline for the new members [FACT 29 Nov: read @2a207464c:crates/ryo/Cargo.lock (4614 lines; no items (module file, manifest, licence, readme or data)); source present and the range inside the file; destination as stated] [changed: GAPS 29 Nov: gap 13: moved here from edges/cli/moves.tsv: the workspace file is this bead's, not the command line builder's]
+2a207464c	crates/ryo/release-plz.toml		crates/ryo/release-plz.toml	rewritten	[CONSIST 28 Nov, coverage] its crate list becomes the new packages [FACT 29 Nov: read @2a207464c:crates/ryo/release-plz.toml (127 lines; no items (module file, manifest, licence, readme or data)); source present and the range inside the file; destination as stated] [changed: GAPS 29 Nov: gap 13: moved here from edges/cli/moves.tsv: the workspace file is this bead's, not the command line builder's]
+```
 
 When the domain layer joins, delete build 139's old crates and their workspace members:
 `crates/ryo/crates/{core, execution, execution_domain, executor, matching, query_language, values}` and the stray

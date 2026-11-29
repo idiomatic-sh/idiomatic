@@ -322,10 +322,10 @@ crates/domain/idiomatic-sh-ryo-tree/src/
         └── value_test.rs         finished_answers_the_tree_it_wrote
 ```
 No `inbound/`, `outbound/`, `application/` or `domain/` folder (`no-hex-folders`); no `errors.rs` (nothing fails).
-Outside src: the crate's tests folder holds the allocations binary (`[[test]] name = "allocations"`, harness = false,
+Outside src: the crate's tests folder holds the allocations binary (an ordinary test target, the default harness; GAPS 29 Nov: gap 2),
 `ryo_measure::allocations::counting_allocator::value::CountingAllocator` as `#[global_allocator]` (settlement 4; was `dhat::Alloc`, RECHECK  [changed: RECHECK-SHARED 29 Nov: O3: the counting allocator is in ryo_measure proper (`allocations::counting_allocator::value`), not under `fixtures`]
-29 Nov: N53), two libtest-mimic trials on one thread (main's, at N and 4N elements, and `tree_reads_cross_no_owned_cell`, RECHECK
-29 Nov: N22, N23), as main's language allocation binary;
+29 Nov: N53), two `#[test]` functions, each counting its own thread through `CountingAllocator::counts` (main's, at N and 4N elements, reported as `allocation::language::reading_allocates_as_the_parser_library_does`, and `tree_reads_cross_no_owned_cell`, RECHECK
+29 Nov: N22, N23); the crate's divan bench is `benches/performance.rs` (moves.tsv); [changed: GAPS 29 Nov: gap 2: libtest-mimic is not in build 139's lock and is not needed: CountingAllocator::counts reads the calling thread's own calls (domain/measure api.txt), so each #[test] counts only itself and the default libtest harness serves, as table's tests/allocations.rs; the binary is a test target of its own, harness on];
 moves.tsv row 43, tests.tsv). [changed: REVIEW 29 Nov: I3, F3, D4: the allocation test was in `file_tree/value_test.rs`, where a
 global allocator counts every unit test running beside it; each value_test.rs names its test; the two service.rs files
 carry the file-length ignore the tip's `node_table/service.rs` carries (service.rs:1), each one concept moved whole] [changed: RECHECK-SHARED 29 Nov: D4 (owner: "No, no exception"): no file-length ignore; the files are
@@ -373,7 +373,7 @@ tree's indexes no longer reopens the table contract variant C measured, which is
 ## 9. Checks
 IMPORTS: table, measure
 CROSSED: per cell; `Locate` per file (`next_file`, the line-start fill) [changed: RECHECK-SHARED 29 Nov: N49, N57: `LocateService<I>::new(I)` takes the kit, so measure is imported]
-Outside crates: memchr (`locate/`'s line starts, as core's today); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (CountingAllocator, settlement 4; `RecordingInstruments` for `tree_enters_every_point`, RECHECK-SHARED 29 Nov), libtest-mimic (the allocations binary), divan (the bench). [changed: RECHECK 29 Nov: N53: was dhat] [changed: SIMPLER 29 Nov: owner "simplify it"]
+Outside crates: memchr (`locate/`'s line starts, as core's today); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (CountingAllocator, settlement 4; `RecordingInstruments` for `tree_enters_every_point`, RECHECK-SHARED 29 Nov), divan =0.1.21 (the bench). [changed: GAPS 29 Nov: gap 2: libtest-mimic is not in build 139's lock and is not needed: CountingAllocator::counts reads the calling thread's own calls (domain/measure api.txt), so each #[test] counts only itself and the default libtest harness serves, as table's tests/allocations.rs; the binary is a test target of its own, harness on] [changed: RECHECK 29 Nov: N53: was dhat] [changed: SIMPLER 29 Nov: owner "simplify it"]
 [changed: REVIEW 29 Nov: I4: stated, so the work order's `cargo tree` line expects table and memchr]
 (domain imports only domain; tree is second in the domain order, after table, so it may import table only, and
 relations, operators and the screen, execute and the language import it. `check-graph.py` confirms the IMPORTS line.

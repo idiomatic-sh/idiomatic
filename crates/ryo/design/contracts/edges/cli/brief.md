@@ -96,9 +96,9 @@ TypeScript and Rust were first measured by nf139:
    benches/performance.rs
    ```
 
-2. MOVE THE CODE (moves.tsv, 281 rows)
+2. MOVE THE CODE (moves.tsv, 276 rows)
 
-   Counts by kind: path-only 116, signature 26, rewritten 28, restored-main 2, new 3, left-behind 106 = 281. All from
+   Counts by kind: path-only 116, signature 26, rewritten 23, restored-main 2, new 3, left-behind 106 = 276. All from
    2a207464c `crates/ryo/cli/` unless marked; destination under the crate folder unless it starts `crates/ryo/`.
 
    | Destination concept | Source -> destination | Kind | What changes |
@@ -112,7 +112,7 @@ TypeScript and Rust were first measured by nf139:
    | resources/query (59) | query.rs, run.rs, validate.rs (path-only); query/run/** (46 path-only: command_test and the frozen answers), run/composition.rs (f4ae3bd802, restored-main: main's shape on the new crates), run/command.rs (rewritten), 3 signature; query/validate/composition.rs (rewritten), 4 signature | path-only 49, restored-main 1, rewritten 2, signature 7 | `query run` composes as item 4 a; `query validate` composes `ValidateUseCaseImpl::new(ValidatePorts { .. })`; the texts checked through schemas before anything is built |
    | tests (54) | command_line.rs, command_tree.rs, readme.rs (path-only); command_tree/surface.txt (signature: loses the four commands); smoke.rs (f4ae3bd802, restored-main); replay/*.rs (14 path-only; governing, languages, manifests, sdk signature; main.rs, snapshot.rs rewritten); fixtures/** (27 path-only; replay/base.rs signature; replay/fetch.rs rewritten) | path-only 44, signature 6, rewritten 3, restored-main 1 | replay suite over `linked()` in place of `linked_sdk()`; `sdk.rs` loses the SDK catalog walk |
    | benches (1) | new -> benches/performance.rs | new | one divan bench per command through the `ryo` binary (`env!("CARGO_BIN_EXE_ryo")`), at N and 4N, run by the Asymptote template `performance/{crate}` |
-   | workspace files of crates/ryo (19) | crates/ryo/{.cargo/mutants.toml, .config/nextest.toml, README.md, clippy.toml, deny.toml, docs/README.md, tastemaker/package.toml, tastemaker/templates/<6>/**} (path-only, same place: nothing to do); crates/ryo/{Cargo.toml, Cargo.lock, release-plz.toml, scripts/routes-rerecord.sh, tastemaker.toml, tastemaker.lock} (rewritten) | path-only 13, rewritten 6 | `scripts/routes-rerecord.sh`: its `languages/<language>/` paths become `crates/languages/idiomatic-sh-ryo-<language>/` (yours). The workspace `Cargo.toml` members, `Cargo.lock`, `release-plz.toml` crate list are rewritten by bead .26 as crates join (BUILD.md step 4); `tastemaker.toml` and `tastemaker.lock` land with bead .1 (BUILD.md step 1): write none of these five in this worktree |
+   | workspace files of crates/ryo (14) | crates/ryo/{.cargo/mutants.toml, .config/nextest.toml, README.md, clippy.toml, deny.toml, docs/README.md, tastemaker/package.toml, tastemaker/templates/<6>/**} (path-only, same place: nothing to do); crates/ryo/scripts/routes-rerecord.sh (rewritten) | path-only 13, rewritten 1 | `scripts/routes-rerecord.sh`: its `languages/<language>/` paths become `crates/languages/idiomatic-sh-ryo-<language>/` (yours). The workspace `Cargo.toml`, `Cargo.lock`, `release-plz.toml`, `tastemaker.toml` and `tastemaker.lock` are not this crate's: their rows are in BUILD.md (steps 1 and 4, beads .1 and .26), and you do not touch them |
 
    (Per-group kind totals sum to the tsv's; check with `awk -F'\t' 'NR>2{print $5}' C/edges/cli/moves.tsv | sort | uniq -c`.)
 

@@ -88,7 +88,7 @@ imports only domain, every edge may import it, and an outside clock or profiler 
 - `src/run_counters.rs`, `src/run_counters/service.rs` (`RunCounterInstruments`), `src/run_counters/service_test.rs`. [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
 - `src/instruments.rs`, `src/instruments/types.rs` (`InstrumentsOn`), `src/instruments/service.rs`, `src/instruments/service_test.rs`. [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
 
-**Entries.** `crate-profile`, `outbound-profile`, `internal-package-allowlist` (allowed-packages = ["idiomatic-sh-ryo-measure"]).
+**Entries.** `crate-profile`, `nu-hex-profile` (tm-entries.md 10d) [changed: GAPS 29 Nov: gap 3: was `outbound-profile`, never drafted; named as the other nu-hex entries], `internal-package-allowlist` (allowed-packages = ["idiomatic-sh-ryo-measure"]).
 
 `instruments-composed-at-edge`: this crate is the one place a real tool type is defined; no engine crate, the SDK and no
 default build of the command line or of an image names it (G5). `no-local-timing`: unchanged; an outside clock is named only

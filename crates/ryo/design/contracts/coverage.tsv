@@ -62,8 +62,8 @@ crates/ryo/.asymptote/operations/f5205e6bb6410be45d58c45400a2bc6cc1848a47e10ad80
 crates/ryo/.asymptote/operations/febd5e64f7888a8d3bf105b9ecb452c6cfe2421f0d9e49cda985c7412ec91b13.lock	benchmarks	path-only
 crates/ryo/.cargo/mutants.toml	edges/cli	path-only
 crates/ryo/.config/nextest.toml	edges/cli	path-only
-crates/ryo/Cargo.lock	edges/cli	rewritten
-crates/ryo/Cargo.toml	edges/cli	rewritten
+crates/ryo/Cargo.lock	workspace	rewritten
+crates/ryo/Cargo.toml	workspace	rewritten
 crates/ryo/README.md	edges/cli	path-only
 crates/ryo/asymptote.toml	benchmarks	rewritten
 crates/ryo/benchmarks/retention/edit_matrix.py	benchmarks	signature
@@ -13518,10 +13518,10 @@ crates/ryo/languages/typescript/tests/frozen/metadata.tsv	languages	path-only
 crates/ryo/languages/typescript/tests/frozen/rows.digests	languages	path-only
 crates/ryo/languages/typescript/tests/numbered.rs	languages	signature
 crates/ryo/languages/typescript/tests/routes.rs	languages	path-only
-crates/ryo/release-plz.toml	edges/cli	rewritten
+crates/ryo/release-plz.toml	workspace	rewritten
 crates/ryo/scripts/routes-rerecord.sh	edges/cli	rewritten
-crates/ryo/tastemaker.lock	edges/cli	rewritten
-crates/ryo/tastemaker.toml	edges/cli	rewritten
+crates/ryo/tastemaker.lock	workspace	rewritten
+crates/ryo/tastemaker.toml	workspace	rewritten
 crates/ryo/tastemaker/package.toml	edges/cli	path-only
 crates/ryo/tastemaker/rules/absence-cites-the-standard/0.1.0/CHANGELOG.md	languages	path-only
 crates/ryo/tastemaker/rules/absence-cites-the-standard/0.1.0/rule.toml	languages	path-only

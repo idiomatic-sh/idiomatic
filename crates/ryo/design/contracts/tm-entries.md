@@ -686,3 +686,21 @@ images and the engine crates' allocation tests take the one definition without a
 | edges/sdk, edges/cli | none of the three as engine rules; `instruments-composed-at-edge` holds them: the SDK and the default command line compose `InstrumentsOff` and never name `ryo_profile`; only the command line's opt-in the `ryo-profile` binary does (G5, G6) [changed: changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [changed: changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"] [was: they compose the kit (`Kit::all_off()` in the product, the real tools in the metered images); G4 proves no real tool reaches a release image] | [changed: SIMPLER 29 Nov: owner "simplify it"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
 | benchmarks (tools/) | none: tools/profile_tools holds the out-of-process observer runner only (the real tools moved to `ryo_profile`, changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"); the lint images' plain builds are held by `instruments-composed-at-edge`, their `metered` feature is the opt-in (the allocator is not there: it is `ryo_measure::allocations::counting_allocator::value::CountingAllocator`, which the `*_metered` images install) [changed: RECHECK-SHARED 29 Nov: the allocator in ryo_measure proper] [changed: VERIFY 29 Nov: path as domain/measure/api.txt:232; was `ryo_measure::allocation::service::CountingAllocator`] |
 | outbound/profile | `no-local-timing` (an outside clock only in an adapter, here); excluded from `instruments-composed-at-edge` and `service-takes-instruments`: it is where the real tools are defined [new: changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"] |
+
+### 10d. outbound/profile (crate number 25) [changed: GAPS 29 Nov: gap 3: the crate's spec entry, so REVIEW-CHECKLIST E2 holds; `crate-profile` and its package allowlist are in 9c]
+
+The `nu-hex` 0.4.0 entry every outbound crate takes (PATTERN.md section 4), at the crate's path, with the params of the
+fifteen others: no exposed port, no plugin, no use case implementing another crate's trait.
+
+```toml
+{ alias = "nu-hex-profile", spec = "idiomatic.arch/nu-hex", include = ["crates/outbound/idiomatic-sh-ryo-profile"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = { variable = "domain-libraries" } }, description = "The `profile` crate inside: one adapter of `ryo_measure::Instruments` per real measuring tool, and `InstrumentsOn`, every tool at once; no use case." },  # [new: GAPS 29 Nov: gap 3]
+```
+
+OPEN for the tm-steward (bead .1, where the entries are written; not the builder's): api.txt places the ten adapters at
+`src/<tool>/service.rs` and `meter/types.rs`, as a domain crate places concepts. nu-hex 0.4.0 is closed and places concepts
+only under `src/domain/` (each needing a service; `concept-implements` covers a concept with no interface) and outside clients
+only beneath an outbound port's `adapters/` (`client-at-adapter`, which `no-local-timing` reads, 10b), and a port needs an
+interface of its own, while these adapters implement `ryo_measure::Instruments`. No released version places a crate of
+adapters of another crate's trait, so `tm check` reports the crate's files until either a spec version that places them is
+made (`tm-assets`, section 4) or the crate's paths move under a port's `adapters/`; either is decided with the steward's
+assets, never by the builder, who builds api.txt as listed.

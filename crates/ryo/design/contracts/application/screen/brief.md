@@ -19,7 +19,7 @@ and the measuring adapter `I: Instruments`; the file comes in each call as `F: S
 This build moves build 139's mechanisms behind the contract, never redesigned (mechanisms.md): M14 the screens prepared per
 worker (decision 3); M15 two calls per file with execute's fill between (decision 4); M16 `facts` reads a store-table copy made
 as build 139 copies for the screen. Flags audit F2: the two passes are two methods, `contents` and `checks` (same arguments, no
-`ScreenPass`); where moves.tsv says `ScreenPass::Contents`/`::Checks`, read `contents`/`checks`. F14: the dropped
+`ScreenPass`). F14: the dropped
 `pair-diagnostics` blocks are named in moves.tsv rows 3, 40, 49 and the DONE WHEN grep is widened.
 
 ## Success: the crate passes when every row holds

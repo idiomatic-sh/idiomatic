@@ -180,7 +180,7 @@ It imports nothing, not even an outside crate. It has no points of its own.
    | The allocator counts | `counting_allocator_counts_calls_and_bytes`: installed as `#[global_allocator]`, one `Vec::with_capacity(64)` counts one call and 64 bytes on the calling thread | tests/allocation.rs |
    | The allocator counts | `counting_allocator_counts_direct_calls`: called directly, one `alloc` of 64 bytes counts one call and 64 bytes; `dealloc` leaves the counts | src/allocations/counting_allocator/value_test.rs |
    | The listing | `listing_matches`: the built public API equals api.txt (listing-diff.py) | tests/listing.rs |
-   | Tastemaker | `tastemaker_rules_hold`: `crate-measure`, `domain-measure`, `measure-is-pure` hold; planted: a `cpu-time` dependency is a `measure-is-pure` finding. (tests.tsv also names `every-tool-has-off`; that rule is retired, so its planted case is not written) | tests/tastemaker.rs |
+   | Tastemaker | `tastemaker_rules_hold`: `crate-measure`, `domain-measure`, `measure-is-pure` hold; planted: a `cpu-time` dependency is a `measure-is-pure` finding | tests/tastemaker.rs |
 
 6. HOLD THE PERFORMANCE
 

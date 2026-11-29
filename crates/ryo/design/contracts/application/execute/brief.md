@@ -256,7 +256,7 @@ idiomatic-sh-ryo-execute/
    Carried (15): 5 provider-fault, 4 fill, 3 answer and row-keeping, the trust rows (`succeeds`), the relation-read case, and
    screen's `ScreenFile` contract run against `FileInputs`. New (25): 7 seam tests, 3 NOCOPY tests, the 2 cell-namespace tests,
    the value tests, the contract cases, the points test, the two checks rows. The relation-read case goes in
-   src/domain/completeness/relation_read/value_test.rs (moves.tsv; tests.tsv writes scanning/, the name is what is checked).
+   src/domain/completeness/relation_read/value_test.rs.
    Fakes: every port has a few-line fixture (scan/fixtures/fake.rs); the contract cases are in scan/fixtures/contract.rs and
    domain/screening_pass/fixtures/contract.rs. Each test by name, grouped by file and what it proves:
    src/inbound/use_cases/scan/use_case_test/combined/test.rs (restated, 16): through `scan`: rules combined in one request k
@@ -424,7 +424,7 @@ idiomatic-sh-ryo-execute/
       `clear_drops_every_outcome`
    src/inbound/use_cases/scan/fixtures/contract.rs (new, 3): the cases every `ProjectTables`, `CrossFileSink` and `HostTable
       `project_tables_contract`, `cross_file_sink_contract`, `host_tables_contract`
-   src/domain/scanning/relation_read/value_test.rs (carried, 1): a whole read is of its relation narrowed by nothing
+   src/domain/completeness/relation_read/value_test.rs (carried, 1): a whole read is of its relation narrowed by nothing
       `a_whole_read_is_of_its_relation_narrowed_by_nothing`
    checks (every gate) (new, 1): the built listing equals api.txt, and no public signature has an Option or a defaulted para
       `listing: nothing is optional`

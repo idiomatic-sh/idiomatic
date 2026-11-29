@@ -119,6 +119,12 @@ for crate in FOLDERS:
             fails.append(f"{crate}/moves.tsv:{n}: {len(c)} columns, want 6")
             continue
         rows.append((crate, f"{crate}/moves.tsv:{n}", *c))
+# GAPS 29 Nov (gap 13): the workspace's own files (crates/ryo/Cargo.toml, Cargo.lock, release-plz.toml, tastemaker.toml,
+# tastemaker.lock) are beads .1 and .26's, so their rows sit in BUILD.md (steps 1 and 4) in moves.tsv form, not in a crate's.
+for n, raw in enumerate(open(os.path.join(ROOT, "BUILD.md"), encoding="utf-8"), 1):
+    c = raw.rstrip("\n").strip().split("\t")
+    if len(c) == 6 and re.fullmatch(r"[0-9a-f]{9,40}", c[0]):
+        rows.append(("workspace", f"BUILD.md:{n}", *c))
 
 tip_files = {f for f in tree(TIP) if f.startswith("crates/ryo/")}
 claims = collections.defaultdict(list)  # tip path -> [(explicit, specificity, crate, where, lines, change)]

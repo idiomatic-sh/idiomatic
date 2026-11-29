@@ -266,8 +266,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | relations/elements/types.rs:1-4 | to domain/tree |
    | relations/kinds/service.rs, service_test.rs (2) | `kinds!` and its test to outbound/language (decision 5) |
    | relations/relations/fixtures.rs | its wrappers are Catalog/Cells methods now; the fixtures feature holds row_writer/fixtures.rs |
-   | collections/relations/indent_region.rs and indent_region/{item,item_test,constants}.rs (4) | `indent-region` leaves the catalog for languages/python (leaks.md item 1) |
-   | collections/relations/mention.rs and mention/{item,item_test,constants}.rs (4) | `mention` leaves the catalog for languages/rust (leaks.md item 1) |
+   | the two one-language relation items, moves.tsv rows 244-247 and 280-283 (8) | each leaves the catalog for the one language that fills it (leaks.md item 1) |
    | relations/src/lib.rs | replaced by the new lib.rs |
    | the nu-hex module files (15): domain.rs, domain/{relations, relations/collections, catalog, terms, answers, elements, kinds, labels, declaration_kind, dependency_kind, dependency_origin, mapping_kind, parameter_kind, value_kind}.rs | replaced by the concept module files (no-hex-folders) |
    | values/hosted.rs, hosted/constants.rs, hosted/service_test.rs, hosted/service.rs:17-81 (4) | the hosted declaration's identity (`IDENTITY_TAG`, `identity`, `HostIdentity`): a request's identity is the kept cache's `KeyWriter` |
@@ -478,7 +477,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | K1 | dataflow.dot nodes match the listing | dataflow.dot:347-360 | Builder (read) |
    | K2 | dataflow.py passes | `python3 $SHEETS/checks/dataflow.py $SHEETS` prints no line for relations | Integrator |
    | K3 | the composition probe type-checks | `idiomatic-sh-ryo-probe` cold check, 0 errors 0 warnings | Integrator |
-   | L1 | no language concept | `python3 $SHEETS/checks/leaks.py $SHEETS` prints no line for relations; `indent_region` and `mention` absent | Builder |
+   | L1 | no language concept | `python3 $SHEETS/checks/leaks.py $SHEETS` prints no line for relations; the two one-language items of moves.tsv rows 244-247 and 280-283 absent | Builder |
    | L2 | no linter or rule concept | same `leaks.py` run | Builder |
    | L3 | every relation, kind, word named comes from a language | one-language relations left for their languages; `tree_reading` replaces name matches (sheet.md 5L) | Builder |
    | L4 | benchmark packs only under tools/ and languages/*/benchmarks/ | the crate reads no pack (`leaks.py`, `check-graph.py`) | Builder |
@@ -578,7 +577,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    - Drop a `[perf]` declaration (`FORM`, `NODE_COLUMNS`, `KEYS`, `key_columns`, `declared_terms`) for having no caller.
    - Keep a public free function (every one is a method).
    - Build `Description::summary`, `Holds` or an item's `summary()` (describe is dropped).
-   - Carry `indent_region` or `mention` (they belong to their languages).
+   - Carry the two one-language relation items of moves.tsv rows 244-247 and 280-283 (they belong to their languages).
    - Remove a contract.
    - Time, count or trace anything; import `ryo_measure` in `[dependencies]` or `ryo_profile` anywhere; build a kit or a tool.
    - Put a point inside a per-cell, per-row, per-element or per-token loop.

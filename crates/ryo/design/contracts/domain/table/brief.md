@@ -23,7 +23,7 @@ and takes no instruments: its contract calls are measured at the store's points.
 |---|---|---|---|---|
 | Compiles clean | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`; clippy `-D warnings` | exits 0, no warning | Builder | item 9 BUILDER |
 | Public interface equals api.txt | `cargo public-api` + `checks/listing-diff.py` | prints nothing (93 public lines) | Builder | item 9 BUILDER |
-| Every tests.tsv test passes | nextest + doctests with `fixtures` | the 23 rows of this crate pass, none ignored; the store's row runs in outbound/store, the Tastemaker row in pre-commit | Builder (stub-free), Integrator (all) | item 9 |
+| Every tests.tsv test passes | nextest + doctests with `fixtures` | the 24 rows of this crate pass, none ignored; the store's row runs in outbound/store, the Tastemaker row in pre-commit | Builder (stub-free), Integrator (all) | item 9 |
 | Checklist A-N all PASS | item 8 | every line PASS or n/a with its reason | Builder + Integrator | before done |
 | Findings identical to build 139 | 12 workloads of `build/ports/short-check.sh` | identical (BUILD.md step 4) | Integrator | from the first layer that builds an image |
 | G1 instructions: `ryo_table` and the program total | Callgrind exclusive Ir by crate, median of 3 passes | no crate of at least 1% of build 139's total (ryo_table judged on its own if it reaches 1%, else inside the total), and no total, more than **+0.2%** against build 139, on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | Integrator | item 9 INTEGRATOR |
@@ -87,9 +87,9 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
            └── fixtures/{contract.rs, crossings.rs, store.rs}
    ```
 
-2. MOVE THE CODE (moves.tsv, 50 rows)
-   Count per kind: path-only 9, signature 3, rewritten 17, restored-main 4, from-branch (claude/spike-table-port) 5,
-   left-behind 12 (sum 50). T = crates/ryo/crates/domain/idiomatic-sh-ryo-table.
+2. MOVE THE CODE (moves.tsv, 53 rows)
+   Count per kind: path-only 9, signature 3, rewritten 20, restored-main 4, from-branch (claude/spike-table-port) 5,
+   left-behind 12 (sum 53). T = crates/ryo/crates/domain/idiomatic-sh-ryo-table.
 
    | Concept | Source (rev:path:lines) | Destination | Kind | What changes |
    |---|---|---|---|---|
@@ -123,9 +123,9 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | crate | new | T/src/lib.rs, T/Cargo.toml, T/README.md | rewritten (3 rows) | mod lines and flat `pub use`; manifest as item 1; the Owns sentence |
    | bench | new | T/benches/performance.rs | rewritten | divan: `shape/from`, `shape/columns`, `word_map/new`, `word_map/own` at N and 4N columns or words |
 
-   Also create (sheet.md 5t Files; no moves.tsv row): `src/tables/word_map.rs`, `src/tables/word_map/value.rs` (`WordMap`:
-   `new`, `own`, the maps build 139's packet makes once per file, packet.rs:104-120) and `src/tables/word_map/value_test.rs`
-   (a map made from base and own words answers each word's run number). Write the missing rows in build-notes.md.
+   | tables | new | T/src/tables/word_map.rs | rewritten | module file: `pub mod value; #[cfg(test)] mod value_test;` |
+   | tables | new (from 2a207464c:executor/src/reader_run/packet.rs:104-120, moved by application/execute) | T/src/tables/word_map/value.rs | rewritten | `WordMap { base: Vec<CellWord>, own: Vec<CellWord>, base_count: Count }`, fields private, std only: `base` is the base words' run numbers indexed by base word; `own` is each own word's run number indexed by file word minus the base count (build 139's own words run contiguously from the base, packet.rs:113-116); `new(WordRenumbering<'_>, Count)` copies the renumbering and keeps the count; `own(&mut self, file_word, run_word)` sets that word's slot, growing `own` to reach it |
+   | tables | new | T/src/tables/word_map/value_test.rs | rewritten | `a_word_map_answers_base_and_own_words` |
 
    LEFT BEHIND (12 rows; the layout and its pool are outbound/store's work order):
    - 2a207464c:values/src/domain/rows/types.rs:1-4 `RowIndex` (`RowNumber` comes from variant C) and :8-17 `Table { kinds, cells, count }` (layout).
@@ -204,8 +204,8 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    benchmark-collector profile crate:ryo_table --by-crate --observers all --out /tmp/ryo_table-profile   exits 0 and writes /tmp/ryo_table-profile/by-crate.json
    python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/table && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_table-profile --crate ryo_table   prints nothing
 
-5. WRITE THE TESTS (tests.tsv, 25 rows)
-   carried 0, restated 5, new 20. 23 rows live in this crate; one is run by outbound/store, one by Tastemaker. The store's
+5. WRITE THE TESTS (tests.tsv, 26 rows)
+   carried 0, restated 5, new 21. 24 rows live in this crate; one is run by outbound/store, one by Tastemaker. The store's
    adapter runs every case of both `fixtures/contract.rs` files.
 
    | Proves | Tests | File |
@@ -218,6 +218,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | the fixture store runs every case | `contract_cases_on_the_fixture_store` (under `CountingAllocator`) | tests/allocations.rs |
    | set calls by cursor | `gather_appends_rows_by_cursor`, `append_adds_every_row_of_a_reader`, `matching_lists_the_rows_of_one_key` | src/tables/fixtures/contract.rs |
    | build 139's moved mechanisms | `a_packed_table_reads_as_its_table`, `renumber_maps_file_and_symbol_cells`, `a_population_reads_its_pieces_in_file_order`, `answers_read_as_the_located_table`, `a_retained_table_reads_as_written` | src/tables/fixtures/contract.rs |
+   | the word map | `a_word_map_answers_base_and_own_words` (three base words and two own words read back as their run numbers; the base count as given) | src/tables/word_map/value_test.rs |
    | the store factory | `each_worker_store_runs_the_table_cases` (`WorkerShare(Count(1))` and `(Count(4))`) | src/store_factory/fixtures/contract.rs |
    | the layout is unreachable | `the_layout_cannot_be_reached` (compile_fail doctest) | src/tables/interface.rs |
    | the port's adapter passes the cases | `store contract: every case of fixtures/contract.rs over ryo_store::Stores` | crates/ryo/crates/outbound/idiomatic-sh-ryo-store/tests/ (the store's builder) |
@@ -323,7 +324,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | H1 | owns one thing | sheet.md section 1 | Builder |
    | H2 | each lever changeable inside one crate | sheet.md section 7 Aim 3 (levers land in the store or operators) | Builder |
    | I1 | no open choice; DONE WHEN commands | `python3 checks/check-workorders.py C` prints nothing for table | Builder |
-   | I2 | moves.tsv covers every file | `python3 checks/coverage.py` 0 failures (word_map files: see item 2) | Builder |
+   | I2 | moves.tsv covers every file | `python3 checks/coverage.py` 0 failures | Builder |
    | I3 | tests carried or explained; contract tests for adapters | every old test restated; the store's row | Builder |
    | I4 | DONE WHEN commands run as written | item 9 | Builder |
    | I5 | contracts compile together | `python3 checks/stub-workspace.py` + cargo check 0/0 | Builder |

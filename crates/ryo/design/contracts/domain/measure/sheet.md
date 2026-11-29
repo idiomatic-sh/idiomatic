@@ -174,7 +174,7 @@ listed item); `src/instruments.rs` (mod lines); `src/instruments/interface.rs` (
 - `benches/performance.rs`.
 
 **Entries.** `crate-measure`, `domain-measure`, `internal-package-allowlist` (allowed-packages = []); the workspace rules
-`measure-is-pure` and `every-tool-has-off (retired SIMPLER 29 Nov: one Off for the one trait)` hold this crate; `test-only-features` gains `idiomatic-sh-ryo-measure/fixtures`. [changed: SIMPLER 29 Nov: owner "simplify it"]
+`measure-is-pure` holds this crate ([changed: GAPS 29 Nov: gap 4: `every-tool-has-off` dropped: retired SIMPLER 29 Nov]); `test-only-features` gains `idiomatic-sh-ryo-measure/fixtures`. [changed: SIMPLER 29 Nov: owner "simplify it"]
 
 ## 6. Proof it brings
 
@@ -192,8 +192,8 @@ build 139 already reads] (G1).
 
 ## 8. Benchmarks that cover it
 
-`benches/performance.rs` (divan, harness = false): `bare_probe`, `all_off_probe`, `all_off_outcome`, `all_off_lines`, `recording_probe` [changed: RECHECK 29 Nov: N36: + `outcome` and `lines`, the use case's other methods] at N and 4N, printing
-ns-per-element, ns-per-element-4n, growth-percent (Asymptote `performance/measure`); under Callgrind `all_off_probe`'s Ir equals
+`benches/performance.rs` (divan, harness = false): `bare_probe`, `off_probe`, `off_outcome`, `recording_probe` [changed: RECHECK 29 Nov: N36: + `outcome` and `lines`, the use case's other methods] [changed: GAPS 29 Nov: gap 4: was `all_off_probe`, `all_off_outcome`, `all_off_lines`: `Kit::all_off` is removed and the trait has no `lines`] at N and 4N, printing
+ns-per-element, ns-per-element-4n, growth-percent (Asymptote `performance/measure`); under Callgrind `off_probe`'s Ir equals
 `bare_probe`'s.
 
 ## 9. Checks

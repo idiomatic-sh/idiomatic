@@ -100,8 +100,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
      proper); `divan = "=0.1.21"`. Stubs have no `fixtures` feature: leave it off the table and measure stubs while you
      build (trial.md Harness); bead .26 sets it when the crate joins.
    - `[features]`: `fixtures = []` only (test store, run fixtures, contract cases; off by default, dev-only for callers).
-     No `profile` feature (moves.tsv:3 still names one; it is not built: per-operator CPU, calls and rows are
-     `operators.kernel.<word>` at the injected kit).
+     No `profile` feature: per-operator CPU, calls and rows are `operators.kernel.<word>` at the injected kit.
    - `[[test]]` targets `allocation` (tests/allocation.rs), `bdd` (tests/bdd.rs, `harness = false`), `points`
      (tests/points.rs); `[[bench]] name = "performance"`, `harness = false`.
    The src tree to create (sheet.md 5t; every `<dir>.rs` module file holds `mod` lines only):
