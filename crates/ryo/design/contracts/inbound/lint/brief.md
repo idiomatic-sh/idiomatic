@@ -24,7 +24,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
 |---|---|---|---|---|
 | Compiles clean | `cargo check --all-targets --all-features` with `-Dwarnings` | exit 0, 0 warnings | Builder (stubs), Integrator (real tree) | bead .21; bead .26 |
 | Public interface equals api.txt | `cargo public-api -sss` through `checks/listing-diff.py ryo_lint` | prints nothing (192 public lines: 128 USE CASES, 33 PORTS, 31 FACTORIES) | Builder | bead .21 |
-| Every tests.tsv test passes | `cargo test -p idiomatic-sh-ryo-lint --features fixtures`, the SDK's 8 lint test files | 160 in-crate tests by name (161 rows less the bench row), 42 SDK tests, 0 ignored | Builder (stub-free ones), Integrator (all) | bead .21; bead .26 |
+| Every tests.tsv test passes | `cargo test -p idiomatic-sh-ryo-lint --features fixtures`, the SDK's 8 lint test files | 158 in-crate tests by name (161 rows less the bench row and the 2 screens contract rows, not built), 42 SDK tests, 0 ignored | Builder (stub-free ones), Integrator (all) | bead .21; bead .26 |
 | Checklist A-N | item 8 below | every line PASS or `n/a` with its reason | Builder and Integrator, per line | bead .21; bead .26 |
 | Findings identical to build 139 | `short-check.sh` 12 workloads; `landing-gate.sh` step 1 | every workload equal to its reference | Integrator | bead .26 |
 | G1 instructions, this crate | `PRICE_BY_CRATE=1 price-root-split.py`, CRATE ryo_lint against build 139's mapped functions (sdk lint session + executor ranges, crate map from moves.tsv) | +0.2% or less on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | Integrator | bead .26 |
@@ -226,7 +226,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
 5. WRITE THE TESTS (tests.tsv, 211 rows)
 
    All rows: restated 125, carried 14, new 72 = 211. In this crate: 161 rows (restated 118, carried 13, new 30), of which one
-   is the bench row, so 160 tests by name. Elsewhere: 42 in edges/sdk's tests (new), 6 in project's budget guard (restated),
+   is the bench row and 2 are the screens contract rows (not built), so 158 tests by name. Elsewhere: 42 in edges/sdk's tests (new), 6 in project's budget guard (restated),
    1 in corpus (restated), 1 in the command line (the 45 frozen `query run` answers, carried).
 
    | What it proves | File | Tests |
@@ -442,7 +442,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
       git grep -nE 'RefCell<HashMap|completed_calls|ryo_executor|ryo_core|ryo_values|bench-hooks|static MEASURED|print_measurement' -- crates/ryo/crates/inbound/idiomatic-sh-ryo-lint/src   prints nothing
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static inbound/lint   prints nothing
    INTEGRATOR (bead .26 runs these when the crate joins; not yours):
-      cargo test -p idiomatic-sh-ryo-lint --features fixtures   passes the 160 tests of tests.tsv whose destination is in this crate (161 rows less the bench row; the 2 screens contract rows not built), by name, 0 ignored
+      cargo test -p idiomatic-sh-ryo-lint --features fixtures   passes the 158 tests of tests.tsv whose destination is in this crate (161 rows less the bench row and the 2 screens contract rows, not built), by name, 0 ignored
       cargo test -p idiomatic-sh-ryo-sdk --test lint --test lint_cache --test lint_host --test lint_parse --test lint_provider --test lint_refusals --test lint_unadvertised --test lint_unread   passes the 42 (with the edges/sdk build)
       cargo tree -p idiomatic-sh-ryo-lint -e normal --depth 1 --prefix none   lists exactly the 16 Ryo crates of "Before you start", globset, sysinfo, thiserror
       (cd crates/ryo && ../../target/release/tm check)   exits 0 with no finding under crates/inbound/idiomatic-sh-ryo-lint
