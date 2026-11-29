@@ -19,11 +19,12 @@ Each restated cell keeps its old text in a `[RECONCILE 29 Nov: was ..]` tag.
   noise floor. Concretely, `median(new) <= median(b139) x (1 + NF)`. Both medians come from the same quiet window, three passes
   each. This replaces "no cell more than 0.5% worse than build 139". The gate never compares against a recorded figure. Build 139
   is always re-measured beside the new tree. The "build 139" column below is for orientation only.
-- **Noise floor NF, per cell.** NF is the largest of three spreads:
+- **Noise floor NF, per cell.** The measured floors (nf139, 29 Nov) are in "Noise floors measured" below. NF is the largest
+  of three spreads:
   - the range over median of build 139's three passes in the gate's own window;
-  - the same spread from the self-window `nf139` below;
+  - the same spread of either copy of build 139 in the self-window `nf139` below (the larger);
   - in `nf139`, the gap between the medians of build 139's two copies of itself.
-  A window where build 139's spread on a cell is more than twice its `nf139` spread gives no verdict for that cell, and the
+  A window where build 139's spread on a cell is more than twice its `nf139` spread (the larger copy's) gives no verdict for that cell, and the
   window is re-run. Otherwise a noisy window could widen its own floor. Store size uses the byte spread, which is about 0 for a
   findings-only store.
 - **Outcome (what the plan must show; not a landing failure).** A cell with an expected figure below must come out better than
@@ -35,29 +36,51 @@ Each restated cell keeps its old text in a `[RECONCILE 29 Nov: was ..]` tag.
   - G3: allocator calls +0.5%. The measured spread is ±0.0036% (gate-repair.md:416, 446). G3 is a candidate for the same rule:
     the PM's call, since `price-malloc-calls.py` codes the +0.5%.
   - G4.
-  - G2 (peak memory) is a bar cell, and now follows this rule.
+  - G2 (peak memory) is a bar cell, and now follows this rule. It is judged on the heap observer's high water, at one and at
+    ten workers.
 
-**Commands** (evidence repository `$E=/workspaces/ryo-poc-evidence/next`; paths from `build/ports/gate-paths.conf`):
+**Commands** (bead ryo-fmx3.1.13.23.4.137; evidence repository `$E=/workspaces/ryo-poc-evidence/next`; paths from
+`build/ports/gate-paths.conf`; run through `bash -c`):
 
 ```
-# nf139: build 139 against itself, three passes, once before the gate
-for r in 1 2 3; do bash $E/build/codex/lane.sh window bash $E/build/tm-int/scripts/window-nine.sh nf139r$r \
-  "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,self=$REFERENCE_IMAGES@$REFERENCE_REVISION"; done
-# the gate: build 139 and the new tree in the same window, three passes
-for r in 1 2 3; do bash $E/build/codex/lane.sh window bash $E/build/tm-int/scripts/window-nine.sh gate<rev>r$r \
-  "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=<images>@<rev>"; done
+source $E/build/ports/gate-paths.sh; R=$REFERENCE_IMAGES@$REFERENCE_REVISION
+W="bash $E/build/ports/wait-timing-window.sh gate && flock /workspaces/.tm-full.lock flock /workspaces/.quiet.lock taskset -c $PRICE_CPUS"
+# nf139: build 139 against itself, once (done 29 Nov: the floors below)
+bash -c "$W python3 -IB $E/build/tm-int/scripts/gate-window.py nf139 b139=$R self=$R"
+# the gate: build 139 and the new tree in one window, then the verdict
+bash -c "$W python3 -IB $E/build/tm-int/scripts/gate-window.py gate<rev> b139=$R new=<images>@<rev>"
+python3 -IB $E/build/tm-int/scripts/gate-compare.py gate<rev>      # exit 1: a cell FAILs; exit 2: no verdict, re-run the window
 ```
 
-Each call runs quiet-nine.py, which measures one-worker CPU, peak and ten-worker wall on all nine. startup-nine.py measures
-zero-file start-up (Python, TypeScript and Rust) and window-warm.py measures warm, one edit and store size. Records are
-`build/tm-int/runs/op-<tag>-<label>-*.json` and `<tag>-<label>-startup.json`.
-
-**Not yet scripted (outside this tree; for the gate's owner).**
-- `build/tm-int/scripts/window-table.py:29` still marks a cell ABOVE at more than +0.5%. It also reads one tag, not b139
-  against new.
-- `window-median.py:3,40` judges against the 5e10c3cbd bar at +0.5%.
-- The comparison this rule needs: read nf139 and gate<rev>, compute NF and the verdict per cell, and exit 1 on a breach. This is
-  benchmarks/sheet.md G13's "the one comparison that fails a cell".
+- **The window** (`build/tm-int/scripts/gate-window.py`). Two arms, three passes each, in the order A B | B A | A B. Every run
+  is pinned to `PRICE_CPUS` (4-9) and every answer is checked against the reference. One arm-pass measures every cell:
+  - one-worker and ten-worker cold runs of the eight benches: CPU, wall and RSS;
+  - the same runs under the heap observer;
+  - zero-file start-up, the median of 5 runs;
+  - warm, one edit and store size (`--retain-findings`, window-warm.py's series);
+  - the Tastemaker check: keeper-live.py at one and ten workers, the observer on `tm check`, and window-warm.py's series.
+  - Records: `build/tm-int/runs/gate/<tag>/<label>-p<n>.json`.
+- **Ten workers.** The benches run with `RAYON_NUM_THREADS=10`, and the check with `TM_BENCH_WORKERS=10`. Both run on the same
+  6 pinned CPUs. These figures are not comparable with window-nine.sh's, which ran on 10 CPUs.
+- **Peak.** The judged peak is the observer's exact requested-heap high water (`heap1`, `heap10`; gate-paths.conf
+  `HEAP_OBSERVER`, the PEAK BAR NOTE of bead .137). Peak RSS (`rss1`, `rss10`) is printed as info and never fails a cell.
+- **The comparison** (`build/tm-int/scripts/gate-compare.py`; the rule itself is `gate_rule.py`). It is benchmarks/sheet.md
+  G13's "the one comparison that fails a cell", and it exits 1 on:
+  - any judged cell worse than build 139 beyond its floor;
+  - a judged cell missing, or with no floor;
+  - an answer that is not equal;
+  - an arm without exactly three passes, or runs on another CPU set.
+  - It exits 2 when a cell has no verdict.
+  - `gate-compare.py floors` prints the floors table below.
+  - Planted failure: `build/ports/gate-plants/plant-9-gate-compare.sh`.
+- `window-table.py` and `window-median.py` (old-bar tables, not the gate) mark cells by the same rule, using these floors. They
+  no longer use +0.5%.
+- **Judged metrics:**
+  - `cpu1`, `heap1`, `cpu10`, `wall10`, `heap10`;
+  - `startup_wall`, `startup_cpu`;
+  - `warm_cpu`, `warm_wall`, `edit_cpu`, `edit_wall`;
+  - `store`.
+- **Info metrics:** `wall1`, `rss1`, `rss10`, `startup_rss`, and the check's `engine_cpu1` and `engine_cpu10`.
 
 **The Tastemaker check row.** Tastemaker stays on its pinned Ryo release (owner, 29 Nov; PLAN.md:195, 734;
 benchmarks/sheet.md:33-37). No work order edits `crates/tastemaker`. The `tm` image of the new tree is therefore Tastemaker
@@ -99,69 +122,302 @@ So no Python CPU cell can reach the c63 figures unless that bead closes.
 
 | bench | cell | build 139 measured | best measured | noise floor | gate | expected with the plan (item, source) |
 |---|---|---|---|---|---|---|
-| dagster | total CPU, one worker | 19.89 CPU-s (G; PP 17.50-20.36, loaded) | 9.65 CPU-s, R60 263836c56 (TABLE.md:65); 10.049 5e10c3cbd (W121:12) | b121 quiet 0.8% (W121:12); b139 loaded 14.4% (PP); measure nf139 | <= b139 x (1+NF) | about 19.87: one admission removes the empty epoch, about 0.019 s of start-up (T1:3; PG 6; programs, lint); RUF100's re-lowering (0.064 s) stays, since M11 lowers a rule with observations alone with its producers as today, and one lowering per load is a later perf iteration (M9) [RECONCILE 29 Nov: programs' and plan's REVIEW 29 Nov: was "about 19.75: one admission and one lowering per load take about 0.083 s"]; variant C -0.29% Ir (domain/table/spike-c.md:36); no column copies, 2,007,200 cells on dagster (domain/table/sheet.md:187), not timed. The 9.65 is not restored (pre-join driver and c63 pack; no plan item) |
-| dagster | ten-worker wall | not kept (only a loaded multi-worker price run: one-engine/runs/landing-2a207464ceba…-dagster-gate.json, 13.2 s wall at load 12.4); measure: window-nine | 1.668 s, prototype pool-py 89d13a19e (W121:12); tip best 2.974 b121 (W121:12) | b121 4.8% (W121:12); measure nf139 | <= b139 x (1+NF) | at b139 (<= b139 x (1+NF)): the frozen prepared set shared by every worker (PG 13, parked 89d13a19e) is a later perf iteration (mechanisms.md M8, M12, M14: execute's `open` binds, seeds its dictionary and prepares the screens per worker, as build 139); no crate carries it in this build, so no builder is asked for it. When that iteration lands: prep 1.637 -> 0.351 CPU-s at ten workers on fastapi (one-engine/WORKERS-PRICE.md:86), about 0.13 s wall (estimate), target 1.668 [RECONCILE 29 Nov: programs', symbols', screen's, operators' and lint's REVIEW 29 Nov: was "below b139: the frozen prepared set .. (programs, symbols, screen, operators, lint ..)"] |
-| dagster | peak, one worker | 461.5 MiB (G; PP 461.4-461.7) | 285.5 MiB 5e10c3cbd (W87, W121:42); R60 304.3 (TABLE.md:65) | b121 1.8% (W121:12); b139 0.06% (PP); measure nf139 | <= b139 x (1+NF) | 461.5 (floor). No plan item restores the pre-join peak. Row 7's 477 MiB and row 18 are held |
-| dagster | warm rerun | 322.3 ms (OS, loaded) | 48 ms build 121 (W121:12); PG 14 claim 49.6 ms | b121 4.2%; measure nf139 | <= b139 x (1+NF) | below b139: K's look-up before any preparation (PG 53, 14; outbound/cache, inbound/lint). Dagster not measured on K |
-| dagster | one edit | 9,191.6 ms (OS, loaded) | 203 ms 5e10c3cbd (W121:12) | b121 2.3%; measure nf139 | <= b139 x (1+NF) | below b139: K (PG 53). Not measured on dagster; Django's ratio 2,469 -> 475 suggests about 1.8 s. 203 ms is not restored: no cross-file contribution is kept (cache decision 5, outbound/cache/sheet.md:551-557) |
-| dagster | start-up (Python, zero files) | 317.9 ms (G, one figure for Python: fastapi pack, T1:2) | 74.1 ms 5e10c3cbd (W121:12) | b121 0.5%; measure nf139 | <= b139 x (1+NF) | about 299 ms (estimate): one admission (bead ryo-fmx3.1.13.19; PG 6; programs and lint) removes the empty epoch (19 ms) (T1:3); RUF100's re-lowering (64 ms) stays, since M11 keeps a rule with observations lowered alone with its producers and M9 makes one lowering per load a later perf iteration [RECONCILE 29 Nov: programs', plan's and lint's REVIEW 29 Nov: was "about 235 ms (estimate): one admission .. and one lowering per load (PG 1, 8) remove RUF100's re-lowering (64 ms) and the empty epoch (19 ms)"]. Not 74: batch lowering (95-98 ms) and per-rule typing (103 ms) stay, and decision D puts typing on the lint path |
-| dagster | store size | 577,005,334 B (OS) | 1.723 MB 5e10c3cbd (W121:12) | b121 0.0%; byte spread | <= b139 + byte spread | a few MB: K, findings only (PG 53, 2). Not measured on dagster (fastapi 0.84 MB, Django 2.6 MB on K) |
-| Django | total CPU, one worker | 8.89 CPU-s (G; PP 7.96-9.26) | 4.63 CPU-s R60 (TABLE.md:66); 4.813 5e10c3cbd (W121:9); pre-join 5.768 (W87, PLAN.md:856) | b121 3.3% (W121:9); b139 loaded 14.6%; measure nf139 | <= b139 x (1+NF) | about 8.87: one admission (the empty epoch, -0.019 s, T1:3); RUF100's 0.064 s re-lowering stays (M11) [RECONCILE 29 Nov: was "about 8.81: one admission and lowering (-0.083 s, T1:3)"]. Not restored: pre-join driver, c63 pack |
-| Django | ten-worker wall | not kept; measure: window-nine | 0.842 s pool-py (W121:9) | b121 1.4%; measure nf139 | <= b139 x (1+NF) | at b139: PG 13 is a later perf iteration, as dagster (target 0.842 then) [RECONCILE 29 Nov: was "below b139: PG 13 as dagster"] |
-| Django | peak, one worker | 432.3 MiB (G; PP 430.8-432.7) | 272.3 MiB 5e10c3cbd pre-join (W87; PLAN.md:856) | b121 0.5%; b139 0.45%; measure nf139 | <= b139 x (1+NF) | 432.3 (floor). The join's +160 MiB has no restoring plan item |
-| Django | warm rerun | 68.8 ms (SC:147; reps 68.0-68.9) | 29 ms build 121 (W121:9) | SC 1.3%; b121 6.9% (ms-rounded); measure nf139 | <= b139 x (1+NF) | 68.8 (floor). K measured 87 ms, which would fail; section 5b' must close it (outbound/cache/sheet.md:559-564). The 29 ms whole-session store is not restored |
-| Django | one edit | 2,469 ms (SC:148; reps 2,427-2,678) | 154 ms 5e10c3cbd (W121:9); 177 ms stage-3 bar | SC 10.2%; b121 1.2%; measure nf139 | <= b139 x (1+NF) | 475 ms: K (PG 53). 154/177 is not restored (cache decision 5) |
-| Django | start-up | 317.9 ms (G) | 72.7 ms 5e10c3cbd (W121:9); 73.6 (W87) | b121 0.8%; measure nf139 | <= b139 x (1+NF) | about 299 ms, as dagster [RECONCILE 29 Nov: was about 235 ms] |
-| Django | store size | 304,664,147 B (OS); 305 MB (SC:149) | 0.690 MB 5e10c3cbd (W121:9) | b121 0.0%; SC 451 B over three reps | <= b139 + byte spread | 2.6 MB: K (PG 53). 0.69 is not restored |
-| pandas | total CPU, one worker | 10.93 CPU-s (G; PP 10.42-11.45) | 6.14 CPU-s R60 (TABLE.md:67); 6.421 5e10c3cbd (W121:10) | b121 0.6%; b139 loaded 9.4%; measure nf139 | <= b139 x (1+NF) | about 10.91: one admission (the empty epoch, -0.019 s); RUF100's 0.064 s re-lowering stays (M11) [RECONCILE 29 Nov: was "about 10.85: one admission and lowering (-0.083 s)"]. Not restored: pre-join driver, c63 pack |
-| pandas | ten-worker wall | not kept; measure: window-nine | 1.090 s pool-py (W121:10) | b121 13.7% (one pass at 2.104); measure nf139 | <= b139 x (1+NF) | at b139: PG 13 is a later perf iteration (target 1.090 then) [RECONCILE 29 Nov: was "below b139: PG 13"] |
-| pandas | peak, one worker | 398.8 MiB (G; PP 398.7-398.9) | 268.1 MiB 5e10c3cbd (W87) | b121 0.4%; b139 0.05%; measure nf139 | <= b139 x (1+NF) | 398.8 (floor) |
-| pandas | warm rerun | 95.9 ms (OS, loaded) | 26 ms build 121 (W121:10) | b121 0.0% (ms-rounded); measure nf139 | <= b139 x (1+NF) | 51 ms: K (PG 53) |
-| pandas | one edit | 4,935.3 ms (OS, loaded) | 163 ms 5e10c3cbd (W121:10) | b121 0.7%; measure nf139 | <= b139 x (1+NF) | 389 ms: K (PG 53) |
-| pandas | start-up | 317.9 ms (G) | 72.4 ms 5e10c3cbd (W87) | b121 1.5%; measure nf139 | <= b139 x (1+NF) | about 299 ms, as dagster [RECONCILE 29 Nov: was about 235 ms] |
-| pandas | store size | 389,831,914 B (OS) | 0.624 MB 5e10c3cbd (W121:10) | b121 0.0%; byte spread | <= b139 + byte spread | 2.7 MB: K (PG 53) |
-| fastapi | total CPU, one worker | 2.19 CPU-s (G; PP 2.08-2.24) | 0.86 CPU-s R60 (TABLE.md:68); 0.911 5e10c3cbd (W121:11); pre-join 0.941 (W87 control, PG 6) | b121 1.7%; b139 loaded 7.2%; measure nf139 | <= b139 x (1+NF) | about 2.17: one admission (the empty epoch, -0.019 s); RUF100's 0.064 s re-lowering stays (M11) [RECONCILE 29 Nov: was "about 2.11: one admission and lowering (-0.083 s)"]; variant C -0.07% Ir (spike-c.md:35), inside noise. Not restored: pre-join driver, c63 pack (row 3 +12%, open ryo-fmx3.1.16.13) |
-| fastapi | ten-worker wall | not kept; measure: window-nine | 0.276 s pool-py (W121:11); ten-worker CPU 1.380 against 3.619 (PG 13) | b121 3.9%; measure nf139 | <= b139 x (1+NF) | at b139: PG 13 is a later perf iteration (then prep 1.637 -> 0.351 CPU-s, about 0.13 s wall, WORKERS-PRICE.md:86; target 0.276) [RECONCILE 29 Nov: was "below b139: PG 13 .."] |
-| fastapi | peak, one worker | 267.3 MiB (G; PP 266.7-267.7) | 178.7 MiB 5e10c3cbd (W87) | b121 0.1%; b139 0.4%; measure nf139 | <= b139 x (1+NF) | 267.3 (floor) |
-| fastapi | warm rerun | 40.6 ms (OS, loaded) | 17 ms build 121 (W121:11) | b121 70.6% (one pass at 29 ms; ms-rounded); measure nf139 | <= b139 x (1+NF) | 23 ms: K (PG 53) |
-| fastapi | one edit | 1,775.5 ms (OS, loaded) | 101 ms 5e10c3cbd (W121:11) | b121 3.6%; measure nf139 | <= b139 x (1+NF) | 301 ms: K (PG 53) |
-| fastapi | start-up | 317.9 ms (G; T1:2: 12 runs, trunk 351.7 -> fix 325.7) | 71.9 ms 5e10c3cbd (W121:11) | b121 0.7%; T1 range 308.0-332.3 (loaded); measure nf139 | <= b139 x (1+NF) | about 299 ms, as dagster [RECONCILE 29 Nov: was about 235 ms] |
-| fastapi | store size | 58,962,786 B (OS) | 0.261 MB 5e10c3cbd (W121:11) | b121 0.0%; byte spread | <= b139 + byte spread | 0.84 MB: K (PG 53) |
-| hono | total CPU, one worker | none on record (only a loaded multi-worker price run, 1.221 CPU-s at load 15.7); measure: window-nine | 0.714 CPU-s build 121 (W121:13); R60 0.774 (TABLE.md:69) | b121 1.7%; measure nf139 | <= b139 x (1+NF) | b139 (floor). No plan item with a TypeScript figure; one admission's start-up share is small (start-up below) |
-| hono | ten-worker wall | none; measure: window-nine | 0.176 s build 121 (W121:13) | b121 5.1%; measure nf139 | <= b139 x (1+NF) | at b139: PG 13 is a later perf iteration; the screens are prepared per worker (M14) [RECONCILE 29 Nov: screen's REVIEW 29 Nov item 4: was "below b139: PG 13 (one prepared set, `prepare_screens` once per language per request set)"] |
-| hono | peak, one worker | none one-worker; measure: window-nine | 115.6 MiB build 121 (W121:13) | b121 0.2%; measure nf139 | <= b139 x (1+NF) | b139 (floor) |
-| hono | warm rerun | 9.9 ms (OS, loaded) | 4 ms build 121 (W121:13) | b121 0.0% (ms-rounded); measure nf139 | <= b139 x (1+NF) | b139 (floor). K not measured on TypeScript |
-| hono | one edit | 91.2 ms (OS, loaded) | 24 ms 5e10c3cbd (W121:13) | b121 7.7%; measure nf139 | <= b139 x (1+NF) | below b139: K keeps no session (PG 53). Not measured on hono |
-| hono | start-up (TypeScript) | none for build 139; measure: window-nine startup | 16.8 ms 5e10c3cbd (W87) | b121 4.8%; measure nf139 | <= b139 x (1+NF) | below b139: one admission (PG 6). Not quantified |
-| hono | store size | 119,559 B (OS) | 0.031 MB 5e10c3cbd (W121:13) | b121 0.0%; byte spread | <= b139 + byte spread | b139 (floor). K's findings-only form not measured on TypeScript |
-| vite | total CPU, one worker | none (loaded multi-worker run 2.094 CPU-s); measure: window-nine | 1.269 CPU-s build 121 (W121:14) | b121 0.4%; measure nf139 | <= b139 x (1+NF) | b139 (floor) |
-| vite | ten-worker wall | none; measure: window-nine | 0.287 s build 121 (W121:14) | b121 2.8%; measure nf139 | <= b139 x (1+NF) | at b139: PG 13 is a later perf iteration [RECONCILE 29 Nov: was "below b139: PG 13. Not quantified"] |
-| vite | peak, one worker | none; measure: window-nine | 121.6 MiB build 121 (W121:14) | b121 1.1%; measure nf139 | <= b139 x (1+NF) | b139 (floor) |
-| vite | warm rerun | 15.8 ms (OS, loaded) | 7 ms build 121 (W121:14) | b121 28.6% (ms-rounded); measure nf139 | <= b139 x (1+NF) | b139 (floor) |
-| vite | one edit | 111.3 ms (OS, loaded) | 33 ms 5e10c3cbd (W121:14) | b121 2.0%; measure nf139 | <= b139 x (1+NF) | below b139: K (PG 53). Not measured |
-| vite | start-up (TypeScript) | none; measure: window-nine startup | 16.8 ms 5e10c3cbd (W87) | b121 6.8%; measure nf139 | <= b139 x (1+NF) | below b139: one admission. Not quantified |
-| vite | store size | 453,989 B (OS) | 0.140 MB 5e10c3cbd (W121:14) | b121 0.0%; byte spread | <= b139 + byte spread | b139 (floor) |
-| ripgrep | total CPU, one worker | none (loaded multi-worker run 0.669 CPU-s); measure: window-nine | 0.375 CPU-s build 121 (W121:15) | b121 2.4%; measure nf139 | <= b139 x (1+NF) | b139 (floor) |
-| ripgrep | ten-worker wall | none; measure: window-nine | 0.125 s build 121 (W121:15) | b121 12.0%; measure nf139 | <= b139 x (1+NF) | at b139: PG 13 is a later perf iteration [RECONCILE 29 Nov: was "below b139: PG 13. Not quantified"] |
-| ripgrep | peak, one worker | none; measure: window-nine | 107.9 MiB 5e10c3cbd (W121:15) | b121 0.3%; measure nf139 | <= b139 x (1+NF) | b139 (floor) |
-| ripgrep | warm rerun | 5.9 ms (OS, loaded) | 3 ms build 121 (W121:15) | b121 ms-rounded, raw in op-w121r*-warm.json; measure nf139 | <= b139 x (1+NF) | b139 (floor) |
-| ripgrep | one edit | 86.8 ms (OS, loaded) | 15 ms 5e10c3cbd (W121:15) | b121 28.6% (one pass at 44 ms); measure nf139 | <= b139 x (1+NF) | below b139: K (PG 53). Not measured |
-| ripgrep | start-up (Rust) | none; measure: window-nine startup | 8.5 ms 5e10c3cbd (W87) | b121 2.4%; measure nf139 | <= b139 x (1+NF) | below b139: one admission. Not quantified |
-| ripgrep | store size | 45,373 B (OS) | 0.007 MB 5e10c3cbd (W121:15) | b121 0.0%; byte spread | <= b139 + byte spread | b139 (floor) |
-| clap | total CPU, one worker | none (loaded multi-worker run 0.784 CPU-s); measure: window-nine | 0.420 CPU-s 5e10c3cbd (W121:16) | b121 11.8% (one pass at 0.493); measure nf139 | <= b139 x (1+NF) | b139 (floor) |
-| clap | ten-worker wall | none; measure: window-nine | 0.124 s build 121 (W121:16) | b121 11.3%; measure nf139 | <= b139 x (1+NF) | at b139: PG 13 is a later perf iteration [RECONCILE 29 Nov: was "below b139: PG 13. Not quantified"] |
-| clap | peak, one worker | none; measure: window-nine | 81.1 MiB build 121 (W121:16) | b121 0.1%; measure nf139 | <= b139 x (1+NF) | b139 (floor) |
-| clap | warm rerun | 11.0 ms (OS, loaded) | 3 ms build 121 (W121:16) | b121 0.0% (ms-rounded); measure nf139 | <= b139 x (1+NF) | b139 (floor) |
-| clap | one edit | 100.4 ms (OS, loaded) | 17 ms 5e10c3cbd (W121:16) | b121 2.6%; measure nf139 | <= b139 x (1+NF) | below b139: K (PG 53). Not measured |
-| clap | start-up (Rust) | none; measure: window-nine startup | 8.3 ms 5e10c3cbd (W87) | b121 1.4%; measure nf139 | <= b139 x (1+NF) | below b139: one admission. Not quantified |
-| clap | store size | 73,480 B (OS) | 0.013 MB 5e10c3cbd (W121:16) | b121 0.0%; byte spread | <= b139 + byte spread | b139 (floor) |
-| Tastemaker check (old SDK, pinned) | total CPU, one worker | 22.618 CPU-s (G; LP 22.144-24.071, load 3.4-4.8) | 20.611 CPU-s build 87 (W87:47, one run); 20.668 build 121 median (W121:17) | b121 0.6%; b139 loaded 8.7% (LP); measure nf139 | floor only: <= b139 x (1+NF); a breach is a gate fault | b139: pinned, nothing credited. After Tastemaker moves, the double admission (1.59 of 9.62 s call wall, 16.6%; bead ryo-fmx3.1.13.19) and row 10 (+600 M instructions on Root, PG 10) are its expected gains |
-| Tastemaker check (old SDK, pinned) | ten-worker wall | not kept (landing-pairs.sh printed it; G keeps CPU 30.859 and peak 1,927.2 only); measure: window-nine | 13.124 s build 121 (W121:17) | b121 1.1%; measure nf139 | floor only | b139: pinned |
-| Tastemaker check (old SDK, pinned) | peak, one worker | 1,343.6 MiB (G; LP 1,338.7-1,352.7) | 1,312.7 MiB build 121 (W121:17) | b121 1.5%; LP 1.0%; measure nf139 | floor only | b139: pinned |
-| Tastemaker check (old SDK, pinned) | warm rerun | 637.5 ms (OS, load 6.5) | 226 ms build 121 (W121:17) | b121 0.4%; measure nf139 | floor only | b139: pinned |
-| Tastemaker check (old SDK, pinned) | one edit | 43,236.8 ms (OS, load 6.9; cold was 56.6 s against G's 22.6, so loaded) | 15,142 ms 5e10c3cbd (W121:17) | b121 0.1%; measure nf139 | floor only | b139: pinned |
+| dagster | total CPU, one worker | **nf139 18.167 CPU-s** (wall 18.222 s); before: 19.89 CPU-s (G; PP 17.50-20.36, loaded) | 9.65 CPU-s, R60 263836c56 (TABLE.md:65); 10.049 5e10c3cbd (W121:12) | **1.49%**; indicative before: b121 quiet 0.8% (W121:12); b139 loaded 14.4% (PP) | <= b139 x (1+NF) | at b139 within the floor: one admission's -0.019 s is -0.10% of nf139's 18.167 CPU-s, inside NF 1.49%, so no outcome is owed here (GATE 29 Nov, bead .137). Before: about 19.87: one admission removes the empty epoch, about 0.019 s of start-up (T1:3; PG 6; programs, lint); RUF100's re-lowering (0.064 s) stays, since M11 lowers a rule with observations alone with its producers as today, and one lowering per load is a later perf iteration (M9) [RECONCILE 29 Nov: programs' and plan's REVIEW 29 Nov: was "about 19.75: one admission and one lowering per load take about 0.083 s"]; variant C -0.29% Ir (domain/table/spike-c.md:36); no column copies, 2,007,200 cells on dagster (domain/table/sheet.md:187), not timed. The 9.65 is not restored (pre-join driver and c63 pack; no plan item) |
+| dagster | ten-worker wall | **nf139 4,385.3 ms** (CPU 25.620 CPU-s, heap high water 1,492.5 MiB, RSS 1,569.3 MiB); before: not kept (only a loaded multi-worker price run: one-engine/runs/landing-2a207464ceba…-dagster-gate.json, 13.2 s wall at load 12.4); measure: window-nine | 1.668 s, prototype pool-py 89d13a19e (W121:12); tip best 2.974 b121 (W121:12) | **1.38%** (CPU 1.37%, heap 2.50%); indicative before: b121 4.8% (W121:12) | <= b139 x (1+NF) | at b139 (<= b139 x (1+NF)): the frozen prepared set shared by every worker (PG 13, parked 89d13a19e) is a later perf iteration (mechanisms.md M8, M12, M14: execute's `open` binds, seeds its dictionary and prepares the screens per worker, as build 139); no crate carries it in this build, so no builder is asked for it. When that iteration lands: prep 1.637 -> 0.351 CPU-s at ten workers on fastapi (one-engine/WORKERS-PRICE.md:86), about 0.13 s wall (estimate), target 1.668 [RECONCILE 29 Nov: programs', symbols', screen's, operators' and lint's REVIEW 29 Nov: was "below b139: the frozen prepared set .. (programs, symbols, screen, operators, lint ..)"] |
+| dagster | peak, one worker | **nf139 heap high water 419.3 MiB** (RSS 461.9 MiB, info); before: 461.5 MiB (G; PP 461.4-461.7) | 285.5 MiB 5e10c3cbd (W87, W121:42); R60 304.3 (TABLE.md:65) | **0.00%** on the heap high water (RSS 0.27%, info); indicative before: b121 1.8% (W121:12); b139 0.06% (PP) | <= b139 x (1+NF) | 461.5 (floor). No plan item restores the pre-join peak. Row 7's 477 MiB and row 18 are held [GATE 29 Nov, bead .137: judged on the heap high water, nf139 419.3 MiB, NF 0.00%; RSS 461.9 MiB is info] |
+| dagster | warm rerun | **nf139 225.2 ms** (CPU 224.9 ms); before: 322.3 ms (OS, loaded) | 48 ms build 121 (W121:12); PG 14 claim 49.6 ms | **10.64%** (CPU 10.65%); indicative before: b121 4.2% | <= b139 x (1+NF) | below b139: K's look-up before any preparation (PG 53, 14; outbound/cache, inbound/lint). Dagster not measured on K |
+| dagster | one edit | **nf139 5,384.0 ms** (CPU 5,352.2 ms); before: 9,191.6 ms (OS, loaded) | 203 ms 5e10c3cbd (W121:12) | **10.89%** (CPU 4.12%); indicative before: b121 2.3% | <= b139 x (1+NF) | below b139: K (PG 53). Not measured on dagster; Django's ratio 2,469 -> 475 suggests about 1.8 s. 203 ms is not restored: no cross-file contribution is kept (cache decision 5, outbound/cache/sheet.md:551-557) |
+| dagster | start-up (Python, zero files) | **nf139 299.1 ms** (CPU 298.8 ms); before: 317.9 ms (G, one figure for Python: fastapi pack, T1:2) | 74.1 ms 5e10c3cbd (W121:12) | **3.80%** (CPU 3.44%); indicative before: b121 0.5% | <= b139 x (1+NF) | about 280 ms against nf139's 299.1 ms (-6.35%, beyond NF 3.80%: an outcome cell), if one admission stays in the rebuild (see "Move-only" below; GATE 29 Nov, bead .137). Before: about 299 ms (estimate): one admission (bead ryo-fmx3.1.13.19; PG 6; programs and lint) removes the empty epoch (19 ms) (T1:3); RUF100's re-lowering (64 ms) stays, since M11 keeps a rule with observations lowered alone with its producers and M9 makes one lowering per load a later perf iteration [RECONCILE 29 Nov: programs', plan's and lint's REVIEW 29 Nov: was "about 235 ms (estimate): one admission .. and one lowering per load (PG 1, 8) remove RUF100's re-lowering (64 ms) and the empty epoch (19 ms)"]. Not 74: batch lowering (95-98 ms) and per-rule typing (103 ms) stay, and decision D puts typing on the lint path |
+| dagster | store size | **nf139 576,177,274 B**; before: 577,005,334 B (OS) | 1.723 MB 5e10c3cbd (W121:12) | **399,296 B**; indicative before: b121 0.0%; byte spread | <= b139 + byte spread | a few MB: K, findings only (PG 53, 2). Not measured on dagster (fastapi 0.84 MB, Django 2.6 MB on K) |
+| Django | total CPU, one worker | **nf139 8.195 CPU-s** (wall 8,200.6 ms); before: 8.89 CPU-s (G; PP 7.96-9.26) | 4.63 CPU-s R60 (TABLE.md:66); 4.813 5e10c3cbd (W121:9); pre-join 5.768 (W87, PLAN.md:856) | **2.51%**; indicative before: b121 3.3% (W121:9); b139 loaded 14.6% | <= b139 x (1+NF) | at b139 within the floor: one admission's -0.019 s is -0.23% of nf139's 8.195 CPU-s, inside NF 2.51%, so no outcome is owed here (GATE 29 Nov, bead .137). Before: about 8.87: one admission (the empty epoch, -0.019 s, T1:3); RUF100's 0.064 s re-lowering stays (M11) [RECONCILE 29 Nov: was "about 8.81: one admission and lowering (-0.083 s, T1:3)"]. Not restored: pre-join driver, c63 pack |
+| Django | ten-worker wall | **nf139 1,898.9 ms** (CPU 12.599 CPU-s, heap high water 1,411.6 MiB, RSS 1,521.5 MiB); before: not kept; measure: window-nine | 0.842 s pool-py (W121:9) | **8.97%** (CPU 5.91%, heap 2.14%); indicative before: b121 1.4% | <= b139 x (1+NF) | at b139: PG 13 is a later perf iteration, as dagster (target 0.842 then) [RECONCILE 29 Nov: was "below b139: PG 13 as dagster"] |
+| Django | peak, one worker | **nf139 heap high water 386.1 MiB** (RSS 432.7 MiB, info); before: 432.3 MiB (G; PP 430.8-432.7) | 272.3 MiB 5e10c3cbd pre-join (W87; PLAN.md:856) | **0.00%** on the heap high water (RSS 0.19%, info); indicative before: b121 0.5%; b139 0.45% | <= b139 x (1+NF) | 432.3 (floor). The join's +160 MiB has no restoring plan item [GATE 29 Nov, bead .137: judged on the heap high water, nf139 386.1 MiB, NF 0.00%; RSS 432.7 MiB is info] |
+| Django | warm rerun | **nf139 85.8 ms** (CPU 85.6 ms); before: 68.8 ms (SC:147; reps 68.0-68.9) | 29 ms build 121 (W121:9) | **12.63%** (CPU 10.32%); indicative before: SC 1.3%; b121 6.9% (ms-rounded) | <= b139 x (1+NF) | 68.8 (floor). K measured 87 ms, which would fail; section 5b' must close it (outbound/cache/sheet.md:559-564). The 29 ms whole-session store is not restored [GATE 29 Nov, bead .137: nf139 measures build 139 at 85.8 ms on one pinned CPU, so K's 87 ms is +1.35%, inside NF 12.63%: on these figures K no longer fails the floor; K and nf139 are different windows, so the gate decides] |
+| Django | one edit | **nf139 2,313.2 ms** (CPU 2,280.3 ms); before: 2,469 ms (SC:148; reps 2,427-2,678) | 154 ms 5e10c3cbd (W121:9); 177 ms stage-3 bar | **6.99%** (CPU 6.21%); indicative before: SC 10.2%; b121 1.2% | <= b139 x (1+NF) | 475 ms: K (PG 53). 154/177 is not restored (cache decision 5) [GATE 29 Nov, bead .137: 475 ms is -79.47% against nf139's 2,313.2 ms, NF 6.99%: beyond NF: an outcome cell] |
+| Django | start-up | **nf139 298.0 ms** (CPU 297.8 ms); before: 317.9 ms (G) | 72.7 ms 5e10c3cbd (W121:9); 73.6 (W87) | **2.97%** (CPU 2.97%); indicative before: b121 0.8% | <= b139 x (1+NF) | about 279 ms against nf139's 298.0 ms (-6.38%, beyond NF 2.97%: an outcome cell), if one admission stays in the rebuild (see "Move-only" below; GATE 29 Nov, bead .137). Before: about 299 ms, as dagster [RECONCILE 29 Nov: was about 235 ms] |
+| Django | store size | **nf139 304,275,484 B**; before: 304,664,147 B (OS); 305 MB (SC:149) | 0.690 MB 5e10c3cbd (W121:9) | **53,497 B**; indicative before: b121 0.0%; SC 451 B over three reps | <= b139 + byte spread | 2.6 MB: K (PG 53). 0.69 is not restored [GATE 29 Nov, bead .137: 2.6 MB is -301,675,484 B against nf139's 304,275,484 B, NF 53,497 B: beyond NF: an outcome cell] |
+| pandas | total CPU, one worker | **nf139 10.260 CPU-s** (wall 10.288 s); before: 10.93 CPU-s (G; PP 10.42-11.45) | 6.14 CPU-s R60 (TABLE.md:67); 6.421 5e10c3cbd (W121:10) | **2.55%**; indicative before: b121 0.6%; b139 loaded 9.4% | <= b139 x (1+NF) | at b139 within the floor: one admission's -0.019 s is -0.19% of nf139's 10.260 CPU-s, inside NF 2.55%, so no outcome is owed here (GATE 29 Nov, bead .137). Before: about 10.91: one admission (the empty epoch, -0.019 s); RUF100's 0.064 s re-lowering stays (M11) [RECONCILE 29 Nov: was "about 10.85: one admission and lowering (-0.083 s)"]. Not restored: pre-join driver, c63 pack |
+| pandas | ten-worker wall | **nf139 2,141.9 ms** (CPU 15.074 CPU-s, heap high water 1,337.6 MiB, RSS 1,485.0 MiB); before: not kept; measure: window-nine | 1.090 s pool-py (W121:10) | **5.90%** (CPU 1.52%, heap 1.46%); indicative before: b121 13.7% (one pass at 2.104) | <= b139 x (1+NF) | at b139: PG 13 is a later perf iteration (target 1.090 then) [RECONCILE 29 Nov: was "below b139: PG 13"] |
+| pandas | peak, one worker | **nf139 heap high water 361.3 MiB** (RSS 398.6 MiB, info); before: 398.8 MiB (G; PP 398.7-398.9) | 268.1 MiB 5e10c3cbd (W87) | **0.00%** on the heap high water (RSS 0.60%, info); indicative before: b121 0.4%; b139 0.05% | <= b139 x (1+NF) | 398.8 (floor) [GATE 29 Nov, bead .137: judged on the heap high water, nf139 361.3 MiB, NF 0.00%; RSS 398.6 MiB is info] |
+| pandas | warm rerun | **nf139 77.5 ms** (CPU 77.3 ms); before: 95.9 ms (OS, loaded) | 26 ms build 121 (W121:10) | **29.42%** (CPU 29.49%); indicative before: b121 0.0% (ms-rounded) | <= b139 x (1+NF) | 51 ms: K (PG 53) [GATE 29 Nov, bead .137: 51 ms is -34.23% against nf139's 77.5 ms, NF 29.42%: beyond NF: an outcome cell] |
+| pandas | one edit | **nf139 2,524.6 ms** (CPU 2,489.0 ms); before: 4,935.3 ms (OS, loaded) | 163 ms 5e10c3cbd (W121:10) | **10.88%** (CPU 9.16%); indicative before: b121 0.7% | <= b139 x (1+NF) | 389 ms: K (PG 53) [GATE 29 Nov, bead .137: 389 ms is -84.59% against nf139's 2,524.6 ms, NF 10.88%: beyond NF: an outcome cell] |
+| pandas | start-up | **nf139 297.8 ms** (CPU 297.5 ms); before: 317.9 ms (G) | 72.4 ms 5e10c3cbd (W87) | **3.68%** (CPU 3.72%); indicative before: b121 1.5% | <= b139 x (1+NF) | about 279 ms against nf139's 297.8 ms (-6.38%, beyond NF 3.68%: an outcome cell), if one admission stays in the rebuild (see "Move-only" below; GATE 29 Nov, bead .137). Before: about 299 ms, as dagster [RECONCILE 29 Nov: was about 235 ms] |
+| pandas | store size | **nf139 389,562,656 B**; before: 389,831,914 B (OS) | 0.624 MB 5e10c3cbd (W121:10) | **98,380 B**; indicative before: b121 0.0%; byte spread | <= b139 + byte spread | 2.7 MB: K (PG 53) [GATE 29 Nov, bead .137: 2.7 MB is -386,862,656 B against nf139's 389,562,656 B, NF 98,380 B: beyond NF: an outcome cell] |
+| fastapi | total CPU, one worker | **nf139 1.990 CPU-s** (wall 1,993.0 ms); before: 2.19 CPU-s (G; PP 2.08-2.24) | 0.86 CPU-s R60 (TABLE.md:68); 0.911 5e10c3cbd (W121:11); pre-join 0.941 (W87 control, PG 6) | **7.86%**; indicative before: b121 1.7%; b139 loaded 7.2% | <= b139 x (1+NF) | at b139 within the floor: one admission's -0.019 s is -0.95% of nf139's 1.990 CPU-s, inside NF 7.86%, so no outcome is owed here (GATE 29 Nov, bead .137). Before: about 2.17: one admission (the empty epoch, -0.019 s); RUF100's 0.064 s re-lowering stays (M11) [RECONCILE 29 Nov: was "about 2.11: one admission and lowering (-0.083 s)"]; variant C -0.07% Ir (spike-c.md:35), inside noise. Not restored: pre-join driver, c63 pack (row 3 +12%, open ryo-fmx3.1.16.13) |
+| fastapi | ten-worker wall | **nf139 807.1 ms** (CPU 4.000 CPU-s, heap high water 704.8 MiB, RSS 793.1 MiB); before: not kept; measure: window-nine | 0.276 s pool-py (W121:11); ten-worker CPU 1.380 against 3.619 (PG 13) | **23.60%** (CPU 7.63%, heap 0.67%); indicative before: b121 3.9% | <= b139 x (1+NF) | at b139: PG 13 is a later perf iteration (then prep 1.637 -> 0.351 CPU-s, about 0.13 s wall, WORKERS-PRICE.md:86; target 0.276) [RECONCILE 29 Nov: was "below b139: PG 13 .."] |
+| fastapi | peak, one worker | **nf139 heap high water 240.0 MiB** (RSS 267.1 MiB, info); before: 267.3 MiB (G; PP 266.7-267.7) | 178.7 MiB 5e10c3cbd (W87) | **0.00%** on the heap high water (RSS 0.76%, info); indicative before: b121 0.1%; b139 0.4% | <= b139 x (1+NF) | 267.3 (floor) [GATE 29 Nov, bead .137: judged on the heap high water, nf139 240.0 MiB, NF 0.00%; RSS 267.1 MiB is info] |
+| fastapi | warm rerun | **nf139 33.9 ms** (CPU 33.6 ms); before: 40.6 ms (OS, loaded) | 17 ms build 121 (W121:11) | **28.51%** (CPU 28.33%); indicative before: b121 70.6% (one pass at 29 ms; ms-rounded) | <= b139 x (1+NF) | 23 ms: K (PG 53) [GATE 29 Nov, bead .137: 23 ms is -32.10% against nf139's 33.9 ms, NF 28.51%: beyond NF: an outcome cell] |
+| fastapi | one edit | **nf139 835.8 ms** (CPU 805.2 ms); before: 1,775.5 ms (OS, loaded) | 101 ms 5e10c3cbd (W121:11) | **23.17%** (CPU 9.68%); indicative before: b121 3.6% | <= b139 x (1+NF) | 301 ms: K (PG 53) [GATE 29 Nov, bead .137: 301 ms is -63.99% against nf139's 835.8 ms, NF 23.17%: beyond NF: an outcome cell] |
+| fastapi | start-up | **nf139 298.5 ms** (CPU 297.6 ms); before: 317.9 ms (G; T1:2: 12 runs, trunk 351.7 -> fix 325.7) | 71.9 ms 5e10c3cbd (W121:11) | **7.02%** (CPU 7.06%); indicative before: b121 0.7%; T1 range 308.0-332.3 (loaded) | <= b139 x (1+NF) | about 279 ms against nf139's 298.5 ms (-6.37%, inside NF 7.02%: no outcome owed), if one admission stays in the rebuild (see "Move-only" below; GATE 29 Nov, bead .137). Before: about 299 ms, as dagster [RECONCILE 29 Nov: was about 235 ms] |
+| fastapi | store size | **nf139 58,810,561 B**; before: 58,962,786 B (OS) | 0.261 MB 5e10c3cbd (W121:11) | **665 B**; indicative before: b121 0.0%; byte spread | <= b139 + byte spread | 0.84 MB: K (PG 53) [GATE 29 Nov, bead .137: 0.84 MB is -57,970,561 B against nf139's 58,810,561 B, NF 665 B: beyond NF: an outcome cell] |
+| hono | total CPU, one worker | **nf139 0.749 CPU-s** (wall 751.7 ms); before: none on record (only a loaded multi-worker price run, 1.221 CPU-s at load 15.7); measure: window-nine | 0.714 CPU-s build 121 (W121:13); R60 0.774 (TABLE.md:69) | **3.65%**; indicative before: b121 1.7% | <= b139 x (1+NF) | b139 (floor). No plan item with a TypeScript figure; one admission's start-up share is small (start-up below) |
+| hono | ten-worker wall | **nf139 189.6 ms** (CPU 1.107 CPU-s, heap high water 305.9 MiB, RSS 353.6 MiB); before: none; measure: window-nine | 0.176 s build 121 (W121:13) | **13.35%** (CPU 2.46%, heap 3.67%); indicative before: b121 5.1% | <= b139 x (1+NF) | at b139: PG 13 is a later perf iteration; the screens are prepared per worker (M14) [RECONCILE 29 Nov: screen's REVIEW 29 Nov item 4: was "below b139: PG 13 (one prepared set, `prepare_screens` once per language per request set)"] |
+| hono | peak, one worker | **nf139 heap high water 94.2 MiB** (RSS 179.8 MiB, info); before: none one-worker; measure: window-nine | 115.6 MiB build 121 (W121:13) | **0.13%** on the heap high water (RSS 1.33%, info); indicative before: b121 0.2% | <= b139 x (1+NF) | b139 (floor) [GATE 29 Nov, bead .137: judged on the heap high water, nf139 94.2 MiB, NF 0.13%; RSS 179.8 MiB is info] |
+| hono | warm rerun | **nf139 7.0 ms** (CPU 6.9 ms); before: 9.9 ms (OS, loaded) | 4 ms build 121 (W121:13) | **32.57%** (CPU 31.18%); indicative before: b121 0.0% (ms-rounded) | <= b139 x (1+NF) | b139 (floor). K not measured on TypeScript |
+| hono | one edit | **nf139 55.9 ms** (CPU 46.3 ms); before: 91.2 ms (OS, loaded) | 24 ms 5e10c3cbd (W121:13) | **36.99%** (CPU 15.00%); indicative before: b121 7.7% | <= b139 x (1+NF) | below b139: K keeps no session (PG 53). Not measured on hono |
+| hono | start-up (TypeScript) | **nf139 27.4 ms** (CPU 27.2 ms); before: none for build 139; measure: window-nine startup | 16.8 ms 5e10c3cbd (W87) | **7.03%** (CPU 7.04%); indicative before: b121 4.8% | <= b139 x (1+NF) | below b139: one admission (PG 6). Not quantified |
+| hono | store size | **nf139 85,407 B**; before: 119,559 B (OS) | 0.031 MB 5e10c3cbd (W121:13) | **0 B**; indicative before: b121 0.0%; byte spread | <= b139 + byte spread | b139 (floor). K's findings-only form not measured on TypeScript |
+| vite | total CPU, one worker | **nf139 1.327 CPU-s** (wall 1,330.7 ms); before: none (loaded multi-worker run 2.094 CPU-s); measure: window-nine | 1.269 CPU-s build 121 (W121:14) | **7.83%**; indicative before: b121 0.4% | <= b139 x (1+NF) | b139 (floor) |
+| vite | ten-worker wall | **nf139 328.7 ms** (CPU 1.908 CPU-s, heap high water 330.8 MiB, RSS 398.2 MiB); before: none; measure: window-nine | 0.287 s build 121 (W121:14) | **18.54%** (CPU 13.21%, heap 2.69%); indicative before: b121 2.8% | <= b139 x (1+NF) | at b139: PG 13 is a later perf iteration [RECONCILE 29 Nov: was "below b139: PG 13. Not quantified"] |
+| vite | peak, one worker | **nf139 heap high water 97.6 MiB** (RSS 179.8 MiB, info); before: none; measure: window-nine | 121.6 MiB build 121 (W121:14) | **0.00%** on the heap high water (RSS 1.33%, info); indicative before: b121 1.1% | <= b139 x (1+NF) | b139 (floor) [GATE 29 Nov, bead .137: judged on the heap high water, nf139 97.6 MiB, NF 0.00%; RSS 179.8 MiB is info] |
+| vite | warm rerun | **nf139 14.0 ms** (CPU 13.8 ms); before: 15.8 ms (OS, loaded) | 7 ms build 121 (W121:14) | **7.87%** (CPU 7.98%); indicative before: b121 28.6% (ms-rounded) | <= b139 x (1+NF) | b139 (floor) |
+| vite | one edit | **nf139 70.2 ms** (CPU 61.4 ms); before: 111.3 ms (OS, loaded) | 33 ms 5e10c3cbd (W121:14) | **9.43%** (CPU 4.23%); indicative before: b121 2.0% | <= b139 x (1+NF) | below b139: K (PG 53). Not measured |
+| vite | start-up (TypeScript) | **nf139 27.4 ms** (CPU 27.2 ms); before: none; measure: window-nine startup | 16.8 ms 5e10c3cbd (W87) | **2.34%** (CPU 2.26%); indicative before: b121 6.8% | <= b139 x (1+NF) | below b139: one admission. Not quantified |
+| vite | store size | **nf139 298,822 B**; before: 453,989 B (OS) | 0.140 MB 5e10c3cbd (W121:14) | **0 B**; indicative before: b121 0.0%; byte spread | <= b139 + byte spread | b139 (floor) |
+| ripgrep | total CPU, one worker | **nf139 0.394 CPU-s** (wall 394.1 ms); before: none (loaded multi-worker run 0.669 CPU-s); measure: window-nine | 0.375 CPU-s build 121 (W121:15) | **9.63%**; indicative before: b121 2.4% | <= b139 x (1+NF) | b139 (floor) |
+| ripgrep | ten-worker wall | **nf139 117.7 ms** (CPU 0.596 CPU-s, heap high water 285.4 MiB, RSS 309.0 MiB); before: none; measure: window-nine | 0.125 s build 121 (W121:15) | **12.34%** (CPU 1.98%, heap 2.58%); indicative before: b121 12.0% | <= b139 x (1+NF) | at b139: PG 13 is a later perf iteration [RECONCILE 29 Nov: was "below b139: PG 13. Not quantified"] |
+| ripgrep | peak, one worker | **nf139 heap high water 95.5 MiB** (RSS 179.8 MiB, info); before: none; measure: window-nine | 107.9 MiB 5e10c3cbd (W121:15) | **0.00%** on the heap high water (RSS 1.33%, info); indicative before: b121 0.3% | <= b139 x (1+NF) | b139 (floor) [GATE 29 Nov, bead .137: judged on the heap high water, nf139 95.5 MiB, NF 0.00%; RSS 179.8 MiB is info] |
+| ripgrep | warm rerun | **nf139 4.9 ms** (CPU 4.7 ms); before: 5.9 ms (OS, loaded) | 3 ms build 121 (W121:15) | **12.57%** (CPU 12.97%); indicative before: b121 ms-rounded, raw in op-w121r*-warm.json | <= b139 x (1+NF) | b139 (floor) |
+| ripgrep | one edit | **nf139 58.7 ms** (CPU 40.9 ms); before: 86.8 ms (OS, loaded) | 15 ms 5e10c3cbd (W121:15) | **34.23%** (CPU 3.40%); indicative before: b121 28.6% (one pass at 44 ms) | <= b139 x (1+NF) | below b139: K (PG 53). Not measured |
+| ripgrep | start-up (Rust) | **nf139 21.7 ms** (CPU 21.5 ms); before: none; measure: window-nine startup | 8.5 ms 5e10c3cbd (W87) | **3.08%** (CPU 3.04%); indicative before: b121 2.4% | <= b139 x (1+NF) | below b139: one admission. Not quantified |
+| ripgrep | store size | **nf139 35,989 B**; before: 45,373 B (OS) | 0.007 MB 5e10c3cbd (W121:15) | **0 B**; indicative before: b121 0.0%; byte spread | <= b139 + byte spread | b139 (floor) |
+| clap | total CPU, one worker | **nf139 0.462 CPU-s** (wall 462.2 ms); before: none (loaded multi-worker run 0.784 CPU-s); measure: window-nine | 0.420 CPU-s 5e10c3cbd (W121:16) | **30.69%**; indicative before: b121 11.8% (one pass at 0.493) | <= b139 x (1+NF) | b139 (floor) |
+| clap | ten-worker wall | **nf139 129.2 ms** (CPU 0.689 CPU-s, heap high water 249.5 MiB, RSS 289.5 MiB); before: none; measure: window-nine | 0.124 s build 121 (W121:16) | **18.37%** (CPU 8.43%, heap 5.86%); indicative before: b121 11.3% | <= b139 x (1+NF) | at b139: PG 13 is a later perf iteration [RECONCILE 29 Nov: was "below b139: PG 13. Not quantified"] |
+| clap | peak, one worker | **nf139 heap high water 67.9 MiB** (RSS 179.8 MiB, info); before: none; measure: window-nine | 81.1 MiB build 121 (W121:16) | **0.00%** on the heap high water (RSS 1.33%, info); indicative before: b121 0.1% | <= b139 x (1+NF) | b139 (floor) [GATE 29 Nov, bead .137: judged on the heap high water, nf139 67.9 MiB, NF 0.00%; RSS 179.8 MiB is info] |
+| clap | warm rerun | **nf139 5.6 ms** (CPU 5.5 ms); before: 11.0 ms (OS, loaded) | 3 ms build 121 (W121:16) | **8.76%** (CPU 9.07%); indicative before: b121 0.0% (ms-rounded) | <= b139 x (1+NF) | b139 (floor) |
+| clap | one edit | **nf139 55.4 ms** (CPU 46.3 ms); before: 100.4 ms (OS, loaded) | 17 ms 5e10c3cbd (W121:16) | **18.63%** (CPU 10.06%); indicative before: b121 2.6% | <= b139 x (1+NF) | below b139: K (PG 53). Not measured |
+| clap | start-up (Rust) | **nf139 21.7 ms** (CPU 21.6 ms); before: none; measure: window-nine startup | 8.3 ms 5e10c3cbd (W87) | **6.04%** (CPU 5.77%); indicative before: b121 1.4% | <= b139 x (1+NF) | below b139: one admission. Not quantified |
+| clap | store size | **nf139 50,900 B**; before: 73,480 B (OS) | 0.013 MB 5e10c3cbd (W121:16) | **0 B**; indicative before: b121 0.0%; byte spread | <= b139 + byte spread | b139 (floor) |
+| Tastemaker check (old SDK, pinned) | total CPU, one worker | **nf139 21.476 CPU-s** (wall 21.529 s); before: 22.618 CPU-s (G; LP 22.144-24.071, load 3.4-4.8) | 20.611 CPU-s build 87 (W87:47, one run); 20.668 build 121 median (W121:17) | **1.27%**; indicative before: b121 0.6%; b139 loaded 8.7% (LP) | floor only: <= b139 x (1+NF); a breach is a gate fault | b139: pinned, nothing credited. After Tastemaker moves, the double admission (1.59 of 9.62 s call wall, 16.6%; bead ryo-fmx3.1.13.19) and row 10 (+600 M instructions on Root, PG 10) are its expected gains |
+| Tastemaker check (old SDK, pinned) | ten-worker wall | **nf139 13.553 s** (CPU 30.474 CPU-s, heap high water 1,543.6 MiB, RSS 1,959.4 MiB); before: not kept (landing-pairs.sh printed it; G keeps CPU 30.859 and peak 1,927.2 only); measure: window-nine | 13.124 s build 121 (W121:17) | **0.75%** (CPU 2.71%, heap 9.10%); indicative before: b121 1.1% | floor only | b139: pinned |
+| Tastemaker check (old SDK, pinned) | peak, one worker | **nf139 heap high water 1,053.4 MiB** (RSS 1,344.0 MiB, info); before: 1,343.6 MiB (G; LP 1,338.7-1,352.7) | 1,312.7 MiB build 121 (W121:17) | **0.00%** on the heap high water (RSS 1.51%, info); indicative before: b121 1.5%; LP 1.0% | floor only | b139: pinned [GATE 29 Nov, bead .137: judged on the heap high water, nf139 1,053.4 MiB, NF 0.00%; RSS 1,344.0 MiB is info] |
+| Tastemaker check (old SDK, pinned) | warm rerun | **nf139 285.0 ms** (CPU 284.8 ms); before: 637.5 ms (OS, load 6.5) | 226 ms build 121 (W121:17) | **13.25%** (CPU 13.28%); indicative before: b121 0.4% | floor only | b139: pinned |
+| Tastemaker check (old SDK, pinned) | one edit | **nf139 15,821.3 ms** (CPU 15,783.1 ms); before: 43,236.8 ms (OS, load 6.9; cold was 56.6 s against G's 22.6, so loaded) | 15,142 ms 5e10c3cbd (W121:17) | **1.33%** (CPU 1.27%); indicative before: b121 0.1% | floor only | b139: pinned |
 | Tastemaker check (old SDK, pinned) | start-up | no cell: start-up is per language, and the check has no zero-file row (W121:26) | none | none | none | none |
-| Tastemaker check (old SDK, pinned) | store size | 2,482,937 B (OS; LP store_bytes) | 2,477,287 B, the plain-composition check (engine/STATE.md:10974, PG 52) | b121 0.0%; byte spread | floor only | b139: pinned |
+| Tastemaker check (old SDK, pinned) | store size | **nf139 2,482,937 B**; before: 2,482,937 B (OS; LP store_bytes) | 2,477,287 B, the plain-composition check (engine/STATE.md:10974, PG 52) | **0 B**; indicative before: b121 0.0%; byte spread | floor only | b139: pinned |
+
+## Noise floors measured (nf139, 29 Nov, bead ryo-fmx3.1.13.23.4.137)
+
+**How nf139 was run.** `gate-window.py nf139 b139=$R self=$R`, build 139's kept images against themselves (the same bytes:
+`2a207464c`, SHA256SUMS checked), with the packs committed at `2a207464c` (`tip-pack.sh`).
+- Timing: 08:15 to 09:12 UTC, 6 arm-passes of 9.6 min each.
+- Order: b139 1, self 1, self 2, b139 2, b139 3, self 3.
+- Load: one-minute load 1.9 to 3.0, of which the window's own harness and ten-worker runs are part.
+- Locks: `wait-timing-window.sh` returned at once; the full lock and the quiet lock (exclusive) were held throughout.
+- Answers: every answer of the 6 × 143 cells was equal (benches against price.py's reference; the check against
+  `live-reference-ryo.sarif`; the warm series against their cold output).
+- Records: `build/tm-int/runs/gate/nf139/{b139,self}-p{1,2,3}.json` and the log `build/tm-int/runs/gate/nf139.log`.
+- This table is `gate-compare.py floors nf139`. The NF column is the floor the gate uses, widened in a gate window only by build
+  139's own spread there.
+
+**What the floors say:**
+- **One-worker heap high water is deterministic.** Its floor is 0.00% on every bench and on the check (hono 0.13%, one pass
+  126,776 B lower), and every pass repeats to the byte. So any growth of the one-worker requested heap fails the gate. At ten
+  workers the high water depends on thread interleaving: 0.67% (fastapi) to 9.10% (the check), median 2.58%. RSS, now info,
+  has one-worker floors of 0.19-1.51%.
+- **The narrowest judged cells:**
+  - heap1 0.00%;
+  - fastapi heap10 0.67%;
+  - the check: wall10 0.75%, cpu1 1.27%, edit 1.27-1.33%;
+  - dagster: cpu10 1.37%, wall10 1.38%, cpu1 1.49%;
+  - Python start-up 2.97-7.02%, TypeScript and Rust start-up 2.34-7.03%;
+  - stores: 0 B on TypeScript, Rust and the check; 665 B to 399,296 B on Python, where the session store's size varies from run to run.
+- **The widest judged cells** are the millisecond-scale warm and one-edit cells:
+  - hono: edit wall 36.99%, warm 32.57%;
+  - ripgrep: edit wall 34.23%;
+  - pandas: warm 29.4%;
+  - fastapi: warm 28.5%, edit wall 23.2%;
+  - two cells widened by a single outlying pass: clap cpu1 30.69% (one self pass at 0.603 against 0.455-0.467 s) and fastapi
+    wall10 23.60% (one self pass at 0.996 against 0.779-0.811 s).
+- **Median floor by metric:**
+  - cpu1 3.65%, cpu10 2.71%, wall10 12.34%;
+  - heap1 0.00%, heap10 2.58%;
+  - start-up wall 3.74%;
+  - warm wall 12.63%;
+  - edit CPU 6.21%, edit wall 10.89%.
+- **The rule takes the range over three passes, so one hiccup sets the floor.** A median-based spread would be tighter: for
+  clap cpu1 the two medians differ by 2.34%. That would be a change to the rule, and it is the PM's call. A re-run of nf139
+  also replaces outliers.
+- **Ten workers here are not window-nine's.** One worker is pinned to CPU 4 (gate-paths.conf `GATE_ONE_CPU`). Ten workers
+  run on CPUs 0-9 (`GATE_TEN_CPUS`), since build 139 sizes its pool by its CPU set (lint_image `available_parallelism`;
+  check_session/worker.rs:78). `RAYON_NUM_THREADS` does not change the pool: a probe with it set to 1 and to 10 on CPUs 4-9 gave
+  the same CPU, wall and threads. So no run of a 1- or 10-worker cell can be pinned to the six CPUs 4-9. The one-worker
+  figures match G's one-core figures (fastapi 1.99 CPU-s and 267 MiB RSS, against G's 2.19 and 267.3).
+
+| cell | judged | b139 median | self median | b139 spread | self spread | gap of medians | NF |
+|---|---|---|---|---|---|---|---|
+| django/cpu1 | yes | 8.201 s | 8.151 s | 2.51% | 1.30% | 0.61% | **2.51%** |
+| django/heap1 | yes | 386.06 MiB | 386.06 MiB | 0.00% | 0.00% | 0.00% | **0.00%** |
+| django/cpu10 | yes | 12.626 s | 12.572 s | 1.91% | 5.91% | 0.43% | **5.91%** |
+| django/wall10 | yes | 1,893.0 ms | 1,914.5 ms | 1.90% | 8.97% | 1.14% | **8.97%** |
+| django/heap10 | yes | 1,426.53 MiB | 1,409.95 MiB | 2.14% | 1.33% | 1.18% | **2.14%** |
+| django/startup_wall | yes | 300.0 ms | 297.8 ms | 2.69% | 2.97% | 0.74% | **2.97%** |
+| django/startup_cpu | yes | 298.3 ms | 297.5 ms | 2.71% | 2.97% | 0.28% | **2.97%** |
+| django/warm_cpu | yes | 86.0 ms | 85.2 ms | 10.32% | 7.20% | 0.93% | **10.32%** |
+| django/warm_wall | yes | 86.3 ms | 85.4 ms | 12.63% | 6.67% | 0.95% | **12.63%** |
+| django/edit_cpu | yes | 2,283.8 ms | 2,276.9 ms | 5.01% | 6.21% | 0.30% | **6.21%** |
+| django/edit_wall | yes | 2,317.8 ms | 2,308.6 ms | 6.99% | 6.05% | 0.40% | **6.99%** |
+| django/store | yes | 304,268,459 B | 304,289,631 B | 33,217 B | 53,497 B | 21,172 B | **53,497 B** |
+| django/wall1 | info | 8,206.5 ms | 8,156.6 ms | 3.05% | 1.37% | 0.61% | **3.05%** |
+| django/rss1 | info | 432.9 MiB | 432.6 MiB | 0.08% | 0.19% | 0.07% | **0.19%** |
+| django/rss10 | info | 1,525.0 MiB | 1,518.0 MiB | 1.00% | 1.42% | 0.46% | **1.42%** |
+| django/startup_rss | info | 179.8 MiB | 179.8 MiB | 1.33% | 0.00% | 0.00% | **1.33%** |
+| pandas/cpu1 | yes | 10.321 s | 10.199 s | 2.55% | 1.85% | 1.19% | **2.55%** |
+| pandas/heap1 | yes | 361.28 MiB | 361.28 MiB | 0.00% | 0.00% | 0.00% | **0.00%** |
+| pandas/cpu10 | yes | 15.112 s | 14.885 s | 1.25% | 1.39% | 1.52% | **1.52%** |
+| pandas/wall10 | yes | 2,122.6 ms | 2,177.3 ms | 2.12% | 5.90% | 2.58% | **5.90%** |
+| pandas/heap10 | yes | 1,337.10 MiB | 1,338.06 MiB | 0.60% | 1.46% | 0.07% | **1.46%** |
+| pandas/startup_wall | yes | 303.1 ms | 294.1 ms | 3.68% | 2.88% | 3.07% | **3.68%** |
+| pandas/startup_cpu | yes | 301.3 ms | 293.9 ms | 3.72% | 2.90% | 2.55% | **3.72%** |
+| pandas/warm_cpu | yes | 77.8 ms | 76.8 ms | 29.49% | 28.32% | 1.25% | **29.49%** |
+| pandas/warm_wall | yes | 78.0 ms | 77.1 ms | 29.42% | 28.35% | 1.27% | **29.42%** |
+| pandas/edit_cpu | yes | 2,486.4 ms | 2,491.5 ms | 9.16% | 4.35% | 0.20% | **9.16%** |
+| pandas/edit_wall | yes | 2,521.5 ms | 2,527.7 ms | 10.88% | 9.25% | 0.25% | **10.88%** |
+| pandas/store | yes | 389,562,729 B | 389,562,472 B | 98,380 B | 98,115 B | 257 B | **98,380 B** |
+| pandas/wall1 | info | 10.374 s | 10.202 s | 3.00% | 2.32% | 1.68% | **3.00%** |
+| pandas/rss1 | info | 398.3 MiB | 400.0 MiB | 0.14% | 0.60% | 0.41% | **0.60%** |
+| pandas/rss10 | info | 1,484.8 MiB | 1,485.3 MiB | 0.93% | 1.87% | 0.04% | **1.87%** |
+| pandas/startup_rss | info | 179.8 MiB | 179.8 MiB | 1.33% | 0.00% | 0.00% | **1.33%** |
+| fastapi/cpu1 | yes | 1.987 s | 1.995 s | 1.67% | 7.86% | 0.43% | **7.86%** |
+| fastapi/heap1 | yes | 240.03 MiB | 240.03 MiB | 0.00% | 0.00% | 0.00% | **0.00%** |
+| fastapi/cpu10 | yes | 3.996 s | 4.048 s | 1.23% | 7.63% | 1.30% | **7.63%** |
+| fastapi/wall10 | yes | 798.0 ms | 809.3 ms | 3.95% | 23.60% | 1.41% | **23.60%** |
+| fastapi/heap10 | yes | 707.56 MiB | 703.93 MiB | 0.67% | 0.46% | 0.52% | **0.67%** |
+| fastapi/startup_wall | yes | 312.4 ms | 293.3 ms | 7.02% | 3.89% | 6.51% | **7.02%** |
+| fastapi/startup_cpu | yes | 312.1 ms | 293.1 ms | 7.06% | 3.50% | 6.50% | **7.06%** |
+| fastapi/warm_cpu | yes | 35.1 ms | 32.1 ms | 28.33% | 21.34% | 9.25% | **28.33%** |
+| fastapi/warm_wall | yes | 35.3 ms | 32.3 ms | 28.51% | 21.43% | 9.37% | **28.51%** |
+| fastapi/edit_cpu | yes | 801.6 ms | 811.9 ms | 1.35% | 9.68% | 1.28% | **9.68%** |
+| fastapi/edit_wall | yes | 832.2 ms | 839.4 ms | 1.77% | 23.17% | 0.87% | **23.17%** |
+| fastapi/store | yes | 58,810,627 B | 58,810,299 B | 164 B | 665 B | 328 B | **665 B** |
+| fastapi/wall1 | info | 1,989.1 ms | 1,997.4 ms | 1.82% | 10.40% | 0.42% | **10.40%** |
+| fastapi/rss1 | info | 266.7 MiB | 267.4 MiB | 0.76% | 0.66% | 0.27% | **0.76%** |
+| fastapi/rss10 | info | 795.5 MiB | 791.1 MiB | 1.35% | 0.35% | 0.55% | **1.35%** |
+| fastapi/startup_rss | info | 179.8 MiB | 179.8 MiB | 1.33% | 0.00% | 0.00% | **1.33%** |
+| dagster/cpu1 | yes | 18.206 s | 18.128 s | 1.49% | 0.75% | 0.43% | **1.49%** |
+| dagster/heap1 | yes | 419.28 MiB | 419.28 MiB | 0.00% | 0.00% | 0.00% | **0.00%** |
+| dagster/cpu10 | yes | 25.586 s | 25.653 s | 0.83% | 1.37% | 0.26% | **1.37%** |
+| dagster/wall10 | yes | 4,377.1 ms | 4,393.6 ms | 1.15% | 1.38% | 0.38% | **1.38%** |
+| dagster/heap10 | yes | 1,491.11 MiB | 1,493.89 MiB | 1.06% | 2.50% | 0.19% | **2.50%** |
+| dagster/startup_wall | yes | 298.5 ms | 299.7 ms | 2.21% | 3.80% | 0.40% | **3.80%** |
+| dagster/startup_cpu | yes | 298.2 ms | 299.4 ms | 2.21% | 3.44% | 0.41% | **3.44%** |
+| dagster/warm_cpu | yes | 224.1 ms | 225.8 ms | 8.98% | 10.65% | 0.76% | **10.65%** |
+| dagster/warm_wall | yes | 224.3 ms | 226.2 ms | 8.98% | 10.64% | 0.86% | **10.64%** |
+| dagster/edit_cpu | yes | 5,386.5 ms | 5,317.8 ms | 3.79% | 4.12% | 1.29% | **4.12%** |
+| dagster/edit_wall | yes | 5,422.7 ms | 5,345.3 ms | 10.89% | 5.16% | 1.45% | **10.89%** |
+| dagster/store | yes | 576,128,730 B | 576,247,827 B | 223,912 B | 399,296 B | 119,097 B | **399,296 B** |
+| dagster/wall1 | info | 18.264 s | 18.179 s | 1.46% | 0.81% | 0.47% | **1.46%** |
+| dagster/rss1 | info | 461.8 MiB | 461.9 MiB | 0.27% | 0.20% | 0.02% | **0.27%** |
+| dagster/rss10 | info | 1,571.5 MiB | 1,568.9 MiB | 0.78% | 0.97% | 0.17% | **0.97%** |
+| dagster/startup_rss | info | 179.8 MiB | 179.8 MiB | 1.33% | 0.00% | 0.00% | **1.33%** |
+| hono/cpu1 | yes | 0.749 s | 0.756 s | 1.55% | 3.65% | 0.97% | **3.65%** |
+| hono/heap1 | yes | 94.20 MiB | 94.20 MiB | 0.00% | 0.13% | 0.00% | **0.13%** |
+| hono/cpu10 | yes | 1.095 s | 1.109 s | 2.46% | 2.29% | 1.24% | **2.46%** |
+| hono/wall10 | yes | 189.0 ms | 192.8 ms | 5.32% | 13.35% | 2.03% | **13.35%** |
+| hono/heap10 | yes | 302.70 MiB | 308.69 MiB | 3.67% | 2.11% | 1.98% | **3.67%** |
+| hono/startup_wall | yes | 27.3 ms | 27.5 ms | 3.20% | 7.03% | 0.67% | **7.03%** |
+| hono/startup_cpu | yes | 27.2 ms | 27.3 ms | 3.11% | 7.04% | 0.57% | **7.04%** |
+| hono/warm_cpu | yes | 6.5 ms | 7.1 ms | 12.77% | 31.18% | 8.86% | **31.18%** |
+| hono/warm_wall | yes | 6.7 ms | 7.3 ms | 12.61% | 32.57% | 8.94% | **32.57%** |
+| hono/edit_cpu | yes | 46.1 ms | 48.5 ms | 5.35% | 15.00% | 5.21% | **15.00%** |
+| hono/edit_wall | yes | 54.4 ms | 57.3 ms | 25.57% | 36.99% | 5.26% | **36.99%** |
+| hono/store | yes | 85,407 B | 85,407 B | 0 B | 0 B | 0 B | **0 B** |
+| hono/wall1 | info | 750.1 ms | 757.7 ms | 1.40% | 3.60% | 1.02% | **3.60%** |
+| hono/rss1 | info | 179.8 MiB | 179.8 MiB | 1.33% | 0.00% | 0.00% | **1.33%** |
+| hono/rss10 | info | 347.5 MiB | 354.4 MiB | 3.81% | 3.03% | 1.98% | **3.81%** |
+| hono/startup_rss | info | 179.8 MiB | 179.8 MiB | 1.33% | 0.00% | 0.00% | **1.33%** |
+| vite/cpu1 | yes | 1.333 s | 1.327 s | 7.83% | 0.41% | 0.49% | **7.83%** |
+| vite/heap1 | yes | 97.58 MiB | 97.58 MiB | 0.00% | 0.00% | 0.00% | **0.00%** |
+| vite/cpu10 | yes | 2.088 s | 1.906 s | 13.21% | 0.83% | 9.59% | **13.21%** |
+| vite/wall10 | yes | 341.2 ms | 319.8 ms | 18.54% | 10.55% | 6.68% | **18.54%** |
+| vite/heap10 | yes | 328.76 MiB | 332.82 MiB | 2.69% | 2.53% | 1.24% | **2.69%** |
+| vite/startup_wall | yes | 27.5 ms | 27.3 ms | 1.43% | 2.34% | 0.75% | **2.34%** |
+| vite/startup_cpu | yes | 27.3 ms | 27.1 ms | 1.40% | 2.26% | 0.76% | **2.26%** |
+| vite/warm_cpu | yes | 13.4 ms | 13.9 ms | 7.98% | 5.62% | 3.41% | **7.98%** |
+| vite/warm_wall | yes | 13.6 ms | 14.1 ms | 7.87% | 5.67% | 3.45% | **7.87%** |
+| vite/edit_cpu | yes | 60.9 ms | 61.8 ms | 4.23% | 1.47% | 1.42% | **4.23%** |
+| vite/edit_wall | yes | 70.9 ms | 69.5 ms | 8.94% | 9.43% | 1.97% | **9.43%** |
+| vite/store | yes | 298,822 B | 298,822 B | 0 B | 0 B | 0 B | **0 B** |
+| vite/wall1 | info | 1,338.1 ms | 1,330.1 ms | 10.87% | 0.66% | 0.60% | **10.87%** |
+| vite/rss1 | info | 179.8 MiB | 179.8 MiB | 1.33% | 0.00% | 0.00% | **1.33%** |
+| vite/rss10 | info | 399.7 MiB | 396.6 MiB | 5.54% | 3.39% | 0.77% | **5.54%** |
+| vite/startup_rss | info | 179.8 MiB | 179.8 MiB | 1.33% | 0.00% | 0.00% | **1.33%** |
+| ripgrep/cpu1 | yes | 0.394 s | 0.393 s | 9.63% | 1.64% | 0.20% | **9.63%** |
+| ripgrep/heap1 | yes | 95.53 MiB | 95.53 MiB | 0.00% | 0.00% | 0.00% | **0.00%** |
+| ripgrep/cpu10 | yes | 0.595 s | 0.596 s | 0.72% | 1.98% | 0.18% | **1.98%** |
+| ripgrep/wall10 | yes | 117.2 ms | 118.1 ms | 8.84% | 12.34% | 0.75% | **12.34%** |
+| ripgrep/heap10 | yes | 288.09 MiB | 283.84 MiB | 2.58% | 1.49% | 1.50% | **2.58%** |
+| ripgrep/startup_wall | yes | 21.8 ms | 21.6 ms | 1.65% | 3.08% | 0.55% | **3.08%** |
+| ripgrep/startup_cpu | yes | 21.6 ms | 21.5 ms | 1.68% | 3.04% | 0.51% | **3.04%** |
+| ripgrep/warm_cpu | yes | 4.4 ms | 4.8 ms | 12.97% | 10.63% | 7.79% | **12.97%** |
+| ripgrep/warm_wall | yes | 4.6 ms | 4.9 ms | 12.57% | 10.20% | 7.61% | **12.57%** |
+| ripgrep/edit_cpu | yes | 40.5 ms | 41.7 ms | 2.52% | 3.40% | 2.77% | **3.40%** |
+| ripgrep/edit_wall | yes | 54.6 ms | 62.8 ms | 34.23% | 25.49% | 15.05% | **34.23%** |
+| ripgrep/store | yes | 35,989 B | 35,989 B | 0 B | 0 B | 0 B | **0 B** |
+| ripgrep/wall1 | info | 394.7 ms | 393.5 ms | 9.72% | 1.69% | 0.30% | **9.72%** |
+| ripgrep/rss1 | info | 179.8 MiB | 179.8 MiB | 1.33% | 0.00% | 0.00% | **1.33%** |
+| ripgrep/rss10 | info | 303.9 MiB | 309.8 MiB | 4.00% | 1.11% | 1.94% | **4.00%** |
+| ripgrep/startup_rss | info | 179.8 MiB | 179.8 MiB | 1.33% | 0.00% | 0.00% | **1.33%** |
+| clap/cpu1 | yes | 0.457 s | 0.467 s | 1.81% | 30.69% | 2.34% | **30.69%** |
+| clap/heap1 | yes | 67.88 MiB | 67.88 MiB | 0.00% | 0.00% | 0.00% | **0.00%** |
+| clap/cpu10 | yes | 0.682 s | 0.701 s | 2.54% | 8.43% | 2.75% | **8.43%** |
+| clap/wall10 | yes | 124.3 ms | 144.6 ms | 9.80% | 18.37% | 16.36% | **18.37%** |
+| clap/heap10 | yes | 249.77 MiB | 249.27 MiB | 5.86% | 2.75% | 0.20% | **5.86%** |
+| clap/startup_wall | yes | 21.7 ms | 21.9 ms | 1.11% | 6.04% | 1.26% | **6.04%** |
+| clap/startup_cpu | yes | 21.5 ms | 21.7 ms | 1.11% | 5.77% | 1.00% | **5.77%** |
+| clap/warm_cpu | yes | 5.5 ms | 5.5 ms | 9.07% | 4.18% | 0.00% | **9.07%** |
+| clap/warm_wall | yes | 5.6 ms | 5.6 ms | 8.76% | 4.33% | 0.03% | **8.76%** |
+| clap/edit_cpu | yes | 46.4 ms | 46.1 ms | 10.06% | 2.61% | 0.67% | **10.06%** |
+| clap/edit_wall | yes | 55.4 ms | 53.3 ms | 18.63% | 13.63% | 3.94% | **18.63%** |
+| clap/store | yes | 50,900 B | 50,900 B | 0 B | 0 B | 0 B | **0 B** |
+| clap/wall1 | info | 457.3 ms | 468.1 ms | 1.81% | 42.27% | 2.36% | **42.27%** |
+| clap/rss1 | info | 179.8 MiB | 179.8 MiB | 1.33% | 0.00% | 0.00% | **1.33%** |
+| clap/rss10 | info | 288.9 MiB | 290.1 MiB | 1.34% | 2.24% | 0.44% | **2.24%** |
+| clap/startup_rss | info | 179.8 MiB | 179.8 MiB | 1.33% | 0.00% | 0.00% | **1.33%** |
+| check/cpu1 | yes | 21.562 s | 21.389 s | 1.11% | 1.27% | 0.81% | **1.27%** |
+| check/heap1 | yes | 1,053.40 MiB | 1,053.40 MiB | 0.00% | 0.00% | 0.00% | **0.00%** |
+| check/cpu10 | yes | 30.636 s | 30.468 s | 2.71% | 0.38% | 0.55% | **2.71%** |
+| check/wall10 | yes | 13.547 s | 13.559 s | 0.75% | 0.67% | 0.09% | **0.75%** |
+| check/heap10 | yes | 1,537.80 MiB | 1,545.68 MiB | 9.10% | 3.94% | 0.51% | **9.10%** |
+| check/warm_cpu | yes | 288.4 ms | 263.6 ms | 2.83% | 13.28% | 9.40% | **13.28%** |
+| check/warm_wall | yes | 288.6 ms | 263.9 ms | 2.88% | 13.25% | 9.37% | **13.25%** |
+| check/edit_cpu | yes | 15.820 s | 15.688 s | 0.93% | 1.27% | 0.84% | **1.27%** |
+| check/edit_wall | yes | 15.858 s | 15.718 s | 1.04% | 1.33% | 0.89% | **1.33%** |
+| check/store | yes | 2,482,937 B | 2,482,937 B | 0 B | 0 B | 0 B | **0 B** |
+| check/wall1 | info | 21.592 s | 21.466 s | 1.13% | 1.54% | 0.59% | **1.54%** |
+| check/rss1 | info | 1,345.5 MiB | 1,342.6 MiB | 1.51% | 1.04% | 0.22% | **1.51%** |
+| check/rss10 | info | 1,962.8 MiB | 1,956.1 MiB | 4.13% | 3.47% | 0.34% | **4.13%** |
+| check/engine_cpu1 | info | 12.737 s | 12.757 s | 0.57% | 0.49% | 0.16% | **0.57%** |
+| check/engine_cpu10 | info | 18.701 s | 18.390 s | 3.56% | 0.69% | 1.69% | **3.56%** |
+
+## Move-only: the expected column recomputed (GATE 29 Nov, bead ryo-fmx3.1.13.23.4.137)
+
+The rebuild moves build 139's mechanisms (mechanisms.md, bead .136). Each expected claim was checked against its fate there,
+then against the measured floors above. An expected change inside its cell's floor is no outcome: the cell is held at build 139.
+
+- **Later perf iterations, credited nowhere.** RECONCILE had already taken row 13 out, and no expected cell rests on the other
+  later iterations:
+  - row 13, the frozen prepared set (M8, M12, M14): every ten-worker cell, at b139;
+  - one lowering per load (M9);
+  - RUF100's re-lowering, which M11 keeps (64 ms);
+  - answers as store tables (M1), the frozen dictionary layer (M12, M13), and pooling the retained columns (M47).
+- **Kept and credited:**
+  - K, the findings-only kept store (M26 KEEP), with its full-hit replay (M28) and section 5b';
+  - variant C's table (M25 KEEP): -0.07% / -0.29% Ir, inside every CPU floor, so it shows in G1 only;
+  - dropping the whole-call memo (M27 KEEP): the check only, pinned.
+- **One admission (bead ryo-fmx3.1.13.19): for the PM.**
+  - The drafts still remove the SDK's second admission: inbound/lint brief.md:12 and moves.tsv:10; domain/programs
+    moves.tsv:41.
+  - mechanisms.md has no row for it.
+  - But the bead's note of 27 Nov reads "DECIDED .. NOT stage 2 .. MOVED TO STAGE 3".
+  - If it is ruled a mechanism change, the Python start-up cells are held at b139 as well. Then no CPU or start-up cell is
+    owed, and the plan's outcome cells are K's alone.
+- **The one-worker CPU cells:** b139. One admission's -0.019 s is -0.10% (dagster) to -0.95% (fastapi) against floors of
+  1.49% to 7.86%.
+- **Python start-up, if one admission stays:** about 279-280 ms against nf139's 297.8-299.1 ms, -6.4%.
+  - Beyond the floor on Django (2.97%), pandas (3.68%) and dagster (3.80%): outcome cells.
+  - Inside fastapi's 7.02%: no outcome owed there.
+- **K's cells:**
+  - Python one edit and store: far beyond the floors, so outcome cells.
+  - pandas and fastapi warm: -34.2% and -32.1% against floors of 29.4% and 28.5%, so outcome cells, narrowly.
+  - Django warm: K's 87 ms is +1.35% against nf139's 85.8 ms, inside 12.63%.
+    - So K no longer fails that floor on these figures. 5b' is still wanted for the outcome.
+    - K's figures come from another window (bead ryo-fmx3.1.11.14), so only the gate decides.
+  - dagster warm and edit, and every TypeScript and Rust one-edit cell: "below" with no figure, so no outcome can be owed
+    until K is measured there.
+- **TypeScript and Rust start-up:** "below, not quantified" (one admission). The empty epoch's 19 ms was measured on Python
+  only, and nf139 puts these cells at 21.7-27.4 ms, with floors of 2.3-7.0%. They are owed nothing until a figure exists.
+- **Peak:** every peak cell is held at b139, now judged on the heap high water.
 
 ## The plan's improvements and the cells that must show them
 
@@ -180,36 +436,73 @@ So no Python CPU cell can reach the c63 figures unless that bead closes.
 
 ## Summary per bench (build 139 / best measured / expected with the plan)
 
-Key cells for each bench: one-worker CPU, ten-worker wall, peak, warm, one edit, start-up, store. Every other cell is held to
-the floor.
+Build 139 is nf139's median (29 Nov, bead .137): one worker on one pinned CPU, ten workers on ten. The peak is the heap
+observer's high water, with RSS in brackets. The best measured peaks are RSS. "In NF" means the expected change lies inside
+the cell's noise floor, so the cell is held at build 139 and no outcome is owed. Every other cell is held to the floor.
+[GATE 29 Nov: the build 139 figures were G/OS/SC figures, some loaded, with "?" where none existed; the table keeps them as
+"before:", and the earlier summary is in the evidence repository's history]
 
-- **dagster:** 19.89 / 9.65 (R60) / ~19.87 CPU-s; ten-worker wall ? / 1.668 / b139 (PG 13 later); peak 461.5 / 285.5 / 461.5 MiB;
-  warm 322 (loaded) / 48 / below; edit 9,192 (loaded) / 203 / ~1,800 ms; start-up 317.9 / 74.1 / ~299 ms; store 577 MB /
-  1.7 MB / a few MB.
-- **Django:** 8.89 / 4.63 (R60) / ~8.87 CPU-s; ? / 0.842 / b139; 432.3 / 272.3 / 432.3 MiB; warm 68.8 / 29 / 68.8 ms;
-  edit 2,469 / 154 / 475 ms; 317.9 / 72.7 / ~299 ms; 305 MB / 0.69 / 2.6 MB.
-- **pandas:** 10.93 / 6.14 (R60) / ~10.91 CPU-s; ? / 1.090 / b139; 398.8 / 268.1 / 398.8 MiB; warm 95.9 (loaded) / 26 / 51 ms;
-  edit 4,935 (loaded) / 163 / 389 ms; 317.9 / 72.4 / ~299 ms; 390 MB / 0.62 / 2.7 MB.
-- **fastapi:** 2.19 / 0.86 (R60) / ~2.17 CPU-s; ? / 0.276 / b139 (about -0.13 s when PG 13 lands); 267.3 / 178.7 / 267.3 MiB; warm 40.6
-  (loaded) / 17 / 23 ms; edit 1,776 (loaded) / 101 / 301 ms; 317.9 / 71.9 / ~299 ms; 59 MB / 0.26 / 0.84 MB.
-- **hono:** CPU ? / 0.714 / floor; wall ? / 0.176 / b139; peak ? / 115.6 / floor; warm 9.9 / 4 / floor; edit 91 / 24 /
-  below; start-up ? / 16.8 / below; store 0.12 / 0.031 / floor.
-- **vite:** ? / 1.269 / floor; ? / 0.287 / below; ? / 121.6 / floor; 15.8 / 7 / floor; 111 / 33 / below; ? / 16.8 / below;
-  0.45 / 0.140 / floor.
-- **ripgrep:** ? / 0.375 / floor; ? / 0.125 / below; ? / 107.9 / floor; 5.9 / 3 / floor; 87 / 15 / below; ? / 8.5 / below;
-  0.045 / 0.007 / floor.
-- **clap:** ? / 0.420 / floor; ? / 0.124 / below; ? / 81.1 / floor; 11.0 / 3 / floor; 100 / 17 / below; ? / 8.3 / below;
-  0.073 / 0.013 / floor.
-- **Tastemaker check (pinned, old SDK):** 22.618 / 20.611 / 22.618 CPU-s; ? / 13.124 / b139; 1,343.6 / 1,312.7 / 1,343.6 MiB;
-  warm 638 (loaded) / 226 / b139; edit 43,237 (loaded) / 15,142 / b139; store 2,482,937 / 2,477,287 / b139. No credit until
-  Tastemaker moves.
-
-"?" means build 139 was never measured on that cell. `nf139` measures it first.
+- **dagster:**
+  - CPU 18.167 / 9.65 (R60) / b139 (the -0.019 s is in NF 1.49%).
+  - Ten-worker wall 4.385 / 1.668 / b139 (PG 13 later).
+  - Peak 419.3 (461.9) / 285.5 / b139.
+  - Warm 225.2 / 48 / below (K).
+  - Edit 5,384 / 203 / about 1,800 ms (K, by Django's ratio).
+  - Start-up 299.1 / 74.1 / about 280 ms (-6.35%, beyond NF 3.80%).
+  - Store 576 MB / 1.7 MB / a few MB (K).
+- **Django:**
+  - CPU 8.195 / 4.63 / b139 (in NF 2.51%).
+  - Ten-worker wall 1.899 / 0.842 / b139.
+  - Peak 386.1 (432.7) / 272.3 / b139.
+  - Warm 85.8 / 29 / K's 87 ms, +1.35%, in NF 12.63%.
+  - Edit 2,313 / 154 / 475 ms.
+  - Start-up 298.0 / 72.7 / about 279 ms (beyond NF 2.97%).
+  - Store 304 MB / 0.69 / 2.6 MB.
+- **pandas:**
+  - CPU 10.260 / 6.14 / b139 (in NF 2.55%).
+  - Ten-worker wall 2.142 / 1.090 / b139.
+  - Peak 361.3 (398.6) / 268.1 / b139.
+  - Warm 77.5 / 26 / 51 ms (-34.2%, beyond NF 29.4%).
+  - Edit 2,525 / 163 / 389 ms.
+  - Start-up 297.8 / 72.4 / about 279 ms (beyond NF 3.68%).
+  - Store 390 MB / 0.62 / 2.7 MB.
+- **fastapi:**
+  - CPU 1.990 / 0.86 / b139 (in NF 7.86%).
+  - Ten-worker wall 0.807 / 0.276 / b139 (about -0.13 s when PG 13 lands).
+  - Peak 240.0 (267.1) / 178.7 / b139.
+  - Warm 33.9 / 17 / 23 ms (-32.1%, beyond NF 28.5%).
+  - Edit 836 / 101 / 301 ms.
+  - Start-up 298.5 / 71.9 / about 279 ms (-6.37%, in NF 7.02%).
+  - Store 58.8 MB / 0.26 / 0.84 MB.
+- **hono:** CPU 0.749 / 0.714 / floor; wall 0.190 / 0.176 / b139; peak 94.2 (179.8) / 115.6 / floor; warm 7.0 / 4 / floor;
+  edit 56 / 24 / below (K, not measured); start-up 27.4 / 16.8 / below (not quantified); store 85,407 B / 0.031 MB / floor.
+- **vite:** CPU 1.327 / 1.269 / floor; wall 0.329 / 0.287 / b139; peak 97.6 / 121.6 / floor; warm 14.0 / 7 / floor;
+  edit 70 / 33 / below (K, not measured); start-up 27.4 / 16.8 / below (not quantified); store 298,822 B / 0.140 MB / floor.
+- **ripgrep:** CPU 0.394 / 0.375 / floor; wall 0.118 / 0.125 / b139; peak 95.5 / 107.9 / floor; warm 4.9 / 3 / floor;
+  edit 59 / 15 / below (K, not measured); start-up 21.7 / 8.5 / below (not quantified); store 35,989 B / 0.007 MB / floor.
+- **clap:** CPU 0.462 / 0.420 / floor; wall 0.129 / 0.124 / b139; peak 67.9 / 81.1 / floor; warm 5.6 / 3 / floor;
+  edit 55 / 17 / below (K, not measured); start-up 21.7 / 8.3 / below (not quantified); store 50,900 B / 0.013 MB / floor.
+- **Tastemaker check (pinned, old SDK):** held at b139 on every cell, with no credit until Tastemaker moves:
+  - CPU 21.476 / 20.611;
+  - ten-worker wall 13.553 / 13.124;
+  - peak 1,053.4 (1,344.1) / 1,312.7;
+  - warm 285.0 / 226 ms;
+  - edit 15,821 / 15,142 ms;
+  - store 2,482,937 B / 2,477,287 B.
 
 What the table says plainly:
 - The plan reaches the best measured figure on no CPU or peak cell.
-- It closes most of the store-size gap on Python (305 MB to 2.6 MB on Django), most of the one-edit gap (2,469 to 475 ms on
-  Django), part of the start-up gap (317.9 to about 299 ms); the ten-worker gap (row 13) is a later perf iteration [RECONCILE 29 Nov: was "317.9 to about 235 ms" and "part of the ten-worker gap (row 13)"].
+- It closes most of the store-size gap on Python (304 MB to 2.6 MB on Django) and most of the one-edit gap (2,313 to 475 ms on
+  Django). It closes part of the start-up gap (about 298 to 279 ms), if one admission stays (see "Move-only" above). The
+  ten-worker gap (row 13) is a later perf iteration.
+  [GATE 29 Nov: figures from nf139; was "305 MB", "2,469 to 475 ms", "317.9 to about 299 ms"] [RECONCILE 29 Nov: was "317.9 to
+  about 235 ms" and "part of the ten-worker gap (row 13)"]
+- On the measured floors, the plan's outcome cells (better than build 139 beyond NF) are these:
+  - Python one edit and store on Django, pandas and fastapi (K);
+  - pandas and fastapi warm (K; by 3 to 5 points over a floor of about 29%);
+  - Python start-up on Django, pandas and dagster.
+  - Not fastapi's start-up: its floor is 7.0%.
+  - Not any one-worker CPU cell: one admission's -0.019 s lies inside every Python CPU floor.
 - The pre-join CPU, the Django peak and the c63 pack are not restored by any item in the plan. For "better across the board"
   to hold beyond the floor, those three need items of their own: the join's loss split by crate (the command above), and
   bead ryo-fmx3.1.16.13.
