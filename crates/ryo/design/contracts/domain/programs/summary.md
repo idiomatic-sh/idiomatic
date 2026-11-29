@@ -126,6 +126,12 @@ Private now: 1 item leaves the public surface, among them those this page showed
 7. One plan across module catalogs, so equal steps from two catalogs are one? **Yes: plan lowers every pack into one.**
    Accepted 29 Nov (owner: accept all picks for now): one plan across module catalogs: plan lowers every pack of the load into one.
    [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M9): lowered per module catalog, as today (`Schedule::prepare_many`); equal steps across catalogs as one node is a later perf iteration. The pick above is withdrawn.]
+8. Main's execution seam (rule-intent words, rule spellings, `PublicationUseCase`) is gone at the tip; the load and the run
+   dictionary do its jobs. **Superseded, not carried.**
+   Accepted 29 Nov (owner: sure.): superseded; the seam's words and its tastemaker.toml lines stay behind.
+9. Four tests whose code has no caller: **restate them** over the load and the fill contract; the builder reports any whose
+   behaviour no longer exists.
+   Accepted 29 Nov (owner: sure.): restate them.
 
 ## Callers to update
 

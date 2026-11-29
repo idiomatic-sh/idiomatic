@@ -16,7 +16,7 @@
 # and `Copy` out, `Missing` keeps the host's text, `Glob` reads back; see adversarial-review.md. Lines changed by it carry
 # "ADV" in their tag.
 # System review (28 Nov): `Box<P>` forwards `PathGlobsUseCase` so an edge can name `Gl` (sdk A1); the hashing split stands as decision 3 and the cache sheet now agrees.
-# TM 28 Nov (bead .104): path globs are a port, `PathGlobsPort`, with its adapter `globset` and its contract beside it (use-case-methods, factory-name, import-directions); the two corpus adapters are `CorpusIgnoreAdapter` and `CorpusMemoryAdapter`, pub(crate), built by factories at `ryo_corpus::outbound::corpus::factory::*` returning `impl CorpusPort` (adapter-name, factory-calls); `GlobSchemaError` is `PathGlobsError` (schema names stay in schemas.rs); no bare text, integer or `Arc` in a public line (`FileBytes`, `DeviceNumber`, `InodeNumber`, `GlobText`, `GlobRefusal`, `FilePath`). Files: sheet section 5t.
+# TM 28 Nov (bead .104): path globs are a port, `PathGlobsPort`, with its adapter `globset` and its contract beside it (use-case-methods, factory-name, import-directions); the two corpus adapters are `CorpusIgnoreAdapter` and `CorpusMemoryAdapter`, pub(crate), built by factories at `ryo_corpus::outbound::corpus::factory::*` returning `impl CorpusPort` (adapter-name, factory-calls); `GlobSchemaError` is `PathGlobsError` (schema names stay in schemas.rs); no bare text, integer or `Arc` in a public line (`FileBytes`, `DeviceNumber`, `InodeNumber`, `GlobSchema`, `GlobRefusal`, `FilePath`). Files: sheet section 5t.
 
 # ---- 1. the port: the files a request covers, as the disk or the caller has them ----
 # SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
@@ -62,11 +62,11 @@ pub struct ryo_corpus::FileSize(pub u64)  [main]
 pub struct ryo_corpus::FileVersion { pub bytes: ryo_corpus::FileBytes, pub stamp: ryo_corpus::Stamp }  [changed: TM 28 Nov no-sync-in-public-api, no-bare-integers: was `bytes: Arc<[u8]>`; new]
 pub struct ryo_corpus::Glob  [changed: main's `values::files::Glob(pub Box<str>)` takes the tip SDK's shape `Glob(pub(super) Box<str>)`: the field is private and a glob is made only through `TryFrom<&str>`, so a bad one is refused where it is made (sdk decision 5)]
 pub enum ryo_corpus::PathGlobsError  [changed: TM 28 Nov schema-confined, error-name, no-bare-text: was `struct GlobSchemaError { glob: Box<str>, reason: Box<str> } (a schema name outside schemas.rs)`; changed: the tip SDK's public `GlobSchemaError { glob: String, reason: String }` moved here with `Box<str>` fields (review B1: the SDK re-exports it from corpus); it is main's `MatchingError::BadGlob { glob, reason }`, so it is also the error of `PathGlobsUseCase::{compile, parse}`, in place of the first draft's `GlobError` (one concept, one name); `InvalidRegex` cannot come from a path glob and is not carried]
-pub enum ryo_corpus::PathGlobsError::Refused { glob: ryo_corpus::GlobText, reason: ryo_corpus::GlobRefusal }  [new: TM 28 Nov: was `GlobSchemaError { glob, reason }`: a glob the syntax refuses, as written, and why]
+pub enum ryo_corpus::PathGlobsError::Refused { glob: ryo_corpus::GlobSchema, reason: ryo_corpus::GlobRefusal }  [new: TM 28 Nov: was `GlobSchemaError { glob, reason }`: a glob the syntax refuses, as written, and why]
 impl core::fmt::Display for ryo_corpus::Glob  [perf: ADV: the tip SDK's (the text as written)]
 impl core::fmt::Display for ryo_corpus::PathGlobsError  [changed: TM 28 Nov schema-confined: was `Display for GlobSchemaError`; perf: ADV: the tip SDK's message "`{glob}` is not a glob: {reason}", with `std::error::Error`]
 pub struct ryo_corpus::InputReadFailure(pub Box<str>)  [main]
-impl core::convert::TryFrom<ryo_corpus::GlobText> for ryo_corpus::Glob  [changed: TM 28 Nov no-bare-text, validation-at-edges: was `TryFrom<&str>, now written in src/outbound/path_globs/schemas.rs`; perf: the tip SDK's `impl TryFrom<&str> for Glob` with `type Error = GlobSchemaError`, which parses the text as a path glob]
+impl core::convert::TryFrom<ryo_corpus::GlobSchema> for ryo_corpus::Glob  [FILE src/outbound/path_globs/schemas.rs]  [changed: TM 29 Nov (bead ryo-fmx3.1.13.23.4.138, stubs-specs.tsv): the impl sits in `path_globs/schemas.rs` (`validation-at-edges`: a `TryFrom` is written only in a schemas.rs), not in the module file beside the type; the `[FILE ..]` tag places it]  [changed: TM 28 Nov no-bare-text, validation-at-edges: was `TryFrom<&str>, now written in src/outbound/path_globs/schemas.rs`; perf: the tip SDK's `impl TryFrom<&str> for Glob` with `type Error = GlobSchemaError`, which parses the text as a path glob]
 pub type ryo_corpus::Glob::Error = ryo_corpus::PathGlobsError  [changed: STUB 28 Nov: `TryFrom` needs its `Error` type (E0046); the tip's `GlobSchemaError` is this crate's `PathGlobsError` (sdk api.txt TM 28 Nov line)]
 pub struct ryo_corpus::ListedNumber(pub u32)  [new]
 pub struct ryo_corpus::Nanoseconds(pub u64)  [main]
@@ -78,7 +78,7 @@ pub struct ryo_corpus::Stamp { pub origin: ryo_corpus::FileOrigin, pub size: ryo
 pub struct ryo_corpus::StampedEntry { pub path: ryo_language::FilePath, pub stamp: ryo_corpus::Stamp }  [new: OWNER 28 Nov no Option: what `CorpusEntry::Stamped` and `PathStat::Found` carry]
 pub struct ryo_corpus::DeviceNumber(pub u64)  [new: TM 28 Nov no-bare-integers: `FileIdentity.device`, was `u64`]
 pub struct ryo_corpus::InodeNumber(pub u64)  [new: TM 28 Nov no-bare-integers: `FileIdentity.inode`, was `u64`]
-pub struct ryo_corpus::GlobText(pub Box<str>)  [new: TM 28 Nov no-bare-text: a glob as a rule wrote it, what `Glob` is made from]
+pub struct ryo_corpus::GlobSchema(pub Box<str>)  [changed: TM 29 Nov (bead ryo-fmx3.1.13.23.4.138, stubs-specs.tsv): renamed from `GlobText`: `schema-name` holds the input of a `TryFrom` in a schemas.rs to a `<Name>Schema` (or `&str`); the same text a rule wrote]  [new: TM 28 Nov no-bare-text: a glob as a rule wrote it, what `Glob` is made from]
 pub struct ryo_corpus::GlobRefusal(pub Box<str>)  [new: TM 28 Nov no-bare-text: why the glob syntax refuses a glob]
 
 # PORTS

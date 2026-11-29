@@ -103,6 +103,9 @@ defined here once and re-exported flat at the root, so callers still write `ryo_
    `Half` (half a cell word) goes to `table`.**
 5. `is_token -> bool`, `kind_codes -> &[u16]`, `KIND_LIMIT: usize`, and two calls with no line. Made 28 Nov (owner:
    make it now): **`form_of -> ElementForm`, `&[KindBits]`, `Count`; `acceptance_of` and `enter_implied_node` added.**
+6. `ElementSets`, a one-cache-line summary of an element's neighbours, is on the old SDK surface with no user. **Carry it
+   here beside `KindSet`, private.**
+   Accepted 29 Nov (owner: sure.): carried, private to the tree.
 
 ## Callers to update
 

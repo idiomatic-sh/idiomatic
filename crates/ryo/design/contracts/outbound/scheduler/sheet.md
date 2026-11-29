@@ -425,24 +425,24 @@ CROSSED: per file
 ## 11. Not checked
 - The Tastemaker check without `on_owner` (lint called on the caller's thread, shards through `spread`): d2502dca4
   measured the port route with `on_owner` still in it; the route without it is not measured. The lint sheet's done-when
-  for row 10 measures the check on the draft, which covers it.
+  for row 10 measures the check on the draft, which covers it. MOOT 29 Nov: mechanisms.md M19 keeps `on_owner`, so the route without it is not built. [changed: MOOT 29 Nov]
 - Nothing was compiled or run. `spread`'s signature (`&(impl SchedulerPort + ?Sized)`, `Vec<J>`) is not type-checked,
   and `tm check` was not run on a scratch skeleton for the nominal-type rule.
 - The thread-per-worker property for the rayon adapter is read from the code (one `scope.spawn` per worker that loops),
   not tested. From rayon-core's documented behaviour (not in this repository): `ThreadPool::scope` from a thread outside
   the pool blocks that thread and runs nothing on it; from inside the pool the calling thread takes part and, while
   it waits, may steal another worker's loop (section 5, limit (b)); from inside another pool's job it blocks that
-  worker in a cross-pool wait. None of the three is tested. [adv]
+  worker in a cross-pool wait. None of the three is tested. [adv] FACT 29 Nov: read in the locked rayon-core 1.13.0 (`registry.rs:496-563`): `in_worker` runs the scope inline on a worker of the same pool (:507-511), injects it and blocks the calling thread on a `LockLatch` from outside any pool (`in_worker_cold`, :517-540), and from another pool's worker injects it and waits with `wait_until`, which runs that worker's own pool's jobs meanwhile (`in_worker_cross`, :543-563). The three on-owner contract rows (tests.tsv:14-16, one, two and ten workers) test the inside case. [changed: FACT 29 Nov: was "read from documented behaviour"]
 - Where thread-bound state is kept by the callers (store, lint, project): adversarial-review.md lists the changes
   those sheets need; not edited here. [adv]
 - That the `CountingSchedulerFake` has a caller after the build: on the tip its only caller (`lint/fixtures/measures.rs`)
   is gone; kept as main's designed proof, not verified as needed.
 - The CPU split printed by the bench images (`worker_cpu`): that moving the clock into the callers' closures keeps the
-  printed figure identical was not checked; d2502dca4 kept it in `jobs.rs`.
+  printed figure identical was not checked; d2502dca4 kept it in `jobs.rs`. FACT 29 Nov: checked: build 139's `jobs::run` times each job that runs off the calling thread with `thread_cpu` and answers the sum beside the values (`@2a207464c:crates/ryo/crates/executor/src/check_session/jobs.rs:5` to :22), and the SDK prints it as `worker_cpu` (`lint/session/entry.rs:344`, `measure.rs:67`); moving the clock to the callers would change who times it. So `spread` answers `Spread { values, child_cpu }` as `jobs::run` does (mechanisms.md M33, the same helper; listing changed). [changed: FACT 29 Nov: was "not checked"]
 - Where the case harness `cases::Case` (copied per crate in core, the command line, benchmark, benchmark_contracts)
   lives for this crate's private contract rows.
 - 753bddbb90's perf effect (thread spawns per shard against the pool) was never measured; I found no record.
 - Whether the corpus adapter's `par_iter` runs inside a scheduler job on the tip (that is, on the edge's pool) or on
-  rayon's global pool.
+  rayon's global pool. FACT 29 Nov: outside any scheduler job: `Linter::lint` lists each request's corpus on the calling thread (`walk::listed`, `@2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:42`) before it hands the run to the scheduler, and the ignore adapter's `listed` runs `par_iter` there (`core/src/outbound/corpus/adapters/ignore/adapter.rs:163-165`), so it runs on rayon's global pool, or on the caller's own pool when the caller is one of its workers (rayon's `in_worker`). [changed: FACT 29 Nov: was "not checked"]
 - The SDK's public `From<Arc<rayon::ThreadPool>> for WorkerPool` (`sdk/api.txt:2171` on the tip) puts rayon on the
   SDK's surface; left to the SDK sheet.

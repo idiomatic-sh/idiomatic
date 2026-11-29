@@ -1,66 +1,69 @@
 {
- "round": 1,
- "rows": [
-  {
-   "id": "S1",
-   "result": "PASS",
-   "reason": "each of U1-U3 is named against an UNPROVEN contract line (api.txt `Packed`, spike-c.md's PM ruling, execute decision 5 and row 18). The cost is given (about 5.5 h, 228 min of dagster Callgrind = 6 x 19 min x 2, matching scope-table-spike-c.md:36), there is no smaller version, and overlap is resolved (the trunk is frozen, the gate scripts are not edited)."
-  },
-  {
-   "id": "S2",
-   "result": "PASS",
-   "reason": "the Structure tree, the Interfaces block and the Logical flow (with primitives) are present and match the code. The concept table and the copy sweep match population.rs at d98af47df8 (:104, :158-197, :288, :341, :387-415, :572-675) and frontier.rs (:186, :214-258, :304-396, :437-480, :498-536). Every concept has a home on the flat throwaway, and each is cited to its target sheet."
-  },
-  {
-   "id": "S3",
-   "result": "PASS",
-   "reason": "the surface is given as signatures and the private items are named. `Store` is C's ZST (table_store.rs:13), so `store.prepare/write/pack` compile in principle, and `CellWord(pub u64)`, `RowNumber(pub u32)` and `Ty::Num` exist. Skipping `tm check` is argued (throwaway, nothing lands), as for C."
-  },
-  {
-   "id": "S4",
-   "result": "PASS",
-   "reason": "the six old packed types are deleted, `Words::pack` is routed through `pack`, `receive` through `lend`, and `Reported.rows` is replaced in place. No switch and no second path. The acceptance greps for leftovers."
-  },
-  {
-   "id": "S5",
-   "result": "PASS",
-   "reason": "the replace list (population.rs and table_store.rs) shortens today's list by frontier.rs, and the add list is report.rs alone. The census holds at C: 2 `Words::pack` calls outside the store, 4 `.cols` lines in frontier.rs, 2 `unsafe {`."
-  },
-  {
-   "id": "S6",
-   "result": "FAIL",
-   "reason": "the acceptance can give a wrong RESULT or force a ruling again. Fixes: (a) `price-root-split.py` defaults to `PRICE_CRATE_BY=files`, which gives each instruction a crate by build-139 file and line (crate-map-from-moves.tsv). P and C shift lines across crate boundaries inside split files: population.rs 36-370 is ryo_store and 374-673 is left behind; frontier.rs 10-185 is ryo_execute and 186-555 is ryo_cross_file; finish.rs is split every few lines, and C adds 2 lines there. table_store.rs and table_port.rs are not in the map at all. So the crate verdict can flip either way. Set `PRICE_CRATE_BY=names` in SPLIT and in the acceptance's `env` (this is line-independent, it is the mode nc117ab's noise was measured in, and it joins the executor's new crates into one group, gate-nocopy.md G1 step 3), or judge U1 and U2 on the total only and print the crates for information. State which in 2.7. (b) The counter grep runs only on `$A`, but `$P` is measured too (COUNT sc2-p, PEAK p). Run the same `test -z \"$(git grep ... CROSSED|ANSWER_BYTES|ANSWER_COUNT|fn answer_bytes ...)\"` on `$P`. (c) `peaked` and `counted` use the stated, rounded delta, and `same()` allows 0.0015 of slack, so a true +0.5014% peak passes as \"+0.500\". Judge from the computed value instead: `pct(mo, mn) <= 0.500` and `pct(mo, me) <= 0.200`. (d) `order` is written from the planned order, and a resumed run skips verified passes, so the file labels the order and does not prove it. Assert that the six `cg.verified` mtimes of each tag and bench strictly increase in PLACE order."
-  },
-  {
-   "id": "S7",
-   "result": "PASS",
-   "reason": "the compiler holds first (the `Send + Sync + 'static` bound, private fields), then the acceptance greps and per-commit allow-lists. The one reviewer-only boundary is argued. No Tastemaker asset is needed."
-  },
-  {
-   "id": "S8",
-   "result": "PASS",
-   "reason": "the criteria are met or argued by number, and 5 and 12-16 are n/a for a flat throwaway."
-  },
-  {
-   "id": "S9",
-   "result": "PASS",
-   "reason": "the commands exist as written. build.sh resolves the REV in GATE_REPO, which is a worktree of the same repository (d98af47df8 resolves there). The base is 2a207464c, and no file outside `crates` differs. price-line-run writes `cpus` = `4,5,6,7,8,9` and `order` = `<n> of 6: <arm> pass <p>` in A B B A A B, matching PLACE. The trace header holds `pid:`, `cmd:` and `summary:` (nc117ab). price.py writes `equal`, `archived_equal`, `affinity` and `peak_mib` to the named files, and pairs needs the gate first. `available_parallelism` under taskset 4-9 gives 6 workers, so `receive_blocks` runs on the gate. The compile notes are below."
-  },
-  {
-   "id": "S10",
-   "result": "PASS",
-   "reason": "spot-checked engine/STATE.md:6219-6221 (58,324,039 is the a28abaab1 full session, not dagster), gate-repair.md:435-452 (nc117ab 0.036% / 0.076%) and population.rs@d98af47df8:164/:572/:656. All hold. Also checked: api.txt:62 says \"UNPROVEN until variant C prices `lend`\", and dagster's adjudicated reference differs from the archive."
-  }
- ],
- "notes": [
-  "`TableWrite::column(&[CellWord])` and `TableFill::column(Vec<CellWord>)` are both in scope on `Writer`, so `w.column(v)` is E0034. Call `TableFill::column(&mut w, v)`. This is call syntax, not a forced change. The same clash is in api.txt:82/:87, which is a finding for the sheets.",
-  "`ColumnNumber` is `ColumnIndex(pub u32)`, so write `ColumnNumber(c as u32)`.",
-  "`World::empty_block` starts at frontier.rs:284, not :281. `SharedFrontier::joined` (:240) also takes `local_blocks` (closed_workers.rs:269, :286), and both go.",
-  "price-line-run takes the request lock per pass, not per run. A COUNT sc2-p started during sc2-c interleaves with it pass by pass and does not queue behind it. The counts are unaffected and fix (d) still holds, but correct the text.",
-  "The GATE and PEAK records do not name the image they ran. Put each exact command line in spike-c2.md and list \"ONE_PATH_IMAGES not provable from the records\" under Not checked.",
-  "The ≤900 s budget is unverified: no dagster trace is on disk, and files mode parses each trace twice. Names mode parses once. Time one dagster SPLIT in step 6 and record it.",
-  "`Reported::skipped` (batch.rs:352 at 2a207464c) is one more producer. The compiler finds it."
- ],
- "verdict": "FAIL",
- "scope_sha256": "382a190e2b789de3172d6cad9488e78f1341a7823efe93b11e7eaf65b7e6dbe9"
+  "round": 4,
+  "rows": [
+    {
+      "id": "S1",
+      "result": "PASS",
+      "reason": "Carried from rounds 2 and 3 (the round 4 edit does not touch this row). U1 is named against the owner's 29 Nov rule: C passed only on the PM's ruling (spike-c.md), and C stays the routing (mechanisms.md M25 KEEP). K2 is named against M6 REMOVED (mechanisms.md:40, checked), whose replacement has never been priced. The cost is stated (about 5.3 h, two serialized Callgrind pairs), and no smaller version gives a pinned pair per RESULT. On overlap: M6's text still says cursor + `distinct`; the scope says PM decision 1 overrides it, and the launch confirms that (note 3). The trunk is only read."
+    },
+    {
+      "id": "S2",
+      "result": "PASS",
+      "reason": "Carried from rounds 2 and 3 (the round 4 edit does not touch this row). The tree, the Interfaces block and the Logical flow with primitives are all present, and they match d98af47df8. `column_into` is at table_port.rs:60 and table_store.rs:206/:244, and its only caller is antijoin_kernel.rs:145 (kernel :144-149). Build 139's form is at antijoin_kernel.rs:130-132@2a207464c. `Store` is a per-call ZST with `type Table = Table`, and the keyed path reads `l` through `OwnedRead`, so `table.cols[..]` in `keys` is the right source. `fact_view::Column::extend_into` keeps callers (finish.rs:3852, fact_view.rs:61), so `dead_code = \"deny\"` holds after the deletion. The copy sweep misses the other kernel probe-key lists, and criterion 21 is marked n/a (note 1). K2 changes neither, so the build is unaffected."
+    },
+    {
+      "id": "S3",
+      "result": "PASS",
+      "reason": "Carried from rounds 2 and 3 (the round 4 edit does not touch this row). The surface is written as signatures, and the private items are named (LentKeys fields, KEY_POOL). `type Keys<'s> ... where Self: 's` follows C's `Reader<'t>` pattern, whose impl compiles without the where clause (table_store.rs:101). `LentKeys` is public only as the associated type, as `OwnedRead` is, so the existing `unnameable_types`/`private_interfaces` denies are met the same way. `words_of` has a consumer (the kernel). CellWord has one definition (types.rs:289, re-exported at languages.rs:9), so `repr(transparent)` makes the view sound. The guard borrows only `store`, `ex.probe` takes disjoint locals, and `&keys` deref-coerces to `&[CellWord]`, so the design compiles in principle. `tm check` n/a is argued (throwaway, no port or use case)."
+    },
+    {
+      "id": "S4",
+      "result": "PASS",
+      "reason": "Carried from rounds 2 and 3 (the round 4 edit does not touch this row). `column_into` is deleted from the trait and from both impls. The keyed read is edited in place, and C's two kernel lists become one store list. There is no switch, alias or second key path, and 2.5 forbids each one by name."
+    },
+    {
+      "id": "S5",
+      "result": "PASS",
+      "reason": "Carried from rounds 2 and 3 (the round 4 edit does not touch this row). Changing how keys are built touches table_store.rs alone (today: antijoin_kernel.rs). The replace-the-store list loses `column_into` from two impls and gains `keys` and `Keys`. That is equal, not shorter as 2.6 says (note 2), and it is no longer than today. `column_into` goes from 4 lines to 0. `unsafe {` rises from 2 to 3, which the PM accepted as recommendation (a)."
+    },
+    {
+      "id": "S6",
+      "result": "PASS",
+      "reason": "ROUND=4, BROKEN=the pin refused the correct K2. Fixed. The expected set at the acceptance's kernel-diff check now holds the three added lines: the two pinned body lines and `use super::table_store::{Prepared, Store, rows_of, shape_of, words_of};`. Section 2.3 states the import change. Simulated in a scratch repo from antijoin_kernel.rs@d98af47df8, with the acceptance's kernel checks copied verbatim and the acceptance itself not run. The correct K2 (2.3's body in place of :144-149, plus the import at :8) passes the pin, both presence greps, the whole-file negative grep (Vec<CellWord>/Vec<u64>/sort_unstable/.dedup(/distinct(), both added-line negative greps and the column_into grep. The wrong K2s round 2 named all fail: no import (the pin; it would not compile either); `words_of(&keys).to_vec()` on its own line or on the probe line (the pin and the to_vec grep); a `.push(` loop (the pin and the push grep); `distinct(` (the pin, the presence grep and the negative grep); a `.cell(` read (the pin and the cell grep). The table_store.rs checks for a dropped sort or dedup (`list.sort_unstable();`, `list.dedup();`, from_raw_parts 1 to 2) are unchanged from round 3, which verified them. bash -n passes, and the embedded Python byte-compiles."
+    },
+    {
+      "id": "S7",
+      "result": "PASS",
+      "reason": "Carried from rounds 2 and 3 (the round 4 edit does not touch this row). Cheapest first: the compiler holds the deleted method, the borrow checker holds the guard, `#[expect(unsafe_code, reason)]` matches the crate's `unsafe_code = \"warn\"` (Cargo.toml:54), and the acceptance greps hold the rest. No Tastemaker asset is needed (nothing lands), and the target's `no-cell-copies` is named."
+    },
+    {
+      "id": "S8",
+      "result": "PASS",
+      "reason": "Carried from rounds 2 and 3 (the round 4 edit does not touch this row). The criteria are met or argued by number. 5 and 11-16 are n/a for a flat throwaway. 21 is marked n/a when it should be argued (note 1), but that does not change what is built."
+    },
+    {
+      "id": "S9",
+      "result": "PASS",
+      "reason": "Carried from round 3. The kernel-diff check, the one step that could not pass in round 3, now passes on the correct K2 (S6). bash -n is clean, and the Python byte-compiles."
+    },
+    {
+      "id": "S10",
+      "result": "PASS",
+      "reason": "Carried from rounds 2 and 3 (the round 4 edit does not touch this row). Spot-checked antijoin_kernel.rs:130-132@2a207464c (clone, sort_unstable, dedup), spike-c.md:38 (dagster owned_column_into=119471, copied_cells=2007200) and finish.rs:1787@d98af47df8 (`Exec::probe(.., keys: &[u64])`). All hold. Also checked: types.rs:289 (CellWord is not repr(transparent)), finish.rs:4038 (`subset` takes keys in order) and fact 5's parse time. gate-repair.md's lines are off by one (note 7)."
+    }
+  ],
+  "notes": [
+    "Copy sweep and one-of-N: other kernels build probe-key lists of cells and keep them. They are band.rs:153-160 and :169-175 (FxHashSet to Vec<u64>, sort), select_kernel.rs:808-819 (pooled `b.keys` from `get`, sort, dedup) and tree_class.rs:60-72. All are unchanged in K2. Add them to the 2.1 sweep, argue criterion 21, and add a 'Findings for the sheets' line: PM decision 1 ('operators never own a Vec of cells') reaches them, and `keys` serves only a stored column.",
+    "2.6: the replace-the-store list is equal, not shorter (two `column_into` impls go; `keys` and `Keys` come). Also state that `unsafe {` rises from 2 to 3 under the PM-accepted recommendation (a).",
+    "mechanisms.md M6 (line 40) still describes K2 as cursor + `distinct`. Record under 'Findings for the sheets' that M6 needs PM decision 1's form (`TablePort::keys`).",
+    "gate-nocopy.md:14 G2 now reads 'beyond its measured noise floor (was +0.5% until 29 Nov)'. The +0.5% peak bar is the PM's decision 2, not G2's, so reword 2.7.",
+    "Run PEAK only after both COUNTs have finished, or under `flock -s /workspaces/.quiet.lock` as GATE runs. As written, step 3 can overlap two Callgrind processes on CPUs 4-9, and wait-timing-window.sh only reads the INBOX.",
+    "Write the K2 compile check out exactly: `cargo check -p idiomatic-sh-ryo-executor` (lane-wrapped).",
+    "Fact 2 cites gate-repair.md:438-453; the lines are 437-452.",
+    "Stale images: also assert that `$T/img-<arm>/revision` is older than the first cg.verified of its tag. build.sh already refuses a reused OUTDIR, so only a delete-and-rebuild could swap an image.",
+    "In LentKeys::drop, use `KEY_POOL.try_with`, so that a guard dropped during thread teardown does not panic.",
+    "The acceptance comment above the kernel-diff pin still says 'only these two added lines'. Change it to 'these three added lines (the two body lines and the table_store import)'."
+  ],
+  "verdict": "PASS",
+  "scope_sha256": "fef5f6dcd6f5649d4771763add951264db9d32b86c6b5f20b00aec8a9b2dbcf9"
 }

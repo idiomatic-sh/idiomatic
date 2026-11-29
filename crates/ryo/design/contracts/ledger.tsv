@@ -65,7 +65,7 @@ f4ae3bd802	execution	crates/ryo/crates/execution/src/inbound/use_cases/compile_r
 f4ae3bd802	execution	crates/ryo/crates/execution/src/inbound/use_cases/execution/interface.rs	82	ExecutionUseCase	pub			application/execute	carried-or-changed (see sheet)
 f4ae3bd802	execution	crates/ryo/crates/execution/src/inbound/use_cases/metadata/interface.rs	46	MetadataUseCase	pub			domain/operators	carried-or-changed (see sheet)
 f4ae3bd802	execution	crates/ryo/crates/execution/src/inbound/use_cases/prepare/interface.rs	10	PrepareUseCase	pub			domain/programs	carried-or-changed (see sheet)
-f4ae3bd802	execution	crates/ryo/crates/execution/src/inbound/use_cases/publication/interface.rs	10	PublicationUseCase	pub			application/project	named on sheet; fate to confirm in review
+f4ae3bd802	execution	crates/ryo/crates/execution/src/inbound/use_cases/publication/interface.rs	10	PublicationUseCase	pub			application/project	superseded: domain/programs' `LoadUseCase` and domain/symbols' run dictionary (`TextId`s are run-wide, nothing is made portable); PICKS 29 Nov: DECISIONS.md domain/programs 8 accepted (owner: sure.)
 f4ae3bd802	execution	crates/ryo/crates/execution/src/outbound/matching/interface.rs	8	MatchingPort	pub			domain/operators	carried-or-changed (see sheet)
 f4ae3bd802	execution	crates/ryo/crates/execution/src/outbound/query_language/interface.rs	11	QueryLanguagePort	pub			domain/programs	carried-or-changed (see sheet)
 f4ae3bd802	execution_domain	crates/ryo/crates/execution_domain/src/domain/operating/types.rs	9	SemanticLookup	pub			domain/operators	replaced-by:ryo_operators::Resources::render

@@ -497,7 +497,7 @@ main's operators crate is the only place a table is tested as a table, and every
 | `allocations_do_not_grow_with_rows_or_the_graph` | `@f4ae3bd802:crates/ryo/crates/operators/tests/allocation.rs:19` | **restated** against `Tables::release` + `write`: a port contract test (`fixtures/contract.rs`) every store adapter runs, with `dhat` alone in its process. Without it, gain 37 has no gate |
 | the 35 operator seam tests | main `operators/.../run/use_case_test*` | belong to the operators sheet, but each must be rewritten generic over `S: Tables` — they construct `Table { kinds, cells, count }` literals today |
 | a `gather`/`append`/`matching` case table | — | **MISSING**. Three of the five hot calls are `@new` and nothing on either side tests them |
-| `distinct` (**ADV**) | main's `distinct_rows/service_test.rs` (beside `kept_once`, not read) | **restated** against `Tables::distinct`: first of equal rows kept, in order; the same table back when none repeats; one and two columns and wider |
+| `distinct` (**ADV**) | main's `distinct_rows/service_test.rs` (beside `kept_once`, not read) | **restated** against `Tables::distinct`: first of equal rows kept, in order; the same table back when none repeats; one and two columns and wider FACT 29 Nov: read: main's test has 2 rows over one Number column (`a_repeated_row_is_kept_once_the_first_in_place`, `rows_without_repeats_are_kept_as_they_are`, `@f4ae3bd802:crates/ryo/crates/operators/src/domain/distinct_rows/service_test.rs:16` and :22); the two-column and wider rows are new, not restated (tests.tsv:7) |
 | a reader and a cursor hold no state (**ADV**) | — | held by the compiler: `Reader<'t>: Copy`, `ColumnRead: Copy` (a reader with a `OnceCell` fails E0204); a `compile_fail` doctest states it |
 | a `TreeRead`/`TreeWrite` contract test | — | Made 28 Nov: `domain/tree`'s (its section 6 carries the tree's 11 case rows from `node_table/service_test.rs`) |
 | an acceptance feature / scenario | — | **MISSING** on both sides for the row table; main's two operator features test the operator, not the table |
@@ -665,7 +665,7 @@ one `dyn` is `TableFill`, crossed once per column of a fill. `check-graph.py` co
    that remove what B left; variant C ran (spike-c.md: -0.068% fastapi, -0.294% dagster against build 139, marked
    INVALID by its fastapi noise bound). Measured at the gate: the whole listing (variant C's lines plus `pack`/`lend`)
    at +0.200% instructions or less on fastapi and dagster against build 139, same findings; a check, not a choice.
-   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4, M6): the listing measured at the gate is variant C plus build 139's moved hand-over and answers (`pack` as `World::carry`, `renumber`, `Answers`) and `column_into`; `lend` is gone, so the combined spike measures only U1 (scope-table-spike-c2.md, Narrowed 29 Nov). The pick above is withdrawn.]
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4, M6): the listing measured at the gate is variant C plus build 139's moved hand-over and answers (`pack` as `World::carry`, `renumber`, `Answers`) and `column_into`; `lend` is gone, so the combined spike measures only U1 (scope-table-spike-c2.md, Narrowed 29 Nov). The pick above is withdrawn.] [changed: REMOVED 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"; mechanisms.md M6 REMOVED): `column_into` goes again: the keyed antijoin reads its keys by cursor inside the kernel, so the listing measured at the gate has no `column_into`; the narrowed spike (bead .121) prices that read against build 139's copy]
 4. **Typed cells: where `Value` and its encodings live.** Example:
    pub fn to_bits(value: Value) -> Bits {  @2a207464c:crates/ryo/crates/relations/src/domain/relations/service.rs:253
    and `from_bits` are called by the language crate and by python, rust and typescript to encode a typed cell; this
@@ -717,10 +717,10 @@ later pass must settle.
   being `finish.rs` 75, `finish/select_kernel.rs` 16, `pair_summary/exact.rs` 10, `finish/ordered_dfs.rs` 9,
   `finish/antijoin_kernel.rs` 9, `finish/worklist.rs` 8. **The first draft's figure of "179 lines in 25
   files" (taken from the plan) does not match: the count at `2a207464c` is 206 lines in 35 files.** Neither
-  number is a per-call count, and no list of which call each line makes has been built.
+  number is a per-call count, and no list of which call each line makes has been built. FACT 29 Nov: built, by the form of each use (`git grep -o` over the 206 lines, 217 uses): 105 cell reads `.cols[c][r]` (the cursor's `at`, or `cell`), 41 column slices `.cols[c]` and 8 `.cols[c].iter/len` (`TableRead::column`), 2 column clones (the keyed antijoin's key copy, now a cursor read: mechanisms.md M6 REMOVED), 17 `.cols.len`/`is_empty` (the shape's width), 25 `.cols.iter`/`iter_mut` over all columns (a gather or a per-column write), and 19 writes (`push`, `extend`, `resize`, `retain`, `drain`, `=`; `TableWrite`/`Writer`); every one of the 35 files is claimed by a work-order row (checks/coverage.py). Main's `Table` users move nothing: main's table is not the moved mechanism (mechanisms.md). [changed: FACT 29 Nov: was "no list ... has been built"]
 - Tests on both sides: now counted (section 6) but not read. 166 `#[test]` in main's operators, 49 in the
   tip's executor across 21 files, 30 -> 18 in `values`. Which of the 35 operator seam tests can be restated
-  without an operators crate is not checked.
+  without an operators crate is not checked. FACT 29 Nov: every test of main's operators is accounted for by checks/tests-coverage.py (its files are restored): 104 carried and 167 restated in domain/operators/tests.tsv, 3 restated here, 6 in outbound/store (tests-coverage.tsv); the tip executor's 49 `#[test]` in 21 files each have a row (28 carried, 16 restated, 5 dropped, over 10 crates), and values' 18. [changed: FACT 29 Nov: was "not checked"]
 - Exact line numbers for `Ty` and `V` on the tip: **now checked and fixed.** `pub enum Ty {` is
   `@2a207464c:crates/ryo/crates/executor/src/finish.rs:101` (the draft said "line ~101") and
   `pub struct V(Ty2, u64);` is `@2a207464c:crates/ryo/crates/executor/src/finish.rs:123` (the draft said
@@ -737,10 +737,10 @@ later pass must settle.
 **Added by this pass**
 - `matching`, `gather` and `append` are `@new` with no live counterpart found. Whether the executor's index
   machinery already has an equivalent shape (and therefore whether these three are a rename rather than an
-  invention) is not checked; I looked only at public signatures, not at the kernel bodies.
+  invention) is not checked; I looked only at public signatures, not at the kernel bodies. FACT 29 Nov: renames of live code: `matching` is the one-column index read `File::fact_list` / `Index::build_column` then `get` (`@2a207464c:crates/ryo/crates/executor/src/finish.rs:1019-1028`, :3847); `gather` is the antijoin's kept-rows copy (`@2a207464c:crates/ryo/crates/executor/src/finish/antijoin_kernel.rs:215-231`: the table itself when all rows are kept, the prepared empty one when none, else each column extended by the kept row numbers) and `view_cols::gather`; `append` is a block's rows appended (`@2a207464c:crates/ryo/crates/executor/src/finish/population.rs:139`) and the union kernel's concatenation. [changed: FACT 29 Nov: was "not checked"]
 - **ADV, settled:** `write` now takes `RowCount` (section 5a); the spike measured a writer that guesses its room at
   +0.16 B. Still not checked: whether the pooled/plain choice (`retained`, columns not pooled) must also be visible to
-  a caller, or stays the store's own (store sheet 5).
+  a caller, or stays the store's own (store sheet 5). FACT 29 Nov: visible: build 139 chooses at the call site (`Table::retained` at seven sites, `with`/`with_rows` elsewhere, `finish.rs:218`), so the listing gains `Tables::write_retained` (mechanisms.md M47, REVERT), the store's `Store::write_retained`. [changed: FACT 29 Nov: was "not checked"]
 - **ADV, not checked:** that the store's real reader (the store sheet's `WorkerReader`, one enum for computed and filled
   tables) keeps owned reads as cheap as B's `OwnedColumn(&[u64])`: an enum cursor matches its variant per `at`. Variant
   C uses two reader types, as B did; the store sheet must say which it builds.
@@ -758,11 +758,11 @@ later pass must settle.
 - Section 4's "lost that should not have been: none identified yet" is now wrong: the two `rows` case rows
   (`the_cell_at_a_column_is_the_value_there`, `a_column_past_the_row_is_refused`) and four service functions
   (`row_in`, `reset`, `positions`, `cell`) were deleted between the revisions. Whether anything else of the
-  concept was lost is not checked; I diffed only `values/src/domain/rows/`.
+  concept was lost is not checked; I diffed only `values/src/domain/rows/`. FACT 29 Nov: checked over every table module of main's `values` (`compact_table`, `row_texts`, `rows`, `table_words`): besides `rows` (`cell`, `positions`, `reset`, `row_in` gone; its 2 case rows restored in tests.tsv:3-4), `compact_table` (a packed-words table read without decoding the whole population, 292 lines) was deleted with its only reader, the old executor's table model (e03543c1c8); its role at build 139 is the population's packed blocks, which mechanisms.md M3 and M5 move into the store, and its 2 test files (10 case rows) are now restated in outbound/store/tests.tsv against `Packed` reads; `row_texts` and `table_words` are at the tip. [changed: FACT 29 Nov: was "not checked"]
 - Benchmarks: the two operators benches exist on main only, and nothing at the tip benchmarks a kernel over a
   table. Whether gains 42, 43 and 30 have any gate at the tip is not checked (it belongs in
   `perf-gains.tsv`). `query_language/benches/performance.rs` and `sdk/benches/performance.rs` register no
-  `#[divan::bench]` at the tip; whether that is deliberate is not checked.
+  `#[divan::bench]` at the tip; whether that is deliberate is not checked. FACT 29 Nov: gates at build 139: rows 42 and 43 are held by `quiet-nine.py` over the `vec` images (whole-process CPU and peak) and row 30 by Callgrind (`price-line-run.py`), per the benchmarks sheet's part 7 table; nothing benches a kernel alone. `query_language/benches/performance.rs` and `sdk/benches/performance.rs` are the alpha template's divan main with no workload, unchanged since the first commit (1cd5de7fea, 30 Oct; `git log`), so not a removal. [changed: FACT 29 Nov: was "not checked"]
 - The `tm` image is named in `executor/tests/image_sources.rs:5` but its binary is not in the `lint_image`
   package (which declares `vec`, `vec_ts`, `vec_rust`). Where `tm` is built is not checked. FACT 29 Nov: `name = "tm"` is the binary of `crates/tastemaker/benchmarks/project/live/Cargo.toml` (and of `crates/tastemaker/cli/Cargo.toml`) at 2a207464c; the lint_image package does not build it. [changed: FACT 29 Nov]
 - Checks (rewritten after review.md; the earlier "no check script exists" was stale): `check-quotes.py`,
@@ -777,8 +777,8 @@ later pass must settle.
   `TableFill::column` by value, and `RowNumber(pub u32)`). **ADV:** taken now: (a) D1, (b) as `prepare` plus the room
   on `write`, (e), (h) and `RowNumber(pub u32)`; (d) taken by the system review. Made 28 Nov: (c) closed by the split
   (`ryo_tree::FileTree::writer`); (g) not taken, because a per-worker store is
-  made by the edge's factory closure (`Fn() -> S`, the pattern review.md B7 gives lint's corpus), which needs no trait.
+  made by the edge's factory closure (`Fn() -> S`, the pattern review.md B7 gives lint's corpus), which needs no trait. FACT 29 Nov: (g) was taken after this line, by DI 28 Nov (bead .114): `StoreFactory::worker(WorkerShare)` is on this listing (api.txt:93-95) and lint's listing has no `Fn() -> S`; so every line store decision 4 asked for is on the listing: (a) `column` cursor, (b) `prepare` plus the room on `write` (and `write_retained`, M47), (c) `ryo_tree::FileTree::writer`, (d) `Packed: Send + Sync` with `pack` and `renumber` (M3, M4), (e) `Table: Clone`, (g) `StoreFactory`, (h) `TableFill::column(Vec<CellWord>)`, `RowNumber(pub u32)`. [changed: FACT 29 Nov: was "(g) not taken"]
 - **ADV, not checked:** the 157 lines naming `.names` and 117 naming `.tys` in the tip's executor (`git grep -c`) were not
   sorted into "a table's" and "a step schema's"; removing `shape()` from the reader assumes every name read can come
-  from the step's shape at prep, as the spike's one routed name read (ksel_one's width) did.
+  from the step's shape at prep, as the spike's one routed name read (ksel_one's width) did. FACT 29 Nov: build 139 states the invariant that settles it: a table's names and kinds are its step's schema, shared and never copied (`Names = Rc<Vec<String>>`, "shared with its step's schema", `@2a207464c:crates/ryo/crates/executor/src/finish.rs:142-144`), so a name read on a table is a read of its step's shape. Sorted by receiver: 69 of the 157 `.names` lines read a schema or layout (`sc`, `schema`, `lsc`, `rsc`, `ssc`, `esc`, `osc`, `layout`, `header`, `snapshot`), 42 a table's shared names (`t`, `table`, `l`, `out`, `left`, `right`, ...), 15 the whole-session store's own (`check_session/replay/stored.rs`, which mechanisms.md M26 replaces by the findings-only store), and the rest views, expressions and population pieces whose names are a crossing's schema. [changed: FACT 29 Nov: was "not sorted"]
 

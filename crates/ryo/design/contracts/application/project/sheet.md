@@ -400,7 +400,7 @@ let located = self.schedule.locate_closed(root, reader_states, &mut report, &mut
   execute's type, so a rule's answer has one definition whether it ran per file or across files; `skipped` and
   `partial_files` are the files the tip passes as `skipped: Vec<String>` and `incomplete: BTreeMap<String,
   Vec<Option<u32>>>`; `unknown` is the tip's `unknowns: Vec<(String, String)>`. Main's `ProjectObservation { Complete,
-  Partial }` maps to `RuleAnswer::Rows` with and without `partial_files`.
+  Partial }` maps to `RuleAnswer::Rows` with and without `partial_files`. [changed: FACT 29 Nov: `partial_files` and `unknown` are one field, `partial: Box<[CrossFilePartial]>`: the tip makes both from each partial read that matters, `unknowns` as (its file or the repository, `unknown_message`) and `incomplete` as (relation name, file or none) (`@2a207464c:crates/ryo/crates/executor/src/check_session/replay/closed_workers.rs:70` to :95); `UnknownName` is a reason only (relations `terms/types.rs:42-47`)]
 - `CrossFileAnswers { rules, words, unread }`: `words` is the coordinator's dictionary frozen, so the answers decode
   without the run (the symbols sheet's decision 5); `unread` is the tip's `project_unread`, the project inputs the tools
   refused.
@@ -445,7 +445,7 @@ finish::Ty::Sym if cell != finish::NULL => u64::from(run.sym(&self.words[cell as
   the store makes from pieces, postings and whole form lazy inside it; `matching` was crossed 0 times in the spike, so
   this path is unproven. (c) A column with no payload: the tip carries an unobserved column as one constant and an
   all-home File column as its file (perf row 7); `TableWrite::column(&[CellWord])` writes a word per row. (a) is now a
-  precondition: `receive` and `run` need `S::Table: Send + Sync` (decision 2).
+  precondition: `receive` and `run` need `S::Table: Send + Sync` (decision 2). MOOT 29 Nov: the joined input is now build 139's own `Population` over the pieces, `find`/`each_match` probing each piece and `full()` made whole on demand (mechanisms.md M5, RELOCATE), so the path is build 139's, not a new one the spike had to cross. [changed: MOOT 29 Nov: was "unproven"]
 ```
 columns.push(Words::Constant(finish::NULL));  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:329
 columns.push(Words::Constant(u64::from(origin)));  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:333
@@ -790,6 +790,10 @@ CROSSED: per file
    **not carried** (system-review.md O4). Made 28 Nov (owner: make it now): `Reuse` is not on any listing; nothing of
    it is built.
    [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M17): `Reuse` is carried: a node result seeded from the reuse memo (`session.rs:205-221`) through operators' `FileBuffers::seed`; dropping it is a later perf iteration. The pick above is withdrawn.]
+10. **Unread files of a cross-file rule: per call or per request (UNKNOWNS.md U-OWN-06).** Example: `CrossFileAnswers.unread`
+   was one list for the whole call; the tip keys it by project (`project_unread`). Why: each lint request gets its own
+   report; one list per call loses which request asked. **Recommend: per request.**
+   Accepted 29 Nov (owner: sure.): per request: `CrossFileAnswers.unread: Box<[RequestUnread]>`, `RequestUnread { request: RequestNumber, files: Box<[ryo_language::Refused]> }` (api.txt); lint puts each into that request's report.
 
 ## 11. Not checked
 - Nothing was compiled or run. The draft's signatures are not type-checked: `ProjectPopulation<'a>` borrowing both
@@ -811,16 +815,16 @@ CROSSED: per file
   should be per request is not settled. The ADV signatures are not type-checked either.
 - Whether `ryo_relations::UnknownName` holds what the tip's `unknowns: Vec<(String, String)>` holds; whether
   `partial_files` should be per relation (the tip's `incomplete` is keyed by relation) rather than a file list, given
-  that execute's `PartialRead` already names the relation but not the file.
+  that execute's `PartialRead` already names the relation but not the file. FACT 29 Nov: no, and per relation it is: the tip makes both from each partial read that matters, `unknowns` as (the file's path or the repository's name, `unknown_message`) and `incomplete` as (relation name, file or none) (`@2a207464c:crates/ryo/crates/executor/src/check_session/replay/closed_workers.rs:70` to :95); `UnknownName` holds a reason only (`reason`, `text`, relations `terms/types.rs:42-47`). The listing now has one field, `partial: Box<[CrossFilePartial]>` (execute's `PartialRead` plus `PartialPlace::{Repository, File}`), from which lint words the reason. [changed: FACT 29 Nov: was "whether ... holds"]
 - The bodies of `finish/session/demand.rs`, `contribution.rs`, `closed_workers::inputs`, `evaluate_covered` and
   `project::collect`: read only by signature and call site. Which parts of `demand.rs` belong to domain/plan and which
   to execute is a placement claim, not a reading.
 - Hosted rows are drafted as the request's `&[S::Table]`, as execute's `ScanFile.hosted`; bound observations (main's
-  `PlanInputs::observation`) are not placed.
+  `PlanInputs::observation`) are not placed. FACT 29 Nov: there is nothing to place at build 139: an observation is expanded at lowering, each producer's text pushed as a rule of the same pack (`@2a207464c:crates/ryo/crates/executor/src/lower.rs:95` to :110, kept by mechanisms.md M11), so its rows are steps of the observing rule's own plan and the finish plan has no observation input (`git grep -i observ` over `finish.rs` and `finish/`: none); operators' `PlanInputs::observation` is main's designed contract with no caller in this build (contracts are not dead code, owner 27 Nov). [changed: FACT 29 Nov: was "not placed"]
 - The 46 main boundary tests were classified by directory name, not read; the split 35 here / 11 to plan is a first
-  cut.
+  cut. FACT 29 Nov: main's `boundary_contract/project_phase` has 46 `#[test]` (`git grep -c` at f4ae3bd802): 36 restated here (35 plus `lineage::succeeds`, a handed step keeps the file it was made in, added), 10 restated in domain/plan/tests.tsv against the cut (`cutting` 3, `rewrites` 7, added: they had no row); 2 more, of `refusal_order`, are here. [changed: FACT 29 Nov: was "a first cut"]
 - Main's line count (5,192) includes `core::application::project_context` and `core::domain::project`, which may be
-  the language's project context rather than this phase; not read.
+  the language's project context rather than this phase; not read. FACT 29 Nov: read at f4ae3bd802: `core::application::project_context` (165 lines) is project-context identity and warm observation reuse (`resolution`, `identity`, `as_it_was`, service.rs:19-116), the memo mechanisms.md M35 puts in corpus; `core::domain::project` (140) is what the rules read of the project (`reads_project`, `project_rules`, `with_consulted`, `unread_manifest_partials`), this phase's. So this phase's main count is 5,027, and 165 are corpus'. [changed: FACT 29 Nov: was "not read"]
 - Whether `CrossFileUseCase` should be sealed. (ADV: `Handover` is `Send` when `S::Table: Send`, stated.)
 - No measurement: no figure here was re-measured; rows 4, 7 and 23 are quoted from `perf-gains.tsv`.
 - The Tastemaker `store_matrix.py` and retention benches were not read beyond the one row quoted.

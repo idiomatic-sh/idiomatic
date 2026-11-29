@@ -4,11 +4,25 @@ Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules
 crates". Script: [`checks/leaks.py`](checks/leaks.py). Run: `python3 checks/leaks.py` (prints one line per leak, exit 1
 on any), `--plant` (the planted-leak proof), `--vocab` (vocabulary sizes).
 
-STATUS (29 Nov): the script finds **295 leak lines in 53 source files**, every one in a file a moves.tsv carries; **none
-in any api.txt, sheet or summary code block, or brief**. The fixes below are NOT applied: the PM stopped all sheet and
-work-order edits while a mechanism audit changes the same files ("make NO sheet or work-order edits from now on ... I'll
-apply your fixes after the audit lands"). Each fix names the sheet, the moves.tsv row and the tag to write
-(`[changed: LEAK 29 Nov: ..]`). Until they land, `leaks.py` prints these lines; once they land it prints nothing.
+STATUS (29 Nov, applied; bead ryo-fmx3.1.13.23.4.134): **`python3 checks/leaks.py` prints nothing** (2,253 files, 185,233
+lines; 0 leaks; 12 allowlist rows) and `--plant` catches all three plants. Every fix below is applied in the sheets, listings,
+work orders (moves.tsv) and tests.tsv, tagged `[changed: LEAK 29 Nov (leaks.md item N): ..]`. Before the fixes the script found
+295 leak lines in 53 moved files, none in a listing, sheet or summary code block, or brief.
+
+How a moved line is fixed without touching the code it comes from: the row's note says how the builder writes the line,
+`L<n> «old» -> «new»` (`L<a>-<b>` for every line of a range holding `old`), or that the line is not carried, `L<n> drop`.
+`leaks.py` reads each such line as the builder writes it, so the replacement is itself scanned, and reports a rewrite whose
+`old` is on none of its lines (STALE), so a note cannot drift from the code. Where a whole file is the leak, the file leaves
+the Ryo crate: its row becomes `left-behind: to <crate>` and the receiving crate's moves.tsv carries it (indent-region and
+mention to languages/python and languages/rust; the SDK's validate oracle and the command line's four Tastemaker-rule replay
+files to the benchmark tool).
+
+Applied, by section below: A (rows 245-247, 281-283 left behind to their languages, languages/moves.tsv carries them through
+`WalkUseCase::named_declarations()` and `Fillers::named`; rows 43, 55, 56, 82, outbound/language 93, edges/sdk 6 drop the
+arms; the catalog lists 78 relations); B, C (rewrites on each row named); D (items 24 and 25: the files move to
+tools/benchmark, the SDK gains its own neutral refusal cases; items 26-30 rewrites); E (domain/relations gains
+`Catalog::tree_reading -> TreeReading { Nodes, Edges, Places, TokenLinks, Filled }`, and screen rows 37, 46, 78, operators row
+594 and plan row 61 decide through it and `Catalog::kind_column`, never by a relation's name).
 
 ## What was scanned
 
@@ -72,8 +86,8 @@ change becoming `rewritten` where it was `path-only` or `signature`.
 
    **Fix** (domain/relations sheet section 2 and work order, outbound/language sheet 5a, the languages sheet, edges/sdk
    work order): the two relations leave the catalog (78 relations) and are declared by their language through the
-   contract's designed path for a language's own relation, `Parse::declarations() -> &'static [FileRelation]` and
-   `named(NamedRequest, &mut dyn TableFill)` (outbound/language sheet 5a: "no language declares one" today, so this is
+   contract's designed path for a language's own relation, `WalkUseCase::named_declarations() -> &'static [FileRelation]` and
+   `Fillers::named(.., NamedRequest, &mut dyn TableFill)` (outbound/language sheet 5a: "no language declares one" today, so this is
    its first user): `languages/python` declares `indent-region`, `languages/rust` declares `mention`; their item, test
    and constants files move to those crates (domain/relations moves 82, 245-247, 281-283 become `left-behind: to
    languages/<lang> (LEAK 29 Nov)`; rows 43, 55, 56 drop the two arms; outbound/language row 93 drops the two expected
@@ -222,7 +236,7 @@ by "tests live in the owning crate" each belongs with its language; worth a look
 
 ## Checks run (29 Nov)
 
-`checks/leaks.py`: 295 leak lines (all above; exit 1 until the fixes land). `--plant`: 3 of 3 caught.
+After the fixes: `checks/leaks.py` prints nothing (exit 0); `--plant`: 3 of 3 caught. Before them: 295 leak lines (all above).
 No listing changed, so `stub-workspace.py` and the cold type-check were not re-run. `check-quotes.py` (1,666 quotes, 0
 failures), `check-types.py` (710 types, 0 defined twice), `check-graph.py` (21 sheets, 0 failures), `check-plain.py` (0),
 `coverage.py` (13,719 tip files, 0 failures): all pass.

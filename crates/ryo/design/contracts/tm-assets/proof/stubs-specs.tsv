@@ -1,8 +1,6 @@
 layer	rule	count	class
 application	idiomatic.arch/errors#template	1	stub: enums written without the derives
 application	idiomatic.arch/interface#count	6	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
-application	idiomatic.arch/interface-shape	2	PENDING: use-case 0.1.3 places interface-shape 0.1.0; execute's scan interface declares ScanUseCase and ScanWorkers, which 0.2.0's handle definition would read as one interface; needs a use-case spec 0.1.4 on 0.2.0 (not drafted)
-application	idiomatic.arch/kind-suffix	3	PENDING: as interface-shape, use-case 0.1.3 places kind-suffix 0.1.0
 application	idiomatic.arch/nu-hex(nu-hex-cross_file)#closed	2	expected: crate spec places it in the product (not placed here)
 application	idiomatic.arch/nu-hex(nu-hex-execute)#closed	2	expected: crate spec places it in the product (not placed here)
 application	idiomatic.arch/nu-hex(nu-hex-screen)#closed	2	expected: crate spec places it in the product (not placed here)
@@ -13,15 +11,11 @@ application	idiomatic.arch/use-case/implemented-shape	8	outside this bead: nu-he
 application	idiomatic.arch/use-case/use-case#template	12	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
 application	idiomatic.arch/use-case/use-case-declares	1	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
 application	idiomatic.arch/use-case/use-case-methods	1	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
-application	idiomatic.arch/use-case/use-case-ports	2	PENDING: use-case-ports 0.2.0 (form B, tm-entries.md section 4) is not an asset yet; execute's ScanUseCaseImpl<E>, project's CrossFile use case F
 application	idiomatic.arch/use-case/use-case-test#count	6	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
-domain	idiomatic.arch/collection/collection-interface#imports	3	CONTRACT: relations collection interface imports ryo_table::{CellWord,CellKind}; collection 0.1.1's import allowlist (unchanged) refuses it
 domain	idiomatic.arch/collection/item-module#template	3	stub: no item_test module
-domain	idiomatic.arch/concept/concept-fixtures(contract-cases)#count	2	stub: no fixtures/contract.rs written
+domain	idiomatic.arch/concept/concept-fixtures(contract-cases)#count	3	stub: no fixtures/contract.rs written
 domain	idiomatic.arch/concept/concept-interface#count	1	stub: crate-private concept, not in the listing
-domain	idiomatic.arch/concept/service#count	1	ENTRY: domain-table must list store_factory in contracts (the store implements ryo_table::StoreFactory)
-domain	idiomatic.arch/concept/service#count	4	STUB LAYOUT: impl <Interface> for <value> written in the value's value.rs, PATTERN.md puts it in service.rs
-domain	idiomatic.arch/concept/service#count	1	stub: crate-private concept, not in the listing
+domain	idiomatic.arch/concept/service#count	5	STUB LAYOUT: impl <Interface> for <value> written in the value's value.rs, PATTERN.md puts it in service.rs
 domain	idiomatic.arch/domain(domain-operators)#closed	2	expected: crate spec places it in the product (not placed here)
 domain	idiomatic.arch/domain(domain-plan)#closed	2	expected: crate spec places it in the product (not placed here)
 domain	idiomatic.arch/domain(domain-programs)#closed	2	expected: crate spec places it in the product (not placed here)
@@ -30,43 +24,38 @@ domain	idiomatic.arch/domain(domain-ryoql)#closed	2	expected: crate spec places 
 domain	idiomatic.arch/domain(domain-symbols)#closed	2	expected: crate spec places it in the product (not placed here)
 domain	idiomatic.arch/domain(domain-table)#closed	2	expected: crate spec places it in the product (not placed here)
 domain	idiomatic.arch/domain(domain-tree)#closed	2	expected: crate spec places it in the product (not placed here)
-domain	idiomatic.arch/domain/root-declares	9	CONTRACT: relations sheet puts the collection macro_rules! at the crate root (PATTERN.md: in service.rs)
-domain	idiomatic.arch/error-name	2	CONTRACT: plan lower/rule_id/errors.rs lists a struct RuleIdSchemaError, not one enum
-domain	idiomatic.arch/errors#template	5	stub: enums written without the derives
+domain	idiomatic.arch/errors#template	4	stub: enums written without the derives
 domain	idiomatic.arch/errors(value-errors)#template	2	stub: enums written without the derives
-domain	idiomatic.arch/hollow-artifacts	1	stub: empty listed enum
-domain	idiomatic.arch/public-fields	31	stub: opaque listed struct written with a private marker field (_private)
+domain	idiomatic.arch/public-fields	35	stub: opaque listed struct written with a private marker field (_private)
 domain	idiomatic.arch/service-test(unit-test)#count	15	stub: no tests written
 domain	idiomatic.arch/unit-test#count	3	stub: no tests written
 domain	idiomatic.arch/value-companions	19	stub: no value_test.rs written
 domain	idiomatic.arch/value-module(value-module)#template	19	stub: no value_test module
-inbound	idiomatic.arch/hollow-artifacts	1	stub: empty listed enum
-inbound	idiomatic.arch/interface#count	16	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
-inbound	idiomatic.arch/nu-hex(nu-hex-describe)#closed	2	expected: crate spec places it in the product (not placed here)
+inbound	idiomatic.arch/interface#count	11	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
 inbound	idiomatic.arch/nu-hex(nu-hex-lint)#closed	2	expected: crate spec places it in the product (not placed here)
 inbound	idiomatic.arch/nu-hex(nu-hex-validate)#closed	2	expected: crate spec places it in the product (not placed here)
-inbound	idiomatic.arch/nu-hex/port-module#template	20	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
-inbound	idiomatic.arch/nu-hex/use-case-module#template	6	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
-inbound	idiomatic.arch/port/contract#count	10	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
-inbound	idiomatic.arch/port/fake#count	10	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
-inbound	idiomatic.arch/port/fake-test#count	10	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
-inbound	idiomatic.arch/port/fixtures#count	10	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
-inbound	idiomatic.arch/use-case/acceptance-feature#count	6	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
-inbound	idiomatic.arch/use-case/acceptance-steps#count	6	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
-inbound	idiomatic.arch/use-case/implemented-shape	6	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
-inbound	idiomatic.arch/use-case/use-case#template	12	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
+inbound	idiomatic.arch/nu-hex/port-module#template	18	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
+inbound	idiomatic.arch/nu-hex/use-case-module#template	2	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
+inbound	idiomatic.arch/port/contract#count	9	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
+inbound	idiomatic.arch/port/fake#count	9	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
+inbound	idiomatic.arch/port/fake-test#count	9	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
+inbound	idiomatic.arch/port/fixtures#count	9	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
+inbound	idiomatic.arch/use-case/acceptance-feature#count	2	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
+inbound	idiomatic.arch/use-case/acceptance-steps#count	2	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
+inbound	idiomatic.arch/use-case/implemented-shape	2	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
+inbound	idiomatic.arch/use-case/use-case#template	4	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
 inbound	idiomatic.arch/use-case/use-case-declares	1	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
 inbound	idiomatic.arch/use-case/use-case-methods	1	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
-inbound	idiomatic.arch/use-case/use-case-ports	1	PENDING: use-case-ports 0.2.0 not an asset yet; lint's LintUseCaseImpl<E>
-inbound	idiomatic.arch/use-case/use-case-test#count	6	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
+inbound	idiomatic.arch/use-case/use-case-test#count	2	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
+outbound	idiomatic.arch/errors#template	2	stub: enums written without the derives
 outbound	idiomatic.arch/interface#count	5	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
 outbound	idiomatic.arch/nu-hex(nu-hex-cache)#closed	2	expected: crate spec places it in the product (not placed here)
 outbound	idiomatic.arch/nu-hex(nu-hex-corpus)#closed	2	expected: crate spec places it in the product (not placed here)
-outbound	idiomatic.arch/nu-hex(nu-hex-language)#closed	2	expected: crate spec places it in the product (not placed here)
-outbound	idiomatic.arch/nu-hex(nu-hex-language)#closed	2	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
+outbound	idiomatic.arch/nu-hex(nu-hex-language)#closed	4	expected: crate spec places it in the product (not placed here)
 outbound	idiomatic.arch/nu-hex(nu-hex-scheduler)#closed	2	expected: crate spec places it in the product (not placed here)
 outbound	idiomatic.arch/nu-hex(nu-hex-store)#closed	2	expected: crate spec places it in the product (not placed here)
 outbound	idiomatic.arch/nu-hex/inbound#count	2	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
+outbound	idiomatic.arch/nu-hex/plugin-schemas	1	RULE (not a sheet): corpus answers lint's `PathGlobsPort` (SURFACE 28 Nov), so `path_globs/` has no interface.rs and `plugin-schemas` reads it as no port; the `TryFrom<GlobSchema> for Glob` that `validation-at-edges` puts in a schemas.rs has no port to stand at; a nu-hex version admitting an adapter crate's own schemas, or `Glob` moving to lint's port, settles it (next pass)
 outbound	idiomatic.arch/nu-hex/port-module#template	10	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
 outbound	idiomatic.arch/nu-hex/use-case-module#template	10	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
 outbound	idiomatic.arch/port/contract#count	3	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
@@ -77,12 +66,16 @@ outbound	idiomatic.arch/port/fake#template	6	outside this bead: nu-hex parts the
 outbound	idiomatic.arch/port/fake-test#count	5	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
 outbound	idiomatic.arch/port/fixtures#count	2	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
 outbound	idiomatic.arch/port/fixtures#template	1	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
-outbound	idiomatic.arch/public-fields	16	stub: opaque listed struct written with a private marker field (_private)
+outbound	idiomatic.arch/port/plain-port-types	69	stub: types written without the derives a port's plain types carry (Clone); the stubs transcribe signatures only
+outbound	idiomatic.arch/proof-beside	1	stub: no tests written (schemas_test.rs beside schemas.rs)
+outbound	idiomatic.arch/public-fields	18	stub: opaque listed struct written with a private marker field (_private)
+outbound	idiomatic.arch/schemas#template	1	stub: schemas.rs written as the impl alone, not the template's module doc and imports
 outbound	idiomatic.arch/service-test(unit-test)#count	14	stub: no tests written
 outbound	idiomatic.arch/use-case/acceptance-feature#count	5	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
 outbound	idiomatic.arch/use-case/acceptance-steps#count	5	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
 outbound	idiomatic.arch/use-case/use-case#count	5	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
 outbound	idiomatic.arch/use-case/use-case-methods	31	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
 outbound	idiomatic.arch/use-case/use-case-test#count	5	outside this bead: nu-hex parts the stubs do not transcribe (tests, acceptance, fakes, module templates) or use-case/port rules unchanged by nu-hex 0.4.0
-outbound	idiomatic.arch/validation-at-edges	1	CONTRACT: corpus path_globs.rs module file holds `impl TryFrom for Glob` (nu-hex namespace rule, unchanged)
-total		485	
+outbound	idiomatic.arch/value-companions	1	STUB LAYOUT: the behaviour value `FileBytes` written in `types/file_bytes.rs` without its value.rs and value_test.rs (the corpus sheet's Files paragraph: `file_bytes/value.rs` + `value_test.rs`)
+outbound	idiomatic.arch/value-module#template	2	STUB LAYOUT: as value-companions
+total		501	

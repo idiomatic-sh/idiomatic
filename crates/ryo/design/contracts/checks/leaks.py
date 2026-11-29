@@ -28,6 +28,11 @@ Vocabularies, all read at the tip 2a207464c:
   L4 a path or name of a benchmark pack, case or reference (`benchmarks/`, `linters/`, `cases.toml`, `benchmark.toml`,
      the benchmark crates).
 Every exception is a row of ALLOW below, with its reason; there is no other exclusion.
+A moved line the builder rewrites (LEAK 29 Nov): a moves.tsv row's note may say how the builder writes a line it carries,
+`L<n> «old» -> «new»` (or `L<a>-<b>` for every line of the range holding `old`), or that a line is not carried, `L<n> drop`
+(`L<a>-<b> drop`). The scan reads each such line as the builder writes it (`old` replaced, a dropped line skipped), so the
+replacement text is itself scanned; a rewrite whose `old` is on none of its lines is reported (STALE), so a note cannot
+drift from the code it rewrites.
 --plant plants three leaks into the real inputs, in memory (a rule code in domain/operators' api.txt, a language name in
 a file application/execute carries, a language-only relation literal in a domain/plan service) and exits 1 unless the
 scan reports each. --vocab prints the vocabulary sizes."""
@@ -269,7 +274,7 @@ def moves(crate_dir):
         if len(c) < 5 or not re.fullmatch(r"[0-9a-f]{7,40}", c[0]): continue
         if c[4] in ("left-behind", "dropped") or c[3] in ("", "-"): continue
         if c[3].startswith(("crates/ryo/crates/languages/", "tools/", "crates/ryo/benchmarks/")): continue
-        yield n, c[0], c[1], c[2], c[3], c[4]
+        yield n, c[0], c[1], c[2], c[3], c[4], (c[5] if len(c) > 5 else "")
 
 def expand(rev, src):
     m = re.search(r"\{([^{}]*,[^{}]*)\}", src)
@@ -285,6 +290,11 @@ def ranges(spec, total):
         a, _, b = part.partition("-")
         if a.strip().isdigit(): keep.update(range(int(a), int(b or a) + 1))
     return sorted(keep)
+
+REWRITE = re.compile(r"\bL(\d+)(?:-(\d+))?\s+(?:«([^»]*)»\s*->\s*«([^»]*)»|(drop)\b)")
+def rewrites(note):
+    """[(first, last, old, new)] from a row's note; `new` None for a dropped line."""
+    return [(int(a), int(b or a), old, None if drop else new) for a, b, old, new, drop in REWRITE.findall(note)]
 
 TESTISH = re.compile(r"(_test\.rs|_test/|/tests?/|/fixtures?[/.]|fixtures\.rs|acceptance\.(rs|feature)|\.feature$|/benches/|/cases\.rs$|\.stderr$)")
 
@@ -322,7 +332,9 @@ def main():
                 text = PLANTS["a rule code in a listing"][2] + "\n" + text
                 planted_at["a rule code in a listing"] = f"{name}:1"
             for n, line in listing_lines(text, name): report(crate, name, n, line, name)
-        for mn, rev, src, spec, dest, change in moves(d):
+        for mn, rev, src, spec, dest, change, note in moves(d):
+            edits = rewrites(note)
+            used = set()
             for path in expand(rev, src):
                 text = GIT.show(rev, path)
                 if text is None:
@@ -338,7 +350,16 @@ def main():
                         planted_at[what] = f"@{rev}:{path}:{rows[0]}"
                 kw = dict(test=test, moved=True, catalog="/idiomatic-sh-ryo-relations/" in dest, manifest=dest.endswith("Cargo.toml"))
                 for n in rows:
-                    report(crate, dest, n, lines[n - 1], f"@{rev}:{path} (moves.tsv:{mn} {change})", **kw)
+                    line, dropped = lines[n - 1], False
+                    for k, (a, b, old, new) in enumerate(edits):
+                        if not a <= n <= b: continue
+                        if new is None: dropped = True; used.add(k)
+                        elif old and old in line: line = line.replace(old, new); used.add(k)
+                    if dropped: continue
+                    report(crate, dest, n, line, f"@{rev}:{path} (moves.tsv:{mn} {change})", **kw)
+            for k, (a, b, old, new) in enumerate(edits):
+                if k not in used:
+                    found.append(f"{crate}: STALE rewrite L{a}{'-' + str(b) if b != a else ''} {'drop' if new is None else repr(old)} matches no carried line  (moves.tsv:{mn})")
     ok = True
     if plant:
         for what, (_, _, ptext) in PLANTS.items():

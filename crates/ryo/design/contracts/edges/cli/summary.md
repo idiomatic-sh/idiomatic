@@ -84,6 +84,10 @@ by the shared Tastemaker spec for command lines, which Tastemaker's and Asymptot
 6. Lint's error type stays open to new variants (for SDK users), so the command line keeps one catch-all "report it"
    arm. **Keep it open**; a test names every variant known today.
    Accepted 29 Nov (owner: accept all picks for now): `LintError` stays open (`#[non_exhaustive]`); one catch-all arm; a test names every variant known today.
+7. Six distribution tests prove things the smoke test does not. **Keep them** until release work.
+   Accepted 29 Nov (owner: sure.): kept.
+8. The smoke tests run only at release, as the command line's spec places them. **Release-only.**
+   Accepted 29 Nov (owner: sure.): release-only.
 
 ## Callers to update
 

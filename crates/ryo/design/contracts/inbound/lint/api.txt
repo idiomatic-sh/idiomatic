@@ -110,6 +110,10 @@ pub struct ryo_lint::ReadFailure(pub Box<str>)  [perf]
 pub struct ryo_lint::Row(pub Vec<ryo_lint::Slot>)  [changed: the tip SDK's `query::Row`, moved here: one row of `query run`'s table, one `Slot` per `Heading` (review B8)]
 pub struct ryo_lint::RunReport { pub columns: Vec<ryo_lint::Heading>, pub rows: Vec<ryo_lint::Row>, pub unread: Vec<ryo_lint::Unread>, pub total: ryo_table::RowCount, pub shown: ryo_table::RowCount }  [changed: the tip SDK's `query::RunReport` (`#[non_exhaustive]`, kept) moved here; the tip answered a rows request as a `LintReport` whose hidden `rows_total` the SDK read, and the SDK shaped the table; `total` is every row counted (the tip's `rows_total`), `shown` the rows kept (at most the limit); `RowCount` is the table's (the SDK's own `RowCount(pub u64)` goes); UNPROVEN (names ryo_table) (review B8)]
 pub struct ryo_lint::Skipped { pub rule: ryo_plan::RuleId, pub path: ryo_language::FilePath, pub reason: ryo_lint::SkipReason }  [changed: the rule is plan's `RuleId`, the path the language's `FilePath`]
+impl core::clone::Clone for ryo_lint::Skipped  [changed: FACT 29 Nov (benchmarks U-benchmarks-10): benchmark_contracts needs it; the tip SDK derives Clone, Debug, PartialEq, Eq (lint/types.rs:296)]
+impl core::fmt::Debug for ryo_lint::Skipped  [changed: FACT 29 Nov (benchmarks U-benchmarks-10): as Clone]
+impl core::cmp::PartialEq for ryo_lint::Skipped  [changed: FACT 29 Nov (benchmarks U-benchmarks-10): as Clone]
+impl core::cmp::Eq for ryo_lint::Skipped  [changed: FACT 29 Nov (benchmarks U-benchmarks-10): as Clone]
 pub struct ryo_lint::Unknown { pub rule: ryo_plan::RuleId, pub path: ryo_language::FilePath, pub message: ryo_lint::Message }  [changed: the rule is plan's `RuleId`, the path the language's `FilePath`]
 pub struct ryo_lint::Unread { pub path: ryo_language::FilePath, pub reason: ryo_lint::Unreadable }  [changed: the path is the language's `FilePath`]
 pub enum ryo_lint::LintError  [perf]
@@ -125,7 +129,7 @@ pub enum ryo_lint::LintError::ObservationExecution { reason: ryo_lint::Message }
 pub enum ryo_lint::LintError::PathNotText { path: std::path::PathBuf }  [perf]
 pub enum ryo_lint::LintError::ProjectPath { path: ryo_language::FilePath }  [changed: the path is the language's `FilePath`]
 pub enum ryo_lint::LintError::Provider { provider: ryo_relations::LanguageName, code: ryo_execute::ProviderFault }  [changed: the tip's `Provider { provider: ProviderName, code: ProviderCode }`: the SDK's `ProviderCode` is execute's `ProviderFault` (the same four variants), `ProviderName` the language contract's `LanguageName` (decision 1)]
-pub enum ryo_lint::LintError::Rule { id: ryo_plan::RuleId, error: ryo_ryoql::RefusedQuery }  [changed: the tip's `Rule { id, error: ValidateError }`; lint itself answers a refused rule `Unrunnable`, and the SDK edge, which composes validate, turns it into `Rule` with the `RefusedQuery` validate's `Refused`/`Uncompilable` carry (validate sheet decision 3, confirmed here); lint may not import inbound/validate]
+pub enum ryo_lint::LintError::Rule { id: ryo_plan::RuleId, error: ryo_ryoql::RefusedQuery }  [changed: the tip's `Rule { id, error: ValidateError }`; lint itself answers a refused rule `Unrunnable`, and the SDK edge, which composes validate, turns it into `Rule` with the `RefusedQuery` validate's `Refused`/`Uncompilable` carry (validate sheet decision 3, confirmed here); lint may not import inbound/validate]  [changed: FACT 29 Nov: only validate's `Refused` becomes `Rule`; `Uncompilable` and `UnknownKind` stay `Unrunnable { reason }`, as build 139's edge answers a rule validate accepts or cannot word (sdk session/entry.rs:181-203 at 2a207464c)]
 pub enum ryo_lint::LintError::SourceLanguage { name: ryo_relations::LanguageName }  [changed: TM 28 Nov no-bare-text, no-bare-integers (errors: owner, no exemption): was `name: String`; perf]
 pub enum ryo_lint::LintError::TooLarge { size: ryo_corpus::FileSize, budget: ryo_corpus::FileSize }  [changed: TM 28 Nov no-bare-text, no-bare-integers (errors: owner, no exemption): was `size: u64, budget: u64`; perf]
 pub enum ryo_lint::LintError::Unrunnable { id: ryo_plan::RuleId, reason: ryo_lint::Message }  [changed: TM 28 Nov no-bare-text, no-bare-integers (errors: owner, no exemption): was `reason: String`; changed: the rule is plan's `RuleId`]
@@ -212,6 +216,9 @@ pub fn ryo_lint::print_measurement()  [changed: SYS 28 Nov: keeps the tip's `CHE
 #                                                                            owner-thread method: review B5 drops `on_owner`)
 # ryo_store::Stores                                                          outbound/store (drafted; named only by the edges that build the `stores` closure;
 #                                                                            ADV 28 Nov: `Stores::new()` once, `move |active| stores.worker(active)`)
+
+# DATAFLOW 29 Nov (D13): this crate IMPLEMENTS, privately: `ryo_language::FileProject` (lint's repository view over its corpus value: lint builds both `ScanFile.observe`
+#   and `ProjectInputs.observe`; corpus sheet 5b hands the bridge to execute, which never holds the corpus value).
 
 # NO LONGER PUBLIC
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.

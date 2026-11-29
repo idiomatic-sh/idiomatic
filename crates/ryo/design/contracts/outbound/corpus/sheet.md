@@ -174,7 +174,7 @@ Literal include lists probe the sorted listing; patterns with a fixed prefix sea
 **Proof.** 4 `#[test]` in the designed homes (ignore adapter 2 over the same 17 rows; globset adapter 2), the port contract's
 5 rows (now run by one adapter), the globs contract's 3 rows, and `walk_test.rs` 1 (the store-directory skip). Nothing tests
 `versions`, `is_absent`, `Authority::observe` or `PathFilter` as a contract; `project_test.rs` exists beside `project.rs`
-(not read).
+(not read). FACT 29 Nov: read: 2 tests over `Authority::Given`, carried by application/project (section 11).
 
 Quoted in this section, one per line:
 ```
@@ -421,27 +421,34 @@ rows V13, V26, V41, V63, V64, V67 (corpus' part) and V75 FIXED.
   lint holds it as `Arc<dyn PathGlobsPort>`.
 - **Two corpus adapters** (V63): `CorpusIgnoreAdapter` and `CorpusMemoryAdapter`, pub(crate); `ryo_corpus::outbound::corpus::factory::ignore(..)` and
   `ryo_corpus::outbound::corpus::factory::memory(..)` return `impl CorpusPort`; the public `CorpusAdapter` goes. No flat factory (`factory-calls`, V67).
-- **`PathGlobsError`** in the port's `errors.rs` (one enum, `PathGlobsError::Refused { glob: GlobText, reason: GlobRefusal }`), since a
+- **`PathGlobsError`** in the port's `errors.rs` (one enum, `PathGlobsError::Refused { glob: GlobSchema, reason: GlobRefusal }`), since a
   `<Name>SchemaError` name is written only in a `schemas.rs` (`schema-confined`) and the port's calls return it.
-- **`TryFrom<GlobText> for Glob`** in `src/outbound/path_globs/schemas.rs` (`validation-at-edges`, V75); `AsRef<str>` goes.
+- **`TryFrom<GlobSchema> for Glob`** in `src/outbound/path_globs/schemas.rs` (`validation-at-edges`, V75); `AsRef<str>` goes.
 - **No bare text, integer or `Arc`** (V13; errors too, owner): `CorpusError` names the `FilePath` and an `InputReadFailure`;
   `FileIdentity { device: DeviceNumber, inode: InodeNumber }`; `CorpusFile.bytes` and `FileVersion.bytes` are `FileBytes`, which keeps the
   tip's sharing behind a private field (perf row 50) and lends `bytes() -> ByteSlice`.
 
-**Files (TM 28 Nov).**
+**Files (TM 28 Nov; TM 29 Nov: full paths, so the stub layout places each type where named, and the `TryFrom` in `schemas.rs` by its listing's `[FILE ..]` tag; stubs-specs.tsv).**
 - `src/lib.rs`: `pub mod outbound;` and the flat re-exports of the two ports, the types and the errors.
-- `src/outbound/corpus.rs`, `corpus/interface.rs` (`CorpusPort`), `corpus/types.rs` (`CorpusEntry`, `CorpusFile`, `CorpusInput`, `CorpusInventory`,
+- `src/outbound/corpus.rs`, `src/outbound/corpus/interface.rs` (`CorpusPort`), `src/outbound/corpus/types.rs` (`CorpusEntry`, `CorpusFile`, `CorpusInput`, `CorpusInventory`,
   `CorpusListing`, `ExecutablePermission`, `FileIdentity`, `DeviceNumber`, `InodeNumber`, `FileOrigin`, `FileSize`, `FileVersion`, `InputReadFailure`,
   `ListedNumber`, `Nanoseconds`, `PathStat`, `SkippedDirectories`, `Stamp`, `StampedEntry`), behaviour value `corpus/types/file_bytes.rs` +
   `file_bytes/value.rs` + `file_bytes/value_test.rs` (`FileBytes`), `corpus/errors.rs` (`CorpusError`), `corpus/factory.rs` (`ignore`, `memory`),
   `corpus/adapters.rs`, `corpus/adapters/{ignore,memory}/adapter.rs` + `adapter_test.rs`, `corpus/fixtures/fake.rs` (`CorpusFake`),
   `corpus/fixtures/contract.rs` (`check`).
-- `src/outbound/path_globs.rs`, `path_globs/interface.rs` (`PathGlobsPort`), `path_globs/types.rs` (`Glob`, `GlobText`, `GlobRefusal`, `PathGlobs`),
-  `path_globs/errors.rs` (`PathGlobsError`), `path_globs/schemas.rs` + `schemas_test.rs` (`TryFrom<GlobText> for Glob`), `path_globs/factory.rs`
+- `src/outbound/path_globs.rs`, `src/outbound/path_globs/interface.rs` (`PathGlobsPort`), `src/outbound/path_globs/types.rs` (`Glob`, `GlobSchema`, `GlobRefusal`, `PathGlobs`),
+  `src/outbound/path_globs/errors.rs` (`PathGlobsError`), `src/outbound/path_globs/schemas.rs` + `schemas_test.rs` (`TryFrom<GlobSchema> for Glob`), `path_globs/factory.rs`
   (`globset`), `path_globs/adapters.rs`, `path_globs/adapters/globset/adapter.rs` + `adapter_test.rs`, `path_globs/fixtures/fake.rs` (`PathGlobsFake`),
   `path_globs/fixtures/contract.rs` (`check`).
 
 **Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 71 before, 71 after (53 USE CASES, 2 PORTS, 16 FACTORIES). 0 lines are listed private, each with its reason. Moved: `CorpusPort` and `PathGlobsPort` leave this crate for their one user. Lint declares `ryo_lint::CorpusPort` and `ryo_lint::PathGlobsPort` (same calls), each with an adapter over this crate. This crate offers them as its use cases: `ryo_corpus::inbound::use_cases::corpus::interface::CorpusUseCase` and `..::path_globs::interface::PathGlobsUseCase`. The factories (`ignore`, `memory`, `globset`) answer them. The contract cases (`fixtures::contract::check`) take them, and the fakes stay behind `fixtures`. `FileBytes::bytes` stays: lint reads the bytes a read answers. Nothing goes private.
+
+### 5T2. Tastemaker on the stubs (TM 29 Nov, bead ryo-fmx3.1.13.23.4.138; tm-assets/proof/stubs-specs.tsv)
+
+- `TryFrom<GlobSchema> for Glob` sits in `path_globs/schemas.rs` (`validation-at-edges`), placed by its listing line's `[FILE ..]` tag;
+  its input is renamed `GlobSchema` (was `GlobText`) for `schema-name` (a schemas.rs converts from a `<Name>Schema` or `&str`). The
+  Files paragraph names full paths, so the stub layout places each type in the file named. Open, a rule's not this sheet's:
+  `plugin-schemas` reads a port by its `interface.rs`, and `path_globs/` here answers lint's `PathGlobsPort` (SURFACE 28 Nov).
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
@@ -602,7 +609,7 @@ corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/co
 - **[ADV] How many project lookups** (`FileProject::entry`) dagster or the Tastemaker check makes: the allocation removed
   from `observe_entry` is argued per lookup, not counted.
 - **The content half of row 50.** Whether execute's content grouping can key on `FileVersion.bytes` plus the permission and
-  the environment exactly as `check_session.rs:799` does, without the corpus, is argued from the code, not tried.
+  the environment exactly as `check_session.rs:799` does, without the corpus, is argued from the code, not tried. FACT 29 Nov: read `versions` (`@2a207464c:crates/ryo/crates/executor/src/check_session.rs:771` to :812): per alias group build 139 stats a disk file and reuses an earlier version of the same (device, inode, environment) without reading it, else reads it and keys (length, a given file's permission, the executable bit, the environment, the bytes). Everything this needs is a corpus value handed over: the entry's `Stamp` (`FileOrigin::Disk { identity }`, `executable`) before `read`, then `FileVersion.bytes`; the environment id is the project memo's (M35). So execute groups with no corpus call of its own, identity first and bytes only for a new identity, as build 139 does. [changed: FACT 29 Nov: was "argued, not tried"]
 - **`select`'s exact contract.** [ADV] Settled by `matches(path, empty_matches)` (`call_cache.rs:77-81`): the request's
   filter and the rule's include are both "empty admits all", so the request filter is one more `all_of` set; the call site
   at `entry.rs:630` was still not traced.
@@ -611,16 +618,16 @@ corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/co
   listing's `Declared(roots) | Undeclared`; OWNER 28 Nov no Option), not from every caller of `Authority::with_roots`.
 - **The epoch.** [ADV] Read, not traced: the counter is bumped once per lint call (`entry.rs:375`) and environments are
   keyed per (authority, overlay, reader) (`entry.rs:439`), so a corpus value per (root, given files) per call matches it
-  (decision 6); a walked corpus is still walked once per request (`inventory(Walked)`), as the tip's `walk.rs` does.
+  (decision 6); a walked corpus is still walked once per request (`inventory(Walked)`), as the tip's `walk.rs` does. FACT 29 Nov: traced: `epoch` bumps the shared `observation_epoch` once per call (`@2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:375`), every `Environment` holds that counter (:430-435), and its physical-entry memo is dropped when the epoch has moved (`check_session/project.rs:604-620`); environments are kept per version id in `self.environments` (:439-444). So the memo lives one call per environment, which a corpus value per (root, given files) per call matches. [changed: FACT 29 Nov: was "read, not traced"]
 - **The orphan file** `C/adapters/memory.rs` at the tip (declared by nothing) and whether the tip's `memory/adapter.rs`
   is absent (it is absent from `ls-tree`; the module file is all that is left). FACT 29 Nov: `git ls-tree -r 2a207464c crates/ryo/crates/core/src/outbound/corpus` lists `adapters/memory.rs` and no `adapters/memory/` directory: the module file is the only thing left. [changed: FACT 29 Nov]
-- **`project_test.rs`** and the project tests that exercise `Authority::observe`: not read.
+- **`project_test.rs`** and the project tests that exercise `Authority::observe`: not read. FACT 29 Nov: `check_session/project_test.rs` has 2 tests, both driving `collect` with `Authority::Given` (`@2a207464c:crates/ryo/crates/executor/src/check_session/project_test.rs:104`), carried in application/project/tests.tsv:71-72; no tip test calls `Authority::observe` (`git grep 'observe('` over `*_test.rs` and `tests/`: only the benchmark's own `observe`). The memo (mechanisms.md M35) has no test of its own at the tip. [changed: FACT 29 Nov: was "not read"]
 - **Tastemaker:** which existing rule would hold "no `std::fs` read of a source file outside outbound"; not looked up.
 - FACT 29 Nov: **`SourceView`'s new home** is domain/tree's `PlaceBytes`, read by `Locate::place_of` (domain/tree api.txt:223): its only readers at the tip are `core/src/domain/finish/service.rs` and `core/src/inbound/use_cases/lint/coordinates.rs` (`git grep -lw SourceView 2a207464c`), both moved to domain/tree's `locate` concept. [changed: FACT 29 Nov: was "not settled; inbound/lint is a guess"]
 - **The perf-gain row** for the path selection (section 7): the figures are quoted from `engine/STATE.md` lines 6746 and
   7130 as written; their commits (`2fd0b6d686`, "Prune SDK glob selection with sorted inventory ranges", and the admission
-  batch) were not matched figure by figure.
-- **`ryo_matching`'s own tests** (5 tests, 2 scenario outlines): which rows are path globs and come here was not sorted.
+  batch) were not matched figure by figure. FACT 29 Nov: matched: `engine/STATE.md:6744-6746` gives the literal-list probe on head d778bfa66 (claude/tm-live-admission, 24 Nov 13:11 UTC): 52,833 probes for 9,416,109 inventory visits, rule checks and path selection 1.879 -> 0.976 CPU-s, the commit being 2fd0b6d686 ("Prune SDK glob selection with sorted inventory ranges", 13:14); `:7128-7132` gives the prefix ranges in the admission batch 7e93d8be1 (claude/tm-admission-small, 17:07 UTC): 2,917,414 matcher visits avoided on Ryo, 124,841 on Root; all three commits are in 2a207464c, and section 7's row 55 quotes those figures as written. [changed: FACT 29 Nov: was "not matched"]
+- **`ryo_matching`'s own tests** (5 tests, 2 scenario outlines): which rows are path globs and come here was not sorted. FACT 29 Nov: none is a path glob: `ryo_matching` serves RyoQL's matching (users at 2a207464c: the executor's `finish/plan_select.rs` and execution's globset matching port), and all its tests are in domain/operators/tests.tsv:157-161 (tests-coverage.tsv); the SDK's path filter uses `globset` directly (`@2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/call_cache.rs:6`). [changed: FACT 29 Nov: was "not sorted"]
 - **Sheets written beside this one, read only for their lines on corpus.** inbound/lint now names
   `ryo_corpus::ExecutablePermission` and `ryo_corpus::PathGlobsUseCase` (lint api.txt:66, :168): settled. [ADV] Settled
   since: edges/sdk names `ryo_corpus::{ExecutablePermission, Glob, GlobSchemaError}` (sdk api.txt:85, :87, :88), and

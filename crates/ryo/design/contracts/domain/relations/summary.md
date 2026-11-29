@@ -1,7 +1,7 @@
 # relations: one page
 DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `Description::summary` and `Holds` go (describe's relation listing was their one reader), and each relation item's `summary()` constant with them. Sections below that name them are the record.
 
-**What it does.** The catalog of tables: which relations exist (80 of them), their columns, what each column holds,
+**What it does.** The catalog of tables: which relations exist (78 of them; LEAK 29 Nov: the two one language fills alone, `indent-region` and `mention`, are declared by that language), their columns, what each column holds,
 and how each relation's rows come about. Pure data and compile-time code; it runs nothing.
 
 **Where that code is today.** The crate `crates/ryo/crates/relations`: about 9,800 Rust lines without tests, one
@@ -137,6 +137,10 @@ and the contract's cases (`row_writer/fixtures/contract.rs`) hold every writer, 
 
 (Settled, not on this list: the typed cells live here, made 28 Nov; no `Option`, owner 28 Nov; the concepts, interfaces
 and services, domain-interfaces.md section 4. The tree words that went to `tree` are decision 5.)
+6. A test of a catalog refusal that can no longer happen: **the compiler proves it**.
+   Accepted 29 Nov (owner: sure.): the compiler proves it.
+7. The catalog's description interface lost its only caller with describe. **Keep it**, flagged.
+   Accepted 29 Nov (owner: sure.): kept.
 
 ## Callers to update
 

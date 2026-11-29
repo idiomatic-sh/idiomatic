@@ -3,7 +3,7 @@ why = "Makes the core the hexagon: one crate with one vocabulary, whose readable
 conditions = { library-only = { description = "The crate's library root declares its domain or its application public and no inbound module: a library crate with no use case (the values crate, the engine crates a product splits beneath its use cases).", rule = { rule = "library-only", include = ["src/lib.rs"] } } }
 specs = [
   { spec = "idiomatic.arch/application-service@0.1.2", include = ["src/application/{application}"], count = { min = 0 }, description = "Optional cohesive operations over injected ports and pure domain functions; use cases compose them and own publication." },
-  { spec = "idiomatic.arch/use-case@0.1.3", include = ["src/inbound/use_cases/{use-case}"], count = { min = 0 }, params = { implements = { param = "implements" } }, description = "The use cases of the core, one part each; a language provider has none, its contracts are the contract parts." },
+  { spec = "idiomatic.arch/use-case@0.1.4", include = ["src/inbound/use_cases/{use-case}"], count = { min = 0 }, params = { implements = { param = "implements" }, domain-libraries = { param = "domain-libraries" } }, description = "The use cases of the core, one part each; a language provider has none, its contracts are the contract parts." },
   { spec = "idiomatic.arch/port@0.3.4", include = ["src/outbound/{port}"], count = { min = 0 }, params = { exposed = { param = "exposed" } }, description = "The outbound ports of the core, one part each." },
   { spec = "idiomatic.arch/concept@0.2.0", include = ["src/domain/{concept}"], count = { min = 0 }, params = { item-trait = { param = "item-trait" }, contracts = [], implements = { param = "concept-implements" } }, description = "The domain concepts of the core, one part each: an interface and its service, as a domain crate's (a concept that implements another crate's interface has none of its own)." },
 ]
@@ -41,6 +41,7 @@ rules = [
 ]
 
 [params]
+domain-libraries = { type = "set<string>", description = "The library names of the product's domain crates (`ryo_table`, `ryo_operators`), passed to each use case: a use case's struct parameter bounded by a trait of one of them is a domain interface (`use-case-ports` 0.2.0, PATTERN.md rule 3). Required, so each product states it; `[]` when it has none." }
 plugins = { type = "list<string>", description = "The outbound ports of this crate that are plugin ports, each the directory name of the port: a listed port has a schemas.rs and its test, and no other port has either. Required, so each product states it; `[]` when the crate has none." }
 exposed = { type = "list<string>", description = "The ports the product's SDK exposes, each the directory name of an outbound port: a listed port's trait is its plain noun (`Language`), every other port's ends in `Port`. Required, so each product states it; an empty list when the SDK exposes no port." }
 concept-implements = { type = "list<table>", description = "The domain concepts of this crate that implement a contract concept of another crate, each `{ concept, crate, interface }` (the store's `{ concept = \"tables\", crate = \"ryo_table\", interface = \"Tables\" }`): such a concept has no interface.rs, and its service holds `impl <crate>::<interface> for` its values. `[]` for most crates; required so each product states it." }
@@ -905,7 +906,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -2267,7 +2268,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -3283,7 +3284,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -4273,7 +4274,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -5134,7 +5135,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -6022,7 +6023,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -6906,7 +6907,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -7811,7 +7812,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -8697,7 +8698,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -9574,7 +9575,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -10451,7 +10452,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -11327,7 +11328,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -12213,7 +12214,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -13091,7 +13092,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -13970,7 +13971,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -14852,7 +14853,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -15726,7 +15727,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -16597,7 +16598,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -17466,7 +17467,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -18334,7 +18335,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -19208,7 +19209,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -19897,7 +19898,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -20777,7 +20778,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -21657,7 +21658,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -22402,7 +22403,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -23392,7 +23393,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -24385,7 +24386,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -25367,7 +25368,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -26352,7 +26353,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -27228,7 +27229,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -28099,7 +28100,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -28976,7 +28977,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -29848,7 +29849,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [
@@ -30719,7 +30720,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/crate", include = ["greeting"], params = { package = "absent", library = "absent", binary = "absent", distribution = "absent", product = "demo", folder = "demo" } },
-  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] } },
+  { spec = "idiomatic.arch/nu-hex", include = ["greeting"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = [] } },
 ]
 
 rules = [

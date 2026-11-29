@@ -30,7 +30,7 @@ pub trait Prepare: Sync {
 // run/interface.rs: the second call, once per emitted node per file; PlanInputs and Resources are its handles.
 pub trait Run<S: Tables>: Sync {   // DI 28 Nov: generic at the trait; the method takes the entity, never a store
     fn run(&self, plan: &PreparedProgram, node: PlanNodeId, buffers: &mut FileBuffers<S>,
-           inputs: &mut impl PlanInputs, resources: &mut impl Resources) -> Result<(), OperatorFault>;
+           inputs: &mut impl PlanInputs<S>, resources: &mut impl Resources) -> Result<(), OperatorFault>;
 }
 // operator_catalog/interface.rs: reads that execute nothing.
 pub trait OperatorCatalog {
@@ -66,10 +66,10 @@ pub enum OperatorFault { Unbound, InvalidPattern { .. }, NoSuchColumn { .. }, ..
 ### PORTS
 
 ```rust
-pub trait PlanInputs {   // implemented by execute (a file) and project (after the last file)
-    type Input<'a>: TableRead + Copy where Self: 'a;  type Tree: TreeRead;   // NOCOPY 28 Nov: + Copy
-    fn fill(&mut self, relation: RelationInput, demand: &Demand);  // once per relation per file; the implementer holds the layer
-    fn facts(&self, relation: RelationInput) -> FactRows<Self::Input<'_>>;                     // once per input per step
+pub trait PlanInputs<S: Tables> {   // implemented by execute (a file) and project (after the last file)
+    type Tree: TreeRead;   // PICKS 29 Nov (D2, owner: sure.): handles, not readers; `run` makes each reader from its store
+    fn fill(&mut self, relation: RelationInput, demand: &Demand, store: &mut S);  // once per relation per file; `run` lends the store
+    fn facts(&self, relation: RelationInput) -> FactRows<S::Table>;                     // once per input per step
     fn tree(&self) -> &Self::Tree;  fn phase(&self) -> RunPhase<'_>;   // File, or AfterLastFile(AdmittedSubjects)
     fn frontier(..); fn observation(..); fn hosted(..);
 }
@@ -137,6 +137,9 @@ indirect calls; no holder ever takes any of the four interfaces as `dyn`.
 
 The settled ones keep their numbers (3, 5, 6, made 28 Nov) so every decision has one number, the sheet's; the interface
 names, services and catalog methods are settled by the domain pattern and are not on this list.
+8. The inputs of a rule's step and the step's own output share one store. **The inputs hand over handles and the run makes
+   its readers**, so nothing aliases the store.
+   Accepted 29 Nov (owner: sure.): handles, readers made by the run.
 
 ## Callers to update
 

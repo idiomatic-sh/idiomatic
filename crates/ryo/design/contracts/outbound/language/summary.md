@@ -234,6 +234,9 @@ Private now: 1 item leaves the public surface. Each is listed with its reason un
    Accepted 29 Nov (owner: accept all picks for now): the nine languages import this crate alone, through its re-exports.
 9. `walk_file`, `buffers`, `project_structure` serve only the kit and tests. **Replace with `open` then `visit`.**
    Accepted 29 Nov (owner: accept all picks for now): `walk_file`, `buffers` and `project_structure` are replaced by `open` then `visit`.
+10. The language reads the project from a value the engine could not build. **Give it the tip's fields** in the language's
+   own words.
+   Accepted 29 Nov (owner: sure.): the tip's fields.
 
 ## Callers to update
 

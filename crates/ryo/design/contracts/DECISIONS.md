@@ -4,7 +4,7 @@ One section per crate, copied from its one-page summary. My pick is in bold. Own
 
 ## State
 
-146 decisions: 93 accepted, 32 made, 14 settled, 1 precondition, 6 measured, 0 open.
+163 decisions: 110 accepted, 32 made, 14 settled, 1 precondition, 6 measured, 0 open.
 Open: none.
 
 ## 1. domain/table
@@ -14,7 +14,7 @@ Open: none.
 2. [accepted] Is `table` its own crate in the domain layer? **Yes**: the kernels live in domain and may not import the store.
    Accepted 29 Nov (owner: accept all picks for now): `table` is its own crate in the domain layer, so the kernels in domain never import the store.
 3. [measured] The table contract stood on its spike, which failed twice before variant C ran. Measured at the gate: **the whole listing (variant C plus `pack`/`lend`) at +0.2% instructions or less on fastapi and dagster against build 139, same findings**; a check, not a choice.
-   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4, M6): the listing measured at the gate is variant C plus build 139's moved hand-over and answers (`pack` as `World::carry`, `renumber`, `Answers`) and `column_into`; `lend` is gone, so the combined spike measures only U1 (scope-table-spike-c2.md, Narrowed 29 Nov). The pick above is withdrawn.]
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4, M6): the listing measured at the gate is variant C plus build 139's moved hand-over and answers (`pack` as `World::carry`, `renumber`, `Answers`) and `column_into`; `lend` is gone, so the combined spike measures only U1 (scope-table-spike-c2.md, Narrowed 29 Nov). The pick above is withdrawn.] [changed: REMOVED 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"; mechanisms.md M6 REMOVED): `column_into` goes again: the keyed antijoin reads its keys by cursor inside the kernel, so the listing measured at the gate has no `column_into`; the narrowed spike (bead .121) prices that read against build 139's copy]
 4. [made] Where does a typed cell (`Value`) and its word encoding live? Made 28 Nov (owner: make it now): **on `relations`,
    final, as relations decision 3 picks**: the measurement did not touch typed cells, every listing already names
    `ryo_relations::FileId`/`NodeId`, and this crate keeps `CellWord` and `CellKind` only.
@@ -39,6 +39,9 @@ Open: none.
    `Half` (half a cell word) goes to `table`.**
 5. [made] `is_token -> bool`, `kind_codes -> &[u16]`, `KIND_LIMIT: usize`, and two calls with no line. Made 28 Nov (owner:
    make it now): **`form_of -> ElementForm`, `&[KindBits]`, `Count`; `acceptance_of` and `enter_implied_node` added.**
+6. [accepted] `ElementSets`, a one-cache-line summary of an element's neighbours, is on the old SDK surface with no user. **Carry it
+   here beside `KindSet`, private.**
+   Accepted 29 Nov (owner: sure.): carried, private to the tree.
 
 ## 3. domain/symbols
 
@@ -76,6 +79,10 @@ Open: none.
    main**, with the round-trip test.
    Accepted 29 Nov (owner: accept all picks for now): `capability_relation` and `is_declaring` are restored from main, with the round-trip test.
 5. [made] Sixteen tree words and macros sat in this crate with no home on any sheet. Made 28 Nov (owner: make it now): **the tree words went to `domain/tree`**, the rest to the sheets their callers name.
+6. [accepted] A test of a catalog refusal that can no longer happen: **the compiler proves it**.
+   Accepted 29 Nov (owner: sure.): the compiler proves it.
+7. [accepted] The catalog's description interface lost its only caller with describe. **Keep it**, flagged.
+   Accepted 29 Nov (owner: sure.): kept.
 
 ## 5. domain/operators
 
@@ -95,6 +102,9 @@ Open: none.
 7. [accepted] `RewritesItem` (main's plan-time rewrites), which the domain design does not place: **`prepare/collections/rewrites/`**,
    the concept that runs them.
    Accepted 29 Nov (owner: accept all picks for now): `RewritesItem` lives at `prepare/collections/rewrites/`.
+8. [accepted] The inputs of a rule's step and the step's own output share one store. **The inputs hand over handles and the run makes
+   its readers**, so nothing aliases the store.
+   Accepted 29 Nov (owner: sure.): handles, readers made by the run.
 
 ## 6. domain/ryoql
 
@@ -151,6 +161,12 @@ Open: none.
 7. [accepted] One plan across module catalogs, so equal steps from two catalogs are one? **Yes: plan lowers every pack into one.**
    Accepted 29 Nov (owner: accept all picks for now): one plan across module catalogs: plan lowers every pack of the load into one.
    [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M9): lowered per module catalog, as today (`Schedule::prepare_many`); equal steps across catalogs as one node is a later perf iteration. The pick above is withdrawn.]
+8. [accepted] Main's execution seam (rule-intent words, rule spellings, `PublicationUseCase`) is gone at the tip; the load and the run
+   dictionary do its jobs. **Superseded, not carried.**
+   Accepted 29 Nov (owner: sure.): superseded; the seam's words and its tastemaker.toml lines stay behind.
+9. [accepted] Four tests whose code has no caller: **restate them** over the load and the fill contract; the builder reports any whose
+   behaviour no longer exists.
+   Accepted 29 Nov (owner: sure.): restate them.
 
 ## 9. application/screen
 
@@ -197,6 +213,17 @@ Open: none.
    would split the memory budget.
    Accepted 29 Nov (owner: accept all picks for now): one memory pool per worker, lent back and forth between running a rule and filling facts.
 9. [settled] The scan use case holds the screen and the run as type parameters, against Tastemaker's `use-case-ports` (a use case holds each collaborator as `Arc<dyn ..Port>`). Settled 28 Nov (DI, bead .114): **generic ports, per PATTERN.md** (rule 3: collaborators injected at `new` as generic parameters; this one, holding screen's service, takes one environment `ScanUseCaseImpl<E: ScanEnv>` with the store factory in it). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112), and perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it.
+10. [accepted] Build 133 warned when a rule's work in a file passed an allowance; the code is gone. **Not brought back**; a later feature.
+   Accepted 29 Nov (owner: sure.): not brought back.
+11. [accepted] Three build 133 contracts had no fate: **the per-file scan is this crate's `scan`, the text ids are the run dictionary's,
+   and the plan codec is dropped.**
+   Accepted 29 Nov (owner: sure.): as recommended.
+12. [accepted] Build 133 had scan and load scenarios the restored files left out. **Restate the 17 whose behaviour exists**; the
+   allowance, statistics and pack scenarios stay at build 133.
+   Accepted 29 Nov (owner: sure.): 17 restated, 7 left at build 133.
+13. [accepted] Host rows carry text; lint must number it in the worker's dictionary as it builds the host tables. **Lend the dictionary
+   mutably beside the store**, as build 139 does.
+   Accepted 29 Nov (owner: sure.): the dictionary is lent mutably.
 
 ## 11. application/project
 
@@ -224,6 +251,8 @@ Open: none.
 9. [made] The tip's reuse of one rule's intermediate result in another (no measured gain of its own): Made 28 Nov (owner:
    make it now): **not carried**; no listing has a line for it.
    [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M17): `Reuse` is carried: a node result seeded from the reuse memo (`session.rs:205-221`) through operators' `FileBuffers::seed`; dropping it is a later perf iteration. The pick above is withdrawn.]
+10. [accepted] Files a cross-file rule could not read were reported once per call. **Per request**, so each report says its own.
+   Accepted 29 Nov (owner: sure.): per request.
 
 ## 12. outbound/language
 
@@ -245,6 +274,9 @@ Open: none.
    Accepted 29 Nov (owner: accept all picks for now): the nine languages import this crate alone, through its re-exports.
 9. [accepted] `walk_file`, `buffers`, `project_structure` serve only the kit and tests. **Replace with `open` then `visit`.**
    Accepted 29 Nov (owner: accept all picks for now): `walk_file`, `buffers` and `project_structure` are replaced by `open` then `visit`.
+10. [accepted] The language reads the project from a value the engine could not build. **Give it the tip's fields** in the language's
+   own words.
+   Accepted 29 Nov (owner: sure.): the tip's fields.
 
 ## 13. outbound/store
 
@@ -266,7 +298,7 @@ Open: none.
 7. [measured] Every table line rests on the speed measurement. Measured at the gate: **instructions in this crate no more than
    +0.2% on fastapi and dagster against build 139** (variant C ran: -0.068% / -0.294%, marked invalid by its noise
    bound), with `pack`/`lend` inside the same image.
-   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): with `pack` (build 139's `World::carry`), `renumber`, `answers` and `column_into` inside the same image; no `lend`. The pick above is withdrawn.]
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): with `pack` (build 139's `World::carry`), `renumber`, `answers` and `column_into` inside the same image; no `lend`. The pick above is withdrawn.] [changed: REMOVED 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"; mechanisms.md M6 REMOVED): no `column_into` in the image; the keyed antijoin's keys are read by cursor]
 
 ## 14. outbound/cache
 
@@ -286,6 +318,8 @@ Open: none.
    one edit on Django at 475 ms against 177 ms). Made 28 Nov (owner: make it now): **confirm.** Measured at the
    gate: one edit on Django no worse than build 139's own 2,469 ms CPU beyond its noise floor (gate-outcome.md; measured 28 Nov, stub-compile.md; the stage-3 bar is 177 ms; K measured 475 ms).
 6. [measured] The warm and one-edit runs on the small store plus decision 3. Measured at the gate: **Django warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md) beyond their measured noise floor, build 139 re-measured in the same window (gate-outcome.md)** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars).
+7. [accepted] Ten tests of the store this sheet drops. **They go with it.**
+   Accepted 29 Nov (owner: sure.): they go with it.
 
 ## 15. outbound/corpus
 
@@ -353,6 +387,9 @@ Open: none.
 6. [measured] Warm reruns: build 139 answers a Django rerun in 68.8 ms CPU (measured 28 Nov, one worker; the stage-3 bar is 32 ms); the drafted cache measured 87 ms. Measured at the gate: **Django warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md) beyond their measured noise floor, build 139 re-measured in the same window (gate-outcome.md)** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars),
    with the cache replaying cross-file answers; if either is slower, the sheets change, not the bar.
 7. [settled] The lint use case keeps its scan, receive and cross-file use cases generic against Tastemaker's `use-case-ports`; every other collaborator is an `Arc<dyn ..Port>`. Settled 28 Nov (DI, bead .114): **generic ports, per PATTERN.md** (rule 3, form B: one environment `LintUseCaseImpl<E: LintEnv>`; the store opener `St` goes, since the factory is injected into scan and cross-file). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112); perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it.
+8. [accepted] Main's report also carried per-call work counts, rows per feature, cross-file hand-overs and project dependencies; nothing
+   fills them at the tip. **Drop all four.**
+   Accepted 29 Nov (owner: sure.): drop all four; the code behind them stays behind.
 
 ## 18. inbound/validate
 
@@ -417,6 +454,10 @@ Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the 
 6. [accepted] Lint's error type stays open to new variants (for SDK users), so the command line keeps one catch-all "report it"
    arm. **Keep it open**; a test names every variant known today.
    Accepted 29 Nov (owner: accept all picks for now): `LintError` stays open (`#[non_exhaustive]`); one catch-all arm; a test names every variant known today.
+7. [accepted] Six distribution tests prove things the smoke test does not. **Keep them** until release work.
+   Accepted 29 Nov (owner: sure.): kept.
+8. [accepted] The smoke tests run only at release, as the command line's spec places them. **Release-only.**
+   Accepted 29 Nov (owner: sure.): release-only.
 
 ## 22. languages
 
@@ -460,3 +501,5 @@ Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the 
    Accepted 29 Nov (owner: accept all picks for now): `EnginePort` is carried unchanged in `tools/benchmark`.
 8. [accepted] The seven phase clocks of `CHECK_SESSION live` that the gate scripts read. **Keep the seven names, each mapped to the new phases**, so the per-phase comparison with build 139 survives.
    Accepted 29 Nov (owner: accept all picks for now): the seven phase-clock names are kept, each mapped to the new phases.
+9. [accepted] Fourteen costs can only be measured on the built crates. **Measure them at each crate's landing gate**, not with spikes.
+   Accepted 29 Nov (owner: sure.): at the landing gate.

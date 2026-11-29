@@ -1,5 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
-MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M6 the keyed antijoin copies, sorts and dedups its probe keys with `column_into`; M7 `run` evaluates as `Exec::eval` (producers pulled inside a kernel, keyed probes); M8 `PreparedProgram` is made per worker; M17 `FileBuffers::seed`. Each is stated in the sheet's decision (its MOVE line) and the listing.
+MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M6 REMOVED 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"): the keyed antijoin reads its probe keys through the store's `Copy` cursor and dedups through `distinct`, no `column_into`; M7 `run` evaluates as `Exec::eval` (producers pulled inside a kernel, keyed probes); M8 `PreparedProgram` is made per worker; M17 `FileBuffers::seed`; M46 (29 Nov) the step ledger `ryo_operators::profile` moves as build 139's `ryo_values::profile` (its clock taken only once configured), and STEP-COSTS reads it. Each is stated in the sheet's decision (its MOVE line) and the listing.
 Owner, 29 Nov, on describe: "crate? delete both." (bead ryo-fmx3.1.13.23.4.131): `OperatorCatalog::describe` and the operator description types go; the moves.tsv, tests.tsv and api.txt lines that say `dropped: "crate? delete both."` are the instruction, and override any count or line below that still names them.
 
 ```
@@ -84,8 +84,8 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
    gate-nocopy.md G1 (ryo_operators row), G2, G3, G4 print PASS; the lint images keep Ruff 412/413, Oxlint 2,644/2,687, Clippy 1,015/1,015
 8. DO NOT: add a public item that is not in api.txt; remove a contract (Prepare, Run, OperatorCatalog, Compare, PlanInputs, Resources);
    add a second path or an environment switch; dispatch on an operator's name as text; hold a reader, a store or a dictionary
-   layer as a `dyn`; copy cells out of the store (no owned cell list in a type; `column_into` only for the keyed antijoin's probe keys, M6); import relations, ryoql, plan,
-   language or matching; put a clock or counter in a product build outside the `profile` feature.
+   layer as a `dyn`; copy cells out of the store (no owned cell list in a type; no exception, not even the keyed antijoin's probe keys: M6 REMOVED 29 Nov); import relations, ryoql, plan,
+   language or matching; put a clock or counter in a product build outside the `profile` feature (the step ledger excepted: M46, its clock runs only once `configure` opened it, as build 139's).
 
 DECIDED: DECISIONS.md 5.1, accepted 29 Nov (owner: accept all picks for now): run generic over the store, Run<S>, the store opened in FileBuffers from the injected factory; sheet decision 1
 DECIDED: DECISIONS.md 5.2, accepted 29 Nov (owner: accept all picks for now): the two calls are the contract; shape, gate, screening are PreparedProgram reads; OperatorCatalog and Compare beside them; sheet decision 2

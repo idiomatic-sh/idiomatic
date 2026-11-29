@@ -12,7 +12,7 @@ Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. "X" below is `c
 Every quote is one line, two spaces, `@rev:path:line`; section 11 gives how many were re-checked and how.
 Types borrowed from other sheets: `table` (`Shape`, `ColumnNumber`), `symbols` (`FrozenDictionary`), `relations`
 (`Relation`, `RelationName`, `HostedRelation`), `operators` (`Prepare`, `PreparedProgram`, `RuleOrdinal`, `PlanNodeId`,
-`Demand`, `PlanConstant`, `OperatorFault`), `ryoql` (`Parse`, `FragmentText`, `RuleText`, `ObservationName`).
+`Demand`, `PlanConstant`, `OperatorFault`), `ryoql` (`Parse`, `QueryModuleCatalog`, `RuleText`, `ObservationName`).
 From `plan`: `Lower`, `RuleCut`, and [ADV] `RuleId`, `RuleRole`, `ContextObservation`, `PlanError`. Lines naming
 `ryo_table` types are UNPROVEN: the table spike failed (COMMON item 2) [ADV]. One language's kind vocabulary is
 `ryo_relations::KindVocabulary`, beside `KindVocabularies` (plan sheet 5d: plan, above relations, cannot define the
@@ -271,7 +271,7 @@ plan's `lower` over several packs into one plan; `unknown_kind` per rule, not pe
 
 ### 5b. What a caller hands in
 `LoadRequest { packs, hosted, languages }`.
-- `PackSource { fragments, rules }`: one module catalog and its rules. The tip groups by `Query.modules` and lowers a
+- `PackSource { modules, rules }`: one module catalog and its rules [changed: DATAFLOW 29 Nov: D9, was `fragments: &[FragmentText]`, which lint could not make from a query's opaque `QueryModuleCatalog`; the load parses the catalog with `Parse::modules`, as the tip's `Query::parse_modules`]. The tip groups by `Query.modules` and lowers a
   group together only if it has two or more rules and no observations (`check_session.rs:317`, `:327`); here every
   rule of a pack is lowered with the pack. Rule ordinals (`ryo_operators::RuleOrdinal`) run across packs in order.
 - `RuleSource { rule, role, text, parameters, observes }` [ADV: + `rule` (plan's `RuleId`: plan keys `PackRule`,
@@ -474,6 +474,11 @@ take the real `LoadService`). Nothing in `inbound/`, `outbound/`, `application/`
 
 **Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 79 before, 82 after (72 USE CASES, 2 PORTS, 8 FACTORIES). 1 lines are listed private, each with its reason. USE CASES: `Load`, its request and answer, and the `Programs` reads other crates make (`crossings`, `cut`, `emit`, `input`, `input_unclaimed`, `plan`, `reads`, `reads_unclaimed`, `symbols`). Form B (PATTERN.md section 7): `LoadService` holds ryoql's parse, plan's lowering and operators' preparation, so it is `LoadService<E: LoadEnv>`, `new(E::Parse, E::Lower, E::Prepare)`; `LoadEnv` is under FACTORIES. Private: `Programs::accepted`.
 
+### 5L. Leaks (LEAK 29 Nov, bead ryo-fmx3.1.13.23.4.134; leaks.md)
+
+Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and `L<n> drop`).
+- The kind tests use a fake language `alpha` (row 40).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
@@ -482,7 +487,7 @@ take the real `LoadService`). Nothing in `inbound/`, `outbound/`, `application/`
 | features: "Distinct rules compile", "A repeated rule id is refused", "An empty request is prepared", "A binding without its rule is refused" | main `compile_rules/acceptance.feature`, `prepare/acceptance.feature` | 3 **restated** as load scenarios; "a repeated rule id" moves to lint (load takes ordinals) |
 | B133 load feature, 12 scenarios | `engine/src/inbound/use_cases/load/acceptance.feature` at f0219b3b3 | **restated**: "accepts the rules it can lower and names each one it refuses", "a sub-plan two rules share is lowered once", "two rules whose plans differ only in a bound value do not share a definition", "a step of 65,536 columns is refused, naming what was counted"; not carried: the pack (2), statistics (2), the fixed-name vocabulary (language's) |
 | tip `kinds_test.rs`, 5 tests | `X/check_session/kinds_test.rs:28-57` | **carried**, driven through `load` instead of `query_batch` |
-| main `tests/boundary_contract/compiled_rules`, 3 tests | main `execution/tests/...` | `independent_compilation_preserves_unused_steps_and_original_frontier_order` contradicts one merged plan (unused steps are not kept); the other two **restated**; not read in full |
+| main `tests/boundary_contract/compiled_rules`, 3 tests | main `execution/tests/...` | `independent_compilation_preserves_unused_steps_and_original_frontier_order` contradicts one merged plan (unused steps are not kept); the other two **restated**; not read in full FACT 29 Nov: read: the test asserts the compiled plan equals the authored one, unused steps and frontier order kept (`@f4ae3bd802:crates/ryo/crates/execution/tests/boundary_contract/compiled_rules/test.rs:265` onward). Build 139, whose per-query split mechanisms.md M9 keeps, keeps only the steps reached from the emit (`reached` from `emit.step`, `@2a207464c:crates/ryo/crates/executor/src/lower.rs:186` to :196), so unused steps go there too; execute/tests.tsv:21 restates it without them. |
 | `Programs: Send + Sync`, `Clone` shares | none | **MISSING**: a compile-time assertion |
 | a rule observing others is lowered with the load, producers not re-parsed | none | **MISSING**: a test that counts parses (one per text) |
 | binding a load twice gives the same `reads` for every rule and language; nothing in `Programs` changes after `load` | none | **MISSING** (it is what makes sharing safe) |
@@ -606,6 +611,17 @@ CROSSED: per request
    other way, one `Programs` per catalog, multiplies screens, buffers and ordinals per call.**
    Accepted 29 Nov (owner: accept all picks for now): one plan across module catalogs: plan lowers every pack of the load into one.
    [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M9): lowered per module catalog, as today (`Schedule::prepare_many`); equal steps across catalogs as one node is a later perf iteration. The pick above is withdrawn.]
+8. **Main's execution seam words and `PublicationUseCase` (UNKNOWNS.md U-OWN-03).** Example: main's seam re-exported
+   `RuleIntentError`, `FileRuleIntent`, `RuleDemand` and rule spellings (@f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/execution/interface.rs)
+   and a `PublicationUseCase` that made a producer's local names portable; the tip deleted the seam. Why: this crate's
+   `LoadUseCase` loads a request's rules, and domain/symbols' run-wide `TextId`s leave nothing to make portable.
+   **Recommend: superseded, not carried; tastemaker.toml lines 16-17 at the tip go with the seam.**
+   Accepted 29 Nov (owner: sure.): superseded: `LoadUseCase` and the run dictionary do their jobs; moves.tsv rows 46-56 left behind with these words; ledger.tsv's `PublicationUseCase` row says superseded; edges/cli's tastemaker.toml row drops lines 16-17.
+9. **Tests left behind on no-caller evidence (UNKNOWNS.md U11-04).** Example: three `execution_domain` tests (rules and
+   spelling) and outbound/language's `language/domain/answers` test were left behind because nothing calls their code. Why:
+   a test is never dropped on dead-code evidence. **Recommend: restate them, over this crate's load and over the fill
+   contract; the builder reports any row whose behaviour no longer exists.**
+   Accepted 29 Nov (owner: sure.): restated (domain/programs tests.tsv, the three execution_domain rows; outbound/language tests.tsv, the answers row); a row whose behaviour no longer exists is reported by the builder, not deleted.
 
 ## 11. Not checked
 - Quotes: all 99 `@rev:path:line` quotes in this sheet were re-checked by script against `git show "REV:PATH"`
@@ -620,26 +636,26 @@ CROSSED: per request
   decision 7 and a need on the plan sheet.]
 - [ADV] Observations are per rule here (`RuleSource.observes`) but pack-wide in plan's `RuleContext.observations`;
   two rules observing different producers under one name would collide when load merges them. Not traced at the tip
-  (each observing rule had its own pack there, `lower.rs:90`); listed for the plan sheet.
+  (each observing rule had its own pack there, `lower.rs:90`); listed for the plan sheet. FACT 29 Nov: no collision under build 139's mechanism, which mechanisms.md M9 and M11 keep: `prepare_many` skips every query with observations (`@2a207464c:crates/ryo/crates/executor/src/check_session.rs:317`), so an observing rule is lowered alone by `prepare`, its producers pushed as rules of its own pack (`@2a207464c:crates/ryo/crates/executor/src/lower.rs:95-110`); two rules observing different producers under one name are two packs. [changed: FACT 29 Nov: was "not traced"]
 - Review round (28 Nov), changes other sheets need: needs domain/relations: `RelationName`, `HostedRelation`,
   `KindVocabulary` (beside `KindVocabularies`) on its listing (review B1); needs outbound/language:
   `LanguageConnection::linked() -> &ryo_programs::LinkedLanguage` (decision 5). `ObservationName` is now on ryoql's
   listing; screen already names `ryo_operators::RuleOrdinal` (review section B).
 - `RuleReads.hosted` is drafted from main's `ProducerPartitions` methods (`hosted`, `parameter`, `relation`,
   `observation`); whether the cache (row 10, row 53) needs more than "reads no host relation" to call a rule
-  request-invariant is not checked.
+  request-invariant is not checked. FACT 29 Nov: the findings-only kept cache (row 53, mechanisms.md M26) asks nothing of a rule: its scope key hashes the whole request, `hosted` rows, each rule's text, observations, parameters and globs included (`@ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:328` to :374), so a changed host row is a new scope; row 10's whole-call memo is dropped (M27). So "reads no host relation" is all `RuleReads.hosted` must say. [changed: FACT 29 Nov: was "not checked"]
 - Whether operators' `plan` can take the whole load's `LogicalProgram` (thousands of nodes for 413 rules) within the
-  start-up bar is not measured; nor whether one merged `FileBuffers` sized to the whole plan costs memory per worker.
+  start-up bar is not measured; nor whether one merged `FileBuffers` sized to the whole plan costs memory per worker. MOOT 29 Nov: mechanisms.md M8 and M9 reverted the one merged plan: plans are lowered per catalog and split per query at load and merged per worker at `open`, as build 139 does. [changed: MOOT 29 Nov]
 - Hosted relations: one load assumes one set of host declarations per call. Whether the Tastemaker check's requests in
   one call declare different host schemas for the same rule (the tip keys `Admission` by schema) is not checked; if they
   do, lint loads once per distinct schema set.
 - `Supply`'s four answers are drafted from the reader trait's methods; whether they cover every case of `bind`
-  (`host_columns::supplies`, `RowScope::Project` refusals, `FilesystemExecutable`, line counts) is not traced.
+  (`host_columns::supplies`, `RowScope::Project` refusals, `FilesystemExecutable`, line counts) is not traced. FACT 29 Nov: traced (`@2a207464c:crates/ryo/crates/executor/src/check_session.rs:626-665`): `bind` decides per relation, in order, (1) a sliced project relation is skipped, (2) the four host-supplied relations (`FilesystemFile`, `FilesystemExecutable`, `FilesystemReadFailure`, `FilesystemLineCount`, `@2a207464c:crates/ryo/crates/executor/src/host_columns.rs:8-11`) are declared as the host's, (3) a `RowScope::Project` relation is refused ("needs closed project facts"), then the language's part: (4) not `expands` is read over the file's own tree, (5) `available` and numbered is the numbered loan, (6) any other non-tree relation is filled, an unadvertised optional one answering unavailable. `Supply`'s four answers are (4)-(6) and unavailable; (1)-(3) are not the language's: the host set and the scope are the catalog's (relations), and `FilesystemExecutable`'s fill reads the disk (`host_columns.rs:18-30`). [changed: FACT 29 Nov: was "not traced"]
 - The `Unread` sentence: whether every syntax error reaches the user today as exactly `unplanned query <reason>` was not
-  traced through `lowered`'s `unplanned` list.
+  traced through `lowered`'s `unplanned` list. FACT 29 Nov: it does, with the reason `query not read: <error>`: a syntax error is `RuleProgram::Unread(error text)` (`@2a207464c:crates/ryo/crates/executor/src/lower.rs:44-47`), expansion turns it into `PlanLoweringError::Unread`, whose text is `query not read: {0}` (`@2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/errors.rs:19-20`, recorded as the unplanned reason, `expansion/service.rs:77`, :98), and the query path answers `unplanned query {reason}` (`@2a207464c:crates/ryo/crates/executor/src/lower.rs:179`). [changed: FACT 29 Nov: was "not traced"]
 - Lines without tests on the tip are by range (my ranges), not by file; the tip's 42 items depend on where the line is
   drawn in `check_session.rs` and `batch.rs`.
 - The 426 `Rc` count in the plan is for the whole executor (`git grep -c` summed: 426), not for the prepared set.
-- Main's 3 `boundary_contract/compiled_rules` tests and the B133 load feature's step definitions were read by name only.
+- Main's 3 `boundary_contract/compiled_rules` tests and the B133 load feature's step definitions were read by name only. FACT 29 Nov: `compiled_rules/test.rs` has 3 tests at f4ae3bd802: 2 restated in domain/programs/tests.tsv:12-13, 1 (`independent_compilation_preserves_unused_steps_and_original_frontier_order`) in application/execute/tests.tsv:21; build 133's load feature has 12 scenarios: 4 restated here, 8 stay at f0219b3b3 (tests-coverage.tsv "not restored"); its use_case_test.rs's 2 tests are restated here. [changed: FACT 29 Nov: was "read by name only"]
 - No `tm check` on a skeleton of the draft: tuples and `Vec` in public fields of `LinkedLanguage` may fail the
   nominal-type rule; `reads` returning `Result<&_, &_>` may too.

@@ -82,7 +82,6 @@ pub enum ryo_ryoql::syntax::errors::SyntaxError::Unreadable { span: ryo_ryoql::Q
 pub trait ryo_ryoql::parse::interface::Parse: Send + Sync  [changed: DOMAIN 28 Nov: was `ryo_ryoql::ParseUseCase` (V38: a domain interface carries no `UseCase` suffix); `Send + Sync` stated here, so programs' service needs no extra bound]
 pub fn ryo_ryoql::parse::interface::Parse::modules(&self, &ryo_ryoql::QueryModuleCatalog) -> Result<ryo_ryoql::ParsedModules, ryo_ryoql::UnreadFragment>  [changed: DOMAIN 28 Nov: was `ParseUseCase::modules`; adv B2: the executor's `Query::parse_modules(&self) -> Result<ParsedModules, String>` (check_session/query.rs:83), read once per catalog per round by the caller (check_session.rs:330); one unreadable module refuses the whole catalog, as today (query.rs:93)]
 pub fn ryo_ryoql::parse::interface::Parse::rules(&self, &[&ryo_ryoql::RuleText]) -> Vec<ryo_ryoql::RuleProgram>  [changed: DOMAIN 28 Nov: was `ParseUseCase::rules`; adv B2: the rule loop of the executor's `parsed` (lower.rs:38-51), answered in the order given]
-pub struct ryo_ryoql::parse::types::FragmentText { pub id: ryo_ryoql::QuerySourceId, pub text: ryo_ryoql::QueryText }  [new: adv N5: no ryoql signature uses it after B2; it is `QueryModuleSource` again; kept only while programs' `PackSource` names it, and goes when programs takes `&QueryModuleCatalog` (adversarial-review.md, needs other sheets)]
 pub enum ryo_ryoql::parse::types::RuleProgram  [perf]
 pub enum ryo_ryoql::parse::types::RuleProgram::Parsed(ryo_ryoql::SharedProgram)  [changed: TM 28 Nov no-sync-in-public-api: was `Parsed(Arc<WrittenProgram>)`; changed: the tip's `Parsed(Box<WrittenProgram>)`; an `Arc` lets one parse serve the pack's lowering and a rule's re-lowering (sheet section 7)]
 pub enum ryo_ryoql::parse::types::RuleProgram::Unread(ryo_ryoql::UnreadQuery)  [perf]
@@ -144,6 +143,7 @@ pub type ryo_ryoql::check::service::CheckEnv::Syntax: ryo_ryoql::Syntax  [new: S
 pub type ryo_ryoql::check::service::CheckEnv::Catalog: ryo_relations::Catalog + Send + Sync  [new: SURFACE 28 Nov (bead .115): was the parameter `C`]
 
 # NO LONGER PUBLIC
+pub struct ryo_ryoql::parse::types::FragmentText { pub id: ryo_ryoql::QuerySourceId, pub text: ryo_ryoql::QueryText }  -- DATAFLOW 29 Nov: removed: programs' `PackSource` takes `&QueryModuleCatalog` (D9), so no public signature names it (its own tag: "goes when programs takes `&QueryModuleCatalog`")
 # DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the describe capability goes, these lines with it:
 pub fn ryo_ryoql::syntax::interface::Syntax::grammar(&self) -> ryo_ryoql::Grammar  -- dropped: "crate? delete both."
 pub struct ryo_ryoql::syntax::types::Grammar(pub Vec<ryo_ryoql::Production>)  -- dropped: "crate? delete both."

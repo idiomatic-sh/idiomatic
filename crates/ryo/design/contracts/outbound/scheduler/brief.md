@@ -1,5 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
-MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M19 `on_owner` stays (decision 1). Each is stated in the sheet's decision (its MOVE line) and the listing.
+MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M19 `on_owner` stays (decision 1). Each is stated in the sheet's decision (its MOVE line) and the listing. M33 (29 Nov, bead .120): `spread` answers `Spread { values, child_cpu }`, build 139's `jobs::run` `(Vec<T>, f64)`, the CPU of jobs run off the calling thread, which the SDK prints as `worker_cpu`.
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>

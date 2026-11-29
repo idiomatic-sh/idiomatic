@@ -494,12 +494,17 @@ impl<E: LintEnv> LintUseCase for LintUseCaseImpl<E>
 
 **Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 128 before, 145 after (97 USE CASES, 28 PORTS, 20 FACTORIES). 0 lines are listed private, each with its reason. Moved in: lint now declares the ports it alone uses. These are `CachePort` (from cache), `CorpusPort` and `PathGlobsPort` (from corpus), each with the same calls, a private adapter, and a factory under FACTORIES: `outbound::cache::factory::cache`, `outbound::corpus::factory::corpus`, `outbound::path_globs::factory::path_globs`. Each wraps the adapter crate's use case. `LintPorts` holds `Arc<dyn ryo_lint::CachePort>`, `Arc<dyn ryo_lint::PathGlobsPort>` and closures answering `Box<dyn ryo_lint::CorpusPort>`. `LanguagePort` and `SchedulerPort` are not moved: several unrelated crates use them. `print_measurement` is an edge hook (FACTORIES). Nothing goes private.
 
+### 5L. Leaks (LEAK 29 Nov, bead ryo-fmx3.1.13.23.4.134; leaks.md)
+
+Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and `L<n> drop`).
+- The fake language's extension and paths are made up (rows 10, 13, 49); the example is named for what it holds (row 48); the corpus fixture's comments name no language (row 59).
+
 ## 6. Proof it brings
 
 | Proof | Source | Fate |
 |---|---|---|
 | `fixtures/contract.rs::check` (3 rows: no rule no unread, blank id, duplicate id) | main core | **restated**: the contract test every `LintUseCase` runs, over fakes of the handed-in parts |
-| 19 use-case tests, 97 rows | main core `use_case_test*` | **restated** by group: `rules` 19, `refusals` 4, `runs` 16, `use_case_test` 10 test this crate (rules, refusals, cold/warm/edit runs through a fake `CachePort`); `lifecycle` 23 split: the store-damage rows (`a_store_cut_short_...`, `..._byte_flipped_...`) to the cache sheet, the plan-reuse rows (`compiles_each_rule_once_per_session`, `interleaved_runs_naming_different_rules_compile_each_rule_once`) here, against decision 4; `project_budget` 6 to the project sheet's budget guard; `guards` 10 and `inapplicable_identity` 6 not read row by row (section 11) |
+| 19 use-case tests, 97 rows | main core `use_case_test*` | **restated** by group: `rules` 19, `refusals` 4, `runs` 16, `use_case_test` 10 test this crate (rules, refusals, cold/warm/edit runs through a fake `CachePort`); `lifecycle` 23 split: the store-damage rows (`a_store_cut_short_...`, `..._byte_flipped_...`) to the cache sheet, the plan-reuse rows (`compiles_each_rule_once_per_session`, `interleaved_runs_naming_different_rules_compile_each_rule_once`) here, against decision 4; `project_budget` 6 to the project sheet's budget guard; `guards` 10 and `inapplicable_identity` 6 not read row by row (section 11) FACT 29 Nov: tests-coverage.tsv: 27 tests with 123 case rows of main core's `use_case_test*` restated here, 4 tests with 27 rows in inbound/validate. [changed: FACT 29 Nov: was "97 rows"] |
 | 2 scenario outlines, 4 examples | main core `acceptance.feature` | **restated** as lint scenarios (two violations and an unread file; text only; refused rule; corpus down) |
 | 3 tests, 2 examples | main core `open` | **restated** under decision 5 (catalog answers; budget larger than the machine refused) |
 | 42 tests | tip `sdk/tests/lint*.rs` | **carried** as they are: they go through the SDK's `Linter`, whose surface does not change; they are the end-to-end proof of `lint` |
@@ -655,6 +660,12 @@ CROSSED: per request
    draft follows: if a cell is worse than build 139, the sheets change, not the bar.** Measured at the gate: Django warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, stub-compile.md section 4; 32 ms and 177 ms are the stage-3 bars; corrected 28 Nov, bead .114, as the summary and DECISIONS.md already read) beyond their noise floor (gate-outcome.md),
    with cache decision 3.
 7. The lint use case keeps its scan, receive and cross-file use cases generic against Tastemaker's `use-case-ports`; every other collaborator is an `Arc<dyn ..Port>`. Settled 28 Nov (DI, bead .114): **generic ports, per PATTERN.md** (rule 3, form B: one environment `LintUseCaseImpl<E: LintEnv>`; the store opener `St` goes, since the factory is injected into scan and cross-file). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112); perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it. [changed: CONSIST 28 Nov: numbered here so every decision has one number, DECISIONS.md]
+8. **Main's four report fields with no successor (UNKNOWNS.md U-OWN-02).** Example: main's `LintReport { dependencies, features,
+   work, handovers }` (core/src/inbound/use_cases/lint/types.rs at f4ae3bd802:154-156); at the tip nothing fills them, and the
+   drafted `LintReport` has none. Why: `work` and `features` are the per-step observer's output, which application/execute
+   decision 7 dropped; `handovers` counts a cross-file implementation detail; `dependencies` no host reads at the tip.
+   What we get: one report, findings and their places. **Recommend: drop all four.**
+   Accepted 29 Nov (owner: sure.): drop `work`, `features`, `handovers` and `dependencies`; core's lint types, execution_domain's features and values' `Session` are left behind with these words (inbound/lint moves.tsv rows 75 and 240, domain/operators moves.tsv rows 856-858).
 
 ## 11. Not checked
 
@@ -662,7 +673,7 @@ CROSSED: per request
   serving requests with different host rows (execute), the language data a load and a screen need (language), cross-file
   hand-overs and answers over a store that is not `Send` (project, store, table decision 4 (d)), the composition of `Box<dyn LintUseCase>` (sdk, cli). Not measured: the double read of a missed file on a
   warm call is avoided by keeping its bytes; the cost of grouping a path across corpus values by `stat` is the tip's
-  (ADV 28 Nov).
+  (ADV 28 Nov). FACT 29 Nov: each item now has its answer on another sheet: (1) one `scan` over requests with different host rows is U-HOST, measured in S4 (one host-schema set per call, else lint loads once per set); (2) the language data a load and a screen need are asked at `open`, once per worker (mechanisms.md M10, M14); (3) what crosses between threads is packed blocks, `Tables::Packed: Send + Sync` (table api.txt:62; M3, M4), never a worker's store; (4) the SDK's `Linter` composes lint's use case (sdk api.txt:41), and the stub workspace of all 29 crates type-checks cold with `-D warnings`. [changed: FACT 29 Nov: was "open"]
 
 - **Quotes.** All 82 `@rev:path:line` quotes in this sheet were re-checked by a script running `git show "REV:PATH" | sed
   -n 'LINEp'` and comparing the trimmed line; 82 match, 0 differ. Inline `path:line` references without `@` were read by
@@ -678,21 +689,21 @@ CROSSED: per request
 - **Byte identity of refusals.** `LintError::Rule` carrying ryoql's `RefusedQuery` in place of the SDK's `ValidateError`,
   and `Provider` carrying execute's `ProviderFault` in place of `ProviderCode`: whether their `Display` texts are
   identical was not compared. The tip reports a memory failure on the rows path as `Io { what: Port::Corpus, reason:
-  "memory: .." }` (rows.rs:36, 44); whether to keep that text or use `Port::Memory` is not decided.
+  "memory: .." }` (rows.rs:36, 44); whether to keep that text or use `Port::Memory` is not decided. FACT 29 Nov: compared with build 139's texts: `Provider`'s four codes map one to one onto execute's `ProviderFault` (`SpanOutsideFile` "a span is not within its file", `NodeOutsideTable` "a node is not in its file's table", `NodeOfAnotherFile` "a node is of another file", `FileNotVisited` "a cell names a file that is not the one visited", `@2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/errors.rs:141-156`), so its Display keeps those texts and "language `{provider}` wrote output its file cannot hold: {code}" (:67); `Rule`'s refusal text is validate's shape, not byte-identical, which validate decisions 5 and 6 accepted (owner, 29 Nov; mechanisms.md, behaviour changes), inside build 139's "rule `{id}`: {error}" (:37). The memory failure keeps build 139's text, `Io { what: Port::Corpus, reason: "memory: .." }` (`@2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/rows.rs:36`, :44): the rebuild moves behaviour, it does not reword it. [changed: FACT 29 Nov: was "not compared", "not decided"]
 - **The edge's wording of a refused rule**: that validate's `Refused`/`Uncompilable` cover every case the tip's
   `rule_error` turns into `Rule` (entry.rs:173-204) was not traced; a validate `UnknownKind` has no `RefusedQuery` and
-  would stay `Unrunnable`.
+  would stay `Unrunnable`. FACT 29 Nov: traced (`@2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:173-204`): build 139 answers `MissingParameter` for a missing parameter and `Unrunnable` for the executor's `UnknownKind` before asking validate; then validate's `Ok` or `Catalog` refusal leaves `Unrunnable { reason }` and every other validate refusal becomes `Rule` (:200-203). Build 139's validate never refuses what only the plan refuses, so the edge maps validate's `Refused` to `Rule` and keeps `Uncompilable` and `UnknownKind` as `Unrunnable { reason }`, as build 139 answers them; lint api.txt's `Rule` line says so now. [changed: FACT 29 Nov: was "not traced"; `Uncompilable` was mapped to `Rule`]
 - **The middle of `admit`** (entry.rs:477-724: version keys, environments, hosted keys, the retained-store proof) was
   read in outline; how much of it is corpus' and cache's rather than lint's is assigned here by reading, not by tracing
-  every call.
+  every call. FACT 29 Nov: traced by call: the work order moves `entry.rs:477-725` to lint's `service.rs` as one row (checks/coverage.py: one owner); inside it the `Authority`/environment set-up (:479-484) and `admit_version` (:670) are corpus' project memo, called from lint (mechanisms.md M35); the whole-call memo key (`memoize`, :529-556) is the memo M27 drops; the retained-store keys (`replay::stored::key`, :563-660) are the whole-session store M26 replaces with findings only; the rest (root text, the linked language once, host relations and their keys, globs, parameters, `LiveAdmission` :696) is lint's. [changed: FACT 29 Nov: was "assigned by reading"]
 - **Main's `guards` (10 rows) and `inapplicable_identity` (6 rows)** were counted by name only; their fates are not set.
-  Main's `service.rs` (400 lines) was not read.
+  Main's `service.rs` (400 lines) was not read. FACT 29 Nov: their files are restored, so checks/tests-coverage.py proves them: 5 tests with 22 case rows, all restated in tests.tsv (tests-coverage.tsv); the core `use_case_test*` files: 27 tests, 123 rows, restated here, 4 tests and 27 rows in inbound/validate. [changed: FACT 29 Nov: was "fates not set"]
 - **The cost of decoding answers inside the worker job** (execute decision 5) against the tip's delivery, which renders
   after the epoch in parallel chunks of 128 or more (entry.rs:733-755): not measured.
 - **Hosted schemas per request.** One load per call assumes the requests of one call declare compatible host relations
   (programs sheet, section 11); if not, lint loads once per distinct set. Not checked against the Tastemaker check.
 - **`on_owner`.** Settled by review B5: the scheduler drops it and the nested-jobs case is a seam test (section 6), not
-  an open note. The test itself is not written or run here.
+  an open note. The test itself is not written or run here. MOOT 29 Nov: mechanisms.md M19 reverted it: the scheduler keeps `on_owner` and lint reaches its thread-local session on the owner thread, as build 139 does; the three on_owner tests (d2502dca4 `run_from_inside_on_owner_runs_every_job_once_over_{one,two,ten}_workers`) are restated in outbound/scheduler/tests.tsv:14-16 as on_owner rows. [changed: MOOT 29 Nov: was "the scheduler drops it"]
 - **`query run`'s headings from `Programs::emit`.** That the emitted column names of a loaded rule equal what the tip's
   `schemas::headings` derives from the older lowering, for all 45 frozen answers, was not traced (ryoql decision 1).
 - **Needs edges/sdk and edges/cli** (both in this revision): the SDK re-exports `RunRequest`, `RunReport`, `Heading`,

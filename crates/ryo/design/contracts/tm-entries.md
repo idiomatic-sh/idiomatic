@@ -9,7 +9,7 @@ Bead .107 (28 Nov): the pending entries are now `domain-<name>`, placing the new
 ## 1. Workspace and variables (re-point lines 8 and 9)
 
 ```toml
-variables = { internal-packages = ["idiomatic-sh-benchmark", "idiomatic-sh-benchmark-contracts", "idiomatic-sh-ryo", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-python-ruff-benchmark", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-rust-clippy-benchmark", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-validate"], domain-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs"] }
+variables = { domain-libraries = ["ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs"], internal-packages = ["idiomatic-sh-benchmark", "idiomatic-sh-benchmark-contracts", "idiomatic-sh-ryo", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-python-ruff-benchmark", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-rust-clippy-benchmark", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-validate"], domain-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs"] }
 workspace = { name = "ryo", members = ["crates/domain/*", "crates/application/*", "crates/outbound/*", "crates/inbound/*", "crates/edges/*", "crates/languages/*"], rules-exclude = ["crates/languages/*/tests/fixtures/relations/*/input.*", "**/tests/fixtures/suite/**/*.*", "**/tests/fixtures/standard/**/*.*", "**/tests/fixtures/corpus/**/*.*", "crates/languages/idiomatic-sh-ryo-go/tests/fixtures/manifests/workspace/skip/**", "crates/languages/*/tests/fixtures/manifests/invalid-*/**"], dependencies = [{ package = "idiomatic.arch", path = "../../tastemaker" }, { package = "idiomatic.ryo", path = "tastemaker" }] }
 ```
 
@@ -87,7 +87,7 @@ Was: line 8 listed `idiomatic-sh-ryo-core`, `-execution`, `-execution-domain`, `
 
 ```toml
 { alias = "crate-screen", spec = "idiomatic.arch/crate", include = ["crates/application/idiomatic-sh-ryo-screen"], params = { package = "idiomatic-sh-ryo-screen", library = "ryo_screen", binary = "absent", distribution = "absent" }, description = "The `screen` crate (application): per file, which rules can find anything." },
-{ alias = "nu-hex-screen", spec = "idiomatic.arch/nu-hex", include = ["crates/application/idiomatic-sh-ryo-screen"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] }, description = "The `screen` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
+{ alias = "nu-hex-screen", spec = "idiomatic.arch/nu-hex", include = ["crates/application/idiomatic-sh-ryo-screen"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = { variable = "domain-libraries" } }, description = "The `screen` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
 { rule = "idiomatic.arch/internal-package-allowlist", include = ["crates/application/idiomatic-sh-ryo-screen/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-language"] }, description = "screen depends only on the crates its sheet imports, under any binding." },
 ```
 
@@ -95,7 +95,7 @@ Was: line 8 listed `idiomatic-sh-ryo-core`, `-execution`, `-execution-domain`, `
 
 ```toml
 { alias = "crate-execute", spec = "idiomatic.arch/crate", include = ["crates/application/idiomatic-sh-ryo-execute"], params = { package = "idiomatic-sh-ryo-execute", library = "ryo_execute", binary = "absent", distribution = "absent" }, description = "The `execute` crate (application): one file's rules run, its findings handed back." },
-{ alias = "nu-hex-execute", spec = "idiomatic.arch/nu-hex", include = ["crates/application/idiomatic-sh-ryo-execute"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] }, description = "The `execute` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
+{ alias = "nu-hex-execute", spec = "idiomatic.arch/nu-hex", include = ["crates/application/idiomatic-sh-ryo-execute"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = { variable = "domain-libraries" } }, description = "The `execute` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
 { rule = "idiomatic.arch/internal-package-allowlist", include = ["crates/application/idiomatic-sh-ryo-execute/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-corpus"] }, description = "execute depends only on the crates its sheet imports, under any binding." },
 ```
 
@@ -103,7 +103,7 @@ Was: line 8 listed `idiomatic-sh-ryo-core`, `-execution`, `-execution-domain`, `
 
 ```toml
 { alias = "crate-project", spec = "idiomatic.arch/crate", include = ["crates/application/idiomatic-sh-ryo-cross_file"], params = { package = "idiomatic-sh-ryo-cross_file", library = "ryo_cross_file", binary = "absent", distribution = "absent" }, description = "The `project` crate (application): the rules that look across files." },
-{ alias = "nu-hex-project", spec = "idiomatic.arch/nu-hex", include = ["crates/application/idiomatic-sh-ryo-cross_file"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] }, description = "The `project` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
+{ alias = "nu-hex-project", spec = "idiomatic.arch/nu-hex", include = ["crates/application/idiomatic-sh-ryo-cross_file"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = { variable = "domain-libraries" } }, description = "The `project` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
 { rule = "idiomatic.arch/internal-package-allowlist", include = ["crates/application/idiomatic-sh-ryo-cross_file/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-corpus"] }, description = "project depends only on the crates its sheet imports, under any binding." },  # [changed: CONSIST 28 Nov: tree added, for `ryo_tree::Locate` and the one `Place` (item e)]
 ```
 
@@ -111,7 +111,7 @@ Was: line 8 listed `idiomatic-sh-ryo-core`, `-execution`, `-execution-domain`, `
 
 ```toml
 { alias = "crate-language", spec = "idiomatic.arch/crate", include = ["crates/outbound/idiomatic-sh-ryo-language"], params = { package = "idiomatic-sh-ryo-language", library = "ryo_language", binary = "absent", distribution = "absent" }, description = "The `language` crate (outbound): the contract every language implements, and the linked languages' port." },
-{ alias = "nu-hex-language", spec = "idiomatic.arch/nu-hex", include = ["crates/outbound/idiomatic-sh-ryo-language"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] }, description = "The `language` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
+{ alias = "nu-hex-language", spec = "idiomatic.arch/nu-hex", include = ["crates/outbound/idiomatic-sh-ryo-language"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = { variable = "domain-libraries" } }, description = "The `language` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
 { rule = "idiomatic.arch/internal-package-allowlist", include = ["crates/outbound/idiomatic-sh-ryo-language/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators"] }, description = "language depends only on the crates its sheet imports, under any binding." },
 ```
 
@@ -119,7 +119,7 @@ Was: line 8 listed `idiomatic-sh-ryo-core`, `-execution`, `-execution-domain`, `
 
 ```toml
 { alias = "crate-store", spec = "idiomatic.arch/crate", include = ["crates/outbound/idiomatic-sh-ryo-store"], params = { package = "idiomatic-sh-ryo-store", library = "ryo_store", binary = "absent", distribution = "absent" }, description = "The `store` crate (outbound): the tables of a run in memory." },
-{ alias = "nu-hex-store", spec = "idiomatic.arch/nu-hex", include = ["crates/outbound/idiomatic-sh-ryo-store"], params = { exposed = [], plugins = [], implements = [], concept-implements = [{ concept = "tables", crate = "ryo_table", interface = "Tables" }], item-trait = [] }, description = "The `store` crate inside: its use cases, domain concepts, ports with their adapters beside them; its `tables/` concept implements `ryo_table::Tables` (STUB 28 Nov, bead .110: the param is 0.4.0's table form, 5b; proved by the stub workspace, stub-compile.md)." },  # [changed: ASSETS 29 Nov (bead ryo-fmx3.1.13.23.4.127): the concept row moves to nu-hex 0.4.0's own `concept-implements`; RyoQL's `rows` refuses one `list<table>` whose rows have different keys, and `implements` keeps the use-case rows (section 7)]
+{ alias = "nu-hex-store", spec = "idiomatic.arch/nu-hex", include = ["crates/outbound/idiomatic-sh-ryo-store"], params = { exposed = [], plugins = [], implements = [], concept-implements = [{ concept = "tables", crate = "ryo_table", interface = "Tables" }], item-trait = [], domain-libraries = { variable = "domain-libraries" } }, description = "The `store` crate inside: its use cases, domain concepts, ports with their adapters beside them; its `tables/` concept implements `ryo_table::Tables` (STUB 28 Nov, bead .110: the param is 0.4.0's table form, 5b; proved by the stub workspace, stub-compile.md)." },  # [changed: ASSETS 29 Nov (bead ryo-fmx3.1.13.23.4.127): the concept row moves to nu-hex 0.4.0's own `concept-implements`; RyoQL's `rows` refuses one `list<table>` whose rows have different keys, and `implements` keeps the use-case rows (section 7)]
 { rule = "idiomatic.arch/internal-package-allowlist", include = ["crates/outbound/idiomatic-sh-ryo-store/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-table"] }, description = "store depends only on the crates its sheet imports, under any binding." },  # [changed: CONSIST 28 Nov (bead .111 item l): scheduler removed; the store sheet's IMPORTS is table alone (DI 28 Nov: the per-worker store comes from the injected StoreFactory, not the scheduler)]
 ```
 
@@ -127,7 +127,7 @@ Was: line 8 listed `idiomatic-sh-ryo-core`, `-execution`, `-execution-domain`, `
 
 ```toml
 { alias = "crate-cache", spec = "idiomatic.arch/crate", include = ["crates/outbound/idiomatic-sh-ryo-cache"], params = { package = "idiomatic-sh-ryo-cache", library = "ryo_cache", binary = "absent", distribution = "absent" }, description = "The `cache` crate (outbound): what one run keeps for the next." },
-{ alias = "nu-hex-cache", spec = "idiomatic.arch/nu-hex", include = ["crates/outbound/idiomatic-sh-ryo-cache"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] }, description = "The `cache` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
+{ alias = "nu-hex-cache", spec = "idiomatic.arch/nu-hex", include = ["crates/outbound/idiomatic-sh-ryo-cache"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = { variable = "domain-libraries" } }, description = "The `cache` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
 { rule = "idiomatic.arch/internal-package-allowlist", include = ["crates/outbound/idiomatic-sh-ryo-cache/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = [] }, description = "cache depends only on the crates its sheet imports, under any binding." },
 ```
 
@@ -135,7 +135,7 @@ Was: line 8 listed `idiomatic-sh-ryo-core`, `-execution`, `-execution-domain`, `
 
 ```toml
 { alias = "crate-corpus", spec = "idiomatic.arch/crate", include = ["crates/outbound/idiomatic-sh-ryo-corpus"], params = { package = "idiomatic-sh-ryo-corpus", library = "ryo_corpus", binary = "absent", distribution = "absent" }, description = "The `corpus` crate (outbound): the files a request covers, and path globs." },
-{ alias = "nu-hex-corpus", spec = "idiomatic.arch/nu-hex", include = ["crates/outbound/idiomatic-sh-ryo-corpus"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] }, description = "The `corpus` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
+{ alias = "nu-hex-corpus", spec = "idiomatic.arch/nu-hex", include = ["crates/outbound/idiomatic-sh-ryo-corpus"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = { variable = "domain-libraries" } }, description = "The `corpus` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
 { rule = "idiomatic.arch/internal-package-allowlist", include = ["crates/outbound/idiomatic-sh-ryo-corpus/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-language"] }, description = "corpus depends only on the crates its sheet imports, under any binding." },
 ```
 
@@ -143,7 +143,7 @@ Was: line 8 listed `idiomatic-sh-ryo-core`, `-execution`, `-execution-domain`, `
 
 ```toml
 { alias = "crate-scheduler", spec = "idiomatic.arch/crate", include = ["crates/outbound/idiomatic-sh-ryo-scheduler"], params = { package = "idiomatic-sh-ryo-scheduler", library = "ryo_scheduler", binary = "absent", distribution = "absent" }, description = "The `scheduler` crate (outbound): numbered jobs on a fixed number of workers." },
-{ alias = "nu-hex-scheduler", spec = "idiomatic.arch/nu-hex", include = ["crates/outbound/idiomatic-sh-ryo-scheduler"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] }, description = "The `scheduler` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
+{ alias = "nu-hex-scheduler", spec = "idiomatic.arch/nu-hex", include = ["crates/outbound/idiomatic-sh-ryo-scheduler"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = { variable = "domain-libraries" } }, description = "The `scheduler` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
 { rule = "idiomatic.arch/internal-package-allowlist", include = ["crates/outbound/idiomatic-sh-ryo-scheduler/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = [] }, description = "scheduler depends only on the crates its sheet imports, under any binding." },
 ```
 
@@ -151,7 +151,7 @@ Was: line 8 listed `idiomatic-sh-ryo-core`, `-execution`, `-execution-domain`, `
 
 ```toml
 { alias = "crate-lint", spec = "idiomatic.arch/crate", include = ["crates/inbound/idiomatic-sh-ryo-lint"], params = { package = "idiomatic-sh-ryo-lint", library = "ryo_lint", binary = "absent", distribution = "absent" }, description = "The `lint` crate (inbound): lint requests in, one report or refusal per request out." },
-{ alias = "nu-hex-lint", spec = "idiomatic.arch/nu-hex", include = ["crates/inbound/idiomatic-sh-ryo-lint"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] }, description = "The `lint` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
+{ alias = "nu-hex-lint", spec = "idiomatic.arch/nu-hex", include = ["crates/inbound/idiomatic-sh-ryo-lint"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = { variable = "domain-libraries" } }, description = "The `lint` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
 { rule = "idiomatic.arch/internal-package-allowlist", include = ["crates/inbound/idiomatic-sh-ryo-lint/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-scheduler"] }, description = "lint depends only on the crates its sheet imports, under any binding." },  # [changed: CONSIST 28 Nov: tree added, for `ryo_tree::Locate` and the one `Place` (item e)]
 { spec = "idiomatic.arch/pipeline", include = ["crates/inbound/idiomatic-sh-ryo-lint/src/inbound/use_cases/lint"], description = "Retained work preserves source freshness, bounded resource lifetimes and exact serial/parallel outcomes." },
 ```
@@ -160,7 +160,7 @@ Was: line 8 listed `idiomatic-sh-ryo-core`, `-execution`, `-execution-domain`, `
 
 ```toml
 { alias = "crate-validate", spec = "idiomatic.arch/crate", include = ["crates/inbound/idiomatic-sh-ryo-validate"], params = { package = "idiomatic-sh-ryo-validate", library = "ryo_validate", binary = "absent", distribution = "absent" }, description = "The `validate` crate (inbound): is one RyoQL query valid, and what it uses." },
-{ alias = "nu-hex-validate", spec = "idiomatic.arch/nu-hex", include = ["crates/inbound/idiomatic-sh-ryo-validate"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] }, description = "The `validate` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
+{ alias = "nu-hex-validate", spec = "idiomatic.arch/nu-hex", include = ["crates/inbound/idiomatic-sh-ryo-validate"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = { variable = "domain-libraries" } }, description = "The `validate` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
 { rule = "idiomatic.arch/internal-package-allowlist", include = ["crates/inbound/idiomatic-sh-ryo-validate/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-language"] }, description = "validate depends only on the crates its sheet imports, under any binding." },
 ```
 
@@ -172,7 +172,7 @@ is added: `crate-describe`, `nu-hex-describe` and its package allowlist go; `idi
 
 ```toml
 { alias = "crate-describe", spec = "idiomatic.arch/crate", include = ["crates/inbound/idiomatic-sh-ryo-describe"], params = { package = "idiomatic-sh-ryo-describe", library = "ryo_describe", binary = "absent", distribution = "absent" }, description = "The `describe` crate (inbound): the catalog described to a reader." },
-{ alias = "nu-hex-describe", spec = "idiomatic.arch/nu-hex", include = ["crates/inbound/idiomatic-sh-ryo-describe"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [] }, description = "The `describe` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
+{ alias = "nu-hex-describe", spec = "idiomatic.arch/nu-hex", include = ["crates/inbound/idiomatic-sh-ryo-describe"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = { variable = "domain-libraries" } }, description = "The `describe` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
 { rule = "idiomatic.arch/internal-package-allowlist", include = ["crates/inbound/idiomatic-sh-ryo-describe/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-language"] }, description = "describe depends only on the crates its sheet imports, under any binding." },
 ```
 
@@ -487,4 +487,44 @@ Draft changes forced by expressing or running them (each also in its CHANGELOG):
 
 Found on the stubs, for the sheets (not rule defects): `domain-table` must list `store_factory` in `contracts` (applied above). The relations sheet puts nine collection `macro_rules!` at the crate root, where PATTERN.md puts them in `service.rs`. The plan `lower/rule_id/errors.rs` lists a struct, not one enum. The relations collection interface imports `ryo_table::{CellWord, CellKind}`, which collection 0.1.1's import allowlist refuses. The corpus `path_globs.rs` module file holds `impl TryFrom for Glob`. The stub generator writes `impl <Interface> for <value>` into the value's `value.rs`, where PATTERN.md has `service.rs` (symbols `lookup`, `intern`; tree `tree_read`, `tree_write`).
 
-Still to make: `use-case-ports` 0.2.0 with a use-case spec 0.1.4 on `kind-suffix`/`interface-shape` 0.2.0. The stub run shows both are needed: use-case-ports 0.1.3 refuses execute's and lint's `E` and project's `F`, and execute's `ScanUseCase: ScanWorkers` reads as two interfaces under 0.1.0. Also `no-public-options` 0.3.0, and the `language` 0.5.0 and `contract` 0.8.0 specs of `idiomatic.ryo`.
+Made 29 Nov (bead ryo-fmx3.1.13.23.4.138): see section 8. Still to make: `use-case-ports` 0.2.0 with a use-case spec 0.1.4 on `kind-suffix`/`interface-shape` 0.2.0. The stub run shows both are needed: use-case-ports 0.1.3 refuses execute's and lint's `E` and project's `F`, and execute's `ScanUseCase: ScanWorkers` reads as two interfaces under 0.1.0. Also `no-public-options` 0.3.0, and the `language` 0.5.0 and `contract` 0.8.0 specs of `idiomatic.ryo`.
+
+## 8. Made real (ASSETS 29 Nov, bead ryo-fmx3.1.13.23.4.138)
+
+The remaining definitions of section 4 are assets now, in the same form, proved with build 139's `tm` in the scratch copy
+(`/workspaces/idiomatic-target/ryo-tm-drafts/`: `main/` for `idiomatic.arch`, `ryo/` for `idiomatic.ryo` at 2a207464c laid
+out as the repository holds it, `crates/ryo/tastemaker/` beside `tastemaker/`). Each version alone from an empty cache, then
+the whole package: `tm-assets/proof/validate.txt`.
+
+| asset | where | proof |
+|---|---|---|
+| `specs/use-case/0.1.4` with its local rule `use-case-ports` (0.2.0 form) | `tm-assets/tastemaker/specs/use-case/0.1.4` | 0.1.3's scenarios plus 4 (`environment-parameter`, `use-case-parameter`, `domain-interface-parameter` pass; `other-crate-trait-parameter` refused); places `kind-suffix` and `interface-shape` 0.2.0; new param `domain-libraries` |
+| `specs/nu-hex/0.4.0` (folded in, not released) | `tm-assets/tastemaker/specs/nu-hex/0.4.0` | places `use-case` 0.1.4 and passes the new required param `domain-libraries`; its scenarios pass `[]` |
+| `rules/no-public-options/0.3.0` | `tm-assets/tastemaker/rules/no-public-options/0.3.0` | 0.2.0's scenarios (the nested public field now a finding) plus `public-function-signatures` (3 findings) and `private-function-signatures` (none); no file excluded |
+| `specs/idiomatic-rust/0.1.17` (folded in, not released) | `tm-assets/tastemaker/specs/idiomatic-rust/0.1.17` | places `no-public-options` 0.3.0 over every file, no exclude (a separate 0.1.18 is refused by `tm check`: a superseded version no lock reads) |
+| `specs/collection/0.1.2`, and `specs/concept/0.2.0` placing it (folded in) | `tm-assets/tastemaker/specs/{collection/0.1.2,concept/0.2.0}` | the interface may import a domain crate's concept types and errors (`<crate>::<concept>::types`): relations' `RelationsItem` names `ryo_table::tables::types::{CellWord, CellKind}` |
+| `idiomatic.ryo` `specs/language/0.5.0` | `tm-assets/crates/ryo/tastemaker/specs/language/0.5.0` | 0.4.18's scenarios with the contracts at `src/inbound/use_cases/{walk,project}` (`use_case.rs`, `use_case_test.rs`; `inbound.rs` declares `use_cases`), the traits `ryo_language::inbound::use_cases::{walk,project}::interface::{WalkUseCase,ProjectUseCase}`, the kit `ryo_language::contract`, the items `ryo_language::FillItem`; three expected lines one down |
+| `idiomatic.ryo` `specs/contract/0.8.0` | `tm-assets/crates/ryo/tastemaker/specs/contract/0.8.0` | 0.7.1's scenarios on `use_case.rs` and the full trait paths |
+| `idiomatic.ryo` `rules/language-depends-on-ryo-only/0.3.0` | `tm-assets/crates/ryo/tastemaker/rules/language-depends-on-ryo-only/0.3.0` | a language depends on `ryo_language` (package `idiomatic-sh-ryo-language`) alone; the benchmark outside dev-dependencies is now reported, which 0.2.0's description said but its query never read (three 0.2.0 scenarios do not hold under build 139's `tm`; all hold here) |
+| `idiomatic.ryo` `rules/language-parts/0.2.0` | `tm-assets/crates/ryo/tastemaker/rules/language-parts/0.2.0` | 0.1.0's scenarios on the walk use case's path |
+
+On the stubs (the regenerated stub workspace laid out under `crates/<layer>/`): the six rules of section 6 and 5d, 0
+findings (`stubs-rules.txt`); `plant-new.sh` (`plants-new.txt`): `no-public-options` 0.3.0 over every source file and
+`use-case-ports` 0.2.0 through the nu-hex placements, 0 findings on the clean stubs (execute's and lint's `E: <Name>Env`,
+project's `F: ryo_table::StoreFactory` admitted), then 5 planted findings, each where planted (two public fields, a public
+return, a public trait method's parameter; a use case's field held as a parameter bounded by `LanguagePort`), the private and
+restricted functions not reported. `stubs-specs.tsv`: 501 findings, no PENDING, CONTRACT or ENTRY row left: the five that
+pointed at sheets are fixed there (`domain-table` lists `store_factory`; relations' collection macros sit in
+`catalog/service.rs` and each relation's in its `item.rs`, `#[macro_export]` still exporting the public one at the root;
+plan's `RuleIdSchemaError` is one enum `{ Blank }`; corpus' `TryFrom<GlobSchema> for Glob` sits in
+`path_globs/schemas.rs` by its listing's `[FILE ..]` tag, its input renamed `GlobSchema` for `schema-name`, and the corpus
+Files paragraph names full paths; relations names the table's types by their concept module for `collection` 0.1.2), and
+two more found on the way (operators' `profile` ledger, M46, is the interface `Profile` on `ProfileService`; the per-relation
+macros). One row is a rule's, not a sheet's: `plugin-schemas` reads a port by its `interface.rs`, and corpus' `path_globs/`
+answers lint's `PathGlobsPort` (SURFACE 28 Nov), so its schemas.rs stands at no port; a nu-hex version admitting an adapter
+crate's own schemas, or `Glob` moving to lint's port, settles it.
+
+Product entries changed with them (sections 1 and 2): the variable `domain-libraries` and each nu-hex placement's
+`domain-libraries = { variable = "domain-libraries" }`. The stub generator (`checks/stub-workspace.py`) gained two notation
+supports: an impl line's `[FILE src/x/y.rs]` tag places the impl in that file, and a `macro` line's path places the
+`macro_rules!` in that module.

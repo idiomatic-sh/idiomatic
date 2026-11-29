@@ -166,7 +166,7 @@ def keys_of(c, sw):
     for mod, name, ty, priv in c.consts:
         if not priv:
             keys.add(f"const {LIB}::{name}: {nty(ty)}")
-    for name, priv in c.macros:
+    for name, priv, *_ in c.macros:
         if not priv:
             keys.add(f"macro {LIB}::{name}")
     for im in c.impls:

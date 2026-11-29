@@ -380,6 +380,15 @@ String)`), `Unknown(UnknownReason)` (was `u8`), `Span(ByteSpan)` (was `(Offset, 
 
 **Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 208 before, 48 after (0 USE CASES, 0 PORTS, 48 FACTORIES). 165 lines are listed private, each with its reason. FACTORIES only: each language's `linked()` (python's `linked_with_settings` and its settings), and the test fixtures that implement the language contract, behind `fixtures` (`fixtures::walk`, `expected`, python's `walk_with_settings` and `fixtures::contracts::*`), as the owner asked (28 Nov: fixtures that implement a use case or port stay public). Each language implements the walk and project use cases privately. Private: each crate's own case harness (`cases`), python's `grown`, `walking` and `configuration::select` helpers (its own tests reach them in the crate).
 
+### 5L. Leaks (LEAK 29 Nov, bead ryo-fmx3.1.13.23.4.134; leaks.md)
+
+Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and `L<n> drop`).
+- languages/python owns `indent-region` and languages/rust owns `mention` (languages/moves.tsv, the six LEAK rows; their item
+  tests in tests.tsv): each relation is filled by that language alone, so the language declares it through
+  `WalkUseCase::named_declarations()` and fills it through `Fillers::named`, and the engine's catalog keeps 78 shared relations.
+  Ruff's `fragments/noqa-ranges.ryoql` and the two Tastemaker rules over macros read them by name as before; their parity
+  cells and cost are held at the gate (gate-outcome.md).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
@@ -500,16 +509,16 @@ the work order do not carry empty files. **My pick:** yes, listed `left-behind` 
 
 ## 11. Not checked
 - Whether `conformance`, `routes`, `numbered` pass at the tip in each language (no Cargo); rust's open conformance item.
-- Which of B133's syntax adapter tests still have a subject (the adapters were rewritten to write the walk's tree).
+- Which of B133's syntax adapter tests still have a subject (the adapters were rewritten to write the walk's tree). FACT 29 Nov: tests-coverage.tsv: 31 tests (149 case rows) in 15 adapter and fake files at f0219b3b3, every one restated in tests.tsv onto the walk's tree. [changed: FACT 29 Nov: was "not settled"]
 - The per-language `walk`-path test counts are by a path grep and approximate.
 - "every relation read at B133 is filled at the tip" was checked by item directory names for eight languages and by the
-  relation names in python's `fills!` (49); manifest relations were excluded by path.
-- Whether the four manifest cases python lost (7dac50ba0e) test behaviour the walk's notes now give.
+  relation names in python's `fills!` (49); manifest relations were excluded by path. FACT 29 Nov: compared per language, build 133's relation items against the tip's (`domain/relations/collections/relations/*` at f0219b3b3 and 2a207464c): the only items 133 has and the tip lacks are `fixtures` (a test directory, all nine) and `syntax_child`/`syntax_tree` (rust, go, html, css, json, markdown, toml), which the tip reads in place from the tree and never fills (`fact_form(SyntaxTree) == FactForm::NodeTable`, relations `catalog/service.rs:204`; perf row 39). Each remaining item is filled: its `item.rs` carries a `fills!` in go 19 of 19, html 8/8, css 6/6, json 7/7, markdown 8/8, toml 7/7, typescript 30/32; python's are listed in its walk's `fills!` (49 names) and rust fills through its `file_view/macros.rs`. [changed: FACT 29 Nov: was "checked by item directory names"]
+- Whether the four manifest cases python lost (7dac50ba0e) test behaviour the walk's notes now give. FACT 29 Nov: yes: the python walk writes notes (`fn notes`, `NamedFile::noted`, `@2a207464c:crates/ryo/languages/python/src/inbound/contracts/walk/fillers.rs:274` to :283) and the tip's item tests read them (`notes_of`, `@2a207464c:crates/ryo/languages/python/src/fixtures/projects.rs:181`); the four (analyzed_source item_test, project_namespace_membership's no-search-scope row, source_dependency's each-import row, the project contract's examined-files row) exist at f4ae3bd802 and are restated on the walk's notes in tests.tsv (added). [changed: FACT 29 Nov: was "not checked"]
 - Asymptote locks that may key on the deleted provider benches; the benchmarks sheet's question. FACT 29 Nov: no lock under `crates/ryo/.asymptote` names a css, json, markdown or toml benchmark at 2a207464c (`git grep -l 'benchmark = "..<language>'`: 0 each). [changed: FACT 29 Nov]
 - Whether python's `settings` dir (43 lines) holds public items (only `settings.rs` was counted). FACT 29 Nov: the dir holds one file, `languages/python/src/settings/constants.rs`, beside `settings.rs` (`git ls-tree` at 2a207464c); its 10 items are all `pub(super) const` (parse configuration identities), so no public item. [changed: FACT 29 Nov]
 - What `ryo_language` must re-export: enumerated on its listing (37 lines, the 80-relation family as one), from the
   names this listing and the nine languages' imports use; whether the nine name anything else of the SDK's 195
-  re-exports was not checked line by line.
+  re-exports was not checked line by line. FACT 29 Nov: checked: of the 324 distinct names the nine languages take through `ryo::languages` at 2a207464c (`git grep -o`), every one is on the language listing, under its 80-relation family line (`<Relation>`, `<Relation>Row`, `<Relation>Column`, api.txt:361), or on domain/tree (`DiagnosticCode`, `DiagnosticMetadata`, `DiagnosticPhase`, `TreeImpact`, tree api.txt:136-179), which a language may import directly (check-graph: languages may import domain). [changed: FACT 29 Nov: was "not checked line by line"]
 - Closed in this revision: `KindSet` is defined on `domain/tree` with the tree it configures (Made 28 Nov); the conformance kit (`Fixtures`,
   `ConfiguredFixture`, `conformance`) has its lines on the language listing.
 - Ledger (review.md section D, "named ... to confirm"): these crate-internal traits are this sheet's, not the sheets the
@@ -520,8 +529,8 @@ the work order do not carry empty files. **My pick:** yes, listed `left-behind` 
 - Same-layer imports (review B10): this sheet's only edge is to `language`, which Appendix A 2 allows; the language
   imports no store (Made 28 Nov, its decision 7).
 - The language spec's "unwritten scaffolds" exclusion (tip line 184): who is held by which placement was read from the
-  comment, not from Tastemaker's own resolution.
+  comment, not from Tastemaker's own resolution. FACT 29 Nov: read: the comment is stale: none of the three placements below it has an `exclude` (tip lines 185-187: `provider-imports` and `language` include `languages/{lang}` for every directory), the workspace `rules-exclude` (line 9) and Cargo.toml name no language, and no `unwritten_languages` test exists (`git grep`, `git log -S` at 2a207464c); so every one of the nine is held by both placements. [changed: FACT 29 Nov: was "read from the comment"]
 - No `tm check`; no compile of any draft line.
 - [ADV] Whether python's and rust's two `capabilities` answers name the same set once the walk's derived list is added
   (not compared item by item; no engine code reads the parse copy's). Calls made through a glob import of `node_table`
-  without the prefix: the 14 missing tree calls are a lower bound.
+  without the prefix: the 14 missing tree calls are a lower bound. FACT 29 Nov: compared through the frozen metadata, which records each walk's answer (`walk.capabilities()`, language `parse/fixtures/frozen.rs:116`): rust's walk answers exactly its parse list (`ExpressionShape`, `NumericLiteral`, `AttributePath`, `languages/rust/tests/frozen/metadata.tsv`); python's walk answers the parse copy's 25 plus 8 (`AnnotationEvaluation`, `BytesLiteral`, `FormatSpecification`, `EmbeddedExpression`, `NumericLiteral`, `TokenLink`, `AttributePath`, `ModuleIdentity`), a superset, and no engine code reads the parse copy (mechanisms.md M42: it goes with the second contract). No language imports `node_table::*`; the one brace import without the prefix, python's `fixtures/model_walk.rs:20`, names six writer calls (`builder`, `enter_node`, `finished`, `leave_node`, `node_property`, `set_syntax_acceptance`), all on domain/tree's listing; so the 14 are the count. [changed: FACT 29 Nov: was "not compared", "a lower bound"]

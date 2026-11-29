@@ -1514,6 +1514,9 @@ Each needs a line before anything is called done: carried by a crate above, repl
 | `execution`: `MetadataUseCase` (24 methods at 133) | replaced by `OperatorsItem` (3.4) |
 | `matching`: `MatchingUseCase` (11 methods) | broken apart: regex and glob comparison into the operators' functions; path globs into `GlobsUseCase` (3.14) |
 | the executor's own traits: `Source` (19), `Provider` (4), `FileFacts`, `Slots`, `ReportSelection`, `TokenOrder` | replaced by 3.4, 3.9 and 3.11; `TokenOrder` has no implementer today |
+| build 133 only: `FileScanUseCase` (the seam's per-file scan) | superseded by application/execute's `ScanUseCase` [changed: PICKS 29 Nov: DECISIONS.md application/execute 11 accepted (owner: sure.); UNKNOWNS.md U-OWN-07] |
+| build 133 only: `TextIds` (the SDK's text ids for a provider) | superseded by domain/symbols' intern (`TextId`) [changed: PICKS 29 Nov: DECISIONS.md application/execute 11 accepted (owner: sure.)] |
+| build 133 only: `PlanCodecPort` (a plan's bytes; a step written to a diagnostic stream; f0219b3b3:crates/ryo/crates/engine/src/outbound/plan_codec/interface.rs) | dropped: plans are prepared once per load in memory, and the cache keeps findings only (outbound/cache 14.4) [changed: PICKS 29 Nov: DECISIONS.md application/execute 11 accepted (owner: sure.)] |
 
 Counts to reconcile: 146 public traits at build 133, 94 on the trunk, 121 on main. The full list, trait by trait, is
 part of the work, not of this draft.

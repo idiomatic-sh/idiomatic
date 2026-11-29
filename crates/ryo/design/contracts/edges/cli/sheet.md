@@ -344,6 +344,14 @@ Owner, 28 Nov: dependency injection "makes testing so much easier"; the store mu
 
 **Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 130 before, 3 after (3 USE CASES, 0 PORTS, 0 FACTORIES). 127 lines are listed private, each with its reason. USE CASES: only `resources::command()` and `resources::run(..)`, which the binary's `main` and the cli spec's contract tests call (plus `pub mod resources`). Every other item is private: the six command modules, `Edge`, `edge_at`, `Outcome`, the output formats, progress, timings and the remedies. No other crate imports ryo_cli (import-directions), and its binary and tests reach them in the crate. Its compositions change as the SDK's do.
 
+### 5L. Leaks (LEAK 29 Nov, bead ryo-fmx3.1.13.23.4.134; leaks.md)
+
+Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and `L<n> drop`).
+- The replay files that read Tastemaker's rules as their queries (`fixtures/replay/rules.rs`, `replay/governing.rs`,
+  `replay/manifests.rs`, `replay/rule_fixtures.rs`) move to the benchmark tool (benchmarks moves.tsv and tests.tsv; their rows
+  here are `left-behind: to benchmarks`); the runner drops their `mod` lines (row 178). Comments name no linter or ecosystem
+  (rows 29, 34, 162, 178, 189).
+
 ## 6. Proof it brings
 
 - **Carried as they are** (path changes only): the unit tests of `outcome` (4), `output` and its parts (22),
@@ -472,7 +480,7 @@ CROSSED: per request
    and shares the list.
    Accepted 29 Nov (owner: accept all picks for now): one language list.
 5. **Where the replay suite lives.** Example: 61 tests in `tests/replay/` that lint through `ryo_sdk::Linter` (111 SDK
-   paths), placed in the command line by the cli spec's `replay-suite` template (the same entry at 0.13.0 not checked):
+   paths), placed in the command line by the cli spec's `replay-suite` template (the same entry at 0.13.0 not checked): FACT 29 Nov: checked: main's `tastemaker/specs/cli/0.13.0/spec.toml:25` (f4ae3bd802) has the same entry, template, file, exclude and count, plus a description.
    ```
    { template = "replay-suite", file = "tests/replay/{suite}.rs", exclude = ["tests/replay/main.rs"], count = { min = 0 }  @2a207464c:tastemaker/specs/cli/0.12.3/spec.toml:24
    ```
@@ -490,6 +498,15 @@ CROSSED: per request
    `_ => Next::Report` arm. My pick: keep `#[non_exhaustive]` (a published SDK type) and the one arm, as at the tip;
    `remedy_test.rs` names every variant known today so a new one shows as `Report` in review.
    Accepted 29 Nov (owner: accept all picks for now): `LintError` stays open (`#[non_exhaustive]`); one catch-all arm; a test names every variant known today.
+7. **The tip's distribution proof (UNKNOWNS.md U11-01).** Example: six tests of `crates/ryo/distribution/target_test.rs`,
+   `proof/contract_test.rs` and `proof/summary_test.rs` prove what main's `tests/smoke.rs` does not (registries have targets
+   and are declared, findings mismatches refused whatever the speed, dependencies isolated, symlinks cannot escape, a summary
+   independent of order). **Recommend: keep it in place until release work (distribution last); it costs nothing at runtime.**
+   Accepted 29 Nov (owner: sure.): kept in place (tests.tsv, the six rows carried) until release work.
+8. **The three cargo smoke tests (UNKNOWNS.md U11-02).** Example: `registries/cargo/smoke_test.rs` is restated onto main's
+   `tests/smoke.rs`, which is `test = false`, so they stop running in the suite. **Recommend: release-only, as the cli spec
+   places it.**
+   Accepted 29 Nov (owner: sure.): release-only.
 
 ## 11. Not checked
 
@@ -499,12 +516,12 @@ CROSSED: per request
   validate's constructor); they appeared while this sheet was being written.
 - Whether Tastemaker passes at the tip (the `edges-apart` finding of section 3 is from reading, not from a run). No test,
   bench or check was run.
-- Tastemaker's and Asymptote's command lines against the cli spec (decision 3 assumes they follow it; not read).
+- Tastemaker's and Asymptote's command lines against the cli spec (decision 3 assumes they follow it; not read). FACT 29 Nov: read: all three products' `tastemaker.toml` hold their command line to the same spec, `{ spec = "idiomatic.arch/cli", include = ["cli"] }` (asymptote line 32, ryo line 115, tastemaker line 34 at 2a207464c, each with its own library, product and `writes`); decision 3 was accepted as "keep the surface, no new spec version", so neither command line changes. [changed: FACT 29 Nov: was "not read"]
 - The four `.asymptote/operations/*.lock` files that name `query/run` or `operator/list`: not opened. FACT 29 Nov: opened at 2a207464c: each is a `[[perf]]` lock record of the `performance` tool, `benchmark = "query/run"` (2e893bfb.., febd5e64..) or `"operator/list"` (c7bc9615.., cc3a903d..), measure `cpu-ms` (e.g. `best = 1.899` for query/run): bench ratchets that go with those benches. [changed: FACT 29 Nov]
-- `build.rs` in detail (only its doc comments): how its generated text changes for decision 4.
+- `build.rs` in detail (only its doc comments): how its generated text changes for decision 4. FACT 29 Nov: read (164 lines at 2a207464c): it writes `src/languages.rs` from four text constants, `HEAD` (`linked`, `linked_connections`, the start of `connections`), `TAIL` (the start of `linked_sdk`), `SDK_TAIL` (the start of `skipped`) and `END`, with three lines per language between them (a `handles!` push into `connections`, an SDK `Language` push into `linked_sdk`, a `skips!` extend into `skipped`). Under decision 4 `TAIL`, `SDK_TAIL` and two of the three per-language lines go: `connections()` builds `ryo_language::Languages`, `linked()` is the one test support, the skips are read from each connection's walk engine, and the imports name `ryo_language`, not `ryo_core`. [changed: FACT 29 Nov: was "only its doc comments"]
 - `timings.rs`, `output/pager.rs`, `output/progress.rs` bodies: read only for what they import (tracing, indicatif;
   no Ryo crate).
-- The replay suite's 61 tests one by one: counted, and their crate paths counted, not read.
+- The replay suite's 61 tests one by one: counted, and their crate paths counted, not read. FACT 29 Nov: the 61 are `#[test]` of `crates/ryo/cli/tests/replay/*.rs` (60) and `tests/fixtures/replay/spans.rs` (1) at 2a207464c; each has one row in edges/cli/tests.tsv: 57 carried and 3 restated (tests-coverage.tsv), and the fixture's `composed_span_witness_checks_both_boundaries_and_nonempty_extent` restated (tests.tsv:95; tests-coverage.py skips `tests/fixtures/`). [changed: FACT 29 Nov: was "not read"]
 - Whether `ryo_store::Stores` implements `ryo_table::Tables` as `LintParts` needs: the store sheet's claim; UNPROVEN
   until the table spike passes. ADV: the store's `Store` is not `Send` by design (store review S4); lint's adversarial
   review dropped the `Send` bound, so the composition type-checks on paper; not compiled.

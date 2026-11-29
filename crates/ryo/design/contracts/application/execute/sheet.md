@@ -643,7 +643,7 @@ impl<E: ScanEnv> ScanUseCaseImpl<E> { pub fn new(screen: E::Screen, run: E::Run,
 
 | Proof | Source | Fate |
 |---|---|---|
-| 149 boundary-contract tests through `run_file` | main `execution/tests/boundary_contract/**` (162 files) | **restated**, by group, against `scan`. They build main's `PreparedExecutionProgram`, `FileRunInput` and `FactsWorker`, which go; what they assert (rule order, intents, delivery, partiality, refusal order, shared walk, union rows) is behaviour this crate keeps. How many port is not checked (section 11) |
+| 149 boundary-contract tests through `run_file` | main `execution/tests/boundary_contract/**` (162 files) | **restated**, by group, against `scan`. They build main's `PreparedExecutionProgram`, `FileRunInput` and `FactsWorker`, which go; what they assert (rule order, intents, delivery, partiality, refusal order, shared walk, union rows) is behaviour this crate keeps. How many port is not checked (section 11) FACT 29 Nov: all 149 have a row (99 here; see section 11). [changed: FACT 29 Nov: was "by group"] |
 | 54 execution use-case tests, 1 scenario | main `execution/src/inbound/use_cases/execution/**` | [changed: CONSIST 28 Nov: read one by one] 3 here (the empty request, `capability`, `dispatch`); 48 prove an operator's meaning and go to domain/operators; `edge_columns`, `errored_rule` to inbound/lint; `project_input` to project |
 | 13 file-analysis tests | main `core/src/application/file_analysis/service_test*` | split: `visit`, `capture`, `failure`, `recovery`, `resident` restated against `scan`; `gating` to screen, `replay` to cache, `manifest` to project |
 | 4 file-pass case tests (19 labelled cases) | main `execution_runtime/.../file_pass/service_test/{counters, demand, lifetimes, roots}` | **restated**: `demand` (a relation no running rule reads is not asked for) and `lifetimes` (rows released after their last reader) are the two properties this crate must keep |
@@ -671,7 +671,7 @@ A fixture language fills one relation of N rows through `&mut dyn TableFill`, by
 program holds two rules:
 - (1) a `select` whose predicate reads two columns of that relation in place, its output gathered by the store;
 - (2) an antijoin of that relation with a computed table on a key column. This is the table spike C's keyed read, where
-  `column_into` copied 2,007,200 cells on dagster; now it reads by cursor. [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M6): it copies its keys with `column_into` into the store's spare as build 139 does; the test counts that one copy (N key cells) and no other]
+  `column_into` copied 2,007,200 cells on dagster; now it reads by cursor. [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M6): it copies its keys with `column_into` into the store's spare as build 139 does; the test counts that one copy (N key cells) and no other] [changed: REMOVED 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"; mechanisms.md M6 REMOVED): no copy: the keys are read through the store's `Copy` cursor; the test counts no copied cell]
 The scheduler fixture runs one worker on the test's thread. The table fixtures' `CountingAllocator` is the binary's
 `#[global_allocator]`.
 
@@ -861,6 +861,26 @@ CROSSED: per file
    the `PlanInputs::fill` the operators listing's own comment on `run` already names but does not list.
    Accepted 29 Nov (owner: accept all picks for now): one memory pool per worker, lent back and forth between running a rule and filling facts.
 9. The scan use case holds the screen and the run as type parameters, against Tastemaker's `use-case-ports` (a use case holds each collaborator as `Arc<dyn ..Port>`). Settled 28 Nov (DI, bead .114): **generic ports, per PATTERN.md** (rule 3: collaborators injected at `new` as generic parameters; this one, holding screen's service, takes one environment `ScanUseCaseImpl<E: ScanEnv>` with the store factory in it). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112), and perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it. [changed: CONSIST 28 Nov: numbered here so every decision has one number, DECISIONS.md]
+10. **Build 133's `WorkNotice` and work allowance (UNKNOWNS.md U-OWN-05).** Example: build 133 told a rule when its work in a
+   file passed a budget; neither main nor the tip has the code, so this sheet dropped it without asking. Why: the memory
+   budget (`MemoryPort`) and the per-file counts (decision 7) cover the need today. **Recommend: no; a later feature.**
+   Accepted 29 Nov (owner: sure.): not brought back; recorded as a later feature (section 11).
+11. **Three build 133 contracts with no fate (UNKNOWNS.md U-OWN-07).** Example: `FileScanUseCase` (the seam's per-file scan),
+   `TextIds` (the SDK's text ids for a provider) and `PlanCodecPort` (a plan's bytes; a step written to a diagnostic stream)
+   exist only at f0219b3b3. **Recommend: `FileScanUseCase` superseded by this crate's `ScanUseCase`, `TextIds` by
+   domain/symbols' intern (`TextId`), `PlanCodecPort` dropped (plans are prepared once per load in memory; the cache keeps
+   findings only, outbound/cache 14.4).**
+   Accepted 29 Nov (owner: sure.): as recommended; each fate is a row of PLAN.md section 4 (ledger.tsv holds main's and the tip's traits only, check-ledger.py).
+12. **Build 133 scenarios of the restored files (UNKNOWNS.md U11-06).** Example: 16 of build 133's scan scenarios and 8 of its
+   load scenarios are not carried (application/execute moves.tsv:26, domain/programs moves.tsv:14, :43). Why: a behaviour
+   that still exists keeps its proof. **Recommend: restate the ones whose behaviour still exists; leave the allowance,
+   statistics, pack-identity and cached-pack scenarios at build 133.**
+   Accepted 29 Nov (owner: sure.): restated: as-of (3), group-max, group-ordinal and follow as domain/operators' operator tests; written rows made once, keyed fills (2), the field test, the empty-by-keys join, a key asked twice and the own tree's embedded elements as this crate's scan scenarios; the rule set, the keyless join, 65 columns and a fixed name stated twice as domain/programs' load scenarios (17 rows); the allowance (3), statistics (2), pack-of-another-engine and cached-pack scenarios stay at f0219b3b3.
+13. **Host text cells (dataflow.md D15).** Example: `ScanScratch::parts().symbols` was `&Dictionary`, so lint could not intern
+   a host row's text into the worker's layer while making the request's host tables in `scratch.store()`. Why: build 139's
+   `bind_tables` interns host text into the worker's run (`run.sym`, check_session/hosted.rs:111-114). Options: (a)
+   `ScratchParts.symbols: &mut Dictionary`; (b) lint interns every host word before the load. **Recommend: (a), build 139's way.**
+   Accepted 29 Nov (owner: sure.): (a): `ScratchParts { store: &mut S, symbols: &mut Dictionary }` (api.txt).
 
 ## 11. Not checked
 
@@ -876,13 +896,13 @@ CROSSED: per file
   declarations, which the programs sheet assumes and does not prove. How lint maps an ordinal back to (request, rule,
   slot) is not checked.
 - **The 149 boundary-contract tests:** counted, not read one by one; how many can be restated against `scan` is not known.
-  The 54 use-case tests were read one by one and placed by what they prove [changed: CONSIST 28 Nov]. The 22 scenarios of 133 were read by title only.
+  The 54 use-case tests were read one by one and placed by what they prove [changed: CONSIST 28 Nov]. The 22 scenarios of 133 were read by title only. FACT 29 Nov: every one of main's 149 boundary-contract tests (61 files under `@f4ae3bd802:crates/ryo/crates/execution/tests/boundary_contract/`, `#[test]` counted per file) now has one tests.tsv row: 99 here, 38 application/project, 10 domain/plan, 2 domain/programs, all restated; the 11 of `project_phase/{cutting,rewrites,lineage}` had none and were added (plan 10, project 1). checks/tests-coverage.py enumerates only the tip and restored files, so these were matched by a per-file count. Build 133's 22 scan scenarios: 6 restated here, 16 stay at f0219b3b3 (tests-coverage.tsv "not restored"). [changed: FACT 29 Nov: was "counted, not read one by one"]
 - **The middle of `visit`** (`:1130-1374`: provider facts and words, the content screen with `populate`, the lazy fills,
   partial coverage, named tables, operator columns) was read in outline, not line by line; how much of it is screen's against
-  this crate's is decided by the screen sheet and not verified here.
+  this crate's is decided by the screen sheet and not verified here. FACT 29 Nov: the work orders give every line of the range one owner (checks/coverage.py): `check_session.rs` 1009-1178 and 1184-1645 go to this crate's `scan/use_case.rs`, only 1179-1183 (the `Demand` handed to `populate`) to the screen's `types.rs`; inside the range the screen is reached by calls only (`contents.excludes` at `@2a207464c:crates/ryo/crates/executor/src/check_session.rs:1175`, `screen.exclude` at :1286), with the fill between them at :1223 (`packet.fill_numbered`), the order mechanisms.md M15 keeps. [changed: FACT 29 Nov: was "not verified here"]
 - **Hosted tables keyed by `File` cells** are numbered per worker today through `run.paths` (`batch.rs:623-637`); the draft
   has the caller make them once per worker and request through `ScanScratch::store`. Whether a File cell's number is the same
-  in every worker (the run's `FileId`, assigned by lint) is assumed, not checked.
+  in every worker (the run's `FileId`, assigned by lint) is assumed, not checked. FACT 29 Nov: it is: a hosted File cell is numbered by its path's place in `run.paths` (`@2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:628` to :633), and every worker's run shares that one list (`local.run.paths = Arc::clone(paths)`, `@2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:148`, and :84), the session's sources in order (`@2a207464c:crates/ryo/crates/executor/src/check_session.rs:896`). So a File cell's number is the same in every worker. [changed: FACT 29 Nov: was "assumed, not checked"]
 - **[ADV] `open` per worker for all languages.** The tip dispatches per language (`dispatch` and its shards run once per
   reader) with a fresh `Run` and pool share per shard; the draft opens one scratch per worker over every language, which
   lint's sheet already assumes ("`ScanUseCase::open` once"). Whether one worker scanning files of mixed languages costs
@@ -900,5 +920,5 @@ CROSSED: per file
   report); no type of this listing is defined twice. The revision added no quote.
 - **Tastemaker** entries for the new crate (`crate-execute`, `nu-hex-execute`, a `fact-reads-through-lookup` like main's lines
   73-74) are not drafted here; the stale tip line 71 is reported, not fixed.
-- **133's `WorkNotice` and work allowance**: dropped because no code exists on main or the tip; whether the owner wants it back
-  is not asked.
+- **133's `WorkNotice` and work allowance**: dropped because no code exists on main or the tip. [changed: PICKS 29 Nov:
+  decision 10, accepted 29 Nov (owner: sure.): not brought back; a later feature, measured on its own when it comes]

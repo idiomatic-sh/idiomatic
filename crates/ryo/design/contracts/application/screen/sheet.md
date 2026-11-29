@@ -506,10 +506,15 @@ reads the filled relation in place, by cursor (`TableRead::column`, `ColumnRead:
   Execute's per-file view keeps each filled table in a slot that never moves once filled (one slot per relation, set once), so a reader
   of an earlier relation stays valid while a later fill writes the store.
 - What the screen now decodes itself: a Node cell is the file's raw cell (a foreign node still makes the relation `Facts::Unknown`, decided
-  at fill); a Symbol cell is a `TextId` of the worker's layer, which layers on `Screens::symbols()`, so no re-intern is needed (inferred).
+  at fill); a Symbol cell is a `TextId` of the worker's layer, which layers on `Screens::symbols()`, so no re-intern is needed (inferred). MOOT 29 Nov: mechanisms.md M12, M14 and M16 reverted it: the screen is prepared per worker with its words in the worker's own dictionary, and its columns are copied as build 139 copies them, closed terms interned on the copy (`@2a207464c:crates/ryo/crates/executor/src/reader_run/packet.rs:355-392`), so no layer over `Screens::symbols()` is read. [changed: MOOT 29 Nov]
 - Enforced by: the shape (`Reader<'r>: TableRead + Copy`), the api.txt gate, Tastemaker `no-cell-copies` (tm-entries.md section 6:
   no `Vec<CellWord>` here), and the contract case `a_screened_relation_is_read_in_place` (section 6). UNPROVEN until built: the
   witness evaluator reading in place against the tip's copied `WitnessTables` is not measured; the gate (gate-nocopy.md) decides.
+
+### 5L. Leaks (LEAK 29 Nov, bead ryo-fmx3.1.13.23.4.134; leaks.md)
+
+Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and `L<n> drop`).
+- Which relations the engine reads from the tree itself is the catalog's answer (`Catalog::tree_reading`, domain/relations 5L), never a match on the relation's name: moves.tsv rows 37, 46 and 78 (the callers in pair_skip.rs and pair_summary.rs ask `nodes`/`edges`) carry the rewrite, each row's note giving the lines as the builder writes them.
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
@@ -567,7 +572,7 @@ project-layout and permission witnesses: the screen side is here, the rows come 
 - **The lint images** (`vec`, `vec_ts`, `vec_rust`, `tm`; `crates/ryo/crates/executor/benches/lint_image`) run
   the screen end to end through the SDK and name nothing here. The "switched off" figures (+30% CPU on fastapi and
   dagster, +14% on the check; screening 9 to 13% of CPU) are recorded in `discovery-inputs/review-performance.md:24`;
-  how the screen was switched off for them is not checked.
+  how the screen was switched off for them is not checked. FACT 29 Nov: by the probe branch's env switch, not a build switch (section 11).
 - **Counters.** The driver's `Clock` (`screen`, `bound_proofs`, `bulk_screen_files`, `exact_inputs`, `skipped`,
   `certified`, `literal_positions`, `requirement_programs`) is printed as one `CHECK_SESSION` line
   (`CS/replay.rs:278`) and read by scripts in the evidence repository (`build/redo-lowering/scripts/pay-screen.sh`,
@@ -669,15 +674,15 @@ CROSSED: per file
   hand one at a time, except the evidence-repository script names in section 8, which were found by `grep -l` only.
 - The bodies of `pair_summary/exact.rs` (1,061 lines), `pair_checks.rs` lines 400-1160 (the witness evaluator) and
   `Builder::step` were not read line by line. So whether every `Need` and `Domain` variant can be driven by
-  operators' `Gate`/`StepSummary` plus the node's call and inputs (decision 1, option c [ADV]) is a claim, not a finding.
+  operators' `Gate`/`StepSummary` plus the node's call and inputs (decision 1, option c [ADV]) is a claim, not a finding. FACT 29 Nov: `Builder::step` read arm by arm (`@2a207464c:crates/ryo/crates/executor/src/pair_summary.rs:1335` to :1622): every arm reads only the step itself (its arguments, and `conjuncts`, which `conjuncts(step)` derives from the step, :1681), its inputs' summaries, and for two arms the input steps (`Antijoin`'s `rejected_filter(j, steps, ..)` :1440, `Axis`'s `steps[a.relation.0]` a native child base :1497); the language-aware parts (`native`, `CHILD`, `regex`, `symbol`, `syntax_symbols`) are the screen's. So option (c) holds: `Gate`/`StepSummary` for the pass-through arms, `PreparedProgram::call` and `inputs` (the node's and its inputs') for `Select`, `Capture`, `Axis`, `SourceMatches`, `GroupCount`, `Rows`; `Need` and `Domain` are made there and read only by the screen's own `exact.rs` and `pair_checks.rs` (mechanisms.md M39). [changed: FACT 29 Nov: was "a claim, not a finding"]
 - [ADV] Not shown: how a rule's cut steps (`Crossing.step: StepNumber`, plan api.txt:59) map to `PlanNodeId`s of
   `Programs::plan()`, and whether `Crossing.nodes` carries the file-local origin steps the tip reads as
-  `Partition.domains`/`reach` (`CS/pairs.rs:406-416`); both are needs on plan/programs (adversarial-review.md).
+  `Partition.domains`/`reach` (`CS/pairs.rs:406-416`); both are needs on plan/programs (adversarial-review.md). FACT 29 Nov: see domain/operators/sheet.md section 11 (U-STEP): a rule's `StepNumber` is not its merged node: build 139 maps each program step to the worker's merged plan through `Bound.slots` (`check_session/shared.rs:43-52`), an equal step of two rules sharing one slot; the screen, prepared per worker at `open` (M14), takes that map there.
 - [ADV] Not measured: `any_word` against the tip's `any_symbol`, and one witness program per language against the tip's
   one per admitted set (`Retained::merged`); per-file work stays bounded by the active pairs' `selected` mask.
 - The perf rows are quoted from `perf-gains.tsv`; no measurement was taken. Whether sharing one `Screens` across
   workers keeps the tip's speed (the per-worker `SymbolMatches` cache becomes per worker over shared symbols) is
-  not measured.
+  not measured. MOOT 29 Nov: mechanisms.md M14 reverted the shared `Screens`: each worker prepares its own at `open`, as build 139 does, so there is no sharing to measure. [changed: MOOT 29 Nov]
 - Settled since the first draft: the programs sheet lends `Programs::plan()` and `Programs::cut(RuleOrdinal)`, and
   the key is operators' `RuleOrdinal`; `ryo_language::SourceWords` is on the language listing. `FunctionsItem` for the
   operators sheet is still a name from Appendix A, not checked against that listing.
@@ -686,11 +691,11 @@ CROSSED: per file
   if one load has one set of host declarations, which the programs sheet assumes and does not prove (execute sheet 11
   says the same).
 - `reader_run/packet.rs` (689 lines, 4 tests) was placed with execute (it is the file's fact packet; the screen uses
-  only `has_rows`, `any_symbol`, `columns`); not read in full.
+  only `has_rows`, `any_symbol`, `columns`); not read in full. FACT 29 Nov: confirmed by every `packet.` call in the screen's 16 tip files (`check_session/pairs.rs`, `pair_summary*`, `pair_checks*`, `pair_skip.rs`): `has_rows`, `any_symbol`, `columns`, once each; `Packet`'s other public calls (`fill_numbered`, `fill_into`, `table`, `operator_columns`, `view`, `partial`, `@2a207464c:crates/ryo/crates/executor/src/reader_run/packet.rs:153-421`) are execute's per-file fill. [changed: FACT 29 Nov: was "not read in full"]
 - Lines with tests of the main precursors were not counted; whether anything on main reads `PresenceMask` through a
-  path `git grep "\bpresence\b"` cannot see (a macro) is not checked.
-- How the "+30% switched off" figure was produced, and whether a build switch exists for it, is not checked.
+  path `git grep "\bpresence\b"` cannot see (a macro) is not checked. FACT 29 Nov: no macro hides one: no file naming `presence` at f4ae3bd802 has a `macro_rules`, and `crates/ryo` uses no `paste!` (`git grep`); `PresenceMask`'s only reader is the test `conformance_emptied/test.rs:89-121` (each operator's presence rests on its kernel), carried in domain/operators/tests.tsv:223. `execution_domain/src/domain/operator/contract/` is 1,677 lines with tests, 199 of them in tests. [changed: FACT 29 Nov: was "not counted", "not checked"]
+- How the "+30% switched off" figure was produced, and whether a build switch exists for it, is not checked. FACT 29 Nov: produced on the never-merged probe branch `claude/s2-simplify-probe` (e9dcfa059; its commits 4759a077ba and 76467a9996 add the env switches `RYO_PROBE_NO_SCREEN` and `RYO_PROBE_NO_WITNESSES`), 7 interleaved pairs, arm "no witnesses at all": fastapi +29.9%, dagster +30.3%, the Tastemaker check +14.3% (`build/codex/typescript/INBOX.md:5766-5777` in the evidence repository). Build 139 has no such switch (`git grep RYO_PROBE 2a207464c`: none). [changed: FACT 29 Nov: was "not checked"]
 - No `tm check` was run on a skeleton; whether `Option<&[Symbol]>` and the bare `bool` fields of `Completeness` and
   `Offered` pass the nominal-type rules is not checked.
 - The four missing tree reads (section 9) were found by `grep -o 'node_table::[a-z_]+'` over the screening files;
-  calls through other paths were not looked for.
+  calls through other paths were not looked for. FACT 29 Nov: looked for: in the screen's tip files (its moves.tsv sources) every tree call is a `node_table::` free function (method calls on `t`, `tree`, `table` reach no `NodeTable`): `ids_of_kind` 8, `parent_of` 5, `element_count` 4, `children_of` 4, `ids_of_field` 3, `decoded_of` 2, `kinds_present`, `embedded_segments`, and `starts`/`ends` in `@2a207464c:crates/ryo/crates/executor/src/first.rs`; `builder`, `enter_node`, `leave_node`, `finished` are in the test `projection_keeps_codes_outside_the_dense_prefix`. All are on `TreeRead`. [changed: FACT 29 Nov: was "not looked for"]

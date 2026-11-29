@@ -97,6 +97,7 @@ pub use ryo::linter::ColumnName = ryo_table::ColumnName  [changed: replaces the 
 pub use ryo::linter::ExecutablePermission = ryo_corpus::ExecutablePermission  [changed: the tip SDK's own copy goes; corpus' (the same four variants; lint's `CaseSource` carries it); was written `ryo_lint::ExecutablePermission`, which no listing defines (review B1)]
 pub use ryo::linter::FilePath = ryo_language::FilePath  [changed: the tip's `ryo::linter::RelativePath`; the lint listing maps it to the language's `FilePath`; was written `ryo_lint::RelativePath`, which no listing defines (review B1)]
 pub use ryo::linter::Glob = ryo_corpus::Glob  [changed: moved from the SDK's lint types; its `TryFrom<&str>` and refusal move with it (sheet decision 5)]
+pub use ryo::linter::GlobSchema = ryo_corpus::GlobSchema  [changed: DATAFLOW 29 Nov: D10: `Glob`'s `TryFrom` input, for a user that depends on the SDK alone]
 pub use ryo::linter::PathGlobsError = ryo_corpus::PathGlobsError  [changed: TM 28 Nov schema-confined: was `ryo::linter::GlobSchemaError = ryo_corpus::GlobSchemaError`; changed: moved from the SDK's lint schemas; added to the corpus listing in the review round (sheet decision 5)]
 pub use ryo::linter::MemoryBytes = ryo_lint::MemoryBytes  [new: TM 28 Nov no-bare-integers: what `RunError::MemoryBudgetExceeded` counts in]
 pub use ryo::linter::FileSize = ryo_corpus::FileSize  [new: TM 28 Nov no-bare-integers: what `RunError::TooLarge` counts in]
@@ -112,6 +113,7 @@ pub use ryo::linter::ProjectSearchScope = ryo_language::ProjectSearchScope  [cha
 pub use ryo::linter::ProviderFault = ryo_execute::ProviderFault  [changed: replaces the SDK's `ProviderCode` (the same four variants; lint listing)]
 pub use ryo::linter::RuleId = ryo_plan::RuleId  [changed: moved from the SDK's lint types; its `TryFrom<&str>` refusing blank text moves with it (sheet decision 5)]
 pub use ryo::linter::RuleIdSchemaError = ryo_plan::RuleIdSchemaError  [changed: moved from the SDK's lint schemas; added to the plan listing in the review round (sheet decision 5)]
+pub use ryo::linter::WrittenText = ryo_plan::WrittenText  [changed: DATAFLOW 29 Nov: D10: a pinned user depends on the SDK alone and makes a `RuleId` through `TryFrom<WrittenText>`]
 pub use ryo::linter::print_measurement = ryo_lint::print_measurement  [changed: the tip's `ryo::linter::print_measurement`, defined in the SDK's session (`lint/session.rs`); defined in inbound/lint, which counts what it prints; the second path `ryo::linter::lint::session::print_measurement` goes]
 pub use ryo::languages::LanguageConnection = ryo_language::LanguageConnection  [changed: replaces the SDK's `Language` (a language's `linked()` returns it; outbound/language listing)]
 pub use ryo::languages::LanguageName = ryo_relations::LanguageName  [changed: ADV: the SDK's `LanguageName`, one definition on the relations listing (relations api.txt:190), not outbound/language's]
@@ -147,6 +149,7 @@ pub use ryo::query::RelationName = ryo_relations::RelationName  [changed: the SD
 pub use ryo::query::RowCount = ryo_table::RowCount  [changed: replaces the SDK's `run::types::RowCount(pub u64)`; UNPROVEN]
 pub use ryo::query::RowLimit = ryo_lint::RowLimit  [changed: replaces the SDK's `run::types::RowLimit(pub u64)` with lint's `RowLimit(pub usize)`, which `query run` hands to `LintUseCase::rows`; the SDK's `query::DEFAULT_LIMIT` is `RowLimit::DEFAULT` (20), defined once by lint (review B8)]
 pub use ryo::query::RyoQlQuery = ryo_ryoql::RyoQlQuery  [changed: the SDK's newtype over values' `QueryBundle`; one type, defined in ryoql under the name users write, with `TryFrom<&str>` and `with_modules` (sheet decision 5)]
+pub use ryo::query::QueryText = ryo_ryoql::QueryText  [changed: DATAFLOW 29 Nov: D10: `RyoQlQuery`'s `TryFrom` input, for a user that depends on the SDK alone]
 pub use ryo::query::StepCount = ryo_operators::StepCount  [changed: moved from the SDK's validate types (plan listing); width `u64` (review B3)]
 pub use ryo::query::ValidateError = ryo_validate::ValidateError  [changed: the SDK's 7-variant mirror of ryoql's `CheckError` goes; validate's `{ Refused, Uncompilable, UnknownKind }` (its listing; sheet decision 1)]
 pub use ryo::query::ValidateReport = ryo_validate::ValidateReport  [changed: the SDK's copy goes; validate's (its listing)]
@@ -187,6 +190,7 @@ pub use ryo::query::ValidateRequest = ryo_validate::ValidateRequest  [changed: t
 #                                                                                                             outbound/scheduler (held as `Arc<dyn SchedulerPort>`)
 
 # NO LONGER PUBLIC
+pub use ryo::languages::ElementSets  -- PICKS 29 Nov: DECISIONS.md domain/tree 6 accepted (owner: sure.): carried private in domain/tree beside `KindSet`; no SDK user reads it (the tip's sdk api.txt:88)
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 # DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the describe capability goes, these lines with it:
 pub fn ryo::query::describe() -> Result<ryo::query::DescribeReport, ryo::query::DescribeError>  -- dropped: "crate? delete both."

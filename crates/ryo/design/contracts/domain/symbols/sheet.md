@@ -522,15 +522,15 @@ CROSSED: per cell
 - How the tip runs file workers: one `Run` per check session (`pub run: Run` in `World`,
   `X/check_session.rs:845`); whether per-file work is spread over several `Run`s, and so whether "every worker
   prepares every program again (1.637 s against 0.351 s)" (plan §8.2) describes the tip, was not traced. The figure
-  is the plan's, not re-measured.
+  is the plan's, not re-measured. FACT 29 Nov: traced: per-file work is spread over one `Run` per worker: each shard makes its own `World` (seeded by `declare_words`) and `ReaderState` and runs `visit` over its files (`@2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:137-165`), and `visit` binds every program it needs (`@2a207464c:crates/ryo/crates/executor/src/check_session.rs:951-991`), so every worker prepares every program again, as plan section 8.2 says; mechanisms.md M8 keeps that, and the 1.637 against 0.351 s is a parked prototype's (M8). [changed: FACT 29 Nov: was "not traced"]
 - Whether anything on the tip still compares main's `Name` by hash; whether `check_spellings` survives. FACT 29 Nov: `check_spellings` survives only inside `execution_domain/src/domain/spelling/` (service and test; `git grep -lw` at 2a207464c), which is left behind (domain/programs work order; owner question UNKNOWNS.md U-OWN-03). [changed: FACT 29 Nov]
 - The caller counts in section 3 are `git grep` line counts, not call graphs; `.texts` is not separated from other
   structs' fields named `texts`.
 - Perf rows 13, 21, 22, 39 are quoted from the plan and `perf-history.md`; no measurement was taken. The cost of
-  `find` against the base then the layer (two probes for a new word) against one probe today is not measured.
+  `find` against the base then the layer (two probes for a new word) against one probe today is not measured. MOOT 29 Nov: mechanisms.md M12 and M13 reverted the frozen base with a layer: each worker's dictionary is seeded, and lent columns translate through the word cache, as build 139 does; no base-then-layer probe exists. [changed: MOOT 29 Nov]
 - Option B's claim "no copy" assumes the frozen base is never rebuilt mid-run; the tip's `base_changed` exists because
   a language's base can change between files (per language). With several languages in one run the frozen dictionary
-  must hold every language's fixed names before freezing; whether all are known at load is not checked.
+  must hold every language's fixed names before freezing; whether all are known at load is not checked. MOOT 29 Nov: mechanisms.md M12: no frozen base; each worker's dictionary is seeded per worker as build 139 seeds it. [changed: MOOT 29 Nov]
 - Lines without tests for the concept were not counted (its code is scattered inside `finish.rs`, 4,388 lines).
 - No `tm check` was run on a skeleton of the draft. (The nominal-type rules' objection to a bare `Option` no longer
   arises: `find` answers `TextLookup`, OWNER 28 Nov.)
@@ -540,7 +540,7 @@ CROSSED: per cell
   about lint naming `SymbolsUseCase` is dropped; lint names `DictionaryUseCase`, shared vocabulary N4; `Lookup` since DOMAIN 28 Nov.)
 - Row 13's "no copy" assumes every language's fixed names are known before the dictionary is frozen. They are known at
   load in the draft (each `LanguageConnection` is linked at the edge's start and its walk's `vocabulary().fixed` is
-  read when rules load), but the tip's `base_changed` exists because a base can change between files; not traced.
+  read when rules load), but the tip's `base_changed` exists because a base can change between files; not traced. MOOT 29 Nov: mechanisms.md M12: no frozen dictionary; the fixed names seed each worker's dictionary at its visit, as build 139's `declare_words` does. [changed: MOOT 29 Nov]
 - **[adv]** Not measured: decision 3 (A)'s per-occurrence probe of the worker's table against today's per-file table
   plus one `Run::sym` per distinct word; the two-table lookup against today's one probe. Not traced: whether a closed
   shard's own new texts (its `Run` is `Run::default()` plus `install`, `closed_workers.rs:260,267`, and is dropped at

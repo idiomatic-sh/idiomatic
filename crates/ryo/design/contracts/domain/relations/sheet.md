@@ -499,6 +499,30 @@ this crate's own `RelationsItem`). The seal's compile-fail test (section 6) sits
 
 **Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 431 before, 385 after (328 USE CASES, 33 PORTS, 24 FACTORIES). 52 lines are listed private, each with its reason. USE CASES: the four interfaces (`Catalog`, `Description`, `Terms`, `Cells`), the 80-relation family (each relation's item, row and column, which `Column` names and the languages fill), and `each_relation!`, which a language expands. PORTS: `RelationsItem`, `Term`, `RowWriter` and `Rows`, the contracts the items and the languages implement, with all they name. FACTORIES: the four unit services. Private: the catalog's 19 name constants, `DIAGNOSTIC_BASE`, `CROSS_FILE`, `CROSS_PLACE` and five internal collection macros. [changed: CONSIST 28 Nov: now 388 public lines: the column enum's `Clone` and `Copy` impls listed (the listing-diff check found the stub derived them)]
 
+### 5L. Leaks (LEAK 29 Nov, bead ryo-fmx3.1.13.23.4.134; leaks.md)
+
+Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and `L<n> drop`).
+- **The catalog holds 78 relations, not 80.** `indent-region` (filled by python alone) and `mention` (filled by rust alone; every
+  other language answers that the construct is not in it) leave for languages/python and languages/rust, which declare them
+  through the contract's path for a language's own relation (`WalkUseCase::named_declarations()`, `Fillers::named`, outbound/language
+  sheet 5L). moves.tsv rows 245-247 and 281-283 are `left-behind: to languages/<lang>`; rows 43, 55, 56 and 82 drop their arms
+  and mod lines; the item tests move to languages/tests.tsv. Gate: the Ruff and Tastemaker rules that read them keep their
+  answers and their cost through the named path is measured (gate-outcome.md). Fallback if that costs more than the bar: both
+  stay, renamed and described in logical words, with two allowlist rows of leaks.py scoped to this crate.
+- **`Catalog::tree_reading(relation) -> TreeReading` (new)**: `Nodes`, `Edges`, `Places`, `TokenLinks`, `Filled`, declared by each
+  item. screen, operators and plan decide which relations the engine reads from the tree itself through it, never by matching
+  a relation's name (the tip's string matches in pair_summary.rs, exact.rs, first.rs, finish.rs, kind_check/service.rs).
+- Column docs say each column once in logical words (rows 40, 293); the doc examples and the value-kind doc name no language
+  (rows 59, 76); `summary()` texts go with describe, so the interpreted-language wording in them is not carried (rows 115, 227).
+
+### 5T2. Tastemaker on the stubs (TM 29 Nov, bead ryo-fmx3.1.13.23.4.138; tm-assets/proof/stubs-specs.tsv)
+
+- The collection macros (`each_relation!` and the five private ones) are listed at `catalog::service`, where PATTERN.md section 2
+  puts a concept's macros (`root-declares`); `#[macro_export]` still exports `each_relation!` at the root. Each relation's
+  declaration macro is listed at its `item.rs`, where the tip's `crate::<relation>!(crate::relation_row)` call sits.
+- `RelationsItem` names the table's `ryo_table::tables::types::{CellWord, CellKind}`, its concept module, which `collection` 0.1.2's
+  interface allowlist admits for a domain crate (0.1.1 refused the flat root name).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
@@ -557,7 +581,7 @@ derived table for a keyed fill and pass columns and keys down to the language). 
 8abefc84de (`SIZE`, `KEYS`, `NODE_COLUMNS`, `EXTENT`: every item's clauses), 3097109506 (`FactForm`), 23cf0575d0
 (`effective_extent`), 6dd5a7db92 (`covers_own_tree_for`, moved in from the executor) and 234cbf3c2b
 (`declared_terms`) are declarations here; under the draft they land here and their readers change only where they
-use the new fact. **Would still cross:** a new relation (rows 31 and 44, baee62831b) is a catalog line plus each
+use the new fact. **Would still cross:** a new relation (rows 31 and 44: `binding-resolution` 57df0568c7 and `lookup-scope` 7f03f3068b [changed: FACT 29 Nov: was "baee62831b", which is row 3's `annotation-evaluation`; engine/STATE.md]) is a catalog line plus each
 language's fill, by design; row 3's fix crosses operators (`Demand`), the plan and python; rows 3 and 45 of the
 review's aim-3 list (languages, relations, operators' `Demand`) cross because the demand that names a catalog column
 is the plan's.
@@ -690,19 +714,27 @@ owner split it into domain): `IMPLIED`, `KIND_LIMIT` (now `Count`, not `usize`),
 table beside `CellWord`. Earlier in this revision: `kinds!`, `Bytes`, `NameNote` have their lines on the language
 listing; `Words` has no caller at the tip and its concept is the store's private packed form (store sheet 5). The
 cross-file name stays here with the typed cells (decision 2, made). Nothing is held any more.
+6. **The catalog adapter's refusal test (UNKNOWNS.md U11-05).** Example: `query_language`'s catalog adapter test `fails`
+   proves a `CatalogPort` refusal; check now reads this crate's static `Catalog`, which cannot fail. **Recommend: accept
+   "out of reach by type" as the proof: the compiler proves it.**
+   Accepted 29 Nov (owner: sure.): the row stays restated as out of reach by type.
+7. **`Description` with no caller (dataflow.md D14).** Example: `ryo_relations::Description` (api.txt) has had no caller since
+   describe was dropped (owner, 29 Nov: "crate? delete both."). Why: a designed contract is not removed on dead-code
+   evidence. **Recommend: keep it, flagged; dataflow.py reports it unreached and the report is recorded, not a defect.**
+   Accepted 29 Nov (owner: sure.): kept, flagged (api.txt tag); the other callers D14 names are `# CALLS` lines of the execute, command-line and languages listings.
 
 ## 11. Not checked
 - ~~Whether `is_key`'s 13 columns equal what the items declare.~~ **[adv]** Checked by reading every item's `form`,
   `keys` and node-table map at the tip: equal under the rule in 5b; not run as a test.
 - Per-language: which of the nine crates use `Value`, `to_bits`, `from_bits` through the SDK and how often per file
-  (I saw python, rust, typescript, toml, go by file name only).
+  (I saw python, rust, typescript, toml, go by file name only). FACT 29 Nov: none: no file under `crates/ryo/languages` at 2a207464c names the relations' `Value`, `to_bits` or `from_bits` through the SDK (`languages::Value`, `relations::service::to_bits`: no hit; the 20 `to_bits`/`from_bits` lines are `f64`'s, the `Value` lines `toml::Value`, `serde_json::Value` or a test's own alias); the SDK re-export a language uses is `ValueKind` (go 1 file, toml 4). Per file: 0. [changed: FACT 29 Nov: was "by file name only"]
 - The 236 tip files naming `ryo_relations` were counted by crate, not read; "mainly reaches for" in section 3 is from
   `git grep -o` frequencies, not from call sites. Main's 856 were not broken down by item.
 - How often `Rows::write` is called per file at the tip, and what the `dyn` costs; no profile was read.
 - Which call sites of `relation_named` in the executor's 9 files run per file and which per request; only
-  `check_session.rs:1465` was placed (inside `visit`).
+  `check_session.rs:1465` was placed (inside `visit`). FACT 29 Nov: of the 11 call sites outside tests, one runs per file: `visit`'s `complete_base` (`@2a207464c:crates/ryo/crates/executor/src/check_session.rs:1465`); per worker: `Run::catalog` (cached per run, `finish.rs:418`), `bind_tables` (`check_session/hosted.rs:69`), the screen's `from_roots` (`check_session/pairs.rs:83`), `Builder::base` (`pair_summary.rs:595`) and `fact_family` (`reader_run.rs:38`); per load or program: `assemble` (`check_session.rs:110`), `Catalog::from_readers` (`named.rs:17`), `prepare` (`replay/batch.rs:153`), `local_class` (`finish/session/demand.rs:28`), `extent_of` (`finish.rs:597`, when a native base is resolved). [changed: FACT 29 Nov: was "not placed"]
 - The link between perf gains 31, 44, 39, 3 and specific commits here is by date and subject, not by reading
-  `engine/STATE.md`.
+  `engine/STATE.md`. FACT 29 Nov: read `engine/STATE.md` (evidence repository) at the lines perf-gains.tsv cites: row 31 is the c42 to c44 rounds of 23 Nov (:4040-4051, :4175-4183) over `binding-resolution` (57df0568c7, 19 Nov) and `lookup-scope` (7f03f3068b, 20 Nov); row 39 the start to c5 series of 22 Nov (:3320-3332); row 44 the m1 to c6 series of 22 Nov (:1985-1996, :2875-2885); row 3 is bead ryo-fmx3.1.16.13. So `baee62831b` (26 Nov, `annotation-evaluation`) is row 3's relation, not rows 31 and 44's; section 7a's line is corrected. [changed: FACT 29 Nov: was "by date and subject"]
 - Whether the SDK's re-export of `NodeExtent`, `RelationSize`, `FactColumn` (tip only) has a user in the language
   crates. FACT 29 Nov: in `crates/ryo/languages/` at 2a207464c `NodeExtent` and `RelationSize` have no user; `FactColumn` is named in 9 files (`git grep -lw`). [changed: FACT 29 Nov]
 - Build 133: not read for this crate (CONTRACT-SHEETS.md says the crate is the same there). FACT 29 Nov: `git diff --stat f0219b3b3 2a207464c -- crates/ryo/crates/relations` is 6 files, +8 -169: build 133 still has `is_declaring` and `capability_relation` with their tests, which the tip deleted and decision 4 restores from main; nothing else differs. [changed: FACT 29 Nov]
@@ -724,4 +756,4 @@ cross-file name stays here with the typed cells (decision 2, made). Nothing is h
 - The path form: api.txt writes flat paths (`ryo_relations::Relation`); whether the crate re-exports at its root or
   keeps today's `domain::...` paths is not decided.
 - The Tastemaker `collection-members` and `item-fixtures` entries (tip lines 59, 62) mention relation items in the
-  language crates; not read for what they require of this crate.
+  language crates; not read for what they require of this crate. FACT 29 Nov: read: nothing of this crate: `collection-members` (tip line 59) says a language's relations, manifests and links collections' items implement `ryo::languages::ReadItem`, the language side's trait (re-pointed in tm-entries.md:204), and `item-fixtures` (line 62) covers `crates/core/**` and `languages/**`, re-pointed to operators and the languages (tm-entries.md:206); neither includes `crates/relations`. [changed: FACT 29 Nov: was "not read"]

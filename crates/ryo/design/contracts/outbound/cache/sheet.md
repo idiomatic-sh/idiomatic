@@ -561,14 +561,19 @@ CROSSED: per request
    build 139 or better, and 5b' is unmeasured; the project sheet's decision 3 depends on the same figure. What we get:
    this sheet and the project sheet agreed on figures. **Recommend (the review's): measure the warm and one-edit cells.**
    Measured at the gate: Django warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md) beyond their measured noise floor, build 139 re-measured in the same window (gate-outcome.md), with 5b'; a check, not a choice (STUB 28 Nov: the stage-3 bars 32 ms and 177 ms are not the gate).
+7. **Tests of the dropped whole-session store (UNKNOWNS.md U11-03).** Example: ten dropped rows (`stored.rs` 3,
+   `request_answers.rs` 2, `observations` 2, `validated_frontiers` 2, `stores` 1) rest on "Accept all picks for now is good"
+   applied to decisions 14.1 (drop the whole-session store) and 14.4 (the store holds findings only). **Recommend: confirm;
+   the code they test is not built.**
+   Accepted 29 Nov (owner: sure.): confirmed: the ten rows stay dropped with the code they test.
 
 ## 11. Not checked
 - No figure here was re-measured; all come from bead ryo-fmx3.1.11.14 and `engine/STATE.md:8610-8613, 8865, 10975`.
   Section 5b''s warm figure is a claim, not a measurement (decision 6).
 - K's 762 lines were read in parts (`1-260, 320-480, 636-730`); lines 260-320 (`replay`'s merge) and 480-636 (the
-  encoders) were not read line by line. The split in 5e ("about 220" and "about 400" lines) is an estimate by function.
+  encoders) were not read line by line. The split in 5e ("about 220" and "about 400" lines) is an estimate by function. FACT 29 Nov: read to the function boundaries (`kept.rs` at ba657e79b, 762 lines): this crate's part is `field` (:422-427), `Writer`, `Reader` and the answer codec (:479-639), `load` and `publish` (:640-728), 256 lines plus the file form's constants and types (:25-94); lint's part is `execute`, `remember`, `replay`, `plan`, `dependencies_current`, `file_of` (:95-421) and `tree`/`normalized` (:428-462), 362 lines; `build_identity` (:463-478) is made once at the edge (mechanisms.md M29); tests :729-762. [changed: FACT 29 Nov: was "about 220" / "about 400"]
 - That the old image's `retained.rs` had no file-local guard rests on a grep of that file for `local`, `cross`, `guard`
-  (no such check) and on the bead's note; its 770 lines were not read.
+  (no such check) and on the bead's note; its 770 lines were not read. FACT 29 Nov: read: `check` (`@ab8b13b6cc:crates/ryo/crates/engine/benches/vec/retained.rs:626` on) reuses a file's kept answer whenever its key matches, the key being `file_key(scope, name, mode, version)` (:513), and asks nothing of whether a rule reads other files; `local` (:232) is a path test (relative, no `..`), not a guard. So it had no file-local guard. [changed: FACT 29 Nov: was "rests on a grep"]
 - Main's `ryo_values::domain::stores` items were counted (24), not read one by one; which of the tip's 27 are still read
   by anything (`core/src/inbound/use_cases/lint/types.rs` and `core/src/outbound/language` name the module) is not
   checked; their fate is the values split's.
@@ -583,7 +588,7 @@ CROSSED: per request
   (section 5c), so no rule is needed yet; not agreed between the two sheets. If one is drafted, both times exist only
   for a file read from disk (corpus' `Stamp.origin` is `FileOrigin::Disk { identity, modified, changed }`; a `Given`
   file has neither and is always hashed; OWNER 28 Nov no Option, reconcile), and a stat answers `PathStat::Found(StampedEntry)`
-  or `Missing`, not a `CorpusEntry`.
+  or `Missing`, not a `CorpusEntry`. FACT 29 Nov: settled: the findings-only store (mechanisms.md M26, KEEP) keys each file by the hash of its bytes with the scope, path and mode (`@ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:384` to :397), with no stamp shortcut, so no stamp rule is drafted or needed; `older_than` belongs to the whole-session store M26 replaces. [changed: FACT 29 Nov: was "not agreed"]
 - ADV: the adversarial review added three quotes (`kept.rs:714, 726`; none other) and re-checked them; it did not
   measure anything, and the "observed entries instead of the tree walk" fix (5c) rests on the corpus sheet's
   `observed` line, not on a trace of every existence check the project read makes.

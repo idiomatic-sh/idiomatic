@@ -129,6 +129,17 @@ stays a type, never a `dyn` object, so the hot path makes no indirect calls.
    would split the memory budget.
    Accepted 29 Nov (owner: accept all picks for now): one memory pool per worker, lent back and forth between running a rule and filling facts.
 9. The scan use case holds the screen and the run as type parameters, against Tastemaker's `use-case-ports` (a use case holds each collaborator as `Arc<dyn ..Port>`). Settled 28 Nov (DI, bead .114): **generic ports, per PATTERN.md** (rule 3: collaborators injected at `new` as generic parameters; this one, holding screen's service, takes one environment `ScanUseCaseImpl<E: ScanEnv>` with the store factory in it). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112), and perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it.
+10. Build 133 warned when a rule's work in a file passed an allowance; the code is gone. **Not brought back**; a later feature.
+   Accepted 29 Nov (owner: sure.): not brought back.
+11. Three build 133 contracts had no fate: **the per-file scan is this crate's `scan`, the text ids are the run dictionary's,
+   and the plan codec is dropped.**
+   Accepted 29 Nov (owner: sure.): as recommended.
+12. Build 133 had scan and load scenarios the restored files left out. **Restate the 17 whose behaviour exists**; the
+   allowance, statistics and pack scenarios stay at build 133.
+   Accepted 29 Nov (owner: sure.): 17 restated, 7 left at build 133.
+13. Host rows carry text; lint must number it in the worker's dictionary as it builds the host tables. **Lend the dictionary
+   mutably beside the store**, as build 139 does.
+   Accepted 29 Nov (owner: sure.): the dictionary is lent mutably.
 
 ## Callers to update
 

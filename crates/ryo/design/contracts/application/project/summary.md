@@ -52,8 +52,9 @@ pub struct CrossFileRequest<'r, S> { project: RequestProject<'r>, rules: &'r [Ru
 pub enum RequestProject<'r> { Read(&'r ProjectPopulation<'r>), NotRead }
 pub enum RequestFile<'r> { Read { file: FileId, version: &'r FileVersion }, Unread(FileId) }
 // What comes out, once per run.
-pub struct CrossFileAnswers<S> { rules: Vec<CrossFileAnswer<S>>, words: FrozenDictionary, unread: Box<[Refused]> }
-pub struct CrossFileAnswer<S> { request: RequestNumber, rule: RuleOrdinal, answer: RuleAnswer<S>, skipped, partial_files, unknown }
+pub struct CrossFileAnswers<S> { rules: Vec<CrossFileAnswer<S>>, words: FrozenDictionary, unread: Box<[RequestUnread]> }   // PICKS 29 Nov: per request
+pub struct RequestUnread { request: RequestNumber, files: Box<[Refused]> }
+pub struct CrossFileAnswer<S> { request: RequestNumber, rule: RuleOrdinal, answer: RuleAnswer<S>, skipped, partial }  // [changed: FACT 29 Nov: was `partial_files, unknown`; `partial: Box<[CrossFilePartial]>`, each partial read with its file or the repository]
 pub enum CrossFileError { WorkersFailed }
 ```
 
@@ -123,6 +124,8 @@ impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) 
 9. The tip's reuse of one rule's intermediate result in another (no measured gain of its own): Made 28 Nov (owner:
    make it now): **not carried**; no listing has a line for it.
    [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M17): `Reuse` is carried: a node result seeded from the reuse memo (`session.rs:205-221`) through operators' `FileBuffers::seed`; dropping it is a later perf iteration. The pick above is withdrawn.]
+10. Files a cross-file rule could not read were reported once per call. **Per request**, so each report says its own.
+   Accepted 29 Nov (owner: sure.): per request.
 
 ## Callers to update
 

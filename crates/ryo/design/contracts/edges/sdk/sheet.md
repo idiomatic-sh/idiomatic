@@ -160,7 +160,7 @@ the tip it runs the driver itself through a fn-pointer link point. (2) main's 29
 and contract-change replay, observations, budget refusal) and their 20 fixture files: the tip's 42 integration tests
 re-point groups 1 to 6 of them (`105de2243b`), not all; which rows have no successor is not checked row by row.
 (3) The `Uncompilable` refusal of `query validate` (validate sheet). Nothing of the public surface was lost that the
-owner did not drop.
+owner did not drop. FACT 29 Nov: main's `lint/entry_test.rs` has 25 case rows (`@f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/entry_test.rs`, `CaseName(` counted; not 29); matched by name against the tip's 45 sdk integration tests: 3 have a successor (`a_listed_corpus_*` 2 and `a_rule_with_wrong_text_is_refused_with_its_id`), 22 none (cached-absence replay 4, observations 5, permission 1, hosted text 1, given and text files 2, keeps nothing 1, placed file 1, shared linter 1, host row refusals 3, budget 1, roots 2); all 25 now have a restated row in tests.tsv (added). [changed: FACT 29 Nov: was "not checked row by row"]
 
 ## 5. The drafted public interface
 The listing is `api.txt`: **134 public items** (ADV: +`HostedColumn`; OWNER 28 Nov no Option: +`query::Attribution`,
@@ -372,6 +372,14 @@ Only this edge (and the command line) names `ryo_store::Stores`; no library crat
 
 **Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 150 before, 150 after (150 USE CASES, 0 PORTS, 0 FACTORIES). 0 lines are listed private, each with its reason. The SDK is an edge. Its resources (`Linter`, `query`, `operator`, `relation`, `languages`) are the product's use cases for a Ryo user, so every listed line stays public under USE CASES. It declares no port, and its composition (sheet 5a) is private. Its wiring now passes the four form-B environments (load, lowering, parser, checker) and wraps cache and corpus with lint's three new port factories. The composition probe in `checks/stub-workspace.py` writes this wiring.
 
+### 5L. Leaks (LEAK 29 Nov, bead ryo-fmx3.1.13.23.4.134; leaks.md)
+
+Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and `L<n> drop`).
+- `tests/validate_contract.rs` read its refusal cases from the benchmark packs and their module catalogs: it moves to the
+  benchmark tool (benchmarks moves.tsv; row 112 here is `left-behind: to benchmarks`), and the SDK proves promise 4 with its
+  own neutral cases under `tests/fixtures/validate/` (tests.tsv, the LEAK row). The old listing's two re-exports of the
+  one-language relations go (row 6).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
@@ -522,14 +530,14 @@ CROSSED: per request
 - (ADV) Settled: ryoql's `TryFrom<&str> for RyoQlQuery` answers `QueryBundleError` (`BlankRootText`), so
   `RyoQlQuerySchemaError` goes (ryoql api.txt:100).
 - Which of main's 29 lint-entry case rows and 20 fixtures have no successor among the tip's 42 integration tests: the
-  rows were listed, not matched one by one.
+  rows were listed, not matched one by one. FACT 29 Nov: 25 rows, 22 with no successor, all restated (section 4 item 2; tests.tsv, added). [changed: FACT 29 Nov: was "listed, not matched"]
 - (ADV) The concrete type of `Linter`'s field is written out in 5a. Met by the system review (S7): `Gl` is
   `Box<dyn PathGlobsUseCase>` (corpus forwards it through `Box<P>`); `Cf`, `St`'s `WorkerCount` are on lint's listing and
   the spanned refusal is composed by validate (no `refuse` part); `Languages: Clone` is on the language listing. A private enum over
   `discard` and `file` cannot be written (two opaque types); the cache is `Box<dyn CachePort>`.
 - How `edges-apart` passes while the command line's `Cargo.toml` names the SDK.
 - The SDK's README and doctests were not read; the `idiomatic.arch/sdk` spec's re-export allowlist (tip line 124) was
-  read only in its first 200 characters and must get a new version listing the draft's 117 re-exports (ADV; OWNER 28 Nov no Option: +2).
+  read only in its first 200 characters and must get a new version listing the draft's 117 re-exports (ADV; OWNER 28 Nov no Option: +2). FACT 29 Nov: read: the allowlist at tip line 124 has 463 entries (languages 313, linter 76, query 40, relation 19, operator 15), and tm-entries.md:183 already regenerates `reexports` from this listing's `pub use` lines. The README (35 lines) names `ryo::linter::{Languages, MemoryBudget, WorkerPool, Workers}`, `ryo::query::{DEFAULT_LIMIT, RunRequest, RyoQlQuery, run, validate}`, all on this listing, and `ryo::relation::list`, dropped with describe ("crate? delete both."), so its relation example goes. The 9 doc blocks: the macros' (`fills!`, `link!`, `reads!`, `languages::walking`) go with the macros to outbound/language (api.txt:248), and `Linter`'s two `compile_fail` blocks (no `ExecutionOptions`, no `with_execution`, `lint/types.rs:122-127`) prove an absence the draft keeps. [changed: FACT 29 Nov: was "not read"]
 - Build 133 was not read for this crate (the SDK there did not name the executor, per the plan; not re-verified). FACT 29 Nov: re-verified: no SDK file names `ryo_executor` at f0219b3b3 (0 files; 5 at the tip). [changed: FACT 29 Nov]
 - Line counts are mechanical (`wc -l` of `git show` output) and the public-item counts follow the method of 5g; a
   different method gives different totals. The draft row's per-resource columns (first draft 84 + 34 + 15 + 17 + 3)

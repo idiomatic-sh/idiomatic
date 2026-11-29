@@ -541,6 +541,17 @@ No nu-hex folder (`no-hex-folders`); no `dyn` (`static-domain-interfaces`); ever
 
 **Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 107 before, 111 after (103 USE CASES, 0 PORTS, 8 FACTORIES). 0 lines are listed private, each with its reason. USE CASES: `Lower` and everything it reaches; nothing goes private. Form B (PATTERN.md section 7): `LowerService` holds three other crates' services (operators' compare and catalog, relations' catalog), so it is `LowerService<E: LowerEnv>` with `Compare`, `Catalog`, `Operators`; `new(E::Compare, E::Catalog, E::Operators)`. `LowerEnv` is wiring, under FACTORIES.
 
+### 5L. Leaks (LEAK 29 Nov, bead ryo-fmx3.1.13.23.4.134; leaks.md)
+
+Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and `L<n> drop`).
+- The kinded relations are the catalog's (`Catalog::kind_column` answers `Kinded(column)`), not a list of two names (row 61).
+- Neutral fake languages and kinds in the kind tests (row 111); neutral rule ids in the doc examples (row 86); the prototype
+  passes are cited by path in this sheet, not in the crate (row 37).
+
+### 5T2. Tastemaker on the stubs (TM 29 Nov, bead ryo-fmx3.1.13.23.4.138; tm-assets/proof/stubs-specs.tsv)
+
+- `RuleIdSchemaError` is one enum, `{ Blank }` ("a rule id is not blank"): `error-name` holds an errors.rs to one enum `<Name>Error`; the tip's was a unit struct.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
@@ -695,7 +706,7 @@ CROSSED: per request
 - The cut's move: whether every base relation's column kinds are known from `ryo_relations` without the linked
   languages (the tip's admission declares bases through `session::named::Catalog::from_readers`, i.e. from the
   languages); whether `with_file_slice` and the subtree-class case (`demand::local_class`) need anything only the
-  executor has; how `ancestor_domains` and `reach` map onto `NodeDemand` (I read demand.rs's heads, not its bodies).
+  executor has; how `ancestor_domains` and `reach` map onto `NodeDemand` (I read demand.rs's heads, not its bodies). FACT 29 Nov: (1) a relation of the `ryo_relations` catalog has its kinds there; only a language-declared file relation needs the languages (`Catalog::from_readers` takes `FileSource::declarations` and refuses one naming a catalog relation, `@2a207464c:crates/ryo/crates/executor/src/check_session/named.rs:11-30`), which load has through programs' `LinkedLanguage` (mechanisms.md M10). (2) `with_file_slice` (`@2a207464c:crates/ryo/crates/executor/src/finish/partition.rs:8-34`, called at `check_session/replay/batch.rs:195`) reads the held project relations' kinds and the request's hosted tables (names, whether they hold files), so it depends on the call's host declarations, the question U-HOST measures (S4); `local_class` reads the plan's steps and `relation_named` only (`@2a207464c:crates/ryo/crates/executor/src/finish/session/demand.rs:11-30`). (3) demand.rs touches the run only for `run.supplier` (provider or not, :487) and `run.texts`/`run.sym` (a column test's literal as a word, :243, :447): `ancestor_domains` is `CrossingRows::BelowAncestorDomain`, `reach_domains` is `Reachable(NodeDemand)`, a column test's literal is `NodeDemand::Column.keys`. [changed: FACT 29 Nov: was "heads, not bodies"]
 - That every operator's output shape follows from its inputs' shapes alone (operators' `OperatorCatalog::shape`): the
   tip's `Exec::schema` also reads the run for host and observation schemas; not checked arm by arm. (ADV) Host shapes
   come from `LowerRequest.hosted` and declared bases from `declared`. An observation's kinds follow from its producer's
@@ -710,8 +721,8 @@ CROSSED: per request
   (review B1; `KindVocabulary` beside `KindVocabularies`, 5d). Needs application/execute: import `ryo_plan::StepCount`
   (`u64`) instead of its own (review B3). Needs edges/sdk: `RuleId` and `RuleIdSchemaError` are now on this listing.
 - `judge` needs each declared parameter's kind to make placeholders (keeper.rs:33 calls ryoql's crate-private
-  `parameter_kind_named`); whether `WrittenProgram` exposes the kind typed is not checked.
-- Whether `RuleRole::Observed` gives exactly today's marks (the retain happens after `Expanded`; I argued, not tested).
+  `parameter_kind_named`); whether `WrittenProgram` exposes the kind typed is not checked. FACT 29 Nov: `judge` takes `&ryo_ryoql::CheckedQuery` (plan api.txt:41), whose `parameters: Vec<PlanParameter { name, kind: ParameterType }>` carries each declared kind typed (ryoql api.txt:101, :110), so no crate-private `parameter_kind_named` call is needed. [changed: FACT 29 Nov: was "not checked"]
+- Whether `RuleRole::Observed` gives exactly today's marks (the retain happens after `Expanded`; I argued, not tested). FACT 29 Nov: read: the marks read only `step_uses`: each step's readers over all of `plan.steps` and `emitted`, set from `plan.rules`' written emits (`@2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/readers/service.rs:21` to :34); build 139 retains the asked rule just before `mark_through` (`@2a207464c:crates/ryo/crates/executor/src/lower.rs:218-219`), and the retain removes rules, never steps. So `lower` counting `emitted` from `RuleRole::Emits` rules only gives exactly today's marks; the row in section 6 ("one case per pass with a producer") is the test that holds it. [changed: FACT 29 Nov: was "argued, not tested"]
 - (ADV) Whether a step that rules cut differently is common enough to cost row 20 anything. The split is per (step,
   scope) pair; how many steps split on the Ruff pack was not counted.
 - Main's `compile_rules`, `rule_compilation` and `QueryLanguagePort` were read only enough to give them to programs.

@@ -25,6 +25,8 @@ proves that no other crate reaches a private item (E0603) and that no public sig
 `private_interfaces` and `private_bounds` under -D warnings).
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the workspace also holds `idiomatic-sh-ryo-probe` (write_probe), the composition
 probe of the three paths, from checks/dataflow_paths.py; check it with `-p idiomatic-sh-ryo-probe` beside the others.
+TM 29 Nov (bead ryo-fmx3.1.13.23.4.138): an impl line's `[FILE src/x/y.rs]` tag writes the impl in that file (a `TryFrom` in a
+schemas.rs), and a `macro` line's path writes the `macro_rules!` in that module (`#[macro_export]` still exports it at the root).
 The SDK stub's test target also holds COMPOSITION: the SDK's wiring (sheet 5a) as types, each bound it needs asserted.
 Re-run (stub-compile.md has the full command; the shell guard wants every package named with -p, not --workspace):
 STUB_LOCK=<crates/ryo/Cargo.lock at 2a207464c> python3 checks/stub-workspace.py, then in OUT:
@@ -59,7 +61,10 @@ STD_METHODS = {"Clone": ["fn clone(&self) -> Self"], "Default": ["fn default() -
                "Display": ["fn fmt(&self, _f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result"],
                "Drop": ["fn drop(&mut self)"], "Copy": [], "Eq": [], "Error": [], "Send": [], "Sync": [],
                "PartialEq": ["fn eq(&self, _other: &Self) -> bool"], "Hash": ["fn hash<H: core::hash::Hasher>(&self, _state: &mut H)"],
-               "AsRef": ["fn as_ref(&self) -> &str"]}
+               "AsRef": ["fn as_ref(&self) -> &str"],
+               # PICKS 29 Nov (dataflow D3, D4): the order a `BTreeMap` key needs, as impl lines
+               "PartialOrd": ["fn partial_cmp(&self, _other: &Self) -> core::option::Option<core::cmp::Ordering>"],
+               "Ord": ["fn cmp(&self, _other: &Self) -> core::cmp::Ordering"]}
 STD_IMPLS = set(STD_METHODS) | {"From", "TryFrom"}
 
 # ------------------------------------------------------------------ text helpers
@@ -170,6 +175,7 @@ class Method:
         s.name, s.gen, s.params, s.ret, s.where, s.const = name, gen, params, ret, where, const
 
 PRIV = set()       # (path of the listing, line number) of a private item (SURFACE 28 Nov)
+FILEMARK = {}      # (path of the listing, line number) -> module path: an impl line's `[FILE src/x/y.rs]` (TM 29 Nov)
 def is_priv(c, n): return (c.listing, n) in PRIV
 
 def read_listing(path):
@@ -185,6 +191,8 @@ def read_listing(path):
         if not line.strip() or (line.lstrip().startswith("#") and not line.lstrip().startswith("#[")): continue
         if "  -- " in line: continue                       # an item the listing marks dropped
         body = re.split(r"  \[", line, maxsplit=1)[0].rstrip()
+        fm = re.search(r"\[FILE src/([A-Za-z0-9_/]+)\.rs\]", line)
+        if fm: FILEMARK[(path, n)] = fm.group(1).split("/")
         out.append((n, body))
     return out
 
@@ -383,7 +391,7 @@ def second_pass(c, crates_by_lib):
         m = re.match(r"^pub mod (" + PATH_RE + r")$", b)
         if m: c.mods.add(tuple(m.group(1).split("::")[1:])); continue
         m = re.match(r"^(?:pub )?macro (" + PATH_RE + r")!$", b)
-        if m: c.macros.append((m.group(1).split("::")[-1], is_priv(c, n))); continue
+        if m: c.macros.append((m.group(1).split("::")[-1], is_priv(c, n), tuple(m.group(1).split("::")[1:-1]))); continue
         m = re.match(r"^pub use (.+)$", b)
         if m:
             parse_use(c, m.group(1).strip())
@@ -830,6 +838,7 @@ def build(crates):
             if inh: c.modcode[tuple(mod)].append(rewrite(c, inh))
         for im in c.impls:
             if im.self_def is not None: im.mod = im.self_def.mod
+            if (c.listing, im.line) in FILEMARK: im.mod = FILEMARK[(c.listing, im.line)]
             c.modcode[tuple(im.mod)].append(rewrite(c, emit_impl(c, im)))
         for mod, item in c.free:
             if isinstance(item, Method):
@@ -844,8 +853,8 @@ def build(crates):
             i += 1
         for mod in c.stand_in_fn:
             c.modcode[mod].append("fn stand_in<T>() -> T { todo!() }")
-        for name, pr in c.macros:
-            c.modcode[()].append((f"#[allow(unused_macros)]\n" if pr else "#[macro_export]\n") + f"macro_rules! {name} {{ ($($t:tt)*) => {{}}; }}")
+        for name, pr, mmod in c.macros:
+            c.modcode[mmod].append((f"#[allow(unused_macros)]\n" if pr else "#[macro_export]\n") + f"macro_rules! {name} {{ ($($t:tt)*) => {{}}; }}")
         # root re-exports: listed ones, then the flat items placed in a module by the Files paragraph
         seen = set()
         for ui, (mod, target, alias) in enumerate(c.uses):

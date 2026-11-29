@@ -258,7 +258,7 @@ and replaces its row-shaped words with the table listing's.
   tip's `with_rows(.., n)`; 0 is the tip's `with`). Plain, unpooled columns (the tip's `retained`) are used only
   inside the store's own packing: of its 7 call sites, two are the store's population reads (`population.rs:418`,
   `:561`) and five make tables that leave the file, which leave through the packed table of decision 4 (d); those
-  five pooled under the draft are NOT MEASURED (section 11). `read(&self, &'t WorkerTable)` borrows the table only, so
+  five pooled under the draft are NOT MEASURED (section 11). [changed: MOVE 29 Nov (mechanisms.md M47): not pooled: the seven sites call `write_retained`, build 139's `retained`; and of the seven, six make tables that outlive the file and one, the packet's transposed fill (`reader_run/packet.rs:572`), is per file] `read(&self, &'t WorkerTable)` borrows the table only, so
   a reader stays alive across `write` (spike F3). `distinct` is the tip's `finish::distinct` and ksel_one's inline
   sort, run over the columns with the worker's scratch (the spike's dedup by `cell` cost +0.17 B on dagster).
   `release` is `Table::release` + `recycle::recycle`; dropping a `WorkerTable` without `release` still returns its
@@ -471,7 +471,7 @@ CROSSED: per cell
 - **No layout word in a signature.** None: the concrete types are opaque, every field private; no slice of words,
   `Vec<Vec<_>>`, `Rc` or pool appears.
 - **How often it is crossed.** `Stores::new` once per run, `Stores::worker` once per job; `prepare` once per step per
-  worker; `write`, `finish`, `release`, `distinct`, `gather`, `append`, `column_into`, `column` once per step's table
+  worker; `write`, `finish`, `release`, `distinct`, `gather`, `append`, `column` once per step's table [changed: REMOVED 29 Nov: `column_into` dropped, mechanisms.md M6]
   (per set; `column` once per column); `matching` once per probe key, as `native_probe` is today; `read` may be
   called per cell and builds nothing (a `Copy` pointer, spike F8); `cell` and `ColumnRead::at` **per cell**, as today's `Fact::cell` and `Column::at` are; `TableFill::column` (and `take`, decision 4 (i)) once per filled column. Every
   caller is generic over the store's type (`S: Tables`), so each per-cell call is a static,
@@ -584,7 +584,7 @@ get if ratified: one word for the count, given once by the edge; the edge is acy
 crate). **Review's recommendation, which this draft follows:** the owner ratifies "same-layer imports allowed when
 acyclic" and PLAN 4 says so; otherwise `WorkerCount` moves down to a domain crate both can import, and this edge goes.
 7. Every table line rests on the speed measurement. Measured at the gate: **instructions in this crate no more than +0.2% on fastapi and dagster against build 139** (variant C ran: -0.068% / -0.294%, marked invalid by its noise bound), with `pack`/`lend` inside the same image. [changed: CONSIST 28 Nov: numbered here so every decision has one number, DECISIONS.md]
-   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): with `pack` (build 139's `World::carry`), `renumber`, `answers` and `column_into` inside the same image; no `lend`. The pick above is withdrawn.]
+   [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): with `pack` (build 139's `World::carry`), `renumber`, `answers` and `column_into` inside the same image; no `lend`. The pick above is withdrawn.] [changed: REMOVED 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"; mechanisms.md M6 REMOVED): no `column_into` in the image; the keyed antijoin's keys are read by cursor]
 
 ## 11. Not checked
 - The spike: not run (`domain/table/spike.md` absent). Every `impl ryo_table::*` line is UNPROVEN; whether per-cell
@@ -592,32 +592,32 @@ acyclic" and PLAN 4 says so; otherwise `WorkerCount` moves down to a domain crat
 - Whether pools inside the `Store` value (decision 3's alternative) cost anything against the thread-local pools: not
   measured.
 - The row-count hint: taken (`write(&PreparedShape, RowCount)`, ADV 28 Nov); the five `retained` sites outside the
-  store (frontier, contribution, demand, subject_scope, packet) now take pooled columns: not measured.
+  store (frontier, contribution, demand, subject_scope, packet) now take pooled columns: not measured. MOOT 29 Nov: mechanisms.md M47 keeps them unpooled through `write_retained`. [changed: MOOT 29 Nov]
 - `TableFill::take` (decision 4 (i)) and the spare per `PreparedShape`: drafted from `Packet::spare`, not measured; the
   python `fillers` bench's `growth-percent` is the measure once its lock exists.
 - Lint's opener calling `Stores::worker` with the job's active count: lint's listing still has `Fn() -> S` and
-  `S: Send`; the conflict is named in adversarial-review.md, not resolved on lint's sheet.
+  `S: Send`; the conflict is named in adversarial-review.md, not resolved on lint's sheet. FACT 29 Nov: resolved by DI 28 Nov (bead .114): lint's listing has no `Fn() -> S` and no `S: Send` (`grep`), the edge hands `Stores` (the table's `StoreFactory`, store api.txt:51-53) to each service at `new`, and execute opens each worker's store with its share, `ScanWorkers::open(.., WorkerShare)` (execute api.txt:49, :116), build 139's `PoolBudget::for_workers(shards.len())` per shard (mechanisms.md M22). [changed: FACT 29 Nov: was "not resolved"]
 - `matching` versus the tip's index callers: I counted 18 lines naming `Index::build`, `table_index` or
   `fact_list` but did not read each to see how many key on one column (which `matching` serves) and how many on
-  several (operators' scratch).
+  several (operators' scratch). FACT 29 Nov: read: of the 17 call lines (outside the definitions), 14 key on one column: `fact_list(i, c)` 9 (`@2a207464c:crates/ryo/crates/executor/src/finish.rs:1091`, :3543, :3561, :3568, `finish/cold_pred.rs:324`, `finish/view_entry.rs:72`, `finish/view_probe.rs:191`, and inside it :1026, :1028), `Index::build` over one fact column 2 (:1064, :1074), `table_index(.., &[col])` 1 (:4037), `index_of`'s one-column arm (:3931): `matching` serves them; 3 key on several columns, the select kernel's equijoin over `tab_cols` with `key_of` (`finish.rs:2860`, `finish/select_kernel.rs:943`, `index_of` :3933): operators' scratch. [changed: FACT 29 Nov: was "did not read each"]
 - The tree's open items (the `node_table` functions, main's `Elements`) are `domain/tree`'s since 28 Nov (its section
   11); every one of the 42 functions has a fate there.
 - The 160 public items at the tip are a count over the line ranges chosen in section 3 (`finish.rs:100-292` and
   `:3784-3990`, `population.rs:36-370`, `fact_view.rs:1-175`, `file_version.rs:1-129`); a different cut gives a
   different number. Struct fields were not counted.
 - The python `fillers` bench's other users of `NodeTable` (`ryo_python::fixtures`) and the go provider bench were not
-  read.
+  read. FACT 29 Nov: read at 2a207464c: the fillers bench makes a `NodeTable::default()` per walk and reads `element_count` (`languages/python/benchmarks/provider/performance/fillers/bench.rs:54-152`); `ryo_python::fixtures` builds one in `projects.rs:182` (`notes_of`), `syntax_files.rs` (`node_count`, `parent_of`, `subtree_end_of`) and `table_laws.rs` (`node_count` and the node laws): each is `ryo_tree::FileTree` and `TreeRead` after the split (mechanisms.md M43), none a store call; the go provider bench names no `NodeTable`. [changed: FACT 29 Nov: was "not read"]
 - Whether `retained` (unpooled columns) is used only for tables that outlive the file: inferred from the 7 call
-  sites' files, not read.
+  sites' files, not read. FACT 29 Nov: read: six outlive the file (the frontier carry `@2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:129`, `Population::full` and `probe` `finish/population.rs:418`, :561, contribution's gather `finish/session/contribution.rs:368`, demand's edges `finish/session/demand.rs:527`, subject scope's restrict on the carried rows `finish/subject_scope.rs:170`), and one is per file: the packet's transposed fill handed to the run (`reader_run/packet.rs:572`). All seven keep build 139's plain columns through `write_retained` (mechanisms.md M47). [changed: FACT 29 Nov: was "inferred"]
 - Main's allocation tests outside operators and language (core, `execution_runtime`, the nine languages): counted, not
-  read; whether any of them judged the pool.
+  read; whether any of them judged the pool. FACT 29 Nov: read: `core/tests/allocation.rs` (big blocks bounded by workers and rules; inbound/lint/tests.tsv:117-118), `execution_runtime/tests/allocation/main.rs` (a stored population read copies no words; it had no row, now restated in tests.tsv against `Population`), and the nine languages' `tests/allocation.rs` (a read allocates as the parser does; languages/tests.tsv); none names a pool (`grep -ci 'pool|recycl'`: 0 in each, f4ae3bd802), so none judged it. [changed: FACT 29 Nov: was "counted, not read"]
 - No build was run; no `tm check` on a skeleton of this listing. `check-quotes.py`, `check-graph.py` and
   `check-types.py` were run over the folder for this revision; `check-types.py` now skips `# NO LONGER PUBLIC`
   sections, so the tip's `finish::Table` and `PoolBudget` listed there by both this sheet and the table sheet are no
   longer reported. The pool items (`POOL_CELLS`, `CLASSES`, `take_col`, `PoolBudget`) are this crate's to retire.
 - Main's facts port: its 9 contract rows were read by name only, its adapters' bodies and the `ColumnsMut` /
   `ColumnsView` it hands out were not read; how the spill adapter decides what to spill was not read; whether
-  anything at the tip replaced its `keep`/`finished` other than `World` and `population.rs` was not checked.
+  anything at the tip replaced its `keep`/`finished` other than `World` and `population.rs` was not checked. FACT 29 Nov: read at f4ae3bd802: the facts port has eight calls (`worker`, `finish`, `columns_mut`, `rows`, `keep`, `release`, `finished`, `kept`/`sources`, `execution_runtime/src/outbound/facts/interface.rs:18-88`; ledger rows 12, 34, 74 give its traits' fates); the spill adapter writes what a worker keeps for the cross-file finish to an unlinked `.ryo_spill` file, flushing at 1 MiB, and reads a bucket back when asked (`adapters/spill/adapter.rs`, `constants.rs`). At build 139 nothing else replaced `keep`/`finished`: `World::carry`, `transfer`/`receive` and `population.rs` are the whole mechanism (mechanisms.md M3-M5), and there is no spill (`git grep -i spill` over `crates/ryo/crates`: one doc word in the SDK). [changed: FACT 29 Nov: was "not read", "not checked"]
 - Main's facts bench was read for its doc and its one `#[divan::bench]`; its figures were not looked up.
 - Build 133 was not read for this crate (nothing of the store existed there that is on neither side, as far as the
-  inputs say).
+  inputs say). FACT 29 Nov: read: build 133 carries build 139's store code: `finish/population.rs` (710 lines), `fact_view.rs` (214) and `recycle.rs` (133) have the same lengths at f0219b3b3 and 2a207464c and differ by two lines (a refusal's type); `finish.rs` is 4,468 against 4,388. So nothing of the store is at 133 alone. [changed: FACT 29 Nov: was "not read"]

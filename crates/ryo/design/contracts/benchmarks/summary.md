@@ -96,3 +96,5 @@ instead of by findings, a pre-switch image found by name, no build-139 compariso
 judged against the gate until that lands.
 
 **Full detail for a builder:** `sheet.md` (570 lines); there is no `api.txt`. You don't need it to decide.
+9. Fourteen costs can only be measured on the built crates. **Measure them at each crate's landing gate**, not with spikes.
+   Accepted 29 Nov (owner: sure.): at the landing gate.

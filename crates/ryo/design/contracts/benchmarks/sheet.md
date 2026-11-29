@@ -374,6 +374,13 @@ crate folder carries its package name):
 ```
 `tastemaker/specs/cli/0.13.0/CHANGELOG.md:5` at main: "The never-run `commands` bench is gone ... (owner, option 1)".
 
+### 5L. Leaks (LEAK 29 Nov, bead ryo-fmx3.1.13.23.4.134; leaks.md)
+
+Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and `L<n> drop`).
+- This crate receives the Ryo tests that read benchmark packs or Tastemaker rules: the SDK's validate oracle
+  (`tools/benchmark/tests/validate_contract.rs`) and the command line's four replay files that run Tastemaker's rules
+  (`tools/benchmark/tests/replay/`), each through the SDK's front door (moves.tsv and tests.tsv, the LEAK rows).
+
 ## 6. Proof it brings
 Carried as they are: the harness's 292 tests and 256 scenarios, `benchmark_contracts`' 32 and 26, the linter benches'
 9 + 4 + 4 tests and their 13,186 + 1,015 + 2,687 cases, the 294 frozen Tastemaker cases, `image_sources`.
@@ -556,6 +563,12 @@ CROSSED: per request
    names; then `full.py`, `profile_evidence.rs` and `measure.py` change in one batch and the per-phase comparison with
    build 139 is given up (the totals stay comparable).
    Accepted 29 Nov (owner: accept all picks for now): the seven phase-clock names are kept, each mapped to the new phases.
+9. **Costs only the built crates can show (UNKNOWNS.md U-OWN-08).** Example: fourteen costs of UNKNOWNS.md section 2 S6 (plan
+   size per rule, the load's plan at start-up, per-file probes and interning, ..). Options: named lines of each crate's
+   landing-gate report, or a throwaway spike each before the build. Why: each is bounded by the bar table, the gate fails a
+   landing whose cell is worse than build 139, and a spike per item would rebuild most of the crate it measures.
+   **Recommend: at the landing gate.**
+   Accepted 29 Nov (owner: sure.): measured at each crate's landing gate as named lines of the per-crate report (gate-outcome.md).
 
 ## 11. Not checked
 - Needs table, relations, language, store: the "held by Asymptote" claim replaced by G11's lock entries (review B9).
@@ -565,12 +578,12 @@ CROSSED: per request
   seeded on this machine or a CI runner: not run (no Cargo).
 - The 1,073 path-keyed entries in 30 files of PLAN.md section 8.2: not reproduced; counting lines with `path = ` gives
   2,115 in 32 files on main and 1,121 in 31 at TIP, which also counts removals. Which entries are live after the
-  chain is applied was not computed.
+  chain is applied was not computed. FACT 29 Nov: computed (a throwaway script over the 61 lock files of `crates/ryo/.asymptote/operations/` at 2a207464c, one chain from one root to one head by `parents`, adding `suppressed` entries and `accepted` records and dropping on `suppressed-removed`/`removed`): 1,121 path-keyed entries in 31 files leave 6 live, all `suppressed`, on 5 paths (3 under `crates/execution_domain`, 3 under `crates/benchmark`); so the re-key is 6 entries. [changed: FACT 29 Nov: was "not computed"]
 - Which of the eight lost provider benches should come back: left to the languages sheet. The commits that removed
   css, json, markdown and toml were not traced.
-- The Tastemaker memory bench on main and Tastemaker's own `benches/performance` at TIP: Tastemaker's, not read.
+- The Tastemaker memory bench on main and Tastemaker's own `benches/performance` at TIP: Tastemaker's, not read. FACT 29 Nov: read: main's memory bench (`crates/tastemaker/cli/benches/memory/`, gone at the tip) installs the `tm` command line and takes the peak memory of a cold `check` and of `validate` over the Ruff target, five rounds on four CPUs; the tip's `benches/performance/` times each command's workload in process CPU ms for Asymptote's `perf` ratchet. Neither names a Ryo crate (`git grep 'ryo(_[a-z]+)?::'`: none); they reach Ryo only through `tm`, so the rebuild changes them only through the SDK. [changed: FACT 29 Nov: was "not read"]
 - The gain-to-tool table in part 7 is grouped from each row's measured-effect text, not from the row's source; row
-  30's "fitted fixed cost" and row 51's syscall counts have no standing tool I could find.
+  30's "fitted fixed cost" and row 51's syscall counts have no standing tool I could find. FACT 29 Nov: read at the rows' sources: row 30's fitted fixed cost is the column-kernels pass-2 experiment (engine/STATE.md:4066-4071, `build/column-kernels/pass2/`), not a standing tool; its standing measure is the Callgrind row of the table above. Row 51's counts are `strace -f -c -e trace=%stat,statx,newfstatat,fstat` over the `tm` image, which the corpus work order now names as a gate line (outbound/corpus/brief.md:49; the integrator ran it for builds 134 to 136, `build/codex/typescript/INBOX.md:4972`). [changed: FACT 29 Nov: was "no standing tool I could find"]
 - `price-line-run.py` and `price-line-report.py` were read only around the Callgrind call and `own()`; how
   `price-root-split.py` assigns library instructions to callers was not checked.
 - `replay.py` and the rest of `crates/tastemaker/benchmarks/project`: only `live/`, (ADV) `check_scope.py` and
@@ -584,6 +597,6 @@ CROSSED: per request
   and pandas (part 3, references row).
 - (ADV) Derives: no listing states them; the harness needs `Languages: Clone + Default` and `LanguageConnection: Clone`,
   `benchmark_contracts` needs `Clone + Debug + PartialEq + Eq` on `Skipped`, `FilePath`, `RuleId` (as at TIP). Not
-  checked sheet by sheet.
+  checked sheet by sheet. FACT 29 Nov: checked: the language listing had `Clone` for `Languages` and `LanguageConnection` (api.txt:94-95) but not `Default`, and no listing had the four on `Skipped`, `FilePath`, `RuleId`; added as `impl` lines, as build 139 derives them (`Languages` Clone, Debug, Default, sdk domain/language/types.rs:175; `FilePath` language domain/files/types.rs:4; `Skipped` and `RuleId` sdk lint/types.rs:296, :20). [changed: FACT 29 Nov: was "not checked"]
 - (ADV) The gate tools were grepped for the stderr keys (15 tools named in part 3); older experiment scripts under
   `build/redo-lowering/`, `build/leaf-scan/` read more keys and are not gates.

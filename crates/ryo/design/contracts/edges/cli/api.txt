@@ -69,6 +69,8 @@ pub fn ryo_cli::resources::run(ryo_language::RootPath, ryo_scheduler::WorkerCoun
 #   DOMAIN 28 Nov: `location` is `Cells::location` on `CellsService`)
 # the nine languages' `linked() -> ryo_language::LanguageConnection`          languages sheet (drafted)
 
+# PICKS 29 Nov (dataflow.md D14, accepted 29 Nov, owner: sure.): this crate CALLS, privately: `ryo_relations::cells::interface::Cells` (`Cells::location`, in output).
+
 # NO LONGER PUBLIC
 # DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `ryo operator list|describe` and `ryo relation list|describe` go, these private lines with them:
 pub mod ryo_cli::resources::operator  -- dropped: "crate? delete both."

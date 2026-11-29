@@ -358,9 +358,15 @@ Crossing: the `TreeRead` reads per node (per cell), `TreeWrite` per element pars
    `NodeColumn` (operators decision 5) are here; `Half` went to the table beside `CellWord` (relations decision 5).
 5. **No bool, no bare integer, no call left out.** Made 28 Nov (owner: make it now): `form_of -> ElementForm`,
    `kind_codes -> &[KindBits]`, `KIND_LIMIT: Count`, and `acceptance_of`, `enter_implied_node` added (section 5f).
+6. **`ElementSets` (UNKNOWNS.md U-OWN-04).** Example: `ElementSets` (each element's children's kinds and fields and its parent's
+   kind, in one cache line, @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:99-122) is on the tip SDK's
+   surface (`pub use ryo::languages::ElementSets`) but no language and no drafted listing uses it. Why: a public SDK item is
+   not dropped without the owner's word, and the screen's per-node tests can read it. **Recommend: carry it here beside
+   `KindSet`, private to the tree unless a reader needs it.**
+   Accepted 29 Nov (owner: sure.): carried in `tree_read/types.rs` beside `KindSet`, private (api.txt NO LONGER PUBLIC, SURFACE private); moves.tsv row 16 carries it; the SDK's re-export goes.
 
 ## 11. Not checked
 - Main's tree (`Elements`, 36 `pub fn`) was not compared function by function with the tip's `NodeTable`; the listing
-  is drafted from the tip.
+  is drafted from the tip. FACT 29 Nov: compared by name: main's `Elements` (`language/src/domain/elements`, f4ae3bd802) has 36 `pub fn`, the tip's `node_table` 42; only `element_count` is shared. Main's are a per-element model of the old reader (`kind_at`, `parent_at`, `field_at`, `start_at`/`end_at`, sibling and child walks, `notes_of`, `take_semantics`, `kind_vocabulary`), deleted with it; their tree reads have `TreeRead` counterparts by meaning (`kind_of`, `parent_of`, `field_of`, `span_of`, `children_of`, `diagnostics`, `acceptance_of`), and the notes and vocabulary are the language's. mechanisms.md M43 moves the tip's layout, so the listing is rightly the tip's. [changed: FACT 29 Nov: was "not compared"]
 - The 21 files calling `is_token` and the 7 calling `kind_codes` were counted (`git grep -lw` at 2a207464c), not read;
   each becomes `form_of(..) == ElementForm::Token` / a `KindBits` column at the build.

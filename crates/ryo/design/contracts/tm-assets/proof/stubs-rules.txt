@@ -1,2 +1,3 @@
 # the six new rules over the regenerated stub workspace (checks/stub-workspace.py, laid out under crates/<layer>/), entries: stubs-rules.tastemaker.toml
 stubs: 0 error(s), 0 suppressed
+29 Nov (bead .138): the six rules over the regenerated stub workspace (listings after PICKS, DATAFLOW, LEAK and TM 29 Nov): 0 findings

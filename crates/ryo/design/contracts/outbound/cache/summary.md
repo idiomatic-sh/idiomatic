@@ -103,6 +103,8 @@ pub fn discard() -> impl CacheUseCase;
    one edit on Django at 475 ms against 177 ms). Made 28 Nov (owner: make it now): **confirm.** Measured at the
    gate: one edit on Django no worse than build 139's own 2,469 ms CPU beyond its noise floor (gate-outcome.md; measured 28 Nov, stub-compile.md; the stage-3 bar is 177 ms; K measured 475 ms).
 6. The warm and one-edit runs on the small store plus decision 3. Measured at the gate: **Django warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md) beyond their measured noise floor, build 139 re-measured in the same window (gate-outcome.md)** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars).
+7. Ten tests of the store this sheet drops. **They go with it.**
+   Accepted 29 Nov (owner: sure.): they go with it.
 
 ## Callers to update
 
