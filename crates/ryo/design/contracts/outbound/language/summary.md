@@ -218,7 +218,7 @@ Private now: 1 item leaves the public surface. Each is listed with its reason un
 ## The contract: what it promises
 
 1. **One contract, one value.** Two traits, one `link!`; engine and conformance kit read the same `LanguageConnection`.
-2. **One parse per file.** `visit` walks the file once into the caller's tree; every relation is filled from that walk.
+2. **One parse per file.** `visit` walks the file once into the caller's tree; every relation the language fills for that file is filled from that one walk's file state (`Fillers::File`). [changed: SEMANTIC 29 Nov (bead .163): was "every relation is filled from that walk", which ruled out a relation backed by another library (REVIEW-CHECKLIST.md M2) and was not true of build 139 either: a project-scope relation comes from `ProjectUseCase` (`source_dependency` from every file's notes), a host relation from the host. The file state is the language's own type, so it may also hold what another library answered of the file (a type checker behind python's `expression_type`); no signature changes (semantic.md)]
 3. **Columns, never rows, cross.** At most one fill per relation per file, each column whole, its buffer pooled.
 4. **A fill sees what the rule reads.** It gets the plan's `Demand` and may skip a column no rule reads.
 5. **Every relation has an answer.** `coverage` is known before any file; a parser failure carries its reason.

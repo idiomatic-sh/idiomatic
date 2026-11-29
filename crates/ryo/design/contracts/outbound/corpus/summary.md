@@ -66,7 +66,12 @@ pub struct CorpusFake;   // fixtures feature: a fake corpus for other crates' te
 ## The contract: what it promises
 
 1. **One place touches source files.** Every read, stat and existence check of a source file goes through `CorpusUseCase`;
-   nothing else in the run opens one.
+   nothing else in the engine opens one. [changed: SEMANTIC 29 Nov (bead .163): was "nothing else in the run opens one",
+   which forbade what build 139 already allows a language and what a relation backed by another library (a type checker)
+   needs (REVIEW-CHECKLIST.md M2): for a `Repository::Disk` request a language's project reader may read below the root
+   itself ("where a language may read what it is not given", language project/types.rs:21 at 2a207464c) and names each
+   file it read in `Resolved.consulted` (:57-61), which lint digests to know when to read the project again; a `Given`
+   request gives it only what was handed in. No signature changes (semantic.md)]
 2. **No disk call it does not need.** A listed request is listed with no disk call; a file's absence, executable bit and
    refusal text all come from its one read (keeps today's drop in stat calls, 119,444 to 57,985).
 3. **Bytes are shared, not copied.** A read hands out `FileBytes` (shared behind a private field, never copied); one corpus value serves every request over the same

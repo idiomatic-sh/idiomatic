@@ -109,7 +109,11 @@ The per-file parts are type parameters fixed at build time (no indirect call per
    [changed: REVIEW 29 Nov: J3, M14: was "screens are prepared once per language"]
 3. **The cache is asked first.** A request whose files and rules are all kept is answered without loading or running
    anything; whatever the cache should keep is on disk before `lint` returns.
-4. **Each file is read once per call, inside its worker**, and no bytes are held between steps: memory follows the
+4. **Each file is read once per pass, inside its worker, and a call makes one pass over its files, as build 139 does**
+   [changed: SEMANTIC 29 Nov (bead .163): was "Each file is read once per call", which forbade a phase before the per-file
+   one (REVIEW-CHECKLIST.md M4: whole-program knowledge first, then per-file rules using it), since that phase reads every
+   file first; today's figure is unchanged (one pass, so once per call); a second pass is an owner decision with its own
+   gate figures (semantic.md)], and no bytes are held between steps: memory follows the
    files being worked on, not the workspace. What crosses files goes to `project` during that one read. Each worker's
    store is opened by the scan use case from its injected factory (`scan.open(inputs, share)`, the share being the
    job's active workers); lint never holds or passes a store.
