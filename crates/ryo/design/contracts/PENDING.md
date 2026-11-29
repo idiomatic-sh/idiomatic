@@ -1,0 +1,22 @@
+# What the owner still decides (29 Nov)
+
+Answer "all picks" or name the numbers to change. Each pick is my recommendation; detail is on the crate's summary.md.
+
+| # | Crate | Question | My pick |
+|---|---|---|---|
+| 1 | PATTERN.md | Within one call, may the dictionary and the writers be lent to a callee? | Yes, lent within the call, never kept |
+| 2 | all | Oversized moved files | Split into crate-private concepts |
+| 3 | checklist A2 | One method per use case? | Several methods per use case allowed; A2 reworded |
+| 4 | project / store | Where the cross-file population cells live | In the store |
+| 5 | cache | Who declares keeps/read/keep | The cache declares one port; lint uses it directly |
+| 6 | store | The word-map call | Kept as the store's one call |
+| 7 | benchmarks / sdk | Profile lines | Returned by lint; the SDK writes them |
+| 8 | symbols | Layout | One buffer |
+| 9 | lint | Rows/columns words in its listing | Kept (they are lint's report words) |
+| 10 | sdk / cli | Entry form | SDK plain functions; `languages.rs` folded into `linter`; cli spec 0.14.0 |
+| 11 | tests | The test kit | Allowed as the one exception |
+| 12 | benchmarks | Profile adapter | As main had it |
+| 13 | gate | Noise floor from the full spread of three passes, or from the medians | Medians |
+| 14 | programs / lint | "One admission" (requests checked once, not twice) | A later perf iteration: out of the drafts; start-up held at build 139 |
+
+Then: the owner audits the 22 summary.md pages (sheet beads .3 to .24 close on that) and lifts the build-139 freeze.
