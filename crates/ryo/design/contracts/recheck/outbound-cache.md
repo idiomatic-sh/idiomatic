@@ -156,3 +156,17 @@ Result: FAIL (E1, E2, N52: each needs a shared file; every other line PASS).
    `Instruments::outcome(point, OutcomeName)` (domain/measure api.txt:45) and the locked specs use it; N34 should read
    "each answer is its own point or an outcome counted at its point", and domain/measure should say where a crate names its
    `OutcomeName` values (no literal at a call site, as `<Crate>Point` does for `PointName`).
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| E1 | PASS | tm-violations.md:193 (annotated present: tm-entries.md:131-133) |
+| E2 | PASS | tm-entries.md:133 (allowlist gains `idiomatic-sh-ryo-measure`) |
+| N52 | PASS | outbound/cache/brief.md:89 and sheet.md PROFILING (the record format stays private: every call on it is per row or element, `key` per key, `read` per record, `write` per scope, K kept.rs:640-683, :684-728); profiling-beads/14-cache.md:29 annotated |

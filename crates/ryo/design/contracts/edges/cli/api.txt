@@ -68,7 +68,7 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory  [new:
 #   with `ryo_scheduler::inbound::use_cases::workers_to_start::{interface::WorkersToStartUseCase, use_case::WorkersToStartUseCaseImpl}`
 #   [changed: REVIEW 29 Nov: K1, K2: was the free `workers_to_start`, which scheduler's REVIEW 29 Nov made a use case over the machine's count at `new`]
 # ryo_cache::{CacheDirectory, outbound::cache::factory::discard}            outbound/cache (`query run` keeps nothing; PICKS 29 Nov, pick 5: handed straight to `LintPorts.cache` as the cache's own `CachePort`)
-# ryo_store::{Stores, Store}                                                  outbound/store (`Stores::new(kit.clone())` handed to the scan's and the cross-file's `new`, DI 28 Nov; no `worker` call here)
+# ryo_store::{Stores, Store}                                                  outbound/store (`Stores::new(kit.clone())` handed to the scan's and the cross-file's `new`, DI 28 Nov; no `worker` call here)  [changed: RECHECK-SHARED 29 Nov: N52, N49: the store takes its column pool, `Stores::new(ColumnPoolService::new(), kit.clone())`; `LocateService::new(kit.clone())` takes the kit (`Locate` is crossed per file)]
 #   [changed: RECHECK 29 Nov: K1, J3: was `Stores::new()`; the store's factory takes the kit since PROFILING 29 Nov (outbound/store api.txt:160)]
 # ryo_lint::{inbound::use_cases::lint::{interface::LintUseCase, use_case::{LintUseCaseImpl, LintPorts}}, LoadPort, PopulationPort, RefusalPort, Refusal,
 #            outbound::{load::factory::programs, population::factory::project, memory::factory::sysinfo},
@@ -101,7 +101,7 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory  [new:
 #   `ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv` (one marker type each) and `ryo_lint::RefusalPort` (`CliRefusal`, over its
 #   `ValidateUseCaseImpl`); the compositions add `BindService::new(LowerService, PrepareService)` (to execute's `ScanUseCaseImpl::new`),
 #   `PrepareScreensUseCaseImpl::new()` (to execute's, no longer through lint's `ScreensPort`), (PROFILING 29 Nov, O2: no `ProfileService` any more)
-#   `LocateService::default()` (to execute and cross-file) and `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` (to lint);
+#   `LocateService::default()` (to execute and cross-file) and `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` (to lint);  [changed: RECHECK-SHARED 29 Nov: N52, N49: the store takes its column pool, `Stores::new(ColumnPoolService::new(), kit.clone())`; `LocateService::new(kit.clone())` takes the kit (`Locate` is crossed per file)]
 #   it CALLS `ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase` where it called the free `workers_to_start`.
 # PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166; profiling.md section 1): the composition makes one kit, `Kit::all_off()` in the release
 #   `ryo` and the real tools of tools/profile_tools in a metered build, hands a clone to every service's `new`, and prints the kit's

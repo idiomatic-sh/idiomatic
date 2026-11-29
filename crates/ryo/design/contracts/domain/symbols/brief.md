@@ -25,7 +25,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
    `seeded(words)` builds an own dictionary holding every word of `words` in order under the same number, each reserved word
    reserved (the tip's `install`), base the empty `FrozenDictionary`; `share(&self)` copies every word of `self` in order,
    each marked interned or reserved, into a new `FrozenDictionary` (the tip's `share_words`) and leaves `self` as it was.
-3. MAY IMPORT: no Ryo crate. Outside: hashbrown, rustc-hash. Dev: idiomatic-sh-ryo-measure with features ["fixtures"]
+3. MAY IMPORT: no Ryo crate. Outside: hashbrown, rustc-hash. Dev: idiomatic-sh-ryo-measure ([changed: RECHECK-SHARED 29 Nov: O3: no feature: `CountingAllocator` is in the crate proper; was with features ["fixtures"]])
    (`CountingAllocator`, the one counting allocator, settlement 4: tests/allocations.rs only), divan (the bench).
    [changed: RECHECK 29 Nov: N22, N36: the dev-dependencies of the allocation binary and the bench]
 4. TESTS (tests.tsv, 18 rows): 7 restated (six layered-dictionary rows of language facts/service_test.rs, the absent-symbol
@@ -78,7 +78,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
    OWNS: none
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public values (`FrozenDictionary::default`, `Dictionary::seeded`, `FrozenDictionary::layer`; no `new` takes a kit: the crate takes none): one bench per method of `Intern` (`intern`, `reserve`) and `Lookup` (`count`, `find`, `text`) and per value call (`layer`, `same`, `base`, `clear`, `freeze`, `seeded`, `share`), over N and 4N words, each printing ns-per-element, ns-per-element-4n, growth-percent [changed: RECHECK 29 Nov: N36: every public use case and value method covered; was `intern`, `find`, `freeze`, `seeded`]
    LANDING GATE: none (no per-step point)
-   MAY IMPORT gains: nothing in [dependencies] (the crate takes no kit); dev only: idiomatic-sh-ryo-measure with features ["fixtures"] (CountingAllocator, item 3)
+   MAY IMPORT gains: nothing in [dependencies] (the crate takes no kit); dev only: idiomatic-sh-ryo-measure (CountingAllocator, item 3; no feature: it is in the crate proper) [changed: RECHECK-SHARED 29 Nov: O3: was with features ["fixtures"]]
    DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
    DONE WHEN:
    cargo bench -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench

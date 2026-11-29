@@ -383,7 +383,7 @@ this crate's own marker names, `discard()` for the cache and its own language li
    process; `Pool { scheduler, workers }` is a private struct (no tuple).
 2. `build(edge, budget: MemoryBudget, pool: Pool) -> Composed`: `languages = crate::languages::linked()` (decision 4, the one
    list), `port: Arc<dyn LanguagePort> = Arc::new(ryo_language::outbound::language::factory::linked(languages))`, and
-   `stores = ryo_store::Stores::new()`, once; a clone to the scan, the original to the cross-file (row 54).
+   `stores = ryo_store::Stores::new()`, once; a clone to the scan, the original to the cross-file (row 54).  [changed: RECHECK-SHARED 29 Nov: N52: now `ryo_store::Stores::new(ColumnPoolService::new(), kit.clone())`, the pool and the kit through `new`; `LocateService::new(kit.clone())` into execute and cross-file (N49)]
 3. Six private marker types, defined once in this file and named by no library crate (PATTERN.md section 7); `query
    validate` reaches the three it needs as `crate::resources::query::run::composition::{CliSyntax, CliLower, CliCheck}`:
    `CliSyntax: SyntaxEnv { Operators = OperatorCatalogService }`;
@@ -489,7 +489,7 @@ same edit that adds them to those listings and to the SDK's composition.
 Rows of `perf-gains.tsv` whose crate column names cli: 37 and 52. [changed: REVIEW 29 Nov: F1: the crate column names
 edges/cli in rows 37 and 54 (perf-gains.tsv lines 38 and 55); row 52's names edges/sdk and inbound/lint, so it is room here, not
 a gain carried. Row 54 (per-worker memory budget, `PoolBudget::for_workers`) is KEPT BY the composition of section 5r: one
-`ryo_store::Stores::new()` handed to `ScanUseCaseImpl::new` (a clone) and `CrossFileUseCaseImpl::new`, and lint hands each job's
+`ryo_store::Stores::new()` handed to `ScanUseCaseImpl::new` (a clone) and `CrossFileUseCaseImpl::new`, and lint hands each job's  [changed: RECHECK-SHARED 29 Nov: N52: now `ryo_store::Stores::new(ColumnPoolService::new(), kit.clone())`, the pool and the kit through `new`; `LocateService::new(kit.clone())` into execute and cross-file (N49)]
 active worker count as the `WorkerShare` (store review S3; lint's `LintPorts.workers`); no closure over `stores.worker(active)`
 (DI 28 Nov). The paragraphs below that name that closure are the record.]
 

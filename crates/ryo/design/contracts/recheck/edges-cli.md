@@ -145,3 +145,15 @@ Line numbers are after the fixes.
 1. tm-entries.md:194 (cli `internal-package-allowlist`): add `"idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-measure"` to `allowed-packages`.
 2. profiling-beads/21-cli.md: record that settlement 6 withdrew the cli's `metered` feature. That means dropping the seven `CliPoint`s (:63-72), `ActiveInstruments`/`active_instruments()` (:37-48), the `profile_tools` optional dependency (:55-58), `metered_ryo_prints_a_meter_line_per_point` (:89), and the "not restored" bench note (:82), which O4 and settlement 7 reversed. benchmarks' locked spec row "metered `ryo`" (profiling-beads/23-benchmarks.md:65) goes with it.
 3. profiling.md section 3: the cli column's `·1` in P7, P8, P9 and P35 (:235-237, :262) should read `n` with the note "settlement 6: no real kit reaches the command line; its commands are measured at the SDK's and engine crates' points and out of process". Otherwise the owner should be asked whether the command line gets a measured build.
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| E2 | PASS | tm-entries.md:196 (allowlist gains `idiomatic-sh-ryo-tree`, `idiomatic-sh-ryo-measure`) |

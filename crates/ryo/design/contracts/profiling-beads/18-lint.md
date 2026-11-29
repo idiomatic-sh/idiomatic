@@ -76,11 +76,11 @@ None. The crate uses `ryo_measure::Instruments` and adds no trait of its own.
 ```rust
 // in the SDK's and the command line's marker type (sheet 5r): one more associated type
 impl LintEnv for SdkLint { type Scan = ScanUseCaseImpl<SdkScan>; type Receive = ReceiveUseCaseImpl<..>; type CrossFile = CrossFileUseCaseImpl<..>;
-    type Spread = SpreadUseCaseImpl<..>; type Instruments = ActiveInstruments; }
-// product and gate (feature `metered` off):  type ActiveInstruments = ryo_measure::AllOff;
-let instruments: ActiveInstruments = ryo_measure::Kit::all_off();
-// *_metered images (feature `metered` on):  type ActiveInstruments = profile_tools::instruments::types::MeteredKit;
-let instruments: ActiveInstruments = profile_tools::instruments::factory::metered();
+    type Spread = SpreadUseCaseImpl<..>; type Instruments = ActiveInstruments; }  // [superseded: RECHECK-SHARED 29 Nov: O8: the product and gate compose `ryo_scheduler::GateKit` (`Kit::all_off().with_run_counters(thread_cpu())`), not `AllOff`; the `*_metered` images pass the real kit through `Linter::instrumented` (settlement 6); no `metered` feature, no `ActiveInstruments`]
+// product and gate (feature `metered` off):  type ActiveInstruments = ryo_measure::AllOff;  // [superseded: RECHECK-SHARED 29 Nov: O8: the product and gate compose `ryo_scheduler::GateKit` (`Kit::all_off().with_run_counters(thread_cpu())`), not `AllOff`; the `*_metered` images pass the real kit through `Linter::instrumented` (settlement 6); no `metered` feature, no `ActiveInstruments`]
+let instruments: ActiveInstruments = ryo_measure::Kit::all_off();  // [superseded: RECHECK-SHARED 29 Nov: O8: the product and gate compose `ryo_scheduler::GateKit` (`Kit::all_off().with_run_counters(thread_cpu())`), not `AllOff`; the `*_metered` images pass the real kit through `Linter::instrumented` (settlement 6); no `metered` feature, no `ActiveInstruments`]
+// *_metered images (feature `metered` on):  type ActiveInstruments = profile_tools::instruments::types::MeteredKit;  // [superseded: RECHECK-SHARED 29 Nov: O8: the product and gate compose `ryo_scheduler::GateKit` (`Kit::all_off().with_run_counters(thread_cpu())`), not `AllOff`; the `*_metered` images pass the real kit through `Linter::instrumented` (settlement 6); no `metered` feature, no `ActiveInstruments`]
+let instruments: ActiveInstruments = profile_tools::instruments::factory::metered();  // [superseded: RECHECK-SHARED 29 Nov: O8: the product and gate compose `ryo_scheduler::GateKit` (`Kit::all_off().with_run_counters(thread_cpu())`), not `AllOff`; the `*_metered` images pass the real kit through `Linter::instrumented` (settlement 6); no `metered` feature, no `ActiveInstruments`]
 let lint = LintUseCaseImpl::new(LintPorts { /* the fields of api.txt:181 */, instruments: instruments.clone() });
 let rows = RowsUseCaseImpl::new(RowsPorts { lint: LintPorts { /* .. */, instruments: instruments.clone() }, memory: Arc::new(sysinfo(budget)) });
 ```
@@ -134,10 +134,10 @@ Outcomes go through `instruments.outcome(point, OutcomeName(..))`: `refused` at 
   - `instruments-composed-at-edge`: no `profile_tools` path and no non-Off slot named in the crate.
   - `no-local-timing`: no `Instant`, `cpu_time`, `thread_cpu` or `tracing::span!` outside the kit. This line depends on the conflict under "Not checked".
 - `for p in fastapi dagster hono ripgrep; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done` prints a `CRATE ryo_lint` line within +0.2% for each and no BREACH line.
-- The metered `vec` run on fastapi (bead .23) prints a `METER\tclock\tlint.lint.<point>` line for each of the 13 `lint.lint*` points that a cold, uncached run crosses.
+- The metered `vec` run on fastapi (bead .23) prints a `METER\tclock\tlint.lint.<point>` line for each of the 13 `lint.lint*` points that a cold, uncached run crosses.  [changed: RECHECK-SHARED 29 Nov: the one METER row format is `METER\t<point>\t<crate>\t<tool>\t..` (profiling.md 1.4): a `METER\tlint.lint.<point>\tryo_lint\tclock` line]
 
 ## Not checked
-- UNRESOLVED (needs the owner): `no-local-timing` against build 139's run counters. Lint must keep printing `CHECK_SESSION live prep= admission= assembly=` (benchmarks decision 8, full.py's seven-stage assertion, read from the gate images). Build 139 times them with local clocks:
+- UNRESOLVED (needs the owner): `no-local-timing` against build 139's run counters. Lint must keep printing `CHECK_SESSION live prep= admission= assembly=` (benchmarks decision 8, full.py's seven-stage assertion, read from the gate images). Build 139 times them with local clocks:  [superseded: RECHECK-SHARED 29 Nov: answered by O8 (profiling.md section 7): the run counters are the kit's RunCounters slot, composed in `ryo_scheduler::GateKit` by every product and gate image; `no-local-timing` holds with no exception]
   - `thread_cpu()` at crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:552-554, :728 and :818;
   - the admission workers' CPU from `jobs::run` at :614-624;
   - `crates/ryo/crates/executor/src/check_session/replay/batch.rs:221-223` for `prep`.

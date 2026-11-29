@@ -10,6 +10,23 @@ flow before we commit."
 
 # ------------------------------------------------------------------ the edges' compositions (private in their sheets, 5a/5j)
 _LINT_PARTS = [
+    # RECHECK-SHARED 29 Nov (K1): the kit (`Kit::all_off`, and `thread_cpu`, the factory `ryo_scheduler::GateKit` composes) and every
+    # part PROFILING 29 Nov injects through `new` (operators' kernels and stops, plan's passes and partition, screen's price, clauses
+    # and witness run, execute's screening pass, project's spread), which the probe already composes
+    "ryo_measure::instruments::kit::value::Kit::all_off",
+    "ryo_scheduler::outbound::run_clock::factory::thread_cpu",
+    "ryo_operators::kernels::service::KernelsService::new",
+    "ryo_operators::stops::service::StopsService::new",
+    "ryo_plan::passes::service::PassesService::new",
+    "ryo_plan::partition::service::PartitionService::new",
+    "ryo_screen::domain::price::service::PriceService::new",
+    "ryo_screen::domain::clauses::service::ClausesService::new",
+    "ryo_screen::domain::witness_run::service::WitnessRunService::new",
+    "ryo_execute::domain::screening_pass::service::ScreeningPassService::new",
+    "ryo_cross_file::domain::spread::service::SpreadService::new",
+    # RECHECK-SHARED 29 Nov: the store's injected column pool (N52) and tree's `LocateService<I>::new(I)` (N49)
+    "ryo_store::domain::column_pool::service::ColumnPoolService::new",
+    "ryo_tree::locate::service::LocateService::new",
     # RECONCILE 29 Nov: the SDK takes `Languages` from its caller (SDK REVIEW 29 Nov item 2): `ryo_python::linked` is the command line's alone
     "ryo_language::outbound::language::factory::linked",
     "ryo_store::Stores::new",
@@ -75,8 +92,8 @@ _COMPOSE = [
     _s("edge", "store", "Stores::new", "`Stores`", "run", "owned; one clone to scan, one to cross-file (a clone shares the budget)"),
     _s("edge", "programs", "LoadService::new", "`ParseService`, `LowerService`", "run", "owned (form B, `LoadEnv`)"),
     _s("edge", "programs", "BindService::new", "`LowerService`, `PrepareService`", "run", "owned (form B, `BindEnv`), held by execute"),
-    _s("edge", "execute", "ScanUseCaseImpl::new", "`ScreeningPassService`, `RunService`, `Stores`, `BindService`, `PrepareScreensUseCaseImpl`, `LocateService`, the kit (PROFILING 29 Nov)", "run", "owned (form B, `ScanEnv`)"),
-    _s("edge", "project", "CrossFileUseCaseImpl::new", "`Arc<dyn LanguagePort>`, `Stores`, `LocateService`, `SpreadService`, the kit (PROFILING 29 Nov)", "run", "handles + owned (form B, `CrossFileEnv`)"),
+    _s("edge", "execute", "ScanUseCaseImpl::new", "`ScreeningPassService`, `RunService`, `Stores`, `BindService`, `PrepareScreensUseCaseImpl`, `LocateService` (with the kit, RECHECK-SHARED 29 Nov), the kit (PROFILING 29 Nov)", "run", "owned (form B, `ScanEnv`)"),
+    _s("edge", "project", "CrossFileUseCaseImpl::new", "`Arc<dyn LanguagePort>`, `Stores`, `LocateService` (with the kit, RECHECK-SHARED 29 Nov), `SpreadService`, the kit (PROFILING 29 Nov)", "run", "handles + owned (form B, `CrossFileEnv`)"),
     _s("edge", "scheduler", "SpreadUseCaseImpl::new", "`Arc<dyn SchedulerPort>`, `WorkerCount`", "run", "owned, held by lint (`LintEnv::Spread`)"),
     _s("edge", "validate", "ValidateUseCaseImpl::new", "`ValidatePorts { check, judge, language }`", "run", "owned, behind the edge's `RefusalPort` adapter (`Arc<dyn RefusalPort>`)"),
     _s("edge", "lint", "LintUseCaseImpl::new", "`LintPorts<E>`", "run", "owned (form B, `LintEnv`; corpus factories boxed closures)"),
@@ -238,7 +255,7 @@ DEFECTS = [
     ("D8", "outbound/language", "`GivenProjectInventory` has no constructor; the edges' `given_corpus` composes `memory(given, GivenProjectInventory::default())` (cli sheet 5).", "dataflow.py (no producer); probe E0277", "`impl core::default::Default for ryo_language::GivenProjectInventory` (the tip derives it).", "applied 29 Nov"),
     ("D9", "domain/programs", "`PackSource.fragments: &[FragmentText]`: lint holds a query's `QueryModuleCatalog` (`RyoQlQuery::modules()`, opaque) and has no way to its fragment texts.", "probe E0560", "`pub struct ryo_programs::PackSource<'a> { pub modules: &'a ryo_ryoql::QueryModuleCatalog, pub rules: &'a [RuleSource<'a>] }`: the load parses it with `Parse::modules(&QueryModuleCatalog)`.", "applied 29 Nov"),
     ("D10", "edges/sdk", "Tastemaker cannot make a `RuleId`, a `RyoQlQuery` or a `Glob` through the SDK: their `TryFrom` inputs (`WrittenText`, `QueryText`, `GlobSchema`) are not re-exported, and a pinned user depends on the SDK alone.", "probe E0425 (x3)", "`pub use ryo::linter::WrittenText = ryo_plan::WrittenText`, `pub use ryo::linter::GlobSchema = ryo_corpus::GlobSchema`, `pub use ryo::query::QueryText = ryo_ryoql::QueryText`.", "applied 29 Nov"),
-    ("D11", "outbound/language", "`link(name, build, W: WalkEngine, P: ProjectEngine)`: a language hands its `ProjectUseCase` value, but no listed impl makes it a `ProjectEngine`.", "probe E0277; dataflow.py (unimplemented, unreached `ProjectUseCase`)", "`impl<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase> ryo_language::ProjectEngine for P` in FACTORIES (the tip's project/service.rs:118).", "applied 29 Nov"),
+    ("D11", "outbound/language", "`link(name, build, W: WalkEngine, P: ProjectEngine)`: a language hands its `ProjectUseCase` value, but no listed impl makes it a `ProjectEngine`.", "probe E0277; dataflow.py (unimplemented, unreached `ProjectUseCase`)", "`impl<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase, I: ryo_measure::instruments::interface::Instruments> ryo_language::ProjectEngine for ryo_language::LinkedProject<P, I>` in FACTORIES, made by `LinkedProject::new(P, I)` (the language's project use case and the kit; profiling-beads/12-language.md); the probe links through `LinkedProject::new`. [RECHECK-SHARED 29 Nov: restated; was the blanket `impl<P: ProjectUseCase> ProjectEngine for P` (the tip's project/service.rs:118), now under NO LONGER PUBLIC]", "applied 29 Nov"),
     ("D12", "outbound/language", "`ProjectToRead` is opaque: project's population cannot call `LanguagePort::project` or `project_entries` (path b's cross-file phase). `Repository` is listed as a struct but is the tip's two-case enum; `ManifestFile` has no fields.", "dataflow.py (no producer)", "the tip's fields (core outbound/language/types.rs:114) in the language's words: `{ root: &'a RootPath, repository: Repository, search_scope: &'a ProjectSearchScope, given_inventory: &'a GivenProjectInventory, observed_entries: &'a ObservedEntries, manifests: &'a [ManifestFile], files: &'a [FilePath], notes: &'a [Bytes], wanted: &'a [ryo_relations::Relation] }` (`files` was corpus' `CorpusInput`, which language may not import; `notes` one `Bytes` per file, empty when none, as `CrossFileSink::notes`); `pub enum ryo_language::Repository { Disk, Given }`; `ManifestFile { pub path: FilePath, pub text: ManifestText }`; `ObservedEntries(pub std::sync::Arc<[EntryObservation]>)`. Needs the language sheet owner.", "Accepted 29 Nov (owner: sure.): applied (DECISIONS.md outbound/language 10)"),
     ("D13", "outbound/language, domain/relations, languages, inbound/lint", "Interfaces with no named implementation. Each is implemented privately; the listings do not say where, so the DAG cannot reach them.", "dataflow.py (unimplemented, 15)", "`# IMPLEMENTS` comment lines (execute's form): language: `ryo_language::FactSource`, `ryo_language::NumberedReader`, `ryo_language::FileVisit` (the numbered walk, tip walk/numbered.rs:113, :145; fillers/types.rs:329), `ryo_relations::Rows` (the fill's columns writer, fillers/types.rs:282); relations: `ryo_relations::RowWriter` (blanket over every writer of all the catalog's rows, relations/types.rs:266), `ryo_relations::Term` (each terms set), `ryo_relations::RelationsItem` (each `<Relation>` item); languages: `ryo_language::IdentifierTest`, `ryo_language::FillItem`, `ryo_language::KeyedFillItem`, `ryo_language::ManifestItem`, `ryo_language::declared::Manifest` (through `fills!`, `reads!`), `ryo_language::ExpectedRow` (fixtures); lint: `ryo_language::FileProject` (lint's repository view over its corpus value: lint builds both `ScanFile.observe` and `ProjectInputs.observe`; corpus sheet 5b hands the bridge to execute, which never holds the corpus value).", "applied 29 Nov"),
     ("D14", "languages, application/execute, edges/cli, domain/relations", "Use cases reached by no edge: their callers call them privately and say so nowhere.", "dataflow.py (unreached, 28)", "`# CALLS` comment lines: languages: the language author library (`Builders` .. `Trees`) and `ryo_tree::TreeWrite`; execute: `ryo_relations::Terms` (per cell, as a held unit service) and `ryo_tree::Locate` (places found while the tree is lent), to confirm; cli: `ryo_relations::Cells` (`Cells::location`). `ryo_relations::Description` has had no caller since describe was dropped (29 Nov): an owner call (contracts are not dead code: flagged, not removed).", "Accepted 29 Nov (owner: sure.): applied (DECISIONS.md domain/relations 7; `# CALLS` lines); `Description`'s callers found by the rerun (D17)"),
@@ -303,8 +320,10 @@ pub type Bd = ryo_programs::bind::service::BindService<BdEnv>;
 pub struct CkEnv;
 impl ryo_ryoql::check::service::CheckEnv for CkEnv { type Syntax = Syn; type Catalog = ryo_relations::CatalogService; type Instruments = Kit; }
 pub type Ck = ryo_ryoql::check::service::CheckService<CkEnv>;
-pub type Stores = ryo_store::Stores<Kit>;
-pub type Store = ryo_store::Store<Kit>;
+/// RECHECK-SHARED 29 Nov (N52): the store takes its column pool and the kit through `new`
+pub type Pool = ryo_store::domain::column_pool::service::ColumnPoolService;
+pub type Stores = ryo_store::Stores<Pool, Kit>;
+pub type Store = ryo_store::Store<Pool, Kit>;
 pub type Screen = ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl<ryo_screen::domain::clauses::service::ClausesService<Kit>, ryo_screen::domain::witness_run::service::WitnessRunService<Kit>, Kit>;
 pub type Prices = ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl<ryo_screen::domain::price::service::PriceService<Kit>, Kit>;
 pub struct ScanEnvM;
@@ -314,7 +333,7 @@ impl ryo_execute::inbound::use_cases::scan::use_case::ScanEnv for ScanEnvM {
     type Run = RunS;
     type Bind = Bd;
     type PrepareScreens = Prices;
-    type Locate = ryo_tree::LocateService;
+    type Locate = ryo_tree::LocateService<Kit>;  // RECHECK-SHARED 29 Nov: N49: `Locate` is crossed per file, so its service takes the kit
     type Instruments = Kit;
 }
 pub type Ex = ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl<ScanEnvM>;
@@ -322,7 +341,7 @@ pub type Rv = ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseC
 pub struct CfEnvM;
 impl ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv for CfEnvM {
     type Stores = Stores;
-    type Locate = ryo_tree::LocateService;
+    type Locate = ryo_tree::LocateService<Kit>;  // RECHECK-SHARED 29 Nov: N49: `Locate` is crossed per file, so its service takes the kit
     type Spread = ryo_cross_file::domain::spread::service::SpreadService<Kit>;
     type Instruments = Kit;
 }
@@ -365,7 +384,7 @@ pub fn compose_validate(port: Arc<dyn ryo_language::LanguagePort>) -> ryo_valida
 pub fn compose_ports(languages: ryo_language::Languages, scheduler: Arc<dyn ryo_scheduler::SchedulerPort>,
                      workers: ryo_scheduler::WorkerCount, cache: Arc<dyn ryo_cache::outbound::cache::interface::CachePort>) -> Ports {
     let port: Arc<dyn ryo_language::LanguagePort> = Arc::new(ryo_language::outbound::language::factory::linked(languages, kit()));
-    let stores = Stores::new(kit());
+    let stores = Stores::new(Pool::new(), kit());
     let load = Ld::new(ryo_ryoql::parse::service::ParseService::new(Syn::new(Ops::new(kit()), kit()), kit()), lower_service(), kit());
     let bind = Bd::new(lower_service(), Prep::new(Kn::new(kit()), Cmp::new(kit()), kit()), kit());
     let refusal = EdgeRefusal { validate: compose_validate(Arc::clone(&port)) };
@@ -378,9 +397,9 @@ pub fn compose_ports(languages: ryo_language::Languages, scheduler: Arc<dyn ryo_
         scan: Ex::new(ryo_execute::domain::screening_pass::service::ScreeningPassService::new(Screen::new(ryo_screen::domain::clauses::service::ClausesService::new(kit()), ryo_screen::domain::witness_run::service::WitnessRunService::new(kit()), kit()), kit()),
                       RunS::new(Kn::new(kit()), ryo_operators::stops::service::StopsService::new(kit()), kit()),
                       stores.clone(), bind, Prices::new(ryo_screen::domain::price::service::PriceService::new(kit()), kit()),
-                      <ryo_tree::LocateService as Default>::default(), kit()),
+                      ryo_tree::LocateService::new(kit()), kit()),
         receive: Rv::new(kit()),
-        cross_file: Cf::new(port, stores, <ryo_tree::LocateService as Default>::default(), ryo_cross_file::domain::spread::service::SpreadService::new(Arc::clone(&scheduler), kit()), kit()),
+        cross_file: Cf::new(port, stores, ryo_tree::LocateService::new(kit()), ryo_cross_file::domain::spread::service::SpreadService::new(Arc::clone(&scheduler), kit()), kit()),
         disk_corpus: Box::new(|root: &ryo_language::RootPath, given: Vec<ryo_corpus::CorpusFile>| -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> {
             // FIXES 29 Nov (pick 5's fix applied to corpus): the corpus's own port, boxed; no lint wrapper
             Box::new(ryo_corpus::outbound::corpus::factory::ignore(
@@ -406,7 +425,7 @@ pub fn compose(languages: ryo_language::Languages, scheduler: Arc<dyn ryo_schedu
 
 /// A language crate's `linked()`: its walk and its project contract linked into one connection.
 pub fn link_python(name: ryo_relations::LanguageName, build: ryo_language::LanguageBuild) -> ryo_language::LanguageConnection {
-    ryo_language::LanguageConnection::new(name, build, ryo_language::NumberedWalk::new(ryo_python::fixtures::walk(), kit()), ryo_language::LinkedProject::new(ryo_python::fixtures::contracts::pip(), kit()))
+    ryo_language::LanguageConnection::new(name, build, ryo_language::NumberedWalk::new(ryo_python::fixtures::walk(kit()), kit()), ryo_language::LinkedProject::new(ryo_python::fixtures::contracts::pip(kit()), kit()))  // RECHECK-SHARED 29 Nov: A7: the fixtures take the kit
 }
 
 // ---------------------------------------------------------------- path (a): `ryo query run` on one Python file
@@ -739,9 +758,9 @@ pub fn sdk_cache(directory: &std::path::Path) -> Arc<dyn ryo_cache::outbound::ca
 // ---------------------------------------------------------------- execute's body for one file (inside `scan`)
 /// execute's per-file view: the screen's `ScreenFile` and the operators' `PlanInputs` and `Resources`, over the worker's store
 pub struct FileView<'w> {
-    pub facts: ryo_store::WorkerReader<'w, Kit>,   // PICKS 29 Nov (operators 5.10): made by the buffers (`FileBuffers::read`), borrowing the table
+    pub facts: ryo_store::WorkerReader<'w, Pool, Kit>,   // PICKS 29 Nov (operators 5.10): made by the buffers (`FileBuffers::read`), borrowing the table
     pub tree: &'w ryo_tree::FileTree,
-    pub tables: &'w [ryo_store::WorkerTable<Kit>],
+    pub tables: &'w [ryo_store::WorkerTable<Pool, Kit>],
     pub source: &'w [u8],
     pub path: &'w str,
 }
@@ -749,7 +768,7 @@ pub struct FileView<'w> {
 pub struct FileResources<'w> { pub source: &'w [u8], pub path: &'w str, pub words: &'w mut ryo_symbols::Dictionary }
 impl ryo_screen::ScreenFile for FileView<'_> {
     type Tree = ryo_tree::FileTree;
-    type Reader<'r> = ryo_store::WorkerReader<'r, Kit> where Self: 'r;
+    type Reader<'r> = ryo_store::WorkerReader<'r, Pool, Kit> where Self: 'r;
     fn any_word(&self, _relation: ryo_relations::Relation, _column: ryo_table::ColumnNumber,
                 _matches: impl FnMut(ryo_symbols::TextId) -> ryo_screen::WordMatch) -> ryo_screen::WordScan { ryo_screen::WordScan::Unknown }
     fn facts(&self, _relation: ryo_relations::Relation) -> ryo_screen::Facts<Self::Reader<'_>> {
@@ -765,18 +784,18 @@ impl ryo_screen::ScreenFile for FileView<'_> {
 }
 /// the operators' inputs for the open file: handles of the worker's store (PICKS 29 Nov, D2); `run` makes each reader from
 /// the buffers' store itself, so nothing here borrows the store beside `&mut FileBuffers`
-pub struct FileInputs<'w> { pub tree: &'w ryo_tree::FileTree, pub tables: &'w [ryo_store::WorkerTable<Kit>] }
+pub struct FileInputs<'w> { pub tree: &'w ryo_tree::FileTree, pub tables: &'w [ryo_store::WorkerTable<Pool, Kit>] }
 impl ryo_operators::PlanInputs<Store> for FileInputs<'_> {
     type Tree = ryo_tree::FileTree;
-    fn facts(&self, _input: ryo_operators::RelationInput) -> ryo_operators::FactRows<ryo_store::WorkerTable<Kit>> {
+    fn facts(&self, _input: ryo_operators::RelationInput) -> ryo_operators::FactRows<ryo_store::WorkerTable<Pool, Kit>> {
         ryo_operators::FactRows::Lent(self.tables[0].clone())
     }
     fn fill(&mut self, _input: ryo_operators::RelationInput, _demand: &ryo_operators::Demand, _buffers: &mut ryo_operators::FileBuffers<Store>) {}
-    fn frontier(&self, _place: ryo_operators::FrontierPlace) -> ryo_operators::HeldRows<ryo_store::WorkerTable<Kit>> { todo!() }
-    fn hosted(&self, _number: ryo_operators::HostedNumber) -> ryo_operators::HeldRows<ryo_store::WorkerTable<Kit>> {
+    fn frontier(&self, _place: ryo_operators::FrontierPlace) -> ryo_operators::HeldRows<ryo_store::WorkerTable<Pool, Kit>> { todo!() }
+    fn hosted(&self, _number: ryo_operators::HostedNumber) -> ryo_operators::HeldRows<ryo_store::WorkerTable<Pool, Kit>> {
         ryo_operators::HeldRows::Held(self.tables[0].clone())
     }
-    fn observation(&self, _place: ryo_operators::BoundObservationPlace) -> ryo_operators::HeldRows<ryo_store::WorkerTable<Kit>> { todo!() }
+    fn observation(&self, _place: ryo_operators::BoundObservationPlace) -> ryo_operators::HeldRows<ryo_store::WorkerTable<Pool, Kit>> { todo!() }
     fn tree(&self) -> &Self::Tree { self.tree }
     fn phase(&self) -> ryo_operators::RunPhase<'_> { ryo_operators::RunPhase::File(ryo_table::CellWord(0)) }
 }
@@ -822,7 +841,7 @@ pub fn x_scan_body(stores: &Stores, programs: &ryo_programs::Programs, connectio
         let emit = bound.emit(ryo_operators::RuleOrdinal(0));
         let mut writer = buffers.write(&prepared, ryo_table::RowCount(0));
         // the contents screen before the fill (M15), over the tree alone
-        let unfilled: [ryo_store::WorkerTable<Kit>; 0] = [];
+        let unfilled: [ryo_store::WorkerTable<Pool, Kit>; 0] = [];
         let empty = buffers.write(&prepared, ryo_table::RowCount(0)).finish();
         let before = FileView { facts: buffers.read(&empty), tree: file.tree, tables: &unfilled, source: source.0, path: "a.py" };
         screen.screen(&screens, ryo_screen::ScreenPass::Contents, rules, &before, &mut scratch, &mut verdicts);

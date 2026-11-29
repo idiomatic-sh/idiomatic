@@ -6,7 +6,7 @@
 # STATUS: drafted 29 Nov 2026; not agreed by the owner.
 # src/lib.rs re-exports every listed item flat (`ryo_measure::Instruments`, `ryo_measure::Kit`, `ryo_measure::AllOff`, ..), as the spec's composition writes them.
 # Owns: the contracts of measuring at points (the injected kit) [changed: RECHECK 29 Nov: H1: one thing, as sheet section 1; was "the injected measuring kit and its typed points"]. Imports nothing (no Ryo crate, no outside crate:
-# Tastemaker `measure-is-pure`). Holds the contracts, the zero-sized Off tools and, under `fixtures`, the test doubles.
+# Tastemaker `measure-is-pure`). Holds the contracts, the zero-sized Off tools, the std-only counting allocator and, under `fixtures`, the test doubles. [changed: RECHECK-SHARED 29 Nov: O3: the counting allocator in the crate proper]
 # The design (owner, 29 Nov: "B"; "the tools we're injecting in are just part of the logic. we noop them when we dont want
 # to measure"; "the way that we inject tools, we should have a data structure which holds all of our tools and we inject
 # that"): every service whose interface is CROSSED per file, step, worker or request takes `I: Instruments` through its
@@ -16,8 +16,8 @@
 # prints as build 139: O8); the `*_metered` images add the real tools of tools/profile_tools; tests compose
 # `Kit::all_off()` or `RecordingKit`.
 # Concepts: instruments/ (interface.rs, service.rs, types.rs, kit/value.rs), one directory per tool (interface.rs,
-# service.rs with its <Tool>Off; run_counters/ also types.rs), fixtures/ (feature "fixtures": RecordingCounts, contract.rs,
-# the counting allocator).
+# service.rs with its <Tool>Off; run_counters/ also types.rs; allocations/ also types.rs and the value counting_allocator/value.rs),
+# fixtures/ (feature "fixtures": RecordingCounts, contract.rs). [changed: RECHECK-SHARED 29 Nov: O3: the counting allocator left fixtures/]
 
 # USE CASES
 pub trait ryo_measure::instruments::interface::Instruments: core::clone::Clone + core::marker::Send + core::marker::Sync  [new: PROFILING 29 Nov: the kit every measuring service takes through `new`, generic, never dyn; CROSSED per point (per call, request, file, job or step; never per cell, row, element or token)]
@@ -63,7 +63,7 @@ impl core::marker::Copy for ryo_measure::instruments::types::RowsOut  [new: PROF
 impl core::fmt::Debug for ryo_measure::instruments::types::RowsOut  [new: PROFILING 29 Nov]
 impl core::cmp::PartialEq for ryo_measure::instruments::types::RowsOut  [new: PROFILING 29 Nov]
 impl core::cmp::Eq for ryo_measure::instruments::types::RowsOut  [new: PROFILING 29 Nov]
-pub struct ryo_measure::instruments::types::OutcomeName(pub &'static str)  [new: PROFILING 29 Nov: a counted answer ("refused", "found", "missing")]
+pub struct ryo_measure::instruments::types::OutcomeName(pub &'static str)  [new: PROFILING 29 Nov: a counted answer ("refused", "found", "missing")]  [changed: RECHECK-SHARED 29 Nov: N34: a crate names its `OutcomeName` values as `pub(crate) const` items of the concept's `constants.rs` beside its `<Crate>Point` (`types.rs`), each counted with `outcome(point, OUTCOME)`; never a literal at a call site, as `PointName(` is written only in types.rs]
 impl core::clone::Clone for ryo_measure::instruments::types::OutcomeName  [new: PROFILING 29 Nov: derived]
 impl core::marker::Copy for ryo_measure::instruments::types::OutcomeName  [new: PROFILING 29 Nov]
 impl core::fmt::Debug for ryo_measure::instruments::types::OutcomeName  [new: PROFILING 29 Nov]
@@ -228,6 +228,29 @@ pub fn ryo_measure::instruments::kit::value::Kit::with_samples<S2: ryo_measure::
 pub fn ryo_measure::instruments::kit::value::Kit::with_heap<H2: ryo_measure::heap::interface::Heap>(self, H2) -> ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H2, W, R>  [new: PROFILING 29 Nov: replaces one slot; the other eight are moved over unchanged]
 pub fn ryo_measure::instruments::kit::value::Kit::with_hardware<W2: ryo_measure::hardware::interface::Hardware>(self, W2) -> ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W2, R>  [new: PROFILING 29 Nov: replaces one slot; the other eight are moved over unchanged]
 pub fn ryo_measure::instruments::kit::value::Kit::with_run_counters<R2: ryo_measure::run_counters::interface::RunCounters>(self, R2) -> ryo_measure::instruments::kit::value::Kit<C, A, N, T, I, S, H, W, R2>  [new: PROFILING 29 Nov: replaces one slot; the other eight are moved over unchanged]
+# the counting allocator (in the crate proper, std only; RECHECK-SHARED 29 Nov: O3)
+pub struct ryo_measure::allocations::counting_allocator::value::CountingAllocator<A> { .. }  [new: PROFILING 29 Nov: settlement 4: the one counting global allocator: every engine crate's allocation test (PATTERN.md section 8 layer 4, a dev-dependency) and the `*_metered` images (their `#[global_allocator]`); std only]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+pub fn ryo_measure::allocations::counting_allocator::value::CountingAllocator::counts(&self) -> ryo_measure::allocations::types::AllocationCounts  [new: PROFILING 29 Nov: the calling thread's calls and bytes so far]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+unsafe impl<A: core::alloc::GlobalAlloc> core::alloc::GlobalAlloc for ryo_measure::allocations::counting_allocator::value::CountingAllocator<A>  [new: PROFILING 29 Nov: the crate's only `unsafe`: the language requires `GlobalAlloc` to be an unsafe trait; alloc and dealloc forwarded to `A`]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+pub const fn ryo_measure::allocations::counting_allocator::value::CountingAllocator::new(A) -> Self where A: core::marker::Copy  [new: PROFILING 29 Nov: const, for a `#[global_allocator]` static over `std::alloc::System` (Copy)]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+pub struct ryo_measure::allocations::types::AllocationCounts { pub calls: ryo_measure::allocations::types::AllocationCalls, pub bytes: ryo_measure::allocations::types::AllocationBytes }  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+impl core::clone::Clone for ryo_measure::allocations::types::AllocationCounts  [new: PROFILING 29 Nov: derived]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+impl core::marker::Copy for ryo_measure::allocations::types::AllocationCounts  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+impl core::fmt::Debug for ryo_measure::allocations::types::AllocationCounts  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+impl core::cmp::PartialEq for ryo_measure::allocations::types::AllocationCounts  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+impl core::cmp::Eq for ryo_measure::allocations::types::AllocationCounts  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+pub struct ryo_measure::allocations::types::AllocationCalls(pub u64)  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+impl core::clone::Clone for ryo_measure::allocations::types::AllocationCalls  [new: PROFILING 29 Nov: derived]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+impl core::marker::Copy for ryo_measure::allocations::types::AllocationCalls  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+impl core::fmt::Debug for ryo_measure::allocations::types::AllocationCalls  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+impl core::cmp::PartialEq for ryo_measure::allocations::types::AllocationCalls  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+impl core::cmp::Eq for ryo_measure::allocations::types::AllocationCalls  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+pub struct ryo_measure::allocations::types::AllocationBytes(pub u64)  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+impl core::clone::Clone for ryo_measure::allocations::types::AllocationBytes  [new: PROFILING 29 Nov: derived]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+impl core::marker::Copy for ryo_measure::allocations::types::AllocationBytes  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+impl core::fmt::Debug for ryo_measure::allocations::types::AllocationBytes  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+impl core::cmp::PartialEq for ryo_measure::allocations::types::AllocationBytes  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+impl core::cmp::Eq for ryo_measure::allocations::types::AllocationBytes  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
 # fixtures (feature "fixtures", test-only-features; never in a release image)
 pub struct ryo_measure::fixtures::recording_counts::service::RecordingCounts { .. }  [new: PROFILING 29 Nov: a Counts tool that records every enter, leave (with rows) and outcome in order, behind a shared handle; std only]
 pub fn ryo_measure::fixtures::recording_counts::service::RecordingCounts::new() -> Self  [new: PROFILING 29 Nov]
@@ -257,28 +280,6 @@ impl core::cmp::Eq for ryo_measure::fixtures::recording_counts::types::EnterCoun
 pub type ryo_measure::fixtures::recording_counts::types::RecordingKit = ryo_measure::instruments::kit::value::Kit<ryo_measure::clock::service::ClockOff, ryo_measure::allocations::service::AllocationsOff, ryo_measure::fixtures::recording_counts::service::RecordingCounts, ryo_measure::trace::service::TraceOff, ryo_measure::instructions::service::InstructionsOff, ryo_measure::samples::service::SamplesOff, ryo_measure::heap::service::HeapOff, ryo_measure::hardware::service::HardwareOff, ryo_measure::run_counters::service::RunCountersOff>  [new: PROFILING 29 Nov: what every engine crate's `<crate>_enters_every_point` test composes: `Kit::all_off().with_counts(RecordingCounts::new())`]
 pub fn ryo_measure::fixtures::contract::reports_every_point(&ryo_measure::fixtures::recording_counts::types::RecordedEvents, &[ryo_measure::instruments::types::PointName])  [new: PROFILING 29 Nov: every listed point entered at least once, every enter left, nesting balanced per thread]
 pub fn ryo_measure::fixtures::contract::tool_contract<K: ryo_measure::instruments::interface::Instruments>(K)  [new: PROFILING 29 Nov: the cases every real tool adapter runs: enter and leave balanced over nested and threaded points, lines parse as METER rows, a tool that is not supported writes `unsupported`]
-pub struct ryo_measure::fixtures::allocation::service::CountingAllocator<A> { .. }  [new: PROFILING 29 Nov: settlement 4: the test-only counting global allocator of every engine crate's allocation test (PATTERN.md section 8 layer 4), a dev-dependency with `fixtures`; std only]
-pub fn ryo_measure::fixtures::allocation::service::CountingAllocator::counts(&self) -> ryo_measure::fixtures::allocation::types::AllocationCounts  [new: PROFILING 29 Nov: the calling thread's calls and bytes so far]
-unsafe impl<A: core::alloc::GlobalAlloc> core::alloc::GlobalAlloc for ryo_measure::fixtures::allocation::service::CountingAllocator<A>  [new: PROFILING 29 Nov: the crate's only `unsafe`: the language requires `GlobalAlloc` to be an unsafe trait; alloc and dealloc forwarded to `A`]
-pub const fn ryo_measure::fixtures::allocation::service::CountingAllocator::new(A) -> Self where A: core::marker::Copy  [new: PROFILING 29 Nov: const, for a `#[global_allocator]` static over `std::alloc::System` (Copy)]
-pub struct ryo_measure::fixtures::allocation::types::AllocationCounts { pub calls: ryo_measure::fixtures::allocation::types::AllocationCalls, pub bytes: ryo_measure::fixtures::allocation::types::AllocationBytes }  [new: PROFILING 29 Nov]
-impl core::clone::Clone for ryo_measure::fixtures::allocation::types::AllocationCounts  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_measure::fixtures::allocation::types::AllocationCounts  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::fixtures::allocation::types::AllocationCounts  [new: PROFILING 29 Nov]
-impl core::cmp::PartialEq for ryo_measure::fixtures::allocation::types::AllocationCounts  [new: PROFILING 29 Nov]
-impl core::cmp::Eq for ryo_measure::fixtures::allocation::types::AllocationCounts  [new: PROFILING 29 Nov]
-pub struct ryo_measure::fixtures::allocation::types::AllocationCalls(pub u64)  [new: PROFILING 29 Nov]
-impl core::clone::Clone for ryo_measure::fixtures::allocation::types::AllocationCalls  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_measure::fixtures::allocation::types::AllocationCalls  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::fixtures::allocation::types::AllocationCalls  [new: PROFILING 29 Nov]
-impl core::cmp::PartialEq for ryo_measure::fixtures::allocation::types::AllocationCalls  [new: PROFILING 29 Nov]
-impl core::cmp::Eq for ryo_measure::fixtures::allocation::types::AllocationCalls  [new: PROFILING 29 Nov]
-pub struct ryo_measure::fixtures::allocation::types::AllocationBytes(pub u64)  [new: PROFILING 29 Nov]
-impl core::clone::Clone for ryo_measure::fixtures::allocation::types::AllocationBytes  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_measure::fixtures::allocation::types::AllocationBytes  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::fixtures::allocation::types::AllocationBytes  [new: PROFILING 29 Nov]
-impl core::cmp::PartialEq for ryo_measure::fixtures::allocation::types::AllocationBytes  [new: PROFILING 29 Nov]
-impl core::cmp::Eq for ryo_measure::fixtures::allocation::types::AllocationBytes  [new: PROFILING 29 Nov]
 
 # NO LONGER PUBLIC
 # Nothing: a new crate. Withdrawn drafts of 29 Nov (profiling.md section 1 history): design A's `Timed<Inner>`, `Spans`;

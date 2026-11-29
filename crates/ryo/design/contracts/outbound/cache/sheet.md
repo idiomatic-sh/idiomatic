@@ -660,3 +660,5 @@ No point here (one line per place: per cell, per row, per element or per token; 
 - `RecordWriter::number`/`bytes`, `RecordReader::number`/`bytes`: none: per-element
 
 Swappable parts injected through `new`: the store itself (file, memory, discard).
+
+The record format (`Records`) stays private, on one line: every call on it is per row or element (`key` per key, `read` per record, `write` per scope; K kept.rs:640-683, :684-728), so it is not a part worth injecting (PATTERN.md section 9 rule 5). [changed: RECHECK-SHARED 29 Nov: N52]

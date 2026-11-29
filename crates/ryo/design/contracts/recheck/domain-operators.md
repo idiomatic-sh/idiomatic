@@ -153,3 +153,15 @@ check-quotes, check-ledger, leaks, dataflow, coverage, `profiling.py static doma
 ## Shared-file changes needed (not edited)
 1. checks/dataflow_paths.py `_LINT_PARTS` (after `"ryo_operators::run::service::RunService::new",`): add
    `"ryo_operators::kernels::service::KernelsService::new",` and `"ryo_operators::stops::service::StopsService::new",` (K1).
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| K1 | PASS | checks/dataflow_paths.py:18-19 (`_LINT_PARTS`); dataflow.dot:374 (3 `builds` edges, from `ryo_cli::resources::run`, `ryo::linter::Linter::new`, `ryo::query::run`); `StopsService::new` dataflow.dot:391 |

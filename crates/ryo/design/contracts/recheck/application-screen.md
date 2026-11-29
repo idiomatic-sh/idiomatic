@@ -157,3 +157,17 @@ expected result. File:line are after the fixes.
 4. inbound/lint (another crate's folder): `print_measurement` must print `literal_positions`, `requirement_programs` (and execute's `distinct_pairs`, `visit_projects`, `bound_proofs`, `requirement_bindings`, `certified_pairs`) from execute's `ScanCounters`/`ScanScratch::open_counters`, as build 139's sdk measure.rs:18-30; lint sheet.md:620 ("not reachable") is withdrawn by them.
 5. Observation for the other application crates' reviewers: execute and project also list their injected parts under USE CASES
    (`ScreeningPass`, `CrossFileSpread`); handled in their own recheck files.
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| E2 | PASS | tm-entries.md:93 (allowlist gains `idiomatic-sh-ryo-measure`) |
+| K1 | PASS | checks/dataflow_paths.py:22-24 (`_LINT_PARTS`); dataflow.dot:60 (3 `builds` edges, from `ryo_cli::resources::run`, `ryo::linter::Linter::new`, `ryo::query::run`); also :57, :63 for clauses and witness run |
+| N31 | PASS | inbound/lint/api.txt:227, sheet.md:453, :620, brief.md:61 (`print_measurement` prints every build-139 key from execute's `ScanCounters`/`open_counters`; `project=` and `worker_cpu` with `CrossFileAnswers.workers_cpu`); tests.tsv:213 `print_measurement_prints_every_check_session_key` |

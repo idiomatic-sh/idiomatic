@@ -145,3 +145,15 @@ Line numbers are after the fixes.
 4. profiling.md 1.4 (`print_measurement` "prints, after the build-139 lines unchanged, the kit's `lines()`") and 1.1 rule 4: under settlement 6, `ryo::linter::print_measurement` is lint's no-argument re-export (edges/sdk api.txt:122) and holds no real kit. Say instead: "the `*_metered` image that built the real kit writes its `lines()` after `print_measurement`" (benchmarks bead .23).
 5. tm-entries.md:449 (`test-only-features` scenario 1): `[dev-dependencies] idiomatic-sh-ryo-store = { .., features = ["crossings"] }` in the SDK no longer exists (settlement 5). Use `idiomatic-sh-ryo-measure = { workspace = true, features = ["fixtures"] }` in the SDK.
 6. REVIEW-CHECKLIST.md D1 says "`nu-hex` 0.4.0 for application, outbound, inbound and edges", but PATTERN.md:72-73 gives the edges `sdk`/`cli` alone. Align D1 with PATTERN.md section 4.
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| E2 | PASS | tm-entries.md:186 (allowlist gains `idiomatic-sh-ryo-tree`, `idiomatic-sh-ryo-measure`) |

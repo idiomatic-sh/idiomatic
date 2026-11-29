@@ -151,3 +151,15 @@ the listings each run; the node numbers below are from the run after the fixes.)
    has the edges' `builds` edges to both factories (K1). The cli's `run` and the SDK's `Linter::new` compositions include
    `_LINT_PARTS`. (Validate's `ryo_validate::outbound::judge::factory::plan<L: ryo_plan::Lower>(L)`, inbound/validate/api.txt:78,
    takes a built `Lower`, so its composition needs nothing more.)
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| K1 | PASS | checks/dataflow_paths.py:20-21 (`_LINT_PARTS`); dataflow.dot:416 (3 `builds` edges, from `ryo_cli::resources::run`, `ryo::linter::Linter::new`, `ryo::query::run`); `PartitionService::new` dataflow.dot:413 |

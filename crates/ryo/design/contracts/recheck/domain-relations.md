@@ -158,3 +158,18 @@ Agree. The four services (`CatalogService`, `DescriptionService`, `TermsService`
 slice. Rule 3 forbids a point inside such a call, so a kit held there would never be called: a hollow field. Two loose ends:
 profiling.md O7 still says the catalog is measured through the kit, and the two list walks (`declared_terms`, `words_of`)
 have no named point in any caller yet.
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| N7 | PASS | profiling.md:242 (`rel` `n`), notes after :276 ("every catalog call answers one element (settlement 2)"); O7 annotated "relations: none, settlement 2" (profiling.md section 7) |
+| N8 | PASS | profiling.md:243 (`rel` `n`) |
+| N9 | PASS | profiling.md:244 (`rel` `n`) |
+| N34 | PASS | profiling.md:269 (`rel` `n`); callers name `declared_terms`, `words_of` (profiling-beads/10-execute.md, 12-language.md Parts tables; execute and language briefs POINTS) |

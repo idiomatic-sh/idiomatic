@@ -457,7 +457,7 @@ functions are a second collection, `FunctionsItem { NAME, kinds, bind (in plan),
   names). The per-row `call(run, name: &str, ..)` and the late "unimplemented functions" refusal disappear: an
   unknown function is a `plan` error in the `plan` crate, before any file.
 - (ADV) `PlanInputs`: `type Rows<'a>: TableRead` (the implementor's reader for lent facts, carried inputs and host
-  rows), `type Tree: TreeRead`; `fill(&mut self, relation, &Demand, &mut Dictionary)` (row 12's fill on first use,
+  rows), `type Tree: TreeRead`; `fill(&mut self, relation, &Demand, &mut Dictionary)` (row 12's fill on first use,  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead: TreeText` (tree's text reads, `decoded_of` among them, moved to the supertrait), so the bound is unchanged]
   called by `run` at most once per relation per file with the plan's demand) and `facts(&self, relation)` (main's read
   of a filled relation). The first draft's lazy `facts(&self, relation, &Demand)` could only be built with interior
   mutability over the language and over the dictionary `Resources::symbols` lends at the same time; split, the borrow

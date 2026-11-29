@@ -159,3 +159,18 @@ crate: `n` passes, and a gap (`·1`) with no point in the crate fails.
 Agree. table has no service and no code that runs per file, step, worker or request. Its only code is two values, `Shape`
 and `WordMap`. The struct that is injected is the store, which implements this contract: `Stores::new` takes the kit, and
 `store.tables.*`, `store.writer.*` and `store.fill.*` points cover every contract call (outbound/store/brief.md POINTS).
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| N7 | PASS | profiling.md:242 (`tab` `n`), notes after :276 ("table takes no kit (settlement 2): its contract calls are timed at the implementer's points (`StorePoint`)") |
+| N8 | PASS | profiling.md:243 (`tab` `n`) |
+| N9 | PASS | profiling.md:244 (`tab` `n`) |
+| N34 | PASS | profiling.md:269 (`tab` `n`) |

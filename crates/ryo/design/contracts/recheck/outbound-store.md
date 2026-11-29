@@ -151,3 +151,17 @@ Result: FAIL (E1, E2, N52: each needs a shared file; every other line PASS).
    ONE-CRATE) and whose second policy is a second implementation of the crate's own contract" as a reason to stay private.
 4. REVIEW-CHECKLIST.md N24 names the store ("execute, store") while profiling.md:252 gives the store `n` for P25 and no work
    order holds a retained-bytes command for it; one of the two should change (my read: N24 should say "execute").
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| E1 | PASS | tm-violations.md:192 (annotated present: tm-entries.md:123-125) |
+| E2 | PASS | tm-entries.md:125 (allowlist gains `idiomatic-sh-ryo-measure`) |
+| N52 | PASS | outbound/store/api.txt:100-103 (`ColumnPool` contract), :165-169 (`ColumnPoolService`, `Stores::new(P, I)`); brief.md:89 (SWAPPABLE PARTS: the pool injected), NOT MEASURED line for `ColumnPoolService`; profiling-beads/13-store.md:46 superseded; compositions and stubs on `Stores<Pool, Kit>`; `_LINT_PARTS` :28, dataflow.dot:132 |

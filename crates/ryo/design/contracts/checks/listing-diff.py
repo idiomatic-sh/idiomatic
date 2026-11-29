@@ -22,6 +22,10 @@ Both sides are normalised to one key per public item, so that where an item is r
 - a trait impl is `impl <Trait<args>> for <Type>` (the type without its generic arguments); its methods are the trait's,
   so they are not compared again; auto-trait and blanket impls are not public API here (`cargo public-api -sss` omits
   them too), nor is `impl StructuralPartialEq`, which every derived `PartialEq` adds (RECONCILE 29 Nov);
+- derive-generated impls are not compared (RECHECK-SHARED 29 Nov, REVIEW-CHECKLIST A7): api.txt omits them (a type's derives
+  are written once, `[derives: ..]` on its own line), the text form (`-sss`) drops them, and in rustdoc JSON an impl whose
+  `attrs` hold `#[automatically_derived]` is skipped; on the listing side an `impl` line of a derivable std trait (`Clone`,
+  `Copy`, `Debug`, `Default`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`) is compared only when tagged `hand-written`;
 - a struct's or a variant's fields are one key each (`field ryo_table::ByteSpan::start: Offset`), so an opaque struct
   lists none.
 The keys printed are `- <key>` (in api.txt, not built) and `+ <key>` (built, not in api.txt).
@@ -107,6 +111,9 @@ def listing_keys():
     return keys_of(bylib[LIB], sw), (sw, bylib)
 
 
+DERIVABLE = re.compile(r"^(Clone|Copy|Debug|Default|PartialEq|Eq|PartialOrd|Ord|Hash)$")
+
+
 def keys_of(c, sw):
     keys = set()
     for d in c.defs.values():
@@ -169,9 +176,12 @@ def keys_of(c, sw):
     for name, priv, *_ in c.macros:
         if not priv:
             keys.add(f"macro {LIB}::{name}")
+    raw = open(c.listing, errors="replace").read().split("\n") if getattr(c, "listing", None) else []
     for im in c.impls:
         if not im.trait or sw.is_priv(c, im.line):       # an impl listed private (SURFACE 28 Nov) is not public API
             continue
+        if DERIVABLE.match(nty(im.trait)) and not (0 < im.line <= len(raw) and "hand-written" in raw[im.line - 1]):
+            continue                                     # RECHECK-SHARED 29 Nov: A7: a derive-generated impl is not compared
         keys.add(f"impl {nty(im.trait)} for {strip_args(nty(im.self_ty))}")
     if c.lib == "ryo_relations":   # the collection pattern's impls, as stub-workspace.py instantiates them
         for mod, item in sw.SAMPLES:
@@ -367,6 +377,8 @@ def built_keys_json(path):
         b = it["inner"]["impl"]
         if b.get("is_synthetic") or b.get("synthetic") or b.get("blanket_impl") is not None or b.get("is_negative"):
             return
+        if any("automatically_derived" in json.dumps(a) for a in it.get("attrs", [])):
+            return   # RECHECK-SHARED 29 Nov: A7: a derive-generated impl is not compared (api.txt omits it)
         if b.get("trait") is None:
             for x in b.get("items", []):
                 mi = item(x)

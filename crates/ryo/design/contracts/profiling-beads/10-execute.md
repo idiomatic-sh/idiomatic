@@ -32,6 +32,12 @@ Build 139's points here: the ledger scope per rule (`scope(.., "file")`, check_s
 | decode a filled node cell (`file_node`) | crates/ryo/crates/executor/src/reader_run/packet.rs:51 | cell | none: per-cell | - | - | - |
 | line count of the file (host relation) | crates/ryo/crates/executor/src/check_session.rs:1385 | byte | none: per-element | covered by `execute.scan` | - | - |
 | `close` | none at build 139 (the worker's state drops) | worker | point | `execute.close` | none | - |
+| `Dictionary::seeded` (the worker's own words over the shared declared words; symbols' locked spec) | crates/ryo/crates/executor/src/check_session/project.rs:291 | worker | point | `execute.open.seeded` (`OpenSeeded`) [changed: RECHECK-SHARED 29 Nov: decision 2: the callers place points at the once-per-worker, per-file and per-call calls of symbols, tree and relations that their locked specs (profiling-beads/2-tree.md, 3-symbols.md, 4-relations.md) assign them] | out: words | L7, L8 |
+| `FileTree::default` (one tree per worker; tree's locked spec) | crates/ryo/crates/language/src/domain/node_table/types.rs:13 | worker | point | `execute.open.tree` (`OpenTree`) [changed: RECHECK-SHARED 29 Nov: decision 2: the callers place points at the once-per-worker, per-file and per-call calls of symbols, tree and relations that their locked specs (profiling-beads/2-tree.md, 3-symbols.md, 4-relations.md) assign them] | - | - |
+| `Dictionary::clear` (the worker's layer between files) | crates/ryo/crates/language/src/domain/facts/service.rs:140 | file | point | `execute.scan.clear` (`ScanClear`) [changed: RECHECK-SHARED 29 Nov: decision 2: the callers place points at the once-per-worker, per-file and per-call calls of symbols, tree and relations that their locked specs (profiling-beads/2-tree.md, 3-symbols.md, 4-relations.md) assign them] | - | - |
+| `Locate::next_file` (the line starts cleared for the next file; tree's locked spec) | crates/ryo/crates/core/src/inbound/use_cases/lint/coordinates.rs:11 | file | point | `execute.scan.next_file` (`ScanNextFile`) [changed: RECHECK-SHARED 29 Nov: decision 2: the callers place points at the once-per-worker, per-file and per-call calls of symbols, tree and relations that their locked specs (profiling-beads/2-tree.md, 3-symbols.md, 4-relations.md) assign them] | - | - |
+| `Dictionary::freeze` (the declared words frozen once per call, in `share`) | crates/ryo/crates/language/src/domain/facts/service.rs:36 | call | point | `execute.share.freeze` (`ShareFreeze`) [changed: RECHECK-SHARED 29 Nov: decision 2: the callers place points at the once-per-worker, per-file and per-call calls of symbols, tree and relations that their locked specs (profiling-beads/2-tree.md, 3-symbols.md, 4-relations.md) assign them] | out: words | - |
+| `Terms::declared_terms` (every declared term, interned into the shared words; relations' locked spec) | crates/ryo/crates/relations/src/domain/terms/service.rs:109 | call | point | `execute.share.declared_terms` (`ShareDeclaredTerms`) [changed: RECHECK-SHARED 29 Nov: decision 2: the callers place points at the once-per-worker, per-file and per-call calls of symbols, tree and relations that their locked specs (profiling-beads/2-tree.md, 3-symbols.md, 4-relations.md) assign them] | out: terms | - |
 
 ## Constructors after
 ```
@@ -45,7 +51,7 @@ impl<S: ryo_table::Tables, Sc: ryo_screen::inbound::use_cases::screen::interface
 ```
 Crate-private, not on the listing (rule `service-takes-instruments`): `ScanningService`, `CarryingService`,
 `CrossingOriginsService`, `CompletenessService`, `FileRelationsService` each gain `pub(crate) fn new(I) -> Self where I:
-ryo_measure::Instruments`, built by `ScanUseCaseImpl::new` from a clone of `E::Instruments`.
+ryo_measure::Instruments`, built by `ScanUseCaseImpl::new` from a clone of `E::Instruments`.  [superseded: RECHECK-SHARED 29 Nov: PATTERN.md section 9 rule 1: a service keeps the kit and "hands a clone to nothing it builds"; these crate-private services take no kit, and the points are entered by the holder that calls them (the crate's api.txt and sheet say so)]
 
 ## Traits added
 ```
@@ -71,7 +77,7 @@ let scan = ScanUseCaseImpl::<ScanWiring>::new(
     ScreeningPassService::new(screen, instruments.clone()),
     run, stores, bind,
     PrepareScreensUseCaseImpl::new(PriceService::new(instruments.clone()), instruments.clone()),
-    ryo_tree::LocateService::default(),
+    ryo_tree::LocateService::default(),  // [changed: RECHECK-SHARED 29 Nov: N49: `LocateService<I>::new(I)` takes the kit; the edges compose `LocateService::new(kit.clone())`]
     instruments.clone(),
 );
 
@@ -128,7 +134,7 @@ impl core::convert::From<ryo_execute::ExecutePoint> for ryo_measure::MeterPoint 
 - `PRICE_BY_CRATE=1` price-root-split for fastapi and dagster: the `ryo_execute` row within +0.2% of build 139 with AllOff.
 
 ## Not checked
-- UNRESOLVED (owner): dropping `ScanClocks` empties the `CHECK_SESSION live` keys `read_parse`, `first`, `second` in every gate image (they compose `AllOff`); benchmarks decision 8, mechanisms.md M18 (REVERT: clocks in every build) and profiling.md P3/N3 assume them. Recommended: accept; the `*_metered` images print the same three figures from `execute.scan.read_parse`, `execute.scan.contents` + `execute.scan.checks` and `execute.rule.*`, and the judged gate cells (wall, CPU, RSS, heap) never read them. lint's and sdk's pages, which sum the clocks, change with it (their beads).
+- UNRESOLVED (owner): dropping `ScanClocks` empties the `CHECK_SESSION live` keys `read_parse`, `first`, `second` in every gate image (they compose `AllOff`); benchmarks decision 8, mechanisms.md M18 (REVERT: clocks in every build) and profiling.md P3/N3 assume them. Recommended: accept; the `*_metered` images print the same three figures from `execute.scan.read_parse`, `execute.scan.contents` + `execute.scan.checks` and `execute.rule.*`, and the judged gate cells (wall, CPU, RSS, heap) never read them. lint's and sdk's pages, which sum the clocks, change with it (their beads).  [superseded: RECHECK-SHARED 29 Nov: settled by O8 (profiling.md section 7, decided 29 Nov by the coordinator): the clocks behind `ScanClocks` are read through the kit's RunCounters slot, and the product and gate images compose `ryo_scheduler::GateKit`, so `read_parse`, `first`, `second` print as build 139]
 - Moving `E::Screen` into `ScreeningPassService` changes lint's and the edges' composition of execute (their beads) and execute's tests (`ScanUseCaseImpl::<TestEnv>::new(fake_screen, ..)` becomes a fake pass or the real pass over a fake screen).
 - `ScreenedFile` and `ScreeningPass` make the screening pass public only to swap it; whether the fill on first use (`FileInputs`, L19) needs a seam of its own beside the pass was not decided here.
 - Names of the kit (`Instruments`, `Kit::all_off`, `AllOff`, `MeterPoint`, `profile_tools::Kit::all_on`, `AllOn`) follow BRIEF.md's AMENDMENT; domain/measure/api.txt (15:13) still lists the `Meter` form, and tools/profile_tools has no listing.

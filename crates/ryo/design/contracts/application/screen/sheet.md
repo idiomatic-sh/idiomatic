@@ -399,7 +399,7 @@ On main, the three `presence` items leave `execution_domain` for `domain/operato
   `Crossing.domain`/`ancestor`/`reach`). [changed: RECONCILE 29 Nov (plan's REVIEW 29 Nov item 3): the screen reads
   `Crossing.bound: CrossingBound`, not `Crossing.rows: CrossingRows`, and maps a rule's `Crossing.step` to a node of the worker's
   merged plan through `StepNodes::node` (M9, UNKNOWNS.md U-STEP: a step is not the node "by the same identity")]
-- Item 4 met: `kinds_present`, `decoded_of`, `embedded_segments`, `starting_at`/`ending_at` on `TreeRead` (`domain/tree`).
+- Item 4 met: `kinds_present`, `decoded_of`, `embedded_segments`, `starting_at`/`ending_at` on `TreeRead` (`domain/tree`).  [changed: RECHECK-SHARED 29 Nov: D4: `decoded_of` and `embedded_segments` are on `ryo_tree::TreeText`, `TreeRead`'s supertrait (tree split by concept), so `type Tree: TreeRead` still reaches all four; nothing in the screen changes]
 - Item 2 (execute): `ScreenFile` is named without `<S>` in the execute listing; `open` layers the worker's
   dictionary from `Screens::symbols()`.
 - Programs' review asked whether `prepare` needs `&FrozenDictionary` beside `&Programs`: it does not take one
@@ -671,7 +671,7 @@ CROSSED: per file
   reader `facts` lends (one call per relation per file, a cursor per column), or scanned in place by `any_word`; no column is
   copied into the screen (was [ADV]: one column per call into the screen's `Vec`, `column_into`).
 - `TreeRead` (now `domain/tree`'s, Made 28 Nov) carries the four reads the screen makes today: `kinds_present` (one set
-  of the kinds in the file, `pair_skip.rs:390`), `decoded_of`, `embedded_segments`, and `starting_at`/`ending_at` for
+  of the kinds in the file, `pair_skip.rs:390`), `decoded_of`, `embedded_segments`, and `starting_at`/`ending_at` for  [changed: RECHECK-SHARED 29 Nov: D4: `decoded_of` and `embedded_segments` are on `ryo_tree::TreeText`, `TreeRead`'s supertrait (tree split by concept), so `type Tree: TreeRead` still reaches all four; nothing in the screen changes]
   `starts`/`ends` (`first.rs:49`). Met (item 4).
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)

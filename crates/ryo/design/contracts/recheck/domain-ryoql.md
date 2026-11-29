@@ -151,3 +151,15 @@ the locked spec (rows 25-27) chose points (`ryoql.check.link`, `.inputs`, `.vali
 
 ## Shared-file changes needed (not edited)
 None of its own. (N37's benchmarks sheet line is the one in recheck/domain-programs.md, shared change 2.)
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| (none) | PASS | no line was FAIL; its one shared item (benchmarks sheet section 8 for N37) is made (benchmarks/sheet.md section 8) |

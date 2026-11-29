@@ -39,6 +39,8 @@ Build 139's ledger sites that move here are the starting list: `collect-files`, 
 | spreading the call's work on workers (cohort rule, jobs) | crates/ryo/crates/executor/src/check_session/replay/batch.rs:766, crates/ryo/crates/executor/src/check_session/replay/closed_workers.rs:202, :312 | call | inject (swappable) | `cross_file.spread`; trait `Spread` (domain/spread/interface.rs) | in: jobs | L10, L11 |
 | one cross-file job on a worker (build 139's per-job scope) | crates/ryo/crates/executor/src/check_session/replay/closed_workers.rs:275 | job | point | `cross_file.spread.job` | out: answer rows | L10 |
 | keyed reads of joined blocks (`TableRead::matching`) | the store's (finish/population.rs:374-571 moved to outbound/store) | key set (rows inside) | none: per-row | - (the store's; measured by its own crate) | - | L13 |
+| `Dictionary::share` (every word frozen for the closed workers, once per cross-file phase; symbols' locked spec) | crates/ryo/crates/executor/src/finish/population.rs:15 | cross-file phase | point | `cross_file.share` (`Share`) [changed: RECHECK-SHARED 29 Nov: decision 2: the callers place points at the once-per-worker, per-file and per-call calls of symbols, tree and relations that their locked specs (profiling-beads/2-tree.md, 3-symbols.md, 4-relations.md) assign them] | out: words | L7 |
+| `Locate::next_file` (per carried file located; tree's locked spec) | crates/ryo/crates/core/src/inbound/use_cases/lint/coordinates.rs:11 | file | point | `cross_file.locate.next_file` (`LocateNextFile`) [changed: RECHECK-SHARED 29 Nov: decision 2: the callers place points at the once-per-worker, per-file and per-call calls of symbols, tree and relations that their locked specs (profiling-beads/2-tree.md, 3-symbols.md, 4-relations.md) assign them] | - | - |
 
 ## Constructors after
 ```
@@ -57,7 +59,7 @@ impl<S: ryo_table::Tables, I: ryo_measure::Instruments> ryo_cross_file::inbound:
 ```
 Crate-private, not on the listing (rule `service-takes-instruments`): `PopulationService`, `CarryService`, `JoinedService`,
 `LastReaderService`, `RepeatsService`, `EvaluateService` each gain `pub(crate) fn new(I) -> Self where I:
-ryo_measure::Instruments`, built by the owning use case's `new` from a clone of the kit it was handed.
+ryo_measure::Instruments`, built by the owning use case's `new` from a clone of the kit it was handed.  [superseded: RECHECK-SHARED 29 Nov: PATTERN.md section 9 rule 1: a service keeps the kit and "hands a clone to nothing it builds"; these crate-private services take no kit, and the points are entered by the holder that calls them (the crate's api.txt and sheet say so)]
 
 ## Traits added
 ```
@@ -77,7 +79,7 @@ impl CrossFileEnv for CrossFileWiring {
 }
 let instruments: ryo_measure::AllOff = ryo_measure::Kit::all_off();
 let cross_file = CrossFileUseCaseImpl::<CrossFileWiring>::new(
-    language.clone(), stores.clone(), ryo_tree::LocateService::default(),
+    language.clone(), stores.clone(), ryo_tree::LocateService::default(),  // [changed: RECHECK-SHARED 29 Nov: N49: `LocateService<I>::new(I)` takes the kit; the edges compose `LocateService::new(kit.clone())`]
     SpreadService::new(scheduler.clone(), instruments.clone()), instruments.clone());
 let project_population = ProjectPopulationUseCaseImpl::new(language.clone(), stores.clone(), instruments.clone());
 let receive = ReceiveUseCaseImpl::new(instruments.clone());

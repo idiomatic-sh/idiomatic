@@ -181,3 +181,16 @@ crate: `n` passes, and a gap (`·1`) with no point in the crate fails.
 Not honest as it stands. `LocateService` should take the kit. It is a struct, it is already injected at the edges (through
 `ScanEnv::Locate` and cross_file), and its interface is crossed per file (`next_file`, plus the line-start fill), so it is
 exactly "a struct we inject in". `FileTree` and `FileTreeWriter` are values every language holds, and they can stay kit-free.
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| D4 | PASS | domain/tree/brief.md:57 ("No ignore of any kind"), :69-70 (DONE WHEN: no file over 400 lines, no ignore line); sheet.md 5t (files split by concept: `tree_text/` with `TreeText`, `TreeRead`'s supertrait, api.txt:59, :78-84, :131-137; doc examples on the trait declarations; crate-private `numbering/`); moves.tsv rows retargeted (112 rows); screen and operators keep `Tree: TreeRead` (supertrait), tagged in their api.txt and sheets |
+| N49 | PASS | domain/tree/api.txt:272-274 (`LocateService<I>`, `impl<I: Instruments> Locate`, `new(I)`), :256-260 (`TreePoint` and its `From`), :281 (`Default` under NO LONGER PUBLIC); brief.md:78-79 (TAKES INSTRUMENTS, POINTS); tests.tsv `tree_enters_every_point`; sheet IMPORTS `table, measure`; stub-workspace.py and dataflow_paths.py `LocateService<Kit>`, `LocateService::new(kit())`; `_LINT_PARTS` :29, dataflow.dot:338 |

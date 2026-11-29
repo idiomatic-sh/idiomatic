@@ -13,7 +13,8 @@ static (default: every crate folder that is not DROPPED) prints `<FOLDER> <N-lin
       `PointName(` outside a `types` line;
   N55 each `(per step)` point has its landing-gate line;
   N42 engine crates with points: tests.tsv has `<crate>_enters_every_point`;
-  N57 every crate but measure and the tools: IMPORTS and MAY IMPORT name `measure`;
+  N57 every crate that takes the kit names `measure` in IMPORTS and MAY IMPORT; a language reaches it through `ryo_language`'s
+      re-export (RECHECK-SHARED 29 Nov: the rule as REVIEW-CHECKLIST N57 states it);
   N53 engine crates: no `profile_tools`, `idiomatic-sh-profile-tools` or `Kit::all_on` on the listing, the moves or the
       brief's MAY IMPORT;
   N58 every crate: no item of the withdrawn designs (the `Profile` ledger, `LedgerLines`, `LintRound`, `#[metered]`,
@@ -193,7 +194,8 @@ def check_static(folder, files, out):
         for h in hits:
             say("N53", f"names a real tool: {h[:100]}")
     takes_kit = body is not None and not (label_text(body, "TAKES INSTRUMENTS:") or "").lower().startswith("none:") or folder in COMPOSERS
-    # the nine languages import only `language` (languages decision 8), which re-exports the kit (`ryo_language::Instruments`)
+    # N57 (RECHECK-SHARED 29 Nov): every crate that takes the kit names `measure`; a language reaches it through `ryo_language`'s
+    # re-export (`ryo_language::Instruments`; languages decision 8), so its IMPORTS line is `language`
     if folder not in (MEASURE, TOOLS_FOLDER, "languages") and takes_kit:
         if "measure" not in re.sub(r"\(.*?\)", "", imports_line(sheet)).replace("`", ""):
             say("N57", "the sheet's IMPORTS line does not name `measure`")

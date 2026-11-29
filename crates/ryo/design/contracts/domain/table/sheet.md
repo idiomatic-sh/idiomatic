@@ -400,7 +400,7 @@ crates/domain/idiomatic-sh-ryo-table/src/
         └── store.rs           CountingStore: the one fixture store, one `Vec<CellWord>` per column, implements `Tables` and `StoreFactory`
 ```
 Outside src: the crate's tests folder holds the allocations binary (moves.tsv row 30; tests.tsv), which declares
-`ryo_measure::fixtures::allocation::service::CountingAllocator` (the one counting allocator, settlement 4; a dev-dependency) and
+`ryo_measure::allocations::counting_allocator::value::CountingAllocator` (the one counting allocator, settlement 4; a dev-dependency) and  [changed: RECHECK-SHARED 29 Nov: O3: the counting allocator is in ryo_measure proper (`allocations::counting_allocator::value`), not under `fixtures`]
 runs every case of both contract case files over `CountingStore`; `benches/performance.rs` is the crate's bench (moves.tsv row 34;
 brief item 9). [changed: RECHECK 29 Nov: N53, N36: `fixtures/allocations.rs` gone (a second counting allocator beside ryo_measure's);
 the bench added]
@@ -551,7 +551,7 @@ runs them: the real store (outbound/store) and the fixture store below.
 This crate's `fixtures` feature (test-only; tm-entries.md 6c `test-only-features`) gives two things, each defined once; the
 allocation counter is not one of them [changed: RECHECK 29 Nov: N53: was three, with `src/tables/fixtures/allocations.rs`
 (`CountingAllocator`, `AllocationCount::during`), a second counting allocator beside ryo_measure's]:
-- the counter is `ryo_measure::fixtures::allocation::service::CountingAllocator` (settlement 4; profiling.md M6), a
+- the counter is `ryo_measure::allocations::counting_allocator::value::CountingAllocator` (settlement 4; profiling.md M6), a  [changed: RECHECK-SHARED 29 Nov: O3: the counting allocator is in ryo_measure proper (`allocations::counting_allocator::value`), not under `fixtures`]
   dev-dependency (idiomatic-sh-ryo-measure with features ["fixtures"]). The test binary declares it as its
   `#[global_allocator]` and holds one test, so no other test's allocations are counted.
 - `src/tables/fixtures/crossings.rs`: `Crossings`, the table spike C's counter set under its own names (spike-c.md `CROSSED` lines).
@@ -856,5 +856,5 @@ Swappable parts injected through `new`: swap the store as a whole (columnar, pac
 
 Bench and allocation counter [changed: RECHECK 29 Nov: N35, N36, N53]: `benches/performance.rs` (moves.tsv row 34) times the
 crate's own code, `shape/from`, `shape/columns`, `word_map/new`, `word_map/own`, at N and 4N; the contract's calls are timed by
-the store's bench through `Stores`. The allocation binary counts through `ryo_measure::fixtures::allocation::service::CountingAllocator`
+the store's bench through `Stores`. The allocation binary counts through `ryo_measure::allocations::counting_allocator::value::CountingAllocator`  [changed: RECHECK-SHARED 29 Nov: O3: the counting allocator is in ryo_measure proper (`allocations::counting_allocator::value`), not under `fixtures`]
 (settlement 4), a dev-dependency; `[dependencies]` stays empty.

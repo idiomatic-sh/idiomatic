@@ -23,7 +23,7 @@ Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY c
 
 ```rust
 // Concept tree_read/ (interface.rs). Reading a tree: per node, always static. 23 reads.
-pub trait TreeRead {
+pub trait TreeRead {   // [changed: RECHECK-SHARED 29 Nov: D4: `pub trait TreeRead: TreeText`; the six text reads are `TreeText` (concept `tree_text/`)]
     fn kind_of(&self, at: Position) -> KindBits;   fn parent_of(&self, at: Position) -> Position;
     fn span_of(&self, at: Position) -> ByteSpan;   fn children_of(&self, at: Position) -> &[Position];
     fn form_of(&self, at: Position) -> ElementForm;                 // `Node` or `Token` (was `is_token -> bool`)
@@ -78,7 +78,7 @@ pub enum Place { At { line: Line, column: LineColumn }, Missing }        // Miss
 ### FACTORIES (not a contract)
 
 ```rust
-pub struct LocateService;   // impl Locate, impl Default: the one implementation of Locate
+pub struct LocateService;   // impl Locate, impl Default: the one implementation of Locate   // [changed: RECHECK-SHARED 29 Nov: N49: `LocateService<I>`, made by `new(I)` (the kit), in place of `Default`]
 ```
 
 Private now: 1 item, `ElementSets` (decision 6), listed with its reason under NO LONGER PUBLIC in api.txt.

@@ -142,3 +142,15 @@ Line numbers are after the fixes.
 2. tm-entries.md (section 9c, beside :603): add `{ rule = "idiomatic.arch/internal-package-allowlist", include = ["tools/profile_tools/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-measure"] } }`, and correct `crate-profile-tools`' description to add "and the real adapters of `ryo_measure`'s eight tool contracts".
 3. tm-entries.md:389 (`test-only-features`): lint_images' `metered = [.., "idiomatic-sh-ryo-measure/fixtures"]` installs `ryo_measure`'s test-only `CountingAllocator` in the `*_metered` images (settlement 4, profiling.md:300 "installed only by a metered image's or a bench's `#[global_allocator]`"). The rule refuses that unless it admits a feature named `metered` in `crates/ryo/benchmarks/lint_images/Cargo.toml`. The other way out is for settlement 4 to put a non-test copy in profile_tools, which O3's "one definition" forbids. One of the two must be chosen.
 4. profiling-beads/23-benchmarks.md: rows :13, :16 and the composition at :59-86 name "the SDK's feature `metered` (bead .20)" and `CountingAllocator<Jemalloc>` in profile_tools. Under settlement 6, lint_images has its own `metered` feature and calls `Linter::instrumented`; under settlement 4, the allocator is `ryo_measure`'s. The "metered `ryo`" row (:65) goes too, since the cli has no metered build (recheck/edges-cli.md shared change 2).
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| E2 | PASS | tm-entries.md:598 (lint_images allowlist gains measure and profile_tools), :599 (new tools/profile_tools allowlist: measure), `crate-profile-tools` description; test-only-features needs no change: the allocator is `ryo_measure::allocations::counting_allocator::value::CountingAllocator` in measure proper (domain/measure/api.txt:232; lint_images feature `metered = ["dep:idiomatic-sh-profile-tools", "dep:idiomatic-sh-ryo-measure"]`, benchmarks/brief.md:32, moves.tsv:1070) |

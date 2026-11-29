@@ -47,7 +47,7 @@ pub struct ryo::linter::Linter  [changed: the tip's `Linter(LinterLintEngine)` (
 pub fn ryo::linter::Linter::lint(&self, Vec<ryo::linter::LintRequest>) -> Vec<Result<ryo::linter::LintReport, ryo::linter::LintError>>  [perf]  [changed: PICKS 29 Nov: pick 7: profile lines returned by lint; the SDK writes them (operators 5.9): the signature is unchanged; it answers `LintRound.reports` and, when `ledger` opened the step ledger, appends `LintRound.ledger` to its file, one line each (build 139's flush, entry.rs:407)]  [changed: PROFILING 29 Nov: O2: answers lint's reports as they come; no ledger lines (PICKS pick 7 annotated)]
 pub fn ryo::linter::Linter::new(ryo::linter::Languages, ryo::linter::WorkerPool, ryo::linter::Cache) -> Self  [perf]  [changed: PROFILING 29 Nov: text unchanged; composes the gate kit `ryo_scheduler::GateKit` (`Kit::all_off().with_run_counters(thread_cpu())`, O8) and hands a clone to every service's `new`, so `CHECK_SESSION` prints as build 139]
 pub fn ryo::linter::Linter::instrumented<K: ryo_measure::instruments::interface::Instruments>(ryo::linter::Languages, ryo::linter::WorkerPool, ryo::linter::Cache, K) -> Self  [changed: PROFILING 29 Nov: owner's 24 Nov surface + one constructor for measuring images; flagged to the owner: as `new`, with the kit given by the caller (the *_metered images and the tools pass the real tools of tools/profile_tools); the SDK never depends on profile_tools and has no `metered` feature]
-impl core::fmt::Debug for ryo::linter::Linter  [perf: ADV: written by hand, a boxed closure is not `Debug`]
+impl core::fmt::Debug for ryo::linter::Linter  [perf: ADV: written by hand, a boxed closure is not `Debug`]  [changed: RECHECK-SHARED 29 Nov: A7: hand-written, so listing-diff.py compares it]
 #[non_exhaustive] pub enum ryo::linter::Cache  [perf]
 pub ryo::linter::Cache::At(std::path::PathBuf)  [perf]
 pub ryo::linter::Cache::None  [perf]
@@ -210,7 +210,7 @@ pub use ryo::query::ValidateRequest = ryo_validate::ValidateRequest  [changed: t
 #   `ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv` (one marker type each) and `ryo_lint::RefusalPort` (`SdkRefusal`, over its
 #   `ValidateUseCaseImpl`); the compositions add `BindService::new(LowerService, PrepareService)` (to execute's `ScanUseCaseImpl::new`),
 #   `PrepareScreensUseCaseImpl::new()` (to execute's, no longer through lint's `ScreensPort`), (PROFILING 29 Nov, O2: no `ProfileService` any more)
-#   `LocateService::default()` (to execute and cross-file) and `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` (to lint);
+#   `LocateService::default()` (to execute and cross-file) and `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` (to lint);  [changed: RECHECK-SHARED 29 Nov: N52, N49: the store takes its column pool, `Stores::new(ColumnPoolService::new(), kit.clone())`; `LocateService::new(kit.clone())` takes the kit (`Locate` is crossed per file)]
 #   it CALLS `ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase` where it called the free `workers_to_start`.
 # PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166; profiling.md section 1): the composition makes one kit, `Kit::all_off()` in the product and
 #   gate images and the real tools of tools/profile_tools in the metered images, hands a clone to every service's `new`, and after the
@@ -219,7 +219,7 @@ pub use ryo::query::ValidateRequest = ryo_validate::ValidateRequest  [changed: t
 #   `Linter::instrumented` takes the caller's kit, `print_measurement` is lint's no-argument re-export), the SDK CALLS `Instruments::enter`
 #   and `leave` at its two private points (`sdk.linter.new`, `sdk.linter.lint`) and never `lines`: the metered image that built the real
 #   kit writes its METER rows]
-# ryo_store::{Stores, Store}: `Stores::new(kit.clone())`, handed to the scan's and the cross-file's `new` (DI 28 Nov: the `StoreFactory`; no `worker` call here)                                   outbound/store
+# ryo_store::{Stores, Store}: `Stores::new(kit.clone())`, handed to the scan's and the cross-file's `new` (DI 28 Nov: the `StoreFactory`; no `worker` call here)                                   outbound/store  [changed: RECHECK-SHARED 29 Nov: N52, N49: the store takes its column pool, `Stores::new(ColumnPoolService::new(), kit.clone())`; `LocateService::new(kit.clone())` takes the kit (`Locate` is crossed per file)]
 #   [changed: RECHECK 29 Nov: K1, J3: was `Stores::new()`; the store's factory takes the kit since PROFILING 29 Nov (outbound/store api.txt:160)]
 # ryo_scheduler::{SchedulerPort, outbound::scheduler::factory::rayon, WorkerCount, WorkersAsked}
 # ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase                     outbound/scheduler (`From<Workers>` calls it)

@@ -153,3 +153,15 @@ Agree. symbols has no service struct. `Dictionary` is lent per call as `&mut Dic
 `prepare`, programs' `bind` and the screen, so a kit there would be a type parameter on all of them, which is a redesign.
 One part of the stated reason is not yet true: "a point at the call site measures exactly that span". No caller bead names a
 point at `seeded`, `share` or `freeze`; they sit inside broader points. The fix belongs in the callers.
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| (none) | PASS | no line was FAIL; the callers now name a point at `seeded` (execute.open.seeded), `layer` (language.open.layer), `clear` (execute.scan.clear, language.walk.clear), `share` (cross_file.share), `freeze` (execute.share.freeze, language.vocabulary.freeze): profiling-beads/10-execute.md, 11-project.md, 12-language.md Parts tables; the three briefs POINTS; N57 stated as the rule (REVIEW-CHECKLIST.md:185) |

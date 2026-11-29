@@ -17,7 +17,7 @@ Tastemaker".
 The instruments: one injected kit, `Instruments`, that every measuring service is handed through its `new`, with one slot
 per measuring tool (clock, allocations, counts, trace, instructions, samples, heap, hardware, run counters); each tool's
 contract and its zero-sized `<Tool>Off`; the `Kit` value that holds one tool per slot (`AllOff`: every slot Off); the point,
-row and outcome values; under `fixtures`, the test doubles (`RecordingCounts`, the counting allocator).
+row and outcome values; the std-only counting allocator; under `fixtures`, the test doubles (`RecordingCounts`, `RecordingKit`). [changed: RECHECK-SHARED 29 Nov: O3: the allocator left `fixtures`]
 One thing: the contracts of measuring at points. It does not own the real tools (adapters in tools/profile_tools, the one
 home of the profiling tools, composed by the edges and tools), where the points are (each crate's own `<Crate>Point`),
 which kit an image composes (the edges), or anything measured out of process (the benchmarks' collector, by crate).
@@ -67,7 +67,7 @@ pub trait Instruments: Clone + Send + Sync {
     fn lines(&self) -> MeterLines;                                                   // every tool's METER rows
 }
 pub struct PointName(pub &'static str);   // `<crate>.<concept>.<point>`, made only by the crate's own `<Crate>Point` (`From`)
-pub struct RowsIn(pub u64);  pub struct RowsOut(pub u64);  pub struct OutcomeName(pub &'static str);
+pub struct RowsIn(pub u64);  pub struct RowsOut(pub u64);  pub struct OutcomeName(pub &'static str);   // [changed: RECHECK-SHARED 29 Nov: N34: a crate names its `OutcomeName` values as `pub(crate) const` items of the concept's `constants.rs` beside its `<Crate>Point` (`types.rs`), each counted with `outcome(point, OUTCOME)`; never a literal at a call site, as `PointName(` is written only in types.rs]
 pub struct MeterLines(pub Vec<MeterLine>);  pub struct MeterLine(pub Box<str>);  pub struct Unmeasured;
 pub type AllOff = Kit<ClockOff, AllocationsOff, CountsOff, TraceOff, InstructionsOff, SamplesOff, HeapOff, HardwareOff, RunCountersOff>;
 // PORTS: one contract per tool, the same shape each
@@ -80,8 +80,9 @@ ClockOff::new() -> Self;   // .. one zero-sized Off per tool: enter and leave #[
 pub struct Kit<C, A, N, T, I, S, H, W, R> { .. }     // implements Instruments over its nine slots
 Kit::all_off() -> AllOff;                             // const
 Kit::with_clock(self, clock) -> Kit<C2, A, ..>;       // .. one per slot: an edge picks tools one by one
+CountingAllocator::new(System) -> CountingAllocator<System>;   // const; std only; `counts()` -> AllocationCounts [RECHECK-SHARED 29 Nov: O3: in the crate proper]
 // fixtures (feature "fixtures", test-only): RecordingCounts::{new, events, enters}, RecordedEvents, RecordedEvent,
-// EnterCount, RecordingKit, contract::{reports_every_point, tool_contract}, CountingAllocator (settlement 4)
+// EnterCount, RecordingKit, contract::{reports_every_point, tool_contract}
 ```
 
 How a crate uses it (the pattern every crate follows; its own points come from profiling-beads/):
@@ -127,9 +128,11 @@ listed item); `src/instruments.rs` (mod lines); `src/instruments/interface.rs` (
 `src/<tool>/interface.rs` (the tool's trait), `src/<tool>/service.rs` (its Off), for the nine tools `clock`, `allocations`,
 `counts`, `trace`, `instructions`, `samples`, `heap`, `hardware`, `run_counters` (and `src/run_counters/types.rs`, `ThreadCpu`);
 `src/fixtures.rs` (mod lines, behind `fixtures`); `src/fixtures/recording_counts.rs`, `src/fixtures/recording_counts/service.rs`,
-`src/fixtures/recording_counts/types.rs`, `src/fixtures/contract.rs`, `src/fixtures/allocation.rs`,
-`src/fixtures/allocation/service.rs`, `src/fixtures/allocation/types.rs`; `src/instruments/kit/value_test.rs`;
-`benches/performance.rs`.
+`src/fixtures/recording_counts/types.rs`, `src/fixtures/contract.rs`; `src/allocations/types.rs` (`AllocationCounts`,
+`AllocationCalls`, `AllocationBytes`), `src/allocations/counting_allocator.rs` (mod lines),
+`src/allocations/counting_allocator/value.rs` (`CountingAllocator`), `src/allocations/counting_allocator/value_test.rs`;
+`src/instruments/kit/value_test.rs`; `benches/performance.rs`. [changed: RECHECK-SHARED 29 Nov: O3: the allocator moved from
+`src/fixtures/allocation/{service,types}.rs` into the crate proper]
 
 ### 5t. Tastemaker (PROFILING 29 Nov; tm-entries.md section 10)
 
@@ -138,7 +141,8 @@ listed item); `src/instruments.rs` (mod lines); `src/instruments/interface.rs` (
 - `src/instruments.rs`, `src/instruments/interface.rs`, `src/instruments/service.rs`, `src/instruments/types.rs`, `src/instruments/kit.rs`, `src/instruments/kit/value.rs`, `src/instruments/kit/value_test.rs`.
 - `src/clock.rs`, `src/clock/interface.rs`, `src/clock/service.rs`; the same three for `allocations`, `counts`, `trace`, `instructions`, `samples`, `heap`, `hardware`.
 - `src/run_counters.rs`, `src/run_counters/interface.rs`, `src/run_counters/service.rs`, `src/run_counters/types.rs`.
-- `src/fixtures.rs`, `src/fixtures/recording_counts.rs`, `src/fixtures/recording_counts/service.rs`, `src/fixtures/recording_counts/types.rs`, `src/fixtures/contract.rs`, `src/fixtures/allocation.rs`, `src/fixtures/allocation/service.rs`, `src/fixtures/allocation/types.rs`.
+- `src/allocations/types.rs`, `src/allocations/counting_allocator.rs`, `src/allocations/counting_allocator/value.rs`, `src/allocations/counting_allocator/value_test.rs` [changed: RECHECK-SHARED 29 Nov: O3: the allocator in the crate proper].
+- `src/fixtures.rs`, `src/fixtures/recording_counts.rs`, `src/fixtures/recording_counts/service.rs`, `src/fixtures/recording_counts/types.rs`, `src/fixtures/contract.rs`.
 - `benches/performance.rs`.
 
 **Entries.** `crate-measure`, `domain-measure`, `internal-package-allowlist` (allowed-packages = []); the workspace rules
@@ -180,10 +184,12 @@ Outside crates: none (`measure-is-pure`). Dev: divan, the crate itself with `fix
    29 Nov: "we should have a data structure which holds all of our tools and we inject that".
 3. Its own crate at the bottom of the domain layer, imported by every crate, importing none, holding only contracts and
    Off types; the real tools in tools/profile_tools (profiling.md O1). **Yes**.
-4. One counting allocator (profiling.md O3). Settled by the coordinator 29 Nov (settlement 4): **here, under `fixtures`**
-   (`ryo_measure::fixtures::allocation::service::CountingAllocator`, std only, the crate's one `unsafe impl`), the engine
-   crates' allocation tests take it as a dev-dependency; the allocations slot's real adapter in tools/profile_tools reads
-   allocations in the metered images.
+4. One counting allocator (profiling.md O3). Settled by the coordinator 29 Nov (settlement 4), then moved out of `fixtures`:
+   **here, in the crate proper** (`ryo_measure::allocations::counting_allocator::value::CountingAllocator`, std only, the
+   crate's one `unsafe impl`); the engine crates' allocation tests take it as a dev-dependency and the `*_metered` images
+   install it as their `#[global_allocator]`, one definition for both; the allocations slot's real adapter in
+   tools/profile_tools reads its counts in the metered images. [changed: RECHECK-SHARED 29 Nov: O3: was "here, under `fixtures`"; `test-only-features`
+   then needs no entry for the images]
 5. A fourth image family (`*_metered`) composing the real kit; the bar images stay byte-for-byte `AllOff` (profiling.md
    O6). **Yes**.
 6. The dormant step ledger is dropped, not moved (profiling.md O2, revised): its columns come back as the clock's and the

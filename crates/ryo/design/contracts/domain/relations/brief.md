@@ -45,7 +45,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
    388]). The built crate's generated listing must equal it. The 52 `SURFACE private` lines are pub(crate),
    among them the 20 name constants, DIAGNOSTIC_BASE, CROSS_FILE, CROSS_PLACE, five collection macros and the 78 declaration
    macros. The crate-private concept form/ (interface.rs, service.rs) is not on the listing (pub(crate) throughout). src/lib.rs re-exports flat, and each item module as `<module>`.
-3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree. Outside: strum. Dev: idiomatic-sh-ryo-measure with features ["fixtures"]
+3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree. Outside: strum. Dev: idiomatic-sh-ryo-measure ([changed: RECHECK-SHARED 29 Nov: O3: no feature: `CountingAllocator` is in the crate proper; was with features ["fixtures"]])
    (`CountingAllocator`, the one counting allocator, settlement 4: tests/allocations.rs only), divan (the bench).
    [changed: RECHECK 29 Nov: N53, N36: was an unnamed counting allocator in a unit test file]
 4. TESTS (tests.tsv, 123 rows): 32 carried (8 relations rows split catalog 6 / description 1 / cells 1, 14 catalog rows, 8 terms
@@ -109,7 +109,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
    OWNS: none
    BENCH: benches/performance.rs (divan, harness = false) through the four unit services built by `Default` (no `new` takes a kit: the crate takes none) and its `fixtures`: one bench per method of `Catalog`, `Description`, `Terms` and `Cells`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent [changed: RECHECK 29 Nov: N36: `Cells` added (every public use case and service method); was "through the crate's public `new` with `Kit::all_off()`", which no service here has]
    LANDING GATE: none (no per-step point)
-   MAY IMPORT gains: nothing in [dependencies] (the crate takes no kit); dev only: idiomatic-sh-ryo-measure with features ["fixtures"] (CountingAllocator, item 3)
+   MAY IMPORT gains: nothing in [dependencies] (the crate takes no kit); dev only: idiomatic-sh-ryo-measure (CountingAllocator, item 3; no feature: it is in the crate proper) [changed: RECHECK-SHARED 29 Nov: O3: was with features ["fixtures"]]
    DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
    DONE WHEN:
    cargo bench -p idiomatic-sh-ryo-relations --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench

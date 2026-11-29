@@ -147,3 +147,17 @@ carries the command with its expected result. File:line are after the fixes.
 4. profiling-beads/10-execute.md:46-48 and :38 ("built by `ScanUseCaseImpl::new` from a clone of `E::Instruments`") contradict
    PATTERN.md section 9 rule 1; change to "take no kit". Its :131 UNRESOLVED (dropping `ScanClocks`) is settled by O8 and can
    say so.
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| E2 | PASS | tm-entries.md:101 (allowlist gains `idiomatic-sh-ryo-measure`) |
+| K1 | PASS | checks/dataflow_paths.py:25 (`_LINT_PARTS`); dataflow.dot:78 (3 `builds` edges, from `ryo_cli::resources::run`, `ryo::linter::Linter::new`, `ryo::query::run`) |
+| N31 | PASS | inbound/lint/api.txt:227, sheet.md:453, :620, brief.md:61 (`print_measurement` prints every build-139 key from execute's `ScanCounters`/`open_counters`; `project=` and `worker_cpu` with `CrossFileAnswers.workers_cpu`); tests.tsv:213 `print_measurement_prints_every_check_session_key` |

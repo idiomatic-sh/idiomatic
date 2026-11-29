@@ -62,8 +62,9 @@ pub struct Kit<C, A, N, T, I, S, H, W, R>;   // one tool per slot; implements In
 Kit::all_off() -> AllOff;                 // every slot off: what tests and benches compose; the product and gate images compose
                                           // `ryo_scheduler::GateKit` (all off but RunCounters) [changed: RECHECK 29 Nov: J3: was "the product's and every gate image's kit"]
 Kit::with_clock(self, clock) -> Kit<..>;  // .. one per slot: a metered image picks its tools one by one
-// behind `fixtures`: RecordingCounts (records every point; `enters` counts them), RecordingKit, the contract checks,
-// and the counting allocator every crate's allocation test installs
+CountingAllocator::new(System);           // the one counting allocator (std only): every crate's allocation test and the metered images install it
+// behind `fixtures`: RecordingCounts (records every point; `enters` counts them), RecordingKit, the contract checks
+// [changed: RECHECK-SHARED 29 Nov: O3: the allocator in the crate proper]
 ```
 
 ## The contract: what it promises
@@ -96,7 +97,7 @@ Kit::with_clock(self, clock) -> Kit<..>;  // .. one per slot: a metered image pi
    Accepted 29 Nov (owner: "we should have a data structure which holds all of our tools and we inject that").
 3. Its own crate at the bottom of the domain layer, imported by every crate, holding only contracts and offs? **Yes.**
    Applied 29 Nov (my pick, after the owner's silence on profiling.md O1).
-4. Where the one counting allocator lives? **Here, test-only (under `fixtures`), for every crate's allocation tests.**
+4. Where the one counting allocator lives? **Here, in the crate proper (std only), for every crate's allocation tests and the metered images.** [changed: RECHECK-SHARED 29 Nov: O3: was "Here, test-only (under `fixtures`)"]
    Applied 29 Nov (the coordinator's settlement of profiling.md O3).
 5. A separate set of metered images, the bar images untouched? **Yes.**
    Applied 29 Nov (my pick, after the owner's silence on profiling.md O6).

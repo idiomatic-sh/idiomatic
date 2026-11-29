@@ -43,11 +43,11 @@ Decision for the crate: **`Stores::new` takes `I: ryo_measure::Instruments`** an
 
 No-point lines for the sheet (rule 4): `read`, `cell`, `at`, `kind`, `rows` and the cursor are per cell; `matching`, `row` and the answer-word insert are per row. The three once-per-column phases they can trigger carry the points.
 
-The pool is not injected on its own: it is thread-local today (decision 3, "as today's measured code"), and the levers on it (L34, L35) land inside this crate with no listing change (levers.md L31-L35), so a second policy is a second store behind the same `StoreFactory`. Move, don't redesign.
+The pool is not injected on its own: it is thread-local today (decision 3, "as today's measured code"), and the levers on it (L34, L35) land inside this crate with no listing change (levers.md L31-L35), so a second policy is a second store behind the same `StoreFactory`. Move, don't redesign.  [superseded: RECHECK-SHARED 29 Nov: decision 4 of the coordinator (PATTERN.md section 9 rule 5 names a pool): the column pool is injected through `Stores::new(P, I)`, `P: ColumnPool` (`take`, `give`), build 139's thread-local size-class pool `ColumnPoolService` its one implementation; the mechanism moves as it is, behind the seam]
 
 ## Constructors after
 ```
-pub fn ryo_store::Stores::new<I: ryo_measure::Instruments>(I) -> ryo_store::Stores<I>  [changed: PROFILING-DI 29 Nov: was `pub fn ryo_store::Stores::new() -> ryo_store::Stores`; the kit, kept, cloned into each worker's `Store<I>` by `worker`; the edges hand `Kit::all_off()` (product, gate) or the real kit (`*_metered`)]
+pub fn ryo_store::Stores::new<I: ryo_measure::Instruments>(I) -> ryo_store::Stores<I>  [changed: PROFILING-DI 29 Nov: was `pub fn ryo_store::Stores::new() -> ryo_store::Stores`; the kit, kept, cloned into each worker's `Store<I>` by `worker`; the edges hand `Kit::all_off()` (product, gate) or the real kit (`*_metered`)]  [superseded: RECHECK-SHARED 29 Nov: N52: `pub fn ryo_store::Stores::new(P, I) -> ryo_store::Stores<P, I> where P: ColumnPool, I: Instruments`; every store type names the pool `P` beside the kit (outbound/store api.txt)]
 pub fn ryo_store::Stores::worker(&self, ryo_table::WorkerShare) -> ryo_store::Store<I>  [changed: PROFILING-DI 29 Nov: was `-> ryo_store::Store`; the worker's store holds a clone of the kit]
 pub type ryo_store::Stores::Store = ryo_store::Store<I>  [changed: PROFILING-DI 29 Nov: was `ryo_store::Store`]
 pub struct ryo_store::Stores<I>  [changed: PROFILING-DI 29 Nov: the kit is its one new private field; Send + Sync as `I` is]

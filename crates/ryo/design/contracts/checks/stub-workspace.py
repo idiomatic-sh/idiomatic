@@ -27,6 +27,9 @@ PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166): domain/measure is a listing like
 `GlobalAlloc`) is written `unsafe impl` with the trait's two required methods.
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the workspace also holds `idiomatic-sh-ryo-probe` (write_probe), the composition
 probe of the three paths, from checks/dataflow_paths.py; check it with `-p idiomatic-sh-ryo-probe` beside the others.
+RECHECK-SHARED 29 Nov (bead ryo-fmx3.1.13.23.4.166): a type line's `[derives: Clone, Copy, ..]` tag is written `#[derive(..)]` on the
+type (REVIEW-CHECKLIST A7: derive-generated impls are omitted from api.txt); on an enum deriving `Default` the first unit
+variant gets `#[default]`.
 TM 29 Nov (bead ryo-fmx3.1.13.23.4.138): an impl line's `[FILE src/x/y.rs]` tag writes the impl in that file (a `TryFrom` in a
 schemas.rs), and a `macro` line's path writes the `macro_rules!` in that module (`#[macro_export]` still exports it at the root).
 The SDK stub's test target also holds COMPOSITION: the SDK's wiring (sheet 5a) as types, each bound it needs asserted.
@@ -198,6 +201,8 @@ def read_listing(path):
         if not line.strip() or (line.lstrip().startswith("#") and not line.lstrip().startswith("#[")): continue
         if "  -- " in line: continue                       # an item the listing marks dropped
         body = re.split(r"  \[", line, maxsplit=1)[0].rstrip()
+        dm = re.search(r"\[derives: ([A-Za-z, ]+)\]", line)   # RECHECK-SHARED 29 Nov: A7: a type's derives, written on its own line
+        if dm and re.match(r"^pub (struct|enum) ", body): body = f"#[derive({dm.group(1)})] " + body
         fm = re.search(r"\[FILE src/([A-Za-z0-9_/]+)\.rs\]", line)
         if fm: FILEMARK[(path, n)] = fm.group(1).split("/")
         out.append((n, body))
@@ -640,14 +645,18 @@ def emit_trait(c, d):
     lines.append("}")
     return "\n".join(lines)
 
-def phantom(gen):
+def phantom(gen, copy=False):
     names = gen_names(gen)
     if not names: return "()"
     parts = []
     for nm in names:
         parts.append(f"&{nm} ()" if nm.startswith("'") else nm)
     return f"core::marker::PhantomData<({', '.join(parts)},)>" if len(parts) == 1 and parts[0].startswith("&") else \
-        ("(" + ", ".join(f"core::marker::PhantomData<{p}>" if p.startswith("&") or p == "I" else p for p in parts) + ("," if len(parts) == 1 else "") + ")")
+        ("(" + ", ".join(f"core::marker::PhantomData<{p}>" if p.startswith("&") or p == "I" or copy else p for p in parts) + ("," if len(parts) == 1 else "") + ")")
+# RECHECK-SHARED 29 Nov: a struct the listing makes `Copy` (an `impl Copy` line or a `[derives: .., Copy]` note) holds every type
+# parameter as `PhantomData`: the store's `WorkerReader<'t, P, I>` is one pointer to its table, whatever its pool `P` is
+def is_copy(c, d):
+    return "Copy" in (d.attrs or "") or any(getattr(i, "self_def", None) is d and (i.trait or "").split("<")[0].endswith("Copy") for i in c.impls)
 # PROFILING 29 Nov: an opaque struct's kit parameter `I` (the injected instruments) is held as `PhantomData<I>`, not by value:
 # the listing says only that the struct is generic over the kit; a value field would make a `Copy` reader (the store's
 # `WorkerReader<'t, I>`) uncopyable and ask `I: 't` of every borrow, which the real type (a pointer to its table) does not
@@ -657,7 +666,7 @@ def emit_struct(c, d):
     a = ((d.attrs + " ") if d.attrs else "") + (ALLOW if d.private else "")
     if d.body.startswith("{"):
         inner = d.body[1:-1].strip()
-        if inner == "..": return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ _private: {phantom(d.gen)} }}"
+        if inner == "..": return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ _private: {phantom(d.gen, is_copy(c, d))} }}"
         fields = split_top(inner)
         out = []
         for f in fields:
@@ -667,15 +676,18 @@ def emit_struct(c, d):
     if d.body.startswith("("):
         return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{d.body}{w};"
     if d.fields:
-        return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ {', '.join('pub ' + n + ': ' + t for n, t in d.fields)}, _private: {phantom(d.gen)} }}"
-    return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ _private: {phantom(d.gen)} }}"
+        return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ {', '.join('pub ' + n + ': ' + t for n, t in d.fields)}, _private: {phantom(d.gen, is_copy(c, d))} }}"
+    return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ _private: {phantom(d.gen, is_copy(c, d))} }}"
 
 def emit_enum(c, d):
     w = f" where {d.where}" if d.where else ""
     a = ((d.attrs + " ") if d.attrs else "") + (ALLOW if d.private else "")
     vs = []
+    dflt = bool(re.search(r"#\[derive\([^)]*\bDefault\b", d.attrs))   # RECHECK-SHARED 29 Nov: a derived `Default` marks the first unit variant `#[default]`
     for v, p in d.variants:
-        vs.append(f"    {v}{(' ' if p.startswith('{') else '') + p if p else ''},")
+        mark = "#[default] " if dflt and not p else ""
+        if mark: dflt = False
+        vs.append(f"    {mark}{v}{(' ' if p.startswith('{') else '') + p if p else ''},")
     return f"{a}{'pub(crate) ' if d.private else 'pub '}enum {d.name}{d.gen}{w} {{\n" + "\n".join(vs) + "\n}" if vs else f"{a}{'pub(crate) ' if d.private else 'pub '}enum {d.name}{d.gen}{w} {{}}"
 
 def emit_inherent(c, d):
@@ -994,8 +1006,10 @@ type Bd = ryo_programs::bind::service::BindService<BdEnv>;
 struct CkEnv;
 impl ryo_ryoql::check::service::CheckEnv for CkEnv { type Syntax = Syn; type Catalog = ryo_relations::CatalogService; type Instruments = Kit; }
 type Ck = ryo_ryoql::check::service::CheckService<CkEnv>;
-type Stores = ryo_store::Stores<Kit>;
-type Store = ryo_store::Store<Kit>;
+/// RECHECK-SHARED 29 Nov (N52): the store takes its column pool and the kit through `new`
+type Pool = ryo_store::domain::column_pool::service::ColumnPoolService;
+type Stores = ryo_store::Stores<Pool, Kit>;
+type Store = ryo_store::Store<Pool, Kit>;
 type Screen = ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl<ryo_screen::domain::clauses::service::ClausesService<Kit>, ryo_screen::domain::witness_run::service::WitnessRunService<Kit>, Kit>;
 type Prices = ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl<ryo_screen::domain::price::service::PriceService<Kit>, Kit>;
 struct ScanEnv;
@@ -1005,7 +1019,7 @@ impl ryo_execute::inbound::use_cases::scan::use_case::ScanEnv for ScanEnv {
     type Run = RunS;
     type Bind = Bd;
     type PrepareScreens = Prices;
-    type Locate = ryo_tree::LocateService;
+    type Locate = ryo_tree::LocateService<Kit>;  // RECHECK-SHARED 29 Nov: N49: `Locate` is crossed per file, so its service takes the kit
     type Instruments = Kit;
 }
 type Ex = ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl<ScanEnv>;
@@ -1013,7 +1027,7 @@ type Rv = ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseI
 struct CfEnv;
 impl ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv for CfEnv {
     type Stores = Stores;
-    type Locate = ryo_tree::LocateService;
+    type Locate = ryo_tree::LocateService<Kit>;  // RECHECK-SHARED 29 Nov: N49: `Locate` is crossed per file, so its service takes the kit
     type Spread = ryo_cross_file::domain::spread::service::SpreadService<Kit>;
     type Instruments = Kit;
 }
@@ -1046,14 +1060,14 @@ fn kernels() -> Kn { Kn::new(kit()) }
 // the edge's wiring: the factory handed to the two use cases that open worker stores, at `new`
 fn wire(languages: std::sync::Arc<dyn ryo_language::LanguagePort>,
         scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>) -> (Ex, Cf) {
-    let stores = Stores::new(kit());
+    let stores = Stores::new(Pool::new(), kit());
     let screen = Screen::new(ryo_screen::domain::clauses::service::ClausesService::new(kit()), ryo_screen::domain::witness_run::service::WitnessRunService::new(kit()), kit());
     let scan = Ex::new(ryo_execute::domain::screening_pass::service::ScreeningPassService::new(screen, kit()),
                        RunS::new(kernels(), ryo_operators::stops::service::StopsService::new(kit()), kit()), stores.clone(),
                        Bd::new(lower_service(), Prep::new(kernels(), Cmp::new(kit()), kit()), kit()),
                        Prices::new(ryo_screen::domain::price::service::PriceService::new(kit()), kit()),
-                       <ryo_tree::LocateService as Default>::default(), kit());
-    let cross_file = Cf::new(languages, stores, <ryo_tree::LocateService as Default>::default(),
+                       ryo_tree::LocateService::new(kit()), kit());
+    let cross_file = Cf::new(languages, stores, ryo_tree::LocateService::new(kit()),
                              ryo_cross_file::domain::spread::service::SpreadService::new(scheduler, kit()), kit());
     (scan, cross_file)
 }

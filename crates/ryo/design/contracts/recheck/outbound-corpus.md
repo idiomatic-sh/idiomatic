@@ -145,3 +145,15 @@ Beads: ryo-fmx3.1.13.23.4.166.15 (profiling-beads/15-corpus.md), epic ryo-fmx3.1
 ## Not checked
 
 - Nothing compiled or run beyond the scripts and the stub type-check; the collector's outputs and the gate lines exist only after the build.
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| E2 | PASS | tm-entries.md:141 (allowlist gains `idiomatic-sh-ryo-measure`) |

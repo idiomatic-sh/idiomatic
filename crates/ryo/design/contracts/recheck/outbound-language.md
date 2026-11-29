@@ -153,3 +153,16 @@ Result: FAIL (E1, E2: each needs a shared file; every other line PASS).
 3. checks/dataflow_paths.py:241 (D11) names the blanket `impl<P: ProjectUseCase> ProjectEngine for P` as the applied fix; it is
    now under NO LONGER PUBLIC, replaced by `LinkedProject` (the probe already uses `LinkedProject::new`): restate D11's fix text.
 4. REVIEW-CHECKLIST.md N34 wording (as in recheck/outbound-cache.md item 4): answers are counted with `Instruments::outcome`.
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| E1 | PASS | tm-violations.md:191 (annotated done: tm-entries.md:115-117) |
+| E2 | PASS | tm-entries.md:117 (allowlist gains `idiomatic-sh-ryo-measure`) |

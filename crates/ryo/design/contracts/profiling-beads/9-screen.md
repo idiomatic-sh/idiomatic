@@ -47,7 +47,7 @@ pub fn ryo_screen::domain::witness_run::service::WitnessRunService::new(I) -> Se
 Crate-private, not on the listing (rule `service-takes-instruments`): `ScreeningService`, `SummarizeService`, `AtomsService`,
 `FiltersService`, `SelectionsService`, `WitnessProgramService`, `OptimizeService`, `ProjectionsService`, `PredicatesService`,
 `GuardsService`, `CertifyService`, `EvaluateService` each gain `pub(crate) fn new(I) -> Self where I: ryo_measure::Instruments`,
-built by the use case's `new` from a clone of the kit it was handed (never a kit of their own).
+built by the use case's `new` from a clone of the kit it was handed (never a kit of their own).  [superseded: RECHECK-SHARED 29 Nov: PATTERN.md section 9 rule 1: a service keeps the kit and "hands a clone to nothing it builds"; these crate-private services take no kit, and the points are entered by the holder that calls them (the crate's api.txt and sheet say so)]
 
 ## Traits added
 ```

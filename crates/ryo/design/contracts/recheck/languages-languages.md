@@ -155,3 +155,15 @@ Result: FAIL (A7, a coordinated change of this listing and checks/dataflow_paths
 3. Confirm that the languages' allowlist (`allowed-packages = ["idiomatic-sh-ryo-language"]`) and
    `language-depends-on-ryo-only` 0.3.0 admit the dev-dependency `idiomatic-sh-ryo-measure` with `fixtures` (brief.md:47, :111);
    if either reads dev-dependencies, add it there.
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| A7 | PASS | languages/api.txt:73-101 (the nine `fixtures::walk<I: ryo_language::Instruments>(I)` and the five python `fixtures::contracts::*<I>(I)`; the old forms under NO LONGER PUBLIC; the two template lines :121-122 now comments); checks/dataflow_paths.py:428 (`walk(kit())`, `pip(kit())`); stub compile 0/0; derive rule one for every listing (REVIEW-CHECKLIST.md:18, listing-diff.py:183, :380) |

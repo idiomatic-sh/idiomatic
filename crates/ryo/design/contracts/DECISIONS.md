@@ -639,7 +639,7 @@ Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the 
    Accepted 29 Nov (owner: "we should have a data structure which holds all of our tools and we inject that").
 3. [applied] Its own crate at the bottom of the domain layer, imported by every crate, holding only contracts and offs? **Yes.**
    Applied 29 Nov (my pick, after the owner's silence on profiling.md O1).
-4. [applied] Where the one counting allocator lives? **Here, test-only (under `fixtures`), for every crate's allocation tests.**
+4. [applied] Where the one counting allocator lives? **Here, in the crate proper (std only), for every crate's allocation tests and the metered images.** [changed: RECHECK-SHARED 29 Nov: O3: was "Here, test-only (under `fixtures`)"]
    Applied 29 Nov (the coordinator's settlement of profiling.md O3).
 5. [applied] A separate set of metered images, the bar images untouched? **Yes.**
    Applied 29 Nov (my pick, after the owner's silence on profiling.md O6).

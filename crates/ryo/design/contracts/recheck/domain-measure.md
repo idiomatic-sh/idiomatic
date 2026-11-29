@@ -146,3 +146,15 @@ that reason. "build-time" = runs on the built crate; PASS means the brief carrie
    have it; every other domain crate imports measure, so its `domain` spec (which reads `domain-packages`) may refuse it.
 3. profiling-beads/22-measure.md:75 still writes the METER row as `METER\t<tool>\t<point>\t..`; change to profiling.md 1.4's
    `METER\t<point>\t<crate>\t<tool>\t..`, the form `checks/profiling.py` reads.
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| K1 | PASS | checks/dataflow_paths.py:16-17 (`_LINT_PARTS`); dataflow.dot:307 (3 `builds` edges, from `ryo_cli::resources::run`, `ryo::linter::Linter::new`, `ryo::query::run`) for `Kit::all_off`; `thread_cpu` (GateKit's factory) dataflow.dot:114 |

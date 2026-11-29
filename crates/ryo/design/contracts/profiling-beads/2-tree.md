@@ -23,7 +23,7 @@ Decision for the crate: **takes no `I: Instruments`.** Every call of `TreeRead` 
 | `FileTree::default` (one tree per worker) | crates/ryo/crates/language/src/domain/node_table/types.rs:13 | worker | point | at the caller: execute's worker-open point (its bead) | - | - |
 | `Locate::place_of` (`FindingCoordinates::at`) | crates/ryo/crates/core/src/inbound/use_cases/lint/coordinates.rs:16 | finding row | none: per-row | `locate/interface.rs` `Locate` | - | - |
 | the line starts, filled on a file's first `place_of` (`fill_line_starts`) | crates/ryo/crates/core/src/domain/finish/service.rs:24 | file, triggered inside the first per-row `place_of` | none: per-row | - (inside the first `place_of`) | - | - |
-| `Locate::next_file` (clears the line starts, keeps the room) | crates/ryo/crates/core/src/inbound/use_cases/lint/coordinates.rs:11 | file | point | at the caller: execute's and project's per-file points (their beads) | - | - |
+| `Locate::next_file` (clears the line starts, keeps the room) | crates/ryo/crates/core/src/inbound/use_cases/lint/coordinates.rs:11 | file | point | at the caller: execute's and project's per-file points (their beads) | - | - |  [superseded: RECHECK-SHARED 29 Nov: N49: `LocateService<I>::new(I)` takes the kit (`Locate` is crossed per file) and enters `tree.locate.next_file` itself; execute's `execute.scan.next_file` and project's `cross_file.locate.next_file` also name the call (decision 2)]
 | swap the tree (a second `TreeRead`/`TreeWrite` backend, e.g. kinds present only, for a screen) | crates/ryo/crates/language/src/domain/node_table/types.rs:13 | element | inject (swappable) | already generic at every reader (`ryo_screen::ScreenFile::Tree: ryo_tree::TreeRead`, operators' `PlanInputs::Tree`); the tree's maker (execute's scratch, the walk) takes it through its own `new` in its bead | - | L26 |
 
 No-point lines for the sheet (rule 4): every `TreeRead` and `TreeWrite` method is per element (no point inside the walk's element loop); `starting_at`, `ending_at` and `Locate::place_of` are per row, and the probe build and the line-start fill they trigger once per file run inside that first per-row call.
@@ -35,10 +35,10 @@ none: no constructor changes. `LocateService` stays a unit with `Default` (no `n
 none. `TreeRead`, `TreeWrite` and `Locate` keep every line.
 
 ## Composition (the edge)
-Nothing of this crate is composed by an edge: `FileTree::default()` is made by its holder once per worker and `LocateService::default()` by execute and project, as today. The kit their callers hold is composed at the edge as for every service: `ryo_measure::Kit::all_off()` in the product and gate images, `Kit::all_off().with_clock(clock).with_allocations(allocations).with_counts(counts)` (tools from `tools/profile_tools`) in the `*_metered` images.
+Nothing of this crate is composed by an edge: `FileTree::default()` is made by its holder once per worker and `LocateService::default()` by execute and project, as today. The kit their callers hold is composed at the edge as for every service: `ryo_measure::Kit::all_off()` in the product and gate images, `Kit::all_off().with_clock(clock).with_allocations(allocations).with_counts(counts)` (tools from `tools/profile_tools`) in the `*_metered` images.  [superseded: RECHECK-SHARED 29 Nov: N49: `LocateService::new(kit)` by the edges, composed into execute's `ScanEnv::Locate` and the cross-file environment]
 
 ## Points (the crate's point type, api.txt form)
-none: no `TreePoint`. The per-file tree calls are points of their callers (outbound/language's walk, the languages, execute, project, screen).
+none: no `TreePoint`. The per-file tree calls are points of their callers (outbound/language's walk, the languages, execute, project, screen).  [superseded: RECHECK-SHARED 29 Nov: N49: `TreePoint::{NextFile, LineStarts}` (`tree.locate.next_file`, `tree.locate.line_starts`) in `locate/types.rs`]
 
 ## Landing-gate lines
 none of its own (no seam is added to this crate).
@@ -49,7 +49,7 @@ none of its own (no seam is added to this crate).
 - CONFLICT, not removed here: the restated allocation binary uses `dhat::Alloc` as `#[global_allocator]` (sheet.md:315, :330, :355; brief.md:23, :38-39 "dev: dhat and libtest-mimic"). Under `no-local-timing` an allocator counter in an engine crate belongs in the kit's tool, and one definition per concept puts the allocation counter in `tools/profile_tools`. Pick: `tests/allocations.rs` counts through that one counter as a dev-dependency of the test binary only (bead .1's "Removed" pick), and `dhat` leaves the dev-dependencies.
 
 ## Done when
-- `git grep -n -E 'Instruments|ryo_measure|Instant::now|cpu_time|tracing::|dhat' -- crates/ryo/crates/domain/idiomatic-sh-ryo-tree`   prints nothing
+- `git grep -n -E 'Instruments|ryo_measure|Instant::now|cpu_time|tracing::|dhat' -- crates/ryo/crates/domain/idiomatic-sh-ryo-tree`   prints nothing  [superseded: RECHECK-SHARED 29 Nov: N49: only `locate/` names the kit: `git grep -n -E 'Instruments|ryo_measure' -- crates/ryo/crates/domain/idiomatic-sh-ryo-tree/src | grep -v -e '/locate/' -e 'lib.rs'` prints nothing, and `git grep -n -E 'Instant::now|cpu_time|tracing::|dhat'` over the crate prints nothing]
 - `cargo tree -p idiomatic-sh-ryo-tree -e normal --depth 1`   lists idiomatic-sh-ryo-table and memchr only (unchanged; no `profile_tools`, no `ryo_measure`)
 - `cargo public-api -p idiomatic-sh-ryo-tree -sss > /tmp/ryo_tree.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_tree /tmp/ryo_tree.api`   prints nothing (no line added by this bead)
 - `cargo nextest run -p idiomatic-sh-ryo-tree --features fixtures`   passes, `allocations` included, counting through the one allocation counter

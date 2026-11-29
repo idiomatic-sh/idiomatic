@@ -440,10 +440,12 @@ crates/ryo/crates/outbound/idiomatic-sh-ryo-store/src/
     │   ├── answer_rows/
     │   │   ├── value.rs         # pub struct AnswerRows: Reported.rows, Row, Layout, Words behind its lock, typed (answer.rs: about 260 lines)
     │   │   └── value_test.rs    # a located table's answer rows read back its cells and places
-    │   ├── column_pool.rs       # mod value; #[cfg(test)] mod value_test;
-    │   └── column_pool/
-    │       ├── value.rs         # struct ColumnPool: the thread-local size-class pool, the column-list pool, rc and recycle (finish.rs 155-215, recycle.rs 1-21 and 76-133)
-    │       └── value_test.rs    # main's 7 pool rows over the size classes
+    │   (column_pool/ left tables/: a concept of its own, below) [changed: RECHECK-SHARED 29 Nov: N52]
+    ├── column_pool.rs           # mod interface; mod service; #[cfg(test)] mod service_test;  [changed: RECHECK-SHARED 29 Nov: N52: the injected pool]
+    ├── column_pool/
+    │   ├── interface.rs         # pub trait ColumnPool: Clone + Send + Sync { take, give }
+    │   ├── service.rs           # pub struct ColumnPoolService (zero-sized; its state thread-local as today): the size-class pool, the column-list pool, rc and recycle (finish.rs 155-215, recycle.rs 1-21 and 76-133)
+    │   └── service_test.rs      # main's 7 pool rows over the size classes
     ├── kept_room.rs             # mod interface; mod service; #[cfg(test)] mod service_test;
     ├── kept_room/
     │   ├── interface.rs         # pub(crate) trait KeptRoom: kept (main's types.rs:14)
@@ -785,3 +787,5 @@ No point here (one line per place: per cell, per row, per element or per token; 
 - `WorkerWriter::row` (`Table::push_row`): none: per-row
 
 Swappable parts injected through `new`: swap the store as a whole (columnar, packed, another pool policy).
+
+The column pool is injected through `new`: `Stores::new(P, I)` with `P: ColumnPool` (`take`, `give`; `src/domain/column_pool/`), build 139's thread-local size-class pool `ColumnPoolService` its one implementation, moved as it is; `ColumnPoolService` itself carries no point (per column taken or given back; enclosed by `store.tables.write` and `store.tables.release`). [changed: RECHECK-SHARED 29 Nov: N52 (PATTERN.md section 9 rule 5 names a pool); was "not injected on its own" (profiling-beads/13-store.md:46, superseded)]

@@ -154,3 +154,15 @@ Marked "pages" below.
 2. benchmarks/sheet.md section 8: name the kept per-rule times, e.g. "`bench/<lang>/<linter>` `python/verify/<rule>` `compile-ms`,
    `max-case-ms`, `total-ms` (verify_cases, moved path-only, moves.tsv:428-432) still run", so N37's "Read: benchmarks sheet" has a
    line to read; REVIEW-CHECKLIST.md G1 cites "benchmarks sheet 5e", which does not exist (the sheet's section 8 is the one).
+
+
+## After shared fixes 29 Nov
+
+Shared-file pass of bead ryo-fmx3.1.13.23.4.166 (RECHECK-SHARED 29 Nov), every change tagged `[changed: RECHECK-SHARED 29 Nov: ..]`.
+After it, from the contracts folder: every `checks/check-*.py`, `leaks.py`, `dataflow.py`, `coverage.py`, `profiling.py static` and
+`decisions.py` print no failure (0/0), and the cold stub workspace (`stub-workspace.py`, 31 packages with the probe,
+`RUSTFLAGS='-D warnings' cargo check --all-targets --offline`, a new target directory) builds with 0 errors and 0 warnings.
+
+| Line | Result | Decided by (file:line) |
+|---|---|---|
+| (none) | PASS | no line was FAIL; the shared changes it asked are made: profiling.md:258 (P24 `prog` `n`), benchmarks/sheet.md section 8 (the per-rule times of ryoql, plan, programs), REVIEW-CHECKLIST.md:68 (G1 cites benchmarks sheet section 5 (e) and section 8) |
