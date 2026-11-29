@@ -1,84 +1,174 @@
-DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
-PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md): Pick 6: the store implements `Tables::write_filled` and keeps build 139's translation of a lent Symbol column through the word cache (fact_view.rs:25; perf row 39), reading the `WordMap` execute hands it once per file.
-RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; reconcile.md; sheet section "RECONCILE 29 Nov"): `renumber` takes the table's named maps; this crate claims answer.rs and population.rs's lines into `answer_rows/`, `population/`, `carried_block/` (moves.tsv); tests.tsv runs the table's `store_factory` contract cases.
-MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M1 `AnswerRows` (build 139's `Reported.rows`, `Row`, `Layout`, `Words`, finish/answer.rs) with `answers`; M3, M4 `pack` is `World::carry`, `lend` goes, `renumber` is `CarriedBlock::receive`, and `Population`/`CarriedBlock` (finish/population.rs 374-673) move here; M47 (29 Nov) `Store::write_retained`, build 139's `Table::retained`, called at its seven sites; M6 REMOVED 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"): no `column_into`, the keyed antijoin reads by cursor; M13 the lent-column translation through the word cache stays (decision 5). Each is stated in the sheet's decision (its MOVE line) and the listing.
+# Build outbound/store
 
+BEAD: ryo-fmx3.1.13.23.5.16            WORKTREE: /workspaces/ryo-build/store
+CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-store      (package idiomatic-sh-ryo-store, library ryo_store)
+
+## What you are building
+
+ryo_store owns the run's tables in memory: the one implementation of domain/table's contract (`ryo_table::Tables`,
+`StoreFactory`, `TableRead`, `ColumnRead`, `TableWrite`, `TableFill`). It holds build 139's columnar tables, their
+size-class column pool, the per-worker share of the pool, the Copy readers and cursors, the packed forms that carry a file's
+tables out (`pack`, `renumber`, `population`), the packed answer rows (`answers`) and the lent-column translation through the
+word cache. Execute, cross_file and operators reach it only through `ryo_table`'s traits, generic over the store; the two
+edges build it once with `Stores::new(P, I)`, handing it the column pool (`P: ColumnPool`, build 139's `ColumnPoolService`)
+and the `I: Instruments` adapter, and pass `Stores` as the `StoreFactory` to every `new` that needs one.
+
+## Success: the crate passes when every row holds
+
+| Criterion | Measure | Pass | Checked by | When |
+|---|---|---|---|---|
+| Compiles clean | `cargo check --all-targets --all-features`, clippy | 0 errors, 0 warnings | Builder (item 9) | in the worktree, against the stubs |
+| Public interface equals api.txt | `cargo public-api -sss` through `checks/listing-diff.py` | prints nothing (104 public lines) | Builder (item 9) | in the worktree |
+| Every tests.tsv test passes | `cargo test` | every test row of tests.tsv (35 rows) passes, none ignored; the three NOCOPY binaries alone in their process; stub failures listed as STUB-GAP at the Builder step | Builder; Integrator for the full run | worktree; bead .26 |
+| Checklist A-N | item 8 | every line PASS or `n/a` with its reason | Builder and Integrator per row | before done |
+| Findings identical to build 139 | `price-line-run.py` on fastapi, dagster, hono, ripgrep, root; the twelve workloads (`short-check.sh`) | findings equal build 139's | Integrator, gate | after the layer joins |
+| Instructions in this crate and total (G1) | `price-root-split.py` with `PRICE_BY_CRATE=1`, pack, renumber, population and answers in the same image (decision 13.7) | CRATE ryo_store and TOTAL within +0.2% against build 139 (or ryo_store below the 1% floor) on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | Integrator | after G1 step 1 |
+| Allocator calls (G3) | `price-malloc-calls.py` | MALLOC within +0.5% on each of the five (gate-nocopy.md:15) | Integrator | as above |
+| Peak memory (G2), one worker | window-nine cold, heap high water | `median(new) <= median(b139) x (1 + NF)`; dagster 419.3 MiB, Django 386.1, pandas 361.3, fastapi 240.0, each NF 0.00% (gate-outcome.md:173, :180; BUILD.md table) | Integrator, gate | quiet window |
+| Peak memory (G2), ten workers | window-nine, heap high water | as above; dagster 1,492.5 MiB NF 0.19% (gate-outcome.md:172); Django 1,411.6 NF 1.18% (:179); fastapi 704.8 NF 0.52% (:193) | Integrator, gate | quiet window |
+| Row 18 held | dagster | peak no more than 1,510.0 MiB; retained answer bytes no more than 58,324,039 (execute's P25 line measures it) | Integrator (execute's item 9) | after benchmarks joined |
+| Test-only and real-tool symbols (G4, G5) | `nm --defined-only` over tm, vec, vec_ts, vec_rust, ryo | 0 symbols matching `profile_tools`, `RecordingInstruments`, `Crossings`, `CountingStore`, `CountingAllocator` (gate-nocopy.md:16-17) | Integrator | images built |
+| Per-step seams' landing gate | Callgrind with `InstrumentsOff`, `PRICE_BY_CRATE=1`, `CRATE ryo_store` | `store.tables.prepare` (per step), and every other point of the locked spec (profiling-beads/13-store.md:110-125): each +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff | Integrator | with G1 |
+| Expected improvement: variant C's reads behind the store | G1 | -0.068% fastapi, -0.294% dagster instructions against build 139 (gate-outcome.md:473); inside the window's noise, so shown in G1 only | Integrator | with G1 |
+| Expected improvement: no column copies | the dagster CPU cell and G3 | 119,471 `owned_column_into` calls and 2,007,200 copied cells on dagster go (gate-outcome.md:474); not timed; dagster CPU b139 18.167 CPU-s NF 0.75% | Integrator, gate | with G1, G3 |
+| Bar-cell rule | every cell | no cell worse than build 139 beyond that cell's measured noise floor, build 139 re-measured in the same window, medians of three passes, NF from nf139; an expected improvement that does not show is OWED (gate-outcome.md "The rule") | gate | quiet window |
+
+## Before you start
+
+- Read: `api.txt` (104 public lines above NO LONGER PUBLIC: 30 USE CASES, 69 PORTS, 5 FACTORIES); `sheet.md` sections 5
+  (the drafted interface), 5j (injection), 5t (files: every path), 5u (domain pattern), 6 (proof), 7 (perf gains), 8, 9,
+  10 (decisions 13.1-13.8), "RECONCILE 29 Nov", "PROFILING 29 Nov"; `BUILD.md` step 3; `mechanisms.md` M1, M3, M4, M5, M6
+  (removed), M13, M47; `profiling-beads/13-store.md`; domain/table's api.txt (the contract you implement).
+- Your dependencies are the generated stubs (BUILD.md step 3:
+  `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`, the lock from `2a207464c:crates/ryo/Cargo.lock`).
+  Stubs have no `fixtures` feature: leave it off the stub dev-dependencies.
+  Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not ryo_scheduler: the share is
+  `ryo_table::WorkerShare`. Outside crates: rustc-hash =2.1.3 (build 139's workspace version). Dev: divan.
+
+1. CREATE THE CRATE
+   Cargo.toml:
+      [package] name = "idiomatic-sh-ryo-store"; [lib] name = "ryo_store"; [lints] workspace = true
+      [dependencies] exactly: idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure, rustc-hash
+      [dev-dependencies] idiomatic-sh-ryo-table with features ["fixtures"]; idiomatic-sh-ryo-measure with features ["fixtures"]
+         (`RecordingInstruments`, `CountingAllocator`); divan
+      [features] none (the `crossings` feature is gone: the crossing test counts through `RecordingInstruments` over the
+         store's own points)
+      [[bench]] name = "performance", harness = false
+      No other Ryo crate (no symbols, scheduler, tree, relations).
+   The src tree (sheet 5t; every file named by its primitive; each within 400 lines):
 ```
-BEAD: ryo-fmx3.1.13.23.5.16            WORKTREE: /workspaces/ryo-build/store   [changed: HANDOFF 29 Nov: was BEAD <id>, WORKTREE <the new branch's worktree>]
-CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-store
-SHEET: build/ports/stage2/contracts/outbound/store/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
-1. MOVE (moves.tsv, 59 rows: 2 path-only, 1 signature, 42 rewritten, 2 restored-main, 12 left-behind; files as sheet 5t) [changed: RECHECK-SHARED 29 Nov: N52: was 57 (40 rewritten): `column_pool/interface.rs` and its module file] [changed: REVIEW 29 Nov: D2, D3, D4, I2: was 52 rows]
-   2a207464c crates/ryo/crates/executor/src/finish.rs
-              217-291, 3720-3756                    -> src/domain/tables/service.rs              impl ryo_table::Tables for Store (+ TableRead, ColumnRead, TableWrite, TableFill)
-              155-168,192-215 + finish/recycle.rs 1-21,76-133 -> src/domain/column_pool/service.rs   the thread-local size-class pool (`ColumnPoolService`, implementing `ColumnPool`), unchanged policy [changed: RECHECK-SHARED 29 Nov: N52: the column pool injected through `Stores::new` (PATTERN.md section 9 rule 5 names a pool; the coordinator's decision 4): was the value `tables/column_pool/value.rs`]
-              161-163,186 (+ KEEP, IX_CELLS)        -> src/domain/tables/constants.rs            signature (typed counts)
-              172-184 PoolBudget                    -> src/domain/tables/{stores, store}/value.rs  Stores (StoreFactory) and Store (the share, not Send)
-              142-153,239-291                       -> src/domain/tables/{prepared_shape, worker_table}/value.rs
-              3787-3912,3958-3989 (Index)           -> src/domain/tables/column_index/value.rs   one column's index, kept in the table
-   2a207464c .../finish/fact_view.rs 1-175          -> src/domain/tables/{worker_reader, worker_column}/value.rs   one Copy reader, the cursor, the one-pass translation
-   2a207464c .../finish/population.rs 36-152    -> src/domain/tables/packed_words/value.rs   the packed column forms (`Words::pack`)
-              153-370                               -> src/domain/tables/packed_table/value.rs   PackedTable, pack (M3)
-              374-571, 572-673 (+ 674-710 test)     -> src/domain/tables/{population, carried_block}/value.rs (+ carried_block/value_test.rs)   Population (M5), CarriedBlock and renumber (M4); the lines are moved by application/project/moves.tsv:66-67 into these files
-   2a207464c .../finish/answer.rs 1-58,101-198,232-260,268-341 -> src/domain/tables/answer_rows/value.rs   AnswerRows and answers (M1); moved by application/execute/moves.tsv:47, :100-103 and domain/symbols/moves.tsv:39-40 into this file
-   2a207464c .../reader_run/packet.rs 157,226-240 and language domain/facts/types.rs 265-277 -> prepared_shape (spare) and worker_writer (TableFill)
-   f4ae3bd802 crates/ryo/crates/operators/src/domain/kept_room/** -> src/domain/{kept_room, poolable}/ (traits, impls, types) and src/domain/column_pool/ (KeptPool folded) [changed: RECHECK-SHARED 29 Nov: N52: the column pool injected through `Stores::new` (PATTERN.md section 9 rule 5 names a pool; the coordinator's decision 4): was src/domain/tables/column_pool/]   restored-main / rewritten (KeptRoom, Poolable; 11 rows)
-   f4ae3bd802 crates/ryo/crates/execution_runtime/src/outbound/facts/{interface.rs, fixtures/contract.rs, adapters/memory/adapter_test.rs}
-                                                    -> stores, store, fixtures/contract.rs, store/value_test.rs   rewritten (main's port shape and cases)
-   f4ae3bd802 crates/ryo/crates/operators/tests/allocation.rs -> tests/allocations.rs; new tests/crossings.rs, tests/translation.rs
-   f4ae3bd802 crates/ryo/crates/execution_runtime/benches/performance/facts/bench.rs -> benches/performance/store/bench.rs   restored-main
-   LEFT BEHIND finish.rs 100-141 (Ty, V, NULL: typed cells are relations', kinds table's), 252-257, 3838-3846/3914-3956 (multi-column
-               join hash: operators); recycle.rs 22-75 (row lists: operators); population.rs 371-373 (project) [changed: REVIEW 29 Nov: I2: was 371-673; 374-673 are this crate's files (above)]; file_version.rs (tree, execute);
-               packet.rs rest (execute); language node_table/** (domain/tree, 13.1 made); core memory/** (MemoryPort to lint, 13.2);
-               main facts memory/spill adapters, words, fake, project-phase fixtures; main kept_room constants and module files
-2. BUILD TO api.txt (104 public lines above # NO LONGER PUBLIC: 30 USE CASES (`StorePoint`, its variants, impls and re-export), 69 PORTS (the ryo_table contract it implements and the
-   types it names, `write_filled` included, and the `ColumnPool` contract), 5 FACTORIES (`ColumnPoolService` with its `new`, impl and re-export; `Stores::new(P, I)`, called by the two edges only)) [changed: RECHECK-SHARED 29 Nov: N52: the column pool injected through `Stores::new` (PATTERN.md section 9 rule 5 names a pool; the coordinator's decision 4): was 96 (30, 65, 1)] [changed: RECHECK 29 Nov: A1, A7: was "65 public lines: 0 USE CASES, 64 PORTS", before PROFILING's lines and the missing `write_filled`] [changed: REVIEW 29 Nov: A1, A6: was "58 ... the sheet's SURFACE note says 59"]. The built crate's generated listing must equal it.
-   Every field private; no Option; no dyn; Store, WorkerTable, WorkerReader, WorkerWriter not Send; Stores Send + Sync + Clone.
-3. MAY IMPORT: ryo_table only (DI 28 Nov; not ryo_scheduler: the share is ryo_table::WorkerShare). Outside: rustc-hash. Feature  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
-   crossings = ["idiomatic-sh-ryo-table/fixtures"], test-only. Dev: ryo_table with `fixtures`, the crate itself with `crossings`, divan.
-   [changed: PROFILING 29 Nov: settlement 5: the store's `crossings` feature is dropped; its crossing test counts through `RecordingCounts::enters` over the store's own points (`Stores::new(RecordingKit)`), no feature]; dev: idiomatic-sh-ryo-measure with features ["fixtures"]
-4. TESTS (tests.tsv, 35 rows: 1 carried, 16 restated, 18 new [changed: RECHECK-SHARED 29 Nov: N52: + `stores_take_and_give_columns_through_the_injected_pool`; was 34, 17 new]) [changed: RECHECK 29 Nov: I3: was "32 rows: 1 carried, 16 restated, 15 new"; RECONCILE's factory row and PROFILING's points row came since] [changed: REVIEW 29 Nov: I3: was 25 rows; renumber, answers, the column index and write_retained gained rows]. ryo_table's contract cases over Stores (the table work order's last row);
-   the store's port contract (6 of main's facts cases restated, packed forms new); the share and the Send bounds; 11 pool rows; the
-   three NOCOPY binaries (allocations, crossings, translation), each alone in its process.
-5. PERF TO HOLD: perf rows 18 (packed answer rows: peak 1,510.0 MiB, retained 58,324,039 bytes on dagster), 22 (one index per column
-   per table), 25 (filled columns read in place; TableFill::take), 37 (size-class pool, 32 MB, 1/16 cap: jemalloc -14 to -17%),
-   54 (share per active worker), and the store's part of 9 (the budget at `StoreFactory::worker`), 23 (`Population` over shared
-   pieces, read in place), 32 (`matching` on the lent reader) and 39 (the lent column's one-pass translation, M13; its map's way
-   in is DECISIONS.md 13.8) [changed: REVIEW 29 Nov: F1: rows 9, 23, 32, 39 named with the item that keeps each (sheet 7)]. Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
-   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
-   Gate cells: G1 instructions in ryo_store no more than +0.2% on fastapi and dagster (and hono, ripgrep, root) against build 139,
-   pack, renumber, population and answers in the same image (decision 13.7) [changed: REVIEW 29 Nov: F4: was "pack/lend ... (decision 13.6)"; `lend` left with M4 and the gate decision is 7]; G2 peak memory at build 139 or better beyond noise on the nine benches, ten
-   workers included; G3 allocator calls no more than +0.5%; G4/G5 no `profile_tools`, `RecordingInstruments`, Crossings, CountingStore or CountingAllocator [changed: SIMPLER 29 Nov: owner "simplify it"]
-   symbol in `tm`, `vec`, `vec_ts`, `vec_rust` and the release `ryo` [changed: RECHECK 29 Nov: N54: was "no Crossings, CountingStore or
-   CountingAllocator symbol in the four release images"; gate-nocopy.md G5 adds the real tools and the release `ryo`].
-   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): variant C's reads behind the store: -0.068% fastapi, -0.294%
-   dagster instructions against build 139, shown in the G1 cell (inside the window's noise, so in G1 only); no column copies:
-   119,471 `owned_column_into` calls and 2,007,200 copied cells on dagster go, shown in the dagster CPU cell and G3 (not timed) [changed: REVIEW 29 Nov: F4: each improvement now names the cell that must show it].
-6. TASTEMAKER: crate-store, nu-hex-store (implements = [{ concept = "tables", crate = "ryo_table", interface = "Tables" }]),
-   internal-package-allowlist with allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-measure"] (tm-entries.md's line
-   still names table alone, CONSIST 28 Nov item l: a shared change reported in recheck/outbound-store.md) [changed: RECHECK 29 Nov: E2:
-   was `["idiomatic-sh-ryo-table"]`, which refuses item 3's measure import]; no-cell-copies and test-only-features (tm-entries.md section 6) pass on the crate.
-7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts; the five gate lines run from /workspaces/ryo-poc-evidence/next/build by the integrator, gate-nocopy.md, where <tag>, <REV>, <OUTDIR> are the gate's run tag, revision and image folder):
-   BUILDER (in the builder's worktree, against the generated stubs, BUILD.md section 2; these and only these finish the bead):  [changed: SCOPE-R1 29 Nov: S9: DONE WHEN split; the builder runs only the BUILDER half against the stubs]
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-store --all-targets --all-features --offline   exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-store -sss > /tmp/ryo_store.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_store /tmp/ryo_store.api   prints nothing (CONSIST 28 Nov: checks/listing-diff.py normalises paths, whitespace and the listing's notations) [changed: REVIEW 29 Nov: I4: "rustdoc JSON may stand in" dropped: one command]
-      cargo test -p idiomatic-sh-ryo-store --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-   INTEGRATOR (bead .26 runs these in its per-layer check once this crate joins; the builder does not: they need real dependencies, the tree-built tm or images, domain/operators/trial.md:885):
-      cargo test -p idiomatic-sh-ryo-store     the 34 test rows of tests.tsv pass, none ignored [changed: RECHECK 29 Nov: I4: was 32] [changed: REVIEW 29 Nov: I4: was 24]
-      cargo bench -p idiomatic-sh-ryo-store --bench performance --no-run    exits 0 (builds the restored bench) [changed: RECHECK 29 Nov: I4: no expected result was stated]
-      cargo tree -p idiomatic-sh-ryo-store --edges normal --depth 1 | grep 'idiomatic-sh-ryo'    prints itself, idiomatic-sh-ryo-table and idiomatic-sh-ryo-measure only  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
-      git grep -n -E 'finish::(Table|PoolBudget|take_col)|recycle::|FilledColumns|FactsPort|KeptPool' -- crates/ryo    prints nothing
-      PRICE_COMPARE_TAG=<tag> python3 one-engine/scripts/price-line-run.py <REV> <OUTDIR> cg fastapi dagster hono ripgrep root    writes both arms' traces, findings equal build 139's [changed: REVIEW 29 Nov: I1, I4: the five gate lines replace "gate-nocopy.md G1 (PRICE_BY_CRATE=1 row ryo_store), G2, G3, G4 print PASS", which was not a command]
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 one-engine/scripts/price-root-split.py <tag> || exit 1; done    exits 0: CRATE ryo_store and TOTAL within +0.2% (or ryo_store below the 1% floor)
-      for p in fastapi dagster hono ripgrep root; do python3 one-engine/scripts/price-malloc-calls.py <tag> $p || exit 1; done    exits 0: MALLOC within +0.5% on each
-      codex/lane.sh window bash tm-int/scripts/window-nine.sh <tag> "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=<OUTDIR>@<REV>" cold && python3 tm-int/scripts/window-table.py <tag>-new    every peak cell of new at or below b139's median x (1 + that cell's NF from nf139)
-      for i in tm vec vec_ts vec_rust ryo; do nm --defined-only <OUTDIR>/$i | grep -cE 'profile_tools|RecordingInstruments|Crossings|CountingStore|CountingAllocator'; done    prints 0 five times [changed: RECHECK 29 Nov: N54: G5's real-tool names and the release `ryo` added; was four images, three names] [changed: SIMPLER 29 Nov: owner "simplify it"]
-      tm check crates/ryo    passes crate-store, nu-hex-store, the allowlist, no-cell-copies, test-only-features with no new violation
-8. DO NOT: change the pool's policy (POOL_CELLS, CLASSES, the 1/16 cap, thread-local pools); make Store or a table Send; hand out a
-   column vector, a slice of words or an Rc; copy cells outside the packing; re-encode a word; import symbols, scheduler, tree or
-   relations; add a trait of its own or a public item; build a spill adapter; enable `crossings` by default (settlement 5: the feature is gone; add no feature).
-9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/13-store.md)  [changed: PROFILING 29 Nov: new item]
-   TAKES INSTRUMENTS: `Stores::new` (with the injected pool `P: ColumnPool`, [changed: RECHECK-SHARED 29 Nov: N52: the column pool injected through `Stores::new` (PATTERN.md section 9 rule 5 names a pool; the coordinator's decision 4)])   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_measure::InstrumentsOff` in the product and gate images)  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)] [changed: SIMPLER 29 Nov: owner "simplify it"]
+idiomatic-sh-ryo-store/
+  Cargo.toml
+  benches/performance.rs  benches/performance/store/bench.rs
+  tests/allocations.rs  tests/crossings.rs  tests/translation.rs  tests/points.rs  tests/pool.rs
+  src/lib.rs                          pub mod domain; #[cfg(test)] mod cases; the flat pub use of the nine public types
+  src/cases.rs                        the case-table harness, #[cfg(test)]
+  src/domain.rs                       pub mod tables; pub mod column_pool; mod kept_room; mod poolable;
+  src/domain/tables.rs                mod lines
+  src/domain/tables/types.rs          StorePoint and its From<StorePoint> for PointName
+  src/domain/tables/service.rs        impl ryo_table::Tables for Store; StoreFactory for Stores; TableRead, ColumnRead, TableWrite, TableFill
+  src/domain/tables/service_test.rs   ryo_table's contract cases over Stores; the packed block rows
+  src/domain/tables/value_test.rs     ryo_table's store_factory contract cases over each worker store
+  src/domain/tables/constants.rs      POOL_CELLS, CLASSES, KEEP, IX_CELLS as typed counts
+  src/domain/tables/fixtures.rs  fixtures/contract.rs     the store's port contract check(stores), #[cfg(test)]
+  src/domain/tables/stores.rs  stores/value.rs  stores/value_test.rs                 Stores (StoreFactory)
+  src/domain/tables/store.rs  store/value.rs  store/value_test.rs                    Store (the share, not Send)
+  src/domain/tables/prepared_shape.rs  prepared_shape/value.rs                        PreparedShape (+ the fill's spare)
+  src/domain/tables/worker_table.rs  worker_table/value.rs                            WorkerTable
+  src/domain/tables/column_index.rs  column_index/value.rs  column_index/value_test.rs ColumnIndex (private)
+  src/domain/tables/worker_reader.rs  worker_reader/value.rs  worker_reader/value_test.rs  WorkerReader (Copy)
+  src/domain/tables/worker_column.rs  worker_column/value.rs                          WorkerColumn (Copy)
+  src/domain/tables/worker_writer.rs  worker_writer/value.rs  worker_writer/value_test.rs  WorkerWriter
+  src/domain/tables/packed_words.rs  packed_words/value.rs  packed_words/value_test.rs     Words (private)
+  src/domain/tables/packed_table.rs  packed_table/value.rs                            PackedTable
+  src/domain/tables/population.rs  population/value.rs                                Population (private)
+  src/domain/tables/carried_block.rs  carried_block/value.rs  carried_block/value_test.rs  CarriedBlock (private)
+  src/domain/tables/answer_rows.rs  answer_rows/value.rs  answer_rows/value_test.rs     AnswerRows
+  src/domain/column_pool.rs  column_pool/interface.rs (ColumnPool)  column_pool/service.rs (ColumnPoolService)  column_pool/service_test.rs
+  src/domain/kept_room.rs  kept_room/interface.rs  kept_room/service.rs  kept_room/service_test.rs   KeptRoom (pub(crate))
+  src/domain/poolable.rs  poolable/interface.rs  poolable/service.rs  poolable/types.rs             Poolable (pub(crate))
+```
+   `tables/` has no `interface.rs`: its interface is `ryo_table::Tables`.
+2. MOVE THE CODE (moves.tsv, 59 rows)
+   Counts by kind: 42 rewritten + 12 left-behind + 2 path-only + 2 restored-main + 1 signature = 59.
+   Revisions: F = 2a207464c:crates/ryo/crates/executor/src/finish (build 139), M = f4ae3bd802 (main). Destinations under
+   src/ unless shown; "new" rows (source `-`) are files this crate creates.
+
+   | Destination | Source -> kind | What changes |
+   |---|---|---|
+   | Cargo.toml, lib.rs, cases.rs, domain.rs, domain/tables.rs | 5 new (cases.rs path-only, copied per crate) | item 1's manifest; module files; the flat `pub use` of the nine types |
+   | domain/tables/service.rs, service_test.rs | F.rs:217-251, 258-272, 279-291 rewritten; F.rs:3720-3756 rewritten; one new | `impl ryo_table::Tables for Store` (Table = WorkerTable, Reader<'t> = WorkerReader<'t>, Prepared = PreparedShape, Writer = WorkerWriter); `finish::distinct` as `Tables::distinct`; the table's contract cases over `Stores` |
+   | domain/tables/constants.rs | F.rs:161-163, 186 signature | POOL_CELLS (1 << 22, 32 MB), CLASSES (20), KEEP, ROW_CELLS, IX_CELLS as typed counts |
+   | domain/kept_room.rs, poolable.rs, kept_room/**, poolable/** | 2 new; M operators/src/domain/kept_room/types.rs restored-main; M kept_room/service.rs, service_test.rs rewritten | main's crate-internal `KeptRoom` and `Poolable` kept as the store's (decision 13.3); keep-or-drop by the tip's 1/16 cap and share; the 4 room rows |
+   | domain/column_pool.rs, interface.rs, service.rs, service_test.rs | 2 new; F.rs:155-160, 165-168, 192-215 rewritten; F/recycle.rs:1-21, 76-133 rewritten; M kept_pool/value.rs, value_test.rs rewritten | `ColumnPool { take, give }` (no default bodies); `ColumnPoolService`: the thread-local size-class pool, the column-list pool, `rc` and `recycle`, unchanged policy; main's `KeptPool` folds in; the 7 pool rows |
+   | domain/tables/stores.rs, stores/value.rs | one new; F.rs:172-184 rewritten; M execution_runtime/src/outbound/facts/interface.rs:12-33 rewritten | `Stores<P, I>` (Send + Sync, Clone shares one run budget and its pools): `new(P, I)` and `impl StoreFactory` (main's `FactsPort::worker` shape without Box) |
+   | domain/tables/store/value.rs, value_test.rs | F.rs:172-184 rewritten; M facts/interface.rs:34-73 rewritten; M facts/adapters/memory/adapter_test.rs rewritten | `Store` (not Send): `PoolBudget::for_workers` and its Drop, the share set on its thread; main's `FactsWorker` mapped onto `Tables`; the memory adapter's 3 rows |
+   | domain/tables/prepared_shape/value.rs | F.rs:142-144 rewritten; X/reader_run/packet.rs:157, 226-240 rewritten | the step's names and kinds, Rc-shared, never copied per table; the fill's spare columns, outside the size-class pool |
+   | domain/tables/worker_table/value.rs | F.rs:148-153, 239-257, 288-291 rewritten | every field private behind one shared handle (Clone shares, never copies; not Send); `copy` goes |
+   | domain/tables/column_index/value.rs | F.rs:3787-3912, 3958-3989 rewritten | one column's index, built on the first `matching`, kept in the table |
+   | domain/tables/worker_reader/value.rs, value_test.rs; worker_column/value.rs | F/fact_view.rs:1-175, 21-81, 133-149, 176-214 rewritten | one Copy reader (one pointer), the Copy cursor matched once per column, the lent column's one-pass translation through the word cache (M13), read with the `WordMap` execute hands once per file (`write_filled`) |
+   | domain/tables/worker_writer/value.rs | language/src/domain/facts/types.rs:265-277 rewritten | `WorkerWriter`: `TableWrite` for computed tables and `TableFill` (`take`, `column(Vec<CellWord>)`) for a language's fill, replacing `FilledColumns` |
+   | domain/tables/answer_rows/value.rs | F/answer.rs:1-58, 101-198, 232-260, 268-341 rewritten | `AnswerRows` and `answers` (M1: build 139's `Reported.rows`, `Row`, `Layout`, `Words`); claims execute's and symbols' rows |
+   | domain/tables/packed_words/value.rs | F/population.rs:36-152 rewritten | `enum Words` (Constant, Sequence, Byte, Short, Int, Full, Stored) and `Words::pack`/`at` |
+   | domain/tables/packed_table/value.rs | F/population.rs:153-370 rewritten | `PackedTable` (Send + Sync): the tip's `Block`, `pack` (M3, build 139's `World::carry`) |
+   | domain/tables/population/value.rs | F/population.rs:374-571 rewritten | `Population` (M5): packed pieces read as one table, the whole form lazy (claims project's row) |
+   | domain/tables/carried_block/value.rs, value_test.rs | F/population.rs:572-673 rewritten; :674-710 path-only | `CarriedBlock`, `renumber` (M4, build 139's `CarriedBlock::receive`, with the table's named maps); `a_declaration_is_told_by_its_content_not_by_the_room_it_was_in` |
+   | domain/tables/fixtures.rs, fixtures/contract.rs | one new; M facts/fixtures/contract.rs:25-116, 276-336 rewritten | the store's port contract `check(stores)`, main's cases restated over `Tables` and `PackedTable` |
+   | tests/allocations.rs, crossings.rs, translation.rs | M operators/tests/allocation.rs rewritten; two new | alone in its process with measure's `CountingAllocator`; the crossing test counts through `RecordingInstruments` over the store's points (no feature); a lent column is translated at most once |
+   | benches/performance.rs, performance/store/bench.rs | one new; M execution_runtime/benches/performance/facts/bench.rs restored-main | `read_keep_and_finish`: two workers fill, read, release and pack through `Stores`/`Store` |
+
+   LEFT BEHIND (12 rows):
+   | Source | Goes to |
+   |---|---|
+   | F/recycle.rs:22-75 | row lists: domain/operators' `FileBuffers` |
+   | M operators kept_room/constants.rs, kept_room.rs, kept_pool.rs | replaced by the tip's measured constants; module files |
+   | F/file_version.rs:1-125 | domain/tree (`FileTree`), execute |
+   | language/src/domain/node_table/** | domain/tree (decision 13.1) |
+   | core/src/outbound/memory/** | `MemoryPort` is inbound/lint's (decision 13.2) |
+   | M facts adapters (memory, spill), their module files, the facts words, the fake and project-phase fixtures | no spill adapter (decision 13.3); row-shaped words replaced by the store's tables |
+   Also left (named in the sheet): F.rs:100-141 (`Ty`, `V`, `NULL`: relations' and the kinds table's), 252-257, 3838-3846,
+   3914-3956 (multi-column join hash: operators); population.rs:371-373 (project); packet.rs rest (execute).
+
+3. MATCH THE PUBLIC INTERFACE (api.txt, 104 lines)
+   The built crate's generated listing must equal it.
+   | Group | Lines | Items |
+   |---|---|---|
+   | USE CASES | 30 | no use case; `StorePoint` (22 variants), its `From<StorePoint> for PointName`, its derives and re-export (N50's point type) |
+   | PORTS | 69 | the `ryo_table` contract it implements: `Stores<P, I>` (`StoreFactory`, `worker`, `Clone`), `Store<P, I>` (`Tables`: `prepare`, `write`, `write_retained`, `write_filled`, `read`, `distinct`, `release`, `pack`, `renumber`, `population`, `answers`), `PreparedShape`, `PackedTable`, `AnswerRows`, `WorkerTable`, `WorkerReader` (`cell`, `column`, `kind`, `matching`, `rows`), `WorkerColumn` (`at`), `WorkerWriter` (`append`, `column`, `finish`, `gather`, `row`; `TableFill::{take, column}`); the `ColumnPool` contract (`take`, `give`) |
+   | FACTORIES (not a contract) | 5 | `ColumnPoolService` with `new`, its `ColumnPool` impl and re-export; `Stores::new(P, I)`, called by the two edges only |
+   Every field private; no Option; no dyn; `Store`, `WorkerTable`, `WorkerReader`, `WorkerWriter` not Send; `Stores` Send + Sync + Clone.
+   Must NOT be public (NO LONGER PUBLIC): the earlier `Stores::new()` and `Stores::new(I)` and the non-generic `Stores`,
+   `Store`, `WorkerTable`, `WorkerReader`, `WorkerWriter`; `Store::lend` (M4); `WorkerReader::column_into` (M6 removed); main's
+   `FactsPort`, `FactsWorker`, `FactsFinish` and their words; build 139's `finish::Table`, the pool functions, `PoolBudget`,
+   `Index`, `recycle`, `fact_view`, `Packet.spare`, `FileVersion`, `population::Words` and `FilledColumns`. Crate-private:
+   `ColumnIndex`, `Words`, `Population`, `CarriedBlock`, `KeptRoom`, `Poolable`.
+
+4. DEPENDENCY INJECTION AND NO FLAGS
+   a) Constructors
+   | Constructor / factory | What it is handed | Who calls it |
+   |---|---|---|
+   | `Stores::<P, I>::new(P, I)` | the column pool (`P: ColumnPool`, `ColumnPoolService` the one implementation the edges pass), the adapter `I: ryo_measure::Instruments` | the two edges (sdk, cli), once; `Stores` is then the `StoreFactory` handed to execute's, cross_file's and operators' `new` |
+   | `ColumnPoolService::new()` | nothing (zero-sized; its state thread-local as build 139) | the two edges |
+   | `StoreFactory::worker(WorkerShare) -> Store` | the job's share (`ryo_table::WorkerShare`, the workers active in it) | execute's `ScanWorkers::open`, cross_file's jobs |
+   Generic over `P` and `I`; no `dyn` anywhere.
+   b) Never built or reached for here: a scheduler (the share comes in as `WorkerShare`), a memory reading (`MemoryPort` is
+   lint's), a spill adapter, a clock, the symbols dictionary (the word map comes in with `write_filled`), a global beyond build
+   139's thread-local pool inside `ColumnPoolService`, an `Instruments` adapter or a real tool. No method hands out a column
+   vector, a slice of words or an Rc.
+   c) No config flags. No cargo feature at all; no environment read; no mode or boolean argument that picks an algorithm; no
+   `cfg` switch outside `#[cfg(test)]`.
+   | Build 139 flag in this code | Replaced by |
+   |---|---|
+   | the `crossings` test feature (`idiomatic-sh-ryo-table/fixtures`) | gone: tests/crossings.rs counts through `RecordingInstruments` over the store's own points |
+   | build 139's keep switch (row 9) | gone: the memory budget enters only at `StoreFactory::worker(WorkerShare)` |
+   | M6 `column_into` (the copying antijoin read) | removed: the keyed antijoin reads by cursor |
+   Two methods for two table lifetimes, never a flag: `write` and `write_retained` (M47, build 139's `Table::retained` at its
+   seven sites). Swappable parts taken instead: the column pool (`ColumnPool`), and the whole store as the `StoreFactory`.
+   d) Measuring. Default compositions pass `InstrumentsOff`. The block below is read by `checks/profiling.py`.
+   4. PROFILE (4 d: measuring; read by checks/profiling.py; locked spec profiling-beads/13-store.md)
+   TAKES INSTRUMENTS: `Stores::new` (with the injected pool `P: ColumnPool`)   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn); the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
    POINTS: `store.factory.worker` (`FactoryWorker`); `store.tables.prepare` (`TablesPrepare`) (per step); `store.tables.write` (`TablesWrite`); `store.tables.write_retained` (`TablesWriteRetained`); `store.tables.write_filled` (`TablesWriteFilled`); `store.tables.distinct` (`TablesDistinct`); `store.tables.release` (`TablesRelease`); `store.tables.pack` (`TablesPack`); `store.tables.renumber` (`TablesRenumber`); `store.tables.population` (`TablesPopulation`); `store.tables.answers` (`TablesAnswers`); `store.reader.translate` (`ReaderTranslate`); `store.reader.index` (`ReaderIndex`); `store.population.postings` (`PopulationPostings`); `store.population.full` (`PopulationFull`); `store.writer.column` (`WriterColumn`); `store.writer.gather` (`WriterGather`); `store.writer.append` (`WriterAppend`); `store.writer.finish` (`WriterFinish`); `store.fill.take` (`FillTake`); `store.fill.column` (`FillColumn`); `store.pool.take` (`PoolTake`)
+   OUTCOMES: the one answer, a pool hit or miss, is `store.pool.take`'s rows out
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
       the answer words behind their lock (`answer::Words`): none: per-row
       `Tables::read` (`WorkerReader`, a pointer copy): none: per-cell
@@ -88,22 +178,300 @@ SHEET: build/ports/stage2/contracts/outbound/store/{sheet.md, api.txt, moves.tsv
       `WorkerReader::column` (the cursor, matched once per column): none: per-cell
       `WorkerReader::matching` (`Index::get`): none: per-row
       `WorkerWriter::row` (`Table::push_row`): none: per-row
-      `ColumnPoolService` (`ColumnPool::take`, `give`): none: per column taken or given back; enclosed by `store.tables.write` and `store.tables.release` [changed: RECHECK-SHARED 29 Nov: N52: the column pool injected through `Stores::new` (PATTERN.md section 9 rule 5 names a pool; the coordinator's decision 4)]
-   SWAPPABLE PARTS: swap the store as a whole (columnar, packed, another pool policy) -> already injected: `Stores` is the `ryo_table::StoreFactory` the edge hands to execute, project and operators at `new` (profiling-beads/13-store.md:42) [changed: RECHECK 29 Nov: N52, N56: the line was cut off at "operators a"]
-      the column pool -> injected through `Stores::new(P, I)`: `P: ColumnPool` (`ryo_store::domain::column_pool::interface::ColumnPool`, `take`/`give`), build 139's thread-local size-class pool `ColumnPoolService` the one implementation the edges pass; levers L34, L35 become a second `ColumnPool`, not a second store [changed: RECHECK-SHARED 29 Nov: N52: the column pool injected through `Stores::new` (PATTERN.md section 9 rule 5 names a pool; the coordinator's decision 4); was "not injected on its own: it stays inside the store, thread-local as build 139 has it" (profiling-beads/13-store.md:46, superseded)]
+      `ColumnPoolService` (`ColumnPool::take`, `give`): none: per column taken or given back; enclosed by `store.tables.write` and `store.tables.release`
+   SWAPPABLE PARTS: swap the store as a whole (columnar, packed, another pool policy) -> injected: `Stores` is the `ryo_table::StoreFactory` the edge hands to execute, project and operators at `new` (profiling-beads/13-store.md:42)
+      the column pool -> injected through `Stores::new(P, I)`: `P: ColumnPool` (`ryo_store::domain::column_pool::interface::ColumnPool`, `take`/`give`), build 139's thread-local size-class pool `ColumnPoolService` the one implementation the edges pass; levers L34, L35 become a second `ColumnPool`, not a second store
    OWNS: none
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()` and its `fixtures`: main's `facts` restored over `Stores`, plus `tables/*`, `store_factory/worker`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent [changed: SIMPLER 29 Nov: owner "simplify it"]
-   LANDING GATE: `store.tables.prepare` (per step): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff (`PRICE_BY_CRATE=1`, `CRATE ryo_store`) [changed: SIMPLER 29 Nov: owner "simplify it"]
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()` and its `fixtures`: main's `facts` restored over `Stores` (`read_keep_and_finish`), plus `tables/*`, `store_factory/worker`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE: `store.tables.prepare` (per step): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff (`PRICE_BY_CRATE=1`, `CRATE ryo_store`)
       and the same bar, as the locked spec gives it (profiling-beads/13-store.md:110-125), for `store.factory.worker` (per job per worker), `store.tables.write`, `write_retained`, `write_filled`, `release` (per table), `store.tables.distinct` (per set), `store.tables.pack` (per file per crossing), `store.tables.renumber` (per carried block), `store.tables.population` (per cross-file run), `store.tables.answers` (per rule per file), `store.reader.translate`, `store.reader.index`, `store.population.postings`, `store.population.full` (once per column or population), `store.writer.*` (per set, per table), `store.fill.take`, `store.fill.column` (per filled column), `store.pool.take` (per column taken)
-      [changed: RECHECK 29 Nov: N55: was "none (no per-step point)"; `store.tables.prepare` is crossed once per step (profiling-beads/13-store.md:11) and the locked spec carries a landing-gate line for every point]
-   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator) [changed: SIMPLER 29 Nov: owner "simplify it"]
-   DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
-   DONE WHEN: (INTEGRATOR: bead .26 runs these once benchmarks (.25) has joined, since .25 builds `benchmark-collector profile --by-crate`; the builder runs none of them)  [changed: SCOPE-R1 29 Nov: S9]
+   MAY IMPORT: table, measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
+   DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN: (the Integrator runs these, after benchmarks (.25) has joined; they are also item 9's INTEGRATOR lines 11-13)
    cargo bench -p idiomatic-sh-ryo-store --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
    benchmark-collector profile crate:ryo_store --by-crate --observers all --out /tmp/ryo_store-profile   exits 0 and writes /tmp/ryo_store-profile/by-crate.json
    python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/store && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_store-profile --crate ryo_store   prints nothing
 
-DECIDED: DECISIONS.md 13.2, accepted 29 Nov (owner: accept all picks for now): MemoryPort is inbound/lint's, not the store's
-Not blocking: 13.1, 13.3, 13.4 made 28 Nov; 13.5 accepted with its MOVE line (the translation stays in the store); 13.6 no longer asked (DI 28 Nov); 13.7 is the gate cell of line 5.
-Owner question (REVIEW 29 Nov): DECISIONS.md 13.8, how a file's word map reaches the store's lent-column translation; the store's pick (summary 8) adds one table-listing call, not this crate's line, and this work order follows the table listing as reconciled.
-```
+5. WRITE THE TESTS (tests.tsv, 35 rows)
+   Counts: 16 restated, 1 carried, 18 new = 35.
+   What they cover: ryo_table's contract cases over `Stores` (the table work order's last row) and its store_factory cases;
+   the store's port contract (6 of main's facts cases restated, the packed forms new); the share and the Send bounds; the
+   pool rows (main's 4 room and 7 pool rows, the injected-pool test); renumber, answers, the column index and
+   `write_retained`; the three NOCOPY binaries (allocations, crossings, translation), each alone in its process; the
+   restored bench; the points test. Each test by name, grouped by file and what it proves:
+   src/domain/tables/service_test.rs (new, 1): every case of ryo_table's fixtures/contract.rs over `Stores`: the_cell_at_...
+      `table_contract_cases_over_stores`
+   src/domain/tables/fixtures/contract.rs (restated, 6): a filled table reads back what was written
+      `appended_rows_are_read_back`, `the_next_file_replaces_the_rows_of_the_one_before`,
+      `releasing_before_appending_keeps_nothing`, `words_wait_in_a_bucket_until_the_finish`,
+      `a_worker_finished_on_its_own_holds_what_it_kept`, `packed_words_come_back_as_the_words_kept`
+   src/domain/tables/packed_words/value_test.rs (new, 1): Constant, Sequence, Byte, Short, Int, Full and Stored each read...
+      `every_packed_form_reads_back_the_word_written`
+   src/domain/tables/stores/value_test.rs (new, 1): stores opened with two active workers each keep at most total / 2, wi...
+      `a_store_takes_its_share_of_the_pool`
+   src/domain/tables/stores/value.rs (new, 1): compile_fail doctests: Store, WorkerTable, WorkerReader, WorkerWriter are...
+      `stores_is_send_and_sync_and_worker_values_are_not_send`
+   src/domain/tables/worker_table/value.rs (new, 1): compile_fail doctest on a private field of WorkerTable
+      `the_layout_cannot_be_reached`
+   src/domain/tables/worker_reader/value_test.rs (new, 1): const `fn copy<T: Copy>()` instantiated at WorkerReader<'_> an...
+      `a_reader_and_a_column_are_copy`
+   src/domain/tables/worker_reader/value_test.rs (restated, 2): a filled WorkerTable and a computed one answer the same c...
+      `file_columns_match_owned_cells_in_the_executor_namespace`, `reserved_cells_are_not_file_dictionary_offsets`
+   src/domain/kept_room/service_test.rs (restated, 1): rows a_buffer_within_the_cap_keeps_its_room_emptied, a_list_past_t...
+      `succeeds`
+   src/domain/column_pool/service_test.rs (restated, 2): rows a_dropped_table_is_kept_emptied_for_the_next_node, a_table_...
+      `keeps_tables`, `keeps_indexes`
+   src/domain/tables/store/value_test.rs (restated, 1): rows a_worker_that_wrote_nothing_has_no_rows_to_read, release_bou...
+      `succeeds`
+   src/domain/tables/carried_block/value_test.rs (carried, 1): two packed declarations that differ stay two whatever room...
+      `a_declaration_is_told_by_its_content_not_by_the_room_it_was_in`
+   src/domain/tables/carried_block/value_test.rs (new, 1): `Tables::renumber` (build 139's `CarriedBlock::receive`, M4):...
+      `renumber_maps_file_and_symbol_cells_and_keeps_the_rest`
+   src/domain/tables/answer_rows/value_test.rs (new, 1): `Tables::answers` (build 139's `typed`, M1): each kept row's cel...
+      `answer_rows_read_back_the_located_cells_and_places`
+   src/domain/tables/column_index/value_test.rs (new, 1): two `matching` calls on one column of one table build its index...
+      `an_index_is_built_once_per_column_and_kept`
+   src/domain/column_pool/service_test.rs (new, 1): `Tables::write_retained` (build 139's `Table::retained`, M47): its co...
+      `a_retained_table_takes_no_pooled_column`
+   src/domain/tables/worker_writer/value_test.rs (new, 1): a reset reclaims a local population even if the visit failed
+      `reset_reclaims_a_local_population_even_if_the_visit_failed_before_index`
+   tests/allocations.rs (new, 2): allocations do not grow with rows or the graph; the table's NOCOPY cases over `Stores`
+      `allocations_do_not_grow_with_rows_or_the_graph`, `store_runs_the_nocopy_contract_cases`
+   tests/crossings.rs (new, 1): the same scripted sequence as table 6e `crossings_count_each_call_once`, on `Store` built...
+      `crossings_on_the_real_store_match_the_fixture`
+   tests/translation.rs (new, 1): column then at on every row of a lent column, twice: the translation runs at most once...
+      `a_lent_column_is_translated_once_inside_the_store`
+   benches/performance/store/bench.rs (restated, 1): two workers fill, read, release and pack through Stores/Store
+      `read_keep_and_finish`
+   tests/allocations.rs (restated, 1): against the store's `Population` (mechanisms.md M5): one read of a packed block ha...
+      `the_facts_finish_reads_a_stored_population_without_copying_its_words`
+   src/domain/tables/service_test.rs (restated, 2): against the store's packed blocks (`Tables::pack` and `Packed` reads,...
+      `succeeds; refuses (6 case rows)`, `succeeds (4 case rows)`
+   src/domain/tables/value_test.rs (new, 1): every case of `ryo_table` `store_factory/fixtures/contract.rs` run over `ryo...
+      `each_worker_store_runs_the_table_cases`
+   tests/points.rs (new, 1): the crate's services over `RecordingInstruments` (`RecordingInstruments::new()`) run the cra...
+      `store_enters_every_point`
+   tests/pool.rs (new, 1): `Stores::new(CountingPool, InstrumentsOff::new())` over a test `ColumnPool` that counts: a wri...
+      `stores_take_and_give_columns_through_the_injected_pool`
+
+
+6. HOLD THE PERFORMANCE
+   Rows 18, 22, 25, 37, 54, and the store's part of 9, 23, 32, 39 (perf-gains.tsv; sheet.md section 7; 13 parked).
+   | Perf gain it carries (perf row, what it is) | Where it lives in this crate | What in the interface it depends on |
+   |---|---|---|
+   | 9 keep switch and retention eviction removed (19.00 -> 16.61 s; 1,747.6 -> 1,478.5 MiB) | the memory budget enters only at the worker's store | `StoreFactory::worker(WorkerShare)` on `Stores` |
+   | 18 packed answer rows (peak 1,845.1 -> 1,510.0 MiB; retained 329,091,157 -> 58,324,039 bytes on dagster) | packed_words, packed_table (`pack`, M3), carried_block (`renumber`, M4), answer_rows (`answers`, M1) | `Tables::{pack, renumber, answers}`, `PackedTable`, `AnswerRows` |
+   | 22 one index per column per table (set-ups 557,238 -> 24,973; -5.645 CPU-s) | column_index: built on the first `matching`, kept in the table's shared inner (a Copy reader holds none) | `WorkerReader::matching` |
+   | 23 shared project populations (132.153 -> 120.127 CPU-s; 9,487.7 -> 1,874.2 MiB) | population: packed pieces read as one table in place, a piece shared, never copied (M5) | `Tables::population(&[&PackedTable])` |
+   | 25 filled columns read in place (django start-up 166.1 -> 77.6 ms; fastapi 0.97 -> 0.86 CPU-s) | the language fills the store's `WorkerWriter`; `finish()` gives a table read with no copy; each column taken from the spare | `TableFill::{take, column}`, `WorkerWriter::finish` |
+   | 32 row-id lists borrow the index (cold-list django 2.144 -> 0.961 s) | column_index rows handed out by key | `TableRead::matching` on `WorkerReader` |
+   | 37 size-class pool, 32 MB, 1/16 cap (jemalloc -14 to -17%; second-half allocations -67 to -73%) | column_pool (`ColumnPoolService`); `release` and drop return to the worker's pools; tables not Send | `ColumnPool`, `Stores::new(P, I)`, `Tables::release` |
+   | 54 share per active worker (ten workers, peak down 7 to 10%) | store/value: the share set on the job's thread, restored on drop | `StoreFactory::worker(WorkerShare)` |
+   | 39 text cells to symbol ids through a word cache (django 16.29 -> 13.93 CPU-s; `native_get` 229.2 M -> 12.5 M calls) | worker_reader: the lent column's one-pass translation through the word cache, cached in the filled table's inner (M13) | `Tables::write_filled(&PreparedShape, RowCount, &WordMap)`, `WorkerColumn::at` |
+   Mechanisms you must not change (mechanisms.md): M1 `AnswerRows` with `answers`; M3 `pack` is `World::carry`; M4 `lend` goes,
+   `renumber` is `CarriedBlock::receive`; M5 `Population` read in place; M6 removed (no `column_into`, the keyed antijoin reads
+   by cursor); M13 the lent-column translation through the word cache stays; M47 `write_retained` is build 139's
+   `Table::retained`, called at its seven sites. The pool's policy (POOL_CELLS, CLASSES, the 1/16 cap, thread-local pools) is
+   unchanged.
+   How each perf criterion of the Success table is measured:
+   | Criterion | Command and workload | Who |
+   |---|---|---|
+   | findings on the five | the `price-line-run.py` line of item 9 | Integrator |
+   | G1 | the `PRICE_BY_CRATE=1` loop of item 9 over the five | Integrator |
+   | G3 | the `price-malloc-calls.py` loop of item 9 | Integrator |
+   | G2 peak cells | the `window-nine.sh ... cold` and `window-table.py` line of item 9 | Integrator |
+   | G4, G5 | the `nm` loop of item 9 | Integrator |
+   | row 18 | execute's `benchmark-collector profile image:vec dagster --observers heap` line | Integrator |
+   | landing-gate lines | the G1 traces with `InstrumentsOff`, fastapi and dagster | Integrator |
+   | NOCOPY | `cargo test -p idiomatic-sh-ryo-store --test allocations --test crossings --test translation`, each alone in its process | Integrator |
+
+6b. THE BENCHMARKS THAT PROVE IT
+   | Benchmark | What it proves for this crate | Command | Pass | Builder or Integrator |
+   |---|---|---|---|---|
+   | benches/performance.rs (divan): `facts` (`read_keep_and_finish`), `tables/*`, `store_factory/worker` | the store alone is no slower and grows no worse than linearly; held by the `performance/store` Asymptote lock | `cargo bench -p idiomatic-sh-ryo-store --bench performance --no-run` (builds), then `-- --sample-count 3` | exits 0; the run prints ns-per-element, ns-per-element-4n, growth-percent | Builder compiles it; Integrator runs it |
+   | the crate's profile | every per-crate measure reports `ryo_store` | `benchmark-collector profile crate:ryo_store --by-crate --observers all --out /tmp/ryo_store-profile` then `profiling.py outputs` | no `MISSING` line | Integrator |
+   | allocation, crossing, translation tests | no per-cell allocation; crossings equal the fixture's counts; a lent column translated at most once | `cargo test -p idiomatic-sh-ryo-store --test allocations --test crossings --test translation` | passes, each alone in its process | Integrator |
+   | price lines by crate (Callgrind) | exclusive Ir of `ryo_store` and the total; allocator calls | the `PRICE_BY_CRATE=1` and `price-malloc-calls.py` loops of item 9 | within +0.2% and +0.5% | Integrator |
+   | bar-table window (peak) | every peak cell, one and ten workers | the `window-nine.sh` line of item 9 | at or below b139's median x (1 + NF) | Integrator |
+   | lint images `vec`, `vec_ts`, `vec_rust`, `tm` | everything here runs on every file; they reach it through the SDK only | built by the gate's images.sh | build unchanged | Integrator, gate |
+   | python `fillers` provider bench | the fill into the store's writer (no Asymptote lock yet; the languages' work order registers it) | the languages' work order | as stated there | Integrator (languages) |
+   | operators `kernels`, `graphs` | name no store: their inputs come through the table's reference store; the real layout is timed here and in the images | the operators' work order | as stated there | Integrator (operators) |
+   | twelve-workload findings | the engine gives build 139's findings | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh <rev>` | every step PASS | Integrator after the layer, gate |
+   | Ruff, Oxlint, Clippy parity | every table read and written gives the same answers | `python3 $EVIDENCE/build/one-engine/scripts/three-scores.py gate<rev>` (benchmarks/brief.md DONE WHEN) | prints SCORES ruff 12770 of 13167, oxlint 2644 of 2687, clippy 1015 of 1015 | gate |
+   The store prints no stderr key or tracing event the gate reads; the gate sees it only through G1's per-crate split.
+
+7. TASTEMAKER ENTRIES (tm-entries.md)
+   - `crate-store` (section 2): the crate at crates/outbound/idiomatic-sh-ryo-store.
+   - `nu-hex-store` (section 2): nu-hex 0.4.0 with `implements = [{ concept = "tables", crate = "ryo_table", interface = "Tables" }]`.
+   - `internal-package-allowlist` with allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-measure"].
+   - `no-cell-copies` (section 6; it excludes the store, where cells live) and `test-only-features` (section 6) pass on the crate.
+   - `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` (section 10b).
+
+8. CHECKLIST: verify every line before you say done
+   C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
+   | # | Check | How you verify it for this crate | Builder or Integrator |
+   |---|---|---|---|
+   | A1 | api.txt has exactly USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt:58 USE CASES, :93 PORTS, :164 FACTORIES, :171 NO LONGER PUBLIC | Builder |
+   | A2 | each use case one trait named like its directory; nothing else public but reachable types | no use case of its own; USE CASES holds only `StorePoint` (N50's point type); PORTS is the table contract it implements | Builder |
+   | A3 | each port declared by the crate that uses it | declares no port but `ColumnPool`; implements `ryo_table`'s (api.txt:7-11) | Builder |
+   | A4 | everything an implementer needs for a port is public | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
+   | A5 | everything else private, with a reason under NO LONGER PUBLIC | api.txt:171-: each private item with its reason | Builder |
+   | A6 | one factory per adapter; only edges call factories | one factory, `Stores::new`; only the two edges call it | Builder |
+   | A7 | built public API equals api.txt line for line | item 9 BUILDER: `cargo public-api ... -sss` through `checks/listing-diff.py ryo_store` prints nothing | Builder |
+   | B1 | no `Option` public anywhere | `python3 C/checks/check-plain.py C` prints nothing for outbound/store | Builder |
+   | B2 | no bare primitives in public signatures or fields | `python3 C/checks/check-plain.py C` prints nothing for outbound/store | Builder |
+   | B3 | one definition per concept; every type in exactly one listing | `python3 C/checks/check-types.py C` prints nothing for outbound/store | Builder |
+   | B4 | every enum lists its variants, every struct its fields | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
+   | B5 | no layout word in a signature | the slices are the table listing's trait signatures (api.txt:12-18) | Builder |
+   | C1 | long-lived dependencies injected once, through `new` | `Stores::new(P, I)` once; `Stores` injected at scan's, cross_file's and operators' `new` | Builder |
+   | C2 | no use-case or port method takes or returns the worker's store | `python3 C/checks/check-di.py C` prints nothing for outbound/store | Builder |
+   | C3 | methods take only what they act on, plus lent dictionary and writers | each call takes the table, shape or packed block it acts on (api.txt PORTS) | Builder |
+   | C4 | injected types generic; more than three dependencies means one environment trait | `P` and `I` generic; two collaborators, no environment trait | Builder |
+   | C5 | `dyn` only where crossed once per call or file, never on a domain trait | no `dyn` anywhere | Builder |
+   | C6 | only edges name concrete implementations | only the two edges call `Stores::new` and `ColumnPoolService::new` | Builder |
+   | C7 | a fixture can implement each use case and port in a few lines; a test drives the crate through fakes | tests `table_contract_cases_over_stores`, `each_worker_store_runs_the_table_cases`, `stores_take_and_give_columns_through_the_injected_pool`, `store_enters_every_point` pass | Builder |
+   | D1 | the crate's spec matches its namespace | nu-hex 0.4.0 (outbound): tm-entries.md `nu-hex-store` | Builder |
+   | D2 | every destination path is a concept directory plus a primitive file name | `python3 C/checks/check-files.py C` prints nothing for outbound/store | Builder |
+   | D3 | each concept's behaviour one trait in interface.rs, implemented in service.rs | contract concept `tables/` (interface is `ryo_table::Tables`), `column_pool/`, `kept_room/`, `poolable/` each one trait implemented in service.rs | Builder |
+   | D4 | no file over the length rule; no catch-all names | every file under the 400-line rule (sheet 5t); item 9 INTEGRATOR `tm check` passes | Integrator |
+   | D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | `python3 C/checks/check-graph.py C` prints nothing for outbound/store | Builder |
+   | E1 | no open row in tm-violations.md for the crate | tm-violations.md V66, V87 FIXED; the entries present at tm-entries.md:123-125 | Builder |
+   | E2 | `crate-<name>` and its spec entry exist in tm-entries.md at the new path | tm-entries.md `crate-store`, `nu-hex-store`, the allowlist with `idiomatic-sh-ryo-measure` | Builder |
+   | E3 | any rule hard-coding an old path has its new version | no old-path entry (a new crate) | Builder |
+   | E4 | every new rule the crate relies on is drafted | `no-cell-copies` (excludes the store), `test-only-features`, the three profiling rules drafted in tm-entries.md | Builder |
+   | F1 | every live gain names an item on the listing that keeps it | each row of item 6 names the listing item that keeps it | Builder |
+   | F2 | hot data stays in the store: readers borrow, cursors Copy, no owned cell lists | readers and cursors Copy (test `a_reader_and_a_column_are_copy`); the store is where cells live | Builder |
+   | F3 | allocation and crossing tests listed where the crate touches hot data | tests.tsv rows tests/allocations.rs, crossings.rs, translation.rs exist and pass | Integrator |
+   | F4 | the work order names the gate cells, the bar-cell rule, G1 +0.2%, and every expected improvement | the Success table: gate cells, the bar-cell rule, G1 +0.2%, each improvement with its cell | Builder |
+   | G1 | every benchmark that reaches the crate still builds and measures the same thing | main's `facts` bench restored to the store (`benches/performance/store/bench.rs`); `--no-run` builds | Builder |
+   | G2 | stderr keys and tracing events the gate reads are still produced | the store prints nothing the gate reads (item 6b) | Builder |
+   | H1 | "Owns" is one thing, without "and" | sheet.md section 1: "The run's tables in memory" | Builder |
+   | H2 | each perf lever could be changed inside this crate alone | levers L25, L31-L35 inside the store (L34, L35 a second `ColumnPool`); L39 not carried | Builder |
+   | I1 | no open choice; every DONE WHEN line starts with a command | `python3 C/checks/check-workorders.py C` prints nothing for outbound/store | Builder |
+   | I2 | moves.tsv covers every file of the concept, paths and ranges real | `python3 C/checks/coverage.py C` prints nothing for outbound/store | Builder |
+   | I3 | tests.tsv carries every old test or says why; contract tests for each port | tests.tsv 35 rows carried or restated with reasons; the table's contract cases over `Stores` | Builder |
+   | I4 | every DONE WHEN command runs as written, its result stated | run each item 9 line as written; each prints its stated result | Builder |
+   | I5 | the contracts still compile together | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
+   | J1 | every quoted signature matches the code at its revision | `python3 C/checks/check-quotes.py C` prints nothing for outbound/store | Builder |
+   | J2 | the ledger has no trait without a fate | `python3 C/checks/check-ledger.py C` prints nothing for outbound/store | Builder |
+   | J3 | the one-page summary matches the listing | summary.md shows `Stores::new(P, I)`, `write_filled`, the named renumbering maps, `StorePoint` and the imports as api.txt does | Builder |
+   | K1 | the crate's nodes and edges in dataflow.dot match its listing | dataflow.dot: the store's adapters and its factory `Stores::new` | Builder |
+   | K2 | checks/dataflow.py passes | `python3 C/checks/dataflow.py C` prints nothing for outbound/store | Builder |
+   | K3 | the composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace, `-D warnings`: 0 errors 0 warnings | Integrator |
+   | L1 | no language concept outside languages/ | `python3 C/checks/leaks.py C` prints nothing for outbound/store | Builder |
+   | L2 | no linter or benchmark rule concept | `python3 C/checks/leaks.py C` prints nothing for outbound/store | Builder |
+   | L3 | every relation, kind and word is declared by a language | no relation, kind or word named (api.txt:52-53); `python3 C/checks/leaks.py C` prints nothing | Builder |
+   | L4 | benchmark packs live only under tools/ and languages/*/benchmarks/ | `python3 C/checks/leaks.py C` prints nothing for outbound/store | Builder |
+   | M1 | a new family of semantic relations needs no contract change | a new relation family is a new table of the same contract | Builder |
+   | M2 | nothing assumes a relation is filled by the parser | it holds cells, not where they come from | Builder |
+   | M3 | repository-wide answers can reach the rules | `population` reads every file's packed pieces as one table | Builder |
+   | M4 | a whole-program phase before the per-file one could be added | pack, renumber, population serve any phase order | Builder |
+   | M5 | nothing semantic is folded or dropped | packed forms keep every word (test `every_packed_form_reads_back_the_word_written`) | Builder |
+   | N1 | wall time P1 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N2 | CPU time P2 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N3 | phase clocks P3 under build 139's names | n/a: produces no phase clock (P3 `n`) | - |
+   | N4 | start-up P4 | n/a: no start-up of its own (P4 `n`) | - |
+   | N5 | warm and one edit P5 | n/a: no warm or edit figure (P5 `n`) | - |
+   | N6 | CPU samples P6 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N7 | off-CPU P7 at every point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N8 | call time P8 at every point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N9 | latency distribution P9 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N10 | thread utilisation P11 | n/a: runs no workers (P11 `n`) | - |
+   | N11 | start-up by crate P12 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N12 | instructions P13; +0.2% G1; `PRICE_BY_CRATE=1` in the brief | item 9 INTEGRATOR: the `PRICE_BY_CRATE=1` loop exits 0 with CRATE ryo_store and TOTAL within +0.2% | Integrator |
+   | N13 | inclusive instructions and calls P14 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N14 | simulated cache misses P15 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N15 | branch mispredictions P16 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N16 | hardware counters P17 (or `unsupported`) | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N17 | peak RSS P18 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N18 | peak heap P19; G2 | item 9 INTEGRATOR: the window-nine line's peak cells (G2); `profiling.py outputs` shows `P19-peak-heap` | Integrator |
+   | N19 | heap at peak by crate P20 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N20 | allocator calls P21; G3 +0.5% | item 9 INTEGRATOR: the `price-malloc-calls.py` loop (G3); `profiling.py outputs` shows `P21-alloc-calls` | Integrator |
+   | N21 | allocated bytes P22 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N22 | allocations independent of N P23: an allocation test | tests.tsv `allocations_do_not_grow_with_rows_or_the_graph`: the per-file count constant at N and 4N | Integrator |
+   | N23 | cell crossings P24: a crossing test | tests.tsv `crossings_on_the_real_store_match_the_fixture`, `a_lent_column_is_translated_once_inside_the_store`: owned cells 0 | Integrator |
+   | N24 | retained bytes P25 as a DONE WHEN line | n/a: P25 is execute's (store `n`); row 18's retained bar is held in item 6 and measured by execute | - |
+   | N25 | page faults P26 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N26 | context switches P27 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N27 | CPU migrations P28 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N28 | system calls by crate P29 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N29 | file bytes by crate P30 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N30 | kept-store size P31 | n/a: keeps no records past the run (P31 `n`) | - |
+   | N31 | session counters P32 keep build 139's names | n/a: feeds no session counter (P32 `n`) | - |
+   | N32 | node counters P33 | n/a: counts no node runs (P33 `n`) | - |
+   | N33 | rows in and out P34 at row-making points | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N34 | outcomes P35 counted at a point | the one answer, a pool hit or miss, is `store.pool.take`'s rows out (profiling-beads/13-store.md:39) | Integrator |
+   | N35 | growth P36: N and 4N | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
+   | N36 | micro-bench P37 over every public method | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
+   | N37 | per-rule compile and case times P38 | n/a: compiles no rules (P38 `n`) | - |
+   | N38 | binary size by crate P39 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N39 | compile time by crate P40 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N40 | tool: clock rows per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N41 | tool: allocations rows per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N42 | tool: counts; tests.tsv has `<crate>_enters_every_point` | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
+   | N43 | tool: trace span per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N44 | tool: instructions at the points | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N45 | tool: samples markers | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N46 | tool: heap row per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N47 | tool: hardware row per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+   | N48 | run counters read only through the adapter; 0 under `InstrumentsOff` | n/a: reads none of build 139's run counters | - |
+   | N49 | every crossed constructor takes `I: Instruments`, generic | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
+   | N50 | typed points: `<Crate>Point` and its `From` | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
+   | N51 | no point inside a per-cell/row/element/token loop | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
+   | N52 | every part worth swapping injected through `new` | SWAPPABLE PARTS: the store as a whole (`StoreFactory`) and the column pool (`ColumnPool` through `Stores::new(P, I)`) | Builder |
+   | N53 | only edges pick the tools; no clock, counter or span in the crate | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
+   | N54 | zero cost off: G1, G4, G5 | item 9 INTEGRATOR: the `nm` loop prints 0 five times; the G1 loop within +0.2% | Integrator |
+   | N55 | each per-step point has its landing-gate line | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
+   | N56 | the PROFILE block with its labels and DONE WHEN | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
+   | N57 | IMPORTS and MAY IMPORT name `measure` | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
+   | N58 | no withdrawn profiling design on the listing | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
+   | N59 | the crate appears in every per-crate measure | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+
+9. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
+   BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
+      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-store --all-targets --all-features --offline   exits 0 with no warning
+      cargo public-api -p idiomatic-sh-ryo-store -sss > /tmp/ryo_store.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_store /tmp/ryo_store.api   prints nothing
+      cargo test -p idiomatic-sh-ryo-store --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
+      cargo clippy -p idiomatic-sh-ryo-store --all-targets --all-features -- -D warnings   exits 0
+      git grep -n -E 'column_into|fn lend|feature = "crossings"|dyn [A-Z]|ryo_profile|Instant::now' -- crates/ryo/crates/outbound/idiomatic-sh-ryo-store/src   prints nothing
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/store   prints nothing
+   INTEGRATOR (bead .26 runs these in its per-layer check once this crate joins; not yours: they need real dependencies, the tree-built tm or images; <tag>, <REV>, <OUTDIR> are the gate's run tag, revision and image folder, gate-nocopy.md):
+      cargo test -p idiomatic-sh-ryo-store   passes every test row of tests.tsv (35 rows), none ignored
+      cargo bench -p idiomatic-sh-ryo-store --bench performance --no-run   exits 0 (builds the restored bench)
+      cargo tree -p idiomatic-sh-ryo-store --edges normal --depth 1 | grep 'idiomatic-sh-ryo'   prints itself, idiomatic-sh-ryo-table and idiomatic-sh-ryo-measure only
+      git grep -n -E 'finish::(Table|PoolBudget|take_col)|recycle::|FilledColumns|FactsPort|KeptPool' -- crates/ryo   prints nothing
+      PRICE_COMPARE_TAG=<tag> python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-line-run.py <REV> <OUTDIR> cg fastapi dagster hono ripgrep root   writes both arms' traces, findings equal build 139's
+      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py <tag> || exit 1; done   exits 0: CRATE ryo_store and TOTAL within +0.2% (or ryo_store below the 1% floor)
+      for p in fastapi dagster hono ripgrep root; do python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py <tag> $p || exit 1; done   exits 0: MALLOC within +0.5% on each
+      bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh <tag> "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=<OUTDIR>@<REV>" cold && python3 /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-table.py <tag>-new   prints every peak cell of new at or below b139's median x (1 + that cell's NF from nf139)
+      for i in tm vec vec_ts vec_rust ryo; do nm --defined-only <OUTDIR>/$i | grep -cE 'profile_tools|RecordingInstruments|Crossings|CountingStore|CountingAllocator'; done   prints 0 five times
+      tm check crates/ryo   passes crate-store, nu-hex-store, the allowlist, no-cell-copies, test-only-features with no new violation
+      cargo bench -p idiomatic-sh-ryo-store --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+      benchmark-collector profile crate:ryo_store --by-crate --observers all --out /tmp/ryo_store-profile   exits 0 and writes /tmp/ryo_store-profile/by-crate.json
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/store && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_store-profile --crate ryo_store   prints nothing
+
+10. DO NOT
+   - change the pool's policy (POOL_CELLS, CLASSES, the 1/16 cap, thread-local pools);
+   - make `Store` or a table Send;
+   - hand out a column vector, a slice of words or an Rc;
+   - copy cells outside the packing; re-encode a word;
+   - import symbols, scheduler, tree or relations;
+   - add a trait of its own (beyond `ColumnPool`) or a public item;
+   - build a spill adapter;
+   - add any cargo feature (the `crossings` feature is gone), an environment read or a mode argument;
+   - bring back `column_into` (M6) or `lend` (M4);
+   - time, count or trace anything outside the injected adapter, import ryo_profile, or build an adapter or a tool here;
+   - put a point inside a per-cell, per-row, per-element or per-token loop.
+
+DECIDED (DECISIONS.md, accepted 29 Nov; build as written):
+- 13.1 made: the tree is domain/tree's. 13.2: `MemoryPort` is inbound/lint's, not the store's. 13.3 made: no spill adapter;
+  main's `KeptRoom` and `Poolable` kept as crate-internal concepts. 13.4 made.
+- 13.5 accepted: the lent-column translation stays in the store (M13). 13.6 no longer asked. 13.7: pack, renumber, population
+  and answers are measured in the same image (the G1 cell).
+- 13.8 (pick 6): the store implements `Tables::write_filled` and keeps build 139's translation of a lent Symbol column through
+  the word cache (fact_view.rs:25; perf row 39), reading the `WordMap` execute hands it once per file; this work order follows
+  the table listing as reconciled.
+- Reconciled: `renumber` takes the table's named maps (`FileRenumbering`, `WordRenumbering`); this crate claims answer.rs and
+  population.rs's lines into `answer_rows/`, `population/`, `carried_block/`; tests.tsv runs the table's `store_factory`
+  contract cases.
+- The column pool is injected through `Stores::new(P, I)` (PATTERN.md section 9 rule 5).
