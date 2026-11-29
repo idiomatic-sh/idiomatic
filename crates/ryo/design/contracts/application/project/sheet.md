@@ -12,7 +12,7 @@ only for the designed `engine` contract that existed on neither side. All reads 
 "RT" is `crates/ryo/crates/execution_runtime/src/application/file_dag` on main. Every line naming a table type is
 UNPROVEN until `domain/table/spike.md` records a pass.
 
-SIMPLER 29 Nov: `Instruments` has no clock read (`enter`, `leave`, `outcome` only), so this crate reads no thread CPU: build 139's clock keys it fed (`ScanClocks`, `child_cpu`/`worker_cpu`, `workers_cpu`, the `CHECK_SESSION` clock keys) are `ryo_profile::RunCounterInstruments`' readings at this crate's points, printed by that adapter as one `CHECK_SESSION clocks` line under build 139's names; the fields that carried them are removed from api.txt. [changed: SIMPLER 29 Nov: owner "simplify it"]
+SIMPLER 29 Nov: `Instruments` has no clock read (`enter`, `leave`, `outcome` only), so this crate reads no thread CPU: build 139's clock keys it fed (`ScanClocks`, `child_cpu`/`worker_cpu`, `workers_cpu`, the `CHECK_SESSION` clock keys) are `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`' readings at this crate's points, printed by that adapter as one `CHECK_SESSION clocks` line under build 139's names; the fields that carried them are removed from api.txt. [changed: SIMPLER 29 Nov: owner "simplify it"]
 
 FLAGS 29 Nov: F6: `CrossFileRun.budget` goes; the per-rule budget is `CrossFileEnv::Budget: RuleBudget` (`check(RuleOrdinal) -> BudgetCheck`), injected through `CrossFileUseCaseImpl::new`: `UnboundedBudget` (always `Fits`, the lint edge) or lint's `resident_memory(M)` (the rows edge). [changed: FLAGS 29 Nov: F6]
 

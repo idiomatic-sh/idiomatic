@@ -305,9 +305,13 @@ impl ryo_plan::lower::service::LowerEnv for LwEnv {
 pub type Lw = ryo_plan::lower::service::LowerService<LwEnv>;
 /// OPT-IN 29 Nov (owner: "they can turn it on if they want sure but the default must not be that"): an SDK user opts in by
 /// depending on `ryo_profile` and passing one of its adapters to `Linter::instrumented`; the default `Linter::new` passes
-/// `InstrumentsOff`. ADAPTERS 29 Nov (owner: "feature flags should be different adapters passed in"): any adapter, here `InstrumentsOn`
+/// `InstrumentsOff`. ADAPTERS 29 Nov (owner: "feature flags should be different adapters passed in"): any adapter, here every tool
+/// at once. LAYOUT 29 Nov (nu-hex 0.4.0, tm-entries.md 10d): each adapter is built by the `instruments` port's factory.
+/// ON-ADAPTER 29 Nov (owner: "simplify it"; "No, no exception"): every tool at once is the tenth adapter, built by
+/// `factory::on()` (was the application service `InstrumentsOnService` over the nine factories, nine type parameters).
 pub fn opt_in(languages: ryo::linter::Languages, pool: ryo::linter::WorkerPool, cache: std::path::PathBuf) -> ryo::linter::Linter {
-    ryo::linter::Linter::instrumented(languages, pool, ryo::linter::cache::at(cache), ryo_profile::instruments_on::service::InstrumentsOn::new(), ryo::linter::report::check_session_line())  // FLAGS 29 Nov: F1, F5
+    let every_tool = ryo_profile::outbound::instruments::factory::on();
+    ryo::linter::Linter::instrumented(languages, pool, ryo::linter::cache::at(cache), every_tool, ryo::linter::report::check_session_line())  // FLAGS 29 Nov: F1, F5
 }
 pub fn lower_service() -> Lw {
     Lw::new(Cmp::new(kit()), <ryo_relations::CatalogService as Default>::default(), Ops::new(kit()),

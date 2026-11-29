@@ -14,7 +14,7 @@ validate's `ValidateUseCaseImpl`, built in each command's `composition.rs`, with
 always linked) and no SDK dependency. Its public surface is the edge's entry: `resources`, `resources::command()` and
 `resources::run(RootPath, WorkerCount, I)`, plus two `fixtures`-gated test-support functions the replay suite calls. The
 `ryo` binary's `main` passes `InstrumentsOff::new()` to `resources::run`; a second binary, `ryo-profile`, passes
-`ryo_profile::InstrumentsOn::new()` or the one adapter `--tool <name>` names, and prints its `lines()`. The command line
+`ryo_profile::outbound::instruments::factory::on()` or the one adapter `--tool <name>` names, and prints its `lines()`. The command line
 also rewrites the workspace-level files of `crates/ryo` that moves.tsv names.
 
 ## Success: the crate passes when every row holds
@@ -30,7 +30,7 @@ also rewrites the workspace-level files of `crates/ryo` that moves.tsv names.
 | G1 program total | TOTAL line of the same run | +0.2% or less | Integrator | bead .26 |
 | G3 allocator calls | `price-malloc-calls.py` | +0.5% or less (gate-nocopy.md:15) | Integrator | bead .26 |
 | G4 test-only code | `nm` over the release `ryo` | 0 `Crossings`, `CountingStore`, `CountingAllocator` | Integrator | bead .26 |
-| G5, G6 the `ryo` binary | `nm --defined-only target/release/ryo` | 0 `ryo_profile`, `idiomatic_sh_ryo_profile`, `InstrumentsOn`, `ClockInstruments`, `RunCounterInstruments`, `RecordingInstruments`; `ryo-profile` 1 or more; no `profile` feature (gate-nocopy.md:17-18, :112-120) | Integrator | bead .26 |
+| G5, G6 the `ryo` binary | `nm --defined-only target/release/ryo` | 0 `ryo_profile`, `idiomatic_sh_ryo_profile`, `InstrumentsOnAdapter`, `InstrumentsClockAdapter`, `InstrumentsRunCountersAdapter`, `RecordingInstruments`; `ryo-profile` 1 or more; no `profile` feature (gate-nocopy.md:17-18, :112-120) | Integrator | bead .26 |
 | Bar cells: start-up (owned, P4) | `startup_wall`, `startup_cpu` | <= b139 x (1 + NF), build 139 re-measured in the same window, medians of three passes (values below) | Integrator (gate .27) | bead .27 |
 | Per-step seams | none (no per-step point) | n/a | n/a | n/a |
 | Expected improvements | none of its own (gate-outcome.md) | n/a | n/a | n/a |
@@ -81,7 +81,7 @@ TypeScript and Rust were first measured by nf139:
    ```
    Cargo.toml  build.rs  LICENSE  README.md
    src/main.rs                      cli-main: the jemalloc #[global_allocator]; passes InstrumentsOff::new() to resources::run
-   src/bin/ryo_profile/entry.rs     ryo-profile: passes InstrumentsOn::new() or the --tool adapter, then prints its lines()
+   src/bin/ryo_profile/entry.rs     ryo-profile: passes ryo_profile::outbound::instruments::factory::on() or the --tool adapter, then prints its lines()
    src/lib.rs  src/edge.rs (Edge)  src/cases.rs  src/languages.rs (generated: linked(), the one file naming the nine languages) + languages_test.rs
    src/resources.rs                 command, edge_at, run, the store constant, store_directory
    src/resources/query.rs           QueryCommand and its run
@@ -145,7 +145,7 @@ TypeScript and Rust were first measured by nf139:
 
    | Constructor / entry | What it is handed | Who calls it |
    |---|---|---|
-   | `resources::run(RootPath, WorkerCount, I: Instruments)` | the start directory, the workers, the adapter | `src/main.rs` (`InstrumentsOff::new()`), `src/bin/ryo_profile/entry.rs` (`InstrumentsOn::new()` or `--tool`) |
+   | `resources::run(RootPath, WorkerCount, I: Instruments)` | the start directory, the workers, the adapter | `src/main.rs` (`InstrumentsOff::new()`), `src/bin/ryo_profile/entry.rs` (`ryo_profile::outbound::instruments::factory::on()` or `--tool`) |
    | `query run` composition (`src/resources/query/run/composition.rs`, sheet 5r) | `pool(edge)`: `WorkersToStartUseCaseImpl::new(edge.machine).workers_to_start(WorkersAsked(0))`, `scheduler = Arc::new(ryo_scheduler::outbound::scheduler::factory::rayon(workers))` once per process (private `Pool { scheduler, workers }`); `build(edge, budget, pool)`: `languages = crate::languages::linked()`, `port = Arc::new(linked(languages))`, `stores = Stores::new(ColumnPoolService::new(), kit.clone())` once (a clone to the scan, the original to the cross-file), the six private marker types `CliSyntax`, `CliLower`, `CliLoad`, `CliCheck`, `CliScan`, `CliLint`; `LintPorts<CliLint>` field by field as lint's api.txt (`load`, `population` held directly, `scan` with `LocateService::new(kit.clone())`, `receive`, `cross_file`, `disk_corpus` over corpus `ignore(root, given, edge.skipped)`, `given_corpus` over `memory(..)`, `globs: globset()`, `kept_run: kept_run::factory::off()` (keeps nothing), `session_report: session_report::factory::off()`, `refusal: CliRefusal(validate)`, `scheduler`, `workers`, `spread`, `instruments: kit`); `rows = RowsUseCaseImpl::new(RowsPorts { lint: ports, memory: Arc::new(sysinfo(budget)) })` (`MemoryBudget::Machine` for `--memory-budget 0`, else `Bytes(n)`); `validate = ValidateUseCaseImpl::new(ValidatePorts { check, judge, language, instruments })`; private `Composed { rows, validate }` | `query run`'s `command.rs`, which calls the private `answered(rows, validate, texts, request, edge, out)` |
    | `query validate` composition | the same `CliSyntax`, `CliLower`, `CliCheck` reached as `crate::resources::query::run::composition::{..}` | `query validate`'s `command.rs` |
 
@@ -162,18 +162,18 @@ TypeScript and Rust were first measured by nf139:
    | F10 `Timings { Off, Tree, Chrome, Phases }`, `TimingsGuard`, `phase-diagnostic` feature and cfgs | one private `TimingsView` (`NoTimings`, `TreeTimings`, `ChromeTrace`, `PhaseTable`, always compiled; off Linux `PhaseTable::install` answers an error the command prints) picked from `--timings` |
    | F17 nine per-language cargo features | the `ryo` composition passes all nine languages' `linked(..)` connections; a per-registry build is its own binary later |
    | the `profile` feature and `--profile` flag | the second binary `ryo-profile` (no feature) |
-   Swappable parts it takes instead: the `Instruments` adapter (`InstrumentsOff` in `ryo`, `InstrumentsOn` or one tool in
+   Swappable parts it takes instead: the `Instruments` adapter (`InstrumentsOff` in `ryo`, `InstrumentsOnAdapter` or one tool in
    `ryo-profile`), the render, the timing view, the global allocator (jemalloc, row 37).
 
    d) Measuring
 
    4. PROFILE (item 4 d)
       MAY IMPORT: lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators, screen, execute, project, relations, table, tree, measure, profile (the ryo-profile binary only), the nine languages; dev: idiomatic-sh-ryo-sdk, idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
-      TAKES INSTRUMENTS: none: it composes the adapter: `ryo`'s main passes `ryo_measure::InstrumentsOff::new()` (the product and gate images), a clone to every service's `new`; `ryo-profile`'s main passes `ryo_profile::InstrumentsOn::new()` or the one adapter `--tool <name>` names
+      TAKES INSTRUMENTS: none: it composes the adapter: `ryo`'s main passes `ryo_measure::InstrumentsOff::new()` (the product and gate images), a clone to every service's `new`; `ryo-profile`'s main passes `ryo_profile::outbound::instruments::factory::on()` or the one adapter `--tool <name>` names
       POINTS: none (no point of its own); its two commands are measured at the SDK's and the engine crates' points in the `*_metered` images and in `ryo-profile`, and out of process by crate
       NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
          one cell rendered: none: per-cell
-      SWAPPABLE PARTS: the adapter the command line composes -> `ryo_measure::Instruments` (`InstrumentsOff` in `ryo`; `InstrumentsOn` or the `--tool` adapter in `ryo-profile`); `--timings` -> the private `TimingsView` (the user's own timing view, an edge, outside `no-local-timing`); `--format` -> the private `Render`; the global allocator -> the binary picks it, jemalloc (perf row 37)
+      SWAPPABLE PARTS: the adapter the command line composes -> `ryo_measure::Instruments` (`InstrumentsOff` in `ryo`; `InstrumentsOnAdapter` or the `--tool` adapter in `ryo-profile`); `--timings` -> the private `TimingsView` (the user's own timing view, an edge, outside `no-local-timing`); `--format` -> the private `Render`; the global allocator -> the binary picks it, jemalloc (perf row 37)
       OWNS: P4 (`ryo` start-up)
       BENCH: benches/performance.rs (divan, harness = false) through the crate's public entry, the `ryo` binary it builds (`env!("CARGO_BIN_EXE_ryo")`, `resources::run` composing `InstrumentsOff`), and its `fixtures` (`linked`, `store_directory`): `query run` over N and 4N files, `query validate` over N and 4N query texts, each printing ns-per-element, ns-per-element-4n, growth-percent
       LANDING GATE: none (no per-step point)
@@ -181,7 +181,7 @@ TypeScript and Rust were first measured by nf139:
       DONE WHEN: (INTEGRATOR: bead .26 runs these once benchmarks (.25) has joined; repeated in item 9)
          cargo bench -p idiomatic-sh-ryo --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
          cargo metadata --format-version 1 --no-deps --manifest-path crates/ryo/crates/edges/idiomatic-sh-ryo/Cargo.toml | python3 -c 'import json,sys; p=[x for x in json.load(sys.stdin)["packages"] if x["name"]=="idiomatic-sh-ryo"][0]; print("profile" in p["features"], sorted(t["name"] for t in p["targets"] if "bin" in t["kind"]))'   prints False ['ryo', 'ryo-profile'] (no profiling feature; two binaries)
-         cargo build -p idiomatic-sh-ryo --release --bins && nm --defined-only target/release/ryo | grep -cE 'ryo_profile|idiomatic_sh_ryo_profile|InstrumentsOn|ClockInstruments|RunCounterInstruments|RecordingInstruments'   prints 0 (G5, G6), and the same over target/release/ryo-profile prints 1 or more
+         cargo build -p idiomatic-sh-ryo --release --bins && nm --defined-only target/release/ryo | grep -cE 'ryo_profile|idiomatic_sh_ryo_profile|InstrumentsOnAdapter|InstrumentsClockAdapter|InstrumentsRunCountersAdapter|RecordingInstruments'   prints 0 (G5, G6), and the same over target/release/ryo-profile prints 1 or more
          benchmark-collector profile crate:ryo_cli --by-crate --observers all --out /tmp/ryo_cli-profile   exits 0 and writes /tmp/ryo_cli-profile/by-crate.json
          python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static edges/cli && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_cli-profile --crate ryo_cli   prints nothing
          for p in fastapi dagster hono ripgrep; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo_cli line within +0.2% for each and no BREACH line
@@ -389,7 +389,7 @@ TypeScript and Rust were first measured by nf139:
       (cd crates/ryo && ../../target/release/tm check)   exits 0 with no finding under crates/ryo/crates/edges/idiomatic-sh-ryo (edges-apart, cli, command, allowlist)
       cargo bench -p idiomatic-sh-ryo --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
       cargo metadata --format-version 1 --no-deps --manifest-path crates/ryo/crates/edges/idiomatic-sh-ryo/Cargo.toml | python3 -c 'import json,sys; p=[x for x in json.load(sys.stdin)["packages"] if x["name"]=="idiomatic-sh-ryo"][0]; print("profile" in p["features"], sorted(t["name"] for t in p["targets"] if "bin" in t["kind"]))'   prints False ['ryo', 'ryo-profile']
-      cargo build -p idiomatic-sh-ryo --release --bins && nm --defined-only target/release/ryo | grep -cE 'ryo_profile|idiomatic_sh_ryo_profile|InstrumentsOn|ClockInstruments|RunCounterInstruments|RecordingInstruments|Crossings|CountingStore|CountingAllocator'   prints 0 (G4, G5, G6), and the profile half of the pattern over target/release/ryo-profile prints 1 or more
+      cargo build -p idiomatic-sh-ryo --release --bins && nm --defined-only target/release/ryo | grep -cE 'ryo_profile|idiomatic_sh_ryo_profile|InstrumentsOnAdapter|InstrumentsClockAdapter|InstrumentsRunCountersAdapter|RecordingInstruments|Crossings|CountingStore|CountingAllocator'   prints 0 (G4, G5, G6), and the profile half of the pattern over target/release/ryo-profile prints 1 or more
       benchmark-collector profile crate:ryo_cli --by-crate --observers all --out /tmp/ryo_cli-profile   exits 0 and writes /tmp/ryo_cli-profile/by-crate.json
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_cli-profile --crate ryo_cli   prints nothing
       for p in fastapi dagster hono ripgrep; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo_cli line within +0.2% for each and no BREACH line

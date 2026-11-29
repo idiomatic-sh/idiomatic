@@ -817,7 +817,7 @@ def reexported(lib, base):
     return None
 
 def emit_standin(c, mod, name, traits):
-    lines = [f"#[derive(Debug)]\nstruct {name};"]
+    lines = [f"#[derive(Clone, Debug)]\nstruct {name};"]  # LAYOUT 29 Nov: Clone, so a stand-in meets `ryo_measure::Instruments: Clone` (profile's `-> impl InstrumentsPort` factories)
     for t in traits:
         td = trait_def(c, t)
         lines.append(f"impl {t} for {name} {{")

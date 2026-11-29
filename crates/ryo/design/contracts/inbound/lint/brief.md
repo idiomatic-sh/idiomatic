@@ -205,7 +205,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
          one answer row decoded: none: per-row
          the adapter factories `load::factory::programs(L)`, `path_globs::factory::globset()`, `memory::factory::sysinfo(MemoryBudget)` take no kit: each adapter is crossed at a lint point that measures it (`lint.lint.load`; `lint.lint.globs` for `compile` and `parse`, `lint.lint.route` for `select`; `lint.rows.memory`); the load's own work is measured inside programs by its `LoadService`'s kit
       SWAPPABLE PARTS: path selection -> `PathGlobsPort` (`LintPorts.globs`); the kept run -> `KeptRunPort` (`LintPorts.kept_run`); the session report -> `SessionReportPort` (`LintPorts.session_report`); the load -> `LoadPort` (`LintPorts.load`); scan, receive, cross-file -> `LintEnv::{Scan, Receive, CrossFile}`; a refused rule's validate call -> `RefusalPort` (`LintPorts.refusal`); the owner-thread session (M19) -> `SchedulerPort`
-      OWNS: P3 (`prep`, `admission`, `assembly`: `RunCounterInstruments`' readings at lint's points, printed as the `CHECK_SESSION clocks` line in the measuring images; 0 with `InstrumentsOff`), P5 (warm, one edit), P11 (`worker_cpu`), P32 (the `CHECK_SESSION live` count keys through `SessionReportPort::round`), P33 (`ryo::node_counters` `run` with `runs`, `nodes`)
+      OWNS: P3 (`prep`, `admission`, `assembly`: `InstrumentsRunCountersAdapter`' readings at lint's points, printed as the `CHECK_SESSION clocks` line in the measuring images; 0 with `InstrumentsOff`), P5 (warm, one edit), P11 (`worker_cpu`), P32 (the `CHECK_SESSION live` count keys through `SessionReportPort::round`), P33 (`ryo::node_counters` `run` with `runs`, `nodes`)
       BENCH: benches/performance.rs (divan, harness = false) through the public `new` with `InstrumentsOff::new()` and the crate's `fixtures`: `lint/lint`, `rows/rows` over the fake language, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
       LANDING GATE:
          `lint.lint.read` (per file, the finest of lint's points): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
@@ -218,7 +218,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
 
    `Instruments` has no clock read (`enter`, `leave`, `outcome` only): this crate reads no thread CPU. Build 139's clock keys
    it fed (`ScanClocks`, `child_cpu`/`worker_cpu`, `workers_cpu`, the `CHECK_SESSION` clock keys) are
-   `ryo_profile::RunCounterInstruments`' readings at these points; the fields that carried them are gone from api.txt.
+   `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`' readings at these points; the fields that carried them are gone from api.txt.
    The full build-139 `CHECK_SESSION live` key list `CheckSessionLineAdapter` writes: `calls requests failed_calls programs
    bindings sources reads parses distinct_pairs skipped evaluated productive empty refused prep read_parse first second project
    assembly admission bound_proofs literal_positions certified_pairs requirement_programs requirement_bindings visit_projects`
@@ -420,7 +420,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
    | N45 | tool: samples | perf run of the metered image has lint's point markers | Integrator |
    | N46 | tool: heap | heap row per point | Integrator |
    | N47 | tool: hardware | hardware row per point, or `unsupported` | Integrator |
-   | N48 | tool: run counters | build 139's clock keys only through `RunCounterInstruments` in the measuring images; 0 with `InstrumentsOff` | Integrator |
+   | N48 | tool: run counters | build 139's clock keys only through `InstrumentsRunCountersAdapter` in the measuring images; 0 with `InstrumentsOff` | Integrator |
    | N49 | the kit in every service | `LintUseCaseImpl::new`, `RowsUseCaseImpl::new` take `E::Instruments`; the three factories named under NOT MEASURED AT A POINT | Builder |
    | N50 | typed points | `LintPoint` in lint/types.rs with `From<LintPoint> for PointName`; no `PointName(` elsewhere | Builder |
    | N51 | no point in a per-element loop | NOT MEASURED AT A POINT lines of item 4 d | Builder |

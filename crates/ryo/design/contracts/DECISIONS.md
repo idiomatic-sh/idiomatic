@@ -650,7 +650,7 @@ Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the 
    Applied 29 Nov (the coordinator's call on profiling.md O8: move, don't redesign).
    [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: superseded. The owner: "wrong"; "we noop them when we dont want to measure ... we're just not paying the price to
    run the tooling". The ninth tool stays, Off in the product like every other; its clock is read in the metered images (profiling.md O9).
-   [changed: SIMPLER 29 Nov: owner "simplify it"]: the ninth tool is `ryo_profile::RunCounterInstruments`, an adapter; it prints the clock keys itself (no engine crate reads a clock).
+   [changed: SIMPLER 29 Nov: owner "simplify it"]: the ninth tool is `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`, an adapter; it prints the clock keys itself (no engine crate reads a clock).
 8. [accepted] Nine tool contracts in one kit, or one trait with one Off? **One trait** (owner, 29 Nov: "yes you've amde it too comoplex
    simplify it"). Decision 2's kit is superseded: the injected thing is one adapter. [changed: SIMPLER 29 Nov: owner "simplify it"]
    Accepted 29 Nov (owner: "yes you've amde it too comoplex simplify it").

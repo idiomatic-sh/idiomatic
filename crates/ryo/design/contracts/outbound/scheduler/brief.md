@@ -15,7 +15,7 @@ session, build 139's mechanism M19), held by lint, project and the SDK as `Arc<d
 cases: `SpreadUseCase` (run a set of jobs through the port, answers in job order: build 139's `jobs::run`) and
 `WorkersToStartUseCase` (how many workers to start). An edge builds the port with `factory::rayon`, `rayon_over` or
 `sequential`, and each use case with its `Impl::new`, handing each the measuring adapter `I: Instruments`. The crate reads
-no clock: build 139's `worker_cpu` is `ryo_profile::RunCounterInstruments`' reading at the `scheduler.job` point.
+no clock: build 139's `worker_cpu` is `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`' reading at the `scheduler.job` point.
 
 ## Success: the crate passes when every row holds
 
@@ -164,7 +164,7 @@ brackets):
    | tip SCHED.rs, adapters.rs, adapters/rayon.rs, fixtures.rs, fixtures/contract.rs, fixtures/fake.rs, fixtures/fake_test.rs (7) | built from main's copy |
    | tip RUNS.rs | values' module file; values dissolves |
    | tip SCHED/interface.rs:7-8,14-26 | the tip's `SchedulerPort`; main's restored (on_owner from :9-13) |
-   Also staying out: tip executor check_session/jobs.rs (replaced by `spread`); the run_clock files, `RunCounterInstruments`,
+   Also staying out: tip executor check_session/jobs.rs (replaced by `spread`); the run_clock files, `InstrumentsRunCountersAdapter`,
    `thread_cpu()` and `GateKit` (outbound/profile's, or withdrawn).
 
 3. MATCH THE PUBLIC INTERFACE (api.txt, 43 public lines: 13 USE CASES, 14 PORTS, 16 FACTORIES)
@@ -205,7 +205,7 @@ brackets):
    | F12: `SchedulerFake.fails: bool` (main), proposed `outcome: FakeOutcome` | two fakes: `SchedulerFake` and `FailingSchedulerFake` |
    | `on_owner`'s default body (one `run` of one job) | no default: every adapter and fake answers it |
    | `jobs::run` reaching rayon directly in the executor | `SpreadUseCase` over the port |
-   | `jobs::run`'s private CPU timer (`cpu_time::ThreadTime`) | none in the crate; `RunCounterInstruments` at `scheduler.job` (measuring images only) |
+   | `jobs::run`'s private CPU timer (`cpu_time::ThreadTime`) | none in the crate; `InstrumentsRunCountersAdapter` at `scheduler.job` (measuring images only) |
    | `MachineWorkers`, `StartedWorkers`, `WorkersAsked` passed per call | `WorkerCount` given once at `new` |
    Swappable part taken instead: the pool and its adapter (rayon, rayon over a given pool, sequential), picked by the edge.
    d) Measuring: the block below. Default compositions pass `InstrumentsOff`.
@@ -222,7 +222,7 @@ brackets):
          run: the atomic fetch of the next job number: none: per-element
       SWAPPABLE PARTS: the pool and its adapter (rayon, rayon over a given pool, sequential): the edge picks a factory
          (`rayon_over` takes the pool itself) and hands `Arc<dyn SchedulerPort>` to the use case and lint
-      OWNS: P11 thread utilisation: `worker_cpu` is `RunCounterInstruments`' reading at `scheduler.job` (measuring images
+      OWNS: P11 thread utilisation: `worker_cpu` is `InstrumentsRunCountersAdapter`' reading at `scheduler.job` (measuring images
          only; 0 with `InstrumentsOff`); per-thread CPU at exit and `P11-utilisation` from the collector run
       BENCH: benches/performance.rs (divan, harness = false) through the public `new` and factories with
          `InstrumentsOff::new()` and the fixtures: `run` (64 jobs on each adapter); `spread` (64 jobs over each adapter);
@@ -332,7 +332,7 @@ brackets):
    | F3 | allocation tests where hot data is touched | `spread_allocates_once_per_set` | Integrator |
    | F4 | PERF names cells, bar rule, G1, improvements | Success tables ("none of its own", row 13's cells named) | Builder |
    | G1 | benchmarks reaching the crate still build | `cargo bench -p idiomatic-sh-ryo-scheduler --bench performance --no-run`; benchmarks/sheet.md part 5 (e) | Integrator |
-   | G2 | stderr keys and events the gate reads still produced | `worker_cpu` from `RunCounterInstruments` at `scheduler.job` in the measuring images | Integrator |
+   | G2 | stderr keys and events the gate reads still produced | `worker_cpu` from `InstrumentsRunCountersAdapter` at `scheduler.job` in the measuring images | Integrator |
    | H1 | "Owns" is one thing | numbered jobs on worker threads | Builder |
    | H2 | each lever changeable inside this crate | rows 54 and 13 land in `spread` alone | Builder |
    | I1 | no open choice; DONE WHEN lines are commands | `python3 $C/checks/check-workorders.py $C` prints nothing for scheduler | Builder |
@@ -385,7 +385,7 @@ brackets):
    | N28 | syscalls by crate P29 | outputs `P29-syscalls` | Integrator |
    | N29 | file bytes P30 | outputs `P30-io-bytes` | Integrator |
    | N30 | kept-store size P31 | n/a: the cache's | - |
-   | N31 | session counters P32 | `worker_cpu` still printed under build 139's name by `RunCounterInstruments` in the measuring images | Integrator |
+   | N31 | session counters P32 | `worker_cpu` still printed under build 139's name by `InstrumentsRunCountersAdapter` in the measuring images | Integrator |
    | N32 | node counters P33 | n/a: counts no node runs | - |
    | N33 | rows in and out P34 | outputs: counts rows carry `rows_in`, `rows_out` | Integrator |
    | N34 | outcomes P35 | OUTCOMES line of item 4 d; outputs counts rows | Integrator |
@@ -402,7 +402,7 @@ brackets):
    | N45 | tool: samples | outputs: point markers | Integrator |
    | N46 | tool: heap | outputs: heap row per point | Integrator |
    | N47 | tool: hardware | outputs (or `unsupported`) | Integrator |
-   | N48 | run counters read through the adapter only | build 139's `child_cpu`/`worker_cpu` read by `RunCounterInstruments` at `scheduler.job`; 0 with `InstrumentsOff` | Integrator (`gate-compare.py` phase keys, measuring images) |
+   | N48 | run counters read through the adapter only | build 139's `child_cpu`/`worker_cpu` read by `InstrumentsRunCountersAdapter` at `scheduler.job`; 0 with `InstrumentsOff` | Integrator (`gate-compare.py` phase keys, measuring images) |
    | N49 | every crossed constructor takes `I: Instruments` | both `Impl::new` and the three factories | Builder |
    | N50 | `SchedulerPoint` enum and `From<SchedulerPoint> for PointName` | api.txt USE CASES; POINTS line | Builder |
    | N51 | no point in a per-element loop | NOT MEASURED AT A POINT lines | Builder |

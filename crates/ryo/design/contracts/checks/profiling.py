@@ -38,7 +38,7 @@ PROFILE = "outbound/profile"
 LABELS = ["TAKES INSTRUMENTS:", "POINTS:", "NOT MEASURED AT A POINT:", "SWAPPABLE PARTS:", "OWNS:", "BENCH:", "DONE WHEN:"]
 RESULT = re.compile(r"\b(prints|exits|writes|passes)\b")
 GATE_LINE = "+0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff"  # SIMPLER 29 Nov: was "with AllOff"
-REAL_TOOL = re.compile(r"profile_tools|idiomatic-sh-profile-tools|ryo_profile|idiomatic-sh-ryo-profile|ThreadCpuClock|GateKit|Kit::all_on|InstrumentsOn\b")  # PRODUCT-ALLOFF 29 Nov: + GateKit, ThreadCpuClock (owner "wrong" on O8); OPT-IN 29 Nov: + ryo_profile
+REAL_TOOL = re.compile(r"profile_tools|idiomatic-sh-profile-tools|ryo_profile|idiomatic-sh-ryo-profile|ThreadCpuClock|GateKit|Kit::all_on|InstrumentsOnService\b|InstrumentsPort\b|\bInstruments[A-Z][A-Za-z]*Adapter\b")  # LAYOUT 29 Nov: + the profile port, its adapters and its application service; ON-ADAPTER 29 Nov: the application service withdrawn (kept here, so a stray mention is still caught); `InstrumentsOnAdapter` is matched by the adapter pattern  # PRODUCT-ALLOFF 29 Nov: + GateKit, ThreadCpuClock (owner "wrong" on O8); OPT-IN 29 Nov: + ryo_profile
 WITHDRAWN = re.compile(r"ryo_operators::Profile\b|profile::interface::Profile\b|\bLedgerLines\b|\bLintRound\b|#\[metered\]|"
                        r"#\[unmetered|ryo_measure::Meter\b|\bTimed<|Env::Profile\b")
 LINT_PATH = {"inbound/lint", "edges/sdk", "edges/cli"}

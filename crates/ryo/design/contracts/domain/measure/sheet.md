@@ -25,15 +25,15 @@ Owner, 29 Nov (verbatim): "yes you've amde it too comoplex simplify it"; then: "
   Offs, `Kit<C, A, N, T, I, S, H, W, R>`, `KitStart`, `AllOff`, the `with_<tool>` builders, the per-tool getters on `Instruments`,
   `lines` with `MeterLines`/`MeterLine` (now `ryo_profile::meter::types`), `ThreadCpu`, `RecordingCounts`, `RecordingKit`,
   `TickingRunCounters`. A second test double is not needed: no engine crate reads a clock any more, so nothing ticks.
-- Every real tool is one adapter of `Instruments` in `ryo_profile` (outbound/profile): `ClockInstruments`, `AllocationInstruments`,
-  `CountInstruments`, `TraceInstruments`, `InstructionInstruments`, `SampleInstruments`, `HeapInstruments`, `HardwareInstruments`,
-  `RunCounterInstruments`, and `InstrumentsOn` (every tool). What is measured is decided by the adapter an edge passes to `new`:
+- Every real tool is one adapter of `Instruments` in `ryo_profile` (outbound/profile): `InstrumentsClockAdapter`, `InstrumentsAllocationsAdapter`,
+  `InstrumentsCountsAdapter`, `InstrumentsTraceAdapter`, `InstrumentsInstructionsAdapter`, `InstrumentsSamplesAdapter`, `InstrumentsHeapSnapshotAdapter`, `InstrumentsHardwareAdapter`,
+  `InstrumentsRunCountersAdapter`, and `InstrumentsOnAdapter` (every tool). What is measured is decided by the adapter an edge passes to `new`: [changed: ON-ADAPTER 29 Nov: owner "simplify it": was `InstrumentsOnService`, an application service over nine adapters]
   no cargo feature, no runtime tool list.
 - Every service still takes `I: Instruments` through `new`; default compositions pass `InstrumentsOff`; `Linter::instrumented(..,
   adapter)`, the command line package's second binary `ryo-profile` and the `*_metered` images' mains pass a real one.
 - Build 139's printed clock keys (`prep read_parse first second project assembly admission bound_proofs worker_cpu`): with no clock
   read on the trait, the engine crates no longer carry them (execute's `ScanClocks`, scheduler's `ChildCpu`, project's
-  `workers_cpu` are removed); `RunCounterInstruments` reads thread CPU between enter and leave at the owners' points and prints
+  `workers_cpu` are removed); `InstrumentsRunCountersAdapter` reads thread CPU between enter and leave at the owners' points and prints
   them as one `CHECK_SESSION clocks` line with build 139's names; lint's `print_measurement` keeps the count keys.
 - Tastemaker: `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing`, `measure-is-pure` keep their meaning
   with the new names; `every-tool-has-off` is retired (one Off for the one trait). G5 is checked per binary; G6 is "the `ryo`
@@ -128,7 +128,7 @@ self.instruments.leave(start, RowsIn(read), RowsOut(made));
 
 The edges: the product and every gate image compose `InstrumentsOff` (`InstrumentsOff::new()`: every slot Off, RunCounters included) [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [changed: SIMPLER 29 Nov: owner "simplify it"]
 and hand a clone to every service's `new`; a `*_metered` image, the command line's `profile` build (the `ryo-profile` binary) and an SDK user [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
-pass the real tools of `ryo_profile` (outbound/profile; `RunCounterInstruments` among them) through the SDK's [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
+pass the real tools of `ryo_profile` (outbound/profile; `InstrumentsRunCountersAdapter` among them) through the SDK's [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
 `Linter::instrumented(.., kit)` [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]; tests compose `InstrumentsOff::new()` or `RecordingInstruments`. The METER row (metered images only; an Off [changed: SIMPLER 29 Nov: owner "simplify it"]
 tool has no lines) is `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..` (profiling.md 1.4, as `checks/profiling.py outputs` reads it; `<crate>` is `ryo_` and the point name's first segment) [changed: RECHECK 29 Nov: N8, N40: was `METER\t<tool>\t<point>\t..`]; the clock's keys `calls cpu_ns self_cpu_ns wall_ns off_cpu_ns
 p50_ns p90_ns p99_ns max_ns`, the allocations' `allocs alloc_bytes`, the counts' `calls rows_in rows_out` and outcomes. The counts'
@@ -146,7 +146,7 @@ Why each shape (PATTERN.md section 5's five tests):
 - `PointName` wraps a `&'static str` so a point costs no allocation; a crate never writes the literal at a call site, only its
   `<Crate>Point` through `From` (typed).
 - The crate is pure (Tastemaker `measure-is-pure`): no outside crate. The clocks, the profiler clients and the RunCounters
-  clock are adapters elsewhere (`ryo_profile`, `RunCounterInstruments` included [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]). The one `unsafe` is the test-only [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
+  clock are adapters elsewhere (`ryo_profile`, `InstrumentsRunCountersAdapter` included [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]). The one `unsafe` is the test-only [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
   `CountingAllocator`'s `unsafe impl GlobalAlloc`: the language makes `GlobalAlloc` an unsafe trait (settlement 4).
 
 **Files** (domain pattern, PATTERN.md sections 2 and 3): `src/lib.rs` (the `pub mod` lines and the flat `pub use` of every
@@ -226,7 +226,7 @@ Outside crates: none (`measure-is-pure`). Dev: divan, the crate itself with `fix
    image's kit (`ryo_scheduler::GateKit`), so `CHECK_SESSION` prints as build 139 and `no-local-timing` holds with no
    exception. Decided by the coordinator, 29 Nov (move, don't redesign: build 139 pays this cost already).
    [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: superseded by the owner's "wrong". The ninth tool stays; it is Off in the product and every gate image
-   (`InstrumentsOff`), `GateKit` is withdrawn, its real adapter `RunCounterInstruments` lives in `ryo_profile`, and the clock keys carry a [changed: SIMPLER 29 Nov: owner "simplify it"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
+   (`InstrumentsOff`), `GateKit` is withdrawn, its real adapter `InstrumentsRunCountersAdapter` lives in `ryo_profile`, and the clock keys carry a [changed: SIMPLER 29 Nov: owner "simplify it"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
    reading only in the measuring images (profiling.md O9, 1.7). `TickingRunCounters` (fixtures) lets the off-thread CPU tests
    run with no real clock.
 8. One trait with one Off instead of nine tool contracts in a kit. **One trait**. Decided by the owner, 29 Nov: "yes you've

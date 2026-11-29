@@ -30,7 +30,7 @@ not built (owner, 29 Nov: "crate? delete both.").
 | G1 program total | TOTAL line of the same run | +0.2% or less (gate-nocopy.md:13) | Integrator | bead .26 |
 | G3 allocator calls | `price-malloc-calls.py` | no workload more than build 139 +0.5% (gate-nocopy.md:15) | Integrator | bead .26 |
 | G4 test-only code | `nm --defined-only` over tm, vec, vec_ts, vec_rust | 0 `Crossings`, `CountingStore`, `CountingAllocator` symbols (gate-nocopy.md:16) | Integrator | bead .26 |
-| G5 real tools | `nm` over the same and the release `ryo` | 0 `ryo_profile`, `profile_tools`, `RunCounterInstruments`, `RecordingInstruments` symbols: `Linter::new` composes `InstrumentsOff` (gate-nocopy.md:17) | Integrator | bead .26 |
+| G5 real tools | `nm` over the same and the release `ryo` | 0 `ryo_profile`, `profile_tools`, `InstrumentsRunCountersAdapter`, `RecordingInstruments` symbols: `Linter::new` composes `InstrumentsOff` (gate-nocopy.md:17) | Integrator | bead .26 |
 | Bar cells: start-up (owned, P4) | `startup_wall`, `startup_cpu` on the eight benches | <= b139 x (1 + NF) each; values below (gate-outcome.md:286-403) | Integrator (gate .27) | bead .27 |
 | Bar cells: warm and one edit (owned, P5) | `warm_*`, `edit_*` on the eight benches | <= b139 x (1 + NF) each; values below | Integrator (gate .27) | bead .27 |
 | Bar cells: CPU, ten-worker wall, peak, store | every other cell of the bar table | <= b139 x (1 + NF) (store: + byte gap); each cell's value and floor in gate-outcome.md:279-423 (the full list is in benchmarks/brief.md) | Integrator (gate .27) | bead .27 |
@@ -215,7 +215,7 @@ stays pinned to build 139's Ryo).
          python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static edges/sdk && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo-profile --crate ryo   prints nothing
          for p in fastapi dagster hono ripgrep; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo line within +0.2% for each and no BREACH line
 
-   `Instruments` has no clock read: build 139's clock keys are `ryo_profile::RunCounterInstruments`' readings, printed as the
+   `Instruments` has no clock read: build 139's clock keys are `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`' readings, printed as the
    `CHECK_SESSION clocks` line in the measuring images only.
 
 5. WRITE THE TESTS (tests.tsv, 110 rows)
@@ -283,6 +283,8 @@ stays pinned to build 139's Ryo).
    - `the-sdk-picks-nothing-below` 0.1.0 on `src/**/*.rs` (no static, `thread_local!`, `OnceLock`/`LazyLock`/`OnceCell`, `#[global_allocator]`).
    - `idiomatic-rust` `test-contracts`: the new path list of sheet 5r (25 kept, 4 renamed, describe and `ReadItem` gone; tm-entries.md:562).
    - `instruments-composed-at-edge` holds it (no `ryo_profile` named).
+   - `no-local-timing` (`client-at-adapter`) holds it: no `std::time::Instant`, `SystemTime`, `cpu_time`, `tracing` span,
+     Callgrind or perf call in `src/`; it measures only through the `Instruments` its caller passes (tm-entries.md 10b).
    - The `sdk-compile-fail`, `sdk-ui-case`, `sdk-ui-stderr`, `sdk-ui-pass` entries go with the trybuild cases to outbound/language.
 
 8. CHECKLIST: verify every line before you say done
@@ -422,7 +424,7 @@ stays pinned to build 139's Ryo).
       cargo tree -p idiomatic-sh-ryo-sdk -e normal --depth 1 --prefix none   prints idiomatic-sh-ryo-sdk and then exactly the 18 Ryo crates of "Before you start" and thiserror, nothing else
       (cd crates/ryo && ../../target/release/tm check)   exits 0 with no finding under crates/edges/idiomatic-sh-ryo-sdk
       bash $EVIDENCE/build/ports/images.sh $(git rev-parse HEAD) /workspaces/idiomatic-target/sdk-landing-images && bash $EVIDENCE/build/ports/landing/landing-gate.sh $(git rev-parse HEAD) $(git rev-parse --show-toplevel) /workspaces/idiomatic-target/sdk-landing-images   prints "landing-gate: PASS" (the tm image is the benchmark's replay image over this SDK)
-      nm --defined-only /workspaces/idiomatic-target/sdk-landing-images/tm /workspaces/idiomatic-target/sdk-landing-images/vec /workspaces/idiomatic-target/sdk-landing-images/vec_ts /workspaces/idiomatic-target/sdk-landing-images/vec_rust | grep -cE 'Crossings|CountingStore|CountingAllocator|ryo_profile|idiomatic_sh_ryo_profile|profile_tools|RunCounterInstruments|RecordingInstruments'   prints 0 (G4, G5)
+      nm --defined-only /workspaces/idiomatic-target/sdk-landing-images/tm /workspaces/idiomatic-target/sdk-landing-images/vec /workspaces/idiomatic-target/sdk-landing-images/vec_ts /workspaces/idiomatic-target/sdk-landing-images/vec_rust | grep -cE 'Crossings|CountingStore|CountingAllocator|ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsRunCountersAdapter|RecordingInstruments'   prints 0 (G4, G5)
       cargo bench -p idiomatic-sh-ryo-sdk --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
       benchmark-collector profile crate:ryo --by-crate --observers all --out /tmp/ryo-profile   exits 0 and writes /tmp/ryo-profile/by-crate.json
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo-profile --crate ryo   prints nothing

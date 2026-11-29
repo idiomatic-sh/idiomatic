@@ -27,7 +27,7 @@ It imports nothing, not even an outside crate. It has no points of its own.
 | Findings identical to build 139 | n/a: the crate makes no finding; with `InstrumentsOff` every caller runs build 139's code path | - | - | - |
 | G1 instructions in every crate, with `InstrumentsOff` composed | Callgrind exclusive Ir per crate, `PRICE_BY_CRATE=1 price-root-split.py`, median of 3 passes | no crate of at least 1% of build 139's total, and no program total, more than **+0.2%** against build 139, on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13; gate-outcome.md:30-31). This is the crate's whole purpose: Off costs nothing | Integrator | item 9 INTEGRATOR |
 | G3 allocator calls (program total) | `price-malloc-calls.py` | no workload more than build 139's count **+0.5%** (gate-nocopy.md:15; gate-outcome.md:62). `InstrumentsOff` allocates nothing | Integrator | item 9 INTEGRATOR |
-| G4 and G5: no test-only code and no real tool in a release image | `nm --defined-only` over `tm`, `vec`, `vec_ts`, `vec_rust` and the release `ryo` | 0 symbols matching `profile_tools`, `ryo_profile`, `RunCounterInstruments`, `RecordingInstruments`, `CountingAllocator` (gate-nocopy.md:16-17; gate-outcome.md:35-36) | Integrator | item 9 INTEGRATOR |
+| G4 and G5: no test-only code and no real tool in a release image | `nm --defined-only` over `tm`, `vec`, `vec_ts`, `vec_rust` and the release `ryo` | 0 symbols matching `profile_tools`, `ryo_profile`, `InstrumentsRunCountersAdapter`, `RecordingInstruments`, `CountingAllocator` (gate-nocopy.md:16-17; gate-outcome.md:35-36) | Integrator | item 9 INTEGRATOR |
 | Bar-table cells | every cell of gate-outcome.md's table (gate-outcome.md:167-232), each gate image composing `InstrumentsOff` | no cell worse than build 139 beyond that cell's measured noise floor: `median(new) <= median(b139) x (1 + NF)`, build 139 re-measured in the same window, medians of three passes, NF from nf139 (gate-outcome.md:40-44, :45-56) | Integrator (bead .27, the gate) | gate |
 | Off costs what nothing costs | `benches/performance.rs` | `off_probe` equals `bare_probe` (under Callgrind, Ir equal; sheet.md:193-197) | Integrator | item 9 INTEGRATOR |
 | Per-step seams | n/a: no point of its own, so no landing-gate line | - | - | - |
@@ -257,7 +257,7 @@ It imports nothing, not even an outside crate. It has no points of its own.
    | F3 | allocation and crossing tests where hot data | n/a: touches no hot data | - |
    | F4 | PERF names gate cells, bar-cell rule, G1, improvements | the Success table and item 6 (G1, G3, G4, G5, bar cells, "none of its own") | Builder |
    | G1 | benchmarks reaching it still build | every bench passes `InstrumentsOff::new()` (benchmarks/sheet.md:358-359) | Integrator |
-   | G2 | gate stderr keys still produced | n/a: produces no key; `RunCounterInstruments` in ryo_profile prints the clock keys | - |
+   | G2 | gate stderr keys still produced | n/a: produces no key; `InstrumentsRunCountersAdapter` in ryo_profile prints the clock keys | - |
    | H1 | owns one thing | the contract of measuring at points | Builder |
    | H2 | each lever changeable here alone | n/a: no lever | - |
    | I1 | no open choice; DONE WHEN lines are commands | `python3 checks/check-workorders.py C` prints nothing for measure | Builder |
@@ -320,7 +320,7 @@ It imports nothing, not even an outside crate. It has no points of its own.
    | N38 | binary size by crate | `P39-binary-bytes` | Integrator |
    | N39 | compile time by crate | `P40-compile-s` | Integrator |
    | N40-N47 | each tool drives the crate's points | n/a: no point; each tool is a `ryo_profile` adapter of this trait | - |
-   | N48 | run counters through the trait only | n/a here: `RunCounterInstruments` is a ryo_profile adapter; this crate offers the trait | - |
+   | N48 | run counters through the trait only | n/a here: `InstrumentsRunCountersAdapter` is a ryo_profile adapter; this crate offers the trait | - |
    | N49 | the kit in every service | n/a: defines the kit (excluded from `service-takes-instruments`) | - |
    | N50 | typed points | n/a: POINTS none | - |
    | N51 | no point per cell/row/element/token | n/a: no point | - |
@@ -344,7 +344,7 @@ It imports nothing, not even an outside crate. It has no points of its own.
       cargo test -p idiomatic-sh-ryo-measure --features fixtures   passes: the 10 rows of tests.tsv, none ignored
       cargo tree -p idiomatic-sh-ryo-measure --edges normal --depth 1 | grep -c -v '^idiomatic-sh-ryo-measure'   prints 0 (no dependency at all)
       tm check crates/ryo   passes crate-measure, domain-measure, measure-is-pure with no new violation
-      nm --defined-only "$OUTDIR"/tm "$OUTDIR"/vec "$OUTDIR"/vec_ts "$OUTDIR"/vec_rust "$OUTDIR"/ryo | grep -cE 'profile_tools|ryo_profile|RunCounterInstruments|RecordingInstruments|CountingAllocator'   prints 0 (G4, G5; OUTDIR is the image directory of `one-engine/scripts/build.sh REV OUTDIR`, gate-nocopy.md:26)
+      nm --defined-only "$OUTDIR"/tm "$OUTDIR"/vec "$OUTDIR"/vec_ts "$OUTDIR"/vec_rust "$OUTDIR"/ryo | grep -cE 'profile_tools|ryo_profile|InstrumentsRunCountersAdapter|RecordingInstruments|CountingAllocator'   prints 0 (G4, G5; OUTDIR is the image directory of `one-engine/scripts/build.sh REV OUTDIR`, gate-nocopy.md:26)
       env PRICE_COMPARE_TAG="$(git rev-parse --short=9 HEAD)" python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-line-run.py "$(git rev-parse --short=9 HEAD)" "$OUTDIR" cg fastapi dagster hono ripgrep root   exits 0 and writes one-engine/runs/price-line/<tag>/<project>/{old,entry}/trace.cg (gate-nocopy.md:32)
       for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints every `CRATE <lib>` line within +0.2% of build 139 (G1 with `InstrumentsOff` composed) and no BREACH line
       for p in fastapi dagster hono ripgrep root; do python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"; done   prints no BREACH line (G3, allocator calls no more than +0.5%)

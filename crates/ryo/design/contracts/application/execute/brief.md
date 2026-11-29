@@ -118,7 +118,7 @@ idiomatic-sh-ryo-execute/
    | Cargo.toml, LICENSE | X/../Cargo.toml rewritten; X/../LICENSE path-only | the manifest of item 1; the licence as is |
    | lib.rs, inbound.rs, inbound/use_cases.rs, inbound/use_cases/scan.rs | X/lib.rs:1-26 rewritten; three new | module files only; no use case re-exported at the root |
    | inbound/use_cases/scan/interface.rs | E/inbound/use_cases/scan/interface.rs:1-39 restored-133; X/check_session.rs:864-882 signature | name `ScanUseCase` and `Send + Sync` kept; `visit`'s 17 parameters become `scan(file, scratch, findings, cross_file)` per file, `ScanWorkers::{share, open}` per call and per worker |
-   | inbound/use_cases/scan/use_case.rs | E/.../scan/use_case.rs restored-133; X/check_session.rs:883-906, 909-949, 1369-1645, 1646-1653 rewritten; X/bench_support.rs rewritten | `ScanUseCaseImpl<E: ScanEnv>` with `new` of seven collaborators; the shard set-up becomes `open` (worker store from `E::Stores::worker(share)`, its `FileBuffers`, one seeded `Dictionary`, binding through `E::Bind`, screens prepared through `E::PrepareScreens`, host tables from `ScanInputs.hosted`); the per-shard buffers become scratch fields; the per-file body is `scan`; the tally becomes the returned `ScanCounters` (`step_runs`, `nodes_made` read from `FileBuffers::counts`); `thread_cpu` is not carried: build 139's clock keys are `RunCounterInstruments`' readings at this crate's points |
+   | inbound/use_cases/scan/use_case.rs | E/.../scan/use_case.rs restored-133; X/check_session.rs:883-906, 909-949, 1369-1645, 1646-1653 rewritten; X/bench_support.rs rewritten | `ScanUseCaseImpl<E: ScanEnv>` with `new` of seven collaborators; the shard set-up becomes `open` (worker store from `E::Stores::worker(share)`, its `FileBuffers`, one seeded `Dictionary`, binding through `E::Bind`, screens prepared through `E::PrepareScreens`, host tables from `ScanInputs.hosted`); the per-shard buffers become scratch fields; the per-file body is `scan`; the tally becomes the returned `ScanCounters` (`step_runs`, `nodes_made` read from `FileBuffers::counts`); `thread_cpu` is not carried: build 139's clock keys are `InstrumentsRunCountersAdapter`' readings at this crate's points |
    | inbound/use_cases/scan/errors.rs | E/.../scan/errors.rs:1-45 restored-133; X/check_session.rs:1637-1645 rewritten | `ScanError::{NotDelivered, Walk(WalkError), ProjectTables(FileRefusal)}`, no `String` |
    | inbound/use_cases/scan/types.rs | X/check_session.rs:146-176 rewritten; E/domain/findings/types.rs:172-183 restored-133; X/check_session/project.rs:159-182 signature; X/check_session.rs:1526, 1563 signature; one new | `Clock` (27 fields) becomes `ScanCounters` (six `RuleCount`s, `step_runs`, `nodes_made`, `distinct_pairs`, `literal_positions`, `visit_projects`); the slice shape becomes `ProjectTables::file_tables`; `world.insert_empty` becomes `CrossFileSink::none`; `shared.contribute` becomes `CrossFileSink::rows` with the crossing packed here first (`Tables::pack`, M3); the rest of the types are new on api.txt |
    | inbound/use_cases/scan/fixtures.rs, fixtures/fake.rs, fixtures/contract.rs | three new | a recording `CrossFileSink`, fixed `ProjectTables`, recording `HostTables`; the contract cases their implementers run |
@@ -206,7 +206,7 @@ idiomatic-sh-ryo-execute/
    picks an algorithm; no `cfg` switch.
    | Build 139 flag in this code | Replaced by |
    |---|---|
-   | `bench-hooks` feature and `cpu-time` (`thread_cpu`, `ScanClocks`) | none: the adapter passed in measures; `RunCounterInstruments` reads build 139's phases at execute's points (only `*_metered` images) |
+   | `bench-hooks` feature and `cpu-time` (`thread_cpu`, `ScanClocks`) | none: the adapter passed in measures; `InstrumentsRunCountersAdapter` reads build 139's phases at execute's points (only `*_metered` images) |
    | `VEC_STEP_TIME` print | dropped (flags-audit.md section 6); the `execute.rule.evaluate` point replaces the ledger scope |
    | F2: `ScreenUseCase::screen(.., ScreenPass, ..)` mode argument | screen's two methods: call `contents` before the fill and `checks` after it |
    | F3: `ryo::node_counters` emitted unconditionally | lint's injected report adapter; execute only returns `ScanCounters::{step_runs, nodes_made}` |
@@ -217,7 +217,7 @@ idiomatic-sh-ryo-execute/
    d) Measuring. Default compositions pass `InstrumentsOff`. The block below is read by `checks/profiling.py`.
    4. PROFILE (4 d: measuring; read by checks/profiling.py; locked spec profiling-beads/10-execute.md)
    `Instruments` has `enter`, `leave`, `outcome` only, so this crate reads no thread CPU: build 139's clock keys it fed
-   (`ScanClocks`, `child_cpu`/`worker_cpu`, `workers_cpu`, the `CHECK_SESSION` clock keys) are `ryo_profile::RunCounterInstruments`'
+   (`ScanClocks`, `child_cpu`/`worker_cpu`, `workers_cpu`, the `CHECK_SESSION` clock keys) are `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`'
    readings at this crate's points, printed by that adapter as one `CHECK_SESSION clocks` line under build 139's names.
    TAKES INSTRUMENTS: `ScanUseCaseImpl::new`, `ScreeningPassService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
    POINTS: `execute.open` (`Open`); `execute.open.host_tables` (`OpenHostTables`); `execute.share` (`Share`); `execute.scan` (`Scan`) (per step); `execute.scan.demand` (`ScanDemand`); `execute.scan.read_parse` (`ScanReadParse`); `execute.scan.contents` (`ScanContents`); `execute.scan.fill` (`ScanFill`); `execute.scan.checks` (`ScanChecks`); `execute.scan.publish` (`ScanPublish`); `execute.scan.named` (`ScanNamed`); `execute.scan.project_tables` (`ScanProjectTables`); `execute.rule.frame` (`RuleFrame`); `execute.rule.coverage` (`RuleCoverage`); `execute.rule.evaluate` (`RuleEvaluate`); `execute.rule.carry` (`RuleCarry`); `execute.carry.gather` (`CarryGather`) (per step); `execute.rule.reachable_partials` (`RuleReachablePartials`); `execute.rule.covered_empty` (`RuleCoveredEmpty`); `execute.rule.locate` (`RuleLocate`); `execute.close` (`Close`); `execute.open.seeded` (`OpenSeeded`); `execute.open.tree` (`OpenTree`); `execute.scan.clear` (`ScanClear`); `execute.scan.next_file` (`ScanNextFile`); `execute.share.freeze` (`ShareFreeze`); `execute.share.declared_terms` (`ShareDeclaredTerms`)
@@ -231,7 +231,7 @@ idiomatic-sh-ryo-execute/
       the five unit services (`ScanningService`, `CarryingService`, `CrossingOriginsService`, `CompletenessService`, `FileRelationsService`): take no adapter; measured at `ScanUseCaseImpl`'s points around them
    OUTCOMES: at each `execute.rule.evaluate` leave the rule's answer is reported with `Instruments::outcome` under the names `ScanCounters` counts (`productive`, `empty`, `refused`; constants in scanning/constants.rs, no literal at a call site); a rule the screen skips or answers is counted as rows out of `execute.scan.checks` and in `ScanCounters` (`skipped`, `certified`)
    SWAPPABLE PARTS: the screening pass: contents screen, fill, checks screen, publish of `Answered` (M15) -> trait `ScreeningPass` (domain/screening_pass/interface.rs), injected through `ScanEnv::ScreeningPass`
-   OWNS: P3 (`read_parse`, `first`, `second`: printed by `RunCounterInstruments` from execute's points; execute owns the points), P25 (retained answer bytes, row 18), P32 (the `CHECK_SESSION live` counters of item 6), P33 (`ryo::node_counters`)
+   OWNS: P3 (`read_parse`, `first`, `second`: printed by `InstrumentsRunCountersAdapter` from execute's points; execute owns the points), P25 (retained answer bytes, row 18), P32 (the `CHECK_SESSION live` counters of item 6), P33 (`ryo::node_counters`)
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()` and its `fixtures`: `scan_workers/share`, `scan_workers/open`, `scan_use_case/scan`, `screening_pass/pass` over the fake language, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE:
       `execute.scan` and its eight `execute.scan.*` points (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
@@ -467,10 +467,10 @@ idiomatic-sh-ryo-execute/
    Mechanisms you must not change (mechanisms.md): M1 answers are the store's packed answer rows; M8 `open` binds the worker's
    programs and merges its reader plan once per worker; M12 one seeded dictionary per worker; M14 screens prepared once per worker;
    M15 the screen runs twice (`contents`, `checks`) with the fill between; M16 the screen reads a store-table copy; M18 build 139's
-   per-file phase clocks, now read by `RunCounterInstruments` at execute's points (never a clock in this crate).
+   per-file phase clocks, now read by `InstrumentsRunCountersAdapter` at execute's points (never a clock in this crate).
    Counters kept with build 139's names and meaning: `CHECK_SESSION live` keys `skipped`, `evaluated`, `productive`, `empty`,
    `refused`, `certified_pairs` (`certified`), `distinct_pairs`, `literal_positions`, `visit_projects` per file in `ScanCounters`;
-   `bound_proofs` (a `RunCounterInstruments` reading); `requirement_bindings`, `requirement_programs` per worker in
+   `bound_proofs` (a `InstrumentsRunCountersAdapter` reading); `requirement_bindings`, `requirement_programs` per worker in
    `ScanScratch::open_counters` (lint prints them). The `ryo::node_counters` event keeps target and fields `runs`, `nodes`.
    How each perf criterion of the Success table is measured:
    | Criterion | Command and workload | Who |
@@ -571,7 +571,7 @@ idiomatic-sh-ryo-execute/
    | M5 | nothing semantic is folded or dropped | partial reads travel with every answer (`PartialRead` in `RuleAnswer`, `CrossFileSink`) | Builder |
    | N1 | wall time P1 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
    | N2 | CPU time P2 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-   | N3 | phase clocks P3 under build 139's names | OWNS P3: `read_parse`, `first`, `second` printed by `RunCounterInstruments` at execute's points under build 139's names; check `CHECK_SESSION` of a `*_metered` image | Integrator |
+   | N3 | phase clocks P3 under build 139's names | OWNS P3: `read_parse`, `first`, `second` printed by `InstrumentsRunCountersAdapter` at execute's points under build 139's names; check `CHECK_SESSION` of a `*_metered` image | Integrator |
    | N4 | start-up P4 | n/a: no start-up (profiling.md section 3 gives P4 `n`) | - |
    | N5 | warm and one edit P5 | n/a: no warm or edit figure (P5 `n`) | - |
    | N6 | CPU samples P6 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |

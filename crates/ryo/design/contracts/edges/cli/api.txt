@@ -48,7 +48,7 @@
 # USE CASES
 pub mod ryo_cli::resources  [perf]
 pub fn ryo_cli::resources::command() -> clap::Command  [perf]
-pub fn ryo_cli::resources::run<I: ryo_measure::instruments::interface::Instruments>(ryo_language::RootPath, ryo_scheduler::WorkerCount, I) -> std::process::ExitCode  [changed: TM 28 Nov no-bare-text: was `run(here: String, ..) (resources.rs:88)`; changed: `MachineWorkers` -> the scheduler's `WorkerCount`]  [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]: generic over the instruments adapter, which the binary's `main` passes (`ryo`: `InstrumentsOff::new()`; `ryo-profile`: `InstrumentsOn::new()` or one tool's adapter)
+pub fn ryo_cli::resources::run<I: ryo_measure::instruments::interface::Instruments>(ryo_language::RootPath, ryo_scheduler::WorkerCount, I) -> std::process::ExitCode  [changed: TM 28 Nov no-bare-text: was `run(here: String, ..) (resources.rs:88)`; changed: `MachineWorkers` -> the scheduler's `WorkerCount`]  [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]: generic over the instruments adapter, which the binary's `main` passes (`ryo`: `InstrumentsOff::new()`; `ryo-profile`: `ryo_profile::outbound::instruments::factory::on()` or one tool's adapter) [changed: ON-ADAPTER 29 Nov: owner "simplify it": was `InstrumentsOnService`, an application service over nine adapters]
 
 # PORTS
 # none: this crate needs no port
@@ -110,12 +110,12 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory  [new:
 #   makes `ryo_measure::InstrumentsOff` in every build, the release `ryo` included, hands a clone to every service's `new`, has no metered build  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)] [changed: SIMPLER 29 Nov: owner "simplify it"]
 #   and calls no `lines`: it names `ryo_measure::instruments::interface::Instruments` only as the bound of the services it composes]
 # [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]: the default build makes `InstrumentsOff`; the one cargo feature `profile` (off by default) adds the optional [changed: SIMPLER 29 Nov: owner "simplify it"]
-#   dependency idiomatic-sh-ryo-profile and the global the `ryo-profile` binary flag, which composes `ryo_profile::InstrumentsOn::new()` [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
+#   dependency idiomatic-sh-ryo-profile and the global the `ryo-profile` binary flag, which composes `ryo_profile::outbound::instruments::factory::on()` [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"] [changed: ON-ADAPTER 29 Nov: owner "simplify it": was `InstrumentsOnService`, an application service over nine adapters]
 #   and writes its METER rows; its items are private (src/profile.rs, src/profile/service.rs), so no line here; the listing is read
 #   without `profile`.
 # [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]: no cargo feature. The package ships two `[[bin]]`s: `ryo` (src/main.rs: passes `ryo_measure::InstrumentsOff::new()` to
 #   `resources::run`; never names ryo_profile, so no profile code is linked: G6) and `ryo-profile` (src/bin/ryo_profile/entry.rs (`[[bin]] name = "ryo-profile"`, its path set; an edge `entry`): passes
-#   `ryo_profile::InstrumentsOn::new()`, or the one tool adapter `--tool <clock|allocations|counts|trace|instructions|samples|heap|hardware|run_counters>`
+#   `ryo_profile::outbound::instruments::factory::on()`, or the one tool adapter `--tool <clock|allocations|counts|trace|instructions|samples|heap|hardware|run_counters>` [changed: ON-ADAPTER 29 Nov: owner "simplify it": was `InstrumentsOnService`, an application service over nine adapters]
 #   names, chosen in its `main`, and prints that adapter's `lines()` after the run). idiomatic-sh-ryo-profile is a normal dependency of
 #   the package, used by the `ryo-profile` binary alone; the library names only `Instruments`. The four lines above are superseded.
 

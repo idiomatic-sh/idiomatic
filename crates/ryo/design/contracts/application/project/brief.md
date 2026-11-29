@@ -36,7 +36,7 @@ the `I: Instruments` adapter.
 | Per-step seams' landing gate | Callgrind with `InstrumentsOff` | `cross_file.receive`, `cross_file.population.file_tables`, `cross_file.evaluate.memo_hit`, `cross_file.evaluate.memo_miss`, the per-rule-per-request points, `cross_file.spread.job` and the injected `CrossFileSpread::spread` seam: each +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff | Integrator | with G1 |
 | Expected improvements | none of its own: the one-edit and store cells K improves (Django 2,469 -> 475 ms, pandas 389 ms, fastapi 301 ms; row 53) are outbound/cache's and inbound/lint's | this crate must not widen them | gate | quiet window |
 | Bar-cell rule | every cell | no cell worse than build 139 beyond that cell's measured noise floor, build 139 re-measured in the same window, medians of three passes, NF from nf139; an expected improvement that does not show is OWED (gate-outcome.md "The rule") | gate | quiet window |
-| `project=` key kept (G2 of the checklist, N31) | `CHECK_SESSION` | `project=` keeps its name and meaning: the edge times `cross_file` and adds the cross-file jobs' CPU, `RunCounterInstruments`' readings at `cross_file.spread.job` (build 139's `c.project + c.project_workers_cpu`) | Integrator | after lint and sdk join |
+| `project=` key kept (G2 of the checklist, N31) | `CHECK_SESSION` | `project=` keeps its name and meaning: the edge times `cross_file` and adds the cross-file jobs' CPU, `InstrumentsRunCountersAdapter`' readings at `cross_file.spread.job` (build 139's `c.project + c.project_workers_cpu`) | Integrator | after lint and sdk join |
 
 ## Before you start
 
@@ -192,14 +192,14 @@ idiomatic-sh-ryo-cross_file/
    |---|---|
    | F6: `CrossFileRun.budget: &dyn Fn(RuleOrdinal) -> BudgetCheck` (behaviour passed as request data) | the injected `CrossFileEnv::Budget: RuleBudget` (`UnboundedBudget` here; `ResidentMemoryBudget` in lint) |
    | the operators' `Profile` ledger (`enter`/`leave` project.rs:423-569, batch.rs:676-810, `flush` closed_workers.rs:308) | dropped; the adapter's points replace it |
-   | build 139's `thread_cpu()` around the cross-file run (batch.rs:675, :758, :776) | dropped: the edge times `cross_file`; the jobs' CPU is `RunCounterInstruments`' reading at `cross_file.spread.job` |
+   | build 139's `thread_cpu()` around the cross-file run (batch.rs:675, :758, :776) | dropped: the edge times `cross_file`; the jobs' CPU is `InstrumentsRunCountersAdapter`' reading at `cross_file.spread.job` |
    | the stored-frontier restore (`restore_frontier`, `SharedWords`) | gone: nothing carried crosses the cache (decision 11.3) |
    Data, not switches (kept): `ProjectReach { PerFile, WholeProject }`, `RequestProject::{Read, NotRead}`, `RequestFile::{Read,
    Unread}` (computed from data). Swappable parts taken instead: `CrossFileSpread` (cohort rule and jobs) and `RuleBudget`.
    d) Measuring. Default compositions pass `InstrumentsOff`. The block below is read by `checks/profiling.py`.
    4. PROFILE (4 d: measuring; read by checks/profiling.py; locked spec profiling-beads/11-project.md)
    `Instruments` has `enter`, `leave`, `outcome` only, so this crate reads no thread CPU: build 139's clock keys it fed are
-   `ryo_profile::RunCounterInstruments`' readings at this crate's points, printed by that adapter under build 139's names.
+   `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`' readings at this crate's points, printed by that adapter under build 139's names.
    TAKES INSTRUMENTS: `CrossFileUseCaseImpl::new`, `ProjectPopulationUseCaseImpl::new`, `ReceiveUseCaseImpl::new`, `SpreadService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
    POINTS: `cross_file.project_population` (`ProjectPopulation`); `cross_file.population.files` (`PopulationFiles`); `cross_file.population.entries` (`PopulationEntries`); `cross_file.population.observe` (`PopulationObserve`); `cross_file.population.numbers` (`PopulationNumbers`); `cross_file.population.provider` (`PopulationProvider`); `cross_file.population.file_tables` (`PopulationFileTables`) (per step); `cross_file.receive` (`Receive`) (per step); `cross_file.cross_file` (`CrossFile`); `cross_file.carry.join` (`CarryJoin`); `cross_file.last_reader.count` (`LastReaderCount`); `cross_file.joined.inputs` (`JoinedInputs`); `cross_file.repeats.prior` (`RepeatsPrior`) (per step); `cross_file.joined.number` (`JoinedNumber`); `cross_file.evaluate.program` (`EvaluateProgram`); `cross_file.evaluate.bind_hosted` (`EvaluateBindHosted`); `cross_file.evaluate.setup` (`EvaluateSetup`); `cross_file.evaluate.memo_hit` (`EvaluateMemoHit`) (per step); `cross_file.evaluate.memo_miss` (`EvaluateMemoMiss`) (per step); `cross_file.evaluate.frame` (`EvaluateFrame`); `cross_file.evaluate.publish` (`EvaluatePublish`); `cross_file.locate` (`Locate`) (per step); `cross_file.last_reader.release` (`LastReaderRelease`) (per step); `cross_file.spread` (`Spread`); `cross_file.spread.job` (`SpreadJob`) (per step); `cross_file.share` (`Share`); `cross_file.locate.next_file` (`LocateNextFile`)
    WHO ENTERS WHICH: `ProjectPopulationUseCaseImpl` enters `cross_file.project_population` and `cross_file.population.*`;
@@ -214,7 +214,7 @@ idiomatic-sh-ryo-cross_file/
       the six unit services (`PopulationService`, `CarryService`, `JoinedService`, `LastReaderService`, `RepeatsService`, `EvaluateService`): take no adapter; measured at the use cases' points around them
    OUTCOMES: each answer is its own point: `cross_file.evaluate.memo_hit` and `cross_file.evaluate.memo_miss`; `cross_file.repeats.prior` counts 1 on a hit and 0 on a miss
    SWAPPABLE PARTS: spreading the call's work on workers (cohort rule, jobs) -> `cross_file.spread`; trait `CrossFileSpread` (domain/spread/interface.rs; the locked spec's `Spread`, named `CrossFileSpread` on the listing); the per-rule budget -> trait `RuleBudget` (domain/budget/interface.rs)
-   OWNS: P3 (`project`: the cross-file jobs' CPU, `RunCounterInstruments`' reading at `cross_file.spread.job`; the edge adds its own timing of `cross_file`), P32 (`visit_projects`: one per file whose project tables `ProjectTables::file_tables` lends, counted by execute's scan in `ScanCounters.visit_projects`, as build 139's visit counts it, check_session.rs:1405)
+   OWNS: P3 (`project`: the cross-file jobs' CPU, `InstrumentsRunCountersAdapter`' reading at `cross_file.spread.job`; the edge adds its own timing of `cross_file`), P32 (`visit_projects`: one per file whose project tables `ProjectTables::file_tables` lends, counted by execute's scan in `ScanCounters.visit_projects`, as build 139's visit counts it, check_session.rs:1405)
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()` and its `fixtures`: `project_population/project_population`, `receive/receive`, `cross_file/cross_file`, `spread/spread`, over the fake language, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE:
       `cross_file.receive` and `cross_file.population.file_tables` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
@@ -400,7 +400,7 @@ idiomatic-sh-ryo-cross_file/
    | twelve-workload findings | the engine gives build 139's findings | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh <rev>` | every step PASS, findings identical | Integrator after the layer, gate |
    | Ruff, Oxlint, Clippy parity | the 7 of 413 Ruff programs that are cross-file are the parity proof here | `python3 $EVIDENCE/build/one-engine/scripts/three-scores.py gate<rev>` (benchmarks/brief.md DONE WHEN) | prints SCORES ruff 12770 of 13167, oxlint 2644 of 2687, clippy 1015 of 1015 | gate |
    | bar-table windows | the cells of the Success table | `window-nine.sh` three passes beside build 139 (benchmarks/brief.md DONE WHEN) | every cell at build 139 or better beyond its noise floor | gate |
-   | the `project=` phase clock (benchmark `profile_evidence.rs:253`, Tastemaker `measure.py`) | the "project" column keeps its meaning | printed by the edge from `cross_file`'s timing and `RunCounterInstruments` | name and meaning unchanged | Integrator |
+   | the `project=` phase clock (benchmark `profile_evidence.rs:253`, Tastemaker `measure.py`) | the "project" column keeps its meaning | printed by the edge from `cross_file`'s timing and `InstrumentsRunCountersAdapter` | name and meaning unchanged | Integrator |
    | Tastemaker `benchmarks/project/live/capture.rs`, `store_matrix.py` | the capture calls the SDK; the store matrix's closed-contribution row changes meaning under decision 11.3 | run by the gate | unchanged through the SDK | gate |
 
 7. TASTEMAKER ENTRIES (tm-entries.md)
@@ -475,7 +475,7 @@ idiomatic-sh-ryo-cross_file/
    | M5 | nothing semantic is folded or dropped | unread files are reported per request (`RequestUnread`); partial reads travel (`CrossFilePartial`) | Builder |
    | N1 | wall time P1 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
    | N2 | CPU time P2 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N3 | phase clocks P3 under build 139's names | OWNS P3 `project`: printed under build 139's name from `RunCounterInstruments` at `cross_file.spread.job` plus the edge's timing; check `CHECK_SESSION` of a `*_metered` image | Integrator |
+   | N3 | phase clocks P3 under build 139's names | OWNS P3 `project`: printed under build 139's name from `InstrumentsRunCountersAdapter` at `cross_file.spread.job` plus the edge's timing; check `CHECK_SESSION` of a `*_metered` image | Integrator |
    | N4 | start-up P4 | n/a: no start-up (P4 `n`) | - |
    | N5 | warm and one edit P5 | n/a: no warm or edit figure of its own (P5 `n`) | - |
    | N6 | CPU samples P6 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |

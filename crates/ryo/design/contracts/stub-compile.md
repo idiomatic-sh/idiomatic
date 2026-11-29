@@ -1,5 +1,12 @@
 # The drafted contracts, compiled together (bead ryo-fmx3.1.13.23.4.110)
 
+Re-run 29 Nov for ON-ADAPTER and TIMING-SCOPE (owner: "simplify it"; "No, no exception": outbound/profile's
+`InstrumentsOnService` withdrawn for the tenth adapter built by `factory::on()`; the probe's `opt_in` calls `factory::on()`):
+`checks/stub-workspace.py` writes 31 crates and the probe, 32 packages, 1,066 definitions, 366 impls, to a fresh scratch
+directory with build 139's lock; cold `RUSTFLAGS='-D warnings' cargo check -p <each of the 32> --all-targets --offline` into a
+new, empty target directory (`/workspaces/idiomatic-check-target/ryo-contract-stubs-on-adapter`, deleted afterwards, with the
+scratch workspace): **0 errors, 0 warnings**, 97 crates checked.
+
 Re-run 29 Nov for the build scope's round-1 fixes (SCOPE-R1; scope review note 6): `checks/stub-workspace.py` from the
 listings as they stand: 31 crates plus the probe, 32 packages, 1,074 definitions, 374 impls, written to a fresh scratch
 directory with build 139's lock (`git show 2a207464c:crates/ryo/Cargo.lock`); cold `RUSTFLAGS='-D warnings' cargo check

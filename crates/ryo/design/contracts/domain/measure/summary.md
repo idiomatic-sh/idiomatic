@@ -19,7 +19,7 @@ crate like every other crate. It holds the contracts of measuring, so it has no 
 **Since SIMPLER and ADAPTERS 29 Nov** (owner: "yes you've amde it too comoplex simplify it"; "the "feature flags" should be
 different adapters passed in"): the kit of nine slots is gone. The crate holds one trait, `Instruments` (`enter`, `leave`,
 `outcome`), its four newtypes, and one Off, `InstrumentsOff`, which every default composition passes. Each real tool is an
-adapter of the same trait in `ryo_profile` (outbound/profile), plus `InstrumentsOn` for every tool at once: what is measured
+adapter of the same trait in `ryo_profile` (outbound/profile), plus `InstrumentsOnAdapter` for every tool at once: what is measured [changed: ON-ADAPTER 29 Nov: owner "simplify it": was `InstrumentsOnService`, an application service over nine adapters]
 is decided by the adapter an edge passes to `new`. The paragraphs above that speak of slots and a kit are the record. [changed: SIMPLER 29 Nov: owner "simplify it"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
 
 ## The public API
@@ -44,7 +44,7 @@ pub struct Unmeasured;                    // the Off's start
 
 ### PORTS
 
-None: `Instruments` is the one contract; `ryo_profile`'s ten adapters implement it (`ClockInstruments` .. `RunCounterInstruments`, `InstrumentsOn`).
+None: `Instruments` is the one contract; `ryo_profile`'s ten adapters implement it (`InstrumentsClockAdapter` .. `InstrumentsRunCountersAdapter`, `InstrumentsOnAdapter`). [changed: ON-ADAPTER 29 Nov: owner "simplify it": was `InstrumentsOnService`, an application service over nine adapters]
 
 ### FACTORIES (not a contract)
 
@@ -96,7 +96,7 @@ CountingAllocator::new(System);           // the one counting allocator (std onl
    Applied 29 Nov (the coordinator's call on profiling.md O8: move, don't redesign).
    [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: superseded. The owner: "wrong"; "we noop them when we dont want to measure ... we're just not paying the price to
    run the tooling". The ninth tool stays, Off in the product like every other; its clock is read in the metered images (profiling.md O9).
-   [changed: SIMPLER 29 Nov: owner "simplify it"]: the ninth tool is `ryo_profile::RunCounterInstruments`, an adapter; it prints the clock keys itself (no engine crate reads a clock).
+   [changed: SIMPLER 29 Nov: owner "simplify it"]: the ninth tool is `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`, an adapter; it prints the clock keys itself (no engine crate reads a clock).
 8. Nine tool contracts in one kit, or one trait with one Off? **One trait** (owner, 29 Nov: "yes you've amde it too comoplex
    simplify it"). Decision 2's kit is superseded: the injected thing is one adapter. [changed: SIMPLER 29 Nov: owner "simplify it"]
    Accepted 29 Nov (owner: "yes you've amde it too comoplex simplify it").

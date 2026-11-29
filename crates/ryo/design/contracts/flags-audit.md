@@ -222,7 +222,7 @@ As read during this audit (the other editor is mid-change, so recheck at their l
   brief.md:47, :50, :51; tm-entries.md:196 allowlists `idiomatic-sh-ryo-profile` for the cli.
 - lint images' cargo feature `metered` (`required-features = ["metered"]`): benchmarks/brief.md:32, :53, :63, :64;
   benchmarks/moves.tsv:1214-1216; benchmarks/sheet.md:534.
-- `RYO_INSTRUMENTS`: outbound/profile/sheet.md:49 still says `InstrumentsOn::new()` reads it, while outbound/profile/api.txt:10
+- `RYO_INSTRUMENTS`: outbound/profile/sheet.md:49 still says `InstrumentsOnService::new(..)` reads it, while outbound/profile/api.txt:10
   says it is gone; readers still name it at benchmarks/brief.md (three lines), application/execute/brief.md:36, :99,
   inbound/lint/api.txt:227, application/project/api.txt:90, outbound/scheduler/brief.md:19, :72, edges/sdk/brief.md:53.
 - Two SDK constructors `Linter::new` / `Linter::instrumented` (edges/sdk/api.txt:48-49): an adapter choice made by which
