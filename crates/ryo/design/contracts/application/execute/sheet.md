@@ -440,7 +440,10 @@ let outputs = registry.identify(&projections, cut);  @2a207464c:crates/ryo/crate
 pub fn slice(&self, run: &mut finish::Run, aliases: &[(l::Relation, String)], path: &str, file: l::FileId, read: Option<&FileRead>) -> Vec<(String, Rc<Table>)> {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:159
 pub fn read_file<L: super::FileSource>(  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:196
 ```
-- `FileRefusal { Operator(OperatorFault), Provider { relation, fault }, Relation { relation, cause }, IncompleteFill }`: one
+- `FileRefusal { Operator(OperatorFault), Provider { relation, fault }, Relation { relation, cause }, IncompleteFill,
+  InputWithheld { file }, OverBudget }` [changed: CONSIST 28 Nov: the last two are project's request R1, the cross-file
+  refusals it answers through `RuleAnswer::Refused`: a withheld input (main `PhaseStop::Frontiers`, the tip's
+  `Inputs::Withheld`) and an over-budget rule (main `CrossFileError::Budget`, project decision 5)]: one
   rule's failure in one file. The tip's `Refusal` minus `MissingParameter`, `UnknownKind`, `UnknownRelation` (decided when rules
   load: domain/programs) and minus `Other(String)` (typed here, or the operators' `OperatorFault`). `ProviderFault` is the tip's
   four variants verbatim. [ADV] `Relation.relation` is a `RelationName`: the refused relation is a named (declared) one,
@@ -634,14 +637,14 @@ impl<E: ScanEnv> ScanUseCaseImpl<E> { pub fn new(screen: E::Screen, run: E::Run,
 - **Decision 7 settled: generic ports, per PATTERN.md.** The screen and the run stay static (`use-case-ports`' generic
   form): a `dyn` per cell read would cost about +0.7% on dagster (table spike.md:112) against perf row 39.
 
-**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 70 before, 70 after (51 USE CASES, 10 PORTS, 9 FACTORIES). 0 lines are listed private, each with its reason. USE CASES: `ScanUseCase` and `ScanWorkers`, with the scratch's calls its callers make (`ScanScratch::close`, `store`, `symbols`, `parts`; `FileAnswers::clear`). PORTS: `ProjectTables` and `CrossFileSink`, declared here because execute uses them, implemented by project. FACTORIES: `ScanUseCaseImpl`, its `new`, its impls and `ScanEnv`. Nothing goes private.
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 70 before, 70 after (51 USE CASES, 10 PORTS, 9 FACTORIES). 0 lines are listed private, each with its reason. USE CASES: `ScanUseCase` and `ScanWorkers`, with the scratch's calls its callers make (`ScanScratch::close`, `store`, `symbols`, `parts`; `FileAnswers::clear`). PORTS: `ProjectTables` and `CrossFileSink`, declared here because execute uses them, implemented by project. FACTORIES: `ScanUseCaseImpl`, its `new`, its impls and `ScanEnv`. Nothing goes private. [changed: CONSIST 28 Nov: now 72 public lines (53 USE CASES, 10 PORTS, 9 FACTORIES): `FileRefusal::{InputWithheld, OverBudget}`, project's R1]
 
 ## 6. Proof it brings
 
 | Proof | Source | Fate |
 |---|---|---|
 | 149 boundary-contract tests through `run_file` | main `execution/tests/boundary_contract/**` (162 files) | **restated**, by group, against `scan`. They build main's `PreparedExecutionProgram`, `FileRunInput` and `FactsWorker`, which go; what they assert (rule order, intents, delivery, partiality, refusal order, shared walk, union rows) is behaviour this crate keeps. How many port is not checked (section 11) |
-| 54 execution use-case tests, 1 scenario | main `execution/src/inbound/use_cases/execution/**` | restated where they test a file's run; the request-begin ones have nothing to test (`open` holds no request) |
+| 54 execution use-case tests, 1 scenario | main `execution/src/inbound/use_cases/execution/**` | [changed: CONSIST 28 Nov: read one by one] 3 here (the empty request, `capability`, `dispatch`); 48 prove an operator's meaning and go to domain/operators; `edge_columns`, `errored_rule` to inbound/lint; `project_input` to project |
 | 13 file-analysis tests | main `core/src/application/file_analysis/service_test*` | split: `visit`, `capture`, `failure`, `recovery`, `resident` restated against `scan`; `gating` to screen, `replay` to cache, `manifest` to project |
 | 4 file-pass case tests (19 labelled cases) | main `execution_runtime/.../file_pass/service_test/{counters, demand, lifetimes, roots}` | **restated**: `demand` (a relation no running rule reads is not asked for) and `lifetimes` (rows released after their last reader) are the two properties this crate must keep |
 | 22 scan scenarios, 3 tests | 133 `engine/src/inbound/use_cases/scan/{acceptance.feature, use_case_test*}` | **restated**: the scenarios "a relation no enabled program reads is never filled", "a file without a rule's anchor costs that rule no step", "a node whose input is empty in the file is never evaluated", "a table is made on its first read and once, however many programs read it", "a refused or partial relation is a fault, never empty rows" are this crate's contract tests; the operator-meaning ones (as-of, group-max, follow) belong to the operators sheet; the three work-allowance scenarios are not carried (no code on main or the tip) |
@@ -848,6 +851,7 @@ CROSSED: per file
    returning a table handle the kernel reads through `S::read`), so the fill writes into the one store; (b) a second store
    handle per worker for facts only, which divides the pool budget and makes tables cross stores. **Recommend (a)**; it is
    the `PlanInputs::fill` the operators listing's own comment on `run` already names but does not list.
+9. The scan use case holds the screen and the run as type parameters, against Tastemaker's `use-case-ports` (a use case holds each collaborator as `Arc<dyn ..Port>`). Settled 28 Nov (DI, bead .114): **generic ports, per PATTERN.md** (rule 3: collaborators injected at `new` as generic parameters; this one, holding screen's service, takes one environment `ScanUseCaseImpl<E: ScanEnv>` with the store factory in it). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112), and perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it. [changed: CONSIST 28 Nov: numbered here so every decision has one number, DECISIONS.md]
 
 ## 11. Not checked
 
@@ -856,13 +860,14 @@ CROSSED: per file
   revision takes operators' `RuleOrdinal`, so the rule key is one across the four sheets.
 - **needs domain/plan:** `StepCount(pub usize)` becomes `StepCount(pub u64)` (review B3).
 - **needs the ledger (not a sheet):** row 126 (`RunDecisions`) names inbound/describe; its fate is now on this sheet.
-- **Project's request R1** (two cross-file refusals in `FileRefusal`: a withheld input and over budget) is not applied:
-  the review gives it no resolution.
+- **Project's request R1** (two cross-file refusals in `FileRefusal`: a withheld input and over budget) [changed: CONSIST
+  28 Nov: applied: `FileRefusal::InputWithheld { file }` and `FileRefusal::OverBudget` are on api.txt; one refusal type for a
+  rule's failure, whether in one file or across files].
 - **The binding.** The tip's binding (rule x host tables) is one ordinal only if one load has one set of host
   declarations, which the programs sheet assumes and does not prove. How lint maps an ordinal back to (request, rule,
   slot) is not checked.
 - **The 149 boundary-contract tests:** counted, not read one by one; how many can be restated against `scan` is not known.
-  Same for the 54 use-case tests. The 22 scenarios of 133 were read by title only.
+  The 54 use-case tests were read one by one and placed by what they prove [changed: CONSIST 28 Nov]. The 22 scenarios of 133 were read by title only.
 - **The middle of `visit`** (`:1130-1374`: provider facts and words, the content screen with `populate`, the lazy fills,
   partial coverage, named tables, operator columns) was read in outline, not line by line; how much of it is screen's against
   this crate's is decided by the screen sheet and not verified here.
@@ -876,7 +881,9 @@ CROSSED: per file
 - **[ADV] `ScanInputs.unclaimed`.** Settled 28 Nov (reconcile): the screen sheet drafts `prepare_unclaimed(&Programs)`
   for files no language claims (the tip's screens kept per reader, `None` included); no `ScreenLanguage` is made for them.
 - **Line and column location** is drafted inside `scan` because the tree is lent; whether `FindingCoordinates` needs more than
-  the tree and bytes (`answer.rs:199`) is not checked.
+  the tree and bytes (`answer.rs:199`) is not checked. [changed: CONSIST 28 Nov: checked: it needs the bytes and an offset
+  only (`coordinates.rs:16`), so it moves to domain/tree as `ryo_tree::Locate` (concept `locate/`), the one home execute
+  and project both call (project decision 8)]
 - **The tip's `Clock` timings** (`prepare`, `read_parse`, `screen`, `evaluate`, ...) are dropped from the contract on the claim
   that only `node_runs` and `nodes_made` are read outside the executor (found in `entry.rs:404-405` and the two benchmark
   files); other readers of `Clock` under `bench-hooks` were not searched.

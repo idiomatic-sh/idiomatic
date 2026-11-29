@@ -636,7 +636,10 @@ CROSSED: per request
    live in the argument types the kernels read. `FinishPlan` is the prototype's word ("finish") and becomes `Plan`
    (the executor's own `Plan`, `finish.rs:490`, goes with programs/execute). **Recommend: operators owns
    `OperatorCall` and its arguments; plan owns `Plan`, `PlannedRule`, `Cut`; reading a written call's arguments into
-   an `OperatorCall` (today `operator_step` and `given/service.rs`) moves to operators beside each operator.**
+   an `OperatorCall` (today `operator_step` and `given/service.rs`) stays in plan (`expansion`, with its argument
+   faults), the one reading.** [changed: CONSIST 28 Nov (bead .111 item k): was "moves to operators beside each
+   operator"; operators sits below ryoql and cannot name a written `Call`, so design-ryoql-lowering.md decision C keeps
+   the one reading in plan, as section 5g and moves.tsv (`operator_step` -> `expansion/service.rs`) already do]
 3. **Validate's plan half, and who builds the report.** Example: `typecheck_kinds` lowers through the running plan
    (keeper.rs:30) and runs `unknown_word` (use case line 148), returning a `ValidateReport` whose relations and
    operators come from the program, not the plan. Why: ryoql's decision 2 sends both methods here; but relations read
@@ -668,6 +671,7 @@ CROSSED: per request
    change can need a plan change; (b) one more operators method, and the cut follows each operator's own `needs`.
    **Recommend (a), because the passes already need it.** Made 28 Nov (owner: make it now): **(a)**: plan matches the
    typed `OperatorCall` variants it needs (select, axis, antijoin, the joins); no per-call read is added to operators.
+7. The computed-column stop (design-ryoql-lowering.md A): **type computed columns and keep checking**; up to 694 mutant oracle rows change from accepted to refused. [changed: CONSIST 28 Nov: numbered here so every decision has one number, DECISIONS.md]
 
 ## 11. Not checked
 - (ADV) Needs other sheets (adversarial-review.md, "Needs other sheets"). **operators:** `OperatorCall::inputs` and a

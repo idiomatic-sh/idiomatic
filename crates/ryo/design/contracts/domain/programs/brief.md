@@ -4,7 +4,7 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-programs
 SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
-1. MOVE (moves.tsv, 44 rows: 18 rewritten, 12 restored-133, 5 restored-main, 9 left-behind; 5 rows are new files)
+1. MOVE (moves.tsv, 54 rows: 18 rewritten, 12 restored-133, 5 restored-main, 19 left-behind; 5 rows are new files)
    f0219b3b3  crates/ryo/crates/engine/src/inbound/use_cases/load/{interface, types, use_case, service}.rs
                                                                        -> src/load/{interface, types, service}.rs     restored-133 (Load, infallible)
    f0219b3b3  .../load/{acceptance.feature, acceptance.rs, use_case_test.rs, use_case_test/*/test.rs}
@@ -51,7 +51,7 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
    symbols, relations, operators, ryoql, plan), static-domain-interfaces, env-beside-struct (LoadEnv in load/service.rs),
    no-cell-copies, crate-layers (programs above plan, below language and scheduler).
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
-   cargo public-api -p idiomatic-sh-ryo-programs -sss | sort | diff - <(sed '/^# NO LONGER PUBLIC/q' C/domain/programs/api.txt | grep -E '^(pub|impl) ' | sed 's/  \[.*$//' | sort)    prints nothing
+   cargo public-api -p idiomatic-sh-ryo-programs -sss > /tmp/ryo_programs.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_programs /tmp/ryo_programs.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo test -p idiomatic-sh-ryo-programs    (the rows of tests.tsv whose destination is in this crate pass, by name; none ignored; the compile_fail doctest fails to compile)
    cargo tree -p idiomatic-sh-ryo-programs --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u    prints exactly operators, plan, programs, relations, ryoql, symbols, table
    git grep -n -E 'OnceLock|Mutex|RefCell|Rc<' -- crates/ryo/crates/domain/idiomatic-sh-ryo-programs/src    prints nothing
@@ -64,9 +64,9 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
 
 BLOCKED ON OWNER: DECISIONS.md 8.1 (one load per lint call; lint may keep Programs for an equal next call; no plan cache in programs)
 BLOCKED ON OWNER: DECISIONS.md 8.2 (reads bound per language at load, with the linked languages in the request)
-BLOCKED ON OWNER: DECISIONS.md 8.3 (an observing rule names its producers by RuleId, without their text; sdk_request.rs 13-77 left behind)
-BLOCKED ON OWNER: DECISIONS.md 8.4 (programs owns LinkedLanguage and Supply as data; the language answers them once, at link)
-BLOCKED ON OWNER: DECISIONS.md 8.6 (one plan across module catalogs: plan's lower takes every pack of the load)
+BLOCKED ON OWNER: DECISIONS.md 8.4 (an observing rule names its producers by RuleId, without their text; sdk_request.rs 13-77 left behind)
+BLOCKED ON OWNER: DECISIONS.md 8.5 (programs owns LinkedLanguage and Supply as data; the language answers them once, at link)
+BLOCKED ON OWNER: DECISIONS.md 8.7 (one plan across module catalogs: plan's lower takes every pack of the load)
 Not blocking: 8.5 (host declarations merged by name, a separate load per distinct shape) was made 28 Nov; sheet decision 3 (one
 merged plan) is settled on plan's side by review B4.
 ```

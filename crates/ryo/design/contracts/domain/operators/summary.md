@@ -120,13 +120,16 @@ indirect calls; no holder ever takes any of the four interfaces as `dyn`.
    `Run<S>`, so no method names the store; the buffers open the store from the injected factory.)
 2. Are the two calls the whole contract, with shape, gate and screening as reads of the prepared plan? **Yes**, plus
    the catalog and one compare call for plan's kind check, which execute nothing.
-3. The `derived` crate (ordering and views for three operators). **Fold it into those operators**, carrying its three
+3. Two "plans" (main's `PlanUseCase::plan` beside the `plan` crate). Made 28 Nov (owner: make it now): **renamed `PrepareUseCase::prepare` and `PreparedProgram`** on every listing.
+4. The `derived` crate (ordering and views for three operators). **Fold it into those operators**, carrying its three
    promises as tests; the fault gets two typed cases instead of naming another crate.
-4. `RewritesItem` (main's plan-time rewrites), which the domain design does not place: **`prepare/collections/rewrites/`**,
+5. Operators no longer import `relations`. Made 28 Nov (owner: make it now): **the tree's `NodeColumn` moved down to `domain/tree`**, so a tree input names its columns with no catalog import.
+6. Main's `PlanInputs::roots` and `Candidates`. Made 28 Nov (owner: make it now): **replaced by the tree input**; both are under NO LONGER PUBLIC with that fate.
+7. `RewritesItem` (main's plan-time rewrites), which the domain design does not place: **`prepare/collections/rewrites/`**,
    the concept that runs them.
 
-Settled and dropped from this list: the `prepare`/`PreparedProgram` rename, `NodeColumn` in `domain/tree`, `roots`
-replaced by the tree input (all made 28 Nov), and the interface names, services and catalog methods (domain pattern).
+The settled ones keep their numbers (3, 5, 6, made 28 Nov) so every decision has one number, the sheet's; the interface
+names, services and catalog methods are settled by the domain pattern and are not on this list.
 
 ## Callers to update
 

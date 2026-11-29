@@ -4,7 +4,7 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-store
 SHEET: build/ports/stage2/contracts/outbound/store/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
-1. MOVE (moves.tsv, 57 rows: 2 path-only, 1 signature, 35 rewritten, 2 restored-main, 17 left-behind)
+1. MOVE (moves.tsv, 52 rows: 2 path-only, 1 signature, 35 rewritten, 2 restored-main, 12 left-behind)
    2a207464c crates/ryo/crates/executor/src/finish.rs
               217-291, 3720-3756                    -> src/domain/tables/service.rs              impl ryo_table::Tables for Store (+ TableRead, ColumnRead, TableWrite, TableFill)
               155-168,192-215 + finish/recycle.rs 1-21,76-133 -> src/domain/tables/kept_room/value.rs   the thread-local size-class pool, unchanged policy
@@ -38,10 +38,10 @@ SHEET: build/ports/stage2/contracts/outbound/store/{sheet.md, api.txt, moves.tsv
    more than +0.5% on the nine benches, ten workers included; G3 allocator calls no more than +0.5%; G4 no Crossings, CountingStore or
    CountingAllocator symbol in the four release images.
 6. TASTEMAKER: crate-store, nu-hex-store (implements = [{ concept = "tables", crate = "ryo_table", interface = "Tables" }]),
-   internal-package-allowlist with allowed-packages = ["idiomatic-sh-ryo-table"] (tm-entries.md still lists idiomatic-sh-ryo-scheduler:
-   remove it, DI 28 Nov); no-cell-copies and test-only-features (tm-entries.md section 6) pass on the crate.
+   internal-package-allowlist with allowed-packages = ["idiomatic-sh-ryo-table"] (as tm-entries.md now has it, CONSIST 28 Nov
+   item l); no-cell-copies and test-only-features (tm-entries.md section 6) pass on the crate.
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
-   cargo public-api -p idiomatic-sh-ryo-store -sss | sort | diff - <(sed '/^# NO LONGER PUBLIC/q' C/outbound/store/api.txt | grep -E '^(pub|impl) ' | sed 's/  \[.*$//' | sort)
+   cargo public-api -p idiomatic-sh-ryo-store -sss > /tmp/ryo_store.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_store /tmp/ryo_store.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo test -p idiomatic-sh-ryo-store --features crossings     (the 24 test rows of tests.tsv pass; none ignored)
    cargo bench -p idiomatic-sh-ryo-store --bench performance --no-run
    cargo tree -p idiomatic-sh-ryo-store --edges normal --depth 1 | grep 'idiomatic-sh-ryo'    prints itself and idiomatic-sh-ryo-table only

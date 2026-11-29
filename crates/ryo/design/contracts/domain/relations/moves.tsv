@@ -2,11 +2,9 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 source_rev	source_path	source_lines	destination_path	change	note
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	1-7	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/cells/types.rs	rewritten	imports; each concept file imports what it names
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	9-17	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/cells/types.rs	path-only	Integer
-2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	19-21	-	left-behind	to domain/tree (its moves.tsv)
-2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	23-39	-	left-behind	Offset, Position to domain/table (its moves.tsv)
-2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	41-47	-	left-behind	to domain/tree
+2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	26,30-39	-	left-behind	Offset, Position to domain/table (its moves.tsv)
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	49-51	-	left-behind	Bits: the same concept as ryo_table::CellWord, which replaces it everywhere
-2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	53-59	-	left-behind	to domain/table
+2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	56	-	left-behind	to domain/table
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	61-63	-	left-behind	to outbound/language (decision 5)
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	65-67	-	left-behind	no caller at the tip; its concept is the store's private packed form (decision 5)
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	69-71	-	left-behind	to outbound/language (decision 5)
@@ -16,10 +14,8 @@ source_rev	source_path	source_lines	destination_path	change	note
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	98-99	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/cells/constants.rs	signature	CROSS_PLACE: PlaceNumber (was u32), private (SURFACE)
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	101-156	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/cells/types.rs	path-only	NamePlace, Name and its impls (the cross-file name stays with the typed cells, decision 2 made)
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	158-164	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/cells/types.rs	path-only	FileId, NodeId
-2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	166-173	-	left-behind	to domain/table as ByteSpan
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	175-195	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/cells/types.rs	path-only	Value (variant Span(ByteSpan)) and its sixteen-byte assertion
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	197-216	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/types.rs	path-only	Class
-2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	218-233	-	left-behind	to domain/table
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	235-273	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/types.rs	signature	Relation and Column expansions here; the RowWriter bundle of the same macro moves to row_writer/interface.rs (next row)
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	235-271	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/row_writer/interface.rs	rewritten	the RowWriter bundle (macro-generated trait and blanket impl) as its own expansion in the contract concept row_writer/
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	275-288	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/row_writer/interface.rs	path-only	Rows<Row>, the handle of RowWriter
@@ -30,23 +26,19 @@ source_rev	source_path	source_lines	destination_path	change	note
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	334-350	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/types.rs	path-only	RelationDeclaring (user restored, decision 4), ColumnKeyness
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	352-354	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/row_writer/types.rs	path-only	ReportText
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	356-368	-	left-behind	FactColumn, ColumnsView: layout, replaced by ryo_table::Tables::Reader (table api.txt NO LONGER PUBLIC)
-2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	370-378	-	left-behind	FieldId (folded into ryo_tree::FieldCode), PropertyId: to domain/tree
+2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	374	-	left-behind	FieldId (folded into ryo_tree::FieldCode), PropertyId: to domain/tree
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	380-387	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/cells/types.rs	path-only	Locatedness
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	389-406	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/types.rs	signature	FactForm::NodeTable(NodeExtent) and Filled { key: FilledKey, size: RelationSize } (no Option, 5f)
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	408-427	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/types.rs	path-only	FilledKey; doc reworded "which column identifies a row" (decision 2)
-2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	429-452	-	left-behind	to domain/tree
 2a207464c	crates/ryo/crates/relations/src/domain/relations/types.rs	454-492	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/types.rs	path-only	NodeExtent, RelationSize
 2a207464c	crates/ryo/crates/relations/src/domain/relations/constants.rs	7-18	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/description/service.rs	signature	Description::kind_name(&self, CellKind) -> NameRef<static>
 2a207464c	crates/ryo/crates/relations/src/domain/relations/constants.rs	20-93	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/constants.rs	signature	the column and relation words as NameRef<static> (TM 5t); pub ones private (SURFACE)
 2a207464c	crates/ryo/crates/relations/src/domain/relations/constants.rs	95-102	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/cells/types.rs	path-only	Display for Flag, beside Flag
 2a207464c	crates/ryo/crates/relations/src/domain/relations/constants.rs	104-106	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/cells/constants.rs	signature	DIAGNOSTIC_BASE: ryo_tree::ChildOrdinal (was u32), private (SURFACE)
-2a207464c	crates/ryo/crates/relations/src/domain/relations/constants.rs	108-109	-	left-behind	to domain/tree
 2a207464c	crates/ryo/crates/relations/src/domain/relations/constants.rs	111-112	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/terms/constants.rs	path-only	NO_SYMBOL
 2a207464c	crates/ryo/crates/relations/src/domain/relations/constants.rs	114-116	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/cells/constants.rs	path-only	NO_FILE
 2a207464c	crates/ryo/crates/relations/src/domain/relations/constants.rs	118-175	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/constants.rs	signature	BOOLEAN .. IMPORT as NameRef<static>; private (SURFACE)
-2a207464c	crates/ryo/crates/relations/src/domain/relations/constants.rs	177-178	-	left-behind	to domain/tree
 2a207464c	crates/ryo/crates/relations/src/domain/relations/constants.rs	180-184	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/cells/constants.rs	signature	NO_SPAN: ryo_table::ByteSpan
-2a207464c	crates/ryo/crates/relations/src/domain/relations/constants.rs	186-187	-	left-behind	to domain/tree
 2a207464c	crates/ryo/crates/relations/src/domain/relations/constants.rs	189-190	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/row_writer/constants.rs	signature	UNLOCATED: ReportText<static>
 2a207464c	crates/ryo/crates/relations/src/domain/relations/service.rs	1-33	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/service.rs	rewritten	imports
 2a207464c	crates/ryo/crates/relations/src/domain/relations/service.rs	35-162	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/service.rs	signature	Catalog methods on CatalogService: name, columns (now &static [Column], a private per-item slice, adv), column_name, kind, kinds, relation_of; ALL private
@@ -57,7 +49,6 @@ f4ae3bd802	crates/ryo/crates/relations/src/domain/relations/service.rs	176-191	c
 f4ae3bd802	crates/ryo/crates/relations/src/domain/relations/service.rs	199-210	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/description/service.rs	restored-main	is_declaring(Relation) -> RelationDeclaring, deleted at 070d4a1275 (decision 4); a Description method
 2a207464c	crates/ryo/crates/relations/src/domain/relations/service.rs	183-210	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/service.rs	signature	Catalog::all, relation_named -> RelationLookup, kind_column -> KindColumn, column_named -> ColumnLookup (no Option, 5f)
 2a207464c	crates/ryo/crates/relations/src/domain/relations/service.rs	212-236	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/cells/service.rs	signature	Cells methods on CellsService: node_id, node_file, node_position, diagnostic_id (ChildOrdinal from ryo_tree)
-2a207464c	crates/ryo/crates/relations/src/domain/relations/service.rs	238-239	-	left-behind	to domain/tree as Count
 2a207464c	crates/ryo/crates/relations/src/domain/relations/service.rs	241-249	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/service.rs	signature	Catalog::number_of -> ryo_table::Count; its const form private
 2a207464c	crates/ryo/crates/relations/src/domain/relations/service.rs	251-295	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/cells/service.rs	signature	Cells::to_bits -> CellWord, from_bits(CellKind, CellWord), location(ByteSpan); #[inline], per cell
 2a207464c	crates/ryo/crates/relations/src/domain/relations/service.rs	297-325	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/description/service.rs	signature	Description::vocabulary_of
@@ -72,8 +63,6 @@ f4ae3bd802	crates/ryo/crates/relations/src/domain/relations/service.rs	199-210	c
 2a207464c	crates/ryo/crates/relations/src/domain/terms/types.rs	1-51	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs	path-only	WordBlock, Vocabulary, UnknownReason, UnknownName, ReasonName
 2a207464c	crates/ryo/crates/relations/src/domain/terms/types.rs	53-63	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/terms/interface.rs	path-only	Term, the handle of Terms
 2a207464c	crates/ryo/crates/relations/src/domain/terms/types.rs	65-76	crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs	path-only	Wordness, Symbol (the per-file number, review B2)
-2a207464c	crates/ryo/crates/relations/src/domain/terms/types.rs	78-80	-	left-behind	to domain/tree
-2a207464c	crates/ryo/crates/relations/src/domain/terms/types.rs	82-84	-	left-behind	to domain/table (review B2)
 2a207464c	crates/ryo/crates/relations/src/domain/terms/service.rs		crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/terms/service.rs	signature	TermsService implements Terms: term_symbol, is_term, declared_terms -> impl Iterator<Item = DeclaredTerm>, words_of, owner_of, unknown_symbol (const forms private); term_text + unknown_reason become symbol_meaning(Symbol) -> SymbolMeaning, #[inline] (5f)
 2a207464c	crates/ryo/crates/relations/src/domain/terms/constants.rs		crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/terms/constants.rs	path-only	private term constants (NameText from ryo_table)
 2a207464c	crates/ryo/crates/relations/src/domain/answers/types.rs		crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs	path-only	AbsenceCause
@@ -86,7 +75,7 @@ f4ae3bd802	crates/ryo/crates/relations/src/domain/relations/service.rs	199-210	c
 2a207464c	crates/ryo/crates/relations/src/domain/parameter_kind/types.rs		crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs	path-only	the closed vocabulary parameter_kind
 2a207464c	crates/ryo/crates/relations/src/domain/value_kind/types.rs		crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/terms/types.rs	path-only	the closed vocabulary value_kind
 2a207464c	crates/ryo/crates/relations/src/domain/labels/types.rs		crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/types.rs	path-only	Holds, Folder, NameRef and their impls
-2a207464c	crates/ryo/crates/relations/src/domain/elements/types.rs		-	left-behind	to domain/tree
+2a207464c	crates/ryo/crates/relations/src/domain/elements/types.rs	1-4	-	left-behind	to domain/tree
 2a207464c	crates/ryo/crates/relations/src/domain/kinds/service.rs		-	left-behind	kinds! to outbound/language (decision 5)
 2a207464c	crates/ryo/crates/relations/src/domain/kinds/service_test.rs		-	left-behind	leaves with kinds! (sheet 6)
 2a207464c	crates/ryo/crates/relations/src/domain/relations/fixtures.rs		-	left-behind	its three wrappers (kinds, node_id, to_bits) are Catalog/Cells methods now; the fixtures feature holds row_writer/fixtures.rs instead
@@ -462,3 +451,6 @@ f4ae3bd802	crates/ryo/crates/relations/src/domain/relations/service_test.rs	114-
 2a207464c	crates/ryo/crates/relations/src/domain/mapping_kind.rs		-	left-behind	module file of the nu-hex domain/ folder, replaced by the concept module files (no-hex-folders)
 2a207464c	crates/ryo/crates/relations/src/domain/parameter_kind.rs		-	left-behind	module file of the nu-hex domain/ folder, replaced by the concept module files (no-hex-folders)
 2a207464c	crates/ryo/crates/relations/src/domain/value_kind.rs		-	left-behind	module file of the nu-hex domain/ folder, replaced by the concept module files (no-hex-folders)
+2a207464c	crates/ryo/crates/values/src/domain/hosted.rs		-	left-behind	[CONSIST 28 Nov, coverage] the hosted declaration's identity (`IDENTITY_TAG`, hosted/service.rs:35) and its module and case files: the kind mapping moved (`Catalog::host_cell_kind`, the row for service.rs:6-14); identity of a request is the kept cache's `KeyWriter`
+2a207464c	crates/ryo/crates/values/src/domain/hosted/constants.rs		-	left-behind	[CONSIST 28 Nov, coverage] the hosted declaration's identity (`IDENTITY_TAG`, hosted/service.rs:35) and its module and case files: the kind mapping moved (`Catalog::host_cell_kind`, the row for service.rs:6-14); identity of a request is the kept cache's `KeyWriter`
+2a207464c	crates/ryo/crates/values/src/domain/hosted/service_test.rs		-	left-behind	[CONSIST 28 Nov, coverage] the hosted declaration's identity (`IDENTITY_TAG`, hosted/service.rs:35) and its module and case files: the kind mapping moved (`Catalog::host_cell_kind`, the row for service.rs:6-14); identity of a request is the kept cache's `KeyWriter`

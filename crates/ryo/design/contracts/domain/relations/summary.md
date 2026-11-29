@@ -123,11 +123,13 @@ and the contract's cases (`row_writer/fixtures/contract.rs`) hold every writer, 
    `NO_SYMBOL`, `TextHash`, `Rows` and `RowWriter` here.**
 2. How rows come about (form, extent, size, keys) is catalog knowledge, which a plan needs when rules load.
    **Keep it all here; derive `is_key` from the form, never from `KEYS`** (that would mark 11 shared columns unique).
-3. `capability_relation` and `is_declaring` were deleted at the tip because nothing called them. **Restore both from
+3. One sealed trait plus `all()`, or a second way in for each caller? **Keep the three ways callers use today, written as the contract**; the engine holds `Relation` values resolved once when rules load.
+4. `capability_relation` and `is_declaring` were deleted at the tip because nothing called them. **Restore both from
    main**, with the round-trip test.
+5. Sixteen tree words and macros sat in this crate with no home on any sheet. Made 28 Nov (owner: make it now): **the tree words went to `domain/tree`**, the rest to the sheets their callers name.
 
-(Settled and dropped from this list: the typed cells live here and the tree words went to `tree`, both made 28 Nov; no
-`Option`, owner 28 Nov; the concepts, interfaces and services, domain-interfaces.md section 4.)
+(Settled, not on this list: the typed cells live here, made 28 Nov; no `Option`, owner 28 Nov; the concepts, interfaces
+and services, domain-interfaces.md section 4. The tree words that went to `tree` are decision 5.)
 
 ## Callers to update
 

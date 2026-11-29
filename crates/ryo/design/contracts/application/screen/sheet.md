@@ -444,10 +444,43 @@ rows V3, V17, V33, V52, V58, V79 of tm-violations.md.
   (`ScreenFile`, the value trait execute implements; `Verdict`, `Completeness`, `ProjectionCoverage`, `Facts`, `PositionWords`, `RowsKnown`, `WordScan`, `WordMatch`),
   `screen/use_case_test.rs`, `screen/fixtures/fake.rs` (a small `ScreenFile` for the tests).
 - `src/domain/screening.rs` (mod lines), `screening/interface.rs` (`Screening`) (nu-hex 0.4.0, DOMAIN 28 Nov: concept 0.2.0, PATTERN.md), `screening/service.rs` (+ `service_test.rs`):
-  `ScreeningService` and `impl Screening for ScreeningService`, the pair decisions both use cases call; `screening/types.rs` (`LocationColumn`,
+  `ScreeningService` and `impl Screening for ScreeningService`, the pair decisions both use cases call [changed: CONSIST 28 Nov: the
+  compiler, evaluator and clauses it composes are fourteen crate-private concepts beside it, section 5x]; `screening/types.rs` (`LocationColumn`,
   `LocatedNodes`, `Occupancy`, `Presence`); values `screening/node_set.rs` + `node_set/value.rs` + `node_set/value_test.rs` (`NodeSet`), the same
   for `screen_scratch` (`ScreenScratch`) and `screens` (`Screens`).
 - No error type: neither use case can fail (no `errors.rs`).
+
+### 5x. The screening split into concepts (CONSIST 28 Nov, bead ryo-fmx3.1.13.23.4.111 item b)
+
+The first work order sent about 5,000 tip lines (pair_summary, its nine modules, pair_checks and its two, pair_skip) into
+one `screening/service.rs`, ten times the 400-line budget of `idiomatic.arch/file-length` (max-lines 400, the shared
+rule block). Each part is now a crate-private concept (PATTERN.md: `interface.rs` with one `pub(crate)` trait,
+`service.rs` its implementation, `types.rs`, values in their directories), each file within 400 lines; none is public,
+so api.txt does not change. `screening` stays the orchestration both use cases call and composes the rest:
+```
+src/domain/
+├── screening/        Screening: the pair decisions (pairs.rs 393-426, reader_run.rs 12-42, first.rs 48-50); types: ids, inputs
+├── summarize/        Summarize: Builder's core (pair_summary.rs 240-529); value summary/ (154-239)
+├── atoms/            Atoms: native, base, symbol, literal, matching, regex, number (530-745)
+├── filters/          Filters: same_row, filter, file_test, file_guard, in_branch (746-1055)
+├── selections/       Selections: select, at_distance, ordered (1056-1334)
+├── witness_program/  WitnessProgram: choices .. prepare_roots (1622-1892); the compiler case table
+├── optimize/         Optimize + collections/passes/{compact, groups, paths, patterns, precheck, project, regexes}/item.rs
+├── price/            Price: arrange, omit, Meter (cost.rs 207-323); types (1-107); value schedule_plan/ (108-206)
+├── projections/      Projections: base, fact_projection, group, required_facts (exact.rs 63-314)
+├── predicates/       Predicates: predicate, below, above, select, captured_suffix (315-587)
+├── guards/           Guards: guards, possible_rows, Exclusion (588-712, 1026-1061)
+├── certify/          Certify: prepare (713-1025), composing projections, predicates, guards
+├── evaluate/         Evaluate: the file pass (pair_checks.rs 377-618); types (1-171); collections/domains/{tree, logic,
+│                     axes, rows, text, fact}/item.rs, the six families of nodes_miss's `Domain` arms (669-1162; counts.rs
+│                     with tree, witness.rs with axes)
+├── witness_run/      WitnessRun: SharedAtoms, Program::{selected_columns, evaluate} (1163-1330)
+└── clauses/          Clauses: Clause, Clauses, Skip, values (pair_skip.rs 1-251); values bound_summary/ (252-372), projection/ (373-422)
+```
+`nodes_miss` (pair_checks.rs 654-1162, one 509-line function) is split by its `Domain` arms into the six items of
+`evaluate/collections/domains/`, each under 120 lines, behind one `DomainsItem` dispatch. moves.tsv carries one row per
+part with its line range; tests.tsv sends the content-screen tests to `clauses/service_test.rs`, the witness tests to
+`evaluate/service_test.rs`, the compiler case table to `witness_program/service_test.rs`.
 
 ### 5j. Injection (DI 28 Nov, bead ryo-fmx3.1.13.23.4.114; PATTERN.md rule 3)
 Owner, 28 Nov: dependency injection "makes testing so much easier"; the store must be swappable without contract changes. PATTERN.md rule 3: long-lived collaborators go in at `new` as generic parameters (A), one environment trait once a service holds another crate's service or more than three (B), `dyn` only at a boundary crossed once per call or file (C); per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch; a method takes only the entity; only edges name concrete types. Every changed api.txt line is tagged `[changed: DI 28 Nov: ..]` with its old text.

@@ -78,19 +78,20 @@ call per job (per file at most), and routing the proof of concept through the po
 
 ## Your decisions (my pick in bold)
 
-1. The same 20-line "run these jobs, collect answers in order" helper is written three times today. Should it live
+1. `on_owner` (the SDK's per-round owner thread). Settled by review B5: **dropped**; nothing calls it once lint keeps no live session.
+2. The same 20-line "run these jobs, collect answers in order" helper is written three times today. Should it live
    here, public, as `spread`? **Yes**: one definition, and any change to how jobs are handed out lands in this crate.
-2. Pool sizing (`workers_to_start`) sits in `values`, which is being dissolved, with three types for one worker
+3. Pool sizing (`workers_to_start`) sits in `values`, which is being dissolved, with three types for one worker
    count. **Move it here and fold the three into `WorkerCount`.**
-3. Keep jobs as boxed closures, or make `run` generic for zero indirect calls? A generic `run` stops the SDK holding
+4. Keep jobs as boxed closures, or make `run` generic for zero indirect calls? A generic `run` stops the SDK holding
    one scheduler without a type parameter. **Keep the boxed closures**; the cost measured within noise.
-4. Two other "run these jobs" contracts exist: the benchmark crate's (a thread per task, so waiting tasks can't
+5. Two other "run these jobs" contracts exist: the benchmark crate's (a thread per task, so waiting tasks can't
    deadlock) and the Rust language's private one (a language may only import `language`). **Leave both where they
    are**; they are different contracts, carried by the benchmarks and languages sheets.
-5. The store imports `WorkerCount` from here: one outbound crate importing another, which the plan's import rules
+6. The store imports `WorkerCount` from here: one outbound crate importing another, which the plan's import rules
    don't list. **Allow same-layer imports when there is no loop** (the scheduler imports nothing, so none can
    form); otherwise `WorkerCount` moves to a shared domain crate.
-6. The SDK must hold a scheduler in a struct field, but the factories return an unnameable `impl SchedulerPort`.
+7. The SDK must hold a scheduler in a struct field, but the factories return an unnameable `impl SchedulerPort`.
    **Hold it as `Arc<dyn SchedulerPort>`** (one indirect call per set) rather than making the rayon adapter's type public;
    TM 28 Nov: the blanket `Arc<P>` impl goes (`no-sync-in-public-api`), a holder passes `&*pool` (`spread` takes `?Sized`).
 

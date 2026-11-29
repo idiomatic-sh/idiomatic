@@ -105,17 +105,19 @@ stays a type, never a `dyn` object, so the hot path makes no indirect calls.
 
 1. Should `execute` ask the language for the file itself, or be handed a file the language already opened?
    **It asks**: that keeps "one file" in one crate.
-2. Who gives a file its share of the cross-file data? **`project`, through `ProjectTables` above**, so one crate
+2. No binding when a worker opens: **the prepared rules are frozen and only read**; binding and the reader plan are programs' load, once (perf row 13).
+3. Who gives a file its share of the cross-file data? **`project`, through `ProjectTables` above**, so one crate
    builds that data once.
-3. Findings stay as tables in the worker's memory pool rather than a separate packed format. Made 28 Nov (owner: make it now): **yes.** Measured at
+4. The screen and the steps both fill a file's facts. **Two ports, one cache behind them**, with a test that a relation is filled at most once per file.
+5. Findings stay as tables in the worker's memory pool rather than a separate packed format. Made 28 Nov (owner: make it now): **yes.** Measured at
    the gate: row 18 on dagster, peak and retained answer bytes no worse than build 139 (58,324,039 bytes retained).
-4. Main's per-step counting interface (`ObserverPort`; nothing reads it on the perf branch): **drop the per-step
-   part, keep per-file counts** in `ScanCounters`.
-5. May crates in the same layer import each other when there's no loop (`execute` calls `screen`; `project` reads
+6. May crates in the same layer import each other when there's no loop (`execute` calls `screen`; `project` reads
    `execute`'s output)? **Yes**, written into the plan's import rules.
-6. Running a rule and filling facts both need the worker's memory pool. **One pool, lent back and forth**: two pools
+7. Main's per-step counting interface (`ObserverPort`; nothing reads it on the perf branch): **drop the per-step
+   part, keep per-file counts** in `ScanCounters`.
+8. Running a rule and filling facts both need the worker's memory pool. **One pool, lent back and forth**: two pools
    would split the memory budget.
-7. The scan use case holds the screen and the run as type parameters, against Tastemaker's `use-case-ports` (a use case holds each collaborator as `Arc<dyn ..Port>`). Settled 28 Nov (DI, bead .114): **generic ports, per PATTERN.md** (rule 3: collaborators injected at `new` as generic parameters; this one, holding screen's service, takes one environment `ScanUseCaseImpl<E: ScanEnv>` with the store factory in it). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112), and perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it.
+9. The scan use case holds the screen and the run as type parameters, against Tastemaker's `use-case-ports` (a use case holds each collaborator as `Arc<dyn ..Port>`). Settled 28 Nov (DI, bead .114): **generic ports, per PATTERN.md** (rule 3: collaborators injected at `new` as generic parameters; this one, holding screen's service, takes one environment `ScanUseCaseImpl<E: ScanEnv>` with the store factory in it). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112), and perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it.
 
 ## Callers to update
 

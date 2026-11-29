@@ -119,9 +119,13 @@ No `dyn`, no `Arc`, no port, no factory: callers hold each interface as a type p
 
 ## Your decisions (my pick in bold)
 
-1. `read_root` and "modules already parsed" in the request have no caller today, but they are the room to stop
+1. The older lowering. Settled 28 Nov (domain pattern): **deleted**, as design-ryoql-lowering.md applies it; its computed-column stop and start-up items are plan's.
+2. The validate report and the kind check. Settled 28 Nov: **plan's**; `locate` stays here as `Check::locate`.
+3. Parsing as its own step. Settled 28 Nov: **`Parse` is a concept of its own** (modules once per catalog, rules per call).
+4. `read_root` and "modules already parsed" in the request have no caller today, but they are the room to stop
    re-parsing 410 rule texts at Python start-up (64 ms). **Keep both. And, by your "no optional" rule, not as a field
    that is empty when absent: two calls, `check(query)` and `check_parsed(query, &modules)`.**
+5. Who owns a request's declared inputs. Settled in the review round: **`HostedRelation` is relations'; `BoundObservationInput` and `ObservationName` are this crate's**.
 
 Settled by the design and no longer asked: the older lowering (deleted; its typed checks are plan's), where the validate
 report and kind check go (plan), `Parse` as its own concept, and who owns the request's inputs (applied).

@@ -2,7 +2,7 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 source_rev	source_path	source_lines	destination_path	change	note
 new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/Cargo.toml	rewritten	new manifest: package idiomatic-sh-ryo-describe, library ryo_describe; [dependencies] idiomatic-sh-ryo-{table,relations,operators,language}, thiserror; [dev-dependencies] the same with feature `fixtures`, cucumber and cargo_metadata for tests/bdd.rs (as core's today)
 new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/lib.rs	rewritten	new: `pub mod inbound; pub mod outbound; pub mod domain;` and the flat re-exports of requests, reports, errors and OperatorCatalogPort (5t Files; api.txt)
-2a207464c	crates/ryo/crates/core/src/cases.rs		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/cases.rs	path-only	the shared case runner each crate carries (test-shape, no-vacuous-tests); `#[cfg(test)] mod cases;`
+-	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/cases.rs	path-only	[CONSIST 28 Nov: from 2a207464c:crates/ryo/crates/core/src/cases.rs (moved by inbound/lint); this crate restates or copies it] the shared case runner each crate carries (test-shape, no-vacuous-tests); `#[cfg(test)] mod cases;`
 new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/inbound.rs	rewritten	new module file: `pub mod use_cases;`
 2a207464c	crates/ryo/crates/core/src/inbound/use_cases.rs	3-4,6-7	crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/inbound/use_cases.rs	rewritten	only the four lines `pub mod describe_operator; describe_relation; list_operators; list_relations;` come; lint and validate go to their crates
 2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_relations.rs		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/inbound/use_cases/list_relations.rs	path-only	module file
@@ -37,7 +37,7 @@ new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/inbound.rs	rewrit
 2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/use_case_test.rs		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/inbound/use_cases/describe_operator/use_case_test.rs	signature	restated in its constructor; adds the base_is_refused and every-word round-trip rows (sheet 6, ADV)
 2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/acceptance.feature		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/inbound/use_cases/describe_operator/acceptance.feature	path-only	carried; its literal pin (where it has one) reads the catalog's length (decision 4)
 2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/acceptance.rs		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/inbound/use_cases/describe_operator/acceptance.rs	signature	carried; run by the crate's tests/bdd.rs; builds the use case with the operators adapter
-2a207464c	crates/ryo/crates/core/tests/bdd.rs		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/tests/bdd.rs	rewritten	the crate's own acceptance runner: the four `#[path]` modules and the Behavior world come; nothing else of core's runner
+-	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/tests/bdd.rs	rewritten	[CONSIST 28 Nov: from 2a207464c:crates/ryo/crates/core/tests/bdd.rs (moved by inbound/lint); this crate restates or copies it] the crate's own acceptance runner: the four `#[path]` modules and the Behavior world come; nothing else of core's runner
 new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/outbound.rs	rewritten	new module file: `pub mod operator_catalog;`
 new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/outbound/operator_catalog.rs	rewritten	new module file: interface, factory, adapters, fixtures (cfg fixtures/test)
 new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/outbound/operator_catalog/interface.rs	rewritten	new: pub trait OperatorCatalogPort: Send + Sync { operators, describe, word } per api.txt PORTS (word: DOMAIN 28 Nov)
@@ -61,16 +61,6 @@ new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/domain/descriptio
 new	-		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/domain/description/types.rs	rewritten	new: ColumnWords (owner 28 Nov), OperatorText, LanguageFailure (V11)
 2a207464c	crates/ryo/crates/core/src/domain/relation_lookup/service_test.rs		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/domain/description/service_test.rs	path-only	its 3 rows carried with resolve
 2a207464c	crates/ryo/crates/values/src/domain/descriptions/service_test.rs		crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src/domain/description/service_test.rs	signature	its 3 rows carried with summarize and describe; the closed-words row reads ColumnWords::Closed
-2a207464c	crates/ryo/crates/values/src/domain/descriptions/types.rs	69-122	-	left-behind	operator description types (OperatorName text, Purpose, OptionLine, Example, FieldName, FieldRequirement, OperatorDescription, FieldDescription) go to domain/operators
-2a207464c	crates/ryo/crates/values/src/domain/descriptions/types.rs	124-134	-	left-behind	LanguageName, RelationName, KindWord go to domain/relations
-2a207464c	crates/ryo/crates/values/src/domain/descriptions/types.rs	136-176	-	left-behind	FieldWord, FixedName, KindVocabulary, KindVocabularies: the kind vocabulary of plan and language, not this concept (sheet 4)
-2a207464c	crates/ryo/crates/values/src/domain/descriptions/types.rs	178-199	-	left-behind	the grammar types go to domain/ryoql (decision 3: the grammar stays ryoql's)
-2a207464c	crates/ryo/crates/values/src/domain/descriptions/types.rs	201-214	-	left-behind	StepCount to domain/operators, ValidateReport to inbound/validate
-2a207464c	crates/ryo/crates/values/src/domain/descriptions/types.rs	216-218	-	left-behind	ColumnName goes to domain/table
-2a207464c	crates/ryo/crates/values/src/domain/descriptions/constants.rs		-	left-behind	operator field names (columns, left-on, ...): domain/operators
-2a207464c	crates/ryo/crates/values/src/domain/descriptions.rs		-	left-behind	values' module file; values dissolves
 2a207464c	crates/ryo/crates/core/src/application/metadata.rs		-	left-behind	core's application module for the bridge; goes with kernel_metadata (decision 5)
 2a207464c	crates/ryo/crates/core/src/application/metadata/service_test.rs		-	left-behind	the_decisions_it_hands_out_know_the_operators tests the bridge; restated against OperatorCatalog on the domain/operators work order
 2a207464c	crates/ryo/crates/core/src/domain.rs	4	-	left-behind	`pub(crate) mod relation_lookup;` replaced by src/domain.rs `pub mod description;`
-2a207464c	crates/ryo/crates/execution/src/inbound/use_cases/metadata/interface.rs		-	left-behind	MetadataUseCase { operators, describe }: domain/operators' OperatorCatalog
-2a207464c	crates/ryo/crates/query_language/src/domain/syntax/constants.rs	25-70	-	left-behind	operator_name / operator_named: domain/operators' OperatorCatalog::word and find; this crate calls only word through its port

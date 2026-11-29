@@ -96,9 +96,10 @@ defined here once and re-exported flat at the root, so callers still write `ryo_
 1. Is the tree its own crate? Made 28 Nov (owner: make it now): **yes, `domain/tree`, second in the domain order.**
 2. Where does the concrete tree live? Made 28 Nov (owner: make it now): **here (`FileTree`, `FileTreeWriter`,
    `KindSet`), not in the store**: one layout, no pool; the language no longer imports the store.
-3. The tree words relations held. Made 28 Nov (owner: make it now): **eleven of them, `ChildOrdinal` and `NodeColumn` are here;
+3. Made 28 Nov (owner: make it now): **`TreeRead` and `TreeWrite` stay traits, with `FileTree`/`FileTreeWriter` their one production implementation**: operators and the screen stay generic, their tests hand a small tree, every call static.
+4. The tree words relations held. Made 28 Nov (owner: make it now): **eleven of them, `ChildOrdinal` and `NodeColumn` are here;
    `Half` (half a cell word) goes to `table`.**
-4. `is_token -> bool`, `kind_codes -> &[u16]`, `KIND_LIMIT: usize`, and two calls with no line. Made 28 Nov (owner:
+5. `is_token -> bool`, `kind_codes -> &[u16]`, `KIND_LIMIT: usize`, and two calls with no line. Made 28 Nov (owner:
    make it now): **`form_of -> ElementForm`, `&[KindBits]`, `Count`; `acceptance_of` and `enter_implied_node` added.**
 
 ## Callers to update

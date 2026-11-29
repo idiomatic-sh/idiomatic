@@ -224,6 +224,26 @@ two tree reads that answered `Option` (quoted in 5a) now name their two cases:
   TreeWrite` anywhere; both already have generic methods, so `dyn` would not compile either). `contracts = []`: no other
   crate implements `TreeRead` or `TreeWrite` in production.
 
+### 5x. Locating a place: `Locate` (CONSIST 28 Nov, bead ryo-fmx3.1.13.23.4.111 item e)
+
+Execute locates a finding's line and column while the tree is lent; project locates cross-file rows after the run from
+the bytes each file's visit read (project decision 8). Both need the same byte-to-line code, which at the tip is core's
+`FindingCoordinates` over `domain::finish::{fill_line_starts, place_in}`:
+```
+pub struct FindingCoordinates(LineStarts);  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/lint/coordinates.rs:11
+pub(crate) fn fill_line_starts(source: SourceView<'_>, upto: Offset, starts: &mut LineStarts) {  @2a207464c:crates/ryo/crates/core/src/domain/finish/service.rs:24
+pub(crate) fn place_in(source: SourceView<'_>, starts: &LineStarts, offset: Offset) -> Point {  @2a207464c:crates/ryo/crates/core/src/domain/finish/service.rs:38
+```
+It reads only bytes and an offset, so its home is the lowest crate both callers import: this one (the tree's spans are
+the offsets it places). One concept, `locate/`: `Locate::place_of(&mut self, PlaceBytes, Offset) -> Place` fills the
+line starts on a file's first call and places by binary search and a character count, as today; `next_file` clears
+them and keeps the allocation (one `LocateService` per worker). `Option<(u32, u32)>` becomes `Place::{At { line,
+column }, Missing}` (no Option): the finding's place lint already defined (`ryo_lint::Place`, `Line`, `LineColumn`),
+which moves down here so the concept has one definition; lint and the SDK re-export it under the same names (lint
+now imports `tree`). Core's `FileLine`, `ColumnNumber`, `Point` are those three; `LineStarts` stays private. Sixteen new
+lines on api.txt and six moved from lint, tagged `[.. CONSIST 28 Nov ..]`; no existing line of this listing changes; one
+new outside crate, memchr (as core today), for the line starts.
+
 ### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
 
 No bare primitive, `Option` or `Arc` is in a public line; no signature changed.
@@ -235,7 +255,7 @@ No bare primitive, `Option` or `Arc` is in a public line; no signature changed.
 (PATTERN.md section 2), the module file `<dir>.rs` beside each directory holding only `mod` lines:
 ```
 crates/domain/idiomatic-sh-ryo-tree/src/
-├── lib.rs                        mod tree_read; mod tree_write; the flat `pub use` of the listing's 35 names
+├── lib.rs                        mod tree_read; mod tree_write; mod locate; the flat `pub use` of the listing's 35 names and locate's 7
 ├── tree_read.rs
 ├── tree_read/
 │   ├── interface.rs              pub trait TreeRead (22 reads)
@@ -254,6 +274,12 @@ crates/domain/idiomatic-sh-ryo-tree/src/
 │   └── kinds_present/
 │       ├── value.rs              KindsPresent
 │       └── value_test.rs
+├── locate.rs                     [changed: CONSIST 28 Nov: concept `locate/`, section 5x]
+├── locate/
+│   ├── interface.rs              pub trait Locate { place_of, next_file }
+│   ├── service.rs                LocateService (line starts, filled on the first place of a file); impl Locate
+│   ├── service_test.rs           the tip's finding_columns_count_characters_and_accept_an_eof_span
+│   └── types.rs                  Place, Line, LineColumn (moved from lint), PlaceBytes
 ├── tree_write.rs
 └── tree_write/
     ├── interface.rs              pub trait TreeWrite (12 writes)
@@ -270,7 +296,7 @@ No `inbound/`, `outbound/`, `application/` or `domain/` folder (`no-hex-folders`
 ### 5w. Enum variants listed (ENUMS 28 Nov, bead ryo-fmx3.1.13.23.4.114)
 `ElementOrigin` lists the tip's four variants (2a207464c, relations `src/domain/elements/types.rs:11`): `File`, `Implied`, `Embedded { host: Position }`, `Expansion { call_site: Position, expansion: ExpansionId }`.
 
-**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 171 before, 168 after (165 USE CASES, 3 PORTS, 0 FACTORIES). 3 lines are listed private, each with its reason. USE CASES: `TreeRead` and `TreeWrite` with every type they reach, and the tree values the languages build (`FileTree`, `FileTreeWriter`, `KindSet`). `FileTree::default`, `writer` and `structured_writer`, and `FileTreeWriter::finished`, stay public, because execute opens the writer and a language's walk fills and ends it. Private: `FileTree::kind_codes`, `FileTree::ordinal_of`, `FileTreeWriter::classify_written_fields` (no caller outside).
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 171 before, 168 after (165 USE CASES, 3 PORTS, 0 FACTORIES). 3 lines are listed private, each with its reason. USE CASES: `TreeRead` and `TreeWrite` with every type they reach, and the tree values the languages build (`FileTree`, `FileTreeWriter`, `KindSet`). `FileTree::default`, `writer` and `structured_writer`, and `FileTreeWriter::finished`, stay public, because execute opens the writer and a language's walk fills and ends it. Private: `FileTree::kind_codes`, `FileTree::ordinal_of`, `FileTreeWriter::classify_written_fields` (no caller outside). [changed: CONSIST 28 Nov: now 188 public lines (185 USE CASES, 3 PORTS): the 20 lines of `locate/`, section 5x]
 
 ## 6. Proof it brings
 | Proof | Source | Fate |

@@ -6,7 +6,7 @@ recognises its files, parses them with its parser library, writes the tree, fill
 **Where that code is today.** `crates/ryo/languages/<language>`, nine crates: 165,495 lines with tests, 76,531 without
 (python 26,582, rust 14,882, typescript 11,449, the other six 2,400 to 9,700 each). Each implements the language
 contract three times over: the walk, the project reader, and a `ParseContract` (94 to 142 lines) that only wraps the
-walk again and drifts from it. All nine depend on the whole SDK. 30 files hold only a comment.
+walk again and drifts from it. All nine depend on the whole SDK. 96 files hold only a comment.
 
 ## The public API
 
@@ -98,7 +98,8 @@ Private now: 33 items leave the public surface, among them those this page showe
    nothing builds) and give every language `fixtures::walk()`? **Yes**: one way to link a language.
 3. Bring back what the old-reader removal deleted by mistake: the allocation test and the per-language read bench, in all nine.
    **Yes, re-pointed at the walk as go's already is**, plus python's and typescript's extra bench workloads.
-4. Delete the 30 comment-only files during the move (two are wrongly named as the home of measured gains)? **Yes.**
+4. One dependency: **`ryo_language` re-exports the words a language writes**, so the nine import it alone.
+5. Delete the 96 comment-only files during the move (two are wrongly named as the home of measured gains)? **Yes.**
 
 ## Callers to update
 

@@ -588,6 +588,7 @@ Why: "the edge owned by the sdk composes"; an inbound crate building a domain cr
 existed only because `core` sat between them.
 What we get: this crate builds nothing; a test can hand a fake catalog; each edge writes one more argument.
 **My pick:** `new(catalog: C)` with `C: OperatorCatalog`, as drafted.
+6. Tastemaker's `hex-cohesion` sees two hexes here: the operator pair (over the operators' catalog) and the relation pair (over the language port) share no port, domain concept or service (row V72). The literal fixes are two crates, or a concept both pairs really use. **One crate; give the operator report its output columns as `ColumnDescription` (the type relation columns already use), so all four use cases name the one `description` concept** (needs operators' `OperatorDescription` to list its output columns; a builder checks it). [changed: CONSIST 28 Nov: numbered here so every decision has one number, DECISIONS.md]
 
 ## 11. Not checked
 

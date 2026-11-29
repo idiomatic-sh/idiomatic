@@ -5,8 +5,8 @@ BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/languages/idiomatic-sh-ryo-{python, typescript, rust, go, html, css, markdown, json, toml}   (nine crates, one landing,
        the same landing as outbound/language)
 SHEET: build/ports/stage2/contracts/languages/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
-1. MOVE (moves.tsv, 1,070 rows covering all 10,761 tip files under crates/ryo/languages: 665 path-only, 249 signature, 9 rewritten,
-   19 restored-main, 15 restored-133, 113 left-behind). Rows per language: python 333, rust 151, go 129, typescript 126, toml 73,
+1. MOVE (moves.tsv, 1,085 rows covering all 10,761 tip files under crates/ryo/languages: 674 path-only, 249 signature, 9 rewritten,
+   19 restored-main, 15 restored-133, 119 left-behind). Rows per language: python 333, rust 151, go 129, typescript 126, toml 73,
    markdown 71, json 65, css 62, html 60.
    2a207464c crates/ryo/languages/<lang>/**         -> crates/ryo/crates/languages/idiomatic-sh-ryo-<lang>/**   path-only, except:
      Cargo.toml                                       rewritten: ryo_language alone among Ryo crates (python also drops its unused ryo_relations)
@@ -18,8 +18,9 @@ SHEET: build/ports/stage2/contracts/languages/{sheet.md, api.txt, moves.tsv, tes
      every file that writes `&mut dyn Rows`, names NodeTable/NodeTableBuilder/node_table::, FileWords/facts::text/facts::fixed, an
        Option answer of the author library, or ParseUseCase/parse_engine: signature, with the reason on its row (249 rows)
      src/fixtures/contracts.rs (go, rust, python): fixtures::walk() replaces fixtures::contracts::parse(); python walking.rs, configuration.rs
-     90 comment-only files (python 55, typescript 17, rust 9, toml 7, go 1, json 1)   left-behind (22.4; the sheet counted the 30 non-test
-       husks; the rest are test husks found by this scan)
+     96 comment-only files (python 61, typescript 17, rust 9, toml 7, go 1, json 1)   left-behind (22.4; the sheet counted 30 non-test
+       husks at first; CONSIST 28 Nov: 96 by a scan of every .rs file with no line but comments, less rust's 4 parse fixtures, which
+       are inputs: tests/fixtures/manifests/patched/{app,y}/src/lib.rs, tests/fixtures/suite/valid/{0000_empty,0024_const_item}.rs)
    f4ae3bd802 tests/allocation.rs (all nine), benchmarks/provider/bench.rs (eight; go's is re-pointed), typescript performance/{embedded,
      manifest_reading}   restored-main, restated on the walk (22.3); python's tip fillers and manifest_reading benches built again
    f0219b3b3 syntax adapter tests whose subject still exists: python 7, typescript 2, rust 2 (with its 18 inline scenarios), go 1, toml 3
@@ -52,7 +53,7 @@ SHEET: build/ports/stage2/contracts/languages/{sheet.md, api.txt, moves.tsv, tes
    (relations, links) and ManifestItem (manifests) (V91); item-contract; item-fixtures; absence-cites-the-standard; each crate's own
    tastemaker.toml with no-library-types-at-boundary contracts = ["ryo_language::*"] (tm-entries.md, languages).
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts; L in the nine):
-   for L: cargo public-api -p idiomatic-sh-ryo-$L --features fixtures -sss   concatenated, sorted, equals the public lines of C/languages/api.txt
+   for L in css go html json markdown python rust toml typescript: cargo public-api -p idiomatic-sh-ryo-$L --features fixtures -sss > /tmp/ryo_$L.api; python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_$L /tmp/ryo_$L.api   prints nothing for each (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff)
    for L: cargo test -p idiomatic-sh-ryo-$L --features fixtures             (that language's rows of tests.tsv pass; none ignored)
    for L: cargo test -p idiomatic-sh-ryo-$L --test allocation               (alone in its process)
    for L: cargo bench -p idiomatic-sh-ryo-$L --bench provider --no-run      (python and typescript: their performance workloads too)
@@ -69,5 +70,5 @@ SHEET: build/ports/stage2/contracts/languages/{sheet.md, api.txt, moves.tsv, tes
 BLOCKED ON OWNER: DECISIONS.md 22.1 (all nine on the one contract, ParseContract dropped, same landing as outbound/language)
 BLOCKED ON OWNER: DECISIONS.md 22.2 (walk() off the product surface; fixtures::walk() in every language)
 BLOCKED ON OWNER: DECISIONS.md 22.3 (restore the allocation test and the provider bench in all nine, plus python's and typescript's workloads)
-BLOCKED ON OWNER: DECISIONS.md 22.4 (delete the comment-only files; this scan finds 90, the sheet named 30)
+BLOCKED ON OWNER: DECISIONS.md 22.5 (delete the 96 comment-only files)
 ```

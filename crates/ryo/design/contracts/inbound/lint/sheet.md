@@ -408,7 +408,7 @@ table from the decoded findings.
 |---|---|---|
 | main core: lint 21, open 6, memory 3, row_sink 11 | 41 | `LintUseCase` and `MemoryPort` with its error and factory carried; the rest listed in api.txt `# NO LONGER PUBLIC` |
 | main SDK lint module | 37 | its request and report types carried; `lint`, `lint_with`, `prepare` gone already at the tip |
-| tip core: lint 20, memory 3, row_sink 11 | 34 | the dead family gone; `FindingCoordinates` to execute; row sink to the command line |
+| tip core: lint 20, memory 3, row_sink 11 | 34 | the dead family gone; `FindingCoordinates` to domain/tree (`ryo_tree::Locate`) [changed: CONSIST 28 Nov: one home for locating, shared by execute and project]; row sink to the command line |
 | tip SDK lint module | 38 | 26 types stay here or move to their concepts; 5 `pub mod`, `Linter`, the SDK's composition types stay in the SDK |
 | drafted | 63 items + 55 variants | — |
 
@@ -556,7 +556,7 @@ keys (cache and corpus), row 6's one load (programs), row 53 (cache, and the pla
 | a bench of lint alone | — | none on either side | none proposed: lint's own cost is per call (admission, decoding); the images measure it |
 
 ## 9. Checks
-IMPORTS: table, symbols, relations, operators, ryoql, plan, programs, screen, execute, project, language, corpus, cache, scheduler
+IMPORTS: table, tree, symbols, relations, operators, ryoql, plan, programs, screen, execute, project, language, corpus, cache, scheduler
 CROSSED: per request
 
 - **Directions.** `inbound` may import `application`, `domain` and `outbound`: screen, execute, project are application;
@@ -639,7 +639,7 @@ CROSSED: per request
    designed contract is not dropped for lack of a caller; each needs a home. What we get: `OpenUseCase` folded into lint
    (its catalog check where languages are linked, its budget check in `rows`), its 3 tests and 2 examples restated there;
    `RowSinkPort` to the command line, the one edge that writes rows; `DEFAULT_LIMIT` here as `RowLimit::DEFAULT`, with the
-   table it limits (review B8); `FindingCoordinates` to execute;
+   table it limits (review B8); `FindingCoordinates` to domain/tree as `ryo_tree::Locate` [changed: CONSIST 28 Nov: execute and project both locate, so the code has one home below them];
    core's second family deleted with `core`. **Recommend: as listed; `OpenUseCase` needs your yes because it is a designed
    use case being folded, not moved.**
 6. **The warm-rerun cell (review B6; the owner decides on the measurement).** Example: build 139 answers a Django warm
@@ -650,6 +650,7 @@ CROSSED: per request
    it (on a full scope hit, the cross-file phase is not entered; section 7 row 14). **Review's recommendation, which this
    draft follows: if a cell is worse than build 139, the sheets change, not the bar.** Measured at the gate: Django warm rerun no more than 69.1 ms and one edit no more than 2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, stub-compile.md section 4; 32 ms and 177 ms are the stage-3 bars; corrected 28 Nov, bead .114, as the summary and DECISIONS.md already read) (+0.5%),
    with cache decision 3.
+7. The lint use case keeps its scan, receive and cross-file use cases generic against Tastemaker's `use-case-ports`; every other collaborator is an `Arc<dyn ..Port>`. Settled 28 Nov (DI, bead .114): **generic ports, per PATTERN.md** (rule 3, form B: one environment `LintUseCaseImpl<E: LintEnv>`; the store opener `St` goes, since the factory is injected into scan and cross-file). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112); perf row 39 (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it. [changed: CONSIST 28 Nov: numbered here so every decision has one number, DECISIONS.md]
 
 ## 11. Not checked
 

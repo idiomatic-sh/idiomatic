@@ -112,11 +112,14 @@ columns, once, beside the step), `Passes` (pushdown and axis marks), `KindCheck`
 
 1. Who decides which steps run per file and what crosses? **The plan decides it when rules load, with operators telling
    it a step's output columns without running it.** The biggest memory gain on record (dagster 1,245 → 477 MiB) rests on this.
-2. Who builds the `query validate` report? **`plan` answers only steps, headings or the refusal; the validate command
+2. Who owns the step type? **Operators own `OperatorCall` and its arguments; plan owns `Plan`, `PlannedRule`, `Cut`, and reads a written call's arguments itself** (design-ryoql-lowering.md decision C).
+3. Who builds the `query validate` report? **`plan` answers only steps, headings or the refusal; the validate command
    assembles the report.**
-3. Which old tests come back? **Main's 20 kind-check rows and 8 cut rows, restated, plus a new test of the cut; main's
+4. One plan for the whole pack downstream. Settled by review B4: **one pack plan**; no per-rule subset is offered.
+5. Which old tests come back? **Main's 20 kind-check rows and 8 cut rows, restated, plus a new test of the cut; main's
    tests of its deleted optimizer are recorded as not carried.**
-4. The computed-column stop (design-ryoql-lowering.md A): **type computed columns and keep checking**; up to 694 mutant
+6. Where the cut's operator knowledge lives. Made 28 Nov (owner: make it now): **plan matches the typed operator calls it needs** (select, axis, antijoin, the joins); no per-call read is added to operators.
+7. The computed-column stop (design-ryoql-lowering.md A): **type computed columns and keep checking**; up to 694 mutant
    oracle rows change from accepted to refused.
 
 ## Callers to update

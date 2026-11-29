@@ -2,8 +2,8 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-project   (package idiomatic-sh-ryo-project, library ryo_project;
-       BLOCKED ON OWNER 11.1: renamed idiomatic-sh-ryo-cross_file / ryo_cross_file, every path below with it, if the owner takes the pick)
-1. MOVE (moves.tsv, 86 rows: 2 path-only, 1 signature, 47 rewritten, 4 restored-main, 6 restored-133, 26 left-behind)
+       BLOCKED ON OWNER: DECISIONS.md 11.1: renamed idiomatic-sh-ryo-cross_file / ryo_cross_file, every path below with it, if the owner takes the pick)
+1. MOVE (moves.tsv, 74 rows: 2 path-only, 1 signature, 48 rewritten, 4 restored-main, 6 restored-133, 13 left-behind)
    2a207464c  check_session/project.rs:52-121 (layout)          -> src/inbound/use_cases/project_population/use_case.rs   rewritten
    f0219b3b3  engine/src/inbound/use_cases/project/{interface,use_case,errors,acceptance.feature,acceptance,use_case_test}.rs
                                                                 -> src/inbound/use_cases/cross_file/ same names           restored-133
@@ -19,18 +19,18 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-project   (package idiomat
                                                                 -> src/domain/carry/service.rs                            rewritten/restored-main
    2a207464c  frontier.rs:186-289, 301-303, 437-447, project.rs:290-299 -> src/domain/carry/{types.rs, handover/value.rs}  rewritten
    2a207464c  project_test.rs, readers.rs:210-248               -> value_test.rs / service_test.rs beside them            path-only
-   LEFT BEHIND project.rs:283-341, 583-648 (Authority, Environment, std::fs)       outbound/corpus (decision 11.3)
-               frontier.rs:266-273, stored_block.rs (restore, stored blocks)       nothing carried crosses the cache (decision 11.2)
+   LEFT BEHIND project.rs:283-341, 583-648 (Authority, Environment, std::fs)       outbound/corpus (decision 11.4)
+               frontier.rs:266-273, stored_block.rs (restore, stored blocks)       nothing carried crosses the cache (decision 11.3)
                finish/population.rs (Words, blocks, pieces, carried schemas), closed_workers.rs:141-187   outbound/store (pack, lend, packed table)
-               finish/session/reuse.rs                                             not carried (decision 11.8, made)
+               finish/session/reuse.rs                                             not carried (decision 11.9, made)
                finish/subject_scope.rs, partition.rs, session/demand.rs            domain/plan at load, operators' SubjectScope
                frontier.rs:1-185                                                   application/execute (what a file carries)
                jobs.rs; replay/batch.rs:280-350                                    outbound/scheduler; inbound/lint (population per (root, authority, inventory))
                main's facts port, project_phase, observation_stage, core CrossFile replaced by the three use cases
 2. BUILD TO api.txt (46 public lines: 36 USE CASES, 0 PORTS, 10 FACTORIES; 0 listed private). The built crate's
    generated listing must equal the three sections of api.txt with the tags removed.
-3. MAY IMPORT: table, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus (exactly
-   these 10; `corpus` only for `FileVersion`, `plan` only where `Programs` hands plan types). Outside: rustc-hash. Dev:
+3. MAY IMPORT: table, tree (`Locate` only), symbols, relations, operators, plan, programs, execute, language, scheduler, corpus (exactly
+   these 11; `corpus` only for `FileVersion`, `plan` only where `Programs` hands plan types). Outside: rustc-hash. Dev:
    idiomatic-sh-ryo-table with features ["fixtures"], idiomatic-sh-ryo-scheduler's fixture. No store, no cache, no tree,
    no screen, no rayon, no serde.
 4. TESTS (tests.tsv, 81 rows): 70 restated (35 of main's project-phase boundary suite by group, the 11 cutting/rewrites/
@@ -44,7 +44,7 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-project   (package idiomat
    lent once per job, released after the last reader in any request inside the run; one population per project per
    call; equal hand-overs held once; cross-file jobs through `SchedulerPort::run` only for a large cohort; no carried
    row in the cache. Gate cells against build 139 in the same run: dagster peak and CPU (row 7: 477.0 MiB, 22.12 CPU-s
-   at the time) and row 23's peak no more than +0.5%; decision 11.5 measured: Django warm rerun no more than 69.1 ms
+   at the time) and row 23's peak no more than +0.5%; decision 11.6 measured: Django warm rerun no more than 69.1 ms
    and one edit no more than 2,481 ms CPU (window-warm.py), with the cache's decision 3; G1 exclusive Ir of
    `ryo_project::` no more than +0.2% on fastapi, dagster, hono, ripgrep, root; G2 peak no more than +0.5%; G3
    allocator calls no more than +0.5%; G4 0 test-only symbols. The `project=` column of `CHECK_SESSION` keeps its
@@ -55,7 +55,7 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-project   (package idiomat
    factory as the one generic) and no-public-options 0.3.0 (section 4); nu-hex 0.4.0 with concept 0.2.1
    (`domain/population`, `domain/carry`).
 7. DONE WHEN:
-   diff <(cargo public-api -p idiomatic-sh-ryo-project -ss | sort) <(awk '/^# USE CASES/,/^# NO LONGER PUBLIC/' /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/application/project/api.txt | grep -v '^#' | grep . | sed -E 's/  \[[^]]*\].*$//' | sort)   prints nothing
+   cargo public-api -p idiomatic-sh-ryo-project -sss > /tmp/ryo_project.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_project /tmp/ryo_project.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo tree -p idiomatic-sh-ryo-project -e normal --depth 1 --prefix none | sort -u   lists exactly the 10 crates of 3 and rustc-hash
    cargo test -p idiomatic-sh-ryo-project   passes, no test ignored, the 8 compile_fail doctests included
    cargo test -p idiomatic-sh-ryo-project -- --list > /tmp/project-tests.txt; tail -n +3 tests.tsv | cut -f3 | grep -v -E '^(Scenario|compile_fail)' | sed 's/.*:://' | sort -u | while read t; do grep -q "$t: test" /tmp/project-tests.txt || echo "MISSING $t"; done   prints nothing
@@ -67,10 +67,10 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-project   (package idiomat
 8. DO NOT: add a public item or change a line of api.txt; read the disk or build an `Environment`; keep or restore a
    carried row through the cache; spread jobs with rayon; copy a carried cell outside the store (pack and lend only);
    carry `Reuse`; decide what a file carries (execute's); compute the cut (plan's); remove a contract.
-BLOCKED ON OWNER: 11.1 (the package name: project, or cross_file with the trait already `CrossFileUseCase`)
-BLOCKED ON OWNER: 11.2 (no carried row crosses the cache; on a full scope hit the phase is not entered; built as picked)
-BLOCKED ON OWNER: 11.3 (`Environment` and `Authority` move to outbound/corpus; built as picked: only `&(dyn FileProject + Sync)` here)
-BLOCKED ON OWNER: 11.4 (the budget guard is restored as `CrossFileRun.budget`; an over-budget rule and a withheld input need two `FileRefusal` variants execute's api.txt does not list (R1): until then the three budget tests, the frontiers test and the two refusal_order/frontiers tests cannot be restated)
-BLOCKED ON OWNER: 11.6 (same-layer imports when acyclic: this crate imports application/execute; built as picked)
-BLOCKED ON OWNER: 11.7 (`cross_file` locates its rows from `RequestFile::Read` bytes; where the locate code shared with execute lives is not named, and execute's api.txt lists no locate item: build no shared locate until the owner names its home)
+BLOCKED ON OWNER: DECISIONS.md 11.1 (the package name: project, or cross_file with the trait already `CrossFileUseCase`)
+BLOCKED ON OWNER: DECISIONS.md 11.3 (no carried row crosses the cache; on a full scope hit the phase is not entered; built as picked)
+BLOCKED ON OWNER: DECISIONS.md 11.4 (`Environment` and `Authority` move to outbound/corpus; built as picked: only `&(dyn FileProject + Sync)` here)
+BLOCKED ON OWNER: DECISIONS.md 11.5 (the budget guard is restored as `CrossFileRun.budget`, built as picked; an over-budget rule answers `RuleAnswer::Refused(FileRefusal::OverBudget)` and a withheld input `FileRefusal::InputWithheld { file }`, both on execute's api.txt since CONSIST 28 Nov (R1); the three budget tests, the frontiers test and the two refusal_order/frontiers tests are restated against them)
+BLOCKED ON OWNER: DECISIONS.md 11.7 (same-layer imports when acyclic: this crate imports application/execute; built as picked)
+BLOCKED ON OWNER: DECISIONS.md 11.8 (`cross_file` locates its rows from `RequestFile::Read` bytes; the locate code shared with execute is `ryo_tree::Locate`, CONSIST 28 Nov: call `LocateService::place_of` per row, `next_file` between files; write no locate code here)
 ```

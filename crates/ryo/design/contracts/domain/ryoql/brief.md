@@ -4,7 +4,7 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-ryoql
 SHEET: build/ports/stage2/contracts/domain/ryoql/{sheet.md, api.txt, moves.tsv, tests.tsv}; design-ryoql-lowering.md  (evidence repository; C below)
-1. MOVE (moves.tsv, 243 rows: 70 rewritten, 20 signature, 28 path-only, 123 left-behind; 16 rows are new files)
+1. MOVE (moves.tsv, 240 rows: 72 rewritten, 20 signature, 30 path-only, 118 left-behind; 16 rows are new files)
    2a207464c  crates/ryo/crates/query_language/src/outbound/syntax/{interface, errors}.rs, adapters/winnow/{adapter, adapter_test,
               constants}.rs, fixtures/{contract, fake, fake_test}.rs  -> src/syntax/{interface, errors, service, service_test, constants}.rs,
                                                                           syntax/fixtures.rs, syntax/fixtures/contract.rs   signature / rewritten / path-only
@@ -60,7 +60,7 @@ SHEET: build/ports/stage2/contracts/domain/ryoql/{sheet.md, api.txt, moves.tsv, 
    service.rs), no-cell-copies, crate-layers (ryoql above operators, below plan). The asymptote lock entries keyed
    crates/query_language/** are re-keyed to the new path (sheet 8).
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
-   cargo public-api -p idiomatic-sh-ryo-ryoql -sss | sort | diff - <(sed '/^# NO LONGER PUBLIC/q' C/domain/ryoql/api.txt | grep -E '^(pub|impl) ' | sed 's/  \[.*$//' | sort)    prints nothing
+   cargo public-api -p idiomatic-sh-ryo-ryoql -sss > /tmp/ryo_ryoql.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_ryoql /tmp/ryo_ryoql.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo test -p idiomatic-sh-ryo-ryoql --features fixtures    (the rows of tests.tsv whose destination is in this crate pass, by name; none ignored)
    cargo tree -p idiomatic-sh-ryo-ryoql --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u    prints exactly operators, relations, ryoql, table
    git grep -n -E 'lower_with_observations|LoweringError|Checked::|Deferred|lowering_builder|keeper::|CatalogPort|winnow\(\)' -- crates/ryo    prints nothing
@@ -71,9 +71,9 @@ SHEET: build/ports/stage2/contracts/domain/ryoql/{sheet.md, api.txt, moves.tsv, 
 8. DO NOT: keep or re-add any part of the older lowering; add a public item that is not in api.txt; parse in a domain crate other than
    through Syntax; call a factory; import plan, language, matching or values; hold Syntax or Catalog as `dyn`; change a refusal's text.
 
-BLOCKED ON OWNER: DECISIONS.md 6.1 (read_root and the request's parsed modules kept as two calls, check(query) and
+BLOCKED ON OWNER: DECISIONS.md 6.4 (read_root and the request's parsed modules kept as two calls, check(query) and
 check_parsed(query, &modules), not as an optional field; api.txt lists the current `check` only, so the second call is added
 when the owner says yes)
 Not blocking: ryoql sheet decisions 1 (older lowering deleted), 2 (report and kind check to plan), 3 (Parse its own concept) and 5
-(the request's inputs) are settled; design-ryoql-lowering.md's A and D are plan's (DECISIONS.md 7.4; plan's start-up gate).
+(the request's inputs) are settled; design-ryoql-lowering.md's A and D are plan's (DECISIONS.md 7.7; plan's start-up gate).
 ```

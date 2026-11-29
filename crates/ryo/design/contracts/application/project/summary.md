@@ -99,19 +99,20 @@ impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) 
 
 1. The language contract already has a `ProjectUseCase` (a language reading its manifests). **Rename this crate
    `cross_file`**; its trait is already `CrossFileUseCase`.
-2. Carried rows are never kept between runs; on an unchanged rerun the last cross-file answers are replayed and this
+2. How a carried table crosses workers. **A finished table frozen read-only, which any worker reads with no copy**; no spill adapter is built (store decision 3).
+3. Carried rows are never kept between runs; on an unchanged rerun the last cross-file answers are replayed and this
    phase is not entered. **Yes, as reworded.** Measured at the gate (decision 5).
-3. The disk lookups for the project (today's `Environment`, `Authority`) **move to the corpus crate**, offered as the
+4. The disk lookups for the project (today's `Environment`, `Authority`) **move to the corpus crate**, offered as the
    language's `FileProject`; this crate and execute see only that.
-4. Main's per-rule memory budget guard has no caller at the tip. **Restore it** as `CrossFileRun.budget`; a refused rule
+5. Main's per-rule memory budget guard has no caller at the tip. **Restore it** as `CrossFileRun.budget`; a refused rule
    answers "over budget".
-5. The warm and one-edit runs. Measured at the gate: **Django warm rerun no more than 69.1 ms and one edit no more than
+6. The warm and one-edit runs. Measured at the gate: **Django warm rerun no more than 69.1 ms and one edit no more than
    2,481 ms against build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md), +0.5%** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars), this sheet and the cache's together.
-6. `project` imports `execute`, a crate in the same layer. **Allow same-layer imports when there is no loop**, written
+7. `project` imports `execute`, a crate in the same layer. **Allow same-layer imports when there is no loop**, written
    into the plan.
-7. Who works out a cross-file finding's line and column? **`run` does**, from the bytes each file was read with, using
+8. Who works out a cross-file finding's line and column? **`run` does**, from the bytes each file was read with, using
    locate code shared with execute.
-8. The tip's reuse of one rule's intermediate result in another (no measured gain of its own): Made 28 Nov (owner:
+9. The tip's reuse of one rule's intermediate result in another (no measured gain of its own): Made 28 Nov (owner:
    make it now): **not carried**; no listing has a line for it.
 
 ## Callers to update

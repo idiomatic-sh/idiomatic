@@ -4,7 +4,7 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
-1. MOVE (moves.tsv, 45 rows: 9 path-only, 3 signature, 15 rewritten, 4 restored-main, 5 from claude/spike-table-port, 9 left behind)
+1. MOVE (moves.tsv, 48 rows: 9 path-only, 3 signature, 15 rewritten, 4 restored-main, 5 from claude/spike-table-port, 12 left behind)
    d98af47df8 .../executor/src/finish/table_port.rs 25-77 (variant C)   -> src/tables/interface.rs          from-branch: TablePort -> Tables, Column -> Cursor,
                                                                                                              column_into gone, Writer + TableFill, Packed/pack/lend, TableFill { take, column }
    d98af47df8 table_port.rs RowNumber, ColumnName, Shape                 -> src/tables/types.rs, src/tables/shape/value.rs
@@ -36,7 +36,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
    workspace rules no-default-trait-methods (includes table), static-domain-interfaces (dyn-allowed ryo_table::TableFill),
    test-only-features (idiomatic-sh-ryo-table/fixtures). no-cell-copies excludes this crate.
 7. DONE WHEN:
-   cargo public-api -p idiomatic-sh-ryo-table -sss | diff - <(awk '/^# NO LONGER PUBLIC/{exit} /^(pub|impl|macro)/' $SHEETS/domain/table/api.txt | sed 's/  \[.*$//' | sort)   prints nothing
+   cargo public-api -p idiomatic-sh-ryo-table -sss > /tmp/ryo_table.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_table /tmp/ryo_table.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo nextest run -p idiomatic-sh-ryo-table --features fixtures   passes
    cargo test --doc -p idiomatic-sh-ryo-table --features fixtures   passes (the compile_fail doctests included)
    tail -n +3 $SHEETS/domain/table/tests.tsv | awk -F'\t' '$4 ~ /idiomatic-sh-ryo-table/ {print $3}' | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-table || echo "MISSING $n"; done   prints nothing
@@ -50,8 +50,8 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
    From<ColumnNumber> for usize (not on api.txt); copy a column out of the store anywhere (no column_into, no owned cell list
    outside the fill); make any trait dyn-callable beyond TableFill; put a pool, a layout or Vec<Vec<..>> in this crate;
    enable `fixtures` outside [dev-dependencies]; remove a contract.
-BLOCKED ON OWNER: table decision 1 (logical words only, no layout in the interface; DECISIONS.md 1)
-BLOCKED ON OWNER: table decision 2 (table is its own crate in domain; DECISIONS.md 2)
+BLOCKED ON OWNER: DECISIONS.md 1.1 (logical words only, no layout in the interface)
+BLOCKED ON OWNER: DECISIONS.md 1.2 (table is its own crate in domain)
 ```
 
 `$SHEETS` is `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts`. Paths in moves.tsv are in

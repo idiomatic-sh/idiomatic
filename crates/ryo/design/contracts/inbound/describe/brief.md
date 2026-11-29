@@ -4,7 +4,7 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/inbound/idiomatic-sh-ryo-describe
-1. MOVE (moves.tsv, 74 rows: 19 path-only, 16 signature, 26 rewritten (17 new files), 13 left-behind)
+1. MOVE (moves.tsv, 64 rows: 19 path-only, 16 signature, 26 rewritten (17 new files), 3 left-behind)
    2a207464c  crates/ryo/crates/core/src/inbound/use_cases/{list_relations,describe_relation,list_operators,describe_operator}/**  -> src/inbound/use_cases/<same>/**   path-only (module, interface, feature), signature (types, errors, relation use cases), rewritten (operator use cases: no kernel_metadata)
    2a207464c  core/src/cases.rs -> src/cases.rs path-only; core/tests/bdd.rs -> tests/bdd.rs (the four modules only) rewritten
    2a207464c  core/src/domain/relation_lookup/**, values/src/domain/descriptions/{service.rs, service_test.rs, types.rs:6-67}, list_operators/types.rs:12-19  -> src/domain/description/{service,service_test,types}.rs   rewritten / signature (ColumnWords, RelationReadability::DoesNotRead)
@@ -17,17 +17,17 @@ CRATE: crates/ryo/crates/inbound/idiomatic-sh-ryo-describe
 5. PERF TO HOLD: none of its own (no perf-gains.tsv row; no benchmark calls it, sheet 8). Gate cells: G1 `ryo_describe::` instructions no more than +0.2% (it is off the lint path, so 0 on every gate workload) and G3 +0.5%.
 6. TASTEMAKER (tm-entries.md, inbound/describe): crate-describe, nu-hex-describe, internal-package-allowlist on crates/inbound/idiomatic-sh-ryo-describe/Cargo.toml (table, relations, operators, language).
 7. DONE WHEN:
-   cargo public-api -p idiomatic-sh-ryo-describe -ss | diff - <(awk '/^# NO LONGER PUBLIC/{exit} /^(pub|impl) /{sub(/  (\[|--).*/,""); print}' $CONTRACTS/inbound/describe/api.txt | sort)   prints nothing
+   cargo public-api -p idiomatic-sh-ryo-describe -sss > /tmp/ryo_describe.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_describe /tmp/ryo_describe.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo test -p idiomatic-sh-ryo-describe --features fixtures   passes the 29 tests and scenario outlines of tests.tsv, by name
    cargo tree -p idiomatic-sh-ryo-describe -e normal --depth 1 --prefix none   lists exactly the four crates of 3 and thiserror
    (cd crates/ryo && ../../target/release/tm check)   exits 0 with no finding under crates/inbound/idiomatic-sh-ryo-describe
    git grep -nE '\b(80|34)\b' -- crates/ryo/crates/inbound/idiomatic-sh-ryo-describe/src   prints no catalog-size literal
    git grep -n 'kernel_metadata\|ryo_core\|ryo_values\|ryo_execution' -- crates/ryo/crates/inbound/idiomatic-sh-ryo-describe   prints nothing
 8. DO NOT: add a public item or a file not on the sheet; build an OperatorCatalogService or a Languages inside the crate (the edge hands them in); re-offer the grammar; change the four traits; skip or ignore a test.
-BLOCKED ON OWNER: describe decision 3 (DECISIONS.md 19.1: the grammar stays in ryoql; the SDK composes it)
-BLOCKED ON OWNER: describe decision 4 (DECISIONS.md 19.2: pin each count once where the list is defined; this crate asserts the catalogs' own lengths)
-BLOCKED ON OWNER: describe decision 5 (DECISIONS.md 19.3: the operator pair is handed the catalog, new(catalog))
-BLOCKED ON OWNER: describe hex-cohesion (DECISIONS.md 19.4, tm row V72: one crate, all four use cases name the one `description` concept)
+BLOCKED ON OWNER: DECISIONS.md 19.3 (the grammar stays in ryoql; the SDK composes it)
+BLOCKED ON OWNER: DECISIONS.md 19.4 (pin each count once where the list is defined; this crate asserts the catalogs' own lengths)
+BLOCKED ON OWNER: DECISIONS.md 19.5 (the operator pair is handed the catalog, new(catalog))
+BLOCKED ON OWNER: DECISIONS.md 19.6 (tm row V72: one crate, all four use cases name the one `description` concept)
 ```
 
 $CONTRACTS = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts. Moves and tests are written to the recommendations; decisions 1 and 2 are settled by the review (sheet section 10).

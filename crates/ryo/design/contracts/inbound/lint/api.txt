@@ -87,9 +87,7 @@ pub enum ryo_lint::Cell::File(ryo_language::FilePath)  [changed: as `CorpusListi
 pub enum ryo_lint::Cell::Number(ryo_lint::HostNumber)  [perf]
 pub enum ryo_lint::Cell::Span(ryo_table::ByteSpan)  [changed: the relations `Span` the SDK names is the table's `ByteSpan` (table sheet); UNPROVEN (names ryo_table)]
 pub enum ryo_lint::Cell::Text(ryo_lint::HostText)  [perf]
-pub enum ryo_lint::Place  [perf]
-pub enum ryo_lint::Place::At { line: ryo_lint::Line, column: ryo_lint::LineColumn }  [changed: the field's type renamed with `LineColumn`]
-pub enum ryo_lint::Place::Missing  [perf]
+pub use ryo_tree::Place  [changed: CONSIST 28 Nov (item e): defined once in domain/tree with the locate code (`ryo_tree::Place`), re-exported here so `ryo_lint::Place` and the SDK's `ryo::linter::Place` keep their names; was `pub enum ryo_lint::Place` [perf] with `At { line, column }` and `Missing`]
 pub enum ryo_lint::SkipReason  [perf]
 pub enum ryo_lint::SkipReason::SyntaxRejected  [perf]
 pub enum ryo_lint::Slot  [perf]
@@ -98,14 +96,14 @@ pub enum ryo_lint::Slot::Nothing  [perf]
 pub enum ryo_lint::Unreadable  [perf]
 pub enum ryo_lint::Unreadable::Failed(ryo_lint::ReadFailure)  [perf]
 pub enum ryo_lint::Unreadable::NoLanguage  [perf]
-pub struct ryo_lint::LineColumn(pub u32)  [changed: the SDK's `Column` (a character of a line, from one), renamed: relations already defines `Column`]
+pub use ryo_tree::LineColumn  [changed: CONSIST 28 Nov: defined in domain/tree, re-exported; was `pub struct ryo_lint::LineColumn(pub u32)`, the SDK's `Column` renamed]
 pub struct ryo_lint::Finding { pub rule: ryo_plan::RuleId, pub subject: ryo_lint::Slot, pub key: ryo_lint::FindingKey, pub place: ryo_lint::Place, pub columns: Vec<ryo_lint::FindingColumn> }  [changed: the tip SDK's `Finding` (non-exhaustive), the rule plan's `RuleId`]
 pub struct ryo_lint::FindingColumn { pub name: ryo_table::ColumnName, pub value: ryo_lint::Slot }  [changed: the SDK relation's `ColumnName` is the table's; UNPROVEN (names ryo_table)]
 pub struct ryo_lint::FindingKey(pub Vec<ryo_lint::Slot>)  [perf]
 pub struct ryo_lint::Heading(pub Box<str>)  [changed: the tip SDK's `query::Heading`, moved here: a column name of `query run`'s table (the rules' emitted columns, each once, then `line` and `column`; `rule` first when there are several queries); the SDK re-exports it (review B8)]
 pub struct ryo_lint::HostNumber(pub i64)  [perf]
 pub struct ryo_lint::HostText(pub Box<str>)  [perf]
-pub struct ryo_lint::Line(pub u32)  [perf]
+pub use ryo_tree::Line  [changed: CONSIST 28 Nov: defined in domain/tree, re-exported; was `pub struct ryo_lint::Line(pub u32)` [perf]]
 pub struct ryo_lint::LintReport { pub findings: Vec<ryo_lint::Finding>, pub unread: Vec<ryo_lint::Unread>, pub unknowns: Vec<ryo_lint::Unknown>, pub skipped: Vec<ryo_lint::Skipped> }  [changed: the tip SDK's `LintReport` without its crate-private `rows_total` (it is `RowsReport::total`); main core's `LintReport { dependencies, unread, unknowns, skipped, features, work, handovers }` goes]
 pub struct ryo_lint::Message(pub Box<str>)  [perf]
 pub struct ryo_lint::ReadFailure(pub Box<str>)  [perf]
@@ -235,7 +233,7 @@ pub fn ryo::linter::Linter::prepare(&self, &BTreeMap<RuleId, Rule>, &[HostRelati
 pub trait ryo_core::inbound::use_cases::lint::interface::LintUseCase  -- no implementor at the tip; becomes `ryo_lint::LintUseCase` (kept, changed)
 pub struct ryo_core::inbound::use_cases::lint::types::{LintRequest, Rule, RuleParameter, ParameterTable, ParameterCell, LintReport, ProjectDependency, RuleWork, StepFed, FeatureFed, Notice} / pub enum {SourceProvider, ParameterValue, ProjectDependencyState, ProviderFault}  -- dead family; read only by the command line's `remedy.rs` and replay test fixtures
 pub enum ryo_core::inbound::use_cases::lint::errors::LintError  -- same
-pub struct ryo_core::inbound::use_cases::lint::coordinates::FindingCoordinates (+ at)  -- locating rows while the tree is lent: application/execute (its sheet 11, "line and column location")
+pub struct ryo_core::inbound::use_cases::lint::coordinates::FindingCoordinates (+ at)  -- [changed: CONSIST 28 Nov: one home] `ryo_tree::Locate` / `LocateService` (domain/tree, concept `locate/`), called by execute (rows located while the tree is lent) and project (cross-file rows)
 pub mod ryo::linter::lint::{entry, executor, session, errors, types}  -- the five public modules of the SDK's lint resource; their items are re-exported flat today
 pub struct ryo::linter::Linter(LinterLintEngine)  -- stays in the SDK edge, over `LintUseCaseImpl` (sdk sheet)
 pub struct ryo::linter::{Workers, WorkerPool} / pub enum ryo::linter::Cache  -- the edge's composition choices (sdk sheet)

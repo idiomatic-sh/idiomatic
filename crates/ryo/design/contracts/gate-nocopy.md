@@ -36,8 +36,13 @@ Build 139: `$REFERENCE_IMAGES` (`/workspaces/ryo-reference-images/2a207464c`, re
    `std` (PM decision, 28 Nov; gate-repair.md, "gate-nocopy scripts").
    Every run is pinned to one CPU set, `gate-paths.conf` `PRICE_CPUS` (default `4-9`, the 6 CPUs of the table spike's traces), and records
    it as `<arm>/cpus`. Build 139 sizes its plan work by the CPUs it may use: 6 against 10 CPUs is +14% instructions. `price-root-split.py`
-   (both modes) and `price-malloc-calls.py` refuse (exit 3) a pair whose recorded sets differ or are not recorded (PM decision, 28 Nov;
+   (both modes) and `price-malloc-calls.py` refuse (exit 1, before comparing) a pair whose recorded sets differ or are not recorded (PM decision, 28 Nov;
    plant: `ports/gate-plants/plant-7-nocopy.sh` c).
+   Each arm is run `PRICE_PASSES` times (`gate-paths.conf`, default 3; PM decision, 29 Nov): pass 1 in `<arm>/`, pass n in
+   `<arm>/pass-<n>/`, the arms run A B, B A, A B (old first in odd passes, entry first in even ones, against an order effect;
+   each pass records its place as `<pass>/order`). Steps 3, 4 and G3 compare the **median of the passes per arm**, per crate,
+   for the total and for allocator calls. An arm with another number of passes, or any pass on another CPU set, is refused (plant-7
+   c, d). The rows of step 2 read pass 1. Two single passes of build 139 spread 0.109% in total, half the bar.
 2. Split: `MECH_PROJECT=<project> OUT_NAME=NOCOPY-SPLIT.md python3 one-engine/scripts/price-root-split.py <tag>`, with
    `one-engine/scripts/crate-map.tsv` (default `PRICE_CRATE_MAP`). It assigns each function of both arms to a row, and build
    139's library names also match their new ones (gate-repair.md section 6).

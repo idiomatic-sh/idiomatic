@@ -4,7 +4,7 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-scheduler
 SHEET: build/ports/stage2/contracts/outbound/scheduler/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
-1. MOVE (moves.tsv, 42 rows: 7 path-only, 7 signature, 11 rewritten, 5 restored-main, 3 from-branch, 9 left-behind)
+1. MOVE (moves.tsv, 49 rows: 7 path-only, 7 signature, 11 rewritten, 5 restored-main, 3 from-branch, 16 left-behind)
    2a207464c  crates/ryo/crates/core/src/outbound/scheduler/{scheduler.rs, types.rs, errors.rs, adapters/rayon.rs}
                                                                        -> src/outbound/scheduler/ same names   path-only (errors: signature, reason: SchedulerFailure)
    f4ae3bd802 .../scheduler/{interface.rs, factory.rs}                  -> same place                           restored-main (no on_owner; sequential back)
@@ -33,7 +33,7 @@ SHEET: build/ports/stage2/contracts/outbound/scheduler/{sheet.md, api.txt, moves
 6. TASTEMAKER: crate-scheduler, nu-hex-scheduler, internal-package-allowlist (allowed-packages = []); port-takes-no-settings with its
    scenario scheduler-tells-its-worker-count (re-pointed to crates/outbound/idiomatic-sh-ryo-scheduler).
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
-   cargo public-api -p idiomatic-sh-ryo-scheduler --features fixtures -sss | sort | diff - <(sed '/^# NO LONGER PUBLIC/q' C/outbound/scheduler/api.txt | grep -E '^(pub|impl) ' | sed 's/  \[.*$//' | sort)
+   cargo public-api -p idiomatic-sh-ryo-scheduler --features fixtures -sss > /tmp/ryo_scheduler.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_scheduler /tmp/ryo_scheduler.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo test -p idiomatic-sh-ryo-scheduler --features fixtures        (the 24 rows of tests.tsv pass; none ignored)
    cargo bench -p idiomatic-sh-ryo-scheduler --bench performance --no-run
    cargo tree -p idiomatic-sh-ryo-scheduler --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo'    prints 1 (itself only)
@@ -46,11 +46,11 @@ SHEET: build/ports/stage2/contracts/outbound/scheduler/{sheet.md, api.txt, moves
 8. DO NOT: add a public item or the blanket Arc impl; add `on_owner` or any owner-thread method; change `run`'s signature or make it
    generic; put a CPU clock in `spread`; drop the sequential adapter or a fake; import a Ryo crate; read the machine (no I/O) in the crate.
 
-BLOCKED ON OWNER: DECISIONS.md 16.1 (spread lives here, public)
-BLOCKED ON OWNER: DECISIONS.md 16.2 (workers_to_start moves here; MachineWorkers and StartedWorkers fold into WorkerCount)
-BLOCKED ON OWNER: DECISIONS.md 16.3 (jobs stay boxed closures)
-BLOCKED ON OWNER: DECISIONS.md 16.4 (the benchmark's and the Rust language's scheduling contracts stay where they are; nothing in this crate moves either way)
-BLOCKED ON OWNER: DECISIONS.md 16.6 (the SDK holds Arc<dyn SchedulerPort> and calls by deref; no blanket impl)
+BLOCKED ON OWNER: DECISIONS.md 16.2 (spread lives here, public)
+BLOCKED ON OWNER: DECISIONS.md 16.3 (workers_to_start moves here; MachineWorkers and StartedWorkers fold into WorkerCount)
+BLOCKED ON OWNER: DECISIONS.md 16.4 (jobs stay boxed closures)
+BLOCKED ON OWNER: DECISIONS.md 16.5 (the benchmark's and the Rust language's scheduling contracts stay where they are; nothing in this crate moves either way)
+BLOCKED ON OWNER: DECISIONS.md 16.7 (the SDK holds Arc<dyn SchedulerPort> and calls by deref; no blanket impl)
 Not blocking: 16.5 (store importing WorkerCount) is overtaken by store 13.5 (DI 28 Nov: the store imports table only); tm-entries.md
 still lists idiomatic-sh-ryo-scheduler in the store's allowlist, which the store's work order removes.
 ```

@@ -4,7 +4,7 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
-1. MOVE (moves.tsv, 462 rows: 206 path-only, 188 signature, 25 rewritten, 3 restored-main, 40 left behind)
+1. MOVE (moves.tsv, 454 rows: 206 path-only, 188 signature, 25 rewritten, 3 restored-main, 32 left behind)
    2a207464c  relations/src/domain/relations/collections/relations/** (80 items x {module, item.rs, item_test.rs, constants.rs})
                                                    -> src/catalog/collections/relations/**      item.rs path-only; item_test.rs
                                                                                                  [CellWord; N]; constants.rs pub(crate)
@@ -26,7 +26,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
               PropertyId, NodeColumn, ChildOrdinal, TOKEN, NO_FIELD, IMPLIED, KIND_LIMIT, elements/types.rs; to language: Bytes,
               NameNote, kinds!; gone: Bits (CellWord), Words, FactColumn, ColumnsView, fixtures.rs, the tip's empty capability_lookups,
               the nu-hex domain/ module files
-2. BUILD TO api.txt (386 public lines above # NO LONGER PUBLIC: USE CASES, PORTS, FACTORIES; the sheet's SURFACE note says
+2. BUILD TO api.txt (388 public lines above # NO LONGER PUBLIC (the column enum's Clone and Copy impls listed, CONSIST 28 Nov): USE CASES, PORTS, FACTORIES; the sheet's SURFACE note says
    385 = 328 + 33 + 24). The built crate's generated listing must equal it. The 53 `SURFACE private` lines are pub(crate),
    among them the 19 name constants, DIAGNOSTIC_BASE, CROSS_FILE, CROSS_PLACE, five collection macros and the 80 declaration
    macros. src/lib.rs re-exports flat, and each item module as `<module>`.
@@ -46,7 +46,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
    catalog/constants.rs; line 73); workspace rules no-default-trait-methods (includes relations), static-domain-interfaces,
    no-cell-copies. nu-hex-relations is replaced by domain-relations.
 7. DONE WHEN:
-   cargo public-api -p idiomatic-sh-ryo-relations -sss | diff - <(awk '/^# NO LONGER PUBLIC/{exit} /^(pub|impl|macro)/' $SHEETS/domain/relations/api.txt | sed 's/  \[.*$//' | sort)   prints nothing (the 80-relation family line expanded by the gate's script)
+   cargo public-api -p idiomatic-sh-ryo-relations -sss > /tmp/ryo_relations.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_relations /tmp/ryo_relations.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo nextest run -p idiomatic-sh-ryo-relations --features fixtures   passes (81 item rows, the service rows, tests/ui)
    cargo test --doc -p idiomatic-sh-ryo-relations   passes
    tail -n +3 $SHEETS/domain/relations/tests.tsv | cut -f3 | sed 's/^[a-z_]*: //' | grep -v ' (' | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-relations || echo "MISSING $n"; done   prints nothing
@@ -59,9 +59,9 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
 8. DO NOT: add a public item not on api.txt; read KEYS in is_key; answer Option from any public call; make a catalog call
    dyn; let any function allocate per call on a row path; drop a [perf] declaration (FORM, NODE_COLUMNS, KEYS, key_columns,
    declared_terms) for having no caller; keep a public free function (every one is a method); remove a contract.
-BLOCKED ON OWNER: relations decision 1 (the 12 layout words and NameText move down; Symbol, NO_SYMBOL, TextHash, Rows, RowWriter stay; DECISIONS.md 4.1, sheet decision 1)
-BLOCKED ON OWNER: relations decision 2 (form, extent, size, keys stay here; is_key derived from the form, never KEYS; DECISIONS.md 4.2, sheet decision 2)
-BLOCKED ON OWNER: relations decision 3 (restore capability_relation and is_declaring from main with the round-trip row; DECISIONS.md 4.3, sheet decision 4)
+BLOCKED ON OWNER: DECISIONS.md 4.1 (the 12 layout words and NameText move down; Symbol, NO_SYMBOL, TextHash, Rows, RowWriter stay; DECISIONS.md 4.1, sheet decision 1)
+BLOCKED ON OWNER: DECISIONS.md 4.2 (form, extent, size, keys stay here; is_key derived from the form, never KEYS; DECISIONS.md 4.2, sheet decision 2)
+BLOCKED ON OWNER: DECISIONS.md 4.3 (restore capability_relation and is_declaring from main with the round-trip row; DECISIONS.md 4.3, sheet decision 4)
 ```
 
 `$SHEETS` is `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts`. Paths in moves.tsv are in

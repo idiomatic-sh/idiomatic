@@ -4,7 +4,7 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-operators
 SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
-1. MOVE (moves.tsv, 838 rows: 383 rewritten, 194 restored-main, 16 signature, 8 path-only, 237 left-behind; 20 rows are new files)
+1. MOVE (moves.tsv, 860 rows: 388 rewritten, 194 restored-main, 16 signature, 8 path-only, 254 left-behind; 20 rows are new files)
    2a207464c  crates/ryo/crates/executor/src/finish.rs, by range        -> each operator's item.rs (Exec::schema arm -> shape,
               Exec::step arm -> kernel; one row per operator per arm), run/service.rs (the pull between kernels, 1685-2046),
               compare/ (E, eval, call), run/file_buffers/value.rs (File, Index), prepare/ (Exec state, Extent/Native -> TreeInput)
@@ -12,7 +12,7 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
                                                                        -> operator_catalog/collections/operators/select/item.rs   rewritten
    2a207464c  .../finish/{union_kernel, antijoin_kernel, capture, walk, words, worklist, ordered_dfs, ordering, prefixes,
               tree_class, set_ops, populations}.rs                     -> their operator's item.rs                        rewritten
-   2a207464c  .../finish/{known, emptyprop, frame 24-70, subject_scope, keyed, inline_key, symbol_predicate}.rs
+   2a207464c  .../finish/{known, emptyprop, frame 24-70, subject_scope, keyed, inline_key (rewritten as run/groups, no cell copies: sheet 5x, CONSIST 28 Nov), symbol_predicate}.rs
                                                                        -> run/service.rs, prepare/prepared_program/value.rs,
                                                                           run/file_buffers/value.rs, compare/bound_comparison/value.rs
    2a207464c  .../executor/src/pair_summary.rs 1335-1621 (Builder::step) -> each item's summary/gate; rest -> application/screen
@@ -27,7 +27,7 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
               -> its operator's item, each domain module -> its operator/compare, comparisons -> function items,
               tests/allocation.rs, tests/bdd.rs, benches                restored-main / rewritten
    f4ae3bd802 crates/ryo/crates/derived/** (103 files)                 -> closure, cycles, ordered_dfs, ordered_match items and
-              OperatorsItem's doctests                                  rewritten (BLOCKED ON OWNER: DECISIONS.md 5.3)
+              OperatorsItem's doctests                                  rewritten (BLOCKED ON OWNER: DECISIONS.md 5.4)
    LEFT BEHIND finish.rs 1-35 (sw! switches), 1981-1982, 2433-2437, 2491-2544 (old antijoin), 3720-3757 (row distinct);
                select_kernel.rs 444-446 (VEC_OLD_SELECT); frame.rs 1-23 (text Op); plan_load.rs 96-558 (visit_slots, PNode op/args,
                parameters); plan_args.rs; empty_why.rs; main's Lowering (service/lowering, types/lowering), push/stages
@@ -35,7 +35,7 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
                distinct_rows (store's distinct), kept_room (to outbound/store), table_texts (Resources::symbols), MatchingPort
                (application/ and outbound/matching), every nu-hex module file; matching's use case, contract, manifest
                (path globs -> outbound/corpus); derived's shell and row_cells (TableRead + symbols)
-2. BUILD TO api.txt (260 listing lines above NO LONGER PUBLIC: 202 USE CASES, 46 PORTS, 12 FACTORIES; counted as the non-comment,
+2. BUILD TO api.txt (265 listing lines above NO LONGER PUBLIC: 207 USE CASES (the seven argument structs with fields and `Order`'s three helper types, CONSIST 28 Nov), 46 PORTS, 12 FACTORIES; counted as the non-comment,
    non-empty lines before `# NO LONGER PUBLIC`, 256 `pub` lines and 4 `impl` lines). The built crate's generated listing must equal
    it. The 34 operator items and 14 function items are crate-private (OperatorsItem, FunctionsItem, RewritesItem, KernelRun).
    Files exactly as sheet 5t "Files": prepare/, run/, operator_catalog/ (collections/operators: 34 item directories), compare/
@@ -44,7 +44,7 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
    matching used), heck, hashbrown, rustc-hash, num-bigint, unicode-width, thiserror. Not globset. Features: `fixtures` (test
    store, run fixtures, contract cases) and `profile` (NodeCounters, take_counters), both off by default and dev-only for callers.
    Dev: idiomatic-sh-ryo-table with `fixtures` (Crossings counters), a counting global allocator, divan.
-4. TESTS (tests.tsv, 178 rows): 56 carried (comparison families, domain-module case rows, tip function/rank/words/glob rows,
+4. TESTS (tests.tsv, 229 rows): 56 carried (comparison families, domain-module case rows, tip function/rank/words/glob rows,
    metadata count, compile_fail doctests, plan scenarios), 105 restated (the 27 run case-table files and 171 rows generic over
    S: Tables, physical-plan rows where the kernel survives, run scenarios, allocation test, derived's three promises, matching
    cases against Compare), 17 new (8 tip-only operator tables, difference, matches, integer_successor, catalog round trip, shape,
@@ -64,7 +64,7 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
    no-default-trait-methods (line 42), static-domain-interfaces, no-cell-copies, test-only-features, crate-layers (operators
    above relations, below ryoql).
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
-   cargo public-api -p idiomatic-sh-ryo-operators -sss | sort | diff - <(sed '/^# NO LONGER PUBLIC/q' C/domain/operators/api.txt | grep -E '^(pub|impl) ' | sed 's/  \[.*$//' | sort)    prints nothing
+   cargo public-api -p idiomatic-sh-ryo-operators -sss > /tmp/ryo_operators.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_operators /tmp/ryo_operators.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo test -p idiomatic-sh-ryo-operators --features fixtures    (the 178 rows of tests.tsv pass, by name; none ignored; the 8 compile_fail doctests fail to compile)
    cargo test -p idiomatic-sh-ryo-operators --test allocation --features fixtures    passes (it was red at B133)
    cargo bench -p idiomatic-sh-ryo-operators --bench performance --no-run
@@ -82,9 +82,9 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
 
 BLOCKED ON OWNER: DECISIONS.md 5.1 (run generic over the store, Run<S>, the store opened in FileBuffers from the injected factory; sheet decision 1)
 BLOCKED ON OWNER: DECISIONS.md 5.2 (the two calls are the contract; shape, gate, screening are PreparedProgram reads; OperatorCatalog and Compare beside them; sheet decision 2)
-BLOCKED ON OWNER: DECISIONS.md 5.3 (derived folded into closure, cycles, ordered_dfs, ordered_match with its three promises as tests; the 103 derived rows of moves.tsv; sheet decision 4)
-BLOCKED ON OWNER: DECISIONS.md 5.4 (RewritesItem at prepare/collections/rewrites/; the rewrites rows of moves.tsv)
+BLOCKED ON OWNER: DECISIONS.md 5.4 (derived folded into closure, cycles, ordered_dfs, ordered_match with its three promises as tests; the 103 derived rows of moves.tsv; sheet decision 4)
+BLOCKED ON OWNER: DECISIONS.md 5.7 (RewritesItem at prepare/collections/rewrites/; the rewrites rows of moves.tsv)
 Not blocking: sheet decisions 3 (Prepare/PreparedProgram rename), 5 (no relations import, NodeColumn in domain/tree) and 6 (roots
-replaced by PlanInput::Tree) were made 28 Nov ("make it now"). Open in sheet 11 and decided here only as the sheet drafts them:
-the seven [new] argument structs' fields (build them from main's Operation fields as the sheet says; Order's from pair_summary.rs:1600).
+replaced by PlanInput::Tree) were made 28 Nov ("make it now"). The seven [new] argument structs' fields are on api.txt (CONSIST 28 Nov: main's Operation fields in the tip's convention;
+Order's from the tip's `order` description, with OrderComparison, OrderKind, SortDirection): build them as listed.
 ```

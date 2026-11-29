@@ -80,19 +80,20 @@ threads.
 
 ## Your decisions (my pick in bold)
 
-1. The `table` crate lacked two lines the store needed: open and close a tree, and a per-worker maker. Made 28 Nov
+1. Is a file's tree the store's? Made 28 Nov (owner: make it now): **no: `domain/tree` holds it**; the store loses its tree section and no longer imports relations.
+2. Who measures process memory (`MemoryPort`)? **`lint`, not the store**: the store owns one thing, tables.
+3. Where the pools live. Made 28 Nov (owner: make it now): **thread-local inside the store, as today's measured code.**
+   No disk-spill store is built; the contract test takes the adapter as a parameter, as main's did.
+4. The `table` crate lacked two lines the store needed: open and close a tree, and a per-worker maker. Made 28 Nov
    (owner: make it now): **the tree is `domain/tree`'s, opened by `FileTree::writer` (no port line); the per-worker
    maker is the opener closure lint and project already take (`Fn(WorkerCount) -> S`), no trait.** The store holds no
    tree. DI 28 Nov (bead .114; owner: dependency injection "makes testing so much easier"): the maker part is superseded:
    **the maker is the table's `StoreFactory`, which `Stores` implements, injected at `new`** (PATTERN.md rule 3).
-2. Who measures process memory (`MemoryPort`)? **`lint`, not the store**: the store owns one thing, tables.
-3. Where the pools live. Made 28 Nov (owner: make it now): **thread-local inside the store, as today's measured code.**
-   No disk-spill store is built; the contract test takes the adapter as a parameter, as main's did.
-4. A language's file words are translated on every read today. Made 28 Nov (owner: make it now): **the `symbols`
+5. A language's file words are translated on every read today. Made 28 Nov (owner: make it now): **the `symbols`
    sheet's fix (the language writes the run's words)**, so the store drops the translation and never imports `symbols`.
-5. The store imported `scheduler`'s `WorkerCount`, one outbound crate importing another. Settled 28 Nov (DI, bead
+6. The store imported `scheduler`'s `WorkerCount`, one outbound crate importing another. Settled 28 Nov (DI, bead
    .114): **no longer asked**: `worker` takes the table's `WorkerShare`, and the store imports `table` only.
-6. Every table line rests on the speed measurement. Measured at the gate: **instructions in this crate no more than
+7. Every table line rests on the speed measurement. Measured at the gate: **instructions in this crate no more than
    +0.2% on fastapi and dagster against build 139** (variant C ran: -0.068% / -0.294%, marked invalid by its noise
    bound), with `pack`/`lend` inside the same image.
 

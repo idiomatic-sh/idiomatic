@@ -223,13 +223,14 @@ pub use ryo::relation::UnknownName = ryo_relations::UnknownName  [changed: ADV: 
 # ryo_store::{Stores, Store}: `Stores::new()`, handed to the scan's and the cross-file's `new` (DI 28 Nov: the `StoreFactory`; no `worker` call here)                                   outbound/store
 # ryo_scheduler::{SchedulerPort, outbound::scheduler::factory::{rayon, rayon_over}, WorkerCount, WorkersAsked, workers_to_start}
 #                                                                                                             outbound/scheduler (held as `Arc<dyn SchedulerPort>`)
-# TM 28 Nov (bead .104): moved out of the public listing
-impl core::convert::From<alloc::sync::Arc<rayon_core::thread_pool::ThreadPool>> for ryo::linter::WorkerPool  -- TM 28 Nov no-sync-in-public-api, client-at-adapter: dropped (SDK decision 2): Tastemaker builds `ryo_scheduler::outbound::scheduler::factory::rayon_over(pool)` and hands it with `WorkerPool::over`
 
 # NO LONGER PUBLIC
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 # Before 28 Nov (surface): items that left the public interface earlier.
 # On main (f4ae3bd802): 675 named items (sheet 5g). Gone, besides what the tip had already dropped:
+# [changed: CONSIST 28 Nov (item g): this dropped line sat above NO LONGER PUBLIC, so the public count read 151; it is not public]
+# TM 28 Nov (bead .104): moved out of the public listing
+impl core::convert::From<alloc::sync::Arc<rayon_core::thread_pool::ThreadPool>> for ryo::linter::WorkerPool  -- TM 28 Nov no-sync-in-public-api, client-at-adapter: dropped (SDK decision 2): Tastemaker builds `ryo_scheduler::outbound::scheduler::factory::rayon_over(pool)` and hands it with `WorkerPool::over`
 pub fn ryo::linter::lint(Languages, &WorkerPool, MemoryBudget, Cache, LintRequest) -> Result<LintReport, LintError>  -- gone at the tip (owner, 24 Nov)
 pub fn ryo::linter::lint_with(&Linter, LintRequest) -> Result<LintReport, LintError>  -- same
 pub fn ryo::linter::Linter::prepare(&self, &BTreeMap<RuleId, Rule>, &[HostRelation]) -> Result<(), LintError>  -- same ("removing it costs nothing": no released caller)

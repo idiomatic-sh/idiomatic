@@ -581,6 +581,7 @@ import outbound. The alternative, a store-owned count, defines the concept twice
 get if ratified: one word for the count, given once by the edge; the edge is acyclic (the scheduler imports no Ryo
 crate). **Review's recommendation, which this draft follows:** the owner ratifies "same-layer imports allowed when
 acyclic" and PLAN 4 says so; otherwise `WorkerCount` moves down to a domain crate both can import, and this edge goes.
+7. Every table line rests on the speed measurement. Measured at the gate: **instructions in this crate no more than +0.2% on fastapi and dagster against build 139** (variant C ran: -0.068% / -0.294%, marked invalid by its noise bound), with `pack`/`lend` inside the same image. [changed: CONSIST 28 Nov: numbered here so every decision has one number, DECISIONS.md]
 
 ## 11. Not checked
 - The spike: not run (`domain/table/spike.md` absent). Every `impl ryo_table::*` line is UNPROVEN; whether per-cell

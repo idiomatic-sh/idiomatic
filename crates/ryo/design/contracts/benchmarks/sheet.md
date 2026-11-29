@@ -501,7 +501,9 @@ CROSSED: per request
 4. **`ProfileUseCase` and `ProfileToolsPort`, removed in 5e2517b3fb.** Why: a designed contract is never dropped
    without the owner. My pick: restore `ProfileToolsPort` in the harness with `profile_tools` as its one Linux adapter
    (the library stays free of benchmark types); `ProfileUseCase` returns as the collector's `profile` command's use
-   case. Otherwise the ledger records both as dropped in your words.
+   case. Otherwise the ledger records both as dropped in your words. Restoring the three linters'
+   `composition/profile.rs` needs `idiomatic.ryo/benchmark-linter@0.2.6`, 0.2.5 plus main's `composition-profile`
+   entry, which the tip deleted from 0.2.5 in place (tm-entries.md section 4) [changed: CONSIST 28 Nov: item h].
 5. **Repair the gate before the build, as one batch: a precondition, not a pick (review B9).** Example:
    `landing-gate.sh` always exits 0 (G4); the build-139 images sit in a target folder (G12); the instruction buckets
    name file basenames (G7); no lock holds `ns-per-element` or `growth-percent` (G11). Why: aims 1 and 2 are judged by

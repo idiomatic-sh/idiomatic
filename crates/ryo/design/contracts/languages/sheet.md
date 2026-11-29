@@ -17,7 +17,7 @@ is the `outbound/language` sheet; this sheet uses its types and redefines none.
 Each crate owns the facts of one language: how its files are recognised, parsed by its parser library, walked into the
 tree and filled into the catalog's relations, and how its manifests are read. One thing per crate (one language). What
 the draft takes out is not a language's: its second per-file contract (`ParseContract`, which only wraps the walk), the
-SDK as its dependency, and 30 files that hold only a comment.
+SDK as its dependency, and 96 files that hold only a comment [changed: CONSIST 28 Nov: was 30; the work order's scan of every .rs file found 96 (43 of them tests), not counting rust's 4 parse fixtures, which are inputs].
 
 ## 2. On main (f4ae3bd802)
 - **Where.** `LG/{python, typescript, rust, go, html, css, markdown, json, toml}`, one crate each
@@ -168,7 +168,9 @@ engine/STATE.md:1706, 22 Nov).
 | six Ruff benchmark test cases (1,364 lines; "a request/report field with no product user") | 149fd91748 | not decided here: a benchmark's own tests (the benchmarks sheet) |
 | dead items the compiler named after the readers went (python 125, typescript 24, toml 1, rust 1), features and optional dependencies (`arrow`, `mimalloc` prototypes) | 67c2a3b9b0, 35b6eaf0cf, 6f29f71647, 491675b92e | yes (no caller, no contract) |
 
-**Left behind that should not be:** 30 files that hold only a comment (python 21, typescript 6, toml 2, rust 1), the
+**Left behind that should not be:** 96 files that hold only a comment (python 61, typescript 17, rust 9, toml 7, go 1, json 1;
+43 of them tests) [changed: CONSIST 28 Nov: was 30 (python 21, typescript 6, toml 2, rust 1), the non-test husks seen first; the
+work order's scan of every .rs file at 2a207464c finds 96, less rust's 4 parse fixtures, which are inputs], the
 husks of deleted modules, for example
 `//! Schedule-order resolution (Spike ryo-fmx3): run the file's schedule in order, keep the latest event of each (namespace, name),`  `@2a207464c:crates/ryo/languages/python/src/domain/binding_resolution/service.rs:1`.
 Two of them are named by `perf-gains.tsv` as where rows 31 and 44 live (`domain/binding_resolution/service.rs`, 8 lines;
@@ -486,7 +488,7 @@ operators and tree names its signatures use; (b) each language depends on `langu
 `symbols` and `operators` directly. Why: (a) is the owner's words and Appendix A; (b) makes five more edges to hold. **My
 pick:** (a). **Taken in this revision:** the outbound/language listing has the re-export section (its 4b and its decision 8).
 
-**5. The 30 comment-only files go with the move.**
+**5. The 96 comment-only files go with the move** [changed: CONSIST 28 Nov: was 30; see section 4].
 Example: `domain/binding_resolution/service.rs` (8 lines, a doc comment), named by perf rows 31 and 44 as where a gain lives.
 Why: they hold no code and mislead (the rule against hollow artifacts); they are not contracts. What we get: the moves of
 the work order do not carry empty files. **My pick:** yes, listed `left-behind` in `moves.tsv` with this reason.

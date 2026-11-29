@@ -4,7 +4,7 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-corpus
 SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
-1. MOVE (moves.tsv, 66 rows: 7 path-only, 13 signature, 24 rewritten, 13 restored-main, 9 left-behind)
+1. MOVE (moves.tsv, 79 rows: 7 path-only, 13 signature, 24 rewritten, 13 restored-main, 22 left-behind)
    f4ae3bd802 crates/ryo/crates/core/src/outbound/corpus/interface.rs        -> src/inbound/use_cases/corpus/interface.rs        signature (CorpusUseCase: inventory(listing), read -> FileVersion, stat, observe_entry, observed)
    f4ae3bd802 crates/ryo/crates/execution/src/outbound/matching/interface.rs -> src/inbound/use_cases/path_globs/interface.rs    rewritten (PathGlobsUseCase: compile, parse, select) + Box forwarding impl
    2a207464c  .../core/src/outbound/corpus/{corpus.rs, types.rs, errors.rs, adapters/ignore/**} -> src/outbound/corpus/ same names   path-only / signature;
@@ -36,7 +36,7 @@ SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.ts
    dagster, hono, ripgrep, root); G3 allocator calls no more than +0.5%; G4 no CorpusFake, PathGlobsFake or counter symbol in a release image.
 6. TASTEMAKER: crate-corpus, nu-hex-corpus, internal-package-allowlist (allowed-packages = ["idiomatic-sh-ryo-language"]).
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
-   cargo public-api -p idiomatic-sh-ryo-corpus --features fixtures -sss | sort | diff - <(sed '/^# NO LONGER PUBLIC/q' C/outbound/corpus/api.txt | grep -E '^(pub|impl) ' | sed 's/  \[.*$//' | sort)
+   cargo public-api -p idiomatic-sh-ryo-corpus --features fixtures -sss > /tmp/ryo_corpus.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_corpus /tmp/ryo_corpus.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo test -p idiomatic-sh-ryo-corpus --features fixtures      (the 29 in-crate test rows of tests.tsv pass; none ignored)
    cargo bench -p idiomatic-sh-ryo-corpus --bench performance --no-run
    cargo tree -p idiomatic-sh-ryo-corpus --edges normal --depth 1 | grep 'idiomatic-sh-ryo'    prints itself and idiomatic-sh-ryo-language only

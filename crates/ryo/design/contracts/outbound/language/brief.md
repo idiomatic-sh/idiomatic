@@ -4,7 +4,7 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-language
 SHEET: build/ports/stage2/contracts/outbound/language/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
-1. MOVE (moves.tsv, 143 rows: 35 path-only, 32 signature, 47 rewritten, 5 restored-main, 24 left-behind; every tip file of
+1. MOVE (moves.tsv, 169 rows: 37 path-only, 46 signature, 58 rewritten, 5 restored-main, 23 left-behind; every tip file of
    crates/ryo/crates/language, core/src/outbound/language, sdk/src/resources/languages and sdk/src/domain/language has a row)
    2a207464c crates/ryo/crates/language/src/inbound/use_cases/{walk,project}/**  -> src/inbound/use_cases/{walk,project}/**   signature
               (walk into ryo_tree::FileTreeWriter; Fillers/FillItem with `&mut impl Rows` and `&Demand`; one WalkError with Library { reason };
@@ -32,8 +32,8 @@ SHEET: build/ports/stage2/contracts/outbound/language/{sheet.md, api.txt, moves.
 3. MAY IMPORT: ryo_table, ryo_tree, ryo_symbols, ryo_relations, ryo_operators. No outbound crate (no store), no SDK.
    Outside: the tip's language crate's outside dependencies, unchanged. Dev: a counting global allocator in tests/allocation.rs,
    trybuild for tests/compile_fail.rs, cucumber for tests/bdd.rs (as at the tip).
-4. TESTS (tests.tsv, 59 rows: 27 carried, 23 restated, 9 new). Walk use case 3 tests (12 rows), project 2, 11 scenarios (walk 8,
-   parse's 2 restated on the walk, project 1), 4 domain service files of the contract and 16 of the author library, 8 compiler cases
+4. TESTS (tests.tsv, 72 rows: 26 carried, 37 restated, 9 new). Walk use case 3 tests (12 rows), project 2, 11 scenarios (walk 8,
+   parse's 2 restated on the walk, project 1), 4 domain service files of the contract and 16 of the author library, 8 compiler cases plus the SDK's 14 (moved with the macros, CONSIST 28 Nov item f; `fail_relation_defined_by_a_language` is domain/relations')
    (3 carried, 4 restored from main, 1 new), the allocation test (restored) and its steady-state row (new), the LanguagePort contract
    over the linked adapter and the fake (new), the conformance kit the nine run (their work order runs it per language).
 5. PERF TO HOLD: perf rows 3 (Demand reaches every fill body), 4 (uses_project once, Python's answer), 5 (one numbered visit for all
@@ -48,7 +48,7 @@ SHEET: build/ports/stage2/contracts/outbound/language/{sheet.md, api.txt, moves.
    (collection-members with ryo_language::FillItem and ManifestItem; no-default-trait-methods; the compiler-ui template with its ui-case
    minimum at the 7 cases restored here; the allocation-test template at tests/allocation.rs).
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
-   cargo public-api -p idiomatic-sh-ryo-language --features fixtures -sss | sort | diff - <(sed '/^# NO LONGER PUBLIC/q' C/outbound/language/api.txt | grep -E '^(pub|impl) ' | sed 's/  \[.*$//' | sort)
+   cargo public-api -p idiomatic-sh-ryo-language --features fixtures -sss > /tmp/ryo_language.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_language /tmp/ryo_language.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo test -p idiomatic-sh-ryo-language --features fixtures       (the 58 test rows of tests.tsv pass, bdd and compile_fail included; none ignored)
    cargo test -p idiomatic-sh-ryo-language --test allocation          (alone in its process)
    cargo tree -p idiomatic-sh-ryo-language --edges normal --depth 1 | grep 'idiomatic-sh-ryo'    prints itself, table, tree, symbols, relations, operators only
@@ -59,7 +59,7 @@ SHEET: build/ports/stage2/contracts/outbound/language/{sheet.md, api.txt, moves.
    own; put a dyn call per row or per node on the per-file path; add a default trait body; re-export through the SDK; import the
    store; add a public item or an Option; drop a designed member without the successor api.txt names.
 
-BLOCKED ON OWNER: DECISIONS.md 12.7 (the nine import this crate alone, through the 78 re-exports)
-BLOCKED ON OWNER: DECISIONS.md 12.8 (walk_file, buffers, project_structure replaced by open then visit)
+BLOCKED ON OWNER: DECISIONS.md 12.8 (the nine import this crate alone, through the 78 re-exports)
+BLOCKED ON OWNER: DECISIONS.md 12.9 (walk_file, buffers, project_structure replaced by open then visit)
 Not blocking: 12.1, 12.2, 12.3, 12.4 (sheet decision 5), 12.5 made 28 Nov; 12.6 no longer asked.
 ```

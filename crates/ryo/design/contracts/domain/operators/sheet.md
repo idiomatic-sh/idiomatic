@@ -674,7 +674,7 @@ Owner, 28 Nov: dependency injection "makes testing so much easier"; the store mu
 (the tip's `plan_parts::types::WholeNumber`, moved beside it) and `FractionNumber(pub u64)` (a fraction's bits).
 `PlanConstant::Absent` is the tip's named case for a parameter its caller did not give, not an `Option`.
 
-**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 304 before, 260 after (202 USE CASES, 46 PORTS, 12 FACTORIES). 44 lines are listed private, each with its reason. USE CASES: `Prepare`, `Run`, `OperatorCatalog`, `Compare` and the values they hand out, with the calls other crates make on them (`PreparedProgram::demands`, `call`, `inputs`, `refused`, `subject_scope`, `gate`, `shape`; the `LogicalProgram` calls plan makes to build it; `FileBuffers::open`, `counts`, `rows`, `store`). PORTS: `PlanInputs` and `Resources`, which execute and project implement. FACTORIES: the four services and their `new`. Private: the comparison expression types, `RowsArguments`, `StepSummary`, `NodeTotal`, `StepTest`, `ColumnOrigin`, `RowFailure` and seven value helpers (`rule_demands`, `node_count`, `node_kind`, `summary`, `ended`, `arguments`, `holds`).
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 304 before, 260 after (202 USE CASES, 46 PORTS, 12 FACTORIES). 44 lines are listed private, each with its reason. USE CASES: `Prepare`, `Run`, `OperatorCatalog`, `Compare` and the values they hand out, with the calls other crates make on them (`PreparedProgram::demands`, `call`, `inputs`, `refused`, `subject_scope`, `gate`, `shape`; the `LogicalProgram` calls plan makes to build it; `FileBuffers::open`, `counts`, `rows`, `store`). PORTS: `PlanInputs` and `Resources`, which execute and project implement. FACTORIES: the four services and their `new`. Private: the comparison expression types, `RowsArguments`, `StepSummary`, `NodeTotal`, `StepTest`, `ColumnOrigin`, `RowFailure` and seven value helpers (`rule_demands`, `node_count`, `node_kind`, `summary`, `ended`, `arguments`, `holds`). [changed: CONSIST 28 Nov: now 265 public lines (207 USE CASES, 46 PORTS, 12 FACTORIES): `OrderComparison`, `OrderKind` and `SortDirection` with their variants (section 11, the argument structs)]
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
@@ -702,6 +702,34 @@ Owner, 28 Nov: dependency injection "makes testing so much easier"; the store mu
 `...::streaming::{combined, faults, probes, stages}::test::succeeds`; `...::streaming::test::succeeds`;
 `inbound::use_cases::run::use_case_test::succeeds`. So the allocation test and the streaming seam were red at B133;
 main's state of the same tests is not checked (no baseline file for main exists).
+
+### 5x. Grouping without copying cells: `inline_key.rs` rewritten (CONSIST 28 Nov, bead ryo-fmx3.1.13.23.4.111 item j)
+
+The tip's grouping key copies the key's cells: `Key::of(cells)` writes up to four cells into an inline array, else into
+a `Vec<u64>`, and the grouping maps own one per distinct key:
+```
+pub fn of(cells: &[u64]) -> Key {  @2a207464c:crates/ryo/crates/executor/src/finish/inline_key.rs:19
+let mut groups: FxHashMap<inline_key::Key, u64> = FxHashMap::default();  @2a207464c:crates/ryo/crates/executor/src/finish.rs:2012
+```
+That is a cell copy per group, which no-cell-copies (PATTERN.md section 8, tm-entries.md section 6) forbids. The rewrite
+keys a group by the number of its first row and reads every cell through the input's cursor:
+- **`run/groups/value.rs`, `Groups<T>`** (private to the crate): `table: hashbrown::HashTable<GroupNumber>` and `groups:
+  Vec<Group<T>>`, `Group<T> { first: RowNumber, hash: u64, items: List<T> }`. `GroupNumber` is the group's place in
+  `groups`, so groups come out in first-row order, as the tip's `order: Vec<Key>` already emits them (finish.rs:2013).
+- **Insert a row**: hash the row's key cells, read one by one through the key columns' `Cursor`s
+  (`ryo_table::ColumnRead`), into an `FxHasher`; probe `table` with that hash, comparing a candidate by reading its
+  `first` row's key cells and the new row's through the same cursors, cell by cell; on a miss push a `Group` and insert
+  its number; on a hit push the item. A rehash reads `Group.hash`, never the cells again.
+- **What is held**: row numbers, one `u64` hash per group and the items; no cell, no `[u64; N]`, no `Vec<u64>`.
+  `List<T>` (the first item inline) is kept: it holds items, not cells.
+- **The index maps** (`index: FxHashMap<usize, List<(Key, Rc<Index>)>>`, finish.rs:675) key an index by the columns it
+  covers, not by cells: that `Key` becomes `ryo_operators::ColumnSet`, already on the listing, and the index itself is
+  the store's (outbound/store moves.tsv, `WorkerTable`'s index; perf row 22).
+- **Proof** (tests.tsv): `groups_hold_no_cell` (a counting allocator: grouping 1,000 and 100,000 rows of three key
+  columns with 7 distinct keys allocates the same), `groups_read_each_key_cell_once_per_insert_and_compare` (the table's
+  crossing counters, fixtures feature: cells read equal key columns times rows plus the compares the probe makes), and
+  `groups_answer_as_the_tip` (the group-count, group-digest and distinct case rows give the same rows in the same first-row
+  order as the tip's `Key`-keyed maps).
 
 ## 7. Perf gains it carries
 Re-checked row by row against `contracts/perf-gains.tsv` (this sheet was first written from PLAN 10.3, before the
@@ -823,12 +851,17 @@ CROSSED: per step
    goes. Pick: replace by `PlanInput::Tree` (fate "replaced-by" in the ledger, `queued_walk`'s roots become its tree
    input). Made 28 Nov (owner: make it now; system review O3): **replaced**: `roots` and `Candidates` are under
    `# NO LONGER PUBLIC` with that fate, and project's `Candidates(&[])` no-op is gone.
+7. `RewritesItem` (main's plan-time rewrites), which the domain design does not place: **`prepare/collections/rewrites/`**, the concept that runs them. [changed: CONSIST 28 Nov: numbered here so every decision has one number, DECISIONS.md]
 
 ## 11. Not checked
 - The argument structs' fields: names only; the 37 tip types are said to move unchanged, not compared field by field
   with main's `Operation` variants. The seven `[new]` argument structs (`CyclesArguments`, `GroupDigestArguments`,
-  `RankArguments`, `SetArguments`, `WordsArguments`, `WorklistArguments`, `OrderArguments`) have no drafted fields;
-  `Order`'s arguments exist only as `Unlisted` text (`pair_summary.rs:1600`).
+  `RankArguments`, `SetArguments`, `WordsArguments`, `WorklistArguments`, `OrderArguments`) [changed: CONSIST 28 Nov:
+  their fields are drafted on api.txt: six from main's `Operation` variants (values plans/types.rs:118-306) in the
+  tip's argument convention (inputs by `StepNumber`, columns by `ColumnName`, parameters by `ParameterName`), plus
+  `Words`' written output column `word`; `Order`'s six from the tip's `order` description (operator/constants.rs:333),
+  with `OrderComparison`, `OrderKind` and `SortDirection` for its `by` list. Not checked: whether `GroupDigest` and
+  `Rank` name their appended columns in a written query (main appended them unnamed)].
 - Whether dropping `LogicalNode.bindings` loses anything: I did not trace main's `ParameterBinding` users nor confirm
   the tip resolves every parameter before the executor (it resolves `Rows` literals; others not read).
 - `StepSummary` and `Gate`: drafted from reading `Builder::step`'s pass-through arms (`:1443`, `:1457`, `:1598-1599`)

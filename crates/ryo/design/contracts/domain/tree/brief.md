@@ -4,7 +4,7 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree
-1. MOVE (moves.tsv, 75 rows: 27 path-only, 22 signature, 21 rewritten, 1 restored-main, 4 left behind)
+1. MOVE (moves.tsv, 82 rows: 29 path-only, 24 signature, 21 rewritten, 1 restored-main, 7 left behind)
    2a207464c  language node_table/types.rs NodeTable, NodeTableBuilder      -> tree_read/file_tree/value.rs (FileTree),
                                                                              tree_write/file_tree_writer/value.rs (FileTreeWriter)   signature
    2a207464c  language node_table/types.rs KindSet, Implied, FieldCode, EmbeddedRoot, EmbeddedText, EmbeddedSpan;
@@ -19,14 +19,17 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree
    2a207464c  language facts/service.rs syntax_error_rows (read only)                  -> TreeRead::diagnostics                rewritten
    2a207464c  node_table/service_test.rs; executor file_version.rs:126-149              -> tree_read/service_test.rs
    f4ae3bd802 language tests/allocation.rs                                              -> tree_read/file_tree/value_test.rs    restored-main (restated)
+   2a207464c  core lint/coordinates.rs FindingCoordinates; core domain/finish fill_line_starts, place_in, LineStarts,
+              FileLine, ColumnNumber, Point                       -> locate/{service,types}.rs (Locate, LocateService, Place,
+                                                                    Line, LineColumn (moved down from lint); CONSIST 28 Nov, sheet 5x)   signature
    new        TreeRead/TreeWrite interface.rs, ElementForm/TokenText/PropertyText, tree_write/fixtures.rs, value tests, module files
    LEFT BEHIND node_table ByteSpan (the table's ByteSpan is the one), relations FieldId (FieldCode is the one), node_table.rs,
-              ElementSets (no line on any listing; recorded for the sheet)
-2. BUILD TO api.txt (168 public lines above # NO LONGER PUBLIC: USE CASES 165, PORTS 3, FACTORIES 0). The built crate's
+              ElementSets (no line on any listing; recorded for the sheet); core finish.rs, constants.rs, errors.rs (module file, comments only)
+2. BUILD TO api.txt (188 public lines above # NO LONGER PUBLIC: USE CASES 185 (20 of them `locate/`, CONSIST 28 Nov), PORTS 3, FACTORIES 0). The built crate's
    generated listing must equal it. kind_codes, ordinal_of, classify_written_fields are pub(crate).
-3. MAY IMPORT: idiomatic-sh-ryo-table (Position, Offset, ByteSpan, Count, NameText only). Outside: none; dev: dhat (the
+3. MAY IMPORT: idiomatic-sh-ryo-table (Position, Offset, ByteSpan, Count, NameText only). Outside: memchr (the line starts of `locate/`, CONSIST 28 Nov); dev: dhat (the
    restated allocation test, as main's). Feature `fixtures` = [] (the recording TreeWrite).
-4. TESTS (tests.tsv, 17 rows): 11 carried (the tree's case rows, the E0603 doctest), 4 restated (the parent probe, main's
+4. TESTS (tests.tsv, 18 rows): 11 carried (the tree's case rows, the E0603 doctest), 4 restated (the parent probe, main's
    allocation test, the 42 doc examples, form_of as is_token), 2 new (Send + Sync assertion, the recorder fixture).
 5. PERF TO HOLD: row 33 (the writer's one pass: first half django 1.826 -> 0.703, dagster 3.878 -> 1.560) through TreeWrite's
    calls unchanged; row 22's tree half (start/end probes once per file version). Every call static, never dyn.
@@ -35,7 +38,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree
 6. TASTEMAKER: crate-tree, domain-tree, internal-package-allowlist (tree, allowed-packages = ["idiomatic-sh-ryo-table"]);
    workspace rules no-default-trait-methods (includes tree), static-domain-interfaces, no-cell-copies.
 7. DONE WHEN:
-   cargo public-api -p idiomatic-sh-ryo-tree -sss | diff - <(awk '/^# NO LONGER PUBLIC/{exit} /^(pub|impl|macro)/' $SHEETS/domain/tree/api.txt | sed 's/  \[.*$//' | sort)   prints nothing
+   cargo public-api -p idiomatic-sh-ryo-tree -sss > /tmp/ryo_tree.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_tree /tmp/ryo_tree.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo nextest run -p idiomatic-sh-ryo-tree --features fixtures   passes
    cargo test --doc -p idiomatic-sh-ryo-tree   passes
    tail -n +3 $SHEETS/domain/tree/tests.tsv | awk -F'\t' '$3 !~ / / {print $3}' | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-tree || echo "MISSING $n"; done   prints nothing

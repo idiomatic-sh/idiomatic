@@ -1052,8 +1052,7 @@ def main():
             # the collection pattern (item.rs: `impl RelationsItem for <Relation>`), instantiated for the samples
             for mod, item in SAMPLES:
                 base = f"ryo_relations::catalog::collections::relations::{mod}::item::"
-                col = c.defs.get(base + item + "Column")
-                if col is not None: col.attrs = "#[derive(Clone, Copy)]"
+                # the column enum's Clone and Copy are listed impls now (CONSIST 28 Nov), not a derive written here
                 im = Impl(c, "", "ryo_relations::RelationsItem", base + item, "", 0)
                 im.self_def = c.defs.get(base + item)
                 im.assoc = [("Column", "", base + item + "Column"), ("Row", "", base + item + "Row"),

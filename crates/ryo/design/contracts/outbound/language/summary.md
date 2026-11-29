@@ -219,13 +219,14 @@ Private now: 1 item leaves the public surface. Each is listed with its reason un
    generics through nine languages cost too much, and the language no longer imports the store.
 3. Keys stated once, read from the catalog? **Yes**. Made 28 Nov (owner: make it now): **key bodies are not required**
    (go, rust and typescript have none; no engine code asks a key).
-4. Accept one `dyn` call per file and one per relation fill (nine languages in one run-time list)? **Yes**.
-5. Project rows still cross one `dyn` call each. Made 28 Nov (owner: make it now): **keep `dyn RowWriter`**. Measured
+4. One "what is wanted" type: **operators' `Demand` and render types, named here, not redefined**.
+5. Accept one `dyn` call per file and one per relation fill (nine languages in one run-time list)? **Yes**.
+6. Project rows still cross one `dyn` call each. Made 28 Nov (owner: make it now): **keep `dyn RowWriter`**. Measured
    at the gate: the warm and one-edit cells no more than +0.5% CPU against build 139.
-6. May the language import the store (same layer, no loop)? Made 28 Nov (owner: make it now): **no longer asked**:
+7. May the language import the store (same layer, no loop)? Made 28 Nov (owner: make it now): **no longer asked**:
    the tree is a domain crate, so the language imports no outbound crate.
-7. The nine languages import this crate alone, through 78 re-exports? **Yes**.
-8. `walk_file`, `buffers`, `project_structure` serve only the kit and tests. **Replace with `open` then `visit`.**
+8. The nine languages import this crate alone, through 78 re-exports? **Yes**.
+9. `walk_file`, `buffers`, `project_structure` serve only the kit and tests. **Replace with `open` then `visit`.**
 
 ## Callers to update
 

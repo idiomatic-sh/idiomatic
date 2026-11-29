@@ -4,7 +4,7 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-plan
 SHEET: build/ports/stage2/contracts/domain/plan/{sheet.md, api.txt, moves.tsv, tests.tsv}; design-ryoql-lowering.md  (evidence repository; C below)
-1. MOVE (moves.tsv, 113 rows: 83 rewritten, 4 signature, 8 path-only, 3 restored-main, 15 left-behind; 17 rows are new files)
+1. MOVE (moves.tsv, 119 rows: 86 rewritten, 4 signature, 9 path-only, 3 restored-main, 17 left-behind; 17 rows are new files)
    2a207464c  crates/ryo/crates/query_language/src/domain/plan_lowering/{expansion, given, filters, operators, numbering, readers,
               context, shared, fixtures}                               -> src/expansion/{service, types, constants, service_test}.rs   rewritten
    2a207464c  .../plan_lowering/{axes, counts, semijoins, joins, pushdown}  -> src/passes/{service, service_test}.rs          rewritten / path-only
@@ -57,7 +57,7 @@ SHEET: build/ports/stage2/contracts/domain/plan/{sheet.md, api.txt, moves.tsv, t
    fact-reads-through-lookup (re-point of line 70 to crates/domain/idiomatic-sh-ryo-plan/src/**), relation-columns-by-name (line 74),
    static-domain-interfaces, env-beside-struct (LowerEnv in lower/service.rs), no-cell-copies, crate-layers (plan above ryoql, below programs).
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
-   cargo public-api -p idiomatic-sh-ryo-plan -sss | sort | diff - <(sed '/^# NO LONGER PUBLIC/q' C/domain/plan/api.txt | grep -E '^(pub|impl) ' | sed 's/  \[.*$//' | sort)    prints nothing
+   cargo public-api -p idiomatic-sh-ryo-plan -sss > /tmp/ryo_plan.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_plan /tmp/ryo_plan.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo test -p idiomatic-sh-ryo-plan --features fixtures    (the rows of tests.tsv whose destination is in this crate pass, by name; none ignored)
    cargo tree -p idiomatic-sh-ryo-plan --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u    prints exactly operators, plan, relations, ryoql, symbols, table
    git grep -n -E 'finish::partition|lower::query_parts|query_batch|from_typed|SharedSteps|kinds::unknown|MatchingUseCaseImpl' -- crates/ryo    prints nothing outside crates/ryo/crates/domain/idiomatic-sh-ryo-plan
@@ -70,9 +70,9 @@ SHEET: build/ports/stage2/contracts/domain/plan/{sheet.md, api.txt, moves.tsv, t
    refusal text; import language, matching or values; hold Compare, Catalog or OperatorCatalog as `dyn`.
 
 BLOCKED ON OWNER: DECISIONS.md 7.1 (the cut is the plan's, PlannedRule.cut, with operators' OperatorCatalog::shape; partition/ and demand.rs rows)
-BLOCKED ON OWNER: DECISIONS.md 7.2 (plan answers steps, headings or the refusal through judge; inbound/validate assembles the report)
-BLOCKED ON OWNER: DECISIONS.md 7.3 (restate main's 20 kind rows and 8 cut rows, write the cut test; main's optimizer tests recorded as not carried)
-BLOCKED ON OWNER: DECISIONS.md 7.4 (design A: computed columns typed and checking continues; up to 694 + 13 oracle mutant rows change)
-Not blocking: sheet decisions 4 (one pack plan, settled by review B4) and 6 ((a), made 28 Nov). Sheet decision 2's last clause
-(argument reading to operators) is overtaken by design decision C and sheet 5g: argument reading stays in plan.
+BLOCKED ON OWNER: DECISIONS.md 7.3 (plan answers steps, headings or the refusal through judge; inbound/validate assembles the report)
+BLOCKED ON OWNER: DECISIONS.md 7.5 (restate main's 20 kind rows and 8 cut rows, write the cut test; main's optimizer tests recorded as not carried)
+BLOCKED ON OWNER: DECISIONS.md 7.7 (design A: computed columns typed and checking continues; up to 694 + 13 oracle mutant rows change)
+Not blocking: sheet decisions 4 (one pack plan, settled by review B4) and 6 ((a), made 28 Nov). Sheet decision 2 now keeps
+argument reading in plan (design-ryoql-lowering.md decision C, sheet 5g; CONSIST 28 Nov).
 ```

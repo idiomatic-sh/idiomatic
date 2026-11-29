@@ -25,17 +25,16 @@ b4210de05c	crates/ryo/crates/engine/benches/vec/finish.rs	457-464	crates/ryo/cra
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/lookup/frozen_dictionary.rs	rewritten	new (no source): pub mod value; #[cfg(test)] mod value_test;
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/intern.rs	rewritten	new (no source): pub mod interface; pub mod service; pub mod dictionary; #[cfg(test)] mod service_test;
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/intern/dictionary.rs	rewritten	new (no source): pub mod value; #[cfg(test)] mod value_test;
-2a207464c	crates/ryo/crates/language/src/domain/facts/service_test.rs		crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/intern/service_test.rs	rewritten	the six rows not about fixed words, restated against Dictionary/FrozenDictionary (see tests.tsv); the four fixed-word rows stay in outbound/language
+-	-		crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/intern/service_test.rs	rewritten	[CONSIST 28 Nov: from 2a207464c:crates/ryo/crates/language/src/domain/facts/service_test.rs (moved by outbound/language); this crate restates or copies it] the six rows not about fixed words, restated against Dictionary/FrozenDictionary (see tests.tsv); the four fixed-word rows stay in outbound/language
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/lookup/service_test.rs	rewritten	new (no source): the Lookup cases, run against both values
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/lookup/frozen_dictionary/value_test.rs	rewritten	new (no source): same: Shared for clones, Separate for equal freezes; Send + Sync assertion
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/intern/dictionary/value_test.rs	rewritten	new (no source): clear voids own ids; freeze keeps reserved words reserved; Send assertion
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/Cargo.toml	rewritten	new (no source): package idiomatic-sh-ryo-symbols, library ryo_symbols; no Ryo dependency; outside: hashbrown, rustc-hash
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/README.md	rewritten	new (no source): the sheet's Owns sentence
-2a207464c	crates/ryo/crates/language/LICENSE		crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/LICENSE	path-only	the crate licence
+-	-		crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/LICENSE	path-only	[CONSIST 28 Nov: from 2a207464c:crates/ryo/crates/language/LICENSE (moved by domain/tree); this crate restates or copies it] the crate licence
 2a207464c	crates/ryo/crates/executor/src/finish.rs	299-354	-	left-behind	Run's dictionary fields texts, ids become Dictionary's private layout; lower_symbols -> domain/operators; kind_sym, field_sym, link_sym, base_word_sym (gone, decision 3 made), public_word_ids, empty, absent_word, unresolved_words -> application/execute; paths -> the crate that numbers files; answer_words -> decision 5
 2a207464c	crates/ryo/crates/executor/src/finish.rs	357-359	-	left-behind	Run::links: three intern calls by application/execute
 2a207464c	crates/ryo/crates/executor/src/finish.rs	370-378	-	left-behind	Run::lower_symbol: the lower function's cache, domain/operators
 2a207464c	crates/ryo/crates/executor/src/finish/population.rs	12-35	-	left-behind	SharedWords, share_words, install: replaced by FrozenDictionary::layer without the copy (decision 2)
 2a207464c	crates/ryo/crates/executor/src/finish/answer.rs	16-22	-	left-behind	answer::Words: replaced by a FrozenDictionary of only the texts kept answers name (decision 5)
 2a207464c	crates/ryo/crates/executor/src/finish/answer.rs	268-291	-	left-behind	Words::symbol, Words::path: Lookup::text on that dictionary; paths are not this dictionary
-2a207464c	crates/ryo/crates/executor/src/reader.rs	29-60	-	left-behind	public_words (apart from its two reserve pushes) and symbol: application/execute's per-file to run translation

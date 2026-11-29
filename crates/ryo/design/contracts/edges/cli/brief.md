@@ -4,7 +4,7 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/edges/idiomatic-sh-ryo
-1. MOVE (moves.tsv, 250 rows covering all 188 files of the tip's crates/ryo/cli: 133 path-only, 27 signature, 21 rewritten, 2 restored-main, 67 left-behind)
+1. MOVE (moves.tsv, 278 rows covering all 188 files of the tip's crates/ryo/cli: 146 path-only, 27 signature, 27 rewritten, 2 restored-main, 76 left-behind)
    2a207464c  crates/ryo/cli/{LICENSE,README.md,src/main.rs,output.rs,pager,timings/phases,resource module files,tests/**, the 46 frozen answers}  -> crates/ryo/crates/edges/idiomatic-sh-ryo/<same>   path-only
    2a207464c  src/{lib,edge,resources,outcome,outcome/remedy,output/{dry_run,progress},timings,cases}.rs, command.rs files, replay base.rs and languages.rs  -> same place   signature (types to their owners; SURFACE: 3 public lines)
    2a207464c  Cargo.toml, build.rs, src/languages.rs, every composition.rs, query/run/command.rs, output/schemas.rs  -> same place   rewritten (compose at this edge; one language list)
@@ -18,7 +18,7 @@ CRATE: crates/ryo/crates/edges/idiomatic-sh-ryo
    Gate cells: start-up for Python, TypeScript and Rust (window-nine.sh, +0.5% against build 139: 296 / 294 / 294 / 295 ms); the 45 frozen answers byte-identical; G1 `ryo_cli::` instructions +0.2%; G4 no test-only symbol in the release image.
 6. TASTEMAKER (tm-entries.md, edges/cli): cli-crate, the `idiomatic.arch/cli` spec on crates/edges/idiomatic-sh-ryo, internal-package-allowlist (the crates of 3 and the nine languages; never the SDK), the build-script template on build.rs; edges-apart and distribution-wiring re-pointed to the new folder.
 7. DONE WHEN:
-   cargo public-api -p idiomatic-sh-ryo -ss | diff - <(awk '/^# NO LONGER PUBLIC/{exit} /^(pub|impl) /{sub(/  (\[|--).*/,""); print}' $CONTRACTS/edges/cli/api.txt | sort)   prints nothing
+   cargo public-api -p idiomatic-sh-ryo -sss > /tmp/ryo_cli.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_cli /tmp/ryo_cli.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo test -p idiomatic-sh-ryo --all-features   passes the 162 tests of tests.tsv that run by default, by name
    cargo test -p idiomatic-sh-ryo --test smoke   passes main's 3 smoke tests against the installed binary (test = false: run when named)
    cargo tree -p idiomatic-sh-ryo -e normal --depth 1 --prefix none | grep -c idiomatic-sh-ryo-sdk   prints 0
@@ -26,10 +26,10 @@ CRATE: crates/ryo/crates/edges/idiomatic-sh-ryo
    git grep -nE 'ryo_sdk|ryo_core|ryo_values|linked_sdk|linked_connections|RowSinkPort' -- crates/ryo/crates/edges/idiomatic-sh-ryo/src   prints nothing
    git diff --no-index --exit-code <(git show 2a207464c:crates/ryo/cli/src/resources/query/run/command_test/frozen/index.txt) crates/ryo/crates/edges/idiomatic-sh-ryo/src/resources/query/run/command_test/frozen/index.txt   exits 0
 8. DO NOT: depend on the SDK outside [dev-dependencies]; shape query run's table here (lint's rows answers it); keep a second language list; make an item public beyond api.txt; restore the commands bench; skip or ignore a test.
-BLOCKED ON OWNER: cli decision 1 (DECISIONS.md 21.1: the command line composes query run itself, as the released version did)
-BLOCKED ON OWNER: cli decision 3 (DECISIONS.md 21.2: cut to the 3 items with a new idiomatic.arch/cli version for all three command lines; api.txt is written cut, so it needs that version)
-BLOCKED ON OWNER: cli decision 4 (DECISIONS.md 21.3: one language list)
-BLOCKED ON OWNER: cli decision 6 (DECISIONS.md 21.5: LintError stays #[non_exhaustive]; one catch-all arm in remedy.rs)
+BLOCKED ON OWNER: DECISIONS.md 21.1 (the command line composes query run itself, as the released version did)
+BLOCKED ON OWNER: DECISIONS.md 21.3 (cut to the 3 items with a new idiomatic.arch/cli version for all three command lines; api.txt is written cut, so it needs that version)
+BLOCKED ON OWNER: DECISIONS.md 21.4 (one language list)
+BLOCKED ON OWNER: DECISIONS.md 21.6 (LintError stays #[non_exhaustive]; one catch-all arm in remedy.rs)
 ```
 
 $CONTRACTS = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts. Decisions 2 (lint's rows answers the table, review B8) and 5 (the replay suite stays here, made 28 Nov) are settled. Moves and tests are written to the recommendations.

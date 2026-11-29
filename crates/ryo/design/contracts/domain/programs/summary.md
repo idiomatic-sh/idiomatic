@@ -105,13 +105,14 @@ Private now: 1 item leaves the public surface, among them those this page showed
    equal next call; no plan cache inside programs.**
 2. Work out what each rule reads per language at load, or per worker per visit as today (1.637 s against 0.351 s
    on ten workers)? **At load, with the linked languages in the request.**
-3. A rule that observes others names them by rule id, without their text, so each is parsed once (64 ms of Python
+3. One merged plan for the load, or a plan per rule? **One merged plan** (review B4 settles plan's side the same way).
+4. A rule that observes others names them by rule id, without their text, so each is parsed once (64 ms of Python
    start-up today)? **Yes.**
-4. Who owns the facts a load needs about a language? **programs owns them as data; the language crate answers them
+5. Who owns the facts a load needs about a language? **programs owns them as data; the language crate answers them
    once, when linked, with this value**, so a language is never described twice.
-5. Requests in one call that declare host relations differently? Made 28 Nov (owner: make it now): **merge
+6. Requests in one call that declare host relations differently? Made 28 Nov (owner: make it now): **merge
    declarations by name; load separately only when one name has two shapes.** Both paths are built.
-6. One plan across module catalogs, so equal steps from two catalogs are one? **Yes: plan lowers every pack into one.**
+7. One plan across module catalogs, so equal steps from two catalogs are one? **Yes: plan lowers every pack into one.**
 
 ## Callers to update
 

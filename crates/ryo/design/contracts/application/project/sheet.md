@@ -407,13 +407,14 @@ let located = self.schedule.locate_closed(root, reader_states, &mut report, &mut
 - `CrossFileError::WorkersFailed`: the one phase-wide failure (the scheduler can refuse; rayon cannot). Every per-rule
   refusal is a `RuleAnswer::Refused(FileRefusal)`: build 133's `ProjectPassError::Refused { rule, relation, cause }` is
   execute's `FileRefusal::Relation { relation, cause }`; main's `PhaseStop::Operating` is `FileRefusal::Operator`; two
-  cases have no home in execute's draft yet (R1).
+  cases are execute's `FileRefusal::{InputWithheld, OverBudget}` (R1, applied CONSIST 28 Nov).
 
 ### 5c. What this draft needs from other sheets (requests, not definitions)
 - **R1 application/execute.** `CrossFileSink<S> { rows, none, notes, manifest }` (OWNER 28 Nov, replacing `Carried<S>`
   and `CarriedInput<S>`) is implemented here by `FileHandover`; `ProjectTables<S>` as drafted is implemented here. Asked: two cross-file refusals in
   `FileRefusal` (named `RuleRefusal` until review B3): an input a file withheld (main `PhaseStop::Frontiers(FrontiersError)`, the tip's
-  `closed_workers::Inputs::Withheld`) and over budget (main `CrossFileError::Budget`, decision 5). `FileRefusal::Relation`
+  `closed_workers::Inputs::Withheld`) and over budget (main `CrossFileError::Budget`, decision 5) [changed: CONSIST 28 Nov: applied on
+  execute's api.txt as `FileRefusal::InputWithheld { file }` and `FileRefusal::OverBudget`]. `FileRefusal::Relation`
   carries `PartialCause` where build 133 had `AbsenceCause`: to be settled there. ADV, also asked:
   `ProjectTables::file_tables` takes the file's language (execute's `FileLanguage`: `Claimed(n)` or `Unclaimed`) and the worker's `&mut
   Dictionary`, without which it cannot be implemented: `Layout::read_file` asks the file's own reader and interns into
@@ -688,10 +689,10 @@ replay::batch_mode_with_workers(&readers(linked), manifest, output, None, worker
 No divan bench measures the phase on either side.
 
 ## 9. Checks
-IMPORTS: table, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus
+IMPORTS: table, tree, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus
 CROSSED: per file
 
-- Directions: domain (`table`, `symbols`, `relations`, `operators`, `programs`), outbound (`language`, `scheduler`),
+- Directions: domain (`table`, `tree` [changed: CONSIST 28 Nov: for `ryo_tree::Locate`, the one locate code, decision 8], `symbols`, `relations`, `operators`, `programs`), outbound (`language`, `scheduler`),
   application `execute`, which comes before `project`. Not `store` (generic over `Tables`), not `cache` (nothing
   crosses it), `corpus` for `FileVersion` only (ADV: a request's file versions, to locate rows, decision 8; the disk
   observation still comes in as the language's `FileProject`), not `plan` (the cut is
@@ -752,7 +753,7 @@ CROSSED: per file
 5. **The budget guard.** Example: main checked `within(memory.resident_bytes()?, run.budget, ..)` before each project
    rule (`ordinary/service.rs:34`, 6 case rows); the tip has no bound. It is a designed contract with no caller today.
    (A) restore it as `CrossFileRun.budget: &dyn Fn(RuleOrdinal) -> bool` (drafted), the edge asking the memory port, a
-   refused rule answered `RuleAnswer::Refused` with an over-budget case execute is asked for (R1); (B) drop it, in your
+   refused rule answered `RuleAnswer::Refused(FileRefusal::OverBudget)` (R1, on execute's api.txt since CONSIST 28 Nov); (B) drop it, in your
    words. **My pick: A.**
 
 6. **Measure before agreeing (review B6).** Example: the warm and one-edit cells of the bar table on ba657e79b (K) plus
@@ -771,9 +772,11 @@ CROSSED: per file
    locates, from `CrossFileRequest.files`' `FileVersion`s (drafted), with the byte-to-line code in one place both crates
    call (today private to execute); (B) cross-file rows leave unlocated and lint locates them, so `RuleAnswer::Rows` means
    two things. Why it matters: one meaning of a rule's answer; no file opened twice. **My pick: A**, the shared locate
-   code placed where the owner names (it reads only bytes and a span).
+   code in domain/tree, concept `locate/` (`ryo_tree::Locate`, `LocateService`), which reads only bytes and an offset and
+   which execute also calls [changed: CONSIST 28 Nov: the home is named; it was "where the owner names"; core's
+   `FindingCoordinates` and `finish::{fill_line_starts, place_in}` move there, domain/tree moves.tsv].
 
-8. **(SYS) `Reuse`: a node result seeded across requests (P4).** Example: the tip's `exec.run_memo[i] = Some(table)`
+9. **(SYS) `Reuse`: a node result seeded across requests (P4).** [changed: CONSIST 28 Nov: was a second 8] Example: the tip's `exec.run_memo[i] = Some(table)`
    (session.rs:217); operators' `FileBuffers` has no entry for it. Why: no perf-gains row measures it alone, and
    carrying it adds a seeding call to operators that only this would use. What we get: a smaller operators surface;
    row 23's measured subject restriction is carried (plan `Crossing.subject`, operators `subject_scope` and
@@ -792,7 +795,7 @@ CROSSED: per file
   `LanguagePort`, `FileProject`, `FilePath`, `Refused`, are as read on 28 Nov. `ryo_scheduler::SchedulerPort` is on the
   scheduler listing now; with review B5 its `on_owner` goes, and this crate uses only `run`. The store's listing names the
   sendable form of a carried table as "reached through decision 4 (d)" of its sheet: R3a must be reconciled with it.
-- R1 (two cross-file refusals in execute's `FileRefusal`) has no resolution in the review and is still open.
+- R1 (two cross-file refusals in execute's `FileRefusal`) [changed: CONSIST 28 Nov: applied: `InputWithheld { file }`, `OverBudget`].
 - needs the ledger (not a sheet): row 127 (`Observed`) names domain/plan; its fate is now on this sheet (section 6).
 - Cross-request repeats: the tip answers an equal closed rule over equal inputs once across the requests of a batch
   (`readers.duplicate`, `Evaluated`, `batch.rs:800`). ADV: resolved, `run` is once per call over every request. Not

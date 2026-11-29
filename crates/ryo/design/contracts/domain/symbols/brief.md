@@ -4,7 +4,7 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
-1. MOVE (moves.tsv, 39 rows: 3 path-only, 8 signature, 19 rewritten, 2 from b4210de05c, 7 left behind)
+1. MOVE (moves.tsv, 38 rows: 3 path-only, 8 signature, 19 rewritten, 2 from b4210de05c, 6 left behind)
    2a207464c  language facts/types.rs BaseWords+BaseSet           -> lookup/frozen_dictionary/value.rs (FrozenDictionary)   signature
    2a207464c  language facts/types.rs FileWords+WordsEngine       -> intern/dictionary/value.rs (Dictionary)               signature
    2a207464c  language facts/service.rs file_words -> layer; clear_words -> clear; base_count -> base() (private);
@@ -31,7 +31,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
 6. TASTEMAKER: crate-symbols, domain-symbols, internal-package-allowlist (symbols, allowed-packages = []);
    workspace rules static-domain-interfaces, no-cell-copies.
 7. DONE WHEN:
-   cargo public-api -p idiomatic-sh-ryo-symbols -sss | diff - <(awk '/^# NO LONGER PUBLIC/{exit} /^(pub|impl|macro)/' $SHEETS/domain/symbols/api.txt | sed 's/  \[.*$//' | sort)   prints nothing
+   cargo public-api -p idiomatic-sh-ryo-symbols -sss > /tmp/ryo_symbols.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_symbols /tmp/ryo_symbols.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo nextest run -p idiomatic-sh-ryo-symbols   passes
    cargo test --doc -p idiomatic-sh-ryo-symbols   passes
    tail -n +3 $SHEETS/domain/symbols/tests.tsv | cut -f3 | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-symbols || echo "MISSING $n"; done   prints nothing
@@ -43,9 +43,9 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
 8. DO NOT: add `mint`, `lowered`, `hash`, `TextHash` or any item not on api.txt; seal Lookup/Intern; give either a default
    body or a dyn use; answer Option anywhere; return the empty text for a foreign id; copy the frozen dictionary into a
    worker; remove a contract.
-BLOCKED ON OWNER: symbols decision 2 (frozen dictionary plus a layer per worker; DECISIONS.md 2)
-BLOCKED ON OWNER: symbols decision 4 (drop mint; DECISIONS.md 4)
-BLOCKED ON OWNER: symbols decision 5 (answers keep a frozen dictionary of only the texts they name; DECISIONS.md 5)
+BLOCKED ON OWNER: DECISIONS.md 3.2 (frozen dictionary plus a layer per worker)
+BLOCKED ON OWNER: DECISIONS.md 3.4 (drop mint)
+BLOCKED ON OWNER: DECISIONS.md 3.5 (answers keep a frozen dictionary of only the texts they name)
 ```
 
 `$SHEETS` is `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts`. Paths in moves.tsv are in

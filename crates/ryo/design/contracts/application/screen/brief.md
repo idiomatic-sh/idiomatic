@@ -2,27 +2,33 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-screen   (package idiomatic-sh-ryo-screen, library ryo_screen)
-1. MOVE (moves.tsv, 78 rows: 2 path-only, 67 rewritten, 9 left-behind; 6,882 tip lines without tests, every file rewritten
+1. MOVE (moves.tsv, 106 rows: 2 path-only, 100 rewritten, 4 left-behind; 6,882 tip lines without tests, every file rewritten
    because the inputs change: typed plan nodes for `FinishStep`, `TreeRead` for `NodeTable`, `TextId` for `run.sym`)
    2a207464c  check_session/pairs.rs:13-167, 427-483, check_session.rs:72-85, 959-974, reader_run/pairs.rs
                                                                 -> src/inbound/use_cases/prepare_screens/use_case.rs   rewritten
    2a207464c  first.rs:7-47 (Vocab, Language)                   -> src/inbound/use_cases/prepare_screens/types.rs    rewritten
    2a207464c  check_session/pairs.rs:168-392 (Checks::exclude, asked_first, exact_locations)
                                                                 -> src/inbound/use_cases/screen/use_case.rs          rewritten
+   2a207464c  pairs.rs:393-426, reader_run.rs:12-42, first.rs:48-50 -> src/domain/screening/service.rs           rewritten
    2a207464c  pair_summary.rs (+ compact, cost, exact:63-1061, groups, paths, patterns, precheck, project, regexes),
-              pair_checks.rs:1-171, 377-1330 (+ counts, witness), pair_skip.rs:1-422, pairs.rs:393-426,
-              reader_run.rs:12-42, first.rs:48-50              -> src/domain/screening/service.rs                   rewritten
+              pair_checks.rs:1-171, 377-1330 (+ counts, witness), pair_skip.rs:1-422
+                                                                -> fourteen crate-private concepts beside screening (sheet 5x:
+                                                                   summarize, atoms, filters, selections, witness_program,
+                                                                   optimize + passes, price, projections, predicates, guards,
+                                                                   certify, evaluate + domains, witness_run, clauses), each file
+                                                                   within 400 lines (file-length), one row per part   rewritten
    2a207464c  pair_summary.rs:41-108, 129-153, exact.rs:1-62    -> src/domain/screening/types.rs                     rewritten
    2a207464c  pair_summary.rs:109-128 (Program), pairs/atoms.rs -> src/domain/screening/screens/value.rs             rewritten
    2a207464c  pair_checks.rs:172-376, pair_skip.rs:423-527      -> src/domain/screening/screen_scratch/value.rs      rewritten
-   2a207464c  pair_skip.rs:528-610, pair_checks.rs:1331-1378    -> src/domain/screening/service_test.rs              path-only
+   2a207464c  pair_skip.rs:528-610, pair_checks.rs:1331-1378    -> src/domain/{clauses,evaluate}/service_test.rs     path-only
    LEFT BEHIND check_session.rs:1159-1200, 1280-1311, finish/session.rs:546-572   application/execute (the gate, the calls, publish_locations)
                reader_run/packet.rs, host_columns.rs                               application/execute behind `ScreenFile`; `executable` outbound/corpus
                project.rs:134-158 (witness_columns)                                application/project, rows through execute's `ScreenFile::facts`
                main's presence/types.rs, gating/service.rs, NodeMove::Empty        domain/operators `Gate`; execute; operators `Run::run`
    Private values beyond sheet 5t's list: none. Every private struct with an inherent impl lands in one of the three
-   values (`Screens`, `ScreenScratch`, `NodeSet`); the compiler's `Builder` methods become private free functions of
-   service.rs; enums go to types.rs, literals to constants.rs (PATTERN.md section 2).
+   values (`Screens`, `ScreenScratch`, `NodeSet`) or a value of a concept of sheet 5x (`Summary`, `SchedulePlan`,
+   `BoundSummary`, `Projection`, `FileSymbols`); the compiler's `Builder` methods are split across `summarize`, `atoms`,
+   `filters`, `selections`; enums go to types.rs, literals to constants.rs (PATTERN.md section 2). No file over 400 lines.
 2. BUILD TO api.txt (66 public lines: 28 USE CASES, 32 PORTS, 6 FACTORIES; 14 lines listed private, kept private). The
    built crate's generated listing must equal the three sections of api.txt with the tags removed.
 3. MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, language (exactly these 8). Outside: regex,
@@ -45,7 +51,7 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-screen   (package idiomati
    crate-layers (screen < execute); no-public-options 0.3.0 (section 4); nu-hex 0.4.0 with concept 0.2.1
    (`domain/screening`).
 7. DONE WHEN:
-   diff <(cargo public-api -p idiomatic-sh-ryo-screen -ss | sort) <(awk '/^# USE CASES/,/^# NO LONGER PUBLIC/' /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/application/screen/api.txt | grep -v '^#' | grep . | sed -E 's/  \[[^]]*\].*$//' | sort)   prints nothing
+   cargo public-api -p idiomatic-sh-ryo-screen -sss > /tmp/ryo_screen.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_screen /tmp/ryo_screen.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo tree -p idiomatic-sh-ryo-screen -e normal --depth 1 --prefix none | sort -u   lists exactly the 8 crates of 3 and regex, smallvec, rustc-hash, bumpalo
    cargo test -p idiomatic-sh-ryo-screen   passes, no test ignored
    cargo test -p idiomatic-sh-ryo-screen -- --list > /tmp/screen-tests.txt; tail -n +3 tests.tsv | cut -f3 | sort -u | while read t; do grep -q "$t: test" /tmp/screen-tests.txt || echo "MISSING $t"; done   prints nothing
@@ -57,9 +63,9 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-screen   (package idiomati
 8. DO NOT: add a public item or change a line of api.txt; take a dictionary, a store or a `FileFacts` in any call;
    copy a column out of the store; prepare anything per worker or per file; read `host_columns`, `Layout` or a
    language crate; decide rule applicability (execute's); add a verify call after `Verdict`; remove a contract.
-BLOCKED ON OWNER: 9.1 (the operator's part of screening read from operators' `Gate`/`StepSummary` and each node's `call`/`inputs`, the language-aware part kept here; built as picked)
-BLOCKED ON OWNER: 9.3 (one `Screens` per language per request set, shared by every worker; built as picked)
-BLOCKED ON OWNER: 9.4 (one `screen` call per file, fills through `ScreenFile::facts`; built as picked)
-BLOCKED ON OWNER: 9.5 (rule applicability stays in execute; built as picked: no applicability here)
-BLOCKED ON OWNER: 9.6 (same-layer imports when acyclic: execute imports this crate; nothing to build here, the edge is execute's)
+BLOCKED ON OWNER: DECISIONS.md 9.1 (the operator's part of screening read from operators' `Gate`/`StepSummary` and each node's `call`/`inputs`, the language-aware part kept here; built as picked)
+BLOCKED ON OWNER: DECISIONS.md 9.3 (one `Screens` per language per request set, shared by every worker; built as picked)
+BLOCKED ON OWNER: DECISIONS.md 9.4 (one `screen` call per file, fills through `ScreenFile::facts`; built as picked)
+BLOCKED ON OWNER: DECISIONS.md 9.5 (rule applicability stays in execute; built as picked: no applicability here)
+BLOCKED ON OWNER: DECISIONS.md 9.6 (same-layer imports when acyclic: execute imports this crate; nothing to build here, the edge is execute's)
 ```

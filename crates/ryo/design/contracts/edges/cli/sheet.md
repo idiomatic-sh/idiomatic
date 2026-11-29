@@ -467,15 +467,6 @@ CROSSED: per request
    hands a port to lint (`LintParts.languages`), project and validate; the language listing has
    `impl LanguagePort for Arc<L>` and `for &L` (SYS 28 Nov), so the composition calls `connections()` once per process
    and shares the list.
-6. **ADV: `ryo_lint::LintError` keeps the SDK's `#[non_exhaustive]`, or not.** Example: the tip's
-   `impl Remedy for ryo_sdk::query::RunError` ends in `_ => Next::Report` (remedy.rs:96) because `RunError` is
-   `#[non_exhaustive]` (sdk query/run/errors.rs:7); the SDK's `LintError` is too (lint/errors.rs:10), and the SDK
-   re-exports lint's. Why: `remedy.rs` denies `clippy::wildcard_enum_match_arm` so a new variant does not compile until it
-   has a next step; a non-exhaustive foreign enum cannot be matched without a wildcard, so that guarantee is lost for the
-   one error `query run` ends with. What we get: exhaustive, the command line names all 17 variants and a new one fails
-   its build, but SDK users lose additive variants; non-exhaustive, SDK users keep them and the command line keeps one
-   `_ => Next::Report` arm. My pick: keep `#[non_exhaustive]` (a published SDK type) and the one arm, as at the tip;
-   `remedy_test.rs` names every variant known today so a new one shows as `Report` in review.
 5. **Where the replay suite lives.** Example: 61 tests in `tests/replay/` that lint through `ryo_sdk::Linter` (111 SDK
    paths), placed in the command line by the cli spec's `replay-suite` template (the same entry at 0.13.0 not checked):
    ```
@@ -485,6 +476,15 @@ CROSSED: per request
    crate"). What we get by keeping: no spec change, no move during the build; the cost is a dev-dependency on the SDK.
    My pick: keep them here, restated only where they name `linked_sdk`. Made 28 Nov (owner: make it now): they stay in
    the command line (no spec change, no move); nothing is moved afterwards.
+6. **ADV: `ryo_lint::LintError` keeps the SDK's `#[non_exhaustive]`, or not.** Example: the tip's
+   `impl Remedy for ryo_sdk::query::RunError` ends in `_ => Next::Report` (remedy.rs:96) because `RunError` is
+   `#[non_exhaustive]` (sdk query/run/errors.rs:7); the SDK's `LintError` is too (lint/errors.rs:10), and the SDK
+   re-exports lint's. Why: `remedy.rs` denies `clippy::wildcard_enum_match_arm` so a new variant does not compile until it
+   has a next step; a non-exhaustive foreign enum cannot be matched without a wildcard, so that guarantee is lost for the
+   one error `query run` ends with. What we get: exhaustive, the command line names all 17 variants and a new one fails
+   its build, but SDK users lose additive variants; non-exhaustive, SDK users keep them and the command line keeps one
+   `_ => Next::Report` arm. My pick: keep `#[non_exhaustive]` (a published SDK type) and the one arm, as at the tip;
+   `remedy_test.rs` names every variant known today so a new one shows as `Report` in review.
 
 ## 11. Not checked
 

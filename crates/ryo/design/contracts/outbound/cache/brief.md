@@ -4,7 +4,7 @@ DRAFT (28 Nov): final when the owner agrees the sheet
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-cache
 SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
-1. MOVE (moves.tsv, 63 rows: 1 path-only, 5 signature, 27 rewritten, 1 restored-main, 9 from-branch, 20 left-behind)
+1. MOVE (moves.tsv, 80 rows: 1 path-only, 5 signature, 27 rewritten, 1 restored-main, 9 from-branch, 37 left-behind)
    f4ae3bd802 crates/ryo/crates/core/src/outbound/lint_store/interface.rs 26-39,95-106 -> src/inbound/use_cases/cache/interface.rs   rewritten (CacheUseCase: keeps, read, keep)
    new        src/inbound/use_cases/cache/use_case.rs                                    the Box<C> forwarding impl
    f4ae3bd802 .../lint_store/{types.rs, errors.rs, factory.rs}       -> src/outbound/cache/ same names    signature (CacheKeeping, CacheLocation, CacheError, CacheFailure; postcard -> file)
@@ -36,7 +36,7 @@ SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv
 6. TASTEMAKER: crate-cache, nu-hex-cache, internal-package-allowlist (allowed-packages = []); the shared rules one-cache-one-engine and
    digest-not-stamp-alone as they are; the SDK spec's ryo::linter::Cache re-export unchanged.
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
-   cargo public-api -p idiomatic-sh-ryo-cache -sss | sort | diff - <(sed '/^# NO LONGER PUBLIC/q' C/outbound/cache/api.txt | grep -E '^(pub|impl) ' | sed 's/  \[.*$//' | sort)
+   cargo public-api -p idiomatic-sh-ryo-cache -sss > /tmp/ryo_cache.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_cache /tmp/ryo_cache.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo test -p idiomatic-sh-ryo-cache            (the 25 in-crate rows of tests.tsv pass; none ignored)
    cargo test -p idiomatic-sh-ryo-sdk --test lint_cache    (the 11 SDK rows pass)
    cargo bench -p idiomatic-sh-ryo-cache --bench performance --no-run
