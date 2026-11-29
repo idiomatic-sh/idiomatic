@@ -27,6 +27,106 @@ beforehand; this page points to where each decision lives. Builders design nothi
 | This build's scope | [scope-build.md](scope-build.md), review [scope-review-build.json](scope-review-build.json) | passed review in round 3 |
 | Launch briefs | [builds/](builds/) | one per bead, with the lines the launch guard needs |
 
+## Pass/fail for every crate
+
+Every crate passes only when every row below holds. This page holds the rules; each crate's brief holds that crate's
+specifics: its numbers, its files, and the exact command or file that proves each row. The full wording of every line is in
+[REVIEW-CHECKLIST.md](REVIEW-CHECKLIST.md) (129 lines); all 24 crates passed it on paper on 29 Nov
+([recheck/](recheck/)), and the built crate must pass it again.
+
+| # | Area | PASS when | FAIL when (examples) |
+|---|---|---|---|
+| A | Public contract | the built crate's public API equals its `api.txt` line for line; only use cases, ports and factories are public | an extra public item; a listing diff |
+| B | Types in signatures | no `Option`, no bare primitive (str, integers, bool, tuples) in any public signature or field; every type defined once | `fn x(&self) -> Option<u32>` |
+| C | Dependency injection | everything the crate uses is handed in through `new`; no getter hands out an injected part; edges compose | a service building its own store or clock; `check-di.py` prints a line |
+| D | Pattern and layout | files named by role (`interface.rs`, `service.rs`, `types.rs`, `value.rs`), nu-hex layers, no file over 400 lines, no ignore line | a `utils.rs`; a lint `#[allow]` to pass a check |
+| E | Tastemaker | every Tastemaker entry for the crate passes | `tm check` fails on the crate |
+| F | Performance | instructions within +0.2% of build 139 (G1), allocator calls within +0.5% (G3), its bar cells within their noise floors, its expected improvements shown or reported OWED | a slower kernel; an allocation per row |
+| G | Benchmarks | its bench runs and keeps measuring the same thing; its Asymptote lock holds | a bench deleted or measuring something else |
+| H | Modularity | a change to one implementation touches only this crate | an edit that has to reach another crate's internals |
+| I | Work order | every move done as `moves.tsv` says, every `tests.tsv` test passes, nothing added that is not on the sheet | a skipped row; an invented item |
+| J | Proof | every quoted line of build 139 or main still matches | a stale quote |
+| K | Data flow | its edges in the data-flow graph exist in the built code | a call the graph does not show |
+| L | No leaks | no language name and no benchmark rule inside a Ryo crate | `if lang == "python"` |
+| M | Semantic analysis | nothing in its contract blocks semantic analysis later | a signature that only fits syntax |
+| N | Profiling | takes `I: Instruments` through `new` at its points; no local timing; default builds pass `InstrumentsOff`; no flags | an `Instant::now()` in engine code; a cargo feature |
+
+Plus, for every crate: compiles with `-D warnings`, findings unchanged once it joins, and the Tastemaker suite still passes.
+
+## One brief per crate
+
+The main page sets the order and the shared rules; each crate has its own build brief, `<folder>/<crate>/brief.md`, with:
+what it is; its success criteria with its performance numbers; the steps (create the crate, move the code, match the
+interface, dependency injection and no flags, tests, performance, the benchmarks that prove it, Tastemaker); its checklist
+A to N with how to verify each line; and its done-when commands.
+
+| Crate | Brief | Crate | Brief |
+|---|---|---|---|
+| domain/measure | [brief](domain/measure/brief.md) | outbound/store | [brief](outbound/store/brief.md) |
+| outbound/profile | [brief](outbound/profile/brief.md) | outbound/cache | [brief](outbound/cache/brief.md) |
+| domain/table | [brief](domain/table/brief.md) | outbound/corpus | [brief](outbound/corpus/brief.md) |
+| domain/tree | [brief](domain/tree/brief.md) | outbound/scheduler | [brief](outbound/scheduler/brief.md) |
+| domain/symbols | [brief](domain/symbols/brief.md) | languages (nine crates) | [brief](languages/brief.md) |
+| domain/relations | [brief](domain/relations/brief.md) | application/screen | [brief](application/screen/brief.md) |
+| domain/operators | [brief](domain/operators/brief.md) | application/execute | [brief](application/execute/brief.md) |
+| domain/ryoql | [brief](domain/ryoql/brief.md) | application/project | [brief](application/project/brief.md) |
+| domain/plan | [brief](domain/plan/brief.md) | inbound/lint | [brief](inbound/lint/brief.md) |
+| domain/programs | [brief](domain/programs/brief.md) | inbound/validate | [brief](inbound/validate/brief.md) |
+| outbound/language | [brief](outbound/language/brief.md) | edges/sdk | [brief](edges/sdk/brief.md) |
+| benchmarks | [brief](benchmarks/brief.md) | edges/cli | [brief](edges/cli/brief.md) |
+
+## Success: the build passes when every row holds
+
+| Criterion | Pass | Checked by | Source |
+|---|---|---|---|
+| Same answers | findings identical to build 139 on all 12 workloads | `build/ports/short-check.sh` | gate-outcome.md |
+| Parity | Ruff 12,770 cases, Oxlint 2,644, Clippy 1,015: unchanged | `three-scores.py` | benchmarks/summary.md |
+| Every bar cell (CPU on one worker, wall on ten, peak, start-up, warm, one edit, store) | `median(new) <= median(build 139) x (1 + NF)`, both in the same quiet window, three passes each | `window-nine.sh`, `gate-compare.py` | gate-outcome.md "The rule", "Noise floors measured" |
+| Instructions | no more than +0.2% per crate and in total against build 139 (G1) | `price.py`, `price-root-split.py` | gate-nocopy.md |
+| Allocator calls | no more than +0.5% (G3) | `price-malloc-calls.py` | gate-nocopy.md |
+| No profiling in default builds | 0 real-tool symbols in `ryo`, `tm`, `vec`, `vec_ts`, `vec_rust` (G5); `ryo` links no `ryo_profile` (G6) | `nm` over each binary | gate-nocopy.md |
+| Every crate | its brief's BUILDER and INTEGRATOR halves pass; its checklist A to N all PASS | each crate's brief.md | REVIEW-CHECKLIST.md |
+| Tastemaker | its test suite passes on build 139's Ryo throughout | the Tastemaker workspace tests (step 4) | this page |
+
+Build 139's figures, for orientation only: the gate always re-measures build 139 beside the new tree (one worker on CPU 4,
+ten workers on CPUs 0-9). Full table, with hono, vite, ripgrep, clap and the Tastemaker replay, in gate-outcome.md
+"Summary per bench".
+
+| Bench | CPU, 1 worker | Wall, 10 workers | Peak heap MB | Warm ms | One edit ms | Start-up ms | CPU noise floor |
+|---|---|---|---|---|---|---|---|
+| dagster | 18.167 s | 4.385 s | 419.3 | 225.2 | 5,384 | 299.1 | 0.75% |
+| Django | 8.195 s | 1.899 s | 386.1 | 85.8 | 2,313 | 298.0 | 1.30% |
+| pandas | 10.260 s | 2.142 s | 361.3 | 77.5 | 2,525 | 297.8 | 1.85% |
+| fastapi | 1.990 s | 0.807 s | 240.0 | 33.9 | 836 | 298.5 | 1.67% |
+
+## The benchmarks that prove the code
+
+The build is proved by the benchmarks we wrote, not by inspection (full list: [benchmarks/summary.md](benchmarks/summary.md)).
+
+| Benchmark | What it proves | Run by |
+|---|---|---|
+| Each crate's `benches/performance.rs` (divan; every measured method at N and 4N; an Asymptote lock per crate) | the crate alone is no slower and grows no worse than linearly | builder (compiles it), integrator (runs it) |
+| Each language's provider bench | parsing and filling cost per language | integrator |
+| Ruff, Oxlint and Clippy parity benches (`benchmark-collector bench ...`, 16,888 cases) | every rule gives the same answers as the reference linter | integrator, gate |
+| 12-workload findings (`short-check.sh`) | the whole engine gives build 139's findings | integrator after each layer, gate |
+| Bar-table windows (`window-nine.sh`: quiet-nine, startup-nine, window-warm, keeper-live) | CPU, wall, peak, start-up, warm and one edit against build 139 | gate |
+| Instruction counts by crate (`price-line-run.py`, Callgrind) | which crate a lost gain is in | integrator, gate |
+| Allocation tests (`CountingAllocator`, N and 4N) | no per-row or per-cell allocation crept in | builder, integrator |
+| Tastemaker replay image (`tm --tm-batch`) | the Tastemaker workload through the new SDK | gate |
+| Retention bench (`edit_matrix.py`) | one-edit reruns | gate |
+
+## Dependency injection and no flags
+
+| Rule | What it means for a builder |
+|---|---|
+| Everything a crate uses is handed in through `new` | a crate never builds its own store, scheduler, clock, cache or another crate's service; the edges (SDK, cli) compose everything once and hand it down (PATTERN.md section 7; `check-di.py`) |
+| Behaviour is chosen by the adapter passed in | no cargo feature, environment variable, mode or boolean argument that picks an algorithm, or `cfg` switch; the only feature is the test-only `fixtures`. Build 139's 17 flags are gone ([flags-audit.md](flags-audit.md)): for example the cache is `cache::off()` or `cache::at(path)`, never a `Cache` enum |
+| Measuring is an adapter too | every measured service takes `I: Instruments`; default builds pass `InstrumentsOff`, which compiles to nothing; `ryo-profile` and `Linter::instrumented` pass real ones from `ryo_profile` |
+| Generic, never `dyn`, on hot paths | collaborators are type parameters; `dyn` only at once-per-call seams |
+
+Each crate's brief lists its own constructors, what each is handed, what it must never build itself, and the flags its
+code lost.
+
 ## The order
 
 | Step | Beads | Who | Done when |
