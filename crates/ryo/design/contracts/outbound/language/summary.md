@@ -1,4 +1,5 @@
 # language: one page
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): the author library's values get build 139's producers: `Default` for `Elements`, `RetainedKeyIndex`, `ShapeIndex`, and `Trees::lossless(builder, start)` (was private), so a language can make what `ElementReads`, `Keys`, `Shapes` and `Trees` take.
 DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `LanguagePort::{relations, supports}` and `RelationList`, `Answers`, `RelationAnswer`, `Absence` go (describe's relation use cases were their only callers); the linked adapter and the fake lose them. Sections below that name them are the record.
 
 **What it does.** The contract every language (python, go, rust and the other six) implements: recognise a file, walk

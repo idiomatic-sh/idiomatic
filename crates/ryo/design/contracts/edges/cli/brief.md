@@ -1,4 +1,5 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): compose `globs` as `Arc::new(ryo_lint::outbound::path_globs::factory::globset())` (was lint's `path_globs(..)` over corpus' `globset()`).
 # edges/cli: the work order (bead ryo-fmx3.1.13.23.4.111)
 
 Owner, 29 Nov, on describe: "crate? delete both." (bead ryo-fmx3.1.13.23.4.131). `ryo operator list|describe` and

@@ -1,5 +1,6 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M1 answers are the store's packed answer rows (decision 5); M8, M12, M14 `open` binds the worker's programs, merges its reader plan, seeds its dictionary and prepares its screens, once per worker; M15 the screen runs twice with the fill between; M16 the screen reads a store-table copy; M18 clocks in every build. Each is stated in the sheet's decision (its MOVE line) and the listing.
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the scan calls the operators' `Profile::scope` per rule step (check_session.rs:1561) (api.txt `# DATAFLOW` CALLS line).
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-execute   (package idiomatic-sh-ryo-execute, library ryo_execute)

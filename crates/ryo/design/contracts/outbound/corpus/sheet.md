@@ -436,10 +436,10 @@ rows V13, V26, V41, V63, V64, V67 (corpus' part) and V75 FIXED.
   `file_bytes/value.rs` + `file_bytes/value_test.rs` (`FileBytes`), `corpus/errors.rs` (`CorpusError`), `corpus/factory.rs` (`ignore`, `memory`),
   `corpus/adapters.rs`, `corpus/adapters/{ignore,memory}/adapter.rs` + `adapter_test.rs`, `corpus/fixtures/fake.rs` (`CorpusFake`),
   `corpus/fixtures/contract.rs` (`check`).
-- `src/outbound/path_globs.rs`, `src/outbound/path_globs/interface.rs` (`PathGlobsPort`), `src/outbound/path_globs/types.rs` (`Glob`, `GlobSchema`, `GlobRefusal`, `PathGlobs`),
-  `src/outbound/path_globs/errors.rs` (`PathGlobsError`), `src/outbound/path_globs/schemas.rs` + `schemas_test.rs` (`TryFrom<GlobSchema> for Glob`), `path_globs/factory.rs`
-  (`globset`), `path_globs/adapters.rs`, `path_globs/adapters/globset/adapter.rs` + `adapter_test.rs`, `path_globs/fixtures/fake.rs` (`PathGlobsFake`),
-  `path_globs/fixtures/contract.rs` (`check`).
+- [changed: DATAFLOW 29 Nov: this bullet is lint's now (its sheet's Files paragraph, section 5df); kept as the record] `path_globs.rs`, `path_globs/interface.rs` (the port), `path_globs/types.rs` (the glob types),
+  `path_globs/errors.rs`, `path_globs/schemas.rs` + `schemas_test.rs` (the conversion), `path_globs/factory.rs`
+  (globset), `path_globs/adapters.rs`, `path_globs/adapters/globset/adapter.rs` + `adapter_test.rs`, `path_globs/fixtures/fake.rs` (the fake),
+  `path_globs/fixtures/contract.rs` (the cases).
 
 **Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 71 before, 71 after (53 USE CASES, 2 PORTS, 16 FACTORIES). 0 lines are listed private, each with its reason. Moved: `CorpusPort` and `PathGlobsPort` leave this crate for their one user. Lint declares `ryo_lint::CorpusPort` and `ryo_lint::PathGlobsPort` (same calls), each with an adapter over this crate. This crate offers them as its use cases: `ryo_corpus::inbound::use_cases::corpus::interface::CorpusUseCase` and `..::path_globs::interface::PathGlobsUseCase`. The factories (`ignore`, `memory`, `globset`) answer them. The contract cases (`fixtures::contract::check`) take them, and the fakes stay behind `fixtures`. `FileBytes::bytes` stays: lint reads the bytes a read answers. Nothing goes private.
 
@@ -449,6 +449,20 @@ rows V13, V26, V41, V63, V64, V67 (corpus' part) and V75 FIXED.
   its input is renamed `GlobSchema` (was `GlobText`) for `schema-name` (a schemas.rs converts from a `<Name>Schema` or `&str`). The
   Files paragraph names full paths, so the stub layout places each type in the file named. Open, a rule's not this sheet's:
   `plugin-schemas` reads a port by its `interface.rs`, and `path_globs/` here answers lint's `PathGlobsPort` (SURFACE 28 Nov).
+  [changed: DATAFLOW 29 Nov: settled: the path globs move whole to lint, where `schemas.rs` stands at the port's `interface.rs` and lint's entry lists `path_globs` in `plugins` (section 5df)]
+
+### 5df. Data flow (DATAFLOW 29 Nov, bead ryo-fmx3.1.13.23.4.132; dataflow.md)
+
+Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) found what this section changes; each api.txt line is tagged `[changed: DATAFLOW 29 Nov: ..]`. Build 139's mechanisms are moved, not redesigned.
+
+- **The path globs leave for lint** (dataflow.md D19; the Tastemaker finding `plugin-schemas`: `src/outbound/path_globs/schemas.rs`
+  stood at no port of this crate once SURFACE 28 Nov moved `PathGlobsPort` to lint). The schema alone cannot move:
+  `TryFrom<GlobSchema> for Glob` sits with `Glob`, whose field is private, and `Glob` with the calls that compile it,
+  which this crate cannot keep without naming lint (a cycle). So `PathGlobsUseCase` (and its `Box<P>` forwarding),
+  `Glob`, `GlobSchema`, `GlobRefusal`, `PathGlobs`, `ListedNumber`, `PathGlobsError`, `factory::globset()`, the globs
+  fake and contract go to lint's `src/outbound/path_globs/` (api.txt, NO LONGER PUBLIC, one line each; moves.tsv and
+  tests.tsv rows moved to lint's work order; decision 2's one implementation and decision 4's globs fake hold there).
+  `globset` leaves this crate's dependencies. This crate keeps the files: the corpus use case, its two adapters, fake and contract.
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
@@ -475,7 +489,7 @@ table); hand out a copy instead of the given `Arc` (caught by an `Arc::ptr_eq` r
 |---|---|---|---|
 | 50 | file versions shared by inode and content (Ryo workspace: 38,645 shared versions; 23,076,649 duplicate source bytes avoided; `build/tm-int/ONE-PATH.md:129`) | live | [ADV] one corpus value per (root, given files) per call, so requests over one root share it, as they share the tip's root id; the caller reads each (value, path) once, and for one path seen under several values `stat`s each and calls `read` once per `Stamp.identity`, as the tip does (`check_session.rs:782`); `FileVersion.bytes` is an `Arc` shared by every slot. The content half (equal bytes under two identities, keyed with the permission and the project environment, `check_session.rs:799`) stays in execute, comparing `FileVersion.bytes`; it needs no new call |
 | 51 | a listed file's absence known from the read made of it (stat-family calls on the Tastemaker check 119,444 -> 57,985; +2.0% CPU removed; `engine/STATE.md:11167`, `:11175`) | live | [ADV] a listed inventory makes no syscall and absence comes only from `read` (`CorpusError::Missing`), exactly the tip's mechanism; `closed_workers.rs:33`, `host_columns.rs:15` and `batch.rs:740` are answered by the read, so the draft makes at most the tip's stats. The check: stat-family syscalls on the Tastemaker check at or below 57,985, on one worker and on many |
-| 55 (SYS 28 Nov: added to perf-gains.tsv by its review) | literal include lists probe the sorted listing (52,833 probes replace 9,416,109 inventory visits; rule checks and path selection 1.879 -> 0.976 CPU-s; `engine/STATE.md:6746`), and prefix ranges where cheaper by count (2,917,414 matcher visits avoided on Ryo; `engine/STATE.md:7130`) | live, in the SDK | `PathGlobsUseCase::select` over a sorted `&[FilePath]`, with `PathGlobs` concrete; **a finding for the perf-gain inventory: a landed gain with no row** |
+| 55 (SYS 28 Nov: added to perf-gains.tsv by its review) | literal include lists probe the sorted listing (52,833 probes replace 9,416,109 inventory visits; rule checks and path selection 1.879 -> 0.976 CPU-s; `engine/STATE.md:6746`), and prefix ranges where cheaper by count (2,917,414 matcher visits avoided on Ryo; `engine/STATE.md:7130`) | live, in the SDK | `PathGlobsUseCase::select` over a sorted `&[FilePath]`, with `PathGlobs` concrete; **a finding for the perf-gain inventory: a landed gain with no row**  [changed: DATAFLOW 29 Nov: held in lint now, with the path globs (lint sheet 7, section 5df)] |
 
 Gains this crate makes room for: row 10 (whole-call keys) depends on "a request's key computed once per rule text from one
 place (the corpus's file identity ...)": the identity is `Stamp.identity`, one type, which the cache sheet uses instead of

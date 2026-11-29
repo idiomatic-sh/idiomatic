@@ -162,7 +162,11 @@ for c in crates:
         if not raw.startswith("#"): continue
         for word, store in (("IMPLEMENTS", PRIVATE_IMPLS), ("CALLS", PRIVATE_CALLS)):
             if word not in raw: continue
-            text = raw + " " + (lines[i + 1] if i + 1 < len(lines) and lines[i + 1].startswith("#") and word not in lines[i + 1] else "")
+            # the paragraph: this line, the next comment line, and the indented (`#   `) lines after it (DATAFLOW 29 Nov:
+            # was the next line only, so the languages' five-line CALLS paragraph lost its last three lines)
+            text, j = raw, i + 1
+            while j < len(lines) and lines[j].startswith("#") and word not in lines[j] and (j == i + 1 or re.match(r"^#\s{2,}\S", lines[j])):
+                text += " " + lines[j]; j += 1
             text = text.split(word, 1)[1]
             for m in re.finditer(r"`([^`]+)`", text):
                 for cc, d in traits_in(m.group(1).replace("<language>", c.lib[4:])):
@@ -178,6 +182,14 @@ for lib in sorted(set(PRIVATE_IMPLS) | set(PRIVATE_CALLS)):
     node(pid, "adapter", bylib[lib], f"{SHORT[lib]} body")
     for t in sorted(PRIVATE_IMPLS.get(lib, ())): edge(pid, t, "implements")
     for t in sorted(PRIVATE_CALLS.get(lib, ())): edge(pid, t, "calls", ["private use"])
+
+def body_of(nid):
+    """DATAFLOW 29 Nov: a crate's factories and entries run its private body (a factory's value is the crate's private
+    code; an edge's entry is), so they reach it: the command line's entry reaches its `Cells` call, a language's
+    `linked()` its author-library calls; before, only a listed adapter reached the body, and a crate with none (the
+    command line, the nine languages) left its `CALLS` lines unreached"""
+    pid = f"{NODES[nid].crate.lib} (private)"
+    if pid in NODES and pid != nid: edge(nid, pid, "calls", ["body"])
 
 # adapters: listed impls of an interface trait
 def adapter_id(c, self_ty):
@@ -229,6 +241,8 @@ for c in crates:
                 if sec(c, m.line) == "USE CASES":
                     eid = f"{d.path}::{m.name}"
                     node(eid, "entry", c, f"{d.name}::{m.name}()", m.line); FACTORY[eid] = (c, m, d)
+
+for fid in FACTORY: body_of(fid)
 
 # ------------------------------------------------------------------ edges
 def sig_text(m): return " ".join([m.gen or "", " ".join(m.params), m.ret or "", m.where or ""])
@@ -482,6 +496,13 @@ STORE_PARAM_RE = re.compile(r"&mut\s+(?:S\b|Self::Store\b|ryo_execute::ScanScrat
 # meet the same store again before anything leaves the worker)
 NAMED_HANDLE_POINTS = {
     "ryo_execute::CrossFileSink::rows": "per-worker sink: the handle stays on the worker until `ReceiveUseCase::receive` packs it with the same scratch",
+    # PICKS 29 Nov (D2, owner: sure.): the operators' inputs answer handles of the store `run` holds in the same call
+    # (`&mut FileBuffers<S>` beside `&mut impl PlanInputs<S>`), and `run` makes each reader from that store; the trait is
+    # implemented per worker (execute's per-file inputs, project's phase inputs), so the handle never meets another store.
+    # DATAFLOW 29 Nov: a tool defect, not a contract one: the store is a sibling parameter of the caller (`Run::run`),
+    # which this per-signature check cannot see from the trait's own method.
+    **{f"ryo_operators::PlanInputs::{m}": "per-worker inputs: a handle of the store `Run::run` holds in `&mut FileBuffers<S>` in the same call (D2)"
+       for m in ("facts", "frontier", "hosted", "observation")},
 }
 REPORT_ROOTS = []   # the types an inbound use case or an edge answers: must be plain data (findings decoded at the end)
 

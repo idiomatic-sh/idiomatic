@@ -31,11 +31,10 @@ _LINT_PARTS = [
     "ryo_lint::outbound::screens::factory::screen",
     "ryo_lint::outbound::population::factory::project",
     "ryo_lint::outbound::corpus::factory::corpus",
-    "ryo_lint::outbound::path_globs::factory::path_globs",
+    "ryo_lint::outbound::path_globs::factory::globset",
     "ryo_lint::outbound::cache::factory::cache",
     "ryo_corpus::outbound::corpus::factory::ignore",
     "ryo_corpus::outbound::corpus::factory::memory",
-    "ryo_corpus::outbound::path_globs::factory::globset",
     "ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl::new",
     "ryo_lint::inbound::use_cases::lint::interface::LintUseCase",
 ]
@@ -80,7 +79,7 @@ _LINT_BODY = [
     _s("lint", "language", "WalkEngine::vocabulary", "`WalkVocabulary`", "run (per language)", "owned"),
     _s("lint", "screen (adapter)", "ScreensPort::prepare_screens", "`&Programs`, `ScreenTarget` -> `Screens`", "run (per language, + unclaimed)", "borrowed in, owned out"),
     _s("lint", "project (adapter)", "PopulationPort::project_population", "`&Programs`, `ProjectInputs` -> `ProjectPopulation`", "run (per root)", "borrowed (`observe`: lint's `FileProject` over its corpus value)"),
-    _s("lint", "corpus (adapter)", "PathGlobsPort::select", "`&[FilePath]`, `&PathGlobs` -> `ListedNumber`", "run (per rule)", "borrowed in, out-list"),
+    _s("lint", "lint (globset adapter)", "PathGlobsPort::select", "`&[FilePath]`, `&PathGlobs` -> `ListedNumber`", "run (per rule)", "borrowed in, out-list"),
     _s("lint", "scheduler", "SchedulerPort::run", "`Box<dyn FnMut(JobNumber) + Send>`", "run", "jobs borrow the run's `Programs`, `Screens`, population; each job owns a `Handover`"),
     _s("lint (job)", "execute", "ScanWorkers::open", "`ScanInputs`, `WorkerShare` -> `ScanScratch<Store>`", "worker", "borrowed inputs; the scratch owns the worker's store (from the injected `Stores`) and layer"),
     _s("lint (job)", "store", "ScanScratch::store", "-> `&mut S` (the worker's store; lint makes the host tables in it)", "worker", "the worker's own store, lent"),
@@ -101,7 +100,7 @@ _SCAN_BODY = [
     _s("execute", "store", "Tables::write", "`&PreparedShape` -> `WorkerWriter`", "file (per filled relation)", "the store's own writer"),
     _s("execute", "language", "FactSource::fill", "`Relation`, `&Demand`, `&mut Dictionary`, `&mut dyn TableFill`", "file (per filled relation)", "the store's writer lent as the fill sink (`take`/`column`: the store's spare, no copy)"),
     _s("execute", "screen", "ScreenUseCase::screen", "`&Screens`, `&[RuleOrdinal]`, `&impl ScreenFile` (its `facts` lends the store's reader) -> `[Verdict]`", "file", "borrowed view over the worker's store"),
-    _s("execute", "operators", "Run::run", "`&PreparedProgram`, `PlanNodeId`, `&mut FileBuffers`, `&mut impl PlanInputs`, `&mut impl Resources`", "step", "inputs lent as `WorkerReader`s (Copy); rows made in the worker's store"),
+    _s("execute", "operators", "Run::run", "`&PreparedProgram`, `PlanNodeId`, `&mut FileBuffers`, `&mut impl PlanInputs`, `&mut impl Resources`", "step", "inputs answer `S::Table` handles (D2); `run` makes each reader from the buffers' store; rows made in the worker's store"),
     _s("execute", "project", "CrossFileSink::rows", "`FileId`, `CrossingOutput`, `S::Table` (a handle in the worker's store)", "file (per crossing)", "table handle, same worker (named point: packed by `receive`)"),
 ]
 _CROSS = [
@@ -179,7 +178,7 @@ path (b)'s, over the requests Tastemaker submits in rounds. The probe's function
 
 MD_HEAD = """# Data flow: every interface, and three paths through them (bead ryo-fmx3.1.13.23.4.132)
 
-STATUS: generated 29 Nov 2026 by `checks/dataflow.py` (re-run after any sheet edit); the paths and the probe's source are
+STATUS: generated 29 Nov 2026 by `checks/dataflow.py`, passing (0 failures; the probe 0 errors, 0 warnings) (re-run after any sheet edit); the paths and the probe's source are
 `checks/dataflow_paths.py`. Owner, 29 Nov: "we're going to need to create a DAG of every single interface. we need to prove
 the data flow before we commit."
 
@@ -198,16 +197,15 @@ How it is proved, three ways, cheapest first:
    `-D warnings`. A failure there is a contract defect, fixed in the sheets (`[changed: DATAFLOW 29 Nov: ..]`), never in
    the probe."""
 
-MD_TAIL = """## 5. Defects to apply (DATAFLOW 29 Nov)
+MD_TAIL = """## 5. Defects found and applied (DATAFLOW 29 Nov)
 
-PM, 29 Nov: no sheet edits while the mechanism audit lands (it reverts answers and the cross-file hand-over to build 139's
-way); each defect is listed here instead, to be applied (tag `[changed: DATAFLOW 29 Nov: ..]`) when this check is rerun.
-"Found by": `dataflow.py` (its check) or the probe (the compiler's error on the generated `idiomatic-sh-ryo-probe`). With
-the sheets as they stand the probe has 19 errors, all D1 and D3 to D11; with those applied to the generated stubs only (a throwaway
-discovery pass, never the sheets) it has 1, D2, which needs a decision.
-PICKS 29 Nov (bead ryo-fmx3.1.13.23.4.139): every defect below is applied to the sheets, D2, D12, D14 and D15 with the
-owner's "sure." to the recommended pick (tags `[changed: DATAFLOW 29 Nov: ..]` and `[changed: PICKS 29 Nov: ..]`); the
-probe itself is not yet rewritten to the changed listings (a later pass reruns the fix loop)."""
+"Found by": `dataflow.py` (its check) or the probe (the compiler's error on the generated `idiomatic-sh-ryo-probe`). D1 to
+D15 were found by the first run (19 probe errors, 52 failures) and applied with the PICKS of 29 Nov (bead
+ryo-fmx3.1.13.23.4.139; D2, D12, D14, D15 with the owner's "sure." to the recommended pick). The rerun after the mechanism
+audit, the describe drop, the PICKS and the leak fixes found 45 failures and 6 probe errors; D16 to D19 below are the
+contract defects among them, applied to the sheets (api.txt, section 5df, summary, work order; tag `[changed: DATAFLOW 29
+Nov: ..]`), and T1 to T4 the tool's own defects, fixed in `checks/` (each says why it was the tool, not a contract). This
+run: every check passes, and the probe type-checks cold with `-D warnings`, 0 errors, 0 warnings."""
 
 # each defect: where, what, found by, the fix (the lines to write); `open` marks one that needs an owner's or sheet owner's call
 DEFECTS = [
@@ -224,8 +222,16 @@ DEFECTS = [
     ("D11", "outbound/language", "`link(name, build, W: WalkEngine, P: ProjectEngine)`: a language hands its `ProjectUseCase` value, but no listed impl makes it a `ProjectEngine`.", "probe E0277; dataflow.py (unimplemented, unreached `ProjectUseCase`)", "`impl<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase> ryo_language::ProjectEngine for P` in FACTORIES (the tip's project/service.rs:118).", "applied 29 Nov"),
     ("D12", "outbound/language", "`ProjectToRead` is opaque: project's population cannot call `LanguagePort::project` or `project_entries` (path b's cross-file phase). `Repository` is listed as a struct but is the tip's two-case enum; `ManifestFile` has no fields.", "dataflow.py (no producer)", "the tip's fields (core outbound/language/types.rs:114) in the language's words: `{ root: &'a RootPath, repository: Repository, search_scope: &'a ProjectSearchScope, given_inventory: &'a GivenProjectInventory, observed_entries: &'a ObservedEntries, manifests: &'a [ManifestFile], files: &'a [FilePath], notes: &'a [Bytes], wanted: &'a [ryo_relations::Relation] }` (`files` was corpus' `CorpusInput`, which language may not import; `notes` one `Bytes` per file, empty when none, as `CrossFileSink::notes`); `pub enum ryo_language::Repository { Disk, Given }`; `ManifestFile { pub path: FilePath, pub text: ManifestText }`; `ObservedEntries(pub std::sync::Arc<[EntryObservation]>)`. Needs the language sheet owner.", "Accepted 29 Nov (owner: sure.): applied (DECISIONS.md outbound/language 10)"),
     ("D13", "outbound/language, domain/relations, languages, inbound/lint", "Interfaces with no named implementation. Each is implemented privately; the listings do not say where, so the DAG cannot reach them.", "dataflow.py (unimplemented, 15)", "`# IMPLEMENTS` comment lines (execute's form): language: `ryo_language::FactSource`, `ryo_language::NumberedReader`, `ryo_language::FileVisit` (the numbered walk, tip walk/numbered.rs:113, :145; fillers/types.rs:329), `ryo_relations::Rows` (the fill's columns writer, fillers/types.rs:282); relations: `ryo_relations::RowWriter` (blanket over every writer of all the catalog's rows, relations/types.rs:266), `ryo_relations::Term` (each terms set), `ryo_relations::RelationsItem` (each `<Relation>` item); languages: `ryo_language::IdentifierTest`, `ryo_language::FillItem`, `ryo_language::KeyedFillItem`, `ryo_language::ManifestItem`, `ryo_language::declared::Manifest` (through `fills!`, `reads!`), `ryo_language::ExpectedRow` (fixtures); lint: `ryo_language::FileProject` (lint's repository view over its corpus value: lint builds both `ScanFile.observe` and `ProjectInputs.observe`; corpus sheet 5b hands the bridge to execute, which never holds the corpus value).", "applied 29 Nov"),
-    ("D14", "languages, application/execute, edges/cli, domain/relations", "Use cases reached by no edge: their callers call them privately and say so nowhere.", "dataflow.py (unreached, 28)", "`# CALLS` comment lines: languages: the language author library (`Builders` .. `Trees`) and `ryo_tree::TreeWrite`; execute: `ryo_relations::Terms` (per cell, as a held unit service) and `ryo_tree::Locate` (places found while the tree is lent), to confirm; cli: `ryo_relations::Cells` (`Cells::location`). `ryo_relations::Description` has had no caller since describe was dropped (29 Nov): an owner call (contracts are not dead code: flagged, not removed).", "Accepted 29 Nov (owner: sure.): applied (DECISIONS.md domain/relations 7; `# CALLS` lines)"),
+    ("D14", "languages, application/execute, edges/cli, domain/relations", "Use cases reached by no edge: their callers call them privately and say so nowhere.", "dataflow.py (unreached, 28)", "`# CALLS` comment lines: languages: the language author library (`Builders` .. `Trees`) and `ryo_tree::TreeWrite`; execute: `ryo_relations::Terms` (per cell, as a held unit service) and `ryo_tree::Locate` (places found while the tree is lent), to confirm; cli: `ryo_relations::Cells` (`Cells::location`). `ryo_relations::Description` has had no caller since describe was dropped (29 Nov): an owner call (contracts are not dead code: flagged, not removed).", "Accepted 29 Nov (owner: sure.): applied (DECISIONS.md domain/relations 7; `# CALLS` lines); `Description`'s callers found by the rerun (D17)"),
     ("D15", "application/execute, inbound/lint", "Host text cells: `ScanScratch::parts().symbols` is `&Dictionary`, so lint cannot intern a host row's text into the worker's layer when it makes the request's host tables in `scratch.store()` (the probe makes number cells only).", "probe (written around it)", "Either `ScratchParts.symbols: &mut Dictionary`, or lint interns every host word before the load so it is in `Programs::symbols()`. Needs the execute and lint owners.", "Accepted 29 Nov (owner: sure.): applied (DECISIONS.md application/execute 13)"),
+    ("D16", "outbound/language", "The language author library takes values no listed call makes: `Elements` (`ElementReads`, `Decoded`, `Shapes::prepare_shapes`, `Builders::table_builder`), `RetainedKeyIndex` (`Keys`), `ShapeIndex` (`Shapes`), `Lossless` (`Trees::lossless_*`, `fill_to`).", "dataflow.py (no producer, 28)", "build 139's producers: `impl Default for Elements` (domain/elements/types.rs:138; rust walk/contract.rs:82 calls it), `impl<Class, Word> Default for RetainedKeyIndex<Class, Word>` (keys/types.rs:160), `impl Default for ShapeIndex` (shapes/types.rs:20), `Trees::lossless(&mut TableBuilder, Offset) -> Lossless` (the public `trees::lossless`, trees/service.rs:15, was under NO LONGER PUBLIC).", "applied 29 Nov"),
+    ("D17", "domain/relations, application/screen, application/project", "`Description` reached by no edge: D14 flagged it as without a caller since describe was dropped, but build 139's executor calls it.", "dataflow.py (unreached)", "`# DATAFLOW` CALLS lines: screen (`class_of`, executor check_session/pairs.rs:87, moved to `prepare_screens`), project (`needs_notes`, check_session/project.rs:62, moved to `project_population`); relations' tag and decision 7 say it has callers.", "applied 29 Nov"),
+    ("D18", "domain/operators, application/execute, application/project, domain/programs, inbound/lint", "`Profile` (M46's ledger, made an interface by TM 29 Nov) reached by no edge: its callers call it privately and say so nowhere.", "dataflow.py (unreached)", "`# DATAFLOW` CALLS lines with build 139's call sites: execute `scope` (check_session.rs:1561), project `enter`/`leave`/`flush` (project.rs:423-569, replay/batch.rs:676-810, closed_workers.rs:308), programs `query` (replay/batch.rs:236), lint `flush` (sdk lint/session/entry.rs:407).", "applied 29 Nov"),
+    ("D19", "outbound/corpus, inbound/lint, edges/sdk, edges/cli", "The open Tastemaker finding: `plugin-schemas` flags corpus' `src/outbound/path_globs/schemas.rs`, which stands at no port of corpus since SURFACE 28 Nov moved `PathGlobsPort` to lint. The schema alone cannot move: `Glob`'s field is private, and `Glob` sits with the calls that compile it, which corpus cannot keep without naming lint (a cycle).", "Tastemaker (stubs-specs.tsv row 58)", "the path globs move whole to lint: `Glob`, `GlobSchema`, `GlobRefusal`, `PathGlobs`, `ListedNumber`, `PathGlobsError`, the `TryFrom` in lint's `src/outbound/path_globs/schemas.rs`, the globset adapter behind `ryo_lint::outbound::path_globs::factory::globset() -> impl PathGlobsPort` (build 139's `PathFilter`, unchanged; perf row 55 now lint's); corpus' `PathGlobsUseCase` folds into the port; 15 moves and 11 tests rows to lint's work order; the SDK re-exports from lint; `nu-hex-lint` lists `plugins = [\"path_globs\"]`.", "applied 29 Nov"),
+    ("T1", "checks/dataflow.py", "A `CALLS`/`IMPLEMENTS` comment read only its next line, so the languages' five-line CALLS paragraph lost three lines (the author library and `TreeWrite` unreached).", "the rerun (unreached, 16)", "read the next comment line and every indented (`#   `) line after it. A tool defect: the listing says it.", "fixed 29 Nov"),
+    ("T2", "checks/dataflow.py", "A crate's private body (`<lib> (private)`, its CALLS and IMPLEMENTS) was reached only through a listed adapter, so a crate with none (the command line, the nine languages) left its CALLS unreached (`Cells`, the author library).", "the rerun (unreached)", "a crate's factories and entries reach its body: a factory's value and an edge's entry run the crate's private code. A tool defect: the CALLS lines were on the listings.", "fixed 29 Nov"),
+    ("T3", "checks/dataflow.py", "The hot-data check failed `PlanInputs::{facts, frontier, hosted, observation}` for answering `S::Table` with no store beside it: D2's accepted design (owner: sure.), where the store is `Run::run`'s sibling parameter (`&mut FileBuffers<S>`), which a per-signature check cannot see from the trait's method.", "the rerun (hot data, 4)", "a named point: per-worker inputs whose handle belongs to the store `run` holds in the same call. A tool defect: D2 is accepted and the probe proves it type-checks without an alias.", "fixed 29 Nov"),
+    ("T4", "checks/dataflow_paths.py", "The probe was still written to the pre-D2 `PlanInputs` (`type Input<'a>`, readers lent beside `&mut FileBuffers`): 6 errors (E0107, E0220, E0437).", "probe", "the probe's execute body implements `PlanInputs<Store>` with handles (`FileInputs`) and lends the screen a reader before `run` takes the buffers; the compositions name lint's `globset()` (D19). A tool update to accepted listings, not a contract defect.", "fixed 29 Nov"),
 ]
 
 # ------------------------------------------------------------------ the probe crate's source
@@ -302,7 +308,7 @@ pub fn compose(languages: ryo_language::Languages, scheduler: Arc<dyn ryo_schedu
             Box::new(ryo_lint::outbound::corpus::factory::corpus(ryo_corpus::outbound::corpus::factory::memory(
                 given, <ryo_language::GivenProjectInventory as Default>::default())))
         }),
-        globs: Arc::new(ryo_lint::outbound::path_globs::factory::path_globs(ryo_corpus::outbound::path_globs::factory::globset())),
+        globs: Arc::new(ryo_lint::outbound::path_globs::factory::globset()),
         cache,
         scheduler,
         workers,
@@ -396,7 +402,7 @@ pub fn l5_population<'a>(ports: &'a Ports, programs: &'a ryo_programs::Programs,
                          observe: &'a Repository<'a>) -> ryo_cross_file::ProjectPopulation<'a> {
     ports.population.project_population(programs, ryo_cross_file::ProjectInputs { inventory, observe })
 }
-pub fn l5_select(ports: &Ports, rule: &ryo_lint::Rule, paths: &[ryo_language::FilePath]) -> Vec<ryo_corpus::ListedNumber> {
+pub fn l5_select(ports: &Ports, rule: &ryo_lint::Rule, paths: &[ryo_language::FilePath]) -> Vec<ryo_lint::ListedNumber> {
     let include = got(ports.globs.compile(&rule.include));
     let exclude = got(ports.globs.compile(&rule.exclude));
     let mut selected = Vec::new();
@@ -662,20 +668,20 @@ impl ryo_screen::ScreenFile for FileView<'_> {
     fn tree(&self) -> &Self::Tree { self.tree }
     fn words(&self) -> ryo_screen::PositionWords<'_> { ryo_screen::PositionWords::NotProjected }
 }
-impl ryo_operators::PlanInputs for FileView<'_> {
-    type Input<'a> = ryo_store::WorkerReader<'a> where Self: 'a;
+/// the operators' inputs for the open file: handles of the worker's store (PICKS 29 Nov, D2); `run` makes each reader from
+/// the buffers' store itself, so nothing here borrows the store beside `&mut FileBuffers`
+pub struct FileInputs<'w> { pub tree: &'w ryo_tree::FileTree, pub tables: &'w [ryo_store::WorkerTable] }
+impl ryo_operators::PlanInputs<Store> for FileInputs<'_> {
     type Tree = ryo_tree::FileTree;
-    fn facts(&self, _input: ryo_operators::RelationInput) -> ryo_operators::FactRows<Self::Input<'_>> {
-        use ryo_table::Tables as _;
-        ryo_operators::FactRows::Lent(self.store.read(&self.tables[0]))
+    fn facts(&self, _input: ryo_operators::RelationInput) -> ryo_operators::FactRows<ryo_store::WorkerTable> {
+        ryo_operators::FactRows::Lent(self.tables[0].clone())
     }
-    fn fill(&mut self, _input: ryo_operators::RelationInput, _demand: &ryo_operators::Demand) {}
-    fn frontier(&self, _place: ryo_operators::FrontierPlace) -> ryo_operators::HeldRows<Self::Input<'_>> { todo!() }
-    fn hosted(&self, _number: ryo_operators::HostedNumber) -> ryo_operators::HeldRows<Self::Input<'_>> {
-        use ryo_table::Tables as _;
-        ryo_operators::HeldRows::Held(self.store.read(&self.tables[0]))
+    fn fill(&mut self, _input: ryo_operators::RelationInput, _demand: &ryo_operators::Demand, _store: &mut Store) {}
+    fn frontier(&self, _place: ryo_operators::FrontierPlace) -> ryo_operators::HeldRows<ryo_store::WorkerTable> { todo!() }
+    fn hosted(&self, _number: ryo_operators::HostedNumber) -> ryo_operators::HeldRows<ryo_store::WorkerTable> {
+        ryo_operators::HeldRows::Held(self.tables[0].clone())
     }
-    fn observation(&self, _place: ryo_operators::BoundObservationPlace) -> ryo_operators::HeldRows<Self::Input<'_>> { todo!() }
+    fn observation(&self, _place: ryo_operators::BoundObservationPlace) -> ryo_operators::HeldRows<ryo_store::WorkerTable> { todo!() }
     fn tree(&self) -> &Self::Tree { self.tree }
     fn phase(&self) -> ryo_operators::RunPhase<'_> { ryo_operators::RunPhase::File(ryo_table::CellWord(0)) }
 }
@@ -714,12 +720,13 @@ pub fn x_scan_body(stores: &Stores, programs: &ryo_programs::Programs, connectio
         let tables = [table];
         let mut verdicts = Vec::new();
         let emit = programs.emit(ryo_operators::RuleOrdinal(0));
-        // the screen and the operators read the file's facts in place: readers of the worker's store, which `FileBuffers`
-        // owns; `run` takes those buffers mutably beside the view that borrows their store
-        let mut view = FileView { store: &*buffers.store(), tree: file.tree, tables: &tables, source: source.0, path: "a.py" };
+        // the screen reads the file's facts in place through readers of the worker's store, which `FileBuffers` owns; the
+        // operators' inputs are handles (D2), so `run` takes the buffers mutably with no reader of their store alive
+        let view = FileView { store: &*buffers.store(), tree: file.tree, tables: &tables, source: source.0, path: "a.py" };
         screen.screen(screens, rules, &view, &mut ryo_screen::ScreenScratch::default(), &mut verdicts);
+        let mut inputs = FileInputs { tree: file.tree, tables: &tables };
         let mut resources = FileResources { source: source.0, path: "a.py", words: &mut words };
-        let _ran = run.run(programs.plan(), ryo_operators::PlanNodeId(emit.node.0), &mut buffers, &mut view, &mut resources);
+        let _ran = run.run(programs.plan(), ryo_operators::PlanNodeId(emit.node.0), &mut buffers, &mut inputs, &mut resources);
     };
     got(ryo_language::NumberedReader::visit(&mut *reader, request, ryo_language::RelationNeeds(&[]), &[], observe, &mut tree,
                                             &mut symbols, &mut on_file));

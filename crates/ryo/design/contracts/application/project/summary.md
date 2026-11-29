@@ -1,4 +1,5 @@
 # project: one page
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): this crate calls relations' `Description` (`needs_notes`) and the operators' `Profile` ledger (around the population and the cross-file run), as build 139's executor did; named on the listing's CALLS line.
 
 **What it does.** Runs the rules that look across files. It holds what each file hands over, reads the project's own
 facts (its manifests and layout) once, and runs the cross-file rules once, after the last file.

@@ -1,4 +1,5 @@
 # cli: one page
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): the composition's `globs` is lint's `path_globs::factory::globset()` (the path globs moved there from corpus).
 DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `ryo operator list|describe` and `ryo relation list|describe` go, with their benches (`benches/performance/{operator,relation}`), tests, the two describe remedy tests and the four describe `Remedy` impls; `describe` leaves IMPORTS; two commands remain, `query run|validate`. There was no `query describe` command at the tip. Sections below that name them are the record.
 
 **What it does.** The `ryo` program. Turns one command line (`ryo query run ...`) into one call of a use case, prints

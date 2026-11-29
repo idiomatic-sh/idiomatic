@@ -691,6 +691,16 @@ Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules
 
 - The `profile` ledger (MOVE 29 Nov, mechanisms.md M46) is the concept's interface `Profile` on the unit service `ProfileService`, its seven calls the methods, as the domain pattern makes every concept's free functions (`service-shape`, `concept-interface`); the ledger itself is build 139's.
 
+### 5df. Data flow (DATAFLOW 29 Nov, bead ryo-fmx3.1.13.23.4.132; dataflow.md)
+
+Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) found what this section changes; each api.txt line is tagged `[changed: DATAFLOW 29 Nov: ..]`. Build 139's mechanisms are moved, not redesigned.
+
+- **`Profile` has callers** (dataflow.md D18; dataflow.py found it unreached): build 139's executor and SDK called the ledger from execute's
+  scan (`scope`), project's population and cross-file run (`enter`, `leave`, `flush`), programs' load (`query`) and
+  lint's round (`flush`); each of those listings names `Profile` on a `# DATAFLOW` CALLS line. Nothing in this listing changes.
+- `PlanInputs<S>`'s handles (D2) are a named point of dataflow.py's hot-data check: the handle belongs to the store
+  `Run::run` holds in `&mut FileBuffers<S>` in the same call.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

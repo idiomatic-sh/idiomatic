@@ -380,6 +380,14 @@ Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules
   own neutral cases under `tests/fixtures/validate/` (tests.tsv, the LEAK row). The old listing's two re-exports of the
   one-language relations go (row 6).
 
+### 5df. Data flow (DATAFLOW 29 Nov, bead ryo-fmx3.1.13.23.4.132; dataflow.md)
+
+Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) found what this section changes; each api.txt line is tagged `[changed: DATAFLOW 29 Nov: ..]`. Build 139's mechanisms are moved, not redesigned.
+
+- **`Glob`, `GlobSchema`, `PathGlobsError` are re-exported from lint** (the path globs moved from corpus to lint, dataflow.md
+  D19): `ryo::linter::{Glob, GlobSchema, PathGlobsError}` keep their names; the composition hands lint
+  `ryo_lint::outbound::path_globs::factory::globset()` (was corpus' `globset()` wrapped by lint's `path_globs(..)`).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

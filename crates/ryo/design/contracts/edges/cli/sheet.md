@@ -223,7 +223,7 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   reconcile: lint's two named factories in place of one `corpus` closure over `Option<&RootPath>` with two match arms;
   the listing goes to `CorpusPort::inventory`; `query run` is always walked, so `given_corpus` is never called, but
   `LintParts` names both; the skips are `edge.skipped`, the store directory among them as today);
-  `globs` = `ryo_corpus::factory::globset()`; `cache` = `ryo_cache::discard()`, since `query run` keeps nothing (the
+  `globs` = `ryo_lint::outbound::path_globs::factory::globset()` [changed: DATAFLOW 29 Nov: was `ryo_corpus::factory::globset()`; section 5df]; `cache` = `ryo_cache::discard()`, since `query run` keeps nothing (the
   tip's `Cache::None`; main's SDK maps it so, and the cache sheet says `query run` composes `discard()`):
   ```
   let linter = sdk::Linter::new(languages, pool.clone(), sdk::Cache::None);  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:69
@@ -316,7 +316,7 @@ Tastemaker allowed are typed, and V67's flat factories are gone from its composi
   `install_with_events(.., &'static [EventName])`; `cases::selects(bool)` goes (a case table writes `Selection` itself).
 - **Compositions** (`factory-calls`, `import-directions` "directions-composition"): each resource's `composition.rs` builds its use case
   from the full paths, e.g. `ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl::new(LintPorts { load:
-  Arc::new(ryo_lint::outbound::load::factory::programs(..)), globs: Arc::new(ryo_corpus::outbound::path_globs::factory::globset()),
+  Arc::new(ryo_lint::outbound::load::factory::programs(..)), globs: Arc::new(ryo_lint::outbound::path_globs::factory::globset()) [changed: DATAFLOW 29 Nov: lint's, 5df],
   languages: Arc::new(ryo_language::outbound::language::factory::linked(linked())), .. })`, and
   `ryo_describe::inbound::use_cases::list_operators::use_case::ListOperatorsUseCaseImpl::new(Arc::new(ryo_describe::outbound::operator_catalog::factory::operators(..)))`;
   the domain crates' structs are the pattern's `<Dir>Service`s (DOMAIN 28 Nov, PATTERN.md): `ryo_operators::{OperatorCatalogService, CompareService,
@@ -351,6 +351,13 @@ Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules
   `replay/manifests.rs`, `replay/rule_fixtures.rs`) move to the benchmark tool (benchmarks moves.tsv and tests.tsv; their rows
   here are `left-behind: to benchmarks`); the runner drops their `mod` lines (row 178). Comments name no linter or ecosystem
   (rows 29, 34, 162, 178, 189).
+
+### 5df. Data flow (DATAFLOW 29 Nov, bead ryo-fmx3.1.13.23.4.132; dataflow.md)
+
+Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) found what this section changes; each api.txt line is tagged `[changed: DATAFLOW 29 Nov: ..]`. Build 139's mechanisms are moved, not redesigned.
+
+- **The composition's `globs`** is `Arc::new(ryo_lint::outbound::path_globs::factory::globset())` (the path globs moved from
+  corpus to lint, dataflow.md D19); was `ryo_lint::outbound::path_globs::factory::path_globs(ryo_corpus::outbound::path_globs::factory::globset())`.
 
 ## 6. Proof it brings
 

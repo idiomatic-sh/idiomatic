@@ -479,6 +479,13 @@ take the real `LoadService`). Nothing in `inbound/`, `outbound/`, `application/`
 Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and `L<n> drop`).
 - The kind tests use a fake language `alpha` (row 40).
 
+### 5df. Data flow (DATAFLOW 29 Nov, bead ryo-fmx3.1.13.23.4.132; dataflow.md)
+
+Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) found what this section changes; each api.txt line is tagged `[changed: DATAFLOW 29 Nov: ..]`. Build 139's mechanisms are moved, not redesigned.
+
+- **`CALLS` `Profile`** (dataflow.md D18; dataflow.py: `Profile` unreached): build 139's load records each rule's text in the operator
+  ledger (`query`, executor check_session/replay/batch.rs:236, moved to load/service.rs); the listing's `# DATAFLOW` comment names it.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

@@ -1,4 +1,5 @@
 # execute: one page
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): the scan opens an operators' `Profile` ledger scope per rule step (`scope`), as build 139 did; named on the listing's CALLS line. The per-file inputs answer `PlanInputs<S>` handles (D2); the probe's scan body type-checks.
 
 **What it does.** Takes one source file and the rules already prepared for it, runs the rules that could match, and
 hands back that file's findings in one go.

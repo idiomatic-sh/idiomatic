@@ -1,7 +1,8 @@
 # corpus: one page
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; the Tastemaker finding `plugin-schemas` on `path_globs/schemas.rs`): the path globs (`PathGlobsUseCase`, `Glob`, `PathGlobs`, `PathGlobsError`, `globset()`, the globs fake and contract) move whole to lint, whose `PathGlobsPort` they answer; this crate keeps the files. Sections below that name them are the record; the promise is lint's (its promise 7).
 
 **What it does.** Owns the files a request covers, as the disk or the caller has them: lists them, reads one, says
-whether a path is there, and picks which of them a rule's path globs name.
+whether a path is there. (Picking which of them a rule's path globs name is lint's, DATAFLOW 29 Nov.)
 
 **Where that code is today.** The designed homes still exist: the corpus port and its disk adapter in `core` (551 lines),
 path-glob matching in `execution` (117) and the file types in `values` (184). But the run goes around them: the executor
@@ -31,15 +32,7 @@ pub trait CorpusUseCase: Send + Sync {
     /// Once per run, for the kept store: every path `observe_entry` asked the disk about.
     fn observed(&self, into: &mut Vec<EntryObservation>);
 }
-// Path globs: which listed files a rule covers.
-pub trait PathGlobsUseCase: Send + Sync {   // a port with one adapter, globset (TM 28 Nov)
-    /// Once per rule: compile its globs.
-    fn compile(&self, globs: &[Glob]) -> Result<PathGlobs, PathGlobsError>;
-    /// Once per glob a request names: refuse a bad one early.
-    fn parse(&self, glob: &Glob) -> Result<(), PathGlobsError>;
-    /// Once per distinct (listing, include, exclude): the places of the chosen files in the sorted listing.
-    fn select(&self, listing: &[FilePath], all_of: &[&PathGlobs], none_of: &PathGlobs, into: &mut Vec<ListedNumber>);
-}
+// Path globs: moved to lint with its `PathGlobsPort` (DATAFLOW 29 Nov).
 // What goes in and comes out.
 pub enum CorpusListing { Walked, Listed(Vec<FilePath>) }
 pub enum CorpusEntry { Listed(FilePath), Stamped(StampedEntry) }   // a listed path nothing looked at, or one with a stamp
@@ -49,7 +42,6 @@ pub struct Stamp { origin: FileOrigin, size: FileSize, executable: ExecutablePer
 pub enum FileOrigin { Disk { identity: FileIdentity, modified, changed }, Given }   // given as text: no inode, no dates
 pub enum PathStat { Found(StampedEntry), Missing }
 pub enum CorpusError { Missing { path, reason }, Unreadable { .. }, Unstable { .. }, TooLarge { .. } }
-pub struct Glob;  pub struct PathGlobs;  pub enum PathGlobsError { Refused { glob, reason } }   // Glob made only by TryFrom<GlobText>, in schemas.rs
 ```
 
 ### PORTS
@@ -63,10 +55,9 @@ pub struct Glob;  pub struct PathGlobs;  pub enum PathGlobsError { Refused { glo
 
 ```rust
 // How an edge builds them, once per root per call.
-// The factories, at ryo_corpus::outbound::{corpus,path_globs}::factory; only an edge calls them.
+// The factories, at ryo_corpus::outbound::corpus::factory; only an edge calls them (`globset()` is lint's now, DATAFLOW 29 Nov).
 pub fn ignore(root: RootPath, beside: Vec<CorpusFile>, skipped: SkippedDirectories) -> impl CorpusUseCase;
 pub fn memory(files: Vec<CorpusFile>, inventory: GivenProjectInventory) -> impl CorpusUseCase;
-pub fn globset() -> impl PathGlobsUseCase;
 ```
 
 ## The contract: what it promises
@@ -79,7 +70,7 @@ pub fn globset() -> impl PathGlobsUseCase;
    root in a call, so a file read once serves them all.
 4. **A file rewritten mid-read is refused** (`Unstable`), with one `fstat`, not two.
 5. **No stamp is made up.** A listed file has none until it is read; a file given as text has no inode and no dates.
-6. **One path-glob implementation**, with the fast literal and prefix search, giving the same files as a plain scan.
+~~6. One path-glob implementation~~: lint's promise 7 now, with the path globs (DATAFLOW 29 Nov).
 
 ## How it's enforced
 
@@ -88,7 +79,7 @@ pub fn globset() -> impl PathGlobsUseCase;
 | Rust compiler and `Cargo.toml` | `corpus` may depend on exactly 1 crate (`language`, for the file-path words); any other import fails to build. `Send`/`Sync` on both traits is checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-corpus` and `nu-hex-corpus` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
-| Contract tests in the crate | Carried: the port contract (5 rows, run by both adapters), the disk adapter (17 rows), the globs contract (3 rows) and its adapter (2 tests). Restored from main: the memory adapter (11 rows), the corpus fake (2 tests, the only test of `Unstable`), the globs fake (1 test). To write: a listed inventory makes no syscall; a file is read once per identity; `observe_entry` asks the disk once per path; `select` equals a plain scan. | `cargo test` |
+| Contract tests in the crate | Carried: the port contract (5 rows, run by both adapters), the disk adapter (17 rows). Restored from main: the memory adapter (11 rows), the corpus fake (2 tests, the only test of `Unstable`). (The globs contract, its adapter's tests and the globs fake are lint's now, DATAFLOW 29 Nov.) To write: a listed inventory makes no syscall; a file is read once per identity; `observe_entry` asks the disk once per path. | `cargo test` |
 | The gate against build 139 | Same findings; stat-family calls on the Tastemaker check at or below 57,985 on one worker and on many; no worse CPU or peak memory on the Ruff, Oxlint and Clippy linter benchmarks and the Tastemaker one-worker cell. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)

@@ -151,7 +151,7 @@ Was: line 8 listed `idiomatic-sh-ryo-core`, `-execution`, `-execution-domain`, `
 
 ```toml
 { alias = "crate-lint", spec = "idiomatic.arch/crate", include = ["crates/inbound/idiomatic-sh-ryo-lint"], params = { package = "idiomatic-sh-ryo-lint", library = "ryo_lint", binary = "absent", distribution = "absent" }, description = "The `lint` crate (inbound): lint requests in, one report or refusal per request out." },
-{ alias = "nu-hex-lint", spec = "idiomatic.arch/nu-hex", include = ["crates/inbound/idiomatic-sh-ryo-lint"], params = { exposed = [], plugins = [], implements = [], concept-implements = [], item-trait = [], domain-libraries = { variable = "domain-libraries" } }, description = "The `lint` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
+{ alias = "nu-hex-lint", spec = "idiomatic.arch/nu-hex", include = ["crates/inbound/idiomatic-sh-ryo-lint"], params = { exposed = [], plugins = ["path_globs"], implements = [], concept-implements = [], item-trait = [], domain-libraries = { variable = "domain-libraries" } }, description = "The `lint` crate inside: its use cases, domain concepts, ports with their adapters beside them." },
 { rule = "idiomatic.arch/internal-package-allowlist", include = ["crates/inbound/idiomatic-sh-ryo-lint/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-scheduler"] }, description = "lint depends only on the crates its sheet imports, under any binding." },  # [changed: CONSIST 28 Nov: tree added, for `ryo_tree::Locate` and the one `Place` (item e)]
 { spec = "idiomatic.arch/pipeline", include = ["crates/inbound/idiomatic-sh-ryo-lint/src/inbound/use_cases/lint"], description = "Retained work preserves source freshness, bounded resource lifetimes and exact serial/parallel outcomes." },
 ```
@@ -522,7 +522,13 @@ Files paragraph names full paths; relations names the table's types by their con
 two more found on the way (operators' `profile` ledger, M46, is the interface `Profile` on `ProfileService`; the per-relation
 macros). One row is a rule's, not a sheet's: `plugin-schemas` reads a port by its `interface.rs`, and corpus' `path_globs/`
 answers lint's `PathGlobsPort` (SURFACE 28 Nov), so its schemas.rs stands at no port; a nu-hex version admitting an adapter
-crate's own schemas, or `Glob` moving to lint's port, settles it.
+crate's own schemas, or `Glob` moving to lint's port, settles it. [changed: DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): settled
+the second way: the path globs move whole to lint (lint and corpus sheets 5df): `Glob` and its `TryFrom<GlobSchema>` in lint's
+`src/outbound/path_globs/schemas.rs` beside the port's `interface.rs`, and `nu-hex-lint` lists `plugins = ["path_globs"]`
+(a glob is text a host wrote); corpus keeps no schemas.rs. Only the schema could not move: `Glob`'s field is private, and
+`Glob` must sit with the calls that compile it, which corpus cannot keep without naming lint (a cycle). Read from the rule's
+query, not run: the stub workspace transcribes no `schemas_test.rs` (the stubs' class "outside this bead"), and this
+container's `tm` 0.1.4 does not run the 0.1.3 drafts' proofs.]
 
 Product entries changed with them (sections 1 and 2): the variable `domain-libraries` and each nu-hex placement's
 `domain-libraries = { variable = "domain-libraries" }`. The stub generator (`checks/stub-workspace.py`) gained two notation

@@ -523,6 +523,15 @@ Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules
 - `RelationsItem` names the table's `ryo_table::tables::types::{CellWord, CellKind}`, its concept module, which `collection` 0.1.2's
   interface allowlist admits for a domain crate (0.1.1 refused the flat root name).
 
+### 5df. Data flow (DATAFLOW 29 Nov, bead ryo-fmx3.1.13.23.4.132; dataflow.md)
+
+Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) found what this section changes; each api.txt line is tagged `[changed: DATAFLOW 29 Nov: ..]`. Build 139's mechanisms are moved, not redesigned.
+
+- **`Description` has callers again** (dataflow.md D17; decision 7's flag settled by build 139's own callers, moved with their code):
+  screen's `prepare_screens` calls `class_of` (executor check_session/pairs.rs:87) and project's population calls
+  `needs_notes` (check_session/project.rs:62); their listings name it on a `# DATAFLOW` CALLS line, and dataflow.py
+  reaches it. Nothing in this listing changes but the tag.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
@@ -722,6 +731,7 @@ cross-file name stays here with the typed cells (decision 2, made). Nothing is h
    describe was dropped (owner, 29 Nov: "crate? delete both."). Why: a designed contract is not removed on dead-code
    evidence. **Recommend: keep it, flagged; dataflow.py reports it unreached and the report is recorded, not a defect.**
    Accepted 29 Nov (owner: sure.): kept, flagged (api.txt tag); the other callers D14 names are `# CALLS` lines of the execute, command-line and languages listings.
+   [changed: DATAFLOW 29 Nov: dataflow.md D17: no longer without a caller: build 139's executor called `class_of` (check_session/pairs.rs:87, now screen's `prepare_screens`) and `needs_notes` (check_session/project.rs:62, now project's population); both listings name `Description` on a `# DATAFLOW` CALLS line, and dataflow.py reaches it]
 
 ## 11. Not checked
 - ~~Whether `is_key`'s 13 columns equal what the items declare.~~ **[adv]** Checked by reading every item's `form`,

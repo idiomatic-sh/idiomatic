@@ -1,4 +1,5 @@
 # sdk: one page
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): `ryo::linter::{Glob, GlobSchema, PathGlobsError}` are re-exported from lint (the path globs moved there from corpus); the composition hands lint its own `path_globs::factory::globset()`.
 DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `query::describe`, `operator::{list, describe}`, `relation::{list, describe}` and the `ryo::operator` and `ryo::relation` resources go with their tests (api.txt header and NO LONGER PUBLIC; moves.tsv and tests.tsv rows say so); `describe` leaves IMPORTS. Tastemaker stays on its pinned Ryo release (brief item 8). Sections below that name these calls are the record.
 
 **What it does.** The library a user of Ryo calls (Tastemaker, the benchmarks). It builds every part of the linter

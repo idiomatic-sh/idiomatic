@@ -1,5 +1,6 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M3 `pack` runs at `CrossFileSink::rows` (the tip's `World::carry`); M4 no `lend`: the join re-numbers each block once (`Tables::renumber`, the tip's `World::receive`); M5 cross-file kernels read the store's `Population` in place; M12 `Handover::new` seeds its dictionary; M17 `Reuse` is carried through `FileBuffers::seed`. Each is stated in the sheet's decision (its MOVE line) and the listing.
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the population calls `ryo_relations::Description::needs_notes` (check_session/project.rs:62) and the operators' `Profile` (`enter`/`leave` project.rs:423-569; replay/batch.rs:676-810; `flush` replay/closed_workers.rs:308) (api.txt `# DATAFLOW` CALLS line).
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-cross_file   (package idiomatic-sh-ryo-cross_file, library ryo_cross_file;

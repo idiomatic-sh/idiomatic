@@ -753,12 +753,12 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_relations/use_case_test.rs	test	succeeds	1	inbound/describe/tests.tsv:4	dropped
 2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_relations/use_case_test.rs	test	fails	1	inbound/describe/tests.tsv:4	dropped
 2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_relations/use_case_test.rs	table	CASES	2	inbound/describe/tests.tsv:4	dropped
-2a207464c	crates/ryo/crates/core/src/outbound/corpus/adapters/ignore/adapter_test.rs	test	succeeds	1	outbound/corpus/tests.tsv:34	restated
-2a207464c	crates/ryo/crates/core/src/outbound/corpus/adapters/ignore/adapter_test.rs	test	refuses	1	outbound/corpus/tests.tsv:35	restated
-2a207464c	crates/ryo/crates/core/src/outbound/corpus/adapters/ignore/adapter_test.rs	table	CASES	17	outbound/corpus/tests.tsv:34	restated
-2a207464c	crates/ryo/crates/core/src/outbound/memory/adapters/sysinfo/adapter_test.rs	test	succeeds	1	inbound/lint/tests.tsv:195	carried
-2a207464c	crates/ryo/crates/core/src/outbound/memory/adapters/sysinfo/adapter_test.rs	test	refuses	1	inbound/lint/tests.tsv:196	carried
-2a207464c	crates/ryo/crates/core/src/outbound/memory/adapters/sysinfo/adapter_test.rs	table	CASES	3	inbound/lint/tests.tsv:195	carried
+2a207464c	crates/ryo/crates/core/src/outbound/corpus/adapters/ignore/adapter_test.rs	test	succeeds	1	outbound/corpus/tests.tsv:25	restated
+2a207464c	crates/ryo/crates/core/src/outbound/corpus/adapters/ignore/adapter_test.rs	test	refuses	1	outbound/corpus/tests.tsv:26	restated
+2a207464c	crates/ryo/crates/core/src/outbound/corpus/adapters/ignore/adapter_test.rs	table	CASES	17	outbound/corpus/tests.tsv:25	restated
+2a207464c	crates/ryo/crates/core/src/outbound/memory/adapters/sysinfo/adapter_test.rs	test	succeeds	1	inbound/lint/tests.tsv:204	carried
+2a207464c	crates/ryo/crates/core/src/outbound/memory/adapters/sysinfo/adapter_test.rs	test	refuses	1	inbound/lint/tests.tsv:205	carried
+2a207464c	crates/ryo/crates/core/src/outbound/memory/adapters/sysinfo/adapter_test.rs	table	CASES	3	inbound/lint/tests.tsv:204	carried
 2a207464c	crates/ryo/crates/core/src/outbound/row_sink/adapters/collect/adapter_test.rs	test	succeeds	1	edges/cli/tests.tsv:150	restated
 2a207464c	crates/ryo/crates/core/src/outbound/row_sink/adapters/collect/adapter_test.rs	table	CASES	1	edges/cli/tests.tsv:150	restated
 2a207464c	crates/ryo/crates/core/src/outbound/row_sink/fixtures/fake_test.rs	test	succeeds	1	edges/cli/tests.tsv:151	restated
@@ -774,9 +774,9 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/core/src/outbound/scheduler/fixtures/fake_test.rs	table	CASES	4	outbound/scheduler/tests.tsv:29	carried
 2a207464c	crates/ryo/crates/execution/src/inbound/use_cases/metadata/use_case_test.rs	test	succeeds	1	domain/operators/tests.tsv:155	carried
 2a207464c	crates/ryo/crates/execution/src/inbound/use_cases/metadata/use_case_test.rs	table	CASES	1	domain/operators/tests.tsv:155	carried
-2a207464c	crates/ryo/crates/execution/src/outbound/matching/adapters/globset/adapter_test.rs	test	succeeds	1	outbound/corpus/tests.tsv:36	restated
-2a207464c	crates/ryo/crates/execution/src/outbound/matching/adapters/globset/adapter_test.rs	test	refuses	1	outbound/corpus/tests.tsv:37	restated
-2a207464c	crates/ryo/crates/execution/src/outbound/matching/adapters/globset/adapter_test.rs	table	CASES	1	outbound/corpus/tests.tsv:36	restated
+2a207464c	crates/ryo/crates/execution/src/outbound/matching/adapters/globset/adapter_test.rs	test	succeeds	1	inbound/lint/tests.tsv:199	restated
+2a207464c	crates/ryo/crates/execution/src/outbound/matching/adapters/globset/adapter_test.rs	test	refuses	1	inbound/lint/tests.tsv:200	restated
+2a207464c	crates/ryo/crates/execution/src/outbound/matching/adapters/globset/adapter_test.rs	table	CASES	1	inbound/lint/tests.tsv:199	restated
 2a207464c	crates/ryo/crates/execution_domain/src/domain/rules/service_test.rs	test	succeeds	1	domain/programs/tests.tsv:38	restated
 2a207464c	crates/ryo/crates/execution_domain/src/domain/rules/service_test.rs	table	CASES	1	domain/programs/tests.tsv:38	restated
 2a207464c	crates/ryo/crates/execution_domain/src/domain/spelling/service_test.rs	test	succeeds	1	domain/programs/tests.tsv:39	restated
@@ -785,7 +785,7 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/execution_domain/src/domain/trust/service_test.rs	test	succeeds	1	application/execute/tests.tsv:161	carried
 2a207464c	crates/ryo/crates/execution_domain/src/domain/trust/service_test.rs	table	CASES	4	application/execute/tests.tsv:161	carried
 2a207464c	crates/ryo/crates/execution_domain/src/domain/trust/types/relation_read/value_test.rs	test	a_whole_read_is_of_its_relation_narrowed_by_nothing	1	application/execute/tests.tsv:162	carried
-2a207464c	crates/ryo/crates/executor/src/check_session/file_programs.rs	test	shared_selection_resolves_overlaps_duplicates_and_new_rounds	1	inbound/lint/tests.tsv:198	restated
+2a207464c	crates/ryo/crates/executor/src/check_session/file_programs.rs	test	shared_selection_resolves_overlaps_duplicates_and_new_rounds	1	inbound/lint/tests.tsv:207	restated
 2a207464c	crates/ryo/crates/executor/src/check_session/kinds_test.rs	test	a_parameter_nothing_is_bound_to_is_refused_by_name	1	domain/programs/tests.tsv:22	carried
 2a207464c	crates/ryo/crates/executor/src/check_session/kinds_test.rs	test	a_word_for_a_kind_no_language_has_is_refused_with_the_languages_looked_in	1	domain/programs/tests.tsv:23	carried
 2a207464c	crates/ryo/crates/executor/src/check_session/kinds_test.rs	test	a_word_that_names_a_kind_is_not_refused	1	domain/programs/tests.tsv:24	carried
@@ -807,7 +807,7 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs	test	prior_leaf_proves_only_one_physical_change_in_the_same_scope	1	outbound/cache/tests.tsv:48	dropped
 2a207464c	crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs	test	both_timestamps_must_precede_the_snapshot_tick	1	outbound/cache/tests.tsv:49	restated
 2a207464c	crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs	test	restored_rows_preserve_nulls_negative_one_and_multiplicity	1	outbound/cache/tests.tsv:50	restated
-2a207464c	crates/ryo/crates/executor/src/check_session/report_slots.rs	test	delivery_skips_only_confirmed_empty_answers_within_the_range	1	inbound/lint/tests.tsv:197	restated
+2a207464c	crates/ryo/crates/executor/src/check_session/report_slots.rs	test	delivery_skips_only_confirmed_empty_answers_within_the_range	1	inbound/lint/tests.tsv:206	restated
 2a207464c	crates/ryo/crates/executor/src/check_session/source.rs	test	a_batch_with_one_project_language_gives_the_environment_to_its_files_only	1	application/project/tests.tsv:85	restated
 2a207464c	crates/ryo/crates/executor/src/check_session/source.rs	test	no_language_that_uses_the_project_means_no_environment	1	application/project/tests.tsv:86	restated
 2a207464c	crates/ryo/crates/executor/src/check_session/source.rs	test	a_request_that_names_a_reader_keeps_the_environment_for_every_file	1	application/project/tests.tsv:87	restated
@@ -1265,13 +1265,13 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/sdk/tests/lint_unread.rs	test	a_file_that_could_not_be_read_and_is_later_read_empty_answers_as_the_empty_file_does	1	edges/sdk/tests.tsv:44	carried
 2a207464c	crates/ryo/crates/sdk/tests/validate_contract.rs	test	query_validate_answers_the_contract_the_oracle_records	1	benchmarks/tests.tsv:418	restated
 2a207464c	crates/ryo/crates/sdk/tests/validate_contract.rs	test	a_kind_no_linked_language_has_is_refused_where_the_comparison_is_written	1	benchmarks/tests.tsv:419	restated
-2a207464c	crates/ryo/crates/values/src/cases_test.rs	test	succeeds	1	inbound/lint/tests.tsv:199	restated
-2a207464c	crates/ryo/crates/values/src/cases_test.rs	table	TABLE	3	inbound/lint/tests.tsv:199	restated
-2a207464c	crates/ryo/crates/values/src/cases_test.rs	table	CASES	2	inbound/lint/tests.tsv:199	restated
+2a207464c	crates/ryo/crates/values/src/cases_test.rs	test	succeeds	1	inbound/lint/tests.tsv:208	restated
+2a207464c	crates/ryo/crates/values/src/cases_test.rs	table	TABLE	3	inbound/lint/tests.tsv:208	restated
+2a207464c	crates/ryo/crates/values/src/cases_test.rs	table	CASES	2	inbound/lint/tests.tsv:208	restated
 2a207464c	crates/ryo/crates/values/src/domain/descriptions/service_test.rs	test	succeeds	1	domain/operators/tests.tsv:154	dropped
 2a207464c	crates/ryo/crates/values/src/domain/descriptions/service_test.rs	table	CASES	3	inbound/describe/tests.tsv:19	dropped
-2a207464c	crates/ryo/crates/values/src/domain/files/service_test.rs	test	succeeds	1	outbound/corpus/tests.tsv:38	restated
-2a207464c	crates/ryo/crates/values/src/domain/files/service_test.rs	table	CASES	3	outbound/corpus/tests.tsv:38	restated
+2a207464c	crates/ryo/crates/values/src/domain/files/service_test.rs	test	succeeds	1	outbound/corpus/tests.tsv:27	restated
+2a207464c	crates/ryo/crates/values/src/domain/files/service_test.rs	table	CASES	3	outbound/corpus/tests.tsv:27	restated
 2a207464c	crates/ryo/crates/values/src/domain/functions/service_test.rs	test	succeeds	1	domain/operators/tests.tsv:151	carried
 2a207464c	crates/ryo/crates/values/src/domain/functions/service_test.rs	table	CASES	11	domain/operators/tests.tsv:151	carried
 2a207464c	crates/ryo/crates/values/src/domain/hosted/service_test.rs	test	succeeds	1	outbound/cache/tests.tsv:56	restated
@@ -2824,7 +2824,7 @@ f4ae3bd802	crates/ryo/crates/execution/src/application/rule_compilation/service_
 f4ae3bd802	crates/ryo/crates/execution/src/application/rule_compilation/service_test.rs	table	CASES	11	domain/programs/tests.tsv:7	restated
 f4ae3bd802	crates/ryo/crates/execution/src/application/rule_compilation/service_test.rs	table	EXAMPLES	1	domain/programs/tests.tsv:7	restated
 f4ae3bd802	crates/ryo/crates/execution/src/inbound/use_cases/compile_rules/acceptance.feature	scenario	Distinct rules compile	1	domain/programs/tests.tsv:9	restated
-f4ae3bd802	crates/ryo/crates/execution/src/inbound/use_cases/compile_rules/acceptance.feature	scenario	A repeated rule id is refused	1	inbound/lint/tests.tsv:203	restated
+f4ae3bd802	crates/ryo/crates/execution/src/inbound/use_cases/compile_rules/acceptance.feature	scenario	A repeated rule id is refused	1	inbound/lint/tests.tsv:212	restated
 f4ae3bd802	crates/ryo/crates/execution/src/inbound/use_cases/prepare/acceptance.feature	scenario	An empty request is prepared	1	domain/programs/tests.tsv:10	restated
 f4ae3bd802	crates/ryo/crates/execution/src/inbound/use_cases/prepare/acceptance.feature	scenario	A binding without its rule is refused	1	domain/programs/tests.tsv:11	restated
 f4ae3bd802	crates/ryo/crates/execution/tests/boundary_contract/compiled_rules/test.rs	test	public_compiled_independent_rules_keep_exact_per_rule_source_declarations	1	domain/programs/tests.tsv:12	restated
@@ -2878,10 +2878,6 @@ f4ae3bd802	crates/ryo/crates/core/src/outbound/corpus/adapters/memory/adapter_te
 f4ae3bd802	crates/ryo/crates/core/src/outbound/corpus/adapters/memory/adapter_test.rs	table	CASES	11	outbound/corpus/tests.tsv:17	carried
 f4ae3bd802	crates/ryo/crates/core/src/outbound/corpus/fixtures/fake_test.rs	test	succeeds	1	outbound/corpus/tests.tsv:19	carried
 f4ae3bd802	crates/ryo/crates/core/src/outbound/corpus/fixtures/fake_test.rs	test	a_file_that_changes_while_it_is_read_is_refused_as_unstable	1	outbound/corpus/tests.tsv:20	carried
-f4ae3bd802	crates/ryo/crates/execution/src/outbound/matching/adapters/globset/adapter_test.rs	test	succeeds	1	outbound/corpus/tests.tsv:25	restated
-f4ae3bd802	crates/ryo/crates/execution/src/outbound/matching/adapters/globset/adapter_test.rs	test	refuses	1	outbound/corpus/tests.tsv:26	restated
-f4ae3bd802	crates/ryo/crates/execution/src/outbound/matching/adapters/globset/adapter_test.rs	table	CASES	1	outbound/corpus/tests.tsv:25	restated
-f4ae3bd802	crates/ryo/crates/execution/src/outbound/matching/fixtures/fake_test.rs	test	succeeds	1	outbound/corpus/tests.tsv:27	restated
 f4ae3bd802	crates/ryo/crates/core/src/outbound/scheduler/adapters/sequential/adapter_test.rs	test	succeeds	1	outbound/scheduler/tests.tsv:7	carried
 f4ae3bd802	crates/ryo/crates/core/src/outbound/scheduler/adapters/sequential/adapter_test.rs	test	refuses	1	outbound/scheduler/tests.tsv:8	carried
 f4ae3bd802	crates/ryo/crates/core/src/outbound/scheduler/adapters/sequential/adapter_test.rs	table	CASES	2	outbound/scheduler/tests.tsv:7	carried
@@ -2926,6 +2922,10 @@ f4ae3bd802	crates/ryo/crates/core/src/outbound/memory/fixtures/fake_test.rs	test
 f4ae3bd802	crates/ryo/crates/core/src/outbound/memory/fixtures/fake_test.rs	test	refuses	1	inbound/lint/tests.tsv:115	carried
 f4ae3bd802	crates/ryo/crates/core/src/outbound/memory/fixtures/fake_test.rs	test	fails	1	inbound/lint/tests.tsv:116	carried
 f4ae3bd802	crates/ryo/crates/core/src/outbound/memory/fixtures/fake_test.rs	table	CASES	3	inbound/lint/tests.tsv:111	carried
+f4ae3bd802	crates/ryo/crates/execution/src/outbound/matching/adapters/globset/adapter_test.rs	test	succeeds	1	inbound/lint/tests.tsv:194	restated
+f4ae3bd802	crates/ryo/crates/execution/src/outbound/matching/adapters/globset/adapter_test.rs	test	refuses	1	inbound/lint/tests.tsv:195	restated
+f4ae3bd802	crates/ryo/crates/execution/src/outbound/matching/adapters/globset/adapter_test.rs	table	CASES	1	inbound/lint/tests.tsv:194	restated
+f4ae3bd802	crates/ryo/crates/execution/src/outbound/matching/fixtures/fake_test.rs	test	succeeds	1	inbound/lint/tests.tsv:196	restated
 f4ae3bd802	crates/ryo/crates/core/src/inbound/use_cases/validate/use_case_test.rs	test	succeeds	1	inbound/validate/tests.tsv:3	restated
 f4ae3bd802	crates/ryo/crates/core/src/inbound/use_cases/validate/use_case_test.rs	test	refuses	1	inbound/validate/tests.tsv:4	restated
 f4ae3bd802	crates/ryo/crates/core/src/inbound/use_cases/validate/use_case_test.rs	test	fails	1	inbound/validate/tests.tsv:5	restated

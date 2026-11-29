@@ -2503,14 +2503,14 @@ crates/ryo/crates/sdk/src/resources/linter/lint/entry_test.rs	inbound/lint	rewri
 crates/ryo/crates/sdk/src/resources/linter/lint/errors.rs	inbound/lint	signature
 crates/ryo/crates/sdk/src/resources/linter/lint/executor.rs	inbound/lint	left-behind
 crates/ryo/crates/sdk/src/resources/linter/lint/rows.rs	inbound/lint	rewritten
-crates/ryo/crates/sdk/src/resources/linter/lint/schemas.rs	domain/plan,inbound/lint,outbound/corpus	left-behind+rewritten+signature
+crates/ryo/crates/sdk/src/resources/linter/lint/schemas.rs	domain/plan,inbound/lint	left-behind+rewritten+signature
 crates/ryo/crates/sdk/src/resources/linter/lint/session.rs	inbound/lint	rewritten
-crates/ryo/crates/sdk/src/resources/linter/lint/session/call_cache.rs	outbound/cache,outbound/corpus	left-behind+rewritten
+crates/ryo/crates/sdk/src/resources/linter/lint/session/call_cache.rs	inbound/lint,outbound/cache	left-behind+rewritten
 crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs	inbound/lint	rewritten
 crates/ryo/crates/sdk/src/resources/linter/lint/session/measure.rs	inbound/lint	signature
 crates/ryo/crates/sdk/src/resources/linter/lint/session/modules.rs	inbound/lint	rewritten
 crates/ryo/crates/sdk/src/resources/linter/lint/session/sdk_request.rs	inbound/lint	rewritten
-crates/ryo/crates/sdk/src/resources/linter/lint/types.rs	domain/plan,edges/sdk,inbound/lint,outbound/corpus	left-behind+path-only+rewritten+signature
+crates/ryo/crates/sdk/src/resources/linter/lint/types.rs	domain/plan,edges/sdk,inbound/lint	left-behind+path-only+rewritten+signature
 crates/ryo/crates/sdk/src/resources/linter/lint/walk.rs	inbound/lint	left-behind+rewritten
 crates/ryo/crates/sdk/src/resources/linter/lint/walk_test.rs	inbound/lint	left-behind
 crates/ryo/crates/sdk/src/resources/operator.rs	edges/sdk	left-behind

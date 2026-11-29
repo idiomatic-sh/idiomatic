@@ -96,9 +96,9 @@ pub use ryo::linter::CellKind = ryo_table::CellKind  [changed: replaces the SDK'
 pub use ryo::linter::ColumnName = ryo_table::ColumnName  [changed: replaces the SDK's `relation::types::ColumnName` and `ObservationColumnName`; UNPROVEN]
 pub use ryo::linter::ExecutablePermission = ryo_corpus::ExecutablePermission  [changed: the tip SDK's own copy goes; corpus' (the same four variants; lint's `CaseSource` carries it); was written `ryo_lint::ExecutablePermission`, which no listing defines (review B1)]
 pub use ryo::linter::FilePath = ryo_language::FilePath  [changed: the tip's `ryo::linter::RelativePath`; the lint listing maps it to the language's `FilePath`; was written `ryo_lint::RelativePath`, which no listing defines (review B1)]
-pub use ryo::linter::Glob = ryo_corpus::Glob  [changed: moved from the SDK's lint types; its `TryFrom<&str>` and refusal move with it (sheet decision 5)]
-pub use ryo::linter::GlobSchema = ryo_corpus::GlobSchema  [changed: DATAFLOW 29 Nov: D10: `Glob`'s `TryFrom` input, for a user that depends on the SDK alone]
-pub use ryo::linter::PathGlobsError = ryo_corpus::PathGlobsError  [changed: TM 28 Nov schema-confined: was `ryo::linter::GlobSchemaError = ryo_corpus::GlobSchemaError`; changed: moved from the SDK's lint schemas; added to the corpus listing in the review round (sheet decision 5)]
+pub use ryo::linter::Glob = ryo_lint::Glob  [changed: DATAFLOW 29 Nov: lint's now (the path-globs concept moved from corpus to lint, its port's one user; was `= ryo_corpus::Glob`)]  [changed: moved from the SDK's lint types; its `TryFrom<&str>` and refusal move with it (sheet decision 5)]
+pub use ryo::linter::GlobSchema = ryo_lint::GlobSchema  [changed: DATAFLOW 29 Nov: lint's now (the path-globs concept moved from corpus to lint, its port's one user; was `= ryo_corpus::GlobSchema`)]  [changed: DATAFLOW 29 Nov: D10: `Glob`'s `TryFrom` input, for a user that depends on the SDK alone]
+pub use ryo::linter::PathGlobsError = ryo_lint::PathGlobsError  [changed: DATAFLOW 29 Nov: lint's now (the path-globs concept moved from corpus to lint, its port's one user; was `= ryo_corpus::PathGlobsError`)]  [changed: TM 28 Nov schema-confined: was `ryo::linter::GlobSchemaError = ryo_corpus::GlobSchemaError`; changed: moved from the SDK's lint schemas; added to the corpus listing in the review round (sheet decision 5)]
 pub use ryo::linter::MemoryBytes = ryo_lint::MemoryBytes  [new: TM 28 Nov no-bare-integers: what `RunError::MemoryBudgetExceeded` counts in]
 pub use ryo::linter::FileSize = ryo_corpus::FileSize  [new: TM 28 Nov no-bare-integers: what `RunError::TooLarge` counts in]
 pub use ryo::linter::HostColumnName = ryo_relations::HostColumnName  [changed: moved from the SDK's host types (lint listing); added to the relations listing in the review round (B1)]
@@ -182,8 +182,9 @@ pub use ryo::query::ValidateRequest = ryo_validate::ValidateRequest  [changed: t
 #   cross_file::use_case::CrossFileUseCaseImpl}                                                              application/*
 # ryo_language::{Languages, LanguageConnection, Recognition, ProjectSearchScope, FilePath, RootPath, LanguagePort, SkippedDirectory,
 #   outbound::language::factory::linked}; Languages::{reads, skipped}                                         outbound/language
-# ryo_corpus::{outbound::corpus::factory::{ignore, memory}, outbound::path_globs::factory::globset, PathGlobsPort, PathGlobsError, Glob,
+# ryo_corpus::{outbound::corpus::factory::{ignore, memory},
 #   ExecutablePermission, CorpusListing, CorpusFile, SkippedDirectories, FileSize}                            outbound/corpus
+# ryo_lint::outbound::path_globs::factory::globset (DATAFLOW 29 Nov: was corpus' `globset()` wrapped by lint's `path_globs(..)`)   inbound/lint
 # ryo_cache::{CachePort, outbound::cache::factory::{discard, file}, CacheLocation, CacheDirectory, BuildIdentity}   outbound/cache
 # ryo_store::{Stores, Store}: `Stores::new()`, handed to the scan's and the cross-file's `new` (DI 28 Nov: the `StoreFactory`; no `worker` call here)                                   outbound/store
 # ryo_scheduler::{SchedulerPort, outbound::scheduler::factory::{rayon, rayon_over}, WorkerCount, WorkersAsked, workers_to_start}

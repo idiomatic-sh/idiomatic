@@ -1038,7 +1038,8 @@ fn the_composition_type_checks() {
     // SURFACE 28 Nov (bead .115): lint declares the cache, corpus and path-globs ports; the edge wraps the adapter crates'
     // use cases with lint's factories
     let _cache_port = ryo_lint::outbound::cache::factory::cache(ryo_cache::outbound::cache::factory::discard());
-    let _globs_port = ryo_lint::outbound::path_globs::factory::path_globs(ryo_corpus::outbound::path_globs::factory::globset());
+    // DATAFLOW 29 Nov: the path-globs concept is lint's (moved from corpus): lint's own globset factory answers its port
+    let _globs_port = ryo_lint::outbound::path_globs::factory::globset();
     let _corpus_port = |files: Vec<ryo_corpus::CorpusFile>, given: ryo_language::GivenProjectInventory|
         ryo_lint::outbound::corpus::factory::corpus(ryo_corpus::outbound::corpus::factory::memory(files, given));
     let _wired: (ryo_programs::LoadService<LdEnv>, ryo_plan::LowerService<LwEnv>) = (

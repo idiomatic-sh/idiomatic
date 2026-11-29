@@ -1,4 +1,5 @@
 # programs: one page
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): the load records each rule's text in the operators' `Profile` ledger (`query`), as build 139 did; named on the listing's CALLS line.
 
 **What it does.** Takes a lint call's rules as text, prepares them once before the first file (parsed, lowered,
 merged into one plan, bound to kernels), and hands every worker the same frozen, read-only set.

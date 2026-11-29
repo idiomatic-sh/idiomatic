@@ -1,4 +1,5 @@
 # screen: one page
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): this crate calls relations' `Description` (`class_of` when the screens are prepared, as build 139's pair screen did); named on the listing's CALLS line.
 
 **What it does.** Before a file's rules run, decides for each one whether it can find anything in that file: no
 (skip it), maybe (run it), only through inputs carried from other files, or "exactly these nodes" (no run needed).

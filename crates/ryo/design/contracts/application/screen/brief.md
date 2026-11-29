@@ -1,5 +1,6 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M14 prepared per worker (decision 3); M15 two calls with execute's fill between (decision 4); M16 `facts` reads a store-table copy made as build 139 copies for the screen. Each is stated in the sheet's decision (its MOVE line) and the listing.
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): `prepare_screens` calls `ryo_relations::Description::class_of` to skip engine relations, as executor check_session/pairs.rs:87 (api.txt `# DATAFLOW` CALLS line).
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-screen   (package idiomatic-sh-ryo-screen, library ryo_screen)

@@ -563,6 +563,18 @@ Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules
 - The kit's and the walk's docs name no language (rows 26, 54, 66); the decoded-number cases are introduced in logical words
   and the Oxlint rule's cases stay in its pack (row 97).
 
+### 5df. Data flow (DATAFLOW 29 Nov, bead ryo-fmx3.1.13.23.4.132; dataflow.md)
+
+Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) found what this section changes; each api.txt line is tagged `[changed: DATAFLOW 29 Nov: ..]`. Build 139's mechanisms are moved, not redesigned.
+
+- **Four producers restored** (dataflow.md D16; dataflow.py: no producer). The author library's reads take values no listed call made:
+  `Elements` (`ElementReads`, `Decoded`, `Shapes::prepare_shapes`, `Builders::table_builder`), `RetainedKeyIndex`
+  (`Keys`), `ShapeIndex` (`Shapes`) and `Lossless` (`Trees::lossless_*`, `fill_to`). Build 139's: `Elements` derives
+  `Default` (domain/elements/types.rs:138; a language writes `languages::Elements::default()`, rust walk/contract.rs:82),
+  `impl<Class, Word> Default for RetainedKeyIndex` (domain/keys/types.rs:160), `ShapeIndex` derives `Default`
+  (domain/shapes/types.rs:20), and the public `trees::lossless(builder, start)` (domain/trees/service.rs:15; the SDK's
+  `ryo::languages::lossless`), listed as `Trees::lossless` beside its five siblings (it was under NO LONGER PUBLIC).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

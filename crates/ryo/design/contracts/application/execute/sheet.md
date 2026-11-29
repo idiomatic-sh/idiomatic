@@ -639,6 +639,15 @@ impl<E: ScanEnv> ScanUseCaseImpl<E> { pub fn new(screen: E::Screen, run: E::Run,
 
 **Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 70 before, 70 after (51 USE CASES, 10 PORTS, 9 FACTORIES). 0 lines are listed private, each with its reason. USE CASES: `ScanUseCase` and `ScanWorkers`, with the scratch's calls its callers make (`ScanScratch::close`, `store`, `symbols`, `parts`; `FileAnswers::clear`). PORTS: `ProjectTables` and `CrossFileSink`, declared here because execute uses them, implemented by project. FACTORIES: `ScanUseCaseImpl`, its `new`, its impls and `ScanEnv`. Nothing goes private. [changed: CONSIST 28 Nov: now 72 public lines (53 USE CASES, 10 PORTS, 9 FACTORIES): `FileRefusal::{InputWithheld, OverBudget}`, project's R1]
 
+### 5df. Data flow (DATAFLOW 29 Nov, bead ryo-fmx3.1.13.23.4.132; dataflow.md)
+
+Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) found what this section changes; each api.txt line is tagged `[changed: DATAFLOW 29 Nov: ..]`. Build 139's mechanisms are moved, not redesigned.
+
+- **`CALLS` `Profile`** (dataflow.md D18; dataflow.py: `Profile` unreached): build 139's scan opens a ledger scope per rule step in a file
+  (`scope`, executor check_session.rs:1561, moved to scan/use_case.rs); the listing's `# DATAFLOW` comment names it.
+- The per-file inputs implement `PlanInputs<S>` with handles (D2, PICKS 29 Nov): the probe's execute body lends the screen a
+  reader of the worker's store, then hands `run` the buffers mutably with no reader alive; it type-checks.
+
 ## 6. Proof it brings
 
 | Proof | Source | Fate |

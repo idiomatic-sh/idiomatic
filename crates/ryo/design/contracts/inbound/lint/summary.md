@@ -1,4 +1,5 @@
 # lint: one page
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the path globs move here whole from corpus (the Tastemaker finding `plugin-schemas`: their `schemas.rs` must stand at a port, and the port, `PathGlobsPort`, is lint's): `Glob`, `GlobSchema`, `PathGlobs`, `PathGlobsError`, `ListedNumber`, the `TryFrom<GlobSchema> for Glob` in `src/outbound/path_globs/schemas.rs`, the globset adapter behind `factory::globset()`; build 139's `PathFilter` unchanged (promise 7). Lint also calls the operators' `Profile` (`flush` once per round, as build 139's session did).
 
 **What it does.** Takes a list of lint requests (rules plus the files to check), runs them all as one job, and hands
 back one report, or one refusal, per request, in the order they were asked.
@@ -58,10 +59,13 @@ pub trait CorpusPort: Send + Sync {
     fn stat(&self, &ryo_language::FilePath) -> Result<ryo_corpus::PathStat, ryo_corpus::CorpusError>;
 }
 pub trait PathGlobsPort: Send + Sync {
-    fn compile(&self, &[ryo_corpus::Glob]) -> Result<ryo_corpus::PathGlobs, ryo_corpus::PathGlobsError>;
-    fn parse(&self, &ryo_corpus::Glob) -> Result<(), ryo_corpus::PathGlobsError>;
-    fn select(&self, &[ryo_language::FilePath], &[&ryo_corpus::PathGlobs], &ryo_corpus::PathGlobs, &mut Vec<ryo_corpus::ListedNumber>);
+    fn compile(&self, &[Glob]) -> Result<PathGlobs, PathGlobsError>;
+    fn parse(&self, &Glob) -> Result<(), PathGlobsError>;
+    fn select(&self, &[ryo_language::FilePath], &[&PathGlobs], &PathGlobs, &mut Vec<ListedNumber>);
 }
+// DATAFLOW 29 Nov: the glob types are lint's (moved from corpus); a glob is made only through `Glob::try_from(GlobSchema)`, in schemas.rs.
+pub struct Glob;  pub struct GlobSchema(Box<str>);  pub struct PathGlobs;  pub struct ListedNumber(u32);
+pub enum PathGlobsError { Refused { glob: GlobSchema, reason: GlobRefusal } }
 ```
 
 ### FACTORIES (not a contract)
@@ -84,7 +88,7 @@ pub fn load::factory::programs<L: ryo_programs::Load + 'static>(L) -> impl LoadP
 pub fn screens::factory::screen(Box<dyn ryo_screen::PrepareScreensUseCase>) -> impl ScreensPort;
 pub fn population::factory::project(Box<dyn ryo_cross_file::ProjectPopulationUseCase>) -> impl PopulationPort;
 pub fn cache::factory::cache<C: ryo_cache::CacheUseCase + 'static>(C) -> impl CachePort;
-pub fn path_globs::factory::path_globs<G: ryo_corpus::PathGlobsUseCase + 'static>(G) -> impl PathGlobsPort;
+pub fn path_globs::factory::globset() -> impl PathGlobsPort;   // DATAFLOW 29 Nov: the globset adapter itself, moved from corpus
 ```
 
 The per-file parts are type parameters fixed at build time (no indirect call per cell); edges hold one `Box<dyn LintUseCase>`.
@@ -103,15 +107,17 @@ The per-file parts are type parameters fixed at build time (no indirect call per
 5. **No hidden shared state.** No thread-local session, no "run on the owner thread"; two callers on one linter run
    side by side, and a call made from inside another scheduler job does not deadlock.
 6. **Rules in `rows` are numbered by their query's place, from 1**, so an edge can find and word a refused rule.
+7. **One path-glob implementation**, with the fast literal and prefix search, giving the same files as a plain scan
+   (moved from corpus with the path globs, DATAFLOW 29 Nov; was corpus' promise 6).
 
 ## How it's enforced
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `lint` may depend on exactly 14 crates (`table`, `symbols`, `relations`, `operators`, `ryoql`, `plan`, `programs`, `screen`, `execute`, `project`, `language`, `corpus`, `cache`, `scheduler`): no other inbound crate and no `store`. A compile-time check that `Box<dyn LintUseCase>` is `Send + Sync`. | every build |
+| Rust compiler and `Cargo.toml` | `lint` may depend on exactly 14 crates (and `globset`, for the path globs, DATAFLOW 29 Nov) (`table`, `symbols`, `relations`, `operators`, `ryoql`, `plan`, `programs`, `screen`, `execute`, `project`, `language`, `corpus`, `cache`, `scheduler`): no other inbound crate and no `store`. A compile-time check that `Box<dyn LintUseCase>` is `Send + Sync`. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-lint` and `nu-hex-lint`; the stale `pipeline` spec re-pointed at this crate; the stale lint allocation entry re-pointed or removed with a reason. | pre-commit and CI |
-| Contract tests in the crate | The contract test every implementor runs (3 cases); main's 19 use-case tests (97 cases), 4 scenario examples and `open`'s 3 tests restated; the SDK's 42 lint tests carried; the whole-path allocation test restored. New seam tests: one load per call for N requests; one screen per language; a full cache hit calls neither load nor scan; `rows` checks memory before reading; a nested call at 1, 2 and 10 workers; files shared by requests with different host rows. The command line's 45 frozen `query run` answers prove `rows` byte for byte. | `cargo test` |
+| Contract tests in the crate | The contract test every implementor runs (3 cases); main's 19 use-case tests (97 cases), 4 scenario examples and `open`'s 3 tests restated; the SDK's 42 lint tests carried; the whole-path allocation test restored. New seam tests: one load per call for N requests; one screen per language; a full cache hit calls neither load nor scan; `rows` checks memory before reading; a nested call at 1, 2 and 10 workers; files shared by requests with different host rows. The command line's 45 frozen `query run` answers prove `rows` byte for byte. From corpus (DATAFLOW 29 Nov): the globs contract (3 rows), its globset adapter (2 tests), the globs fake (1 test), `select` equals a plain scan. | `cargo test` |
 | The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md). | once, at the end of the build |
 
 ## Your decisions (my pick in bold)

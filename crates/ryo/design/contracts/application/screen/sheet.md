@@ -516,6 +516,14 @@ reads the filled relation in place, by cursor (`TableRead::column`, `ColumnRead:
 Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and `L<n> drop`).
 - Which relations the engine reads from the tree itself is the catalog's answer (`Catalog::tree_reading`, domain/relations 5L), never a match on the relation's name: moves.tsv rows 37, 46 and 78 (the callers in pair_skip.rs and pair_summary.rs ask `nodes`/`edges`) carry the rewrite, each row's note giving the lines as the builder writes them.
 
+### 5df. Data flow (DATAFLOW 29 Nov, bead ryo-fmx3.1.13.23.4.132; dataflow.md)
+
+Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) found what this section changes; each api.txt line is tagged `[changed: DATAFLOW 29 Nov: ..]`. Build 139's mechanisms are moved, not redesigned.
+
+- **`CALLS` `Description`** (dataflow.md D17; dataflow.py: `Description` unreached since describe was dropped): build 139's pair screen skips
+  engine relations by `class_of` (executor check_session/pairs.rs:87, moved to `prepare_screens`); the listing's
+  `# DATAFLOW` comment names it, so relations' `Description` has callers again (relations decision 7).
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

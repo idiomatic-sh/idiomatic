@@ -1,5 +1,6 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M8 `Relation` values resolved at each worker's binding. Each is stated in the sheet's decision (its MOVE line) and the listing.
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): no change to build: `Description`'s callers are screen and project (their CALLS lines); the api.txt tag says so.
 Owner, 29 Nov, on describe: "crate? delete both." (bead ryo-fmx3.1.13.23.4.131): `Description::summary`, `Holds` and each relation item's `summary()` go; the moves.tsv, tests.tsv and api.txt lines that say `dropped: "crate? delete both."` are the instruction, and override any count or line below that still names them.
 # Work order: domain/relations (bead ryo-fmx3.1.13.23.4.111)
 

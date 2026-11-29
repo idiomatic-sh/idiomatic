@@ -128,6 +128,9 @@ pub type ryo_programs::load::service::LoadEnv::Prepare: ryo_operators::Prepare +
 # were the pack's three (gone with the pack) and `Vocabulary` (a language's fixed names), which the tip checks where the
 # language is linked (`CheckedNames`), not here (sheet decision 5, section 11).
 
+# DATAFLOW 29 Nov (dataflow.py: unreached `Profile`, `Description`; build 139's callers moved with their code): this crate CALLS, privately: `ryo_operators::profile::interface::Profile`
+#   (`query`, each rule's text recorded at load: executor check_session/replay/batch.rs:236, moved to load/service.rs).
+
 # NO LONGER PUBLIC
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 pub fn ryo_programs::load::programs::value::Programs::accepted(&self) -> &[ryo_operators::RuleOrdinal]  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it  [changed: DOMAIN 28 Nov: was `ryo_programs::Programs` (flat), now in `load/programs/value.rs`; before: changed: 133 `EnginePort::accepted(&self, programs: &Programs) -> Vec<SelectedRuleOrdinal>` as a borrowed read on the set]

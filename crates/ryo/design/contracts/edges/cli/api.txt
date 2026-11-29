@@ -49,7 +49,7 @@ pub fn ryo_cli::resources::run(ryo_language::RootPath, ryo_scheduler::WorkerCoun
 
 # ryo_language::{RootPath, Languages, LanguageConnection}                     outbound/language (drafted)
 # TM 28 Nov: compositions name use-case structs by their full paths and factories at `<crate>::outbound::<port>::factory::<adapter>`.
-# ryo_corpus::{SkippedDirectories, CorpusListing, CorpusFile, outbound::corpus::factory::{ignore, memory}, outbound::path_globs::factory::globset}
+# ryo_corpus::{SkippedDirectories, CorpusListing, CorpusFile, outbound::corpus::factory::{ignore, memory}}; ryo_lint::outbound::path_globs::factory::globset (DATAFLOW 29 Nov: moved from corpus)
 #                                                                             outbound/corpus (`ignore` in the per-request corpus factory of `LintPorts`)
 # ryo_scheduler::{WorkerCount, WorkersAsked, workers_to_start, SchedulerPort, outbound::scheduler::factory::rayon}   outbound/scheduler (one pool, `Arc<dyn SchedulerPort>`)
 # ryo_cache::{CacheDirectory, outbound::cache::factory::discard}            outbound/cache (`query run` keeps nothing)

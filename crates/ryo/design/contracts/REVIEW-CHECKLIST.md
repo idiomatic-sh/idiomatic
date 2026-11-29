@@ -1,24 +1,26 @@
 # Review checklist: what every crate's contract must be (draft for the owner, 29 Nov)
 
 One reviewer per crate checks every line below against that crate's `api.txt`, `sheet.md`, `summary.md` and work order
-(`brief.md`, `moves.tsv`, `tests.tsv`), then revises the crate until every line passes. "Script" means a check in
-`checks/` proves it; "Read" means the reviewer judges it and cites the line.
+(`brief.md`, `moves.tsv`, `tests.tsv`), then revises the crate until every line passes. Each check is a statement about
+the crate: the reviewer answers PASS when it holds and FAIL when it does not, citing the line that breaks it. "Script"
+means a check in `checks/` decides it (PASS when the script prints nothing for the crate); "Read" means the reviewer
+decides it and cites the line. The scripts' current findings for the re-review are in `checks/review-prechecks.md`.
 
 ## A. Public contract (owner: "the ONLY contracts that we should see are the use cases")
 | # | Check | How |
 |---|---|---|
-| A1 | `api.txt` has exactly three sections: USE CASES, PORTS, FACTORIES (not a contract) | Script: listing sections |
-| A2 | Use cases: one trait per use case, one method named like it; nothing else public except types reachable from those signatures | Read + Tastemaker `use-case-methods` |
-| A3 | Ports: declared by the crate that uses them, unless several unrelated crates use them (named on the sheet) | Read |
+| A1 | `api.txt` has exactly three public sections, USE CASES, PORTS and FACTORIES (not a contract), then NO LONGER PUBLIC | Script: listing sections |
+| A2 | Each use case is one trait with one method named like it, and nothing else is public except types reachable from those signatures | Read + Tastemaker `use-case-methods` |
+| A3 | Each port is declared by the crate that uses it, or by a shared crate when several unrelated crates use it and the sheet names them | Read |
 | A4 | Everything an implementer needs to implement a port is public (trait, associated types, every type in its signatures, constructors) | Stub compile: adapters and fixtures build |
 | A5 | Everything else is private, with a reason under NO LONGER PUBLIC | Stub compile: private items are `pub(crate)`; probe fails if reached |
-| A6 | Factories: one per adapter, called only by edges | Tastemaker `factory-calls` |
+| A6 | There is one factory per adapter, and only edges call factories | Tastemaker `factory-calls` |
 | A7 | The built crate's public API will equal `api.txt` line for line | `checks/listing-diff.py` in DONE WHEN |
 
 ## B. Types in signatures (owner: "optional is moronic"; "no public contracts have plain types")
 | # | Check | How |
 |---|---|---|
-| B1 | No `Option` anywhere public: two methods, a named enum, or a port not called | Script: `check-plain.py` |
+| B1 | No `Option` is public anywhere (each is two methods, a named enum, or a port not called) | Script: `check-plain.py` |
 | B2 | No bare primitives: no str/String, integers, floats, bool, char, tuples, `&[u8]` in public signatures or fields; named newtypes instead | Script: `check-plain.py` |
 | B3 | One definition per concept: every type defined in exactly one listing; shared vocabulary reused, not copied | Script: `check-types.py` |
 | B4 | Every enum lists its variants; every struct its fields | Stub compile |
@@ -27,19 +29,19 @@ One reviewer per crate checks every line below against that crate's `api.txt`, `
 ## C. Dependency injection (owner: "it makes testing so much easier"; PATTERN.md rule 3, section 7)
 | # | Check | How |
 |---|---|---|
-| C1 | Long-lived dependencies (factories, catalogs, scheduler, cache, corpus) injected once through `new` | Read |
-| C2 | Per-worker state (the worker's store, dictionary layer) created from an injected factory into the worker's scratch, never passed per method | Read + Script: no method signature names the store |
+| C1 | Long-lived dependencies (factories, catalogs, scheduler, cache, corpus) are injected once, through `new` | Read |
+| C2 | No method of a use case or port takes or returns the worker's store or a store type (a `Tables`-bound parameter, `Self::Store`, `ryo_store::Store`, `StoreFactory`, `ryo_store::Stores`); only `new` and factory functions take a store factory, and none takes a worker store, so per-worker state is made from the injected factory into the worker's scratch | Script: `checks/check-di.py` |
 | C3 | Methods take only what they act on (a file, a request, a rule) | Read |
-| C4 | Injected types are generic parameters; one environment trait once a service has more than three dependencies or holds another crate's service | Read |
-| C5 | `dyn` only where crossed once per call or per file; never on a domain trait (except the fill sink) | Tastemaker `static-domain-interfaces` |
+| C4 | Injected types are generic parameters, and a service with more than three dependencies, or holding another crate's service, has exactly one environment trait | Read |
+| C5 | `dyn` appears only where crossed once per call or per file, and never on a domain trait (except the fill sink) | Tastemaker `static-domain-interfaces` |
 | C6 | Only edges name concrete implementations | Tastemaker `factory-calls` |
 | C7 | A test fixture can implement each use case and port in a few lines; at least one test drives the crate through fakes | Read: tests.tsv names it |
 
 ## D. Pattern and layout (owner: "one pattern everywhere"; "file names are design primitives")
 | # | Check | How |
 |---|---|---|
-| D1 | Crate spec matches its namespace: `domain` for domain/, `nu-hex` 0.4.0 for application, outbound, inbound and edges, Ryo `language` for languages, plus `sdk`/`cli` on the edges | Read + tm-entries.md |
-| D2 | Concepts, values and items are directories; files named only by primitive (`interface.rs`, `service.rs`, `types.rs`, `value.rs`, `constants.rs`, `errors.rs`, `item.rs`); `<dir>.rs` holds only `mod` lines | Read: sheet 5t Files |
+| D1 | The crate's spec matches its namespace: `domain` for domain/, `nu-hex` 0.4.0 for application, outbound, inbound and edges, Ryo `language` for languages, plus `sdk`/`cli` on the edges | Read + tm-entries.md |
+| D2 | Every destination path in `moves.tsv` and every file in the sheet's section 5t Files list is a concept directory plus a primitive file name (`interface.rs`, `service.rs`, `types.rs`, `value.rs`, `constants.rs`, `errors.rs`, `item.rs`, `fixtures.rs` and `fixtures/`, `*_test.rs`; outside `domain/` the nu-hex and edge spec roles), the crate root, a manifest, or a `<dir>.rs` module file beside its directory that the sheet shows holding only `mod` lines | Script: `checks/check-files.py` |
 | D3 | Each concept's behaviour is one trait in `interface.rs`, implemented in `service.rs`, no I/O in domain | Read |
 | D4 | No file over the length rule; no catch-all names (common, utils, shared, helpers) | Tastemaker |
 | D5 | Imports only what the directions allow; the sheet's IMPORTS line equals the work order's MAY IMPORT | Script: `check-graph.py` |
@@ -57,8 +59,8 @@ One reviewer per crate checks every line below against that crate's `api.txt`, `
 |---|---|---|
 | F1 | Every live gain the crate carries (`perf-gains.tsv`) names an item on its listing that keeps it | Read |
 | F2 | Hot data stays in the store: readers borrow, cursors are Copy, no owned cell lists outside `store`/`table`, no per-cell crossing or `dyn` | Read + Tastemaker `no-cell-copies` |
-| F3 | Allocation and crossing tests listed where the crate touches hot data | Read: tests.tsv |
-| F4 | The work order's PERF TO HOLD does four things. It names the gate cells. It states the bar-cell rule: no cell worse than build 139 beyond that cell's measured noise floor, with build 139 re-measured in the same window (medians of three passes, NF from nf139), never "+0.5%". It states the per-crate instruction bar (G1 +0.2%). It lists every improvement `gate-outcome.md` assigns to the crate, each with its expected figure and the cell that must show it, or says "none of its own" | Read, against `gate-outcome.md` |
+| F3 | Allocation and crossing tests are listed wherever the crate touches hot data | Read: tests.tsv |
+| F4 | The work order's PERF TO HOLD names the gate cells; states the bar-cell rule (no cell worse than build 139 beyond that cell's measured noise floor, with build 139 re-measured in the same window, medians of three passes, NF from nf139, never "+0.5%"); states the per-crate instruction bar (G1 +0.2%); and lists every improvement `gate-outcome.md` assigns to the crate, each with its expected figure and the cell that must show it, or says "none of its own" | Read, against `gate-outcome.md` |
 
 ## G. Benchmarks (owner's aim 2: keep the benchmarks we wrote)
 | # | Check | How |
@@ -75,10 +77,10 @@ One reviewer per crate checks every line below against that crate's `api.txt`, `
 ## I. Work order (owner: "when we build we just follow instructions")
 | # | Check | How |
 |---|---|---|
-| I1 | No open choice: no BLOCKED ON OWNER line, no "builder decides" | Script: grep |
+| I1 | The work order holds no open choice (no BLOCKED ON OWNER, "builder decides", "TBD", "to be decided", "choose", or an open "either ... or") and every DONE WHEN line starts with a command | Script: `checks/check-workorders.py` |
 | I2 | `moves.tsv` covers every file of the crate's concept, each source path and range real at its revision | Script: `coverage.py` |
 | I3 | `tests.tsv` carries every test of the old code or says why not; contract tests for each port's adapters | Read |
-| I4 | DONE WHEN lines are commands | Read |
+| I4 | Every DONE WHEN command runs as written: its arguments are paths, flags and values, not prose, and its expected result is stated after it | Read (I1's script judges only the first word) |
 | I5 | The contracts still compile together | Script: `stub-workspace.py` + type-check, 0 errors 0 warnings |
 
 ## J. Proof and quotes

@@ -1,5 +1,6 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M13 the `Dictionary` a language fills is the file's own words; the store translates on lend. Each is stated in the sheet's decision (its MOVE line) and the listing.
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): add `impl Default for Elements`, `impl<Class, Word> Default for RetainedKeyIndex<Class, Word>`, `impl Default for ShapeIndex` (build 139 derives them: domain/elements/types.rs:138, keys/types.rs:160, shapes/types.rs:20) and `Trees::lossless(&mut TableBuilder, Offset) -> Lossless` on `TreesService` (build 139's public `trees::lossless`, domain/trees/service.rs:15); api.txt lines tagged.
 Owner, 29 Nov, on describe: "crate? delete both." (bead ryo-fmx3.1.13.23.4.131): `LanguagePort::{relations, supports}` and their answer types go; the moves.tsv, tests.tsv and api.txt lines that say `dropped: "crate? delete both."` are the instruction, and override any count or line below that still names them.
 
 ```

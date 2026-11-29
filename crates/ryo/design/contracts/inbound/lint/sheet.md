@@ -470,6 +470,11 @@ tm-entries.md): rows V24 and V67 (lint's part) FIXED, V50 in part (decision 7), 
   `memory/factory.rs` (`sysinfo`), `memory/adapters/sysinfo/adapter.rs` + `adapter_test.rs`, `memory/fixtures/fake.rs`, `memory/fixtures/contract.rs`.
 - `src/outbound/{load,screens,population}.rs`, each with `interface.rs`, `factory.rs`, `adapters.rs`, `adapters/<callee>/adapter.rs` + `adapter_test.rs`
   (`programs`, `screen`, `project`), `fixtures/fake.rs`, `fixtures/contract.rs`.
+- `src/outbound/path_globs.rs`, `src/outbound/path_globs/interface.rs` (`PathGlobsPort`), `src/outbound/path_globs/types.rs` (`Glob`, `GlobSchema`,
+  `GlobRefusal`, `PathGlobs`, `ListedNumber`), `src/outbound/path_globs/errors.rs` (`PathGlobsError`), `src/outbound/path_globs/schemas.rs` + `schemas_test.rs`
+  (`TryFrom<GlobSchema> for Glob`), `path_globs/factory.rs` (`globset`), `path_globs/adapters.rs`, `path_globs/adapters/globset/adapter.rs` + `adapter_test.rs`,
+  `path_globs/fixtures/fake.rs` (`PathGlobsFake`), `path_globs/fixtures/contract.rs` (`check`). [changed: DATAFLOW 29 Nov: moved whole from outbound/corpus
+  (section 5df); the `globset` crate is this crate's dependency now, not corpus']
 
 ### 5j. Injection (DI 28 Nov, bead ryo-fmx3.1.13.23.4.114; PATTERN.md rule 3)
 Owner, 28 Nov: dependency injection "makes testing so much easier"; the store must be swappable without contract changes. PATTERN.md rule 3: long-lived collaborators go in at `new` as generic parameters (A), one environment trait once a service holds another crate's service or more than three (B), `dyn` only at a boundary crossed once per call or file (C); per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch; a method takes only the entity; only edges name concrete types. Every changed api.txt line is tagged `[changed: DI 28 Nov: ..]` with its old text.
@@ -498,6 +503,26 @@ impl<E: LintEnv> LintUseCase for LintUseCaseImpl<E>
 
 Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and `L<n> drop`).
 - The fake language's extension and paths are made up (rows 10, 13, 49); the example is named for what it holds (row 48); the corpus fixture's comments name no language (row 59).
+
+### 5df. Data flow (DATAFLOW 29 Nov, bead ryo-fmx3.1.13.23.4.132; dataflow.md)
+
+Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) found what this section changes; each api.txt line is tagged `[changed: DATAFLOW 29 Nov: ..]`. Build 139's mechanisms are moved, not redesigned.
+
+- **The path globs move here whole from corpus** (dataflow.md D19; the Tastemaker finding `plugin-schemas` on corpus'
+  `path_globs/schemas.rs`). SURFACE 28 Nov moved `PathGlobsPort` here, its one user, and left the rest in corpus behind
+  a use case; so corpus' `schemas.rs` stood at no port of corpus, and `plugin-schemas` flagged it. Only the schema could
+  not move: `TryFrom<GlobSchema> for Glob` must sit with `Glob` (its field is private: only its crate makes one), and
+  `Glob` with the calls that compile it, which corpus cannot keep without naming lint (lint imports corpus: a cycle). So
+  `Glob`, `GlobSchema`, `GlobRefusal`, `PathGlobs`, `ListedNumber` and `PathGlobsError` are lint's
+  (`src/outbound/path_globs/{types,errors}.rs`), the conversion is in `src/outbound/path_globs/schemas.rs` beside the port's
+  `interface.rs`, and the port's one adapter is the globset one (`adapters/globset/adapter.rs`, build 139's `PathFilter` and
+  `select`, sdk call_cache.rs:13-114, 161-215, perf row 55), built by `factory::globset() -> impl PathGlobsPort`; the
+  wrapper `factory::path_globs(G: PathGlobsUseCase)` goes. The fake and the contract cases are lint's private fixtures, as
+  for its other ports. `globset` becomes this crate's dependency. Lint's entry lists `path_globs` in `plugins`
+  (tm-entries.md): a glob is text a host wrote, the data whose shape is not ours. The SDK re-exports `ryo::linter::{Glob,
+  GlobSchema, PathGlobsError}` from here (path c's `Glob::try_from(GlobSchema)` is unchanged for Tastemaker).
+- **`CALLS` `Profile`** (dataflow.md D18; dataflow.py: `Profile` unreached): build 139's session flushes the operator ledger once per round
+  (sdk lint/session/entry.rs:407, moved to lint's use case); the listing's `# DATAFLOW` comment names it.
 
 ## 6. Proof it brings
 
@@ -536,6 +561,7 @@ crate owns them.
 | 19 | pair screen across the whole session (22.34 -> 17.04 CPU-s) | live | `ScreenUseCase::prepare` once per language per call over the call's one `Programs`, shared by every request; across calls, decision 4 |
 | 13 | one frozen prepared set for every worker (ten cores fastapi 3.62 -> 1.38) | parked | Lint hands every worker the same `&Programs` and `&Screens` through `ScanUseCase::open`; it never binds per worker |
 | 50, 51 | file versions shared by inode and content; absence known from the read | live | One corpus value per (root, given files) per call, shared by its requests, so the observation memo is the tip's per root; a listed inventory makes no syscall; lint reads each distinct file version once per call through `CorpusPort::read` inside the worker job (the tip reads inside each shard's visit) and passes the `FileVersion` (or its `CorpusError`) to `scan`; one path under two corpus values is grouped by identity with one `stat` per member, as the tip (ADV 28 Nov) |
+| 55 | literal include lists probe the sorted listing (52,833 probes replace 9,416,109 inventory visits; rule checks and path selection 1.879 -> 0.976 CPU-s), prefix ranges where cheaper by count (2,917,414 matcher visits avoided on Ryo) | live, in the SDK | [changed: DATAFLOW 29 Nov: moved here from corpus with the path globs (section 5df)] `PathGlobsPort::select` over a sorted `&[FilePath]` in the globset adapter (build 139's `PathFilter`, sdk call_cache.rs:13-114, 161-215), `PathGlobs` concrete; corpus sheet 7 has the figures' sources |
 | 52 | teardown skipped; store 291 MB -> 2.48 MB | live | `keep` before `lint` returns; nothing needs a destructor walk |
 | 54 | `PoolBudget::for_workers` | live | `stores(active)` inside each job over the store sheet's `Stores::new()`, `active` = `min(workers, shards)` as the tip's `shards.len()`, so a call with fewer files than workers keeps the larger share (store review S3); the store is dropped inside the job (ADV 28 Nov) |
 | 2, 53 | the kept store's size (defect open) | live, parked | Behind `CachePort`; lint hands the cache findings per file, never plans or frontier columns |

@@ -591,6 +591,15 @@ Owner, 28 Nov: dependency injection "makes testing so much easier"; the store mu
 
 **Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 46 before, 46 after (36 USE CASES, 0 PORTS, 10 FACTORIES). 0 lines are listed private, each with its reason. USE CASES: the three use cases, the hand-over calls lint makes (`Handover::new`, `Handover::file`, `ProjectPopulation::per_file`), and project's impls of execute's two ports. FACTORIES: the three services. Nothing goes private.
 
+### 5df. Data flow (DATAFLOW 29 Nov, bead ryo-fmx3.1.13.23.4.132; dataflow.md)
+
+Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) found what this section changes; each api.txt line is tagged `[changed: DATAFLOW 29 Nov: ..]`. Build 139's mechanisms are moved, not redesigned.
+
+- **`CALLS` `Description` and `Profile`** (dataflow.md D17, D18; dataflow.py: both unreached): build 139's population splits the relations read
+  in the visit by `needs_notes` (executor check_session/project.rs:62, moved to `project_population`), and writes the
+  operator ledger around its stages and the cross-file run (`enter`/`leave`, project.rs:423-569; replay/batch.rs:676-810;
+  `flush`, replay/closed_workers.rs:308); the listing's `# DATAFLOW` comment names both.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|

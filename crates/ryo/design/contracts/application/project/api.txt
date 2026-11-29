@@ -121,6 +121,11 @@ impl<S: ryo_table::Tables> ryo_cross_file::inbound::use_cases::receive::interfac
 #           ADV 28 Nov: `Evaluated` (whole answers, across requests) is private here; `Reuse` (a node's result seeded  [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M17): `Reuse` is carried: operators' `FileBuffers::seed` takes the memo's table (finish/session.rs:205-221)]
 #           into the executor, session.rs:217) needs domain/operators (adversarial-review.md P4)
 
+# DATAFLOW 29 Nov (dataflow.py: unreached `Profile`, `Description`; build 139's callers moved with their code): this crate CALLS, privately: `ryo_relations::description::interface::Description`
+#   (`needs_notes`, to split the relations read in the visit: executor check_session/project.rs:62, moved to project_population) and `ryo_operators::profile::interface::Profile`
+#   (`enter`/`leave` around the population's stages, project.rs:423-569; `scope`/`enter`/`leave` in the cross-file run, replay/batch.rs:676-810;
+#   `flush` after it, replay/closed_workers.rs:308).
+
 # NO LONGER PUBLIC
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 # Before 28 Nov (surface): items that left the public interface earlier.
