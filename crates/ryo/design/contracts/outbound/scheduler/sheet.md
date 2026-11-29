@@ -309,7 +309,8 @@ rows V65 and V67 (scheduler's part) FIXED.
   `FakeOutcome`), `scheduler/fixtures/contract.rs`.
 - `src/inbound.rs` (`pub mod use_cases;`), `src/inbound/use_cases.rs` (`pub mod spread; pub mod workers_to_start;`).
 - `src/inbound/use_cases/spread.rs` (`mod` lines), `spread/interface.rs` (`SpreadUseCase`), `spread/types.rs` (`Spread`, `ChildCpu`), `spread/use_case.rs`
-  (`SpreadUseCaseImpl`, its `impl SpreadUseCase`, the private `thread_cpu` clock), `spread/use_case_test.rs`.
+  (`SpreadUseCaseImpl<I>`, its `impl SpreadUseCase`; the jobs' CPU read through the kit's RunCounters slot, O8) [changed: RECHECK 29 Nov: N48, N53: was "the private `thread_cpu` clock"], `spread/use_case_test.rs`.
+- `src/outbound/run_clock.rs`, `run_clock/factory.rs` (`thread_cpu()`), `run_clock/adapters.rs`, `run_clock/adapters/thread_cpu.rs`, `run_clock/adapters/thread_cpu/adapter.rs` (`ThreadCpuClock`, RunCounters' real adapter over `cpu_time::ThreadTime`, the one place this crate names `cpu-time`); `GateKit` in `src/lib.rs`; `SchedulerPoint` in `scheduler/types.rs`; `tests/points.rs` (`scheduler_enters_every_point`)  [new: RECHECK 29 Nov: D2: the PROFILING 29 Nov files (moves.tsv row 60) on this list]
 - `src/inbound/use_cases/workers_to_start.rs` (`mod` lines), `workers_to_start/interface.rs` (`WorkersToStartUseCase`), `workers_to_start/types.rs` (`WorkersAsked`),
   `workers_to_start/use_case.rs` (`WorkersToStartUseCaseImpl`), `workers_to_start/use_case_test.rs`.
   [changed: REVIEW 29 Nov: A2, D3: was `src/application/jobs/service.rs` holding the free `spread` and `workers_to_start`; `WorkersAsked` left `scheduler/types.rs`]
@@ -386,7 +387,7 @@ IMPORTS: measure
 [changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per file
 - **Directions.** Imports no Ryo crate (outbound may import domain; it needs none). Outside crates:
-  `rayon` (adapter), `thiserror` (error); `dhat` only behind `fixtures` (`CountingSchedulerFake`). [changed: REVIEW 29 Nov: D5: and `cpu-time` (`spread`'s off-thread clock, M33; build 139's executor dependency, `cpu-time = "=1.0.0"`)] Imported by:
+  `rayon` (adapter), `thiserror` (error); `dhat` only behind `fixtures` (`CountingSchedulerFake`). [changed: REVIEW 29 Nov: D5: and `cpu-time` (`spread`'s off-thread clock, M33; build 139's executor dependency, `cpu-time = "=1.0.0"`)] [changed: RECHECK 29 Nov: D5, N53: imports `measure` only (the IMPORTS line); `cpu-time` is named only by the outbound adapter `ThreadCpuClock` (O8), `spread` reads the clock through its kit] Imported by:
   outbound/store (`WorkerCount`), application/project (`SchedulerPort`), inbound/lint, the SDK and the command line.
   The store edge is outbound importing outbound, which PLAN section 4 does not allow and check-graph.py's MAY does
   (review B10; decision 6).

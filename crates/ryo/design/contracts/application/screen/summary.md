@@ -1,5 +1,5 @@
 # screen: one page
-REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.149; review.md; sheet 5r): the screen runs twice per file, told apart by `ScreenPass`; it is prepared per worker, from the worker's bound programs, interning its words into the worker's dictionary; decision 7 is open.
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.149; review.md; sheet 5r): the screen runs twice per file, told apart by `ScreenPass`; it is prepared per worker, from the worker's bound programs, interning its words into the worker's dictionary; decision 7 is decided (PICKS 29 Nov) [changed: RECHECK 29 Nov: J3: was "decision 7 is open"].
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): this crate calls relations' `Description` (`class_of` when the screens are prepared, as build 139's pair screen did); named on the listing's CALLS line.
 
 **What it does.** Before a file's rules run, decides for each one whether it can find anything in that file: no
@@ -44,8 +44,12 @@ pub struct RelationOffer { relation: Relation, offered: Offered }
 pub struct Offered { numbered: Numbering, expands: Expansions, available: Availability, absent: Presence }  // enums, no bool
 // What comes out, per rule per file.
 pub enum Verdict { Skip, Run, Absent, Answered }
-impl ScreenScratch { fn absent(&self, rule) -> &[Presence];                    // for Absent: which carried inputs
-impl Screens { fn asked_first(&self) -> &[Relation]; }   // REVIEW 29 Nov: `symbols` left the crate (decision 7)
+// How execute acts on a verdict (public again, RECHECK 29 Nov: A4, A5: execute publishes `Answered` rows and hands `Absent` inputs up empty)
+impl ScreenScratch { fn absent(&self, rule) -> &[Presence];                         // for Absent: which carried inputs
+                     fn located(&self, screens, rule) -> impl Iterator<Item = LocatedNodes>; }  // for Answered: the nodes
+pub struct LocatedNodes<'a> { columns: &'a [LocationColumn], nodes: NodeSet<'a> }    // NodeSet::iter yields each Position once
+impl Screens { fn asked_first(&self) -> &[Relation]; fn requirement_programs(&self) -> Count; }   // RECHECK 29 Nov: + the counter build 139 printed
+impl ScreenScratch { fn literal_positions(&self) -> Count; }   // RECHECK 29 Nov: build 139's `literal_positions`, read by execute per file   // REVIEW 29 Nov: `symbols` left the crate (decision 7)
 ```
 
 ### PORTS
@@ -64,6 +68,14 @@ pub trait ScreenFile {
     fn any_word(&self, relation: Relation, column: ColumnNumber,
                 test: impl FnMut(TextId) -> WordMatch) -> WordScan;                     // never fills
 }
+// The three parts the use cases are handed through `new` (PROFILING 29 Nov), swappable; the crate's own services
+// implement them. A test or an edge may hand its own. [changed: RECHECK 29 Nov: J3, A2]
+pub trait Price: Send + Sync { fn arrange(&self, program: &mut WitnessProgram); }   // the cost order, per worker per language
+pub trait Clauses: Send + Sync { fn contents<F: ScreenFile>(&self, screens: &Screens, rules: &[RuleOrdinal], file: &F,
+                                 scratch: &mut ScreenScratch, verdicts: &mut [Verdict]); }   // the contents pass, per file
+pub trait WitnessRun: Send + Sync { fn checks<F: ScreenFile>(&self, screens: &Screens, rules: &[RuleOrdinal], file: &F,
+                                    scratch: &mut ScreenScratch, verdicts: &mut [Verdict]); }  // the checks pass, per file
+pub struct WitnessProgram { .. }   // opaque: build 139's compiled witness program
 // What the port answers.
 pub enum PositionWords<'a> { Projected(&'a [TextId]), NotProjected }    pub enum Facts<R> { Rows(R), Unknown }
 pub enum RowsKnown { Rows, NoRows, Unknown }    pub enum WordScan { Matched, NoneMatched, Unknown }
@@ -72,10 +84,13 @@ pub enum RowsKnown { Rows, NoRows, Unknown }    pub enum WordScan { Matched, Non
 ### FACTORIES (not a contract)
 
 ```rust
-pub struct PrepareScreensUseCaseImpl;  pub struct ScreenUseCaseImpl;   // how it is built: `new()`, nothing handed in
+// how it is built (PROFILING 29 Nov): each takes its parts and the kit `I: Instruments`, generic [changed: RECHECK 29 Nov: J3: was "`new()`, nothing handed in"]
+PrepareScreensUseCaseImpl::new(price: P, kit: I)        where P: Price
+ScreenUseCaseImpl::new(contents: C, checks: W, kit: I)  where C: Clauses, W: WitnessRun
+PriceService::new(kit: I)   ClausesService::new(kit: I)   WitnessRunService::new(kit: I)
 ```
 
-Private now: 13 lines leave the public surface, among them those this page showed: `LocatedNodes`, `ScreenScratch::absent`, `ScreenScratch::located`. Each is listed with its reason under NO LONGER PUBLIC in api.txt. [changed: REVIEW 29 Nov: A5, J3: was "9 items"; `Screens::symbols` and `ScreenLanguage.number` left the crate]
+Private now: the point type `ScreenPoint` (PROFILING 29 Nov) and the precursors that left earlier, each listed with its reason under NO LONGER PUBLIC in api.txt [changed: RECHECK 29 Nov: A4, A5: `LocatedNodes`, `NodeSet`, `Occupancy`, `LocationColumn`, `ScreenScratch::absent` and `located` are public again: execute needs them to act on `Answered` and `Absent`; was "13 lines leave the public surface, among them `LocatedNodes`, `ScreenScratch::absent`, `ScreenScratch::located`"]. [changed: REVIEW 29 Nov: A5, J3: was "9 items"; `Screens::symbols` and `ScreenLanguage.number` left the crate]
 
 `F: ScreenFile` is a type parameter, not a `dyn`, so the per-file calls are fixed at build time.
 
@@ -93,7 +108,7 @@ Private now: 13 lines leave the public surface, among them those this page showe
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `screen` may depend on exactly 8 crates (`table`, `tree`, `symbols`, `relations`, `operators`, `plan`, `programs`, `language`); any other import fails to build. A compile-time assertion holds `Screens: Send + Sync` (lint's session keeps it). | every build |
+| Rust compiler and `Cargo.toml` | `screen` may depend on exactly 9 crates (`table`, `tree`, `symbols`, `relations`, `operators`, `plan`, `programs`, `language`, `measure`) [changed: RECHECK 29 Nov: J3: + `measure`, PROFILING 29 Nov]; any other import fails to build. A compile-time assertion holds `Screens: Send + Sync` (lint's session keeps it). | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-screen` and `nu-hex-screen` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
 | Contract tests in the crate | 7 tests carried from today (4 content-screen tests, partial reads, reserved words, the empty word). To write, as none exist today: forcing every verdict to `Run` gives the same findings; `Answered` rows equal evaluated rows; the port's guards (`Unknown` and partial reads never give `Skip`; the three probes never fill); a clause word and a file word share one number; two workers each preparing their own `Screens` answer alike; the contents pass reads no fact and its skips stand; the crossing counters equal the cells read. | `cargo test` |

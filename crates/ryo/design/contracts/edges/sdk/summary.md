@@ -18,12 +18,12 @@ the wiring and the public names. Most of its 739 public items (the language-auth
 
 
 
-**How it is measured.** It holds no point of its own: it composes the measuring kit and hands a clone to every service's `new`: the gate kit (every tool off but build 139's run counters, so `CHECK_SESSION` prints as build 139) in the product and gate images, and the caller's kit through `Linter::instrumented` in the metered images. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov]
+**How it is measured.** It composes the measuring kit and hands a clone to every service's `new`, and opens two points of its own on the kit the linter holds, `sdk.linter.new` and `sdk.linter.lint` ([changed: RECHECK 29 Nov: N50: was "It holds no point of its own"]): the gate kit (every tool off but build 139's run counters, so `CHECK_SESSION` prints as build 139) in the product and gate images, and the caller's kit through `Linter::instrumented` in the metered images. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov]
 
 ## The public API
 
-Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match: 116 public
-lines, 95 of them re-exports and 21 the SDK's own; no port, no factory.
+Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match: 117 public
+lines, 95 of them re-exports and 22 the SDK's own; no port, no factory [changed: RECHECK 29 Nov: J3: was 116 and 21; `Linter::instrumented` was not counted].
 
 Three kinds, shown apart (owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the
 contract this crate offers; PORTS the contract it needs or implements; FACTORIES is not a contract, only the wiring an
@@ -38,7 +38,8 @@ impl Linter {
     pub fn new(languages: Languages, pool: WorkerPool, cache: Cache) -> Self;
     /// Once per round of work: lint every request; one answer per request, in order.
     pub fn lint(&self, requests: Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>;
-    pub fn ledger(&self, path: &Path) -> Result<(), io::Error>;   // PICKS 29 Nov, pick 7: opens the step ledger; each later `lint` writes its round's lines there  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+    /// As `new`, with the measuring kit given by the caller (the metered images and the tools pass the real tools).
+    pub fn instrumented<K: Instruments>(languages: Languages, pool: WorkerPool, cache: Cache, kit: K) -> Self;  // [changed: RECHECK 29 Nov: J3: replaces `ledger` (dropped, PROFILING 29 Nov O2), which the block still showed; `instrumented` is on the listing]
 }
 // The caller's own choices: the only types defined here besides `Linter` and `RunError`.
 #[non_exhaustive] pub enum Cache { None, At(PathBuf) }   // no kept cache, or one kept in this directory
@@ -93,7 +94,7 @@ pub use ryo_language::{Languages, LanguageConnection, Recognition, SourcePath, P
 | Check | What it catches | When |
 |---|---|---|
 | Rust compiler and `Cargo.toml` | `sdk` may depend on exactly 16 crates (`lint`, `validate`, `programs`, `ryoql`, `plan`, `operators`, `relations`, `table`, `screen`, `execute`, `cross_file`, `language`, `store`, `cache`, `corpus`, `scheduler`) plus `thiserror`; never the executor, a language (outside its tests) or `rayon`. `Send + Sync` is checked too. | every build |
-| The listing check | The built crate's public API, read with all features as build 139 reads it, must equal `api.txt` line for line (116 lines). A new public item or a changed signature fails. | every gate |
+| The listing check | The built crate's public API, read with all features as build 139 reads it, must equal `api.txt` line for line (117 lines; [changed: RECHECK 29 Nov: J3: was 116]). A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-sdk` and the `idiomatic.arch/sdk` spec (the edge's crate kind, PATTERN.md section 4) with its re-export allowlist regenerated from the 95 `pub use` lines; the package allowlist; `edges-apart` (the command line stops depending on the SDK). | pre-commit and CI |
 | Contract tests in the crate | The tip's 42 end-to-end lint tests with a real language, carried (one is the "on disk before it returns" gate); main's 25 lint-entry cases restated; `query run`'s 3 tests carried; validate's neutral refusal cases; main's 8 cache-directory-skip cases restored. New: a refused rule answered with validate's reason; stores opened with the workers actually active; a fake scheduler through `WorkerPool::over`; `Send + Sync`; `lint(vec![])` does no work; no third method on `Linter`; one crossing per call. 90 tests in this crate. | the crate's tests |
 | The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md). | once, at the end of the build |

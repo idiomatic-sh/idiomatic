@@ -8,7 +8,7 @@ REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.155; review.md): the contract cases besid
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-corpus
 SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
-1. MOVE (moves.tsv, 63 rows [changed: DATAFLOW 29 Nov: was 79, 17 path-glob rows moved to lint or dropped] [changed: REVIEW 29 Nov: A2: +1, the use case's `fixtures.rs` module file; the contract's destination is `src/inbound/use_cases/corpus/fixtures/contract.rs`]; before: 7 path-only, 13 signature, 24 rewritten, 13 restored-main, 22 left-behind)
+1. MOVE (moves.tsv, 59 rows [changed: RECHECK 29 Nov: I4: recounted by script; was 63] [changed: DATAFLOW 29 Nov: was 79, 17 path-glob rows moved to lint or dropped] [changed: REVIEW 29 Nov: A2: +1, the use case's `fixtures.rs` module file; the contract's destination is `src/inbound/use_cases/corpus/fixtures/contract.rs`]; before: 7 path-only, 13 signature, 24 rewritten, 13 restored-main, 22 left-behind)
    f4ae3bd802 crates/ryo/crates/core/src/outbound/corpus/interface.rs        -> src/outbound/corpus/interface.rs        signature (CorpusPort, at main's place: inventory(listing), read -> FileVersion, stat, observe_entry, observed) [changed: FIXES 29 Nov: pick 5's fix applied to corpus: was -> src/inbound/use_cases/corpus/interface.rs (CorpusUseCase); the four inbound module-file rows go, moves.tsv 59 rows]
    2a207464c  .../core/src/outbound/corpus/{corpus.rs, types.rs, errors.rs, adapters/ignore/**} -> src/outbound/corpus/ same names   path-only / signature;
               adapters/ignore/adapter.rs rewritten (no stat of listed paths, one fstat per read, Missing from the read, memoised observe_entry)
@@ -27,12 +27,12 @@ SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.ts
                executor Source::seen/is_absent (absence from the read), impl FileProject for Environment (to application/execute, decision 15.1),
                host_columns::executable (Stamp.executable), the slot grouping of `versions` (execute); ryo_matching's three path methods (folded
                privately); the SDK's CallCache (inbound/lint); the tip's orphan adapters/memory.rs and memory-less factory
-2. BUILD TO api.txt (52 public lines: 0 USE CASES, 47 PORTS, 5 FACTORIES [changed: FIXES 29 Nov: pick 5's fix applied to corpus: was 47 USE CASES, 0 PORTS]; before: (52 public lines: 47 USE CASES, 0 PORTS, 5 FACTORIES [changed: REVIEW 29 Nov: A7: was "71 public lines: 53 USE CASES, 2 PORTS, 16 FACTORIES", counted before DATAFLOW 29 Nov]). The built crate's generated listing must equal it.
+2. BUILD TO api.txt (66 public lines: 13 USE CASES (the `CorpusPoint` lines), 47 PORTS, 6 FACTORIES, counted by script [changed: RECHECK 29 Nov: A7, J3: + the 13 point lines (PROFILING 29 Nov) and `impl CorpusPort for CorpusFake`; was 52: 0, 47, 5] [changed: FIXES 29 Nov: pick 5's fix applied to corpus: was 47 USE CASES, 0 PORTS]; before: (52 public lines: 47 USE CASES, 0 PORTS, 5 FACTORIES [changed: REVIEW 29 Nov: A7: was "71 public lines: 53 USE CASES, 2 PORTS, 16 FACTORIES", counted before DATAFLOW 29 Nov]). The built crate's generated listing must equal it.
    The port at ryo_corpus::outbound::corpus::interface::CorpusPort, its contract cases beside it at ryo_corpus::outbound::corpus::fixtures::contract (FIXES 29 Nov: pick 5's fix, as the cache's; no use case; lint, the SDK and the command line hold the port directly; was the use case at ryo_corpus::inbound::use_cases::corpus::interface); factories at ryo_corpus::outbound::corpus::factory (DATAFLOW 29 Nov: path_globs is lint's);
    the two adapters are pub(crate) (no public CorpusAdapter); no Option in a public line; contracts and fakes behind `fixtures`.
 3. MAY IMPORT: ryo_language (FilePath, RootPath, SourcePath, EntryObservation, ObservedEntryState, GivenProjectInventory, ByteSlice, Bytes).  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
    Outside: ignore, thiserror (DATAFLOW 29 Nov: globset is lint's). Not rayon. Dev: tempfile, divan, the crate itself with `fixtures`.
-4. TESTS (tests.tsv, 27 rows [changed: DATAFLOW 29 Nov: the 11 path-glob rows are lint's]; before: 31 rows; 30 in this crate: 6 carried, 14 restated (the bench among them), 10 new; plus the SDK's walk_test, carried).
+4. TESTS (tests.tsv, 30 rows [changed: RECHECK 29 Nov: I4: + `corpus_enters_every_point`, `a_listed_inventory_enters_no_walk_point`, `inventory_and_read_allocations_per_file_do_not_grow_with_n`; was 27] [changed: DATAFLOW 29 Nov: the 11 path-glob rows are lint's]; before: 31 rows; 30 in this crate: 6 carried, 14 restated (the bench among them), 10 new; plus the SDK's walk_test, carried).
    The corpus contract (5 main rows, 3 new) runs over ignore, memory and the fake; [changed: REVIEW 29 Nov: I3: the rows that count disk calls
    (no syscall in a listed inventory, one disk lookup per path, one fstat per read, one identity per path) are rows of the ignore adapter's
    adapter_test.rs, counted by a `#[cfg(test)]` counter field of `CorpusIgnoreAdapter` (instance-owned: `stateless-adapters` refuses a static)
@@ -54,7 +54,7 @@ SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.ts
    [changed: REVIEW 29 Nov: E4: was a new rule `one-place-touches-source-files` (tests.tsv), drafted nowhere].
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
    cargo public-api -p idiomatic-sh-ryo-corpus --features fixtures -sss > /tmp/ryo_corpus.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_corpus /tmp/ryo_corpus.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
-   cargo test -p idiomatic-sh-ryo-corpus --features fixtures      exit 0: the 24 in-crate test rows of tests.tsv pass, none ignored [changed: REVIEW 29 Nov: I4: was "29"; 27 rows less the SDK's walk_test, the bench and the Tastemaker row]
+   cargo test -p idiomatic-sh-ryo-corpus --features fixtures      exit 0: the 27 in-crate test rows of tests.tsv pass by name, none ignored [changed: RECHECK 29 Nov: I4: 30 rows less the SDK's walk_test, the bench and the Tastemaker row; was 24] [changed: REVIEW 29 Nov: I4: was "29"; 27 rows less the SDK's walk_test, the bench and the Tastemaker row]
    cargo bench -p idiomatic-sh-ryo-corpus --bench performance --no-run      exit 0 [changed: REVIEW 29 Nov: I4: the expected result stated]
    cargo tree -p idiomatic-sh-ryo-corpus --edges normal --depth 1 | grep 'idiomatic-sh-ryo'    prints itself, idiomatic-sh-ryo-language and idiomatic-sh-ryo-measure only  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
    git grep -n -E 'globset' -- 'crates/ryo/crates/outbound/idiomatic-sh-ryo-corpus/Cargo.toml'    prints nothing (DATAFLOW 29 Nov: the one path-glob implementation is lint's)
@@ -70,6 +70,7 @@ SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.ts
 9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/15-corpus.md)  [changed: PROFILING 29 Nov: new item]
    TAKES INSTRUMENTS: `factory::ignore`, `factory::memory`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
    POINTS: `corpus.inventory` (`Inventory`); `corpus.inventory.walk` (`InventoryWalk`); `corpus.read` (`Read`) (per step); `corpus.stat` (`Stat`) (per step); `corpus.observe_entry` (`ObserveEntry`) (per step); `corpus.observed` (`Observed`)
+      OUTCOMES (`instruments.outcome(point, OutcomeName(..))`, profiling-beads/15-corpus.md): at `corpus.read`: `read`, `missing`, `unreadable`, `unstable`, `too_large` (the answer and the four `CorpusError` variants); at `corpus.stat`: `found`, `missing`; at `corpus.observe_entry`: `file`, `directory`, `nothing`  [changed: RECHECK 29 Nov: N34: the locked spec's outcomes, each counted at its point]
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
       inventory: one walked entry's metadata: none: per-element
       inventory: a listed path observed (`observed`): none: per-element
@@ -77,7 +78,7 @@ SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.ts
       `FileBytes::bytes` (the bytes lent): none: per-element
    SWAPPABLE PARTS: the corpus itself (disk or given) -> already: the edge picks `ignore` or `memory`; lint holds `Box<dyn CorpusPort>`
    OWNS: P29 (stat family, row 51)
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `inventory_and_read`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public factories (`ignore`, `memory`) with `Kit::all_off()` and its `fixtures`: `inventory_and_read`, `stat`, `observe_entry`, `observed`, over both adapters [changed: RECHECK 29 Nov: N36: every call of the port, the crate having no use case; was `inventory_and_read` alone], each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE:
       `corpus.read` (per file version): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff; the stat-family syscall count (`strace -f -c`, row 51) unchanged.
       `corpus.observe_entry` (per project lookup): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.

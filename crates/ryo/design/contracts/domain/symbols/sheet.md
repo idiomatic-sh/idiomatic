@@ -416,6 +416,9 @@ crates/domain/idiomatic-sh-ryo-symbols/src/
 No `constants.rs` (no literal: the width is `u32` in the newtypes), no `errors.rs` (no failure: api.txt "failures"), no
 `fixtures.rs` (a caller's fixture is the real value, `FrozenDictionary::default().layer()` and a few interns: pure and
 cheap, PATTERN.md test 3). The layout (`hashbrown::HashTable`, the byte buffer) is private to the two `value.rs` files.
+Outside src: `tests/allocations.rs` (the allocation binary, ryo_measure's `CountingAllocator` as its global allocator, one test
+alone in its process: `intern_allocations_independent_of_n`; moves.tsv's last row) and `benches/performance.rs` (brief item 9).
+[changed: RECHECK 29 Nov: N22, N36]
 
 **Surface (REVIEW 29 Nov: A5).** [changed: REVIEW 29 Nov: A5: the SURFACE paragraph below made `same`, `base` and
 `BodyMatch` private for want of a caller outside; MOVE (M13) gives them one, the translating caller, so the listing has 39 public
@@ -436,6 +439,7 @@ lines, 0 private: USE CASES 39, PORTS 0, FACTORIES 0. `seeded` (execute's `open`
 | `FrozenDictionary: Send + Sync`, `Dictionary: Send` | none | **MISSING**: a compile-time assertion |
 | **[REVIEW 29 Nov: F1, I3]** `share` then `seeded` gives every word its number and keeps each reserved word reserved (the `67fc9724bc` bug lives in `share_words`/`install`); a seeded dictionary's own additions are numbered from the shared count and do not reach the source | none | **MISSING**: `share_words`/`install` have no test (section 3) |
 | a `compile_fail` doctest that the layout cannot be reached | none | **MISSING** (precedent: `BaseWords`'s `compile_fail,E0603`, tip `facts/types.rs:179`) |
+| **[RECHECK 29 Nov: N22, F3]** a file's words allocate per buffer growth, not per word: the same blocks for a second file at N and 4N words; `find`, `text`, `count` allocate nothing | none | **new**: `intern_allocations_independent_of_n` in `tests/allocations.rs`, alone in its process under ryo_measure's `CountingAllocator` (settlement 4; profiling.md section 6.2) |
 | **[adv]** two layers over one frozen dictionary give the same id to different own texts; `clear` gives a voided id to another text; `same` is true for clones and false for two equal-content freezes; `text` of a foreign id panics (`#[should_panic]`) | none | **MISSING**: the scope of `TextId` (adversarial A1, A3, A8) |
 
 ## 7. Perf gains it carries
@@ -477,7 +481,8 @@ store's); row 39's translation (`fcac638588`: execute and language) is removed b
 IMPORTS: none
 CROSSED: per cell
 - Imports: no Ryo crate; outside, `hashbrown` (the tip's language `WordSet` and the parked `HashTable<u32>`) and
-  `rustc-hash` (`FxBuildHasher`, used by both). Relations, operators, the store, execute and every language may
+  `rustc-hash` (`FxBuildHasher`, used by both). Dev only: idiomatic-sh-ryo-measure with features ["fixtures"] (its
+  `CountingAllocator`, settlement 4, in tests/allocations.rs) and divan (the bench). [changed: RECHECK 29 Nov: N22, N36] Relations, operators, the store, execute and every language may
   import it (domain base, beside `table`).
 - Layout words: none in a signature (no `Vec`, map, `Rc`, `Arc`, offset or `ids`).
 - Crossing: `intern` and `text` are called per cell in kernels today (`finish.rs:2361`). The owner's rule is "once
@@ -616,3 +621,7 @@ No point here (one line per place: per cell, per row, per element or per token; 
 - `Lookup::count`: none: per-token
 
 Swappable parts injected through `new`: swap the dictionary's layout (a per-file arena, a frozen base with a layer per worker).
+
+Bench and allocation test [changed: RECHECK 29 Nov: N22, N36]: `benches/performance.rs` has one bench per method of `Intern` and
+`Lookup` and per value call (`layer`, `same`, `base`, `clear`, `freeze`, `seeded`, `share`) at N and 4N words; `tests/allocations.rs`
+holds `intern_allocations_independent_of_n` under ryo_measure's `CountingAllocator` (settlement 4), a dev-dependency only.

@@ -428,7 +428,7 @@ rows V3, V17, V33, V52, V58, V79 of tm-violations.md.
 - **Full paths** (`import-directions`, entry `directions-root`, V17): the traits are `ryo_screen::inbound::use_cases::<dir>::interface::*`, the structs
   `ryo_screen::inbound::use_cases::<dir>::use_case::*`; the crate root re-exports types only.
 - **Implemented by use-case structs** (`use-case-declares`, V52): the data type `Screen` goes; `PrepareScreensUseCaseImpl` and
-  `ScreenUseCaseImpl` hold nothing (no port: the plan, the language data and the file come in the call), built with `new()`.
+  `ScreenUseCaseImpl` hold nothing (no port: the plan, the language data and the file come in the call), built with `new()`. [changed: RECHECK 29 Nov: C1: since PROFILING 29 Nov they hold their injected parts and the kit, `PrepareScreensUseCaseImpl<P: Price, I>` and `ScreenUseCaseImpl<C: Clauses, W: WitnessRun, I>` (form A), built by the edge]
 - **`ScreenFile`** (was `ScreenFilePort`, V58): execute implements it per file, so it cannot be a port of this crate (its adapter would
   have to live here); it is a value trait in the screen use case's `types.rs`, named for what it is.
 - **No bare bool or tuple** (V3): `any_word`'s test answers `WordMatch { Matches, Misses }`; `NodeSet::occupancy -> Occupancy { Empty, Occupied }`
@@ -459,7 +459,7 @@ The first work order sent about 5,000 tip lines (pair_summary, its nine modules,
 one `screening/service.rs`, ten times the 400-line budget of `idiomatic.arch/file-length` (max-lines 400, the shared
 rule block). Each part is now a crate-private concept (PATTERN.md: `interface.rs` with one `pub(crate)` trait,
 `service.rs` its implementation, `types.rs`, values in their directories), each file within 400 lines; none is public,
-so api.txt does not change. `screening` stays the orchestration both use cases call and composes the rest:
+so api.txt does not change. [changed: RECHECK 29 Nov: A2, J3: since PROFILING 29 Nov three of them are public ports, injected through the use cases' `new`: `price` (`Price`, `PriceService<I>`), `clauses` (`Clauses`, `ClausesService<I>`), `witness_run` (`WitnessRun`, `WitnessRunService<I>`); the other twelve stay crate-private unit services and take no kit (PATTERN.md section 9 rule 1)] `screening` stays the orchestration both use cases call and composes the rest:
 ```
 src/domain/
 ├── screening/        Screening: the pair decisions (pairs.rs 393-426, reader_run.rs 12-42, first.rs 48-50); types: ids, inputs
@@ -469,7 +469,7 @@ src/domain/
 ├── selections/       Selections: select, at_distance, ordered (1056-1334)
 ├── witness_program/  WitnessProgram: choices .. prepare_roots (1622-1892); the compiler case table
 ├── optimize/         Optimize + collections/passes/{compact, groups, paths, patterns, precheck, project, regexes}/item.rs
-├── price/            Price: arrange, omit, Meter (cost.rs 207-323); types (1-107); value schedule_plan/ (108-206)
+├── price/            Price: arrange, omit (cost.rs 207-323, less `Meter`, `Sample` and the switch-reading `omitted`: dropped, RECHECK 29 Nov N53); types (1-107); value schedule_plan/ (108-206)
 ├── projections/      Projections: base, fact_projection, group, required_facts (exact.rs 63-314)
 ├── predicates/       Predicates: predicate, below, above, select, captured_suffix (315-587)
 ├── guards/           Guards: guards, possible_rows, Exclusion (588-712, 1026-1061)
@@ -645,10 +645,10 @@ project-layout and permission witnesses: the screen side is here, the rows come 
 - **Diagnostics** behind the `pair-diagnostics` feature (`crates/ryo/crates/executor/Cargo.toml:50`) and the
   environment variables `VEC_PAIR_METER`, `VEC_PAIR_TRACE`, `VEC_PAIR_OMIT`, `VEC_PAIR_FULL`, `VEC_PAY_PREP`
   (`pair_summary.rs:1711`, `:1772`, `:1877`; `cost.rs:244`): they move with the code as a feature of this crate and
-  are read inside it; nothing public is needed for them.
+  are read inside it; nothing public is needed for them. [changed: RECHECK 29 Nov: N53 (profiling-beads/9-screen.md, Removed profiling code; profiling.md 1.1 rule 4): withdrawn: the feature and the five switches stay behind with build 139; the phase clock becomes the `screen.prepare.*` points, `Meter`/`Sample` and `const PROFILE` are dropped (moves.tsv rows 3, 33, 40, 44, 57, 66), and the PAY counts are measured out of process by crate]
 - **Parity and pair counts** in the landing gate (step 4, `build/ports/landing/landing-gate.sh:18-19`, timing
   pairs) and the parity counts in the check-in table measure the screen's effect but name no type.
-- No micro-benchmark of the screen exists on either side; none is proposed (the images are the measure).
+- No micro-benchmark of the screen exists on either side; none is proposed (the images are the measure). [changed: RECHECK 29 Nov: N36: withdrawn by PROFILING 29 Nov: `benches/performance.rs` drives both use cases and the three injected parts through their public `new` with `Kit::all_off()` (brief.md item 9, BENCH)]
 
 ## 9. Checks
 IMPORTS: table, tree, symbols, relations, operators, plan, programs, language, measure
@@ -821,3 +821,5 @@ Landing-gate lines (per-step points):
 - `screen.screen.contents`, `screen.contents.populate` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
 - `screen.screen.checks`, `screen.checks.row_guards`, `screen.checks.witness`, `screen.checks.exact` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
 - The two injected per-file seams (`Clauses::contents`, `WitnessRun::checks`, generic, never `dyn`): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+
+Kit and private services (RECHECK 29 Nov: N49; PATTERN.md section 9 rule 1, "hands a clone to nothing it builds"): the twelve crate-private unit services (`ScreeningService`, `SummarizeService`, `AtomsService`, `FiltersService`, `SelectionsService`, `WitnessProgramService`, `OptimizeService`, `ProjectionsService`, `PredicatesService`, `GuardsService`, `CertifyService`, `EvaluateService`) take no kit; each point is entered by the holder that calls them: the `screen.prepare.*` points but `arrange` by `PrepareScreensUseCaseImpl`, `screen.prepare.arrange` by `PriceService`, `screen.screen.contents` and `screen.contents.populate` by `ClausesService`, `screen.screen.checks` and `screen.checks.*` by `WitnessRunService`. profiling-beads/9-screen.md:47-50 (each gains `pub(crate) fn new(I)` from a clone of the kit) is not followed here; reported as a shared-file change.

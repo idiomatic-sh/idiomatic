@@ -396,7 +396,7 @@ The other 25 are private (api.txt names them). Replaced: the traits of 5a, `Read
 implements at the tip; the fill contract answers them), `SemanticSession` (batch render on `FactSource`).
 
 **How it is built.** `link!` in each language builds a `LanguageConnection` from its `WalkUseCase` (wrapped once in
-`NumberedWalk`) and its `ProjectUseCase`; an edge collects them into `Languages` and hands them in. No other
+`NumberedWalk`) and its `ProjectUseCase` (wrapped once in `LinkedProject`; both take the kit: RECHECK 29 Nov, J3); an edge collects them into `Languages` and hands them in. No other
 constructor; nothing global.
 
 ### 5s. System review (SYS 28 Nov)
@@ -629,11 +629,15 @@ outside the contract).
 The bars this crate answers for: the fill share of CPU (13% on the latest split, plan 10.4) and the per-file parse; no
 bar cell of its own.
 
+G2 (RECHECK 29 Nov): the gate reads no stderr key or tracing event of this crate: the language code at build 139 writes none
+(`git grep -n 'eprintln\|tracing::' 2a207464c -- crates/ryo/crates/language/src` finds nothing), and the SPIKE fill counters
+(`RYO_X_FILLS`, gone) are read by no script in `tm-int/scripts` or `one-engine/scripts`.
+
 ## 9. Checks
 IMPORTS: table, tree, symbols, relations, operators, measure
 [changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per file
-- **Imports.** Today `relations` only (Tastemaker tip line 29). Drafted: `table` (`TableFill`, `CellWord`, `Count`,
+- **Imports.** Today `relations` only (Tastemaker tip line 29). Drafted (RECHECK 29 Nov: J3: and `measure`, the injected kit, as the IMPORTS line says): `table` (`TableFill`, `CellWord`, `Count`,
   `NameText`), `tree` (Made 28 Nov: `TreeRead`/`TreeWrite`, `FileTree`, `FileTreeWriter`, `KindSet`, `KindBits`, the
   tree's words), `symbols` (`Dictionary`), `relations` (the catalog, `Symbol`,
   `LanguageName`, `KindVocabularies`), `operators` (`Demand`, `RenderRequests`, `RenderOutcomes`, which stay operators'
@@ -813,7 +817,7 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 
 ## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.12; locked spec profiling-beads/12-language.md; PATTERN.md section 9)
 
-Takes the kit: `factory::linked` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+Takes the kit: `factory::linked`, `NumberedWalk::new`, `LinkedProject::new` [changed: RECHECK 29 Nov: N49: the two engine constructors were not named; the blanket `impl<P: ProjectUseCase> ProjectEngine for P` is under NO LONGER PUBLIC] (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
 - `language.vocabulary` (`Vocabulary`)
 - `language.open` (`Open`)
 - `language.walk` (`Walk`)
@@ -824,10 +828,10 @@ Takes the kit: `factory::linked` (api.txt, each line tagged `[changed: PROFILING
 - `language.consume` (`Consume`)
 - `language.token_words` (`TokenWords`)
 - `language.notes` (`Notes`)
-- `language.fill.<relation` (`Fill`)
+- `language.fill.<relation>` (`Fill`) [changed: RECHECK 29 Nov: N50: was `<relation`]
 - `language.named` (`Named`)
 - `language.render` (`Render`)
-- `language.projection.<relation` (`Projection`)
+- `language.projection.<relation>` (`Projection`) [changed: RECHECK 29 Nov: N50: was `<relation`]
 - `language.project` (`Project`)
 - `language.project_entries` (`ProjectEntries`)
 - `language.project.resolve` (`ProjectResolve`)

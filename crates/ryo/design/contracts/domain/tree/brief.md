@@ -35,12 +35,16 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree
 2. BUILD TO api.txt (190 public lines above # NO LONGER PUBLIC: USE CASES 186, PORTS 0, FACTORIES 4 (`LocateService`)). The built crate's
    generated listing must equal it. ElementSets is pub(crate). [changed: REVIEW 29 Nov: A3, A5, A6: NodeColumn a word in USE CASES;
    LocateService under FACTORIES; kind_codes, ordinal_of, classify_written_fields public; was 188 (185, 3, 0)]
-3. MAY IMPORT: idiomatic-sh-ryo-table (Position, Offset, ByteSpan, Count, NameText only). Outside: memchr (the line starts of `locate/`, CONSIST 28 Nov); dev: dhat and libtest-mimic (the
-   restated allocation test, `[[test]] name = "allocations", harness = false`, as main's). Feature `fixtures` = [] (the recording TreeWrite).
-   [changed: REVIEW 29 Nov: I3: libtest-mimic and the [[test]] table added]
-4. TESTS (tests.tsv, 21 rows): 11 carried (the tree's case rows, the E0603 doctest), 5 restated (the parent probe, main's
-   allocation test, the 42 doc examples, form_of as is_token, locate's finding columns), 5 new (Send + Sync assertion, the recorder
-   fixture, one test in each value_test.rs). [changed: REVIEW 29 Nov: I3: was 18 rows; the locate row counted; the three value tests named]
+3. MAY IMPORT: idiomatic-sh-ryo-table (Position, Offset, ByteSpan, Count, NameText only). Outside: memchr (the line starts of `locate/`, CONSIST 28 Nov); dev: idiomatic-sh-ryo-measure
+   with features ["fixtures"] (`CountingAllocator`, the one counting allocator, settlement 4), libtest-mimic (the restated allocation
+   test, `[[test]] name = "allocations", harness = false`, as main's) and divan (the bench). Feature `fixtures` = [] (the recording TreeWrite).
+   [changed: REVIEW 29 Nov: I3: libtest-mimic and the [[test]] table added] [changed: RECHECK 29 Nov: N53: dhat (a heap profiler, an
+   allocator counter outside the kit) out; ryo_measure's CountingAllocator in its place]
+4. TESTS (tests.tsv, 22 rows): 11 carried (the tree's case rows, the E0603 doctest), 5 restated (the parent probe, main's
+   allocation test at N and 4N elements, the 42 doc examples, form_of as is_token, locate's finding columns), 6 new (Send + Sync
+   assertion, the recorder fixture, one test in each value_test.rs, `tree_reads_cross_no_owned_cell`). [changed: REVIEW 29 Nov: I3: was
+   18 rows; the locate row counted; the three value tests named] [changed: RECHECK 29 Nov: N22, N23: the crossing test added (profiling.md
+   section 6.2); main's allocation test states N and 4N]
 5. PERF TO HOLD: row 33 (the writer's one pass: first half django 1.826 -> 0.703, dagster 3.878 -> 1.560) through TreeWrite's
    calls unchanged; row 22's tree half (start/end probes once per file version). Every call static, never dyn.
    Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
@@ -81,9 +85,9 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree
       the line starts, filled on a file's first `place_of` (`fill_line_starts`): none: per-row
    SWAPPABLE PARTS: swap the tree (a second `TreeRead`/`TreeWrite` backend, e.g. kinds present only, for a scr -> already generic at every reader (`ryo_screen::ScreenFile::Tree: ryo_tree::TreeRead`, operators' `PlanInputs::T
    OWNS: none
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `tree/write` and `tree/read` (the one-pass write and the pre-order read of a fixture tree), at N and 4N elements, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public constructors (`FileTree::default`, `FileTree::writer`, `LocateService::default`; no `new` takes a kit: the crate takes none) and its `fixtures`: `tree/write` and `tree/read` (the one-pass write ending in `finished`, and the pre-order read of a fixture tree), plus one bench per method of `TreeRead` (`tree_read/<method>`, 23), `TreeWrite` (`tree_write/<method>`, 12) and `Locate` (`locate/place_of`, `locate/next_file`), each at N and 4N elements printing ns-per-element, ns-per-element-4n, growth-percent [changed: RECHECK 29 Nov: N36: every public use case and service method covered; was `tree/write` and `tree/read` only]
    LANDING GATE: none (no per-step point)
-   MAY IMPORT gains: nothing (the crate takes no kit)
+   MAY IMPORT gains: nothing in [dependencies] (the crate takes no kit); dev only: idiomatic-sh-ryo-measure with features ["fixtures"] (CountingAllocator, item 3)
    DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
    DONE WHEN:
    cargo bench -p idiomatic-sh-ryo-tree --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench

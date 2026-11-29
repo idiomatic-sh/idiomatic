@@ -59,7 +59,8 @@ pub trait Clock: Clone + Send + Sync {
 ```rust
 ClockOff::new() -> Self;                  // .. one zero-sized Off per tool
 pub struct Kit<C, A, N, T, I, S, H, W, R>;   // one tool per slot; implements Instruments
-Kit::all_off() -> AllOff;                 // the product's and every gate image's kit
+Kit::all_off() -> AllOff;                 // every slot off: what tests and benches compose; the product and gate images compose
+                                          // `ryo_scheduler::GateKit` (all off but RunCounters) [changed: RECHECK 29 Nov: J3: was "the product's and every gate image's kit"]
 Kit::with_clock(self, clock) -> Kit<..>;  // .. one per slot: a metered image picks its tools one by one
 // behind `fixtures`: RecordingCounts (records every point; `enters` counts them), RecordingKit, the contract checks,
 // and the counting allocator every crate's allocation test installs
@@ -82,8 +83,8 @@ Kit::with_clock(self, clock) -> Kit<..>;  // .. one per slot: a metered image pi
 |---|---|---|
 | Rust compiler and `Cargo.toml` | No Ryo crate and no outside crate imported. The kit is generic everywhere (its slots are associated types, so `dyn Instruments` cannot be named). | every build |
 | The listing check | The built crate's public API equals `api.txt` line for line. | every gate |
-| Tastemaker rules | `crate-measure`, `domain-measure`; the workspace rules `measure-is-pure`, `every-tool-has-off`, `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing`; `test-only-features` for `fixtures`. | pre-commit and CI |
-| Contract tests | 9 rows: every Off zero-sized and silent; the kit's order; each `with_` replaces one slot; the recorder; every tool has an Off and a slot. | every test run |
+| Tastemaker rules | `crate-measure`, `domain-measure`; the workspace rules `measure-is-pure`, `every-tool-has-off`, `instruments-composed-at-edge`, `no-local-timing` (`service-takes-instruments` excludes this crate, tm-entries.md 10b) [changed: RECHECK 29 Nov: J3]; `test-only-features` for `fixtures`. | pre-commit and CI |
+| Contract tests | 13 rows [changed: RECHECK 29 Nov: J3: was 9]: every Off zero-sized and silent; `AllOff` passes the tool contract; the kit's order; each `with_` replaces one slot; the recorder; every tool has an Off and a slot. | every test run |
 | The gate against build 139 | G1 +0.2% instructions or less per crate with every slot off; G5: 0 real-tool symbols in the four gate images and the release `ryo`. | once, at the end of the build |
 | `checks/profiling.py` | Every service's `new` takes the kit, every crate's work order has its PROFILE item, every line of checklist N holds. | every review |
 

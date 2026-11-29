@@ -7,13 +7,14 @@ Owner, 29 Nov, on describe: "crate? delete both." (bead ryo-fmx3.1.13.23.4.131):
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-ryoql
 SHEET: build/ports/stage2/contracts/domain/ryoql/{sheet.md, api.txt, moves.tsv, tests.tsv}; design-ryoql-lowering.md  (evidence repository; C below)
-1. MOVE (moves.tsv, 253 rows: 77 rewritten, 20 signature, 19 path-only, 137 left-behind; 18 rows are new files)  [changed: REVIEW 29 Nov: recounted]
+1. MOVE (moves.tsv, 268 rows: 92 rewritten, 20 signature, 19 path-only, 137 left-behind; 30 rows are new files)  [changed: REVIEW 29 Nov: recounted]  [changed: RECHECK 29 Nov: I2: recounted from the file after pick 2's split, was 253 rows, 77 rewritten, 18 new]
    2a207464c  crates/ryo/crates/query_language/src/outbound/syntax/{interface, errors}.rs, adapters/winnow/{adapter, adapter_test,
               constants}.rs, fixtures/{contract, fake, fake_test}.rs  -> src/syntax/{interface, errors, service, service_test, constants}.rs,
                                                                           syntax/fixtures.rs, syntax/fixtures/contract.rs   signature / rewritten / path-only
    2a207464c  .../src/domain/syntax/*                                  -> src/syntax/{types, constants, service, service_test}.rs
    2a207464c  .../src/domain/{binding, checking, expanding, linking, observation_inputs, remapping, rooting, validation}/*
-                                                                       -> src/check/{service, service_test, types, errors, constants}.rs (private functions of CheckService)
+                                                                       -> src/{binding, checking, expanding, linking, observation_inputs, remapping, rooting, validation}/*
+                                                                          (crate-private concepts that CheckService calls; each module's files as moves.tsv sends them)  [changed: RECHECK 29 Nov: I1: was "-> src/check/{service, service_test, types, errors, constants}.rs (private functions of CheckService)", which PICKS 29 Nov pick 2 (line 2 above), moves.tsv:42-142 and sheet 5t replaced]
    2a207464c  .../src/inbound/use_cases/typecheck/{interface 1-9, 25-31; use_case 1-51, 61-119, 130-133, 175-178; service 1-31, 89-113;
               errors; use_case_test; acceptance.*}                     -> src/check/{interface, service, types, errors, service_test}, tests/check/acceptance.*  [changed: REVIEW 29 Nov: D2]
    2a207464c  .../src/domain/kind_check/location.rs                    -> src/check/service.rs (Check::locate -> Attribution)
@@ -35,27 +36,34 @@ SHEET: build/ports/stage2/contracts/domain/ryoql/{sheet.md, api.txt, moves.tsv, 
                134-174 (typecheck, typecheck_kinds -> domain/plan, inbound/validate); outbound/catalog/** (CatalogPort removed, 5p);
                syntax factory.rs and fixtures/winnow.rs (V67); lower.rs 21-24 (PackTexts); every nu-hex module file.
                Not here: the rest of plan_lowering/** and kind_check/service.rs are domain/plan's rows.
-2. BUILD TO api.txt (196 listing lines above NO LONGER PUBLIC: 177 USE CASES, 5 PORTS, 14 FACTORIES; counted as the non-comment,
-   non-empty lines before `# NO LONGER PUBLIC`). The built crate's generated listing must equal it: every moved vocabulary item
+2. BUILD TO api.txt (210 listing lines above NO LONGER PUBLIC: 189 USE CASES, 5 PORTS, 16 FACTORIES; counted as the non-comment,
+   non-empty lines before `# NO LONGER PUBLIC`, 196 `pub` and 14 `impl` lines; RECHECK 29 Nov: I4: recounted after PROFILING 29 Nov
+   added `RyoqlPoint` and the kit, was 196: 177, 5, 14). The built crate's generated listing must equal it: every moved vocabulary item
    (program, query_syntax, query_tokens) is public exactly as listed, with the fields and variants listed, or private as NO LONGER
    PUBLIC says. [changed: REVIEW 29 Nov: A4, A5, A7, B4: was 105 lines with the written program opaque]
    Files exactly as sheet 5t "Files": syntax/ (five values: ryo_ql_query, query_module_catalog, query_module_source,
-   query_source_id, query_trace), parse/ (two values), check/; the front's eight modules are private functions of
-   check/service.rs with tests in check/service_test.rs (check/constants.rs holds their constants) (the file-length question is
-   the owner's, DECISIONS.md 6.6; build to this until it is answered). Services: SyntaxService<E: SyntaxEnv>
-   (SyntaxEnv::Operators), CheckService<E: CheckEnv> (CheckEnv::Syntax, CheckEnv::Catalog), ParseService<S> (no bound on the
-   struct; the impl bounds S: Syntax); no Arc<dyn>. [changed: REVIEW 29 Nov: I1: describe/ and DescribeService gone; C4]
+   query_source_id, query_trace), parse/ (two values), check/; the front's eight modules (binding, checking, expanding, linking,
+   observation_inputs, remapping, rooting, validation), the parser's three parts (program_text, program_line, conditions), the
+   grammar's operation_shapes and the vocabulary's program, query_syntax, query_tokens are crate-private sibling concepts, each
+   with its own tests, as sheet 5t lists them (DECIDED: PICKS 29 Nov, pick 2, ryoql 6.6). Services: SyntaxService<E: SyntaxEnv>
+   (SyntaxEnv::Operators, SyntaxEnv::Instruments), CheckService<E: CheckEnv> (CheckEnv::Syntax, CheckEnv::Catalog,
+   CheckEnv::Instruments), ParseService<S, I> (no bound on the struct; the impl bounds S: Syntax, I: Instruments); no Arc<dyn>.
+   [changed: REVIEW 29 Nov: I1: describe/ and DescribeService gone; C4]  [changed: RECHECK 29 Nov: I1, C1, N49: was "the front's
+   eight modules are private functions of check/service.rs .. (the file-length question is the owner's, DECISIONS.md 6.6; build to
+   this until it is answered)", decided by pick 2 since; and the services without the kit (api.txt:268-285)]
 3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-relations, idiomatic-sh-ryo-operators. Outside: winnow, thiserror, hashbrown.  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
    Not ryo_language (RenderContext goes with rendering), not matching (names_kind is operators' Compare), not values, not plan.
    Feature `fixtures` (the fixture Syntax, Parse and Check, and their contracts: syntax/, parse/, check/ fixtures.rs and
    fixtures/contract.rs), dev-only for callers. [changed: REVIEW 29 Nov: A2: Check gains its fixture and contract]
-4. TESTS (tests.tsv, 43 rows, 2 of them dropped with describe): 11 carried (the eight front harnesses, syntax, winnow adapter 24
-   rows, Syntax contract), 4 restated (typecheck's 10 refusal rows and 2 scenarios against check, the fixture Syntax, program's 5 rows on the
-   values), 18 new (DeclaredType rows, unknown parameter type refusal, CheckedQuery source/hosted/parameters, locate rows, no double
+4. TESTS (tests.tsv, 44 rows, 2 of them dropped with describe: 10 carried, 6 restated, 26 new; RECHECK 29 Nov: I3: recounted from
+   the file, the PROFILING row `ryoql_enters_every_point` included; the eight front harnesses run in their own concept's
+   service_test.rs, pick 2; was "43 rows .. 11 carried .. 4 restated .. 18 new"). Carried: the eight front harnesses, syntax,
+   winnow adapter 24 rows. Restated: the Syntax contract, typecheck's 10 refusal rows and 2 scenarios against check, the fixture
+   Syntax, program's 5 rows on the values, the execution_domain `fails` row. New: DeclaredType rows, unknown parameter type refusal, CheckedQuery source/hosted/parameters, locate rows, no double
    parse, RefusedQuery bytes, Parse rows and contract with its planted bugs, the four values' rows, the 10 front rows of
    validate_contract.rs byte-identical, the oracle regenerated with the front's 30,543 answers unchanged, row 45's 22 texts; REVIEW
    29 Nov: check_through_fixtures and parse_through_fixture (the crate driven through fakes), check_contract, query_trace_rows,
-   unread_fragment_text). The typecheck scenarios run from tests/check/ under tests/bdd.rs. The
+   unread_fragment_text; the two Tastemaker rows, end to end, ryoql_enters_every_point. The typecheck scenarios run from tests/check/ under tests/bdd.rs. The
    older lowering's 20 tests / 85 rows are domain/plan's (restated against judge). No allocation or crossing test: no call is per
    file, row or cell and no table type crosses (sheet 9).
 5. PERF TO HOLD: perf-gains.tsv rows 40 (parse in process into typed programs, no text plan), 8 (modules once per catalog per round,
@@ -85,12 +93,12 @@ SHEET: build/ports/stage2/contracts/domain/ryoql/{sheet.md, api.txt, moves.tsv, 
    git grep -n -E 'ryo_values::domain::(plans|written_rows|lineage|plan_orders)' -- crates/ryo    prints nothing
    cd /tmp && rm -rf ryo_plan_oracle && mkdir ryo_plan_oracle && cd - && cp C/../validate-oracle/oracle-span.tsv /tmp/ryo_plan_oracle/oracle-old.tsv && sed 's/ryo_sdk::/ryo::/g' C/../validate-oracle/zz_validate_oracle.rs > crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs && ORACLE_OUT=/tmp/ryo_plan_oracle/oracle-new.tsv cargo test -p idiomatic-sh-ryo-sdk --test zz_validate_oracle dump; rm crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs; cd /tmp/ryo_plan_oracle && python3 C/../validate-oracle/classify.py    prints `same` for every row but at most 707 `(a) computed -> keeper/other refusal` (decision A's 694 mutant + 13 plan rows) and the 20 `unplanned query` rows of validate decision 2 (design-ryoql-lowering.md section 3); the harness file is removed  [changed: RECONCILE 29 Nov (plan's REVIEW 29 Nov item 6): the same command as plan's brief, so both regenerate one oracle; was "python3 C/../validate-oracle/classify.py on the regenerated oracle    shows no change in the front's 30,543 answers"]
    tm check crates/ryo    passes the section 6 entries with no new violation
-   PRICE_BY_CRATE=1 MECH_PROJECT=<project> python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py <tag>   shows ryo_ryoql:: and the total within +0.2% of build 139 for each of fastapi, dagster, hono, ripgrep, root (gate-nocopy.md G1; run by the integrator)
-   bash /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh <tag> <spec> <rev> startup   shows Python, TypeScript and Rust zero-file start-up at build 139 or better beyond nf139's noise floor (gate-outcome.md; run by the integrator)  [changed: REVIEW 29 Nov: I1, I4: was "gate-nocopy.md G1 (ryo_ryoql row) prints PASS; start-up within build 139 on the three languages"]
+   for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo_ryoql line and the total within +0.2% of build 139 for each project and no BREACH line (gate-nocopy.md G1; run by the integrator)  [changed: RECHECK 29 Nov: I4, N12: was `MECH_PROJECT=<project> .. <tag>` with the projects in prose]
+   bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD) /workspaces/idiomatic-target/ryoql-landing-images && bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh gate-ryoql "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/ryoql-landing-images@$(git rev-parse HEAD)" startup && python3 /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-table.py gate-ryoql-new   prints Python, TypeScript and Rust zero-file start-up at build 139 (gate-ryoql-b139, same window, medians of three) or better beyond nf139's noise floor (gate-outcome.md; run by the integrator)  [changed: REVIEW 29 Nov: I1, I4: was "gate-nocopy.md G1 (ryo_ryoql row) prints PASS; start-up within build 139 on the three languages"]  [changed: RECHECK 29 Nov: I4: was `window-nine.sh <tag> <spec> <rev> startup`: the arguments are now values, in window-nine.sh's list form (its usage, lines 4-8)]
 8. DO NOT: keep or re-add any part of the older lowering; add a public item that is not in api.txt; parse in a domain crate other than
    through Syntax; call a factory; import plan, language, matching or values; hold Syntax or Catalog as `dyn`; change a refusal's text.
 9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/6-ryoql.md)  [changed: PROFILING 29 Nov: new item]
-   TAKES INSTRUMENTS: `SyntaxService::new`, `CheckService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
+   TAKES INSTRUMENTS: `SyntaxService::new`, `ParseService::new`, `CheckService::new`  [changed: RECHECK 29 Nov: N49, N56: + `ParseService::new(S, I)` (api.txt:272; profiling-beads/6-ryoql.md "Constructors after")]   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
    POINTS: `ryoql.parse.modules` (`ParseModules`); `ryoql.parse.rules` (`ParseRules`); `ryoql.syntax.read` (`SyntaxRead`); `ryoql.syntax.fragment` (`SyntaxFragment`); `ryoql.syntax.bundle` (`SyntaxBundle`); `ryoql.syntax.root` (`SyntaxRoot`); `ryoql.check` (`Check`); `ryoql.check.parsed` (`CheckParsed`); `ryoql.check.link` (`CheckLink`); `ryoql.check.inputs` (`CheckInputs`); `ryoql.check.validate` (`CheckValidate`); `ryoql.check.locate` (`Locate`)
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
       Grammar productions (lines, steps, expressions): none: per-token

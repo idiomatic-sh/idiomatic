@@ -9,7 +9,7 @@ Owner, 29 Nov, on describe: "crate? delete both." (bead ryo-fmx3.1.13.23.4.131):
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-operators
 SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
-1. MOVE (moves.tsv, 860 rows: 388 rewritten, 194 restored-main, 16 signature, 8 path-only, 254 left-behind; 20 rows are new files)
+1. MOVE (moves.tsv, 876 rows: 401 rewritten, 194 restored-main, 15 signature, 6 path-only, 258 left-behind, 2 dropped; 40 rows are new files)  [changed: RECHECK 29 Nov: I2: recounted from the file with the kernels/ and stops/ rows, was 860 rows]
    2a207464c  crates/ryo/crates/executor/src/finish.rs, by range        -> each operator's item.rs (Exec::schema arm -> shape,
               Exec::step arm -> kernel; one row per operator per arm), run/service.rs (the pull between kernels, 1685-2046),
               compare/ (E, eval, call), run/file_buffers/value.rs (File, Index), prepare/ (Exec state, Extent/Native -> TreeInput)
@@ -22,13 +22,19 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
                                                                           run/file_buffers/value.rs, compare/bound_comparison/value.rs
    2a207464c  .../executor/src/pair_summary.rs 1335-1621 (Builder::step) -> each item's summary/gate; rest -> application/screen
    2a207464c  crates/ryo/crates/values/src/domain/{finish_plans, query_operators, descriptions, functions, rank, words, cycles},
-              plan_parts/types.rs (8 ranges), values/src/profile.rs    -> operator_catalog/types.rs (OperatorCall, OperatorName,
-              *Arguments, descriptions), compare/types.rs, function and operator items, run/file_buffers (profile)
+              plan_parts/types.rs (8 ranges)                          -> operator_catalog/types.rs (OperatorCall, OperatorName,
+              *Arguments, descriptions), compare/types.rs, function and operator items  [changed: RECHECK 29 Nov: N58: values/src/profile.rs is
+              left behind (moves.tsv:804, PROFILING 29 Nov O2), not moved to run/file_buffers]
    2a207464c  execution_domain/src/domain/{describing, operator}/constants.rs -> left behind with describe (owner: "crate? delete both.";
               moves.tsv's dropped rows)   [changed: REVIEW 29 Nov: I1: the line still sent them to the dropped `describe`]
    2a207464c  execution/src/inbound/use_cases/metadata/*               -> operator_catalog/{interface, service, service_test}.rs
    2a207464c  matching/src/domain/{globbing, matching}/*               -> compare/bound_comparison/{value, value_test}.rs
-   2a207464c  crates/ryo/crates/values/src/profile.rs                 -> profile/{interface, service, types, errors}.rs (M46; the ledger as build 139's, its lines handed back by `flush`, no file: PICKS 29 Nov, pick 7)
+   2a207464c  .../executor/src/finish.rs 2041-2046 (Exec::step head)  -> kernels/service.rs (KernelsService: the generated match over OperatorCall)
+   2a207464c  .../executor/src/finish/{known, emptyprop}.rs           -> stops/service.rs (StopsService: build 139's file-decided stop)
+   -          kernels/{interface, service_test}.rs, kernels/{prepared_step, kernel_run, swapped}/{value, value_test}.rs,
+              stops/{interface, types, service_test}.rs                 new (moves.tsv, RECHECK 29 Nov rows)
+              [changed: RECHECK 29 Nov: N52, N58, D2: was "values/src/profile.rs -> profile/{interface, service, types, errors}.rs (M46 ..)":
+              the ledger is left behind (PROFILING 29 Nov, O2); the kernels and the stop are the injected concepts of profiling-beads/5-operators.md]
    f4ae3bd802 crates/ryo/crates/operators/** (461 files)               -> prepare/ (plan use case, LogicalProgram, PhysicalPlan ->
               PreparedProgram, rewrites), run/ (run use case, FileBuffers, fixtures, the 27 case-table files), each kernel
               -> its operator's item, each domain module -> its operator/compare, comparisons -> function items,
@@ -44,18 +50,27 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
                distinct_rows (store's distinct), kept_room (to outbound/store), table_texts (Resources::symbols), MatchingPort
                (application/ and outbound/matching), every nu-hex module file; matching's use case, contract, manifest
                (path globs -> outbound/corpus); derived's shell and row_cells (TableRead + symbols)
-2. BUILD TO api.txt (369 listing lines above NO LONGER PUBLIC: 307 USE CASES (every argument struct with the tip's fields and the
-   types they name, the `Profile` ledger, the screening summary and expression types), 45 PORTS, 17 FACTORIES; counted as the  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+2. BUILD TO api.txt (394 listing lines above NO LONGER PUBLIC: 318 USE CASES (every argument struct with the tip's fields and the
+   types they name, the screening summary and expression types, the kernels' and stops' traits and `OperatorsPoint`), 45 PORTS, 31
+   FACTORIES; 374 `pub` lines and 20 `impl` lines; RECHECK 29 Nov: I4: recounted after PROFILING 29 Nov; the old count follows) (was 369: 307 USE CASES (.. the `Profile` ledger ..), 45 PORTS, 17 FACTORIES; counted as the  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
    non-comment, non-empty lines before `# NO LONGER PUBLIC`, 360 `pub` lines and 9 `impl` lines).   [changed: REVIEW 29 Nov: A1, A2, B4: was 265] The built crate's generated listing must equal
-   it. The 34 operator items and 14 function items are crate-private (OperatorsItem, FunctionsItem, RewritesItem, KernelRun).
+   it. The 34 operator items and 14 function items are crate-private (OperatorsItem, FunctionsItem, RewritesItem); KernelRun is public
+   in kernels/kernel_run/ (api.txt:379).
    Files exactly as sheet 5t "Files": prepare/, run/, operator_catalog/ (collections/operators: 34 item directories), compare/
-   (collections/functions: 14 item directories), profile/; every file named by its primitive; no inbound/, outbound/, application/, domain/.
+   (collections/functions: 14 item directories), kernels/ (Kernels<S> and its handle KernelPrepare, KernelsService, PreparedStep,
+   KernelRun, Swapped), stops/ (Stops<S>, StopsService, StopAnswer); every file named by its primitive; no inbound/, outbound/,
+   application/, domain/. PrepareService<K, C, I> and RunService<K, T, I> take the kernels, the comparisons or the stops and the kit
+   through `new`; neither builds them.  [changed: RECHECK 29 Nov: D2, N52, N58: was "profile/" and KernelRun crate-private, with no
+   kernels/ or stops/]
    `PlanInputs::fill` takes `&mut FileBuffers<S>` (C2, REVIEW 29 Nov): the implementers write the fill through the buffers' `prepare` and `write`; `FileBuffers::store` is pub(crate) (PICKS 29 Nov, "that should be DI'd in").
 3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree, idiomatic-sh-ryo-symbols. Outside: regex (or regex-automata, as  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
-   matching used), heck, hashbrown, rustc-hash, num-bigint, unicode-width, thiserror. Not globset. Features: `fixtures` (test
-   store, run fixtures, contract cases) and `profile` (NodeCounters, take_counters), both off by default and dev-only for callers.
+   matching used), heck, hashbrown, rustc-hash, num-bigint, unicode-width, thiserror. Not globset. Feature: `fixtures` (test
+   store, run fixtures, contract cases), off by default and dev-only for callers.  [changed: RECHECK 29 Nov: N58: the `profile`
+   feature (NodeCounters, take_counters) is gone: per-operator CPU, calls and rows are `operators.kernel.<word>` at the injected kit]
    Dev: idiomatic-sh-ryo-table with `fixtures` (Crossings counters), a counting global allocator, divan.
-4. TESTS (tests.tsv, 241 rows: 55 carried, 165 restated, 21 new, by the file's own column; REVIEW 29 Nov: was "229 rows"; the breakdown below is the first draft's): 56 carried (comparison families, domain-module case rows, tip function/rank/words/glob rows,
+4. TESTS (tests.tsv, 246 rows: 55 carried, 165 restated, 25 new, 1 dropped, by the file's own column; RECHECK 29 Nov: I3, C7: +
+   operators_enters_every_point (N42), run_enters_its_points, swapped_kernel_answers_its_operator, proceeding_stops_keep_findings (the
+   two injected seams driven by test sets, profiling-beads/5-operators.md); was 241 rows, 21 new. REVIEW 29 Nov: was "229 rows"; the breakdown below is the first draft's): 56 carried (comparison families, domain-module case rows, tip function/rank/words/glob rows,
    metadata count, compile_fail doctests, plan scenarios), 105 restated (the 27 run case-table files and 171 rows generic over
    S: Tables, physical-plan rows where the kernel survives, run scenarios, allocation test, derived's three promises, matching
    cases against Compare), 17 new (8 tip-only operator tables, difference, matches, integer_successor, catalog round trip, shape,
@@ -63,7 +78,7 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
    run/fixtures/contract.rs, the allocation test over N cells). Tests whose source is left behind are not carried; moves.tsv
    gives each file's reason.
 5. PERF TO HOLD: (SPIKE 29 Nov, bead .165) preps hold item columns once as `ColumnNumber`, copy no column name, and a kernel that never writes holds no `Prepared`. Then: perf-gains.tsv rows 16, 21, 22, 30, 32, 36, 41, 42, 43 (live, carried here: bound once at prepare, the gate before
-   any set-up, inputs made before the kernel, views read in place, step clock only under `profile`); room kept for 12, 20, 25,
+   any set-up, inputs made before the kernel, views read in place, no clock in the crate: the kit's points, `GateKit` in product [changed: RECHECK 29 Nov: N58: was "step clock only under `profile`"]); room kept for 12, 20, 25,
    37, 38 (shared with execute, plan, programs, store, screen), 13 (parked: PreparedProgram Send + Sync) and 47 (lost: release
    after last reader). No TableRead::cell in a row loop or comparator, one reader per input per kernel run, one Tables::prepare per
    node per worker (table spike D1, F8, D2). Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
@@ -87,7 +102,7 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
    above relations, below ryoql).
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
    cargo public-api -p idiomatic-sh-ryo-operators -sss > /tmp/ryo_operators.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_operators /tmp/ryo_operators.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
-   cargo test -p idiomatic-sh-ryo-operators --features fixtures    passes: every tests.tsv row whose destination is in the crate passes, by name (241 rows: 55 carried, 165 restated, 21 new; the end-to-end row runs at the gate); none ignored; the 8 compile_fail doctests fail to compile   [changed: REVIEW 29 Nov: I4: the count was 178]
+   cargo test -p idiomatic-sh-ryo-operators --features fixtures    passes: every tests.tsv row whose destination is in the crate passes, by name (246 rows: 55 carried, 165 restated, 25 new, 1 dropped; RECHECK 29 Nov: I4: recounted; the end-to-end row runs at the gate); none ignored; the 8 compile_fail doctests fail to compile   [changed: REVIEW 29 Nov: I4: the count was 178]
    cargo test -p idiomatic-sh-ryo-operators --test allocation --features fixtures    passes (it was red at B133)
    cargo bench -p idiomatic-sh-ryo-operators --bench performance --no-run    exits 0 (the bench builds against the listing)   [changed: REVIEW 29 Nov: I4: no expected result was stated]
    cargo tree -p idiomatic-sh-ryo-operators --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u    prints exactly measure, operators, symbols, table, tree  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
@@ -96,18 +111,18 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
    git grep -n -E 'VEC_OLD_|sw!\(|visit_slots|fn parameters\(|"operator \{other\} not in the step set"|unimplemented functions' -- crates/ryo    prints nothing
    git grep -n -E 'dyn (PlanInputs|Resources|Prepare|Run|OperatorCatalog|Compare|Profile)\b' -- crates/ryo    prints nothing   [changed: REVIEW 29 Nov: `Profile` added]  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
    tm check crates/ryo    passes the section 6 entries with no new violation
-   PRICE_COMPARE_TAG=gate-operators python3 one-engine/scripts/price-line-run.py REV OUTDIR cg fastapi dagster hono ripgrep root    exits 0: findings equal build 139's on every bench (Ruff 412/413 on three and 411/413 on dagster, Oxlint 2,644/2,687, Clippy 1,015/1,015 unchanged); this and the four lines after it run at the gate, by the integrator, from the evidence repository's build/ folder against build 139's images (gate-nocopy.md)   [changed: REVIEW 29 Nov: I1, I4: was one prose line]
-   for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 one-engine/scripts/price-root-split.py gate-operators || exit 1; done    exits 0: CRATE ryo_operators and TOTAL no more than +0.2% on each (G1)
-   for p in fastapi dagster hono ripgrep root; do python3 one-engine/scripts/price-malloc-calls.py gate-operators $p || exit 1; done    exits 0: MALLOC no more than +0.5% on each (G3)
-   for i in tm vec vec_ts vec_rust; do nm --defined-only OUTDIR/$i | grep -cE 'Crossings|CountingStore|CountingAllocator'; done    prints 0 four times (G4)
-   bash codex/lane.sh window bash tm-int/scripts/window-nine.sh gate-operators "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=OUTDIR@REV" cold && python3 tm-int/scripts/window-table.py gate-operators-new    every peak, CPU, ten-worker wall, warm and one-edit cell at build 139 (gate-operators-b139, same window, medians of three) or better beyond its nf139 noise floor (G2 and the bar table)
+   bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD) /workspaces/idiomatic-target/operators-landing-images && PRICE_COMPARE_TAG=gate-operators python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-line-run.py $(git rev-parse HEAD) /workspaces/idiomatic-target/operators-landing-images cg fastapi dagster hono ripgrep root    exits 0: findings equal build 139's on every bench (Ruff 412/413 on three and 411/413 on dagster, Oxlint 2,644/2,687, Clippy 1,015/1,015 unchanged); this and the four lines after it run at the gate, by the integrator, from the crate's worktree against build 139's images (gate-nocopy.md)   [changed: REVIEW 29 Nov: I1, I4: was one prose line]  [changed: RECHECK 29 Nov: I4: was `price-line-run.py REV OUTDIR ..` from build/: the revision and the images are values (images.sh made first; price-line-run.py usage: REVISION IMAGES MODE PROJECTS), every script by its absolute path]
+   for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py gate-operators || exit 1; done    exits 0: CRATE ryo_operators and TOTAL no more than +0.2% on each (G1)
+   for p in fastapi dagster hono ripgrep root; do python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py gate-operators $p || exit 1; done    exits 0: MALLOC no more than +0.5% on each (G3)
+   for i in tm vec vec_ts vec_rust; do nm --defined-only /workspaces/idiomatic-target/operators-landing-images/$i | grep -cE 'Crossings|CountingStore|CountingAllocator|profile_tools|RecordingCounts'; done    prints 0 four times (G4, G5)  [changed: RECHECK 29 Nov: I4, N54: `OUTDIR` named by value; G5's `profile_tools|RecordingCounts` added (gate-nocopy.md G5)]
+   bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh gate-operators "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/operators-landing-images@$(git rev-parse HEAD)" cold && python3 /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-table.py gate-operators-new    every peak, CPU, ten-worker wall, warm and one-edit cell at build 139 (gate-operators-b139, same window, medians of three) or better beyond its nf139 noise floor (G2 and the bar table)
 8. DO NOT: add a public item that is not in api.txt; remove a contract (Prepare, Run, OperatorCatalog, Compare, PlanInputs, Resources);
    add a second path or an environment switch; dispatch on an operator's name as text; hold a reader, a store or a dictionary
    layer as a `dyn`; copy cells out of the store (no owned cell list in a type; no exception, not even the keyed antijoin's probe keys: M6 REMOVED 29 Nov); import relations, ryoql, plan,
-   language or matching; put a clock or counter in a product build outside the `profile` feature (the step ledger excepted: M46, its clock runs only once `open` opened it, as build 139's; PICKS 29 Nov, pick 7: was `configure`).  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+   language or matching; time, count or trace anything outside the injected kit (no `profile` feature, no step ledger: PROFILING 29 Nov, O2) [changed: RECHECK 29 Nov: N53, N58: was "put a clock or counter in a product build outside the `profile` feature (the step ledger excepted ..)"].  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/5-operators.md)  [changed: PROFILING 29 Nov: new item]
    TAKES INSTRUMENTS: `PrepareService::new`, `RunService::new`, `OperatorCatalogService::new`, `CompareService::new`, `KernelsService::new`, `StopsService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
-   POINTS: `operators.prepare` (`Prepare`); `operators.prepare.<word` (`PrepareStep`); `operators.compare.bind.<function` (`Bind`); `operators.catalog.shape` (`Shape`); `operators.run` (`Run`) (per step); `operators.stop` (`Stop`) (per step); `operators.fill` (`Fill`) (per step); `operators.kernel.<word` (`Kernel`) (per step); `operators.kernel.antijoin.probe` (`Probe`) (per step); `operators.kernel.select.band` (`Band`) (per step); `operators.kernel.closure.adjacency` (`Adjacency`) (per step); `operators.render` (`Render`) (per step)
+   POINTS: `operators.prepare` (`Prepare`); `operators.prepare.<word>` (`PrepareStep`); `operators.compare.bind.<function>` (`Bind`); `operators.catalog.shape` (`Shape`); `operators.run` (`Run`) (per step); `operators.stop` (`Stop`) (per step); `operators.fill` (`Fill`) (per step); `operators.kernel.<word>` (`Kernel`) (per step); `operators.kernel.antijoin.probe` (`Probe`) (per step); `operators.kernel.select.band` (`Band`) (per step); `operators.kernel.closure.adjacency` (`Adjacency`) (per step); `operators.render` (`Render`) (per step)
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
       Operator word lookup (`find`, `word`): none: per-token
       Expression evaluation: none: per-row
@@ -116,7 +131,7 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
       Select row filter: none: per-row
       Antijoin knock-out: none: per-row
       Interning a word inside a kernel: none: per-token
-   SWAPPABLE PARTS: The 34 kernels, one item per operator: build 139's text switch `Exec::step`, plus union, a -> trait `ryo_operators::kernels::interface::Kernels` (new); collection item = one `OperatorsItem` per `OperatorC; The file-decided early stop (`empty_when`: kinds absent, path test fails, no-row and liter -> trait `ryo_operators::stops::interface::Stops` (new); `StopsService::new(I)` is build 139's check. A stops val; Function and pattern binding at prepare (regex compile, glob compile, word sets) -> `ryo_operators::compare::interface::Compare`
+   SWAPPABLE PARTS: The 34 kernels, one item per operator (build 139's text switch `Exec::step`, plus union, antijoin and select dispatched before it) -> trait `ryo_operators::kernels::interface::Kernels<S>` with its handle `KernelPrepare` (new); collection item = one `OperatorsItem` per `OperatorCall` variant; `KernelsService::new(I)` is the standard 34, and `.with(OperatorName::Select, other)` swaps one; The file-decided early stop (`empty_when`: kinds absent, path test fails, no-row and literal leaves) -> trait `ryo_operators::stops::interface::Stops<S>` (new); `StopsService::new(I)` is build 139's check; a stops value that always answers `Proceed` reproduces sheet 7a's ablation by swap; Function and pattern binding at prepare (regex compile, glob compile, word sets) -> `ryo_operators::compare::interface::Compare`  [changed: RECHECK 29 Nov: N50, N52: POINTS' three templated names had lost their `>` and these entries were cut mid-word; completed from profiling-beads/5-operators.md, with the A2 rename (`Kernels<S>`, `KernelPrepare`) and `Proceed` (leaks.py: `Go`)]
    OWNS: P34 (rows in and out per kernel run, at its points)
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: main's `kernels`, `graphs` restored, plus `prepare/*`, `run/*`, one per kernel of `KernelsService`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE:

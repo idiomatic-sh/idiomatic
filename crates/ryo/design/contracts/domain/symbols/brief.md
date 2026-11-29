@@ -7,7 +7,7 @@ MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
-1. MOVE (moves.tsv, 38 rows: 3 path-only, 8 signature, 22 rewritten (two land in the store: answer::Words), 2 from b4210de05c, 3 left behind)  [changed: REVIEW 29 Nov: I2: recounted; population.rs:12-35 now lands here]
+1. MOVE (moves.tsv, 39 rows: 3 path-only, 8 signature, 23 rewritten (two land in the store: answer::Words), 2 from b4210de05c, 3 left behind)  [changed: REVIEW 29 Nov: I2: recounted; population.rs:12-35 now lands here] [changed: RECHECK 29 Nov: N22: + tests/allocations.rs, the last row]
    2a207464c  language facts/types.rs BaseWords+BaseSet           -> lookup/frozen_dictionary/value.rs (FrozenDictionary)   signature
    2a207464c  language facts/types.rs FileWords+WordsEngine       -> intern/dictionary/value.rs (Dictionary)               signature
    2a207464c  language facts/service.rs file_words -> layer; clear_words -> clear; base_count -> base() (public);
@@ -25,11 +25,14 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
    `seeded(words)` builds an own dictionary holding every word of `words` in order under the same number, each reserved word
    reserved (the tip's `install`), base the empty `FrozenDictionary`; `share(&self)` copies every word of `self` in order,
    each marked interned or reserved, into a new `FrozenDictionary` (the tip's `share_words`) and leaves `self` as it was.
-3. MAY IMPORT: no Ryo crate. Outside: hashbrown, rustc-hash.
-4. TESTS (tests.tsv, 17 rows): 7 restated (six layered-dictionary rows of language facts/service_test.rs, the absent-symbol
-   test of executor pair_checks.rs), 10 new (layers agree below the frozen count, reserve survives freeze/layer, reserve and
+3. MAY IMPORT: no Ryo crate. Outside: hashbrown, rustc-hash. Dev: idiomatic-sh-ryo-measure with features ["fixtures"]
+   (`CountingAllocator`, the one counting allocator, settlement 4: tests/allocations.rs only), divan (the bench).
+   [changed: RECHECK 29 Nov: N22, N36: the dev-dependencies of the allocation binary and the bench]
+4. TESTS (tests.tsv, 18 rows): 7 restated (six layered-dictionary rows of language facts/service_test.rs, the absent-symbol
+   test of executor pair_checks.rs), 11 new (layers agree below the frozen count, reserve survives freeze/layer, reserve and
    numbers survive share/seeded, TextId scope, clear reuses ids, same by identity, foreign id panics, find never adds,
-   Send/Sync, layout compile_fail).  [changed: REVIEW 29 Nov: I3: the share/seeded row added]
+   Send/Sync, layout compile_fail, intern_allocations_independent_of_n).  [changed: REVIEW 29 Nov: I3: the share/seeded row added]
+   [changed: RECHECK 29 Nov: N22, F3: the allocation test at N and 4N words added (profiling.md section 6.2), alone in tests/allocations.rs]
    The four fixed-word rows stay in outbound/language with `fixed`.
 5. PERF TO HOLD: rows 21 and 22 (TextId dense from zero, one text one id within the worker's seeded dictionary, never
    cleared: what the answer pages index); row 39 as build 139 has it (M13: the caller translates a lent Symbol column through
@@ -73,9 +76,9 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
       `Lookup::count`: none: per-token
    SWAPPABLE PARTS: swap the dictionary's layout (a per-file arena, a frozen base with a layer per worker) -> already: callers take `&impl Lookup` / `&mut impl Intern`, and both shapes are on the listing (`seeded` and `l
    OWNS: none
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `intern`, `find`, `freeze`, `seeded` over N and 4N words, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public values (`FrozenDictionary::default`, `Dictionary::seeded`, `FrozenDictionary::layer`; no `new` takes a kit: the crate takes none): one bench per method of `Intern` (`intern`, `reserve`) and `Lookup` (`count`, `find`, `text`) and per value call (`layer`, `same`, `base`, `clear`, `freeze`, `seeded`, `share`), over N and 4N words, each printing ns-per-element, ns-per-element-4n, growth-percent [changed: RECHECK 29 Nov: N36: every public use case and value method covered; was `intern`, `find`, `freeze`, `seeded`]
    LANDING GATE: none (no per-step point)
-   MAY IMPORT gains: nothing (the crate takes no kit)
+   MAY IMPORT gains: nothing in [dependencies] (the crate takes no kit); dev only: idiomatic-sh-ryo-measure with features ["fixtures"] (CountingAllocator, item 3)
    DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
    DONE WHEN:
    cargo bench -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench

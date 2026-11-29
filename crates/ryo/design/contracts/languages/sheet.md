@@ -494,6 +494,10 @@ The rule packs and case suites of the three linter benchmarks live in the langua
 The bars the nine answer for: parsing and walking (11 to 22% of CPU on the latest split, plan 10.4) and filling (13%);
 no bar cell of their own.
 
+G2 (RECHECK 29 Nov): the gate reads no stderr key or tracing event of these crates: at the tip no language crate writes
+one (`git grep -l -E 'Instant::now|cpu_time|RYO_X_|thread_cpu|tracing::' 2a207464c -- crates/ryo/languages` outside tests
+and benches prints nothing, profiling-beads/17-languages.md:121); the gate reads them through the lint images' cells only.
+
 ## 9. Checks
 IMPORTS: language
 [changed: PROFILING 29 Nov: IMPORTS unchanged (decision 8: a language imports only `language`); the kit reaches the nine through `ryo_language`'s re-export `ryo_language::Instruments` (`linked<I: ryo_language::Instruments>(I)`)]
@@ -598,7 +602,7 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 ## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.17; locked spec profiling-beads/17-languages.md; PATTERN.md section 9)
 
 Takes the kit: `ryo_css::linked`, `ryo_go::linked`, `ryo_html::linked`, `ryo_json::linked`, `ryo_markdown::linked`, `ryo_python::linked`, `ryo_rust::linked`, `ryo_toml::linked`, `ryo_typescript::linked` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
-- none
+- none of its own type; each language enters `ryo_language::LanguagePoint` variants in its own walk and project reader: python `WalkSyntax`, `WalkModel`, `ProjectManifest`, `ProjectContext`; typescript `WalkRecognize`, `WalkSyntax`; rust `WalkSyntax`, `WalkTree`, `ProjectSpread`; go `WalkSyntax`, `WalkTree`; html, css, markdown, json, toml `WalkSyntax` (profiling-beads/17-languages.md:103-109) [changed: RECHECK 29 Nov: N50: was "none", while the landing-gate lines below gate these points]
 
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
 - all nine: each tree element written inside the syntax adapter: none: per-element

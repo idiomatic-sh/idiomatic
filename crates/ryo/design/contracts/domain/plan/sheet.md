@@ -524,7 +524,7 @@ crates/domain/idiomatic-sh-ryo-plan/src/
 ├── lower.rs
 ├── lower/
 │   ├── interface.rs              pub trait Lower: Send + Sync { lower, logical, judge }
-│   ├── service.rs                LowerService<E>, new; LowerEnv { Compare, Catalog, Operators }; impl Lower: lower runs
+│   ├── service.rs                LowerService<E>, new; LowerEnv { Compare, Catalog, Operators, Passes, Partition, Instruments }; impl Lower: lower runs  [changed: RECHECK 29 Nov: N49, N52: was `LowerEnv { Compare, Catalog, Operators }` (api.txt:189-199)]
 │   │                             expansion, typing, passes, kind check, partition per pack, in that order, then splits each
 │   │                             rule's plan; logical merges the given rules through SharedSteps (REVIEW 29 Nov: M9)
 │   ├── service_test.rs
@@ -548,9 +548,11 @@ crates/domain/idiomatic-sh-ryo-plan/src/
 │   │                             (given, operators, filters) with its faults; the SourceFrame each fragment instance pushes
 │   ├── service.rs
 │   ├── service_test.rs
-│   ├── types.rs                  Steps, SourceFrame, SharedSteps (crate-private: append, finish; the one hash-consing, used by
+│   ├── types.rs                  SourceFrame, SharedSteps (crate-private: append, finish; the one hash-consing, used by
 │   │                             each pack's numbering, each rule's split and logical's merge; REVIEW 29 Nov: M9)
-│   └── constants.rs              MISSING_RETURNED_STEP (moved from ryoql's assembling)
+│   ├── constants.rs              MISSING_RETURNED_STEP (moved from ryoql's assembling)
+│   ├── steps.rs
+│   └── steps/{value.rs, value_test.rs}   Steps: the expanded, typed steps of one pack, private fields; public so `Passes` and `Partition` can name it (api.txt:166)  [changed: RECHECK 29 Nov: D2, N52: was in expansion/types.rs, crate-private; the listing has `ryo_plan::expansion::steps::value::Steps`]
 ├── typing.rs
 ├── typing/
 │   ├── interface.rs              pub(crate) trait Typing { typed, contracted, emitted }
@@ -560,13 +562,15 @@ crates/domain/idiomatic-sh-ryo-plan/src/
 │   │                             ArgumentFault (25 reasons), LocatedFault { origin, error }
 │   └── errors.rs                 TypingError (texts verbatim); impl From<LocatedFault> for ryo_ryoql::CheckError
 ├── passes.rs
-├── passes/{interface.rs, service.rs, service_test.rs}             pub(crate) trait Passes { mark }: pushdown, axis marks
+├── passes/{interface.rs, service.rs, service_test.rs}             pub trait Passes: Send + Sync { mark }; PassesService<I>, new(I): semijoins, counts, axes with pushdown, build 139's `mark_through`  [changed: RECHECK 29 Nov: N52: was `pub(crate) trait Passes { mark }: pushdown, axis marks`; public and injected through `LowerEnv::Passes` (api.txt:162-163, 197, 200-202; profiling-beads/7-plan.md)]
 ├── kind_check.rs
 ├── kind_check/{interface.rs, service.rs, service_test.rs, types.rs}  pub(crate) trait KindCheck { unknown }; KindVerdict
 ├── partition.rs
-└── partition/{interface.rs, service.rs, service_test.rs, types.rs}   pub(crate) trait Partition { cut }; PartitionedRule
-                                  (private) and the public RuleCut, Cut, Crossing, CrossingBound, CrossingKey, KeyBytes,
-                                  NodeDemand, RuleSlice, FileSlice
+├── partition/{interface.rs, service.rs, service_test.rs, types.rs}   pub trait Partition: Send + Sync { cut }; PartitionService<I>, new(I);
+│                                 types.rs: the public RuleCut, Cut, Crossing, CrossingBound, CrossingKey, KeyBytes,
+│                                 NodeDemand, RuleSlice, FileSlice  [changed: RECHECK 29 Nov: N52: was `pub(crate) trait Partition { cut }; PartitionedRule (private)`; public and injected through `LowerEnv::Partition` (api.txt:164-165, 198, 203-205)]
+├── partition/partitioned_rule.rs
+└── partition/partitioned_rule/{value.rs, value_test.rs}   PartitionedRule: one rule's RuleCut and RuleSlice as the cut answers them, private fields (api.txt:167)  [changed: RECHECK 29 Nov: D2: the listing's path]
 ```
 No nu-hex folder (`no-hex-folders`); no `dyn` (`static-domain-interfaces`); every interface without default bodies.
 
@@ -806,7 +810,7 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 
 ## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.7; locked spec profiling-beads/7-plan.md; PATTERN.md section 9)
 
-Takes the kit: `LowerService::new`, `PassesService::new`, `PartitionService::new` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+Takes the kit: `LowerService::new`, `PassesService::new`, `PartitionService::new`; the passes and the cut are injected into `LowerService` through `LowerEnv::Passes`, `LowerEnv::Partition` (RECHECK 29 Nov: N52) (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
 - `plan.lower` (`Lower`)
 - `plan.lower.pack` (`LowerPack`)
 - `plan.expansion` (`Expansion`)

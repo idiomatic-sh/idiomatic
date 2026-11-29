@@ -37,7 +37,7 @@ pub struct RuleSource<'a> { rule: &'a RuleId, role: RuleRole, text: &'a RuleText
 pub struct LinkedLanguage { vocabulary: KindVocabulary, supplies: Vec<RelationSupply>, declares: Vec<DeclaredRelation> }
 // What comes out, once per call.
 pub struct LoadedRules { programs: Programs, refused: Vec<RefusedRule> }
-pub enum RuleRefusal { Plan(PlanError), Operator(OperatorFault), UnknownRelation { name }, ProjectFacts { name }, NoEngineSchema }
+pub enum RuleRefusal { Plan(PlanError), Operator(OperatorFault), UnknownRelation { name }, ProjectFacts { name }, NoEngineSchema, Module(UnreadFragment) }   // [changed: RECHECK 29 Nov: J3: + Module (api.txt:68)]
 // The lowered rules, a value: built only by `load`, read by every worker, a clone shares it.
 impl Programs {
     pub fn cut(&self, rule: RuleOrdinal) -> &RuleCut;     // file-local, project-only, or what crosses
@@ -76,19 +76,23 @@ pub enum InputSource { Filled(Relation), Named(RelationName), Project(RelationNa
 // services over one rule's text in milliseconds; a second backend for `bind` (bind once, hand every worker the same
 // `BoundPrograms`: the frozen set, a later perf step) swaps in without a caller change. Nothing is `dyn`.
 pub struct LoadService<E: LoadEnv>;
-impl<E: LoadEnv> LoadService<E> { pub fn new(parse: E::Parse, lower: E::Lower, profile: E::Profile) -> Self; }
+impl<E: LoadEnv> LoadService<E> { pub fn new(parse: E::Parse, lower: E::Lower, instruments: E::Instruments) -> Self; }
 pub trait LoadEnv: Send + Sync {
     type Parse: ryo_ryoql::Parse;
     type Lower: ryo_plan::Lower;
-    type Profile: ryo_operators::Profile + Send + Sync;   // the step ledger each rule's text is recorded in  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+    type Instruments: ryo_measure::Instruments;   // the measuring kit; the gate kit in product and gate images
 }
 pub struct BindService<E: BindEnv>;
-impl<E: BindEnv> BindService<E> { pub fn new(lower: E::Lower, prepare: E::Prepare) -> Self; }
+impl<E: BindEnv> BindService<E> { pub fn new(lower: E::Lower, prepare: E::Prepare, instruments: E::Instruments) -> Self; }
 pub trait BindEnv: Send + Sync {
     type Lower: ryo_plan::Lower;
     type Prepare: ryo_operators::Prepare + Send;
+    type Instruments: ryo_measure::Instruments;
 }
+// The points the services enter (load/types.rs): ProgramsPoint { Load, LoadParse, LoadLower, LoadAssemble, Bind, BindRule },
+// each with its stable name (`programs.load` ..) through From<ProgramsPoint> for PointName.
 ```
+[changed: RECHECK 29 Nov: J3: the factories showed `new(parse, lower, profile)`, `LoadEnv::Profile` and `BindService::new(lower, prepare)`; the listing has the kit in both (api.txt:150, 154, 173, 174) and `ProgramsPoint` (api.txt:136-143)]
 
 Private now: 1 item leaves the public surface, among them those this page showed: `Programs::accepted`. Each is listed with its reason under NO LONGER PUBLIC in api.txt. Gone (REVIEW 29 Nov): six `Programs` reads, now `BoundPrograms` reads, and `LanguageNumber`.
 

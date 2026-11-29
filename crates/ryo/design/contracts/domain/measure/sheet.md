@@ -101,7 +101,7 @@ The edges: the product and every gate image compose `ryo_scheduler::GateKit` (`K
 every slot Off but RunCounters, whose real adapter `ThreadCpuClock` is scheduler's, so `CHECK_SESSION` prints as build 139, O8)
 and hand a clone to every service's `new`; a `*_metered` image passes the real tools of tools/profile_tools through the SDK's
 `Linter::instrumented(.., kit)`; tests compose `Kit::all_off()` or `RecordingKit`. The METER row (metered images only; an Off
-tool has no lines) is `METER\t<tool>\t<point>\t<key>=<value>..`; the clock's keys `calls cpu_ns self_cpu_ns wall_ns off_cpu_ns
+tool has no lines) is `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..` (profiling.md 1.4, as `checks/profiling.py outputs` reads it; `<crate>` is `ryo_` and the point name's first segment) [changed: RECHECK 29 Nov: N8, N40: was `METER\t<tool>\t<point>\t..`]; the clock's keys `calls cpu_ns self_cpu_ns wall_ns off_cpu_ns
 p50_ns p90_ns p99_ns max_ns`, the allocations' `allocs alloc_bytes`, the counts' `calls rows_in rows_out` and outcomes. The counts'
 `calls`, `rows_in`, `rows_out` and the clock's `cpu_ns` are the old ledger's runs, input, output and CPU, so STEP-COSTS reports
 compare.
@@ -160,7 +160,7 @@ build 139 already reads (G1).
 
 ## 8. Benchmarks that cover it
 
-`benches/performance.rs` (divan, harness = false): `bare_probe`, `all_off_probe`, `recording_probe` at N and 4N, printing
+`benches/performance.rs` (divan, harness = false): `bare_probe`, `all_off_probe`, `all_off_outcome`, `all_off_lines`, `recording_probe` [changed: RECHECK 29 Nov: N36: + `outcome` and `lines`, the use case's other methods] at N and 4N, printing
 ns-per-element, ns-per-element-4n, growth-percent (Asymptote `performance/measure`); under Callgrind `all_off_probe`'s Ir equals
 `bare_probe`'s.
 

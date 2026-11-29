@@ -470,7 +470,7 @@ crates/domain/idiomatic-sh-ryo-programs/src/
 ├── load.rs                       pub mod interface; pub mod service; pub mod types; pub mod programs; #[cfg(test)] mod service_test;
 ├── load/
 │   ├── interface.rs              pub trait Load: Send + Sync { fn load(&self, LoadRequest<'_>) -> LoadedRules; }
-│   ├── service.rs                pub struct LoadService<E>; pub trait LoadEnv { Parse, Lower, Profile }; new; impl Load for it
+│   ├── service.rs                pub struct LoadService<E>; pub trait LoadEnv { Parse, Lower, Instruments }; new; impl Load for it  [changed: RECHECK 29 Nov: N49: was `LoadEnv { Parse, Lower, Profile }`]
 │   ├── service_test.rs           the restated and missing load rows of section 6, the restated scenarios among them
 │   ├── types.rs                  LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, RelationSupply, Supply,
 │   │                             DeclaredRelation, LoadedRules, RefusedRule, RuleRefusal
@@ -482,7 +482,7 @@ crates/domain/idiomatic-sh-ryo-programs/src/
 ├── bind.rs                       pub mod interface; pub mod service; pub mod types; pub mod bound_programs; #[cfg(test)] mod service_test;
 └── bind/
     ├── interface.rs              pub trait Bind: Send + Sync { fn bind(&self, &Programs, BindRequest<'_>, &mut impl Intern) -> BoundPrograms; }
-    ├── service.rs                pub struct BindService<E>; pub trait BindEnv { Lower, Prepare }; new; impl Bind for it; the
+    ├── service.rs                pub struct BindService<E>; pub trait BindEnv { Lower, Prepare, Instruments }; new; impl Bind for it; the  [changed: RECHECK 29 Nov: N49: was `BindEnv { Lower, Prepare }`]
     │                             private binding of one rule and the reader-plan merge (the tip's bind, ReaderPlan)
     ├── service_test.rs           the binding rows of section 6
     ├── types.rs                  BindRequest, BindLanguage, RuleReads, FilledRead, TreeNeed, InputSource, BoundEmit,
@@ -540,8 +540,9 @@ impl BoundPrograms {                  // bind/bound_programs/value.rs: one worke
     pub fn input(&self, input: RelationInput) -> InputSource;
     pub fn crossings(&self, rule: RuleOrdinal) -> &[BoundCrossing];
 }
-pub struct LoadService<E: LoadEnv>;   // LoadEnv { Parse, Lower, Profile }; new(E::Parse, E::Lower, E::Profile)
-pub struct BindService<E: BindEnv>;   // BindEnv { Lower, Prepare }; new(E::Lower, E::Prepare)
+pub struct LoadService<E: LoadEnv>;   // LoadEnv { Parse, Lower, Instruments }; new(E::Parse, E::Lower, E::Instruments)
+pub struct BindService<E: BindEnv>;   // BindEnv { Lower, Prepare, Instruments }; new(E::Lower, E::Prepare, E::Instruments)
+// [changed: RECHECK 29 Nov: N49: were `LoadEnv { Parse, Lower, Profile }` and `BindEnv { Lower, Prepare }` (PROFILING 29 Nov: O2 and the kit; api.txt:150, 154)]
 ```
 **What `load` does, in order (build 139's admission, moved).**
 1. Per pack (one module catalog): the catalog parsed once (`Parse::modules`, the tip's `module_catalogs` cache).
@@ -820,7 +821,7 @@ Takes the kit: `LoadService::new`, `BindService::new` (api.txt, each line tagged
 - `programs.bind.rule` (`BindRule`)
 
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
-- Each rule's text recorded in the step ledger: none: dropped with the ledger (dormant since d93a15aab4). No point rep
+- Each rule's text recorded in the step ledger: none: dropped with the ledger (dormant since d93a15aab4). No point replaces it, because no point is per rule text in this crate  [changed: RECHECK 29 Nov: N51: the line was cut after "No point rep"]
 - A literal alternative interned while binding: none: per-token
 
 Swappable parts injected through `new`: The parser and the lowering, swappable; The lowering and the prepare, swappable at bind.

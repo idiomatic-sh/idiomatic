@@ -14,7 +14,7 @@ with its own copy of the front door; that moves in here.
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`SyntaxService::new`, `CheckService::new`) and call it at 12 named points (`ryoql.parse.modules`, `ryoql.parse.rules`, `ryoql.syntax.read`, `ryoql.syntax.fragment`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`SyntaxService::new`, `ParseService::new`, `CheckService::new`; RECHECK 29 Nov: J3: `ParseService::new` added) and call it at 12 named points (`ryoql.parse.modules`, `ryoql.parse.rules`, `ryoql.syntax.read`, `ryoql.syntax.fragment`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
 
 ## The public API
 
@@ -85,14 +85,16 @@ pub trait Syntax: Send + Sync {
 ```rust
 // Why this shape: two services call it, once per text (rule, fragment, query), never per token; a test hands Check a
 // Syntax answering one canned program; a hand-written parser could replace winnow without a caller changing.
-pub struct SyntaxService<E>;      // new(E::Operators) where E: SyntaxEnv: the winnow parsers, operator words through operators' catalog
-pub trait SyntaxEnv: Send + Sync { type Operators: ryo_operators::OperatorCatalog + Send + Sync; }
+pub struct SyntaxService<E>;      // new(E::Operators, E::Instruments) where E: SyntaxEnv: the winnow parsers, operator words through operators' catalog
+pub trait SyntaxEnv: Send + Sync { type Operators: ryo_operators::OperatorCatalog + Send + Sync; type Instruments: ryo_measure::Instruments; }
 // Why this shape: programs' load is its one caller, per catalog and per load; a fixture answers rules from a map.
-pub struct ParseService<S>;       // new(S); impl<S: Syntax> Parse
+pub struct ParseService<S, I>;    // new(S, I); impl<S: Syntax, I: ryo_measure::Instruments> Parse
 // Why this shape: validate and the SDK's `query run`, once per query; a fixture answers a fixed CheckedQuery or CheckError.
-pub struct CheckService<E>;       // new(E::Syntax, E::Catalog) where E: CheckEnv
-pub trait CheckEnv: Send + Sync { type Syntax: Syntax; type Catalog: ryo_relations::Catalog + Send + Sync; }
+pub struct CheckService<E>;       // new(E::Syntax, E::Catalog, E::Instruments) where E: CheckEnv
+pub trait CheckEnv: Send + Sync { type Syntax: Syntax; type Catalog: ryo_relations::Catalog + Send + Sync; type Instruments: ryo_measure::Instruments; }
+// The points the services enter (parse/types.rs): RyoqlPoint, 12 variants (`ryoql.parse.rules` ..), From<RyoqlPoint> for PointName.
 ```
+[changed: RECHECK 29 Nov: J3: the factories showed `new` without the kit and `ParseService<S>`; the listing has the kit in all three (api.txt:268-285) and `RyoqlPoint` (api.txt:242-255)]
 
 Private: the catalog's source view (`CatalogSource`) and `sources()`, read by `ParseService` alone; `QuerySourceId::text`;
 the parser's word views (`BareWord`, `QuerySpelling`). Dropped in the review: `identity` and `CatalogIdentity` (no reader left).

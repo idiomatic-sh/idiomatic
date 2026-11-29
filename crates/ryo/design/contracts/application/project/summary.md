@@ -59,7 +59,8 @@ pub enum RequestProject<'r, P: ryo_execute::ProjectTables + ?Sized = dyn ryo_exe
 // CrossFileRun<'r, P> and CrossFileRequest<'r, P> carry the same P; cross_file<P>(&self, CrossFileRun<'_, P>, ..) [changed: FIXES 29 Nov: was `Read(&'r dyn ryo_execute::ProjectTables)`]
 pub enum RequestFile<'r> { Read { file: FileId, version: &'r FileVersion }, Unread(FileId) }
 // What comes out, once per run.
-pub struct CrossFileAnswers<S> { rules: Vec<CrossFileAnswer<S>>, words: FrozenDictionary, unread: Box<[RequestUnread]> }   // PICKS 29 Nov: per request
+pub struct CrossFileAnswers<S> { rules: Vec<CrossFileAnswer<S>>, words: FrozenDictionary, unread: Box<[RequestUnread]>,
+                                 workers_cpu: ChildCpu }   // PICKS 29 Nov: per request; RECHECK 29 Nov: the jobs' CPU for `project=`
 pub struct RequestUnread { request: RequestNumber, files: Box<[Refused]> }
 pub struct CrossFileAnswer<S> { request: RequestNumber, rule: RuleOrdinal, answer: RuleAnswer<S>, skipped, partial }  // [changed: FACT 29 Nov: was `partial_files, unknown`; `partial: Box<[CrossFilePartial]>`, each partial read with its file or the repository]
 pub enum CrossFileError { WorkersFailed }
@@ -68,15 +69,19 @@ pub enum CrossFileError { WorkersFailed }
 ### PORTS
 
 ```rust
-// none
+// The part the use case is handed through `CrossFileEnv` (PROFILING 29 Nov), swappable: where the call's cross-file work
+// runs (the scheduler's workers for a large cohort, else one store); `SpreadService` is the crate's own. [changed: RECHECK 29 Nov: J3, A2: was "none"]
+pub trait CrossFileSpread<S: Tables>: Send + Sync { fn spread(&self, jobs: CrossFileJobs<'_, S>) -> Result<JobAnswers<S>, CrossFileError>; }
 ```
 
 ### FACTORIES (not a contract)
 
 ```rust
-// How an edge builds it, once: the language (project facts), the scheduler (cross-file jobs) and the store factory.
-impl<F: StoreFactory> CrossFileUseCaseImpl<F> { pub fn new(language: Arc<dyn LanguagePort>, scheduler: Arc<dyn SchedulerPort>, stores: F) -> Self; }
-impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) -> Self; }   impl ReceiveUseCaseImpl { pub fn new() -> Self; }
+// How an edge builds it, once (PROFILING 29 Nov): every service takes the kit `I: Instruments`. [changed: RECHECK 29 Nov: J3: was the three-argument `new` with the scheduler]
+trait CrossFileEnv { type Stores: StoreFactory; type Locate: Locate; type Spread: CrossFileSpread<..>; type Instruments: Instruments; }
+impl<E: CrossFileEnv> CrossFileUseCaseImpl<E> { pub fn new(language: Arc<dyn LanguagePort>, stores: E::Stores, locate: E::Locate, spread: E::Spread, kit: E::Instruments) -> Self; }
+SpreadService::new(scheduler: Arc<dyn SchedulerPort>, kit: I)          // the cross-file jobs on the scheduler's workers
+ProjectPopulationUseCaseImpl::new(language: Arc<dyn LanguagePort>, stores: F, kit: I)   ReceiveUseCaseImpl::new(kit: I)
 ```
 
 `S: Tables` is the worker's memory pool for tables (the `store` crate). What crosses between workers is packed
@@ -97,7 +102,7 @@ impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) 
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `cross_file` may depend on exactly 11 crates (`table`, `tree`, `symbols`, `relations`, `operators`, `plan`, `programs`, `execute`, `language`, `scheduler`, `corpus`); any other import fails to build. Thread-safety (`Send`/`Sync`) and the packed hand-over are checked too. | every build |
+| Rust compiler and `Cargo.toml` | `cross_file` may depend on exactly 12 crates (`table`, `tree`, `symbols`, `relations`, `operators`, `plan`, `programs`, `execute`, `language`, `scheduler`, `corpus`, `measure`) [changed: RECHECK 29 Nov: J3: + `measure`]; any other import fails to build. Thread-safety (`Send`/`Sync`) and the packed hand-over are checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-cross_file` and `nu-hex-cross_file` (RECONCILE 29 Nov: was `crate-project`, `nu-hex-project`; inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
 | Contract tests in the crate | Restated from main: 36 boundary tests, the hand-over release cases (8 + 3 rows), withheld-input refusals (3 rows), the cross-file service tests (11) and budget tests (3), 8 compile-fail checks. Carried from the tip: 3 tests (release after last reader; a file's slice equals what `run` reads; the per-file route). One acceptance feature (1 test, 2 scenarios). Still to write: a shared contract test with planted bugs, a peak-memory test, and allocation and crossing tests of `receive`, `cross_file` and `file_tables`. | `cargo test` |

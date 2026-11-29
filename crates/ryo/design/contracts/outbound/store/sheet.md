@@ -217,7 +217,7 @@ measured policy (size classes, a total-cell budget per worker) but with no test 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
 `api.txt` beside this sheet: **9 types and 1 factory a caller names** (`Stores`, `Stores::new`, `Store`,
 `PreparedShape`, `WorkerTable`, `WorkerReader`, `WorkerColumn`, `WorkerWriter`, `PackedTable`, `AnswerRows`), plus the
-`impl` lines and the method lines of the table listing's traits implemented (65 public lines: 64 PORTS, 1 FACTORIES;
+`impl` lines and the method lines of the table listing's traits implemented (96 public lines: 30 USE CASES (`StorePoint`), 65 PORTS (with `write_filled`), 1 FACTORIES [changed: RECHECK 29 Nov: A1, A7, J3: was "65 public lines: 64 PORTS, 1 FACTORIES", before PROFILING's 30 lines and the missing `write_filled`]; earlier 65 public lines: 64 PORTS, 1 FACTORIES;
 93 before the tree's lines moved to `domain/tree`, Made 28 Nov). [changed: REVIEW 29 Nov: J3: was "8 types and 2 inherent
 functions ... 48 lines": `AnswerRows` (M1), `renumber`, `population`, `answers`, `write_retained` (M4, M5, M47) came since,
 and `Stores::worker` is the `StoreFactory` impl's] On main: 23 public
@@ -386,6 +386,7 @@ crates/ryo/crates/outbound/idiomatic-sh-ryo-store/src/
 └── domain/
     ├── tables.rs                # mod service; mod constants; pub mod stores; pub mod store; pub mod prepared_shape; pub mod worker_table; pub mod worker_reader; pub mod worker_column; pub mod worker_writer; pub mod packed_table; pub mod answer_rows; mod column_index; mod column_pool; mod packed_words; mod population; mod carried_block; #[cfg(test)] mod service_test; #[cfg(test)] mod fixtures;
     ├── tables/
+    │   ├── types.rs             # pub enum StorePoint and its From<StorePoint> for PointName, the one place a point name is written [changed: RECHECK 29 Nov: D2, N50: api.txt places `StorePoint` at domain::tables::types; the list had no types.rs; `tables.rs` gains `pub mod types;`]
     │   ├── service.rs           # impl ryo_table::Tables for Store; impl ryo_table::StoreFactory for Stores; TableRead for WorkerReader, PackedTable, AnswerRows; ColumnRead for WorkerColumn; TableWrite and TableFill for WorkerWriter (finish.rs 217-291, 3720-3756: about 110 lines)
     │   ├── service_test.rs      # ryo_table's contract cases over Stores; the packed block rows of main's compact codec
     │   ├── constants.rs         # POOL_CELLS, CLASSES, KEEP, IX_CELLS as typed counts
@@ -455,8 +456,9 @@ crates/ryo/crates/outbound/idiomatic-sh-ryo-store/src/
         └── types.rs             # RoomFit, RoomHeld, PoolSize, and the test-only Room (main's types.rs)
 ```
 **Outside the source tree.** `Cargo.toml`; `tests/{allocations,crossings,translation}.rs` (one `#[test]` each, alone in its process);
-`benches/performance.rs` and `benches/performance/store/bench.rs`. No `errors.rs` (no failure of its own, api.txt), no
-`types.rs` (every public type is a value), no `use_case.rs` (no use case), no `adapters/` (V66: the store implements a domain
+`tests/points.rs` (`store_enters_every_point`) [changed: RECHECK 29 Nov: D2: tests.tsv:36's file was not listed];
+`benches/performance.rs` and `benches/performance/store/bench.rs`. No `errors.rs` (no failure of its own, api.txt), one
+`types.rs` only, `tables/types.rs` for `StorePoint` (every other public type is a value) [changed: RECHECK 29 Nov: D2: was "no `types.rs`"], no `use_case.rs` (no use case), no `adapters/` (V66: the store implements a domain
 contract in its own concept).
 
 ### 5j. Injection (DI 28 Nov, bead ryo-fmx3.1.13.23.4.114; PATTERN.md rule 3)
@@ -565,7 +567,7 @@ IMPORTS: table, measure
 [changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per cell
 (DI 28 Nov, bead .114: `scheduler` goes: `Stores::worker` takes the table's `WorkerShare` (it implements `ryo_table::StoreFactory`), so decision 6 (the same-layer import) is no longer asked. No `symbols`: decision 5, Made 28 Nov.)
-- **Directions.** outbound imports domain: `table` alone (the traits it implements, their types, and `WorkerShare`, the
+- **Directions.** outbound imports domain: `table` and `measure` (the injected kit; RECHECK 29 Nov: J3, D5: was "`table` alone", stale since the IMPORTS line above) (the traits it implements, their types, and `WorkerShare`, the
   table's word for the count the share divides by). [changed: REVIEW 29 Nov: D5, J3: was "and `scheduler` (`WorkerCount` ..)"; DI 28 Nov removed it, as IMPORTS above says] Not `language`: the language fills through the
   table listing's `TableFill`. Not `relations` and not `tree` (Made 28 Nov): the tree is `domain/tree`'s, and
   relations was imported only for the tree's words. Outside crates:

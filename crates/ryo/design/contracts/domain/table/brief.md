@@ -18,13 +18,15 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
    f4ae3bd802 values rows/service_test.rs, operators tests/allocation.rs, operators distinct_rows/service_test.rs
                                                                           -> shape/value_test.rs, tests/allocations.rs, fixtures/contract.rs   restored-main (restated)
    98fd2fdee9 executor finish/table_store.rs 13-32 (CROSSED counters)     -> src/tables/fixtures/crossings.rs  from-branch, renamed per sheet 6e
-   new        tables/fixtures.rs (mod lines only), fixtures/{contract,allocations,store}.rs (store.rs: CountingStore, the one fixture store), store_factory/{interface,types,fixtures}.rs, store_factory/fixtures/contract.rs [changed: REVIEW 29 Nov: D2, D3],
-              ShapeColumn, module files, Cargo.toml, README.md
+   new        tables/fixtures.rs (mod lines only), fixtures/{contract,store}.rs (store.rs: CountingStore, the one fixture store), store_factory/{interface,types,fixtures}.rs, store_factory/fixtures/contract.rs [changed: REVIEW 29 Nov: D2, D3],
+              ShapeColumn, module files, Cargo.toml, README.md, benches/performance.rs [changed: RECHECK 29 Nov: N53, N36: fixtures/allocations.rs gone (ryo_measure's CountingAllocator, settlement 4); the bench added]
    LEFT BEHIND values rows Table/RowIndex/column_in/push_row/rows.rs; executor finish.rs:100-292 (Ty, V, Names, Tys, Table, pools,
               PoolBudget, take_col), finish::distinct, fact_view.rs:1-175, recycle::rc      the layout and its pool: outbound/store's work order
 2. BUILD TO api.txt (83 public lines above # NO LONGER PUBLIC: USE CASES 10, PORTS 73 (72 pub, 1 impl From), FACTORIES 0) [changed: REVIEW 29 Nov: J3: was "79 ... PORTS 69; the sheet's SURFACE note says 80"; recounted, sheet 5 and 5g say 83].
    The built crate's generated listing must equal it. Shape::column_number, TableError are pub(crate).
-3. MAY IMPORT: no Ryo crate. Outside: none (std only; dev: none beyond std). Feature `fixtures` = [] (test-only).
+3. MAY IMPORT: no Ryo crate. Outside: none (std only). Dev: idiomatic-sh-ryo-measure with features ["fixtures"] (`CountingAllocator`, the
+   one counting allocator, settlement 4: tests/allocations.rs only), divan (the bench). Feature `fixtures` = [] (test-only).
+   [changed: RECHECK 29 Nov: N53, N36: was "dev: none beyond std", with a counting allocator of this crate's own in fixtures/allocations.rs]
 4. TESTS (tests.tsv, 25 rows): 5 restated (main's 2 row cases, main's allocation test, main's two distinct rows), 20 new
    (the tip's fact_view agreement case, the six NOCOPY cases of sheet 6e, contract_cases_on_the_fixture_store,
    gather/append/matching, the packed table, renumber, population, answers, write_retained, the store factory's case, the
@@ -74,9 +76,9 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
       `WordMap::own` (one file word): none: per-token
    SWAPPABLE PARTS: swap the store as a whole (columnar, packed) -> already injected: `StoreFactory` at `new` (api.txt:99); a second store is a second `StoreFactory` at the edge
    OWNS: none (the `Crossings` counters stay test-only)
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: none of its own: the store's bench measures the contract (`tables/*`, `store_factory/worker`), each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public values (no `new` takes a kit: the crate takes none): `shape/from`, `shape/columns`, `word_map/new`, `word_map/own` (the crate's own code), each at N and 4N columns or words printing ns-per-element, ns-per-element-4n, growth-percent; the contract's calls (`tables/*`, `store_factory/worker`) are benched by the store's bench through its implementer `Stores` [changed: RECHECK 29 Nov: N35, N36, I4: was "none of its own", so the DONE WHEN bench command had nothing to run and the crate's profile (N1, N2, N17, N18, N25-N27) had no binary]
    LANDING GATE: none (no per-step point)
-   MAY IMPORT gains: nothing (the crate takes no kit)
+   MAY IMPORT gains: nothing in [dependencies] (the crate takes no kit); dev only: idiomatic-sh-ryo-measure with features ["fixtures"] (CountingAllocator, item 3)
    DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
    DONE WHEN:
    cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench

@@ -20,7 +20,7 @@ SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv
                tip executor replay/stored.rs, stored/{request_answers, shards}.rs, stored_block.rs (whole-session store, decision 14.1);
                tip sdk session/call_cache.rs (lint's); K's plan/replay/remember/execute/answer codecs (to inbound/lint), tree walk (dropped),
                build_identity (to the edge, decision 14.2), files_evaluated (SDK hooks)
-2. BUILD TO api.txt (50 public lines: 0 USE CASES, 45 PORTS, 5 FACTORIES) [changed: PICKS 29 Nov: pick 5: was 45 USE CASES, 0 PORTS] [changed: REVIEW 29 Nov: A1: was 44 (38, 0, 6)]. The built crate's generated listing must equal it.
+2. BUILD TO api.txt (64 public lines: 14 USE CASES (`CachePoint`, its variants and impls), 45 PORTS, 5 FACTORIES) [changed: RECHECK 29 Nov: A1, J3: was "50 public lines: 0 USE CASES", before the 14 PROFILING lines] [changed: PICKS 29 Nov: pick 5: was 45 USE CASES, 0 PORTS] [changed: REVIEW 29 Nov: A1: was 44 (38, 0, 6)]. The built crate's generated listing must equal it.
    The trait is ryo_cache::outbound::cache::interface::CachePort (PICKS 29 Nov, pick 5; was ryo_cache::inbound::use_cases::cache::interface::CacheUseCase); factories at ryo_cache::outbound::cache::factory::*;
    no public line returns or holds an Option; no fixture is public.
 3. MAY IMPORT: no Ryo crate. Outside: blake3, thiserror. Dev: tempfile, divan, a counting global allocator in the test (no new crate).  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
@@ -33,8 +33,9 @@ SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv
    Keeps; one key per distinct rule text), 14 (read once, look-ups before any program is prepared; an unchanged keep writes nothing;
    full scope hit replays the cross-file rules), 53 (K behind the use case). Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
    re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
-   Gate cells: Django warm rerun and one edit no worse than build 139's own 68.8 ms and 2,469 ms CPU (window-warm.py, one
-   worker, stub-compile.md) beyond noise; the Tastemaker kept store no larger than build 139's 2,482,937 bytes beyond its byte
+   Gate cells: Django warm rerun and one edit no worse than build 139's own nf139 85.8 ms and 2,313.2 ms (gate-outcome.md;
+   NF 6.67% and 6.05%; window-warm.py, one worker) beyond that noise floor [changed: RECHECK 29 Nov: F4: was "68.8 ms and
+   2,469 ms CPU (stub-compile.md)", the figures before gate-outcome.md's FIXES 29 Nov nf139 floors]; the Tastemaker kept store no larger than build 139's 2,482,937 bytes beyond its byte
    spread (floor only: the check measures the old SDK); warm, one-edit and store cells on fastapi, pandas, dagster, hono, vite,
    ripgrep, clap at build 139 or better beyond noise; G1 instructions in ryo_cache no more than +0.2%; G3 allocator calls no
    more than +0.5%.
@@ -48,7 +49,7 @@ SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv
    keys made only when the cache keeps: the +600 M instructions of per-request hashing gone (Root go, the check after the move; benches
    not measured). Each shows in its own cell of the window-warm.py run below; one that does not is OWED.
    [changed: REVIEW 29 Nov: F4: these improvements gate-outcome.md assigns to outbound/cache were not listed]
-6. TASTEMAKER: crate-cache, nu-hex-cache, internal-package-allowlist (allowed-packages = []); the shared rules one-cache-one-engine and
+6. TASTEMAKER: crate-cache, nu-hex-cache, internal-package-allowlist (allowed-packages = ["idiomatic-sh-ryo-measure"]: tm-entries.md's line still reads `[]`, a shared change reported in recheck/outbound-cache.md) [changed: RECHECK 29 Nov: E2: was "allowed-packages = []", which refuses the measure import of item 3]; the shared rules one-cache-one-engine and
    digest-not-stamp-alone as they are; the SDK spec's ryo::linter::Cache re-export unchanged.
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts; REV = the branch head under test; OUTDIR = its images, built by one-engine/scripts/build.sh REV OUTDIR):
    cargo public-api -p idiomatic-sh-ryo-cache -sss > /tmp/ryo_cache.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_cache /tmp/ryo_cache.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
@@ -57,32 +58,36 @@ SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv
    cargo bench -p idiomatic-sh-ryo-cache --bench performance --no-run    builds the restored bench over file, memory and discard; exits 0 [changed: REVIEW 29 Nov: I4: expected result stated]
    cargo tree -p idiomatic-sh-ryo-cache --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo'    prints 2 (itself and idiomatic-sh-ryo-measure)  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
    git grep -n -E 'check_session::replay::stored|stored_block|Cache::Session|LintStorePort|ReadStore' -- crates/ryo    prints nothing
-   codex/lane.sh timing python3 build/tm-int/scripts/window-warm.py cache-gate-new $OUTDIR django pandas fastapi dagster hono vite ripgrep clap check
+   bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh timing python3 /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-warm.py cache-gate-new $OUTDIR django pandas fastapi dagster hono vite ripgrep clap check
+                                                    [changed: RECHECK 29 Nov: I4: absolute paths; was `codex/lane.sh .. build/tm-int/scripts/..`, two different bases]
                                                     (three repetitions after wait-timing-window.sh, as stub-compile.md section 4; medians against
                                                     build 139's op-stub110-b139-r{1,2,3}-warm.json: warm and one-edit cells within the bars of 5)
                                                     [changed: REVIEW 29 Nov: I4: was `<tag>-new OUTDIR`, placeholders]
    tm check crates/ryo    passes crate-cache, nu-hex-cache and the allowlist with no new violation
-   PRICE_COMPARE_TAG=cache-gate python3 one-engine/scripts/price-line-run.py $REV $OUTDIR cg fastapi dagster hono ripgrep root    writes the old and entry traces, three passes each; exits 0 (findings equal)
-   PRICE_BY_CRATE=1 MECH_PROJECT=fastapi python3 one-engine/scripts/price-root-split.py cache-gate    prints CRATE ryo_cache within +0.2% or below floor; exits 0 (G1; again with MECH_PROJECT=dagster)
-   python3 one-engine/scripts/price-malloc-calls.py cache-gate fastapi    prints MALLOC fastapi delta no more than +0.5%; exits 0 (G3; again with dagster)
+   PRICE_COMPARE_TAG=cache-gate python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-line-run.py $REV $OUTDIR cg fastapi dagster hono ripgrep root    writes the old and entry traces, three passes each; exits 0 (findings equal)
+   PRICE_BY_CRATE=1 MECH_PROJECT=fastapi python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py cache-gate    prints CRATE ryo_cache within +0.2% or below floor; exits 0 (G1; again with MECH_PROJECT=dagster)
+   python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py cache-gate fastapi    prints MALLOC fastapi delta no more than +0.5%; exits 0 (G3; again with dagster)
+                                                    [changed: RECHECK 29 Nov: I4: absolute paths; was `one-engine/scripts/..`, relative to no stated directory]
                                                     [changed: REVIEW 29 Nov: I1, I4: was "gate-nocopy.md G1 and G3 lines for ryo_cache print PASS", not a command; the commands are gate-nocopy.md's G1 steps 1 and 3 and G3]
 8. DO NOT: keep a table, column, plan, frontier block or cross-file contribution (decision 14.5, made); add a second store or a
    bench-hooks session mode; type a record (records are bytes; what they say is lint's); hash inside a corpus read (M30: only a keeping
    run's KeyWriter hashes, every listed file's bytes into its key, as K) or keep a stamp shortcut (sheet 11, FACT 29 Nov; M26)
    [changed: REVIEW 29 Nov: I1: was "hash every read or keep a stamp shortcut", which with no stamp shortcut left no way to make a file key];
-   walk the tree into a scope key; make the build identity inside the crate; write on an unchanged keep; import a Ryo crate; add a
+   walk the tree into a scope key; make the build identity inside the crate; write on an unchanged keep; import a Ryo crate other
+   than measure [changed: RECHECK 29 Nov: N57: was "import a Ryo crate", which forbade item 3's measure import]; add a
    public item or an Option.
 9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/14-cache.md)  [changed: PROFILING 29 Nov: new item]
    TAKES INSTRUMENTS: `factory::discard`, `factory::file`, `factory::memory`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
    POINTS: `cache.keeps` (`Keeps`); `cache.read` (`Read`); `cache.read.io` (`ReadIo`); `cache.read.decode` (`ReadDecode`); `cache.keep` (`Keep`); `cache.keep.encode` (`KeepEncode`); `cache.keep.io` (`KeepIo`)
+      OUTCOMES (each answer counted at its point through `Instruments::outcome`, domain/measure api.txt:45, so its count appears in the counts rows; profiling-beads/14-cache.md rows 22, 23, 26): `cache.keeps` keeps / discards; `cache.read` found / empty / unreadable; `cache.keep` written / unchanged / unwritable  [changed: RECHECK 29 Nov: N34: the answers were in the locked spec, not in the work order]
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
       `Kept::find` (a scope looked up): none: per-element
       `Kept::put`: none: per-element
       `KeyWriter::field` / `key` (blake3 over key fields): none: per-element
       `RecordWriter::number`/`bytes`, `RecordReader::number`/`bytes`: none: per-element
    SWAPPABLE PARTS: the store itself (file, memory, discard) -> already: the edge picks a factory and lint holds `Arc<dyn CachePort>` (decision 8)
-   OWNS: P5, P31
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: main's `lint_store` restored over `file`, `memory`, `discard`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   OWNS: P5 `warm_cpu warm_wall edit_cpu edit_wall` (window-warm.py cells; Asymptote `warm-cpu-s`, `edited-cpu-s`), P31 the `store` cell (gate-window.py; Asymptote `store-bytes`, `store-files` seeded), each unchanged from build 139  [changed: RECHECK 29 Nov: N30, N56: was "P5, P31", ids without the keys]
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public factories with `Kit::all_off()` and its `fixtures`: main's `lint_store` restored as `cache/keeps`, `cache/read`, `cache/keep`, `cache/keep_unchanged`, each over `file`, `memory`, `discard` (every `CachePort` method), each at N and 4N scopes printing ns-per-element, ns-per-element-4n, growth-percent  [changed: RECHECK 29 Nov: N36: the benches named, one per port method; was "main's `lint_store` restored over `file`, `memory`, `discard`"]
    LANDING GATE: none (no per-step point)
    MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
    DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop

@@ -15,7 +15,7 @@
 # Adversarial review (28 Nov, adversarial-review.md): one line added (the `Box` forwarding impl, so an edge that picks
 # `discard` or `file` at run time has one type for lint's generic `Ca`); `keep`, `Kept` and `KeptKey` annotations state
 # the no-write on an unchanged snapshot and the derives a map key needs. Changed lines carry "ADV:".
-# IMPORTS: no Ryo crate. Outside: blake3.
+# IMPORTS: measure (the injected kit). Outside: blake3.  [changed: RECHECK 29 Nov: J3, N57: was "no Ryo crate", stale since PROFILING 29 Nov (sheet.md section 9 IMPORTS: measure)]
 # REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.154, REVIEW-CHECKLIST.md; review.md beside this listing): the contract sits beside the use case
 # (A2, use-case-methods); `CacheDirectory` listed under USE CASES (A2); the `Box` impl's reason restated (lint holds `Arc<dyn ryo_lint::CachePort>`).
 # Decided 29 Nov (PICKS, owner: "sure whatever those look fine"; summary decisions 8 and 9): the cache declares `CachePort` and lint uses it; the key and record builders stay public. Was open: where the cache's three calls are declared (nu-hex layers, A3), and whether the key and record
@@ -24,6 +24,9 @@
 # 3 enums, 12 inherent functions, 3 factory functions) plus 6 enum variants = 50 listing lines: 45 USE CASES, 0 PORTS, 5 FACTORIES.
 # [changed: REVIEW 29 Nov: A1, J3: was "34 public items (.. 11 structs ..) .. = 40 listing lines", which missed the 6 DATAFLOW impl lines
 # and counted 11 of the 15 structs; `CacheDirectory` moves from FACTORIES to USE CASES (A2: `CacheError` reaches it)]
+# [changed: RECHECK 29 Nov: A1, J3: after PICKS 29 Nov (pick 5: the trait and what it reaches are PORTS) and PROFILING 29 Nov
+# (`CachePoint`, its 7 variants and 6 impls, listed under USE CASES), the listing has 64 public lines: 14 USE CASES, 45 PORTS,
+# 5 FACTORIES; was "45 USE CASES, 0 PORTS, 5 FACTORIES" (50)]
 # OWNER 28 Nov (no Option): `Kept::scope -> Option` became `Kept::find -> ScopeLookup { Found, Missing }`; `RecordReader::number`
 # and `bytes -> Option` became `-> Result<_, RecordTruncated>`. No public line returns or holds an `Option`.
 # Main has 21 public items for the concept (26 with variants) plus the 24 data types of ryo_values::domain::stores its

@@ -19,7 +19,7 @@ the kernel that computes it, together with the expressions and functions a `wher
 (One thing: "what an operator call means". The functions are inside it because a function means nothing outside the
 expression of an operator call; the owner chose "functions in operators", 28 Nov.) [changed: REVIEW 29 Nov: H1: the step
 ledger (`profile/`, M46) is the cost of running a call, keyed by the operator's name: it records what a call costs and
-says nothing else; whether it belongs here is owner question 9 of section 10, because it writes a file (D3)]
+says nothing else; whether it belongs here is owner question 9 of section 10, because it writes a file (D3)] [superseded: RECHECK 29 Nov: H1: the ledger is dropped (PROFILING 29 Nov, O2), so Owns is the one thing above; a call's cost is measured at the injected kit's points, which the crate does not own]
 
 ## 2. On main (f4ae3bd802)
 **Where.** The crate `crates/ryo/crates/operators` (package `idiomatic-sh-ryo-operators`, library `ryo_operators`):
@@ -575,7 +575,7 @@ crates/domain/idiomatic-sh-ryo-operators/src/
 ├── prepare.rs
 ├── prepare/
 │   ├── interface.rs              Prepare
-│   ├── service.rs                PrepareService, impl Prepare (each item's shape, needs, gate, summary, prepare once per node)
+│   ├── service.rs                PrepareService<K, C, I>, impl Prepare (each item's shape, needs, gate, summary; each node prepared once through the injected `KernelPrepare`)  [changed: RECHECK 29 Nov: N52: the kernels, the comparisons and the kit come in through `new` (api.txt:453-455)]
 │   ├── service_test.rs
 │   ├── types.rs                  PlanInput, StepScope, TreeForm, LogicalNode, PlanInputList, TreeInput, BoundObservationPlace,
 │   │                             FrontierPlace, HostedNumber, InputNumber, ObservationBindingId, PlanNodeId, RelationInput,
@@ -592,11 +592,11 @@ crates/domain/idiomatic-sh-ryo-operators/src/
 ├── run.rs
 ├── run/
 │   ├── interface.rs              Run; its handles PlanInputs, Resources
-│   ├── service.rs                RunService, impl Run (the one match over OperatorCall, generated from the collection)
+│   ├── service.rs                RunService<K, T, I>, impl Run (the pull between kernels; each node's stop asked of the injected `Stops<S>`, its kernel of the injected `Kernels<S>`)  [changed: RECHECK 29 Nov: N52: was "the one match over OperatorCall", which is `KernelsService`'s (api.txt:457-459)]
 │   ├── service_test.rs
 │   ├── types.rs                  NodeRows, RunPhase, AdmittedSubjects, RunCounts, StepCount, FactRows, HeldRows, WithheldInput,
-│   │                             RenderOutcome, RenderOutcomes, RenderContext, RenderRequest, RenderRequests, OpenFileBytes;
-│   │                             KernelRun (crate-private)
+│   │                             RenderOutcome, RenderOutcomes, RenderContext, RenderRequest, RenderRequests, OpenFileBytes,
+│   │                             OperatorsPoint  [changed: RECHECK 29 Nov: D2: `KernelRun` is public in kernels/kernel_run/value.rs (api.txt:379); `OperatorsPoint` lives here (api.txt:385)]
 │   ├── fixtures.rs               a PlanInputs and a Resources over fixture rows (the kernels' item tests use them)
 │   ├── fixtures/                 contract.rs (PlanInputs, Resources cases) and the case-table fixtures of moves.tsv
 │   ├── groups.rs
@@ -624,13 +624,24 @@ crates/domain/idiomatic-sh-ryo-operators/src/
 │       ├── interface.rs          OperatorsItem (crate-private; section 5c's shape)
 │       ├── select.rs             .. 34 item module files
 │       └── select/{item.rs, item_test.rs, constants.rs}   .. 34 item directories
-├── profile.rs
-├── profile/
-│   ├── interface.rs              Profile (the step ledger, M46)   [new: REVIEW 29 Nov: the tree had no profile/]  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
-│   ├── service.rs                ProfileService, impl Profile (build 139's ledger statics and ThreadTime clock)  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
-│   ├── types.rs                  LedgerQuery, LedgerText, LedgerPhase, LedgerNode, LedgerKind, LedgerScope, LedgerStart,  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
-│                                 LedgerEntry, LedgerRun, LedgerLines, LedgerLine   [changed: PICKS 29 Nov: pick 7]  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
-│   └── errors.rs                 ProfileError (`open`'s refusal)   [new: PICKS 29 Nov: pick 7]
+├── kernels.rs
+├── kernels/                      [new: RECHECK 29 Nov: D2, N52: the concept the listing has (api.txt:374-379, 494-502); profile/ is gone (PROFILING 29 Nov, O2: the ledger is dropped)]
+│   ├── interface.rs              Kernels<S> { kernel } (store-generic at the trait, as Run<S>); its handle KernelPrepare { prepare }
+│   ├── service.rs                KernelsService<I>, new, with; impl KernelPrepare, impl Kernels<S>: the generated match over OperatorCall
+│   │                             to each OperatorsItem (build 139's `Exec::step`, finish.rs 2041-2046)
+│   ├── service_test.rs
+│   ├── prepared_step.rs
+│   ├── prepared_step/{value.rs, value_test.rs}      PreparedStep (private fields)
+│   ├── kernel_run.rs
+│   ├── kernel_run/{value.rs, value_test.rs}         KernelRun<'r, D, S, P, R> (private fields)
+│   ├── swapped.rs
+│   └── swapped/{value.rs, value_test.rs}            Swapped<K, X>: with; one operator answered by X
+├── stops.rs
+├── stops/                        [new: RECHECK 29 Nov: D2, N52 (api.txt:380-384, 503-505)]
+│   ├── interface.rs              Stops<S> { stopped }
+│   ├── service.rs                StopsService<I>, new; impl Stops<S>: build 139's file-decided stop (known.rs, emptyprop.rs)
+│   ├── service_test.rs
+│   └── types.rs                  StopAnswer { Proceed, Empty }
 ├── compare.rs
 └── compare/
     ├── interface.rs              Compare
@@ -824,7 +835,7 @@ named (12, 20, 25, 37, 38) and 47 (lost) for room. Figures are the TSV's.
 | 32 | live | filters compiled at plan load; row-id lists borrow the provider's index (cold-list 2.144 -> 0.961 s, then on another base 0.419 -> 0.137 s: two passes, not one chain) | `cold_word.rs`, `cold_pred.rs`, `cold_test.rs`, `cold_text.rs` | compile in `prepare`; the borrowed index is the table sheet's `TableRead::matching` on a lent reader |
 | 34 | lost | typed projection kernel; fused tuple pass (no gain on the second half) | - | nothing to carry (TSV: "nothing to keep") |
 | 36 | live | keyed path deleted: every step made whole (django 13.02 -> 11.98) | `finish.rs` `make_`, `File::memo` | (ADV) `run` makes a node whole once per file and keeps it until `ended()`; no keyed or demand-driven evaluation crosses `run` or `fill` (`Demand::Key` is a plan constant; `fill` once per relation per file). The narrow keyed read that came back (`finish/keyed.rs`, `Exec::probe`; TSV row 36) is pulled inside the kernel as build 139 does (M7) [changed: REVIEW 29 Nov: F1: was "an index over an input made before the kernel", withdrawn by M7] |
-| 42 | live | union and antijoin kernels; the step clock stops calling the system (32.68 -> 24.82) | `union_kernel.rs`, `antijoin_kernel.rs` | `Prepared` per node at `plan`; scratch in `FileBuffers`; counters only under the `profile` feature (no system call per step in a product build) |
+| 42 | live | union and antijoin kernels; the step clock stops calling the system (32.68 -> 24.82) | `union_kernel.rs`, `antijoin_kernel.rs` | `Prepared` per node at `plan`; scratch in `FileBuffers`; no clock in the crate: per-operator CPU, calls and rows at `operators.kernel.<word>` through the injected kit, `GateKit` (every tool but RunCounters Off) in product, so no system call per step in a product build [changed: RECHECK 29 Nov: F1, N58: was "counters only under the `profile` feature"] |
 | 43 | live | two select kernels (17.30 -> 16.73 s, little) | `select_kernel.rs` | `Prepared` per node at `plan` |
 | 41 | live (crate column: execute, programs) | known-empty before the step bracket; per-node data flat at plan load (26.49 -> 18.14) | `known.rs`, `frame.rs`, `finish.rs:1735-1751` | `Gate` computed in `plan`, checked by `run` before any set-up; flat per-node data in `PreparedProgram` (built complete, no `OnceLock`) |
 | 12 | live (language, execute) | fill on first use (not measured) | `Provider::fill` | `PlanInputs::fill(relation, &Demand, &mut FileBuffers<S>)` is a pull: called by `run` the first time a kernel reads the relation in the file, told what is wanted, then read through `facts(relation)` [changed: REVIEW 29 Nov: F1: was `facts(relation, &Demand)`; the demand is `fill`'s] |
@@ -1059,13 +1070,13 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 
 Takes the kit: `PrepareService::new`, `RunService::new`, `OperatorCatalogService::new`, `CompareService::new`, `KernelsService::new`, `StopsService::new` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
 - `operators.prepare` (`Prepare`)
-- `operators.prepare.<word` (`PrepareStep`)
-- `operators.compare.bind.<function` (`Bind`)
+- `operators.prepare.<word>` (`PrepareStep`)
+- `operators.compare.bind.<function>` (`Bind`)
 - `operators.catalog.shape` (`Shape`)
 - `operators.run` (`Run`)
 - `operators.stop` (`Stop`)
 - `operators.fill` (`Fill`)
-- `operators.kernel.<word` (`Kernel`)
+- `operators.kernel.<word>` (`Kernel`)  [changed: RECHECK 29 Nov: N50: the three templated names had lost their closing `>`]
 - `operators.kernel.antijoin.probe` (`Probe`)
 - `operators.kernel.select.band` (`Band`)
 - `operators.kernel.closure.adjacency` (`Adjacency`)
@@ -1080,7 +1091,7 @@ No point here (one line per place: per cell, per row, per element or per token; 
 - Antijoin knock-out: none: per-row
 - Interning a word inside a kernel: none: per-token
 
-Swappable parts injected through `new`: The 34 kernels, one item per operator: build 139's text switch `Exec::step`, plus union, a; The file-decided early stop (`empty_when`: kinds absent, path test fails, no-row and liter; Function and pattern binding at prepare (regex compile, glob compile, word sets).
+Swappable parts injected through `new`: the 34 kernels (build 139's text switch `Exec::step`, plus union, antijoin and select dispatched before it), `Kernels<S>` and its handle `KernelPrepare`, into `PrepareService` and `RunService`; the file-decided early stop (`empty_when`: kinds absent, path test fails, no-row and literal leaves), `Stops<S>`, into `RunService`; function and pattern binding at prepare (regex compile, glob compile, word sets), `Compare`, into `PrepareService`. [changed: RECHECK 29 Nov: N52: the list was cut mid-word; completed from profiling-beads/5-operators.md, with the A2 rename]
 
 Landing-gate lines (per-step points):
 - `operators.kernel.<word>` and the `Kernels::kernel` call that replaces `Exec::step` (per step): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.

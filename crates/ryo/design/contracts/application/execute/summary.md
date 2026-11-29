@@ -1,5 +1,5 @@
 # execute: one page
-REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.150; review.md): no call hands out the worker's store any more (checklist C2). The request's host tables are made when a worker opens, from a new port `HostTables` lint implements; a file's project tables are written through store writers execute lends to `ProjectTables`; execute packs what crosses before `CrossFileSink::rows`. The promises, the code block and the enforcement table now match the listing (J3). Decision 14 is new and open.
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.150; review.md): no call hands out the worker's store any more (checklist C2). The request's host tables are made when a worker opens, from a new port `HostTables` lint implements; a file's project tables are written through store writers execute lends to `ProjectTables`; execute packs what crosses before `CrossFileSink::rows`. The promises, the code block and the enforcement table now match the listing (J3). Decision 14 is decided (PICKS 29 Nov) [changed: RECHECK 29 Nov: J3: was "new and open"].
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): the scan opens an operators' `Profile` ledger scope per rule step (`scope`), as build 139 did; named on the listing's CALLS line. The per-file inputs answer `PlanInputs<S>` handles (D2); the probe's scan body type-checks. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 
 **What it does.** Takes one source file and the rules already prepared for it, runs the rules that could match, and
@@ -31,12 +31,14 @@ pub trait ScanUseCase: ScanWorkers + Send + Sync {
 }
 // Its handle: once per worker, on that worker's thread, the worker's store (from the injected factory), buffers and
 // dictionary layer are made into the scratch; `close` ends them there, giving the pool's share back.
-pub trait ScanWorkers { type Store: Tables; fn open<'p>(&self, inputs: ScanInputs<'p>, share: WorkerShare) -> ScanScratch<'p, Self::Store>; }
+pub trait ScanWorkers { type Store: Tables; type Shared<'p>: Sync;                 // [changed: RECHECK 29 Nov: J3: FIXES 29 Nov's `share`]
+                        fn share<'p>(&self, inputs: ScanInputs<'p>) -> Self::Shared<'p>;   // once per call, before the jobs spread
+                        fn open<'s, 'p>(&self, shared: &'s Self::Shared<'p>, share: WorkerShare) -> ScanScratch<'s, Self::Store>; }
 impl<'p, S: Tables> ScanScratch<'p, S> { pub fn close(self); pub fn symbols(&self) -> &Dictionary; /* the worker's dictionary; no call lends the store */ }
 pub struct EnabledRule { rule: RuleOrdinal, syntax: SyntaxGate, rows: RowKeeping, request: RequestPlace }   // enums, no bool
 // What goes in.
-pub struct ScanInputs<'p> { programs: &'p Programs, rules: &'p [RuleOrdinal], languages: &'p [ScanLanguage<'p>],   // ScanLanguage { connection, linked, screens }
-                            unclaimed: &'p Screens,   // from screen's `prepare_screens(.., Unclaimed)`
+pub struct ScanInputs<'p> { programs: &'p Programs, rules: &'p [RuleOrdinal], languages: &'p [ScanLanguage<'p>],   // ScanLanguage { connection, linked, screen: &ScreenLanguage }
+                            // [changed: RECHECK 29 Nov: J3: no `unclaimed: &Screens`: `open` prepares the screens per worker (M14, RECONCILE 29 Nov)]
                             paths: &'p [SourcePath<'p>],
                             hosted: &'p [&'p dyn HostTables] }   // each request's host rows; `open` writes them into the worker's store
 pub struct ScanFile<'f> { file: FileId, path: SourcePath<'f>, language: FileLanguage,
@@ -47,13 +49,18 @@ pub enum FileLanguage { Claimed(LanguageNumber), Unclaimed }   // LanguageNumber
 // What comes out, once per file.
 pub struct FileAnswers<S> { rules: Vec<RuleOutcome<S>> }   // the file's own findings only: RuleOutcome { rule, answer }
 pub enum RuleAnswer<S> { Empty { .. }, Rows { rows: S::Answers, .. }, Refused(FileRefusal) }   // the store's packed answer rows
-pub struct ScanCounters { skipped, certified, evaluated, productive, empty, .., clocks: ScanClocks }
+pub struct ScanCounters { skipped, certified, evaluated, productive, empty, .., distinct_pairs, literal_positions, visit_projects, clocks: ScanClocks }
+impl ScanScratch { fn open_counters(&self) -> OpenCounters; }   // requirement_bindings, requirement_programs, per worker (RECHECK 29 Nov: build 139's CHECK_SESSION keys)
 pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
+// `clocks` are build 139's `read_parse`, `first`, `second`, read through the kit's RunCounters slot (O8) [changed: RECHECK 29 Nov: J3]
 ```
 
 ### PORTS
 
 ```rust
+// The part the use case is handed through `ScanEnv` (PROFILING 29 Nov), swappable: one file's screening, the screen's two
+// passes with the fill between and the `Answered` rows published (M15); `ScreeningPassService` is the crate's own. [changed: RECHECK 29 Nov: J3, A2]
+pub trait ScreeningPass<S: Tables>: Send + Sync { fn pass(&self, file: &ScanFile<'_>, scratch: &mut ScanScratch<'_, S>) -> ScreenedFile; }
 // What it must be handed: a file's share of the cross-file data (implemented by `project`; a value trait, not a port).
 pub trait ProjectTables: Sync {
     /// Once per file, only when one of its rules reads a project relation.
@@ -82,9 +89,12 @@ pub trait CrossFileSink<S: Tables> {
 ```rust
 // How an edge builds it, once: every long-lived collaborator goes in at `new`, the store factory among them (rule 3, form B:
 // the use case holds screen's service, so its collaborators are one environment the edge names).
-pub trait ScanEnv: Send + Sync { type Stores: StoreFactory; type Screen: ScreenUseCase; type Run: Run<<Self::Stores as StoreFactory>::Store>;
-                                 type Bind: Bind; }   // programs' binder: `open` binds the worker's programs once per language (M8)
-impl<E: ScanEnv> ScanUseCaseImpl<E> { pub fn new(screen: E::Screen, run: E::Run, stores: E::Stores, bind: E::Bind) -> Self; }   // decision 9, settled
+pub trait ScanEnv: Send + Sync { type Stores: StoreFactory; type ScreeningPass: ScreeningPass<..>; type Run: Run<<Self::Stores as StoreFactory>::Store>;
+                                 type Bind: Bind; type PrepareScreens: PrepareScreensUseCase; type Locate: Locate; type Instruments: Instruments; }
+impl<E: ScanEnv> ScanUseCaseImpl<E> { pub fn new(pass: E::ScreeningPass, run: E::Run, stores: E::Stores, bind: E::Bind,
+                                              prepare: E::PrepareScreens, locate: E::Locate, kit: E::Instruments) -> Self; }   // decision 9, settled
+ScreeningPassService::new(screen: Sc, kit: I)   // Sc: ScreenUseCase, I: Instruments
+// [changed: RECHECK 29 Nov: J3: seven collaborators (PROFILING, RECONCILE 29 Nov); was `new(screen, run, stores, bind)` with four]
 ```
 
 `Store` (and `S` in a value's type) is the worker's memory pool for tables (the `store` crate). It is fixed when the edge
@@ -110,7 +120,7 @@ stays a type, never a `dyn` object, so the hot path makes no indirect calls.
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `execute` may depend on exactly 10 crates (`table`, `tree`, `symbols`, `relations`, `operators`, `plan`, `programs`, `screen`, `language`, `corpus`) [changed: REVIEW 29 Nov: J3: was 9, without `plan`]; any other import fails to build. Thread-safety (`Send`/`Sync`) and the fixed pool type are checked too. | every build |
+| Rust compiler and `Cargo.toml` | `execute` may depend on exactly 11 crates (`table`, `tree`, `symbols`, `relations`, `operators`, `plan`, `programs`, `screen`, `language`, `corpus`, `measure`) [changed: RECHECK 29 Nov: J3: + `measure`] [changed: REVIEW 29 Nov: J3: was 9, without `plan`]; any other import fails to build. Thread-safety (`Send`/`Sync`) and the fixed pool type are checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-execute` and `nu-hex-execute` (inside: `inbound` → `application` → `domain`/`outbound`, never back); `layer-order` (application never imports inbound or edges). | pre-commit and CI |
 | Contract tests in the crate | (a) the language is asked once per file; (b) a fact is filled at most once per file, and never if unread; (c) `scan` binds nothing after `open` (M8); (d) `open` writes each request's host tables once. Plus 99 of main's 149 boundary tests restated here and 13 of build 133's scan scenarios [changed: REVIEW 29 Nov: J3: was "(c) `open` binds nothing. Plus the restated boundary tests from main (149 there) and the 22 scan scenarios from build 133"]. | `cargo test` |

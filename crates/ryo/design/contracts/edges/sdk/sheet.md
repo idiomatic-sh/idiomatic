@@ -353,8 +353,8 @@ Every line obeys the rules of tm-rules.md that reach this crate (`crate-sdk`, th
 [changed: REVIEW 29 Nov: D2, J3: the list below replaces the one that still named the dropped `operator`, `relation` and
 `query/describe` files; each resource module file is the `sdk` spec's `resource` template (PATTERN.md section 4), holding
 its `mod` lines and its resource's `pub use` lines]
-- `src/lib.rs`: `mod resources;` and `pub use resources::{languages, linter, query};`.
-- `src/resources.rs`: the three `pub mod` lines.
+- `src/lib.rs`: `mod resources;`, `mod domain;` and `pub use resources::{linter, query};`.
+- `src/resources.rs`: the two `pub mod` lines. [changed: RECHECK 29 Nov: D2, J3: was `{languages, linter, query}` and three lines: `languages.rs` is not built (pick 10, below)]
 - `src/resources/linter.rs` (resource: `pub mod lint;` and the `ryo::linter` re-exports), `resources/linter/lint.rs` (module file:
   `mod` lines only), `resources/linter/lint/entry.rs` (`Linter::lint`), `resources/linter/lint/composition.rs` (`Linter::new`: the one
   place that builds lint's use case, ports and adapters over the marker types of `src/domain/wiring/types.rs`, sheet 5r),
@@ -366,7 +366,7 @@ its `mod` lines and its resource's `pub use` lines]
 - [changed: PICKS 29 Nov: pick 10 (sdk 20.8): the five `ryo::languages` names fold into `ryo::linter`; `languages.rs` goes] no `src/resources/languages.rs`: the five re-exports (`LanguageConnection`, `LanguageName`, `Recognition`,
   `SourcePath`, `PrimaryFileRole`) are `ryo::linter`'s, beside `Languages`; was "`src/resources/languages.rs` (resource: the five `ryo::languages` re-exports and nothing else; decision 8)".
 - `src/domain.rs`, `src/domain/wiring.rs` (module files: `mod` lines only), `src/domain/wiring/types.rs` (the six private marker
-  types and `SdkRefusal`, shared by the three compositions; the `sdk` spec's `domain`, `domain-concept` and `domain-types` templates).
+  types, `SdkRefusal` and the private `SdkPoint` with its `From<SdkPoint> for ryo_measure::PointName`, shared by the three compositions [changed: RECHECK 29 Nov: N50: + `SdkPoint`, profiling-beads/20-sdk.md]; the `sdk` spec's `domain`, `domain-concept` and `domain-types` templates).
 
 ### 5j. Injection (DI 28 Nov, bead ryo-fmx3.1.13.23.4.114; PATTERN.md rule 3)
 Owner, 28 Nov: dependency injection "makes testing so much easier"; the store must be swappable without contract changes. PATTERN.md rule 3: long-lived collaborators go in at `new` as generic parameters (A), one environment trait once a service holds another crate's service or more than three (B), `dyn` only at a boundary crossed once per call or file (C); per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch; a method takes only the entity; only edges name concrete types. Every changed api.txt line is tagged `[changed: DI 28 Nov: ..]` with its old text.
@@ -410,7 +410,7 @@ where 5s could not be built (below).
 **`Linter::new(languages, pool, cache)`** (`src/resources/linter/lint/composition.rs`, the one file that names a factory):
 1. `skips = languages.skipped()` (decision 4) is read first, then
    `port: Arc<dyn ryo_language::LanguagePort> = Arc::new(ryo_language::outbound::language::factory::linked(languages))`.
-2. `stores = ryo_store::Stores::new()`, once (row 54); a clone goes to the scan, the original to the cross-file.
+2. `stores = ryo_store::Stores::new(kit.clone())`, once (row 54) [changed: RECHECK 29 Nov: J3, K1: was `Stores::new()`; the store's factory takes the kit, outbound/store api.txt:160]; a clone goes to the scan, the original to the cross-file.
 3. Six private marker types in `src/domain/wiring/types.rs` (Files, below), named by this edge and no library crate (PATTERN.md section 7):
    `SdkSyntax: SyntaxEnv { Operators = OperatorCatalogService }`;
    `SdkLower: LowerEnv { Compare = CompareService, Catalog = CatalogService, Operators = OperatorCatalogService }`;
@@ -476,14 +476,14 @@ is `Spanned(error)`, every other answer `Unspanned` (lint api.txt `LintError::Ru
 `Rule`). The declarations are copied on the refusal path only, where build 139 also builds a fresh list (`hosted.iter().map(..)
 .collect()`, session/entry.rs:188-199). No `Option` crosses; no request is copied before the call.
 
-**Files.** Section 5t's list (revised in this review). The six marker types and `SdkRefusal` are shared by three functions (`Linter::new`, `query::run`, `query::validate`), so they sit where the `sdk` spec puts a value more than one function shares: the SDK's own domain, `src/domain/wiring/types.rs` (module files `src/domain.rs` and `src/domain/wiring.rs`, `mod` lines only), each composition importing them from `crate::domain::wiring`, never from a sibling function; they are crate-private and name no factory. `src/resources/languages.rs` holds five `pub use` lines and nothing else: Tastemaker's `hollow-artifacts` (placed by the `sdk` spec over `src/**`; its query counts no `use` item as a declaration) refuses a file of only imports, and check-files.py finds no `languages/` directory beside it: decision 8.
+**Files.** Section 5t's list (revised in this review). The six marker types and `SdkRefusal` are shared by three functions (`Linter::new`, `query::run`, `query::validate`), so they sit where the `sdk` spec puts a value more than one function shares: the SDK's own domain, `src/domain/wiring/types.rs` (module files `src/domain.rs` and `src/domain/wiring.rs`, `mod` lines only), each composition importing them from `crate::domain::wiring`, never from a sibling function; they are crate-private and name no factory. `src/resources/languages.rs` is not built: the five `pub use` lines are `ryo::linter`'s (decision 8, accepted as pick 10), so Tastemaker's `hollow-artifacts` has no file of only imports to refuse [changed: RECHECK 29 Nov: D2, J3: was "holds five `pub use` lines and nothing else .. decision 8", the question before its answer]
 
-**Manifest (moves row 3, revised).** `[dependencies]`: the 16 crates of section 9 and `thiserror`; `[features] bench-hooks =
+**Manifest (moves row 3, revised).** `[dependencies]`: the 17 Ryo crates and `measure` of section 9 and `thiserror` [changed: RECHECK 29 Nov: I4: was "the 16 crates"]; `[features] bench-hooks =
 ["idiomatic-sh-ryo-lint/bench-hooks"]`; `[dev-dependencies]`: `tempfile`, `idiomatic-sh-ryo-toml` (the carried integration
 tests' language; an edge's tests may link a language, leaks.md allowlist row 9), `idiomatic-sh-ryo-lint` with `fixtures`
-(the lint contract, tests.tsv), `idiomatic-sh-ryo-store` with `crossings` (the active-workers test; tm-entries.md
-`test-only-features` scenario 1 names this exact line), `idiomatic-sh-ryo-scheduler` with `fixtures` (its `CountingSchedulerFake`
-for the `WorkerPool::over` test).
+(the lint contract, tests.tsv), `idiomatic-sh-ryo-scheduler` with `fixtures` (its `CountingSchedulerFake`
+for the `WorkerPool::over` test), `idiomatic-sh-ryo-measure` with `fixtures` (`RecordingCounts`: the active-workers test counts
+`store.factory.worker`, and `sdk_enters_every_point`), `divan` (the PROFILE bench); `[[bench]] name = "performance", harness = false` [changed: RECHECK 29 Nov: D5, N36: was `idiomatic-sh-ryo-store` with `crossings`, a feature PROFILING 29 Nov dropped (settlement 5; outbound/store api.txt:38)].
 
 **Tastemaker paths (E3).** The `idiomatic-rust` placement's `test-contracts` (tip `crates/ryo/tastemaker.toml:125`; tm-entries.md
 section 4 row 125 keeps "the 35 SDK paths of line 125") hard-codes 36 `ryo::` paths. Its new version, for this listing: kept as
@@ -546,10 +546,11 @@ At the tip the opposite held: rows 10 (call cache), 13 (workers), 14 (warm store
 | the Tastemaker check (`tm` image, Tastemaker's live benchmark project, `bench-hooks`) | `Linter::new` over `WorkerPool::from(Arc<ThreadPool>)`, `lint` in rounds, `Cache`, `query::{validate, describe}`, `operator::{list, describe}`, `relation::{list, describe}`, `Languages`, `print_measurement`; `ValidateError::{Catalog, UnknownRelation}` matched | the same calls; the two matched variants become `ValidateError::Refused { error }` (decision 1) and Tastemaker's `library-surface` allowlist gets a new version naming the draft's paths. (ADV) The catalog calls take describe's names: `ryo::operator::DescribeOperatorRequest { name: name.0.clone() }` in place of `ryo::query::OperatorName(..)` (adapter.rs:209), `DescribeOperatorError::UnknownOperator`, `DescribeRelationRequest`, `DescribeRelationError::UnknownRelation`; `operator.name` is the operators' enum, read as text through `OperatorName::word` (describe adv, operators' to add) |
 | Ruff, Clippy, Oxlint linter benchmarks (through `benchmark`'s local engine adapter and `benchmark_contracts`) | `Linter::new` (2 sites), `lint`, `RuleId`, `RelativePath`, `SourceText`, `Skipped`, `SkipReason`, `ObservationProducer`, `HostDeclaration`/`HostColumn`/`HostKind` (Ruff), `query::validate`, `RyoQlQuery::try_from`, `QueryModuleCatalog::try_new`, `ryo::languages::{LanguageName, SourcePath, PrimaryFileRole}` | the same through the SDK, `HostDeclaration` written as `HostedRelation`, `HostColumn` as `HostedColumn` (ADV), `RelativePath` as `FilePath`, `ObservationProducer` as `ProducerSelection`; `SourcePath` and `PrimaryFileRole` are author-surface names the draft no longer re-exports (decision 4) |
 | the benchmark's evidence reader | the tracing target string `"ryo::node_counters"` (`const NODE_COUNTERS_TARGET: &str = "ryo::node_counters";  @2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/writer.rs:24`), emitted by the SDK's session (`tracing::event!(name: "run", target: "ryo::node_counters", tracing::Level::INFO, runs = runs, nodes = nodes);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:405`) | emitted by inbound/lint with the same target and fields: a string contract between two crates that no type holds; it must be named on the lint sheet and in the benchmarks sheet |
-| `sdk/benches/performance.rs` | an empty divan main at both revisions | nothing to keep |
+| `sdk/benches/performance.rs` | an empty divan main at both revisions | rewritten as the PROFILE bench: `linter/new`, `linter/lint`, `query/run`, `query/validate` at N and 4N (brief item 10) [changed: RECHECK 29 Nov: N36: was "nothing to keep"] |
 
 ## 9. Checks
-IMPORTS: lint, validate, programs, ryoql, plan, operators, relations, table, tree, screen, execute, project, language, store, cache, corpus, scheduler, measure (describe dropped 29 Nov, owner: "crate? delete both."; measure: the edge composes `MeterOff` in the product and gate images and `MeterClock` in the metered images)
+IMPORTS: lint, validate, programs, ryoql, plan, operators, relations, table, tree, screen, execute, project, language, store, cache, corpus, scheduler, measure (describe dropped 29 Nov, owner: "crate? delete both."; measure: the edge composes `ryo_scheduler::GateKit` in `Linter::new` for the product and gate images and takes the caller's kit in `Linter::instrumented` for the metered images)
+[changed: RECHECK 29 Nov: N57, N58: the line above said the edge composes `MeterOff` and `MeterClock`, the withdrawn meter design's names]
 [changed: PROFILING 29 Nov: IMPORTS + measure: the edge composes the meter every service takes through `new` (domain/measure)]
 CROSSED: per request
 
@@ -706,9 +707,9 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 
 ## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.20; locked spec profiling-beads/20-sdk.md; PATTERN.md section 9)
 
-Composes the kit (no point of its own); see the work order's PROFILE item.
+Composes the kit and opens two private points on the kit `Linter` holds, `sdk.linter.new` and `sdk.linter.lint` (`SdkPoint`, `src/domain/wiring/types.rs`); see the work order's PROFILE item. [changed: RECHECK 29 Nov: N50: was "no point of its own"; the locked spec's four `query` points are not carried (brief item 10)]
 
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
 - none
 
-Swappable parts injected through `new`: the kit the SDK composes (AllOff or the real kit); `print_measurement`: build 139's lines, then the kit's METER lines; `SdkRefusal` (lint's `RefusalPort` over validate); the scheduler pool; the walk of a request's corpus; the owner-thread hop.
+Swappable parts injected through `new`: the kit the SDK composes (`GateKit` in `new`, the caller's in `instrumented`); `print_measurement`: build 139's lines (the metered image writes its kit's METER lines) [changed: RECHECK 29 Nov: N52: as brief item 10]; `SdkRefusal` (lint's `RefusalPort` over validate); the scheduler pool; the walk of a request's corpus; the owner-thread hop.

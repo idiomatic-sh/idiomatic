@@ -432,7 +432,7 @@ crates/domain/idiomatic-sh-ryo-ryoql/src/
 ├── parse.rs
 ├── parse/
 │   ├── interface.rs          Parse
-│   ├── service.rs            ParseService<S>, impl<S: Syntax> Parse
+│   ├── service.rs            ParseService<S, I>, impl<S: Syntax, I: Instruments> Parse  [changed: RECHECK 29 Nov: N49: was `ParseService<S>`]
 │   ├── service_test.rs
 │   ├── types.rs              RuleProgram, RuleText, UnreadFragment (+ Display), UnreadQuery
 │   ├── fixtures.rs, fixtures/contract.rs                     the fixture Parse; the Parse contract every implementer runs (section 6)
@@ -740,7 +740,7 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 
 ## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.6; locked spec profiling-beads/6-ryoql.md; PATTERN.md section 9)
 
-Takes the kit: `SyntaxService::new`, `CheckService::new` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+Takes the kit: `SyntaxService::new`, `ParseService::new`, `CheckService::new` [changed: RECHECK 29 Nov: N49: `ParseService::new` added, api.txt:272] (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
 - `ryoql.parse.modules` (`ParseModules`)
 - `ryoql.parse.rules` (`ParseRules`)
 - `ryoql.syntax.read` (`SyntaxRead`)

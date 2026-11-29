@@ -5,14 +5,14 @@
 # One public item per line, sorted within each group; each line ends with two spaces and one tag. Every line is new.
 # STATUS: drafted 29 Nov 2026; not agreed by the owner.
 # src/lib.rs re-exports every listed item flat (`ryo_measure::Instruments`, `ryo_measure::Kit`, `ryo_measure::AllOff`, ..), as the spec's composition writes them.
-# Owns: the injected measuring kit and its typed points. Imports nothing (no Ryo crate, no outside crate:
+# Owns: the contracts of measuring at points (the injected kit) [changed: RECHECK 29 Nov: H1: one thing, as sheet section 1; was "the injected measuring kit and its typed points"]. Imports nothing (no Ryo crate, no outside crate:
 # Tastemaker `measure-is-pure`). Holds the contracts, the zero-sized Off tools and, under `fixtures`, the test doubles.
 # The design (owner, 29 Nov: "B"; "the tools we're injecting in are just part of the logic. we noop them when we dont want
 # to measure"; "the way that we inject tools, we should have a data structure which holds all of our tools and we inject
 # that"): every service whose interface is CROSSED per file, step, worker or request takes `I: Instruments` through its
 # `new` (generic, never `dyn`), keeps it, and calls `enter`/`leave` at its own typed points (a `<Crate>Point` in its
 # types.rs with `From<<Crate>Point> for PointName`). Nine slots, one per tool; each a real tool or its zero-sized Off.
-# The product and every gate image compose the edges' `GateKit` (every slot Off but `RunCounters`, so `CHECK_SESSION`
+# The product and every gate image compose `ryo_scheduler::GateKit` [changed: RECHECK 29 Nov: J3: was "the edges' `GateKit`"] (every slot Off but `RunCounters`, so `CHECK_SESSION`
 # prints as build 139: O8); the `*_metered` images add the real tools of tools/profile_tools; tests compose
 # `Kit::all_off()` or `RecordingKit`.
 # Concepts: instruments/ (interface.rs, service.rs, types.rs, kit/value.rs), one directory per tool (interface.rs,
@@ -39,7 +39,7 @@ pub fn ryo_measure::instruments::interface::Instruments::instructions(&self) -> 
 pub fn ryo_measure::instruments::interface::Instruments::samples(&self) -> &Self::Samples  [new: PROFILING 29 Nov: one getter per tool]
 pub fn ryo_measure::instruments::interface::Instruments::heap(&self) -> &Self::Heap  [new: PROFILING 29 Nov: one getter per tool]
 pub fn ryo_measure::instruments::interface::Instruments::hardware(&self) -> &Self::Hardware  [new: PROFILING 29 Nov: one getter per tool]
-pub fn ryo_measure::instruments::interface::Instruments::run_counters(&self) -> &Self::RunCounters  [new: PROFILING 29 Nov: one getter per tool; execute and scheduler read `run_counters().thread_cpu()` for build 139's printed clocks (O8)]
+pub fn ryo_measure::instruments::interface::Instruments::run_counters(&self) -> &Self::RunCounters  [new: PROFILING 29 Nov: one getter per tool; execute and scheduler read `run_counters().thread_cpu()` for build 139's printed clocks (O8)] [changed: RECHECK 29 Nov: J3: cross_file reads it too, for its jobs' CPU (`CrossFileAnswers.workers_cpu`)]
 pub fn ryo_measure::instruments::interface::Instruments::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  [new: PROFILING 29 Nov: drives every tool at once: hardware, samples, instructions, heap, trace, counts, allocations, run counters, then clock last, so no tool times another's cost; CROSSED per point]
 pub fn ryo_measure::instruments::interface::Instruments::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov: the reverse order; CROSSED per point]
 pub fn ryo_measure::instruments::interface::Instruments::outcome(&self, ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::OutcomeName)  [new: PROFILING 29 Nov: forwards to the counts tool (a refusal, a found or missing kept record); CROSSED per point]
@@ -73,7 +73,7 @@ pub struct ryo_measure::instruments::types::MeterLines(pub Vec<ryo_measure::inst
 impl core::fmt::Debug for ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov: derived]
 impl core::cmp::PartialEq for ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov]
 impl core::cmp::Eq for ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov]
-pub struct ryo_measure::instruments::types::MeterLine(pub Box<str>)  [new: PROFILING 29 Nov: one `METER\t<tool>\t<point>\t<key>=<value>..` row without its line end (profiling.md 1.4)]
+pub struct ryo_measure::instruments::types::MeterLine(pub Box<str>)  [new: PROFILING 29 Nov: one `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..` row without its line end (profiling.md 1.4; `<crate>` is `ryo_` and the point name's first segment, so `screen.prepare_screens` is `ryo_screen`)] [changed: RECHECK 29 Nov: N8, N40 (checks/profiling.py:295-307 reads `r[1]` point, `r[2]` crate, `r[3]` tool): was `METER\t<tool>\t<point>\t<key>=<value>..`, which named no crate and put the tool first, so `profiling.py outputs` could not read any crate's rows]
 impl core::fmt::Debug for ryo_measure::instruments::types::MeterLine  [new: PROFILING 29 Nov: derived]
 impl core::cmp::PartialEq for ryo_measure::instruments::types::MeterLine  [new: PROFILING 29 Nov]
 impl core::cmp::Eq for ryo_measure::instruments::types::MeterLine  [new: PROFILING 29 Nov]
@@ -86,7 +86,7 @@ impl core::cmp::Eq for ryo_measure::instruments::types::Unmeasured  [new: PROFIL
 pub struct ryo_measure::instruments::types::KitStart<C: ryo_measure::clock::interface::Clock, A: ryo_measure::allocations::interface::Allocations, N: ryo_measure::counts::interface::Counts, T: ryo_measure::trace::interface::Trace, I: ryo_measure::instructions::interface::Instructions, S: ryo_measure::samples::interface::Samples, H: ryo_measure::heap::interface::Heap, W: ryo_measure::hardware::interface::Hardware, R: ryo_measure::run_counters::interface::RunCounters> { pub clock: C::Start, pub allocations: A::Start, pub counts: N::Start, pub trace: T::Start, pub instructions: I::Start, pub samples: S::Start, pub heap: H::Start, pub hardware: W::Start, pub run_counters: R::Start }  [new: PROFILING 29 Nov: `Kit`'s `Start`]
 pub type ryo_measure::instruments::types::AllOff = ryo_measure::instruments::kit::value::Kit<ryo_measure::clock::service::ClockOff, ryo_measure::allocations::service::AllocationsOff, ryo_measure::counts::service::CountsOff, ryo_measure::trace::service::TraceOff, ryo_measure::instructions::service::InstructionsOff, ryo_measure::samples::service::SamplesOff, ryo_measure::heap::service::HeapOff, ryo_measure::hardware::service::HardwareOff, ryo_measure::run_counters::service::RunCountersOff>  [new: PROFILING 29 Nov: zero-sized; every method inlined and empty; what every engine test composes]
 
-# PORTS (the nine tool contracts; the real adapters live in tools/profile_tools, bead .23, and RunCounters' in the SDK's `GateKit`)
+# PORTS (the nine tool contracts; the real adapters live in tools/profile_tools, bead .23, and RunCounters' is the scheduler's `ThreadCpuClock`, composed in `ryo_scheduler::GateKit`) [changed: RECHECK 29 Nov: J3: was "RunCounters' in the SDK's `GateKit`"]
 pub trait ryo_measure::clock::interface::Clock: core::clone::Clone + core::marker::Send + core::marker::Sync  [new: PROFILING 29 Nov: thread CPU, wall and a log2 latency histogram per point; CROSSED per point]
 pub type ryo_measure::clock::interface::Clock::Start  [new: PROFILING 29 Nov]
 pub fn ryo_measure::clock::interface::Clock::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  [new: PROFILING 29 Nov]
@@ -128,7 +128,7 @@ pub type ryo_measure::hardware::interface::Hardware::Start  [new: PROFILING 29 N
 pub fn ryo_measure::hardware::interface::Hardware::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  [new: PROFILING 29 Nov]
 pub fn ryo_measure::hardware::interface::Hardware::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov]
 pub fn ryo_measure::hardware::interface::Hardware::lines(&self) -> ryo_measure::instruments::types::MeterLines  [new: PROFILING 29 Nov]
-pub trait ryo_measure::run_counters::interface::RunCounters: core::clone::Clone + core::marker::Send + core::marker::Sync  [new: PROFILING 29 Nov: build 139's printed run counters (O8, decided 29 Nov): the thread CPU clock behind `ScanClocks` (M18), `spread`'s `child_cpu` (M33) and the `CHECK_SESSION live` phase keys (`prep read_parse first second project assembly admission`, `worker_cpu`); the one tool the product and gate images compose real (`GateKit`, edges), so they print as build 139; CROSSED per point]
+pub trait ryo_measure::run_counters::interface::RunCounters: core::clone::Clone + core::marker::Send + core::marker::Sync  [new: PROFILING 29 Nov: build 139's printed run counters (O8, decided 29 Nov): the thread CPU clock behind `ScanClocks` (M18), `spread`'s `child_cpu` (M33) and the `CHECK_SESSION live` phase keys (`prep read_parse first second project assembly admission`, `worker_cpu`); the one tool the product and gate images compose real (`ryo_scheduler::GateKit`, which the edges compose), so they print as build 139; CROSSED per point] [changed: RECHECK 29 Nov: J3: names the scheduler's `GateKit`]
 pub type ryo_measure::run_counters::interface::RunCounters::Start  [new: PROFILING 29 Nov]
 pub fn ryo_measure::run_counters::interface::RunCounters::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  [new: PROFILING 29 Nov]
 pub fn ryo_measure::run_counters::interface::RunCounters::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov]

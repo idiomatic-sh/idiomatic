@@ -312,7 +312,9 @@ crates/domain/idiomatic-sh-ryo-tree/src/
 ```
 No `inbound/`, `outbound/`, `application/` or `domain/` folder (`no-hex-folders`); no `errors.rs` (nothing fails).
 Outside src: the crate's tests folder holds the allocations binary (`[[test]] name = "allocations"`, harness = false,
-`dhat::Alloc` as `#[global_allocator]`, one libtest-mimic trial on one thread, as main's language allocation binary;
+`ryo_measure::fixtures::allocation::service::CountingAllocator` as `#[global_allocator]` (settlement 4; was `dhat::Alloc`, RECHECK
+29 Nov: N53), two libtest-mimic trials on one thread (main's, at N and 4N elements, and `tree_reads_cross_no_owned_cell`, RECHECK
+29 Nov: N22, N23), as main's language allocation binary;
 moves.tsv row 43, tests.tsv). [changed: REVIEW 29 Nov: I3, F3, D4: the allocation test was in `file_tree/value_test.rs`, where a
 global allocator counts every unit test running beside it; each value_test.rs names its test; the two service.rs files
 carry the file-length ignore the tip's `node_table/service.rs` carries (service.rs:1), each one concept moved whole]
@@ -327,7 +329,8 @@ carry the file-length ignore the tip's `node_table/service.rs` carries (service.
 |---|---|---|
 | the tree's 11 case rows | `@2a207464c:crates/ryo/crates/language/src/domain/node_table/service_test.rs:91` and siblings | **carried** into this crate's `service_test.rs`, over `FileTree`/`FileTreeWriter` |
 | the tree-index test | `@2a207464c:crates/ryo/crates/executor/src/finish/file_version.rs:132` | **carried** here: the parent probe and the start/end probes are indexes of the tree (`starting_at`, `ending_at`) |
-| reading allocates as the parser library does | `@f4ae3bd802:crates/ryo/crates/language/tests/allocation.rs:16` | **restated** against `FileTree`/`FileTreeWriter` in `tests/allocations.rs` (alone in its process with `dhat`, harness = false): a second file written into the same `FileTree` allocates nothing [changed: REVIEW 29 Nov: I3: its own binary, not a unit test] |
+| reading allocates as the parser library does | `@f4ae3bd802:crates/ryo/crates/language/tests/allocation.rs:16` | **restated** against `FileTree`/`FileTreeWriter` in `tests/allocations.rs` (alone in its process with ryo_measure's `CountingAllocator`, harness = false): a second file written into the same `FileTree` allocates nothing, at N and 4N elements [changed: REVIEW 29 Nov: I3: its own binary, not a unit test] [changed: RECHECK 29 Nov: N53, N22: was `dhat`; N and 4N stated] |
+| a read hands out no owned column | none | **new** (RECHECK 29 Nov: N23): `tree_reads_cross_no_owned_cell`, a pre-order read through `TreeRead` at N and 4N elements makes 0 allocations, every answer a `Copy` value or a borrowed slice (profiling.md section 6.2) |
 | the doc examples of the 42 functions | `node_table/service.rs` at the tip (one example per `pub fn`) | **carried** as the methods' doc examples |
 | `FileTree`, `FileTreeWriter` are Send + Sync | none | **MISSING**: a compile-time assertion (a `const` fn bound, no new crate) |
 | `node_table`'s private engine cannot be reached | `compile_fail,E0603` at `node_table/types.rs:16` (tip) | **carried** on `FileTree` |
@@ -352,7 +355,7 @@ tree's indexes no longer reopens the table contract variant C measured, which is
 ## 9. Checks
 IMPORTS: table
 CROSSED: per cell
-Outside crates: memchr (`locate/`'s line starts, as core's today); dev: dhat, libtest-mimic (the allocations binary).
+Outside crates: memchr (`locate/`'s line starts, as core's today); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (CountingAllocator, settlement 4), libtest-mimic (the allocations binary), divan (the bench). [changed: RECHECK 29 Nov: N53: was dhat]
 [changed: REVIEW 29 Nov: I4: stated, so the work order's `cargo tree` line expects table and memchr]
 (domain imports only domain; tree is second in the domain order, after table, so it may import table only, and
 relations, operators and the screen, execute and the language import it. `check-graph.py` confirms the IMPORTS line.

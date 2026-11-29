@@ -265,7 +265,7 @@ let previous = fs::read(dir.join("session.postcard")).unwrap_or_default();  @2a2
 ```
 
 ## 5. The drafted public interface
-The listing is `api.txt` beside this sheet: 34 public items, 40 lines (ADV: + the `Box` forwarding impl; OWNER 28 Nov: + `ScopeLookup` and `RecordTruncated`, no `Option` in any public line). This part explains each changed or new line.
+The listing is `api.txt` beside this sheet: 64 public lines (14 USE CASES: `CachePoint`; 45 PORTS; 5 FACTORIES; api.txt's COUNT) [changed: RECHECK 29 Nov: J3: was "34 public items, 40 lines"]; before PROFILING and PICKS: 34 public items, 40 lines (ADV: + the `Box` forwarding impl; OWNER 28 Nov: + `ScopeLookup` and `RecordTruncated`, no `Option` in any public line). This part explains each changed or new line.
 
 **The claim it starts from** (PLAN.md Appendix A 3.13): `CachePort { keeps, answers(&AnswerKey) -> Option<KeptAnswers>,
 keep(AnswerKey, &KeptAnswers) }` with `AnswerKey { Request(Key), File(Key) }`, keyed "from the corpus's file identity,
@@ -390,7 +390,7 @@ program is prepared. Crossed once per lint call (read, keep); scope and file loo
 | main `f4ae3bd802`, core `lint_store` | **21** (26 with variants), plus 24 in `values::domain::stores` | 10 gone (`ReadStore` and its 7 methods, `OldRowBatch` and its `read`), `stored` and `postcard` replaced; the rest renamed in |
 | tip `2a207464c`, the four store files | **160** declarations, no trait, plus the SDK's `Cache` (1 + 2 variants) | all 160 |
 | K `ba657e79b`, `kept.rs` | **1** (`files_evaluated`, bench-hooks) plus `Cache::Session` | the variant goes (decision 1) |
-| drafted | **34** (40 lines; ADV: + the `Box` forwarding impl; OWNER 28 Nov: + `ScopeLookup`, `RecordTruncated`) | — |
+| drafted | **64 lines** (RECHECK 29 Nov: J3: after DATAFLOW's 6 derive lines and PROFILING's 14 `CachePoint` lines; was 34 items, 40 lines; ADV: + the `Box` forwarding impl; OWNER 28 Nov: + `ScopeLookup`, `RecordTruncated`) | — |
 
 ### 5u. Domain pattern (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107 phase C)
 - **Renames followed**: none reach this crate's lines (it names no domain interface).
@@ -421,7 +421,7 @@ rows V12, V67 (cache's part) and V85 FIXED.
 - [changed: PICKS 29 Nov: pick 5: the cache declares one port, `CachePort`, and lint uses it directly (cache 14.8): no `src/inbound/`; the trait, its forwarding impl and the contract sit at the port: was `src/inbound/use_cases/cache/{interface, use_case}.rs` and `cache/fixtures/`]
 - `src/outbound.rs` (`pub mod cache;`), `src/outbound/cache.rs` (`pub mod interface; pub mod types; pub mod errors; pub mod factory; pub(crate) mod adapters; #[cfg(test)] mod fixtures;`),
   `cache/interface.rs` (`CachePort` and the `Box<C>` forwarding impl), `cache/fixtures.rs`, `cache/fixtures/contract.rs` (`check`: the case table every adapter runs),
-  `cache/fixtures/fake.rs` + `cache/fixtures/fake_test.rs`, `cache/types.rs` (`CacheKeeping`, `CacheLocation`, `CacheDirectory`, `BuildIdentity`, `CacheFailure`), `cache/errors.rs` (`CacheError`),
+  `cache/fixtures/fake.rs` + `cache/fixtures/fake_test.rs`, `cache/types.rs` (`CacheKeeping`, `CacheLocation`, `CacheDirectory`, `BuildIdentity`, `CacheFailure`, `CachePoint` and its `From<CachePoint> for PointName` [changed: RECHECK 29 Nov: D2, N50: `CachePoint` was not in the Files list]), `cache/errors.rs` (`CacheError`),
   `cache/factory.rs` (`discard`, `file`, `memory`), `cache/adapters.rs`, `cache/adapters/{discard,file,memory}.rs` + `cache/adapters/{discard,file,memory}/adapter.rs` (`CacheDiscardAdapter`, `CacheFileAdapter`,
   `CacheMemoryAdapter`, pub(crate)) + `adapter_test.rs`, `cache/adapters/file/constants.rs`, `cache/adapters/file/schemas.rs` (+ `schemas_test.rs`: the on-disk form).
 - `src/domain/records.rs`, `records/interface.rs` (`Records`) (nu-hex 0.4.0, DOMAIN 28 Nov: concept 0.2.0, PATTERN.md), `records/service.rs` (+ `service_test.rs`: `RecordsService`,
@@ -511,7 +511,7 @@ IMPORTS: measure
 [changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per request
 
-- Imports: no Ryo crate (the draft names no domain type: keys and records are the cache's own). Outside: `blake3` (K
+- Imports: `measure` alone (the injected kit; RECHECK 29 Nov: J3: was "no Ryo crate", stale since the IMPORTS line above) (the draft names no other domain type: keys and records are the cache's own). Outside: `blake3` (K
   and the tip both use it). `CacheLocation.directory` is a `Box<str>` as on main; reading and writing it is the only I/O.
 - Layout words: none. No `Vec<Vec<u64>>`, table, column, row or plan type in any signature.
 - Crossed: `read` and `keep` once per lint call; `keeps` once per lint call; `Kept::find` once per request and a map

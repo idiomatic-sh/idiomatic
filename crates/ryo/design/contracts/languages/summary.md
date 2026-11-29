@@ -10,7 +10,7 @@ walk again and drifts from it. All nine depend on the whole SDK. 96 files hold o
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`ryo_css::linked`, `ryo_go::linked`, `ryo_html::linked`, `ryo_json::linked`, `ryo_markdown::linked`, `ryo_python::linked`, ..) and call it at 0 named points (); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (3). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`ryo_css::linked`, `ryo_go::linked`, `ryo_html::linked`, `ryo_json::linked`, `ryo_markdown::linked`, `ryo_python::linked`, ..) and hand it to `link!` (every per-file, per-fill and per-project point is placed by `ryo_language`); inside its own walk and project reader each language enters the `ryo_language::LanguagePoint` variants only it can see (python `WalkSyntax`, `WalkModel`, `ProjectManifest`, `ProjectContext`; typescript `WalkRecognize`, `WalkSyntax`; rust `WalkSyntax`, `WalkTree`, `ProjectSpread`; go `WalkSyntax`, `WalkTree`; the other five `WalkSyntax`) [changed: RECHECK 29 Nov: J3: was "at 0 named points ()"]; never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (3). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
 
 ## The public API
 
@@ -36,10 +36,10 @@ Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY c
 ```rust
 // Product surface: what an edge (command line, Tastemaker, a benchmark) links.
 /// Once per run, at start-up: the language, ready to hand to the linter.
-pub fn linked() -> LanguageConnection;
+pub fn linked<I: Instruments>(instruments: I) -> LanguageConnection;   // RECHECK 29 Nov: J3: the kit (PROFILING 29 Nov); was `linked()`
 // Python only: the Ruff benchmark picks the Python version it parses.
 /// Once per run, at start-up, instead of `linked()`.
-pub fn linked_with_settings(settings: PythonParserSettings) -> LanguageConnection;
+pub fn linked_with_settings<I: Instruments>(settings: PythonParserSettings, instruments: I) -> LanguageConnection;
 pub mod settings {
     pub mod types { pub enum PythonTargetVersion { Py37, Py38, .., Py315, Latest } }
     pub mod parser_settings { pub mod value { pub struct PythonParserSettings { .. } } }  // new(PythonTargetVersion)
@@ -49,16 +49,16 @@ pub mod fixtures {
     /// Once per conformance test: the hand-written rows the language must produce.
     pub fn expected() -> Fixtures;
     /// Once per test or bench: the language's walk on its own, its type fixed at build time.
-    pub fn walk() -> impl WalkUseCase;
+    pub fn walk() -> impl WalkUseCase;   // the locked spec gives it the kit, `walk<I: Instruments>(I)`: pending with the probe (RECHECK 29 Nov)
 }
 // Python and rust: the manifest readers, behind `fixtures`.
-pub fn fixtures::walk_with_settings(PythonParserSettings) -> impl ryo_language::WalkUseCase;
+pub fn fixtures::walk_with_settings<I: Instruments>(PythonParserSettings, I) -> impl ryo_language::WalkUseCase;
 pub fn fixtures::contracts::pep621() -> impl ryo_language::ProjectUseCase;
 pub fn fixtures::contracts::pip() -> impl ryo_language::ProjectUseCase;
 pub fn fixtures::contracts::pipenv() -> impl ryo_language::ProjectUseCase;
 pub fn fixtures::contracts::poetry() -> impl ryo_language::ProjectUseCase;
 pub fn fixtures::contracts::uv() -> impl ryo_language::ProjectUseCase;
-pub fn fixtures::contracts::project() -> impl ryo_language::ProjectUseCase;  // rust
+pub fn fixtures::contracts::project<I: Instruments>(instruments: I) -> impl ryo_language::ProjectUseCase;  // rust (RECHECK 29 Nov: J3: the kit, as api.txt)
 ```
 
 REVIEW 29 Nov (review.md): python's settings live at `settings::types` and `settings::parser_settings::value` (files named by
@@ -128,4 +128,4 @@ Applied 28 Nov (reconcile). outbound/language section 4 lists `contract::conform
 
 Applied 28 Nov (domain reconcile): `Lookup::text`; relations' free functions are called as methods through the language's re-exported `Catalog`/`Cells`/`Terms` and their services.
 
-**Full detail for a builder:** `sheet.md` (574 lines), `api.txt` (295 lines), `brief.md`, `moves.tsv` and `tests.tsv`; `review.md` for the 29 Nov re-review. You don't need them to decide.
+**Full detail for a builder:** `sheet.md` (620 lines), `api.txt` (316 lines; RECHECK 29 Nov: J3: was 574 and 295), `brief.md`, `moves.tsv` and `tests.tsv`; `review.md` for the 29 Nov re-review. You don't need them to decide.

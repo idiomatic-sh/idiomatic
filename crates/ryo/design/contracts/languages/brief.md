@@ -38,7 +38,7 @@ SHEET: build/ports/stage2/contracts/languages/{sheet.md, api.txt, moves.tsv, tes
      manifest_reading}   restored-main, restated on the walk (22.3); python's tip fillers and manifest_reading benches built again
    f0219b3b3 syntax adapter tests whose subject still exists: python 7, typescript 2, rust 2 (with its 18 inline scenarios), go 1, toml 3
      restored-133, restated on the walk's tree; 4 whose subject is gone are left behind
-2. BUILD TO api.txt (53 public lines, all FACTORIES: python 19, rust 6, the other seven 4 each; 164 listed private with reasons).
+2. BUILD TO api.txt (53 public lines, all FACTORIES: python 19, rust 6, the other seven 4 each; 184 listed private with reasons) [changed: RECHECK 29 Nov: A1: was "164 listed private", before PROFILING's replaced-in-place lines; the listing's two PROFILING template lines (`ryo_<language>::fixtures::walk<I>`, python's `contracts::{..}<I>`) are not items: their change to the nine `fixtures::walk` and five python `contracts::*` lines waits on the probe (recheck/languages-languages.md, A7)].
    [changed: REVIEW 29 Nov: A5, A7, D2: was 48 and 165; `fixtures::contracts` (python, rust) were public and unlisted; python's
    settings are `settings::types::PythonTargetVersion` and `settings::parser_settings::value::PythonParserSettings`]
    The built crates' generated listings together must equal it. Product surface per crate: linked() (python also linked_with_settings
@@ -51,7 +51,7 @@ SHEET: build/ports/stage2/contracts/languages/{sheet.md, api.txt, moves.tsv, tes
    pool), strum, cargo-platform, postcard, ra_ap_syntax, ra_ap_parser, unicode-ident, rustc-literal-escaper; go postcard, serde, strum,
    thiserror, tree-sitter, tree-sitter-go; html strum, swc_html_parser, swc_html_ast, swc_common, serde_json, swc_atoms; css strum,
    cssparser; markdown strum, pulldown-cmark; json strum, jsonc-parser, serde_json; toml strum, toml_parser, toml. No SDK.
-4. TESTS (tests.tsv, 376 rows: 269 carried, 65 restated, 42 new). Per language carried/restated/new: python 74/25/5, typescript 38/4/5,
+4. TESTS (tests.tsv, 385 rows: 269 carried, 65 restated, 51 new) [changed: RECHECK 29 Nov: I3, N42: nine `<language>_enters_every_point` rows added; was 376 rows, 42 new]. Per language carried/restated/new: python 74/25/5, typescript 38/4/5,
    rust 80/5/5, go 29/3/5, html 10/6/4, css 11/5/4, markdown 10/6/4, json 9/6/4, toml 8/5/4; 2 Tastemaker rows. [changed: REVIEW 29 Nov:
    I3: was 339 (247/52/40), counted before the FACT and LEAK rows] Every real #[test] at the tip (the
    sheet's 500 includes 208 #[test] lines in rust's source fixtures, text the rust language reads, not tests); conformance, routes, numbered in all
@@ -65,7 +65,7 @@ SHEET: build/ports/stage2/contracts/languages/{sheet.md, api.txt, moves.tsv, tes
    Gate cells: Ruff (dagster, Django, pandas, fastapi), Oxlint (hono, vite) and Clippy (ripgrep, clap) CPU, peak and ten-worker
    wall at build 139 or better beyond noise, parity unchanged (Ruff 412/413 and 411/413 on dagster, Oxlint 2,644/2,687, Clippy
    1,015/1,015, Tastemaker 294/294); G1 instructions per language crate no more than +0.2% (fastapi, dagster, hono, ripgrep,
-   root); G3 allocator calls no more than +0.5%; G4 no fixture symbol in a release image.
+   root); G3 allocator calls no more than +0.5%; G4/G5 no fixture, `RecordingCounts` or `profile_tools` symbol in `tm`, `vec`, `vec_ts`, `vec_rust` or the release `ryo` [changed: RECHECK 29 Nov: N54].
    The named path of `indent-region` (python; read by Ruff's noqa fragment on every file) and `mention` (rust; two Tastemaker rules) is
    held by the same cells, parity and G1 rows (leaks.md item 1); no cell of its own.  [changed: REVIEW 29 Nov: F4, H2: the LEAK move's cost named]
    EXPECTED IMPROVEMENTS: none of their own (gate-outcome.md). Row 3's +12% fastapi and +16 to +27% dagster stay open
@@ -87,22 +87,22 @@ SHEET: build/ports/stage2/contracts/languages/{sheet.md, api.txt, moves.tsv, tes
    (cd crates/ryo && ../../target/release/tm check)   exits 0 with no finding under crates/languages/ (the entries of line 6)
    for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $E/build/one-engine/scripts/price-root-split.py $TAG || echo "BREACH $p"; done   prints no BREACH line and every CRATE ryo_<language> line of at least 1% within +0.2% of build 139 (gate-nocopy.md G1)
    for p in fastapi dagster hono ripgrep root; do python3 $E/build/one-engine/scripts/price-malloc-calls.py $TAG $p || echo "BREACH $p"; done   prints one MALLOC line per project with delta at most +0.5% and no BREACH line (gate-nocopy.md G3)
-   for i in tm vec vec_ts vec_rust; do nm --defined-only "$IMAGES/$i" | grep -cE 'Crossings|CountingStore|CountingAllocator'; done   prints 0 four times (gate-nocopy.md G4)  [changed: REVIEW 29 Nov: I1, I4: the `for L:` lines were not shell (now `for L in ..; do ..; done`), the parity and gate lines were prose (now landing-gate.sh step 1 and gate-nocopy.md's G1, G3, G4 commands), `tm check crates/ryo` named no binary; the LEAK grep is new]
+   for i in tm vec vec_ts vec_rust ryo; do nm --defined-only "$IMAGES/$i" | grep -cE 'profile_tools|RecordingCounts|Crossings|CountingStore|CountingAllocator'; done   prints 0 five times (gate-nocopy.md G4, G5) [changed: RECHECK 29 Nov: N54: G5's names and the release `ryo`]  [changed: REVIEW 29 Nov: I1, I4: the `for L:` lines were not shell (now `for L in ..; do ..; done`), the parity and gate lines were prose (now landing-gate.sh step 1 and gate-nocopy.md's G1, G3, G4 commands), `tm check crates/ryo` named no binary; the LEAK grep is new]
 8. DO NOT: keep ParseContract or a second walk; name the SDK or any Ryo crate but ryo_language; leave a `&mut dyn Rows` in a fill
    path; keep walk() on the product surface; carry a comment-only file or a module file of husks; leave a file named by its concept or over 400 lines (R1, R2); change what any language fills (columns and rows stay as at
    the tip, the frozen routes prove it); restore an old-reader item test whose code is gone.
 9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/17-languages.md)  [changed: PROFILING 29 Nov: new item]
    TAKES INSTRUMENTS: `ryo_css::linked`, `ryo_go::linked`, `ryo_html::linked`, `ryo_json::linked`, `ryo_markdown::linked`, `ryo_python::linked`, `ryo_rust::linked`, `ryo_toml::linked`, `ryo_typescript::linked`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
-   POINTS: none (no point of its own; see TAKES INSTRUMENTS)
+   POINTS: none of its own type (no `<Crate>Point`): each language enters `ryo_language::LanguagePoint` variants inside its own walk and project reader (profiling-beads/17-languages.md:103-109): python `language.walk.syntax`, `language.walk.model` (per file), `language.project.manifest`, `language.project.context` (per run); typescript `language.walk.recognize`, `language.walk.syntax` (per file); rust `language.walk.syntax`, `language.walk.tree` (per file), `language.project.spread` (per run); go `language.walk.syntax`, `language.walk.tree` (per file); html, css, markdown, json, toml `language.walk.syntax` (per file); every other point is placed by ryo_language  [changed: RECHECK 29 Nov: N34, N50, N56: was "none (no point of its own; see TAKES INSTRUMENTS)", while LANDING GATE gates the points a language places]
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
       all nine: each tree element written inside the syntax adapter: none: per-element
       all nine: one `Fillers::<relation>` row written: none: per-row
       all nine: recognising a path (`recognizes`): none: per-element
       python: one file's note decoded: none: per-element
       rust: one project job: none: per-element
-   SWAPPABLE PARTS: all nine: the parser library (syntax port) -> already: the language's own `SyntaxPort`, built in its `linked` and held in `WalkPorts` (one `dyn` call per fi; python: module context, manifest readers, notes codec -> already: `ProjectContract::new(adapters, notes, module_context)` inside `linked`; rust: the job scheduler -> already: `ProjectContract::new(.., scheduler: Arc<dyn JobSchedulingPort>)` inside `linked` (scheduler decision
+   SWAPPABLE PARTS: all nine: the parser library (syntax port) -> already: the language's own `SyntaxPort`, built in its `linked` (the crate's factory) and held in `WalkPorts` (one `dyn` call per file, decision 5); python: module context, manifest readers, notes codec -> already: `ProjectContract::new(adapters, notes, module_context)` inside `linked`; rust: the job scheduler -> already: `ProjectContract::new(.., scheduler: Arc<dyn JobSchedulingPort>)` inside `linked` (scheduler decision 5: stays the language's)  [changed: RECHECK 29 Nov: N52, N56: the line was cut off twice ("per fi;", "(scheduler decision"); restored from profiling-beads/17-languages.md:26, :35, :43]
    OWNS: P34, P36
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `provider` (all nine): walk, fill per relation, project, at N and 4N; python `fillers` registered (G11), each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   BENCH: benchmarks/provider/bench.rs (`[[bench]] name = "provider"`, divan, harness = false; moves.tsv:389 and its eight siblings) [changed: RECHECK 29 Nov: N36: was "benches/performance.rs", which no row moves and DONE WHEN does not run] through the crate's public `linked` and `fixtures` with `Kit::all_off()`: `provider` (all nine): walk, fill per relation, project, at N and 4N; python `fillers` registered (G11), each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE:
       python `language.walk.syntax`, `language.walk.model` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
       typescript `language.walk.recognize`, `language.walk.syntax` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff (no typescript there: also on hono, `vec_ts`).
@@ -111,9 +111,9 @@ SHEET: build/ports/stage2/contracts/languages/{sheet.md, api.txt, moves.tsv, tes
    MAY IMPORT gains: nothing at run time (the kit is `ryo_language::Instruments`, re-exported); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
    DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
    DONE WHEN:
-   cargo bench -p idiomatic-sh-ryo-python --bench provider -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-   benchmark-collector profile crate:ryo_python --by-crate --observers all --out /tmp/ryo_python-profile   exits 0 and writes /tmp/ryo_python-profile/by-crate.json
-   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static languages && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_python-profile --crate ryo_python   prints nothing
+   for L in css go html json markdown python rust toml typescript; do cargo bench -p idiomatic-sh-ryo-$L --bench provider -- --sample-count 3 || echo "FAIL $L"; done   prints the three growth measures for each bench and no FAIL line
+   for L in css go html json markdown python rust toml typescript; do benchmark-collector profile crate:ryo_$L --by-crate --observers all --out /tmp/ryo_$L-profile || echo "FAIL $L"; done   writes /tmp/ryo_<L>-profile/by-crate.json for each of the nine and prints no FAIL line
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static languages && for L in css go html json markdown python rust toml typescript; do python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_$L-profile --crate ryo_$L; done   prints nothing  [changed: RECHECK 29 Nov: N6, N59: the three lines ran python alone; every language crate is its own lib in every per-crate measure]
 
 DECIDED: DECISIONS.md 22.1, accepted 29 Nov (owner: accept all picks for now): all nine on the one contract, ParseContract dropped, same landing as outbound/language
 DECIDED: DECISIONS.md 22.2, accepted 29 Nov (owner: accept all picks for now): walk() off the product surface; fixtures::walk() in every language

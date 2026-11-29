@@ -52,15 +52,18 @@ pub trait JudgePort { fn judge(..) -> Result<JudgedQuery, PlanError>; }         
 
 ```rust
 // How an edge builds it, once: the query check (ryoql), the plan's judge (plan) and the language port.
-// TM 28 Nov: no type parameter; two ports of this crate, each with one adapter, and the language port.
-impl ValidateUseCaseImpl { pub fn new(ports: ValidatePorts) -> Self; }
-pub struct ValidatePorts { check: Arc<dyn CheckPort>, judge: Arc<dyn JudgePort>, language: Arc<dyn LanguagePort> }
+// TM 28 Nov: two ports of this crate, each with one adapter, and the language port; PROFILING 29 Nov: one type parameter,
+// the edge's measuring kit `I: Instruments` (`ryo_scheduler::GateKit` in the product). [changed: RECHECK 29 Nov: J3: the kit added]
+impl<I: Instruments> ValidateUseCaseImpl<I> { pub fn new(ports: ValidatePorts<I>) -> Self; }
+pub struct ValidatePorts<I> { check: Arc<dyn CheckPort>, judge: Arc<dyn JudgePort>, language: Arc<dyn LanguagePort>, instruments: I }
+// The crate's measuring points, each with its stable name (`validate.validate.check` ..).
+pub enum ValidatePoint { Validate, Kinds, Check, Judge, Locate }
 // Added by the surface pass (bead .115): in api.txt, not shown on this page before.
 pub fn check::factory::ryoql<C: ryo_ryoql::Check + 'static>(C) -> impl CheckPort;
 pub fn judge::factory::plan<L: ryo_plan::Lower + 'static>(L) -> impl JudgePort;
 ```
 
-No type parameter: the service holds the three ports as `Arc<dyn ..>`, each crossed once per query, so a `dyn` call
+No type parameter but the kit [changed: RECHECK 29 Nov: J3]: the service holds the three ports as `Arc<dyn ..>`, each crossed once per query, so a `dyn` call
 costs nothing measurable (PATTERN.md section 7, form C). [changed: REVIEW 29 Nov: J3: was "The three type parameters
 are fixed at build time", the generic form TM 28 Nov replaced]
 
@@ -80,7 +83,7 @@ are fixed at build time", the generic form TM 28 Nov replaced]
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `validate` may depend on exactly 5 crates (`relations`, `operators`, `ryoql`, `plan`, `language`); any other import fails to build. No application crate, no other inbound crate, no table type. `Send`/`Sync` are checked too. | every build |
+| Rust compiler and `Cargo.toml` | `validate` may depend on exactly 6 crates (`relations`, `operators`, `ryoql`, `plan`, `language`, and `measure`, the kit) [changed: RECHECK 29 Nov: J3: was 5]; any other import fails to build. No application crate, no other inbound crate, no table type. `Send`/`Sync` are checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-validate` and `nu-hex-validate` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
 | Contract tests in the crate | Main's 3 tests (24 cases) and 2 scenario outlines (5 cases) restated over fakes of the check port, the judge port and the language; new cases for a plan refusal (`Uncompilable`) and a typed-check refusal (`Refused`). Main's 17 operator-example cases need the real check and plan, so they run in the SDK's test. The oracle (31 cases) reads benchmark packs, so it is restated in the benchmark tool. [changed: REVIEW 29 Nov: J3, I3: was "a query with observations whose check stopped early" (that route is gone) and "the oracle restated beside the SDK" (LEAK 29 Nov moved it)] | `cargo test` |

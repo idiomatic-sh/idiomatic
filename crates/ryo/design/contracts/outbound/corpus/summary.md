@@ -12,7 +12,7 @@ The memory adapter (files given as text) and both fakes were deleted for having 
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`factory::ignore`, `factory::memory`) and call it at 6 named points (`corpus.inventory`, `corpus.inventory.walk`, `corpus.read`, `corpus.stat`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`factory::ignore`, `factory::memory`) and call it at 6 named points (`corpus.inventory`, `corpus.inventory.walk`, `corpus.read`, `corpus.stat`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public factories. [changed: RECHECK 29 Nov: J3: corpus has factories, no `new`] [new: PROFILING 29 Nov]
 
 ## The public API
 
@@ -62,11 +62,14 @@ pub enum CorpusError { Missing { path, reason }, Unreadable { .. }, Unstable { .
 ```rust
 // How an edge builds them, once per root per call.
 // The factories, at ryo_corpus::outbound::corpus::factory; only an edge calls them (`globset()` is lint's now, DATAFLOW 29 Nov).
-pub fn ignore(root: RootPath, beside: Vec<CorpusFile>, skipped: SkippedDirectories) -> impl CorpusPort;
-pub fn memory(files: Vec<CorpusFile>, inventory: GivenProjectInventory) -> impl CorpusPort;
+// Each takes the edge's measuring kit `I: Instruments` last (PROFILING 29 Nov). [changed: RECHECK 29 Nov: J3: the kit added]
+pub fn ignore(root: RootPath, beside: Vec<CorpusFile>, skipped: SkippedDirectories, instruments: I) -> impl CorpusPort;
+pub fn memory(files: Vec<CorpusFile>, inventory: GivenProjectInventory, instruments: I) -> impl CorpusPort;
 pub struct CorpusFile { executable, path, bytes: FileBytes }   pub struct SkippedDirectories(..);
-pub struct CorpusFake;   // fixtures feature: a fake corpus for other crates' tests
+pub struct CorpusFake;   // fixtures feature: a fake corpus (fields private), `impl CorpusPort for CorpusFake`
 ```
+
+Also public (PROFILING 29 Nov): `pub enum CorpusPoint { Inventory, InventoryWalk, Read, Stat, ObserveEntry, Observed }`, the crate's measuring points, each with its stable name (`corpus.read` ..). [changed: RECHECK 29 Nov: J3]
 
 ## The contract: what it promises
 
@@ -89,7 +92,7 @@ pub struct CorpusFake;   // fixtures feature: a fake corpus for other crates' te
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `corpus` may depend on exactly 1 crate (`language`, for the file-path words); any other import fails to build. `Send`/`Sync` on the use case is checked too. | every build |
+| Rust compiler and `Cargo.toml` | `corpus` may depend on exactly 2 crates (`language`, for the file-path words, and `measure`, the kit) [changed: RECHECK 29 Nov: J3: was "exactly 1 crate"]; any other import fails to build. `Send`/`Sync` on the use case is checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-corpus` and `nu-hex-corpus` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
 | Contract tests in the crate | Carried: the contract (5 rows, run by both adapters and the fake), the disk adapter (17 rows). Restored from main: the memory adapter (11 rows), the corpus fake (2 tests, the only test of `Unstable`). (The globs contract, its adapter's tests and the globs fake are lint's now, DATAFLOW 29 Nov.) To write, in the disk adapter's tests with a test-only count of its disk calls: a listed inventory makes no syscall; `observe_entry` asks the disk once per path; one `fstat` per read; one identity per path under two corpus values. Reading a shared file once per identity is execute's test, where the grouping lives. | `cargo test` |
@@ -125,4 +128,4 @@ pub struct CorpusFake;   // fixtures feature: a fake corpus for other crates' te
 
 Applied 28 Nov (reconcile). lint step 5: identity from `Stamp.origin`'s `FileOrigin::Disk` (a `Given` file never grouped); cache 11: any stamp rule reads both times under `FileOrigin::Disk` only, a stat answers `PathStat::Found(StampedEntry)`. At the build: the kept store's validity check matches `StampedEntry` (no cache sheet line stats).
 
-**Full detail for a builder:** `sheet.md` (about 680 lines) and `api.txt` (about 150 lines; 52 public lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` (about 720 lines) and `api.txt` (about 175 lines; 66 public lines). [changed: RECHECK 29 Nov: J3: recounted] You don't need them to decide.

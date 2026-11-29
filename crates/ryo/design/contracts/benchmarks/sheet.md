@@ -281,7 +281,9 @@ The benchmarks offer nothing to Ryo; what is drafted is **what they may name in 
 (a) the SDK, public
 pub fn ryo::linter::Linter::new(languages, pool, cache) -> Linter                     [main/perf: owner-fixed surface, 24 Nov]
 pub fn ryo::linter::Linter::lint(&self, Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>
-the request/report types, Cache::{None, At}, Languages, WorkerPool::from(Arc<rayon::ThreadPool>)
+the request/report types, Cache::{None, At}, Languages, WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount) and From<Workers>;
+pub fn ryo::linter::Linter::instrumented(languages, pool, cache, kit) -> Linter         [PROFILING 29 Nov: the *_metered images only, with profile_tools' MeteredKit]
+[changed: RECHECK 29 Nov: G1: was `WorkerPool::from(Arc<rayon::ThreadPool>)`, dropped by SDK decision 2 (edges/sdk api.txt:55, :279); `Linter::instrumented` (settlement 6) was not named]
 each language's linked() / linked_with_settings(..)                                   [unchanged]
 (b) the SDK, feature bench-hooks
 pub fn ryo::linter::print_measurement()                                               [perf, unchanged]
@@ -526,7 +528,8 @@ This is the inventory sheet; every other sheet's part 8 points here. Where a she
   re-taken once, as one recorded change.
 
 ## 9. Checks
-IMPORTS: sdk, python, typescript, rust (the linter benches and the images; the `tm` image also the other six languages and Tastemaker; [changed: REVIEW 29 Nov: A1, D5: tools/benchmark's moved Ryo tests also the other six languages, as dev-dependencies]); `tools/` sits outside the tree's directions; (ADV) a language's provider benches also language (its own contract), and the micro-benches their own crate
+IMPORTS: sdk, python, typescript, rust, measure (measure: tools/profile_tools implements its eight tool contracts and the `*_metered` images install its `CountingAllocator`; the linter benches and the images; the `tm` image also the other six languages and Tastemaker; [changed: REVIEW 29 Nov: A1, D5: tools/benchmark's moved Ryo tests also the other six languages, as dev-dependencies]); `tools/` sits outside the tree's directions; (ADV) a language's provider benches also language (its own contract), and the micro-benches their own crate
+[changed: RECHECK 29 Nov: D5: + measure, as brief item 3's PROFILING tag already allows]
 CROSSED: per request
 - No layout word: no benchmark names a table, a column or a row type after part 5 (d).
 - How often: a benchmark crosses into Ryo once per `lint` call (per request); the images once per process.
@@ -664,7 +667,7 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 
 ## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.23; locked spec profiling-beads/23-benchmarks.md; PATTERN.md section 9)
 
-Composes the kit (no point of its own); see the work order's PROFILE item.
+Composes the kit (no point of its own); see the work order's PROFILE item. The real tools, the metered images, the by-crate attribution and the build profile are new files (moves.tsv rows tagged RECHECK 29 Nov), proved by the eleven profile_tools rows of tests.tsv and the PROFILE item's DONE WHEN. [changed: RECHECK 29 Nov: N52, N54: the locked spec's parts had no file, test or DONE WHEN line]
 
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
 - one instruction, sample, heap site or allocator call attributed to a crate: none: per-element

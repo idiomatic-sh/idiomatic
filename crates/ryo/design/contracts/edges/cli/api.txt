@@ -68,7 +68,8 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory  [new:
 #   with `ryo_scheduler::inbound::use_cases::workers_to_start::{interface::WorkersToStartUseCase, use_case::WorkersToStartUseCaseImpl}`
 #   [changed: REVIEW 29 Nov: K1, K2: was the free `workers_to_start`, which scheduler's REVIEW 29 Nov made a use case over the machine's count at `new`]
 # ryo_cache::{CacheDirectory, outbound::cache::factory::discard}            outbound/cache (`query run` keeps nothing; PICKS 29 Nov, pick 5: handed straight to `LintPorts.cache` as the cache's own `CachePort`)
-# ryo_store::{Stores, Store}                                                  outbound/store (`Stores::new()` handed to the scan's and the cross-file's `new`, DI 28 Nov; no `worker` call here)
+# ryo_store::{Stores, Store}                                                  outbound/store (`Stores::new(kit.clone())` handed to the scan's and the cross-file's `new`, DI 28 Nov; no `worker` call here)
+#   [changed: RECHECK 29 Nov: K1, J3: was `Stores::new()`; the store's factory takes the kit since PROFILING 29 Nov (outbound/store api.txt:160)]
 # ryo_lint::{inbound::use_cases::lint::{interface::LintUseCase, use_case::{LintUseCaseImpl, LintPorts}}, LoadPort, PopulationPort, RefusalPort, Refusal,
 #            outbound::{load::factory::programs, population::factory::project, memory::factory::sysinfo},
 #            RunRequest, RunReport, Heading, Row, RowLimit, Slot, Cell, Unread, LintError, MemoryBudget}   inbound/lint
@@ -105,6 +106,9 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory  [new:
 # PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166; profiling.md section 1): the composition makes one kit, `Kit::all_off()` in the release
 #   `ryo` and the real tools of tools/profile_tools in a metered build, hands a clone to every service's `new`, and prints the kit's
 #   METER rows after a run: it CALLS `ryo_measure::instruments::interface::Instruments` (`lines`).
+#   [changed: RECHECK 29 Nov: N48, N53, J3: the lines above are the morning's; as settled (settlement 6, O8; sheet section PROFILING 29 Nov) the composition
+#   makes `ryo_scheduler::GateKit` in every build, the release `ryo` included, hands a clone to every service's `new`, has no metered build
+#   and calls no `lines`: it names `ryo_measure::instruments::interface::Instruments` only as the bound of the services it composes]
 
 # NO LONGER PUBLIC
 # DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `ryo operator list|describe` and `ryo relation list|describe` go, these private lines with them:

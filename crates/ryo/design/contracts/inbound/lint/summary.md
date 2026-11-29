@@ -28,7 +28,7 @@ Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY c
 // memory budget is given when the rows use case is built, not per call.
 pub trait LintUseCase: Send + Sync {
     /// Once per call: many requests in, one result per request out, in request order.
-    fn lint(&self, requests: Vec<LintRequest>) -> LintRound;   // PICKS 29 Nov, pick 7: LintRound { reports: Vec<Result<LintReport, LintError>>, ledger: LedgerLines }  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+    fn lint(&self, requests: Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>;   // [changed: RECHECK 29 Nov: J3: the listing's answer; the `LintRound` below is withdrawn] PICKS 29 Nov, pick 7: LintRound { reports: Vec<Result<LintReport, LintError>>, ledger: LedgerLines }  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 }
 pub trait RowsUseCase: Send + Sync {
     /// Once per `query run`: run the queries over a folder and answer the finished table, held to a memory budget.
@@ -44,6 +44,8 @@ pub struct LintReport { findings: Vec<Finding>, unread, unknowns, skipped }
 pub struct Finding { rule: RuleId, subject: Slot, key, place: Place, columns }
 pub struct RunReport { columns: Vec<Heading>, rows: Vec<Row>, unread, total, shown }
 pub enum LintError { Unrunnable { id, reason }, MissingParameter { id }, Rule { id, error }, TooLarge { .. }, .. } // 16
+// The crate's measuring points, each with its stable name (`lint.lint.read` ..), PROFILING 29 Nov. [changed: RECHECK 29 Nov: J3]
+pub enum LintPoint { Lint, Rows, Memory, Admit, AdmitChunk, Globs, Kept, Load, Route, Job, Read, HostTables, CrossFile, Keep, Decode, DecodeChunk }
 ```
 
 ### PORTS
@@ -79,9 +81,12 @@ pub enum PathGlobsError { Refused { glob: GlobSchema, reason: GlobRefusal } }
 // own, one adapter each). DI 28 Nov (PATTERN.md rule 3, form B): the three use cases lint holds are one environment the edge
 // names; lint holds no store and no opener: the factory is injected into scan and cross-file, which open the worker stores.
 pub trait LintEnv: Send + Sync { type Scan: ScanUseCase; type Receive: ReceiveUseCase<..the scan's Store..>;
-                                 type CrossFile: CrossFileUseCase<Store = ..the scan's Store..>; }
-pub struct LintPorts<E: LintEnv> { languages, load, screens, population, scan: E::Scan, receive: E::Receive,
-                                   cross_file: E::CrossFile, disk_corpus, given_corpus, globs, cache, scheduler, workers }
+                                 type CrossFile: CrossFileUseCase<Store = ..the scan's Store..>;
+                                 type Spread: SpreadUseCase; type Instruments: Instruments; }
+pub struct LintPorts<E: LintEnv> { languages, load, population, scan: E::Scan, receive: E::Receive,
+                                   cross_file: E::CrossFile, disk_corpus, given_corpus, globs, cache, refusal, scheduler,
+                                   spread: E::Spread, workers, instruments: E::Instruments }
+// [changed: RECHECK 29 Nov: J3: as api.txt: + `Spread`, `Instruments` (the kit, `ryo_scheduler::GateKit` in the product), `refusal`; no `screens` (RECONCILE 29 Nov)]
 impl<E: LintEnv> LintUseCaseImpl<E> { pub fn new(ports: LintPorts<E>) -> Self; }   // decision 7, settled
 pub struct RowsPorts<E: LintEnv> { lint: LintPorts<E>, memory: Arc<dyn MemoryPort> }   // REVIEW 29 Nov: A2, C1
 impl<E: LintEnv> RowsUseCaseImpl<E> { pub fn new(ports: RowsPorts<E>) -> Self; }
@@ -89,7 +94,7 @@ pub fn print_measurement();   // benchmark builds only: prints the `CHECK_SESSIO
 // Added by the surface pass (bead .115): in api.txt, not shown on this page before.
 pub fn memory::factory::sysinfo(MemoryBudget) -> impl MemoryPort;
 pub fn load::factory::programs<L: ryo_programs::Load + 'static>(L) -> impl LoadPort;
-pub fn screens::factory::screen(Box<dyn ryo_screen::PrepareScreensUseCase>) -> impl ScreensPort;
+// [changed: RECHECK 29 Nov: J3: `screens::factory::screen` and `ScreensPort` are gone (RECONCILE 29 Nov: execute prepares the screens)]
 pub fn path_globs::factory::globset() -> impl PathGlobsPort;   // DATAFLOW 29 Nov: the globset adapter itself, moved from corpus
 ```
 
@@ -123,7 +128,7 @@ The per-file parts are type parameters fixed at build time (no indirect call per
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `lint` may depend on exactly 15 crates (and `globset`, for the path globs, DATAFLOW 29 Nov) (`table`, `tree`, `symbols`, `relations`, `operators`, `ryoql`, `plan`, `programs`, `screen`, `execute`, `project`, `language`, `corpus`, `cache`, `scheduler`): no other inbound crate and no `store`. A compile-time check that `Box<dyn LintUseCase>` and `Box<dyn RowsUseCase>` are `Send + Sync`. [changed: REVIEW 29 Nov: J3: was "14 crates", without `tree`] | every build |
+| Rust compiler and `Cargo.toml` | `lint` may depend on exactly 16 crates, `measure` (the kit) among them [changed: RECHECK 29 Nov: J3: was 15] (and `globset`, for the path globs, DATAFLOW 29 Nov) (`table`, `tree`, `symbols`, `relations`, `operators`, `ryoql`, `plan`, `programs`, `screen`, `execute`, `project`, `language`, `corpus`, `cache`, `scheduler`): no other inbound crate and no `store`. A compile-time check that `Box<dyn LintUseCase>` and `Box<dyn RowsUseCase>` are `Send + Sync`. [changed: REVIEW 29 Nov: J3: was "14 crates", without `tree`] | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-lint` and `nu-hex-lint`; the stale `pipeline` spec re-pointed at this crate; the stale lint allocation entry re-pointed or removed with a reason. | pre-commit and CI |
 | Contract tests in the crate | The contract test every implementor runs (3 cases); main's 19 use-case tests (97 cases), 4 scenario examples and `open`'s 3 tests restated; the SDK's 42 lint tests carried; the whole-path allocation test restored. New seam tests: one load per call for N requests; one screen per language; a full cache hit calls neither load nor scan; `rows` checks memory before reading (in the rows use case's own tests); a nested call at 1, 2 and 10 workers; files shared by requests with different host rows. The command line's 45 frozen `query run` answers prove `rows` byte for byte. From corpus (DATAFLOW 29 Nov): the globs contract (3 rows), its globset adapter (2 tests), the globs fake (1 test), `select` equals a plain scan. | `cargo test` |

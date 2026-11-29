@@ -53,13 +53,20 @@ pub trait Compare { fn bind(&self, function: Function, literal: TextBytes<'_>) -
 // Why this shape: a pattern is compiled once and tested against every kind word (`BoundComparison::holds`); a fixture
 // answering equality only is three lines; a matcher without a regex engine could replace it for a build without
 // `regex`.
-// profile/interface.rs: build 139's step ledger (M46), called by execute, project, programs and lint.  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
-pub trait Profile {
-    fn open(&self) -> Result<(), ProfileError>;  fn flush(&self) -> LedgerLines;   // decision 9 (PICKS 29 Nov, pick 7: was `configure(&self, path: &Path)`, `flush -> Result<(), io::Error>`)  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
-    fn query(..); fn scope(..) -> LedgerScope; fn enter(..) -> LedgerEntry; fn rows_in(..); fn leave(..);  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+// kernels/interface.rs: the 34 kernels, one item per operator, injected into PrepareService and RunService so one can be swapped.
+pub trait KernelPrepare: Clone + Send + Sync {   // the handle: prepare half, crossed per node per prepare
+    fn prepare<C: Compare>(&self, call: &OperatorCall, inputs: &[&Shape], compare: &C, words: &mut impl Intern) -> Result<PreparedStep, OperatorFault>;
 }
-// services, built once by an edge: PrepareService::new(), RunService::new(), OperatorCatalogService::new(), CompareService::new(),
-// ProfileService::new()  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+pub trait Kernels<S: Tables>: KernelPrepare {     // the run half, crossed per step; store-generic at the trait, as Run<S>
+    fn kernel<D: Run<S>, P: PlanInputs<S>, R: Resources>(&self, step: &PreparedStep, run: &mut KernelRun<'_, D, S, P, R>) -> Result<(), OperatorFault>;
+}
+// stops/interface.rs: build 139's file-decided early stop, injected into RunService.
+pub trait Stops<S: Tables>: Send + Sync {
+    fn stopped<P: PlanInputs<S>>(&self, plan: &PreparedProgram, node: PlanNodeId, buffers: &mut FileBuffers<S>, inputs: &P) -> StopAnswer;  // Proceed or Empty
+}
+// The points the services enter (run/types.rs): OperatorsPoint, 12 variants (`operators.kernel.<word>` ..), From<OperatorsPoint> for PointName.
+// [changed: RECHECK 29 Nov: J3: the dropped `Profile` ledger (PROFILING 29 Nov, O2) is gone from this block; `Kernels<S>`, `KernelPrepare`,
+// `Stops<S>` and `OperatorsPoint` are on the listing (api.txt:374-398)]
 // values (value.rs, private fields): LogicalProgram, PreparedProgram, FileBuffers<S>, SharedRows, BoundComparison
 impl PreparedProgram {  // read by screen, execute and programs, decided once in `prepare`
     fn call(&self, n) -> &OperatorCall;  fn inputs(&self, n) -> &[PlanNodeId];  fn gate(&self, n) -> &Gate;
@@ -69,7 +76,8 @@ impl PreparedProgram {  // read by screen, execute and programs, decided once in
 impl<S: Tables> FileBuffers<S> { fn open(stores: &impl StoreFactory<Store = S>, share: WorkerShare) -> Self;  // the worker's store made here
                                  fn rows(&self, n) -> NodeRows<'_, S>; fn counts(&self) -> RunCounts;
                                  fn seed(&mut self, n, S::Table); fn ended(&mut self);   // execute ends each file
-                                 fn store(&mut self) -> &mut S; }                      // the one lend of the store: decision 10
+                                 // the store's work, done for the buffers' owner: prepare, write, read, answers, pack, population, release
+                                 }   // `store` is pub(crate) (operators 5.10, "that should be DI'd in") [changed: RECHECK 29 Nov: J3: was `fn store(&mut self) -> &mut S`, public]
 pub enum OperatorCall { Select(SelectArguments), Antijoin(..), Union(..), .. }   // 34 operators, typed arguments
 pub struct AntijoinArguments { pub left: StepNumber, pub right: StepNumber, pub left_on: Vec<ColumnName>, pub right_on: Vec<ColumnName> }
 // .. every argument struct with the tip's fields (REVIEW 29 Nov, B4), and the expressions plan writes into them:
@@ -99,8 +107,16 @@ pub trait Resources { fn source(&self) -> OpenFileBytes<'_>; fn symbols(&mut sel
 
 ```rust
 // The types other crates' signatures name (full form in api.txt):
-// PrepareService, RunService, OperatorCatalogService, CompareService, ProfileService (each with `new`)  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+// Each service takes the kit `I: ryo_measure::Instruments` through `new`; the edge hands one kernel set to both Prepare and Run.
+pub struct PrepareService<K, C, I>;   // new(kernels: K, compare: C, instruments: I) where K: KernelPrepare, C: Compare + Sync
+pub struct RunService<K, T, I>;       // new(kernels: K, stops: T, instruments: I); impl Run<S> where K: Kernels<S>, T: Stops<S>
+pub struct OperatorCatalogService<I>; // new(instruments: I)
+pub struct CompareService<I>;         // new(instruments: I)
+pub struct KernelsService<I>;         // new(instruments: I): the standard 34; .with(OperatorName::Select, other) -> Swapped<Self, X>
+pub struct StopsService<I>;           // new(instruments: I): build 139's file-decided stop
 ```
+[changed: RECHECK 29 Nov: J3: was "PrepareService, RunService, OperatorCatalogService, CompareService, ProfileService (each with `new`)";
+the listing has the kit, the kernels and the stops in the constructors (api.txt:453-512)]
 
 Private: `PreparedProgram::{node_kind, node_count, empty_when}`, the emptiness types, `SharedRows::arguments` and the two new values' readers. Each is listed with its reason under NO LONGER PUBLIC in api.txt. (REVIEW 29 Nov: `BoundComparison::holds`, `FileBuffers::ended`, `PreparedProgram::summary`, `StepSummary` and the expression types are public again: plan, execute and the screen call them.)
 

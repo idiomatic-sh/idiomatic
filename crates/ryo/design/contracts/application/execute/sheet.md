@@ -541,7 +541,7 @@ where the tip's packet answered `None`. Operators' `run` cannot: it holds
 - **Split borrow (project V3, found again tracing the ten-worker path).** `ScanScratch::parts(&mut self) -> (&mut S,
   &Dictionary)`: decoding answers and `receive` need the store and the worker's layer at once. [changed: REVIEW 29 Nov: C2: `parts` goes: decoding needs only `symbols` (answers are `S::Answers`), and `receive` takes blocks this crate packed]
 - **Phase clocks (benchmarks A1).** `ScanCounters.clocks: ScanClocks { read_parse, screen, evaluate }`, thread CPU
-  seconds per file, filled only under `bench-hooks`.
+  seconds per file, filled only under `bench-hooks`. [changed: RECHECK 29 Nov: N48 (M18, O8): filled in every build, the clock read only through the kit's RunCounters slot (`run_counters().thread_cpu()`), which the gate kit makes real; no `bench-hooks` feature, no `cpu-time` dependency]
 - **Send.** Nothing here crosses a thread: `ScanScratch` and `FileAnswers<S>` live on the job's thread. Lint packs each
   `RuleAnswer::Rows` table with `Tables::pack` before it leaves the job (row 18); project's `receive` packs the
   crossing rows its `FileHandover` (the `CrossFileSink` lint hands `scan`) took [changed: REVIEW 29 Nov: C2: `scan` packs them before `rows`]. `ProjectTables<S>: Sync` holds because project's population is store-independent plain data (the tip's
@@ -1069,3 +1069,5 @@ Landing-gate lines (per-step points):
 - The injected `ScreeningPass::pass` seam (per file, generic, never `dyn`): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
 
 O8 (decided 29 Nov by the coordinator): build 139's printed run counters this crate keeps (see the work order's OWNS) read their clock through the kit's RunCounters slot (`run_counters().thread_cpu()`); the product and gate images compose `ryo_scheduler::GateKit`, so `CHECK_SESSION` prints as build 139; this crate names no clock crate (`no-local-timing`).
+
+Kit and private services (RECHECK 29 Nov: N49; PATTERN.md section 9 rule 1, "hands a clone to nothing it builds"): the five crate-private unit services (`ScanningService`, `CarryingService`, `CrossingOriginsService`, `CompletenessService`, `FileRelationsService`) take no kit; `ScanUseCaseImpl` enters every point but the screening pass's (`execute.open*`, `execute.share`, `execute.scan`, `.demand`, `.read_parse`, `.named`, `.project_tables`, `execute.rule.*`, `execute.carry.gather`, `execute.close`) around its calls into them, and `ScreeningPassService` enters `execute.scan.contents`, `.fill`, `.checks`, `.publish`. profiling-beads/10-execute.md:46-48 (each gains `pub(crate) fn new(I)` from a clone of `E::Instruments`) is not followed here; reported as a shared-file change. The `ScreeningPass` and `ScreenedFile` lines sit under PORTS (RECHECK 29 Nov: A2).

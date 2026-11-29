@@ -9,7 +9,7 @@ REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.148, review.md): the work order now carri
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-programs
 SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
-1. MOVE (moves.tsv, 60 rows: 25 rewritten, 12 restored-133, 5 restored-main, 18 left-behind; 11 rows are new files)
+1. MOVE (moves.tsv, 61 rows: 26 rewritten, 12 restored-133, 5 restored-main, 18 left-behind; 11 rows are new files)  [changed: RECHECK 29 Nov: I2: recounted from the file, was 60 rows, 25 rewritten]
    f0219b3b3  crates/ryo/crates/engine/src/inbound/use_cases/load/{interface, types, use_case, service}.rs
                                                                        -> src/load/{interface, types, service}.rs     restored-133 (Load, infallible)
    f0219b3b3  .../load/{acceptance.feature, acceptance.rs, use_case_test.rs, use_case_test/*/test.rs}
@@ -30,12 +30,13 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
                load fixtures and test module files. Not here: lower.rs is ryoql's and plan's; batch.rs 149-204 is plan's (the cut);
                check_session/shared.rs is plan's (the merge, `Lower::logical`) and is called from bind/service.rs; requirements and
                reader_declaration are application/screen's; the file half of Bound and the call of bind at open are application/execute's.
-2. BUILD TO api.txt (100 listing lines above NO LONGER PUBLIC: 85 USE CASES, 0 PORTS, 15 FACTORIES; counted as the non-comment,
-   non-empty lines before `# NO LONGER PUBLIC`, 92 `pub` and 8 `impl` lines). The built crate's generated listing must equal it.
+2. BUILD TO api.txt (110 listing lines above NO LONGER PUBLIC: 94 USE CASES, 0 PORTS, 16 FACTORIES; counted as the non-comment,
+   non-empty lines before `# NO LONGER PUBLIC`, 101 `pub` and 9 `impl` lines; RECHECK 29 Nov: I4: recounted after PROFILING 29 Nov added
+   `ProgramsPoint` and the two `Instruments` slots, was 100: 85, 0, 15; 92 and 8). The built crate's generated listing must equal it.
    Files exactly as sheet 5t "Files": lib.rs, load.rs, load/{interface, service, service_test, types}.rs, load/programs.rs,
    load/programs/{value, value_test}.rs, bind.rs, bind/{interface, service, service_test, types}.rs, bind/bound_programs.rs,
    bind/bound_programs/{value, value_test}.rs; no errors.rs, constants.rs, collections/, fixtures/ or acceptance files.
-   LoadService<E: LoadEnv> with Parse, Lower, Profile; BindService<E: BindEnv> with Lower, Prepare (form B); BindEnv's Prepare: Send.
+   LoadService<E: LoadEnv> with Parse, Lower, Instruments; BindService<E: BindEnv> with Lower, Prepare, Instruments (form B); BindEnv's Prepare: Send.  [changed: RECHECK 29 Nov: C1: was "LoadService<E: LoadEnv> with Parse, Lower, Profile; BindService<E: BindEnv> with Lower, Prepare": the ledger is dropped (O2) and both environments carry the kit (api.txt:150, 154, 173, 174)]
    Load, in order, once per call (sheet 5r): each catalog parsed once (Parse::modules); packs formed as Schedule::prepare_many groups
    queries (a catalog's rules with no observation, two or more, one pack; every other rule its own pack; an observing rule's pack also
    holds each producer as an Observed rule with the producer's text, parsed again); one Lower::lower over the packs; per rule its own
@@ -46,13 +47,13 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
    with the dictionary given. No OnceLock, Mutex, Rc or RefCell in the crate.
 3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-symbols, idiomatic-sh-ryo-relations, idiomatic-sh-ryo-operators,  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
    idiomatic-sh-ryo-ryoql, idiomatic-sh-ryo-plan. Outside: none. Not language (languages enter as LinkedLanguage data), not executor.
-4. TESTS (tests.tsv, 48 rows): 5 carried (the tip's 5 kind tests through load), 27 restated (main's 4 compile_rules rows, 2
+4. TESTS (tests.tsv, 49 rows): 5 carried (the tip's 5 kind tests through load), 27 restated (main's 4 compile_rules rows, 2
    rule_compilation rows, 3 scenarios, 2 boundary-contract tests; build 133's 8 load scenarios and its 4 test files; the Programs
-   compile_fail doctest; 3 execution_domain rows), 16 new (Send + Sync and sharing, nothing changes after load, producers parsed
+   compile_fail doctest; 3 execution_domain rows), 17 new (Send + Sync and sharing, nothing changes after load, producers parsed
    again for an observing rule, one lowering per catalog group, one bad rule refuses only itself, typed refusal at load, crossings
    equal the tip's per worker, unclaimed files, host declarations merged by name, two binds give equal reads, equal steps shared in a
-   worker's plan, the binding's refusal sentences, the BoundPrograms compile_fail doctest, Profile called per rule text through a
-   fixture, the listing, end to end). No allocation or crossing test of its own: the crate holds no cells and is crossed once per call
+   worker's plan, the binding's refusal sentences, the BoundPrograms compile_fail doctest, load and bind enter their points in order
+   over the recording kit (`load_enters_its_points`), every point entered (`programs_enters_every_point`), the listing, end to end).  [changed: RECHECK 29 Nov: I3, I4: was 48 rows, 16 new, with "Profile called per rule text through a fixture": the ledger is dropped (O2), so that row is `load_enters_its_points` (profiling-beads/8-programs.md "Done when"); `programs_enters_every_point` (N42) is counted] No allocation or crossing test of its own: the crate holds no cells and is crossed once per call
    (load) or once per worker and language (bind).
 5. PERF TO HOLD: perf-gains.tsv rows 1 (each catalog group lowered in one call), 8 (one lowering per catalog group of two or more
    rules, as build 139's prepare_many), 25 (in process, no encoded plan: logical and prepare inside bind), 32 and 41 (prepare inside
@@ -79,17 +80,17 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
    git grep -n -E 'OnceLock|Mutex|RefCell|Rc<' -- crates/ryo/crates/domain/idiomatic-sh-ryo-programs/src   prints nothing
    git grep -n -E 'check_session::(Program|Schedule|bind|Bound)|from_typed|prepare_rules|prepared_rule' -- crates/ryo   prints nothing
    tm check crates/ryo   passes the section 6 entries with no new violation
-   env PRICE_BY_CRATE=1 MECH_PROJECT=root python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py <rev>   ryo_programs:: and the total no more than +0.2% against build 139 (gate-nocopy.md G1; run by the integrator)
-   bash /workspaces/ryo-poc-evidence/next/build/ports/landing/landing-gate.sh <rev> <tree> <images>   PASS: findings equal build 139's; start-up, ten-worker wall and peak (G2) within build 139's noise floor (gate-outcome.md)
+   for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo_programs line within +0.2% of build 139 for each project and no BREACH line (gate-nocopy.md G1; run by the integrator)  [changed: RECHECK 29 Nov: N12, I4: was `MECH_PROJECT=root` alone with `<rev>`: root runs Tastemaker on its pinned Ryo, so it measures none of the new crates (profiling.md section 3 notes); the four gate workloads are where ryo_programs runs]
+   bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD) /workspaces/idiomatic-target/programs-landing-images && bash /workspaces/ryo-poc-evidence/next/build/ports/landing/landing-gate.sh $(git rev-parse HEAD) $(git rev-parse --show-toplevel) /workspaces/idiomatic-target/programs-landing-images   prints "landing-gate: PASS" (findings equal build 139's; start-up, ten-worker wall and peak (G2) within build 139's noise floor, gate-outcome.md)  [changed: RECHECK 29 Nov: I4: was `landing-gate.sh <rev> <tree> <images>   PASS: ..`: the arguments are now values (landing-gate.sh usage: HEAD TREE OUTDIR) and the expected result is the line the script prints]
 8. DO NOT: add a public item that is not in api.txt; cache plans across calls; bind at load or once for every worker (M8: per worker
    and language, at execute's open, through Bind::bind); merge plans anywhere but Lower::logical inside Bind::bind (M9); lower every
    pack into one plan, or lower a catalog's rules together when one has an observation (M9); name an observing rule's producers
-   without their text (M11); give load or bind an error type; import language; hold Parse, Lower, Prepare or Profile as `dyn`.
+   without their text (M11); give load or bind an error type; import language; hold Parse, Lower, Prepare or the instruments kit as `dyn`.  [changed: RECHECK 29 Nov: C5: was "Parse, Lower, Prepare or Profile": the ledger is dropped (O2)]
 9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/8-programs.md)  [changed: PROFILING 29 Nov: new item]
    TAKES INSTRUMENTS: `LoadService::new`, `BindService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
    POINTS: `programs.load` (`Load`); `programs.load.parse` (`LoadParse`); `programs.load.lower` (`LoadLower`); `programs.load.assemble` (`LoadAssemble`); `programs.bind` (`Bind`); `programs.bind.rule` (`BindRule`)
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
-      Each rule's text recorded in the step ledger: none: dropped with the ledger (dormant since d93a15aab4). No
+      Each rule's text recorded in the step ledger: none: dropped with the ledger (dormant since d93a15aab4). No point replaces it, because no point is per rule text in this crate  [changed: RECHECK 29 Nov: N51: the line was cut after "No"; completed from profiling-beads/8-programs.md]
       A literal alternative interned while binding: none: per-token
    SWAPPABLE PARTS: The parser and the lowering, swappable -> `ryo_ryoql::Parse`, `ryo_plan::Lower` (existing); The lowering and the prepare, swappable at bind -> `ryo_plan::Lower`, `ryo_operators::Prepare` (existing)
    OWNS: P38
@@ -108,5 +109,6 @@ DECIDED: DECISIONS.md 8.4, accepted 29 Nov, then MOVE 29 Nov (mechanisms.md M11)
 DECIDED: DECISIONS.md 8.5, accepted 29 Nov, then MOVE 29 Nov (mechanisms.md M10): LinkedLanguage is the language's facts as data, asked at execute's open and handed to Bind::bind; at load only its kinds and declarations are read
 DECIDED: DECISIONS.md 8.7, accepted 29 Nov, then MOVE 29 Nov (mechanisms.md M9): lowered per catalog group as build 139; each rule its own plan; merged per worker by Lower::logical
 Not blocking: 8.6 (host declarations merged by name, a separate load per distinct shape) was made 28 Nov; 8.10 (bind takes the
-worker's dictionary as `&mut impl Intern`) is open with the owner; this order builds the recommended form, which api.txt lists.
+worker's dictionary as `&mut impl Intern`, lent within the one call and never kept) is DECIDED (PICKS 29 Nov, pick 1; PATTERN.md
+section 7), the form api.txt lists.  [changed: RECHECK 29 Nov: I1: was "8.10 .. is open with the owner; this order builds the recommended form": summary.md decision 10 and PATTERN.md section 7 record it accepted]
 ```

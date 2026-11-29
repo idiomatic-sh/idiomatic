@@ -18,7 +18,7 @@ Paths without a root are under `crates/ryo/crates/relations/src/` (`R/` below). 
 UNPROVEN until `domain/table/spike.md` records a pass.
 
 ## 1. Owns
-The relation catalog: what each relation declares, down to the words and typed cells its rows are written in. [changed: REVIEW 29 Nov: H1: one thing, without "and"; was "The catalog of tables: which relations exist, their columns, what each column holds, and what each relation declares of where its rows come from. One thing."]
+The relation catalog: what each relation declares, down to the typed cells its rows are written in. [changed: RECHECK 29 Nov: H1: was "down to the words and typed cells", an "and"; the words are the typed cells' encoding] [changed: REVIEW 29 Nov: H1: one thing, without "and"; was "The catalog of tables: which relations exist, their columns, what each column holds, and what each relation declares of where its rows come from. One thing."]
 In detail: which relations exist, their columns, what each column holds, what each relation declares of where its rows
 come from. Its words include the names a relation is known by beyond the catalog (a
 relation's name as text, a relation a host declares beside the catalog, the kind words of each linked language), which
@@ -517,7 +517,9 @@ tip's `domain/catalog/` mechanics (`declared_lookups!`, the extent and keys, `re
 400. `form/` follows application/screen sheet 5x: a crate-private concept (PATTERN.md section 2), so no public line changes; a
 caller still holds `R: Catalog`. Sizes are the summed source ranges plus the new glue.]
 No `errors.rs` (every lookup is total), no value directory (no type guards an invariant), no `item-trait` (the items implement
-this crate's own `RelationsItem`). The seal's compile-fail test (section 6) sits in `tests/ui/` of this crate.
+this crate's own `RelationsItem`). The seal's compile-fail test (section 6) sits in `tests/ui/` of this crate. Beside it,
+`tests/allocations.rs` (ryo_measure's `CountingAllocator` as its global allocator, one test alone in its process:
+`columns_answer_a_static_slice`; moves.tsv's last row) and `benches/performance.rs` (brief item 9). [changed: RECHECK 29 Nov: N53, N36]
 
 ### 5w. Enum variants listed (ENUMS 28 Nov, bead ryo-fmx3.1.13.23.4.114)
 `AbsenceCause`, `DeclarationKind` (22), `DependencyKind`, `DependencyOrigin`, `MappingKind`, `Optionality`, `ParameterKind`, `ValueKind`, `Vocabulary` (`Open`, `Closed(WordBlock)`), `WordBlock`, `Wordness`, `Locatedness`, `Value` (`Node(NodeId)`, `Symbol(Symbol)`, `Name(Name)`, `File(FileId)`, `Span(ByteSpan)`, `Number(Integer)`, `Flag(Flag)`) and `Origin` (`Source`, `Derived(WorkerNumber)`) list the tip's variants (2a207464c, relations `src/domain/...`; path and line in each first variant's tag). The 80 column enums (`<Relation>Column`) are one template line: one unit variant per column, the row's field in UpperCamel, in the row's order (`relation_row!`); the stub check instantiates it for its sample relations.
@@ -590,6 +592,7 @@ and 4, 24, 45 added) plus 39, which the first draft paired with 44. For each, th
 | 39 | live; language, symbols | django 16.29 -> 13.93; native_get 229.2 M -> 12.5 M | `FactForm::NodeTable` and `NodeColumn`: the tree relations are read in place as columns, not filled (`reader_run/packet.rs:205`) |
 | 44 | live; languages/python, language | fact layer django 0.763 -> 0.293 CPU-s; django 32.46 -> 28.08 | `FactForm::Filled` with `FilledKey`: facts written by the language as columns of a catalog relation |
 | 45 | live; languages/python | 19.93 -> 15.00 CPU-s; peak 1,118 -> 946 MiB | nothing here: rule text over the catalog's relations; the catalog does not force a whole-file form |
+| 56 (**RECHECK 29 Nov: F1**) | live; languages/python, domain/relations | c57 -> c62 on one binary: dagster 15.17 -> 13.21, django 6.80 -> 6.34 total CPU-s (the gain is c57 -> c61: dagster 12.48); suppression dagster 2.651 -> 0.680 | the catalog relations the rewritten rule text reads, `token_link` and `annotation_evaluation` (their items, `columns`, `FactForm::Filled`), declared here once and filled by the language; nothing of the rule text is here (L2), and no catalog line forces a whole-file form, so a rule's first step stays the cheap test it is written with (the plan's `Lower::lower`) [row added: perf-gains.tsv names this crate; the sheet had no line for it] |
 
 **[adv] Hot paths through this crate, traced (adversarial review).** The catalog is crossed at run time in four ways;
 each survives the draft:
@@ -636,7 +639,8 @@ IMPORTS: table, tree
 CROSSED: per row
 - **Imports.** Today none (Cargo: `strum` only; Tastemaker line 27 allows no sibling). Drafted: `table` and `tree` (Made 28 Nov: `ChildOrdinal` in `diagnostic_id`), below
   `relations` in the agreed order. The first draft also imported `symbols`; after review B2 nothing here names a
-  symbols type. The Tastemaker allowlist (tip line 27) must list `table` and `tree`.
+  symbols type. The Tastemaker allowlist (tip line 27) must list `table` and `tree`. Dev only: idiomatic-sh-ryo-measure with
+  features ["fixtures"] (its `CountingAllocator`, settlement 4, in tests/allocations.rs) and divan (the bench). [changed: RECHECK 29 Nov: N53, N36]
 - **Layout words in signatures.** Removed from this crate: `FactColumn(pub Vec<u64>)`, `ColumnsView`, `Bits`.
   `FactForm::NodeTable` names the tree (a logical thing every file has), not a layout. `FilledKey`'s doc says "how
   the engine indexes" a relation; its variants are logical (unique, many, whole); the doc wording is decision 2.
@@ -823,3 +827,7 @@ No point here (one line per place: per cell, per row, per element or per token; 
 - swap the catalog: none: per-element
 
 Swappable parts injected through `new`: none.
+
+Bench and allocation test [changed: RECHECK 29 Nov: N36, N53]: `benches/performance.rs` has one bench per method of `Catalog`,
+`Description`, `Terms` and `Cells` (the four unit services by `Default`) at N and 4N; `columns_answer_a_static_slice` runs alone in
+`tests/allocations.rs` under ryo_measure's `CountingAllocator` (settlement 4), a dev-dependency only.

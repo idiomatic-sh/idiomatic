@@ -8,7 +8,7 @@ The file's syntax tree, which this crate also held until 28 Nov, is `domain/tree
 
 
 
-**How it is measured.** It takes no measuring kit: it has no service of its own crossed per file, step, worker or request; its once-per-file work is called by services that hold the kit and place the point at the call. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov]
+**How it is measured.** It takes no measuring kit: it has no service of its own crossed per file, step, worker or request; its once-per-file work is called by services that hold the kit and place the point at the call. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov] Its contract's calls are measured at the store's points (`store.tables.*`, `store.writer.*`, `store.fill.*`), since the store implements them; its bench times its own two values, `Shape` and `WordMap`. [changed: RECHECK 29 Nov: N36: the bench named]
 
 ## The public API
 
@@ -49,7 +49,8 @@ pub trait Tables {
     /// Once per file per crossing, in the worker (today's `World::carry`).
     fn pack(&mut self, table: &Self::Table) -> Self::Packed;
     /// Once per carried block, at the coordinator: File cells through `files`, Symbol cells through `words`.
-    fn renumber(&mut self, packed: Self::Packed, files: &[CellWord], words: &[CellWord]) -> Self::Packed;
+    fn renumber(&mut self, packed: Self::Packed, files: FileRenumbering<'_>, words: WordRenumbering<'_>) -> Self::Packed;
+    // [changed: RECHECK 29 Nov: J3: the two maps are named values (RECONCILE 29 Nov), as api.txt:75; was `&[CellWord]` twice]
     /// The cross-file run's input: the packed pieces in file order, read in place, none copied.
     fn population(&mut self, pieces: &[&Self::Packed]) -> Self::Table;
     /// Once per rule per file: the kept rows, packed (today's `typed` per kept row).

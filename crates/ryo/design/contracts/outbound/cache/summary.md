@@ -65,10 +65,14 @@ pub enum CacheError { Unreadable { .. }, Unwritable { .. } }      // each names 
 ```rust
 // How an edge builds one, once.
 // The factories, at ryo_cache::outbound::cache::factory (TM 28 Nov: no flat factory; only an edge calls them).
-pub fn file(at: CacheLocation) -> impl CachePort;         // CacheLocation { directory, build }
-pub fn memory() -> impl CachePort;
-pub fn discard() -> impl CachePort;
+// Each takes the measuring kit (PROFILING 29 Nov). [changed: RECHECK 29 Nov: J3: was `file(at)`, `memory()`, `discard()`]
+pub fn file<I: Instruments>(at: CacheLocation, instruments: I) -> impl CachePort;   // CacheLocation { directory, build }
+pub fn memory<I: Instruments>(instruments: I) -> impl CachePort;
+pub fn discard<I: Instruments>(instruments: I) -> impl CachePort;
 ```
+
+And the point type every measured place names (USE CASES section of api.txt): `pub enum CachePoint { Keeps, Read, ReadIo,
+ReadDecode, Keep, KeepEncode, KeepIo }`, each with its stable name (`cache.read`, ..). [changed: RECHECK 29 Nov: J3: not shown before]
 
 ## The contract: what it promises
 
@@ -82,7 +86,7 @@ pub fn discard() -> impl CachePort;
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `cache` depends on no Ryo crate and one outside crate (`blake3`); any other import fails to build. Thread-safety (`Send`/`Sync`) is checked too. | every build |
+| Rust compiler and `Cargo.toml` | `cache` depends on one Ryo crate, `measure` (the measuring kit), and one outside crate (`blake3`); any other import fails to build. [changed: RECHECK 29 Nov: J3: was "no Ryo crate"] Thread-safety (`Send`/`Sync`) is checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-cache` and `nu-hex-cache` (inside: `inbound` → `application` → `domain`/`outbound`, never back); `one-cache-one-engine` and `digest-not-stamp-alone`. | pre-commit and CI |
 | Contract tests in the crate | One case table run against `file`, `memory` and `discard`: 4 carried from main, 2 from the perf branch (a damaged store reads empty; a kept record reads back byte for byte), 8 new (another build reads empty, the scope limit drops the oldest, `discard` reads empty, key field boundaries, a truncated record, an atomic keep, an unchanged keep writes nothing, the `Box` form passes all). The SDK's 11 end-to-end cache tests stay. | the crate's tests |
@@ -132,4 +136,4 @@ Applied 28 Nov (reconcile). lint step 2: `Kept::find` -> `ScopeLookup::{Found, M
 
 Applied 28 Nov (domain reconcile): no rename reaches it; `src/domain/records/` is a concept with interface `Records` (nu-hex 0.4.0).
 
-**Full detail for a builder:** `sheet.md` (634 lines) and `api.txt` (131 lines, 50 of them public). You don't need them to decide. [changed: REVIEW 29 Nov: J3: was 555 and 111]
+**Full detail for a builder:** `sheet.md` (662 lines; RECHECK 29 Nov: J3: was 634) and `api.txt` (153 lines, 64 of them public). You don't need them to decide. [changed: RECHECK 29 Nov: J3: was 131 and 50, before the PROFILING lines] [changed: REVIEW 29 Nov: J3: was 555 and 111]

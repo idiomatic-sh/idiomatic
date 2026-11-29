@@ -31,11 +31,16 @@ SHEET: build/ports/stage2/contracts/domain/plan/{sheet.md, api.txt, moves.tsv, t
               Bound.slots -> lower/step_nodes/value.rs (StepNodes); shared.rs 1-41, 64-84 are execute's (the binding at open)   rewritten
    LEFT BEHIND finish_plans/types.rs 145-159 (UnplannedReason); lower.rs 56-73 (ReadPack, Producer, Observation); plan_lowering module files. The 18 older-lowering modules themselves are
                domain/ryoql's left-behind rows; FinishStep and the argument types are domain/operators'.
-2. BUILD TO api.txt (123 listing lines above NO LONGER PUBLIC: 115 USE CASES, 0 PORTS, 8 FACTORIES; counted as the non-comment,
-   non-empty lines before `# NO LONGER PUBLIC`, 114 `pub` and 9 `impl` lines; REVIEW 29 Nov: recounted). The built crate's generated listing must equal it.
-   Files exactly as sheet 5t "Files": lower/ (public: Lower, LowerService<E: LowerEnv> with Compare, Catalog, Operators), and the
-   crate-private concepts expansion/, typing/, passes/, kind_check/, partition/; lower/step_nodes/ (StepNodes, a value); fixtures.rs
-   under `fixtures`. Lower::lower runs, for each pack of the request alone, expansion, typing, passes (with `Observed` rules' emits
+2. BUILD TO api.txt (152 listing lines above NO LONGER PUBLIC: 135 USE CASES, 0 PORTS, 17 FACTORIES; counted as the non-comment,
+   non-empty lines before `# NO LONGER PUBLIC`, 139 `pub` and 13 `impl` lines; RECHECK 29 Nov: I4: recounted after PROFILING 29 Nov
+   added `Passes`, `Partition`, their services, `Steps`, `PartitionedRule`, `PlanPoint` and the kit, was 123: 115, 0, 8; 114 and 9). The built crate's generated listing must equal it.
+   Files exactly as sheet 5t "Files": lower/ (public: Lower, LowerService<E: LowerEnv> with Compare, Catalog, Operators, Passes,
+   Partition, Instruments), passes/ (public: Passes, PassesService<I>) and partition/ (public: Partition, PartitionService<I>, the
+   value partitioned_rule/), the crate-private concepts expansion/ (its value steps/ public, private fields), typing/, kind_check/;
+   lower/step_nodes/ (StepNodes, a value); fixtures.rs under `fixtures`. LowerService builds no PassesService and no
+   PartitionService: both come in through `new`.  [changed: RECHECK 29 Nov: C1, N52: was "LowerService<E: LowerEnv> with Compare,
+   Catalog, Operators, and the crate-private concepts expansion/, typing/, passes/, kind_check/, partition/": the passes and the cut
+   are injected (api.txt:162-167, 189-205; profiling-beads/7-plan.md)] Lower::lower runs, for each pack of the request alone, expansion, typing, passes (with `Observed` rules' emits
    left out of the marks, as the retain at lower.rs:218), then splits each emitting rule's plan (a pack of several emitting rules: the
    steps its emit reaches, renumbered from 0 in step order through SharedSteps, lower.rs:175-204; a pack of one: the whole plan,
    lower.rs:207-249), then the kind check and the partition per rule over its own steps; literals interned across the packs through
@@ -47,7 +52,10 @@ SHEET: build/ports/stage2/contracts/domain/plan/{sheet.md, api.txt, moves.tsv, t
 3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-symbols, idiomatic-sh-ryo-relations, idiomatic-sh-ryo-operators,  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
    idiomatic-sh-ryo-ryoql. Outside: rustc-hash, hashbrown, thiserror. Not language, matching, values, executor. Feature `fixtures`.
    Needs from operators (its work order): OperatorCall::inputs and their renumbering (finish_plans/service.rs 1-94), OperatorCatalog::shape.
-4. TESTS (tests.tsv, 94 rows: 4 carried, 37 restated, 53 new; REVIEW 29 Nov: recounted, + logical_merges_equal_steps,
+4. TESTS (tests.tsv, 98 rows: 4 carried, 37 restated, 57 new; RECHECK 29 Nov: I3, C7: + plan_enters_every_point (N42),
+   lower_enters_its_points, passes_that_mark_nothing_keep_findings, fixture_partition_is_carried (the two injected seams driven
+   by fixtures, profiling-beads/7-plan.md "Done when"); lower_through_fakes builds the service with all six collaborators; was
+   94 rows, 53 new. REVIEW 29 Nov: recounted, + logical_merges_equal_steps,
    lower_through_fakes (the service driven through test fakes of Compare, Catalog and OperatorCatalog, C7), step_nodes_answer_slots;
    one_pack_plan is split_per_query, lower_once_per_load is lower_once_per_pack (M9). The first count, 75 rows): 4 carried (axes, counts, semijoins, joins), 24 restated (vocabulary test, typecheck's 3 success rows
    against judge, main's 20 kind rows, main's 6 cut + 2 planning rows, the 19 case files holding the older lowering's 85 rows:
@@ -91,7 +99,7 @@ SHEET: build/ports/stage2/contracts/domain/plan/{sheet.md, api.txt, moves.tsv, t
    cd /tmp && rm -rf ryo_plan_oracle && mkdir ryo_plan_oracle && cd - && cp C/../validate-oracle/oracle-span.tsv /tmp/ryo_plan_oracle/oracle-old.tsv && sed 's/ryo_sdk::/ryo::/g' C/../validate-oracle/zz_validate_oracle.rs > crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs && ORACLE_OUT=/tmp/ryo_plan_oracle/oracle-new.tsv cargo test -p idiomatic-sh-ryo-sdk --test zz_validate_oracle dump; rm crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs; cd /tmp/ryo_plan_oracle && python3 C/../validate-oracle/classify.py    prints `same` for every row but at most 707 `(a) computed -> keeper/other refusal` (decision A's 694 mutant + 13 plan rows) and the 20 `unplanned query` rows of validate decision 2 (design-ryoql-lowering.md section 3); the harness file is removed  [changed: REVIEW 29 Nov: I4: was "python3 C/../validate-oracle/classify.py over the regenerated oracle"]
    tm check crates/ryo    passes the section 6 entries with no new violation
    cd /workspaces/ryo-poc-evidence/next/build && for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 one-engine/scripts/price-root-split.py "$PRICE_COMPARE_TAG" || echo "BREACH $p"; done   prints no BREACH line: CRATE ryo_plan (where at least 1% of build 139's total) and TOTAL within +0.2% (gate-nocopy.md G1; run by the integrator after price-line-run.py wrote the tag)  [changed: REVIEW 29 Nov: I1, I4: was "gate-nocopy.md G1 (ryo_plan row), G2 print PASS; ..."]
-   for r in 1 2 3; do bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh gate<rev>r$r "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=<images>@<rev>"; done   records peak (G2) and start-up for Python, TypeScript and Rust; each cell's median no worse than build 139's x (1 + NF) (gate-outcome.md, NF from nf139); <rev> and <images> are the landing's revision and image folder  [REVIEW 29 Nov: I1, I4]
+   bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD) /workspaces/idiomatic-target/plan-landing-images && for r in 1 2 3; do bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh gate-plan-r$r "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/plan-landing-images@$(git rev-parse HEAD)"; done   records peak (G2) and start-up for Python, TypeScript and Rust; each cell's median no worse than build 139's x (1 + NF) (gate-outcome.md, NF from nf139)  [REVIEW 29 Nov: I1, I4]  [changed: RECHECK 29 Nov: I4: was `gate<rev>r$r` and `new=<images>@<rev>` with the placeholders explained in prose; the images are made first and named by value]
 8. DO NOT: add a public item that is not in api.txt; keep a second lowering or a judge-only path; share steps across packs in `lower`, or merge
    split plans anywhere but `logical` (M9; REVIEW 29 Nov: was "merge plans per reader or per worker");
    compute the cut from a run (exec.schema) instead of OperatorCatalog::shape; add a per-call read to operators for the cut; change a
@@ -104,7 +112,7 @@ SHEET: build/ports/stage2/contracts/domain/plan/{sheet.md, api.txt, moves.tsv, t
       A column's use, asked per step and column: none: per-element
       One word against the vocabularies: none: per-element
       One step appended to the merged program: none: per-element
-   SWAPPABLE PARTS: The marking passes (semijoins, counts, axes with pushdown) -> trait `ryo_plan::passes::interface::Passes` (was `pub(crate)`, sheet.md:563); `PassesService::new(I)` is build; The cut: each rule's file and cross-file split, crossings, slice -> trait `ryo_plan::partition::interface::Partition` (was `pub(crate)`, sheet.md:567); `PartitionService::new(I)`
+   SWAPPABLE PARTS: The marking passes (semijoins, counts, axes with pushdown) -> trait `ryo_plan::passes::interface::Passes` (was `pub(crate)`), through `LowerEnv::Passes`; `PassesService::new(I)` is build 139's passes; The cut: each rule's file and cross-file split, crossings, slice -> trait `ryo_plan::partition::interface::Partition` (was `pub(crate)`), through `LowerEnv::Partition`; `PartitionService::new(I)` is build 139's cut  [changed: RECHECK 29 Nov: N52: both entries were cut short ("is build;", and nothing after `PartitionService::new(I)`); completed from profiling-beads/7-plan.md]
    OWNS: P38
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `lower/*`, `passes/*`, `partition/*`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE: none (no per-step point)

@@ -32,21 +32,24 @@ Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY c
 
 ```rust
 // DI 28 Nov: the table's factory contract; the edge injects `Stores` at `new` into scan and cross-file, which open stores.
-impl StoreFactory for Stores {   // Stores: Send + Sync + Clone; a clone shares the one run budget
-    type Store = Store;
-    fn worker(&self, share: WorkerShare) -> Store;            // once per job per worker, on its thread: its share of the pool
+// RECHECK 29 Nov: J3: every store type carries the measuring kit `I` (PROFILING 29 Nov); `write_filled` and the named
+// renumbering maps added; was `Stores`, `Store`, .. without `<I>` and `renumber(.., &[CellWord], &[CellWord])`.
+impl<I: Instruments> StoreFactory for Stores<I> {   // Stores: Send + Sync + Clone; a clone shares the one run budget
+    type Store = Store<I>;
+    fn worker(&self, share: WorkerShare) -> Store<I>;         // once per job per worker, on its thread: its share of the pool
 }
 // A worker's memory pool for tables. Dropping it gives the share back. Not Send.
-impl Tables for Store {  // Table = WorkerTable, Reader = WorkerReader, Prepared = PreparedShape, Writer = WorkerWriter,
-                         // Packed = PackedTable, Answers = AnswerRows
+impl<I: Instruments> Tables for Store<I> {  // Table = WorkerTable<I>, Reader = WorkerReader<'t, I>, Prepared = PreparedShape,
+                         // Writer = WorkerWriter<I>, Packed = PackedTable, Answers = AnswerRows
     fn prepare(&mut self, shape: &Shape) -> PreparedShape;                       // once per step: the shared shape
     fn write(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter;   // once per table: columns from the pool
     fn write_retained(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter; // a table kept past its step: exact room, not pooled
+    fn write_filled(&mut self, shape: &PreparedShape, room: RowCount, words: &WordMap) -> WorkerWriter; // a filled table; the file's word map for the lent column's translation
     fn read<'t>(&self, table: &'t WorkerTable) -> WorkerReader<'t>;              // any time, even per cell: a pointer copy
     fn distinct(&mut self, table: WorkerTable) -> WorkerTable;                   // once per table: repeated rows dropped
     fn release(&mut self, table: WorkerTable);                                   // once per table: columns back to the pool
     fn pack(&mut self, table: &WorkerTable) -> PackedTable;                      // once per file per crossing, in the worker
-    fn renumber(&mut self, packed: PackedTable, files: &[CellWord], words: &[CellWord]) -> PackedTable; // once per block, at the coordinator
+    fn renumber(&mut self, packed: PackedTable, files: FileRenumbering<'_>, words: WordRenumbering<'_>) -> PackedTable; // once per block, at the coordinator
     fn population(&mut self, pieces: &[&PackedTable]) -> WorkerTable;            // the cross-file pieces read as one table
     fn answers(&mut self, located: &WorkerTable) -> AnswerRows;                  // once per rule per file: the packed answer rows
 }
@@ -60,8 +63,11 @@ impl TableFill for WorkerWriter { fn take(&mut self) -> Vec<CellWord>; fn column
 ### FACTORIES (not a contract)
 
 ```rust
-impl Stores { pub fn new() -> Stores; }   // once per run, by the SDK and the command line only
+impl<I: Instruments> Stores<I> { pub fn new(instruments: I) -> Stores<I>; }   // once per run, by the SDK and the command line only (RECHECK 29 Nov: J3: was `new()`)
 ```
+
+The point type (USE CASES section of api.txt): `pub enum StorePoint` with 22 variants (`FactoryWorker`, `TablesPrepare`, ..),
+each with its stable name (`store.tables.prepare`, ..). [changed: RECHECK 29 Nov: J3: not shown before]
 
 A `WorkerTable` and everything made from it stay on the worker that made them; only `Stores`, `PackedTable` and
 `AnswerRows` cross threads.
@@ -83,9 +89,9 @@ A `WorkerTable` and everything made from it stay on the worker that made them; o
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `store` may depend on exactly 1 crate (`table`; DI 28 Nov: `scheduler` goes) plus `rustc-hash`; any other import fails to build. Which types may cross threads is checked too. | every build |
+| Rust compiler and `Cargo.toml` | `store` may depend on exactly 2 crates (`table`, and `measure` for the kit; DI 28 Nov: `scheduler` goes; RECHECK 29 Nov: J3: was "exactly 1 crate") plus `rustc-hash`; any other import fails to build. Which types may cross threads is checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
-| Tastemaker rules | `crate-store`, `nu-hex-store` and the allowlist (`idiomatic-sh-ryo-table` only); `no-cell-copies` exempts this crate, which owns the cells; `test-only-features` keeps `crossings` out of release. | pre-commit and CI |
+| Tastemaker rules | `crate-store`, `nu-hex-store` and the allowlist (`idiomatic-sh-ryo-table` only); `no-cell-copies` exempts this crate, which owns the cells; `test-only-features` keeps the measure fixtures out of release (the `crossings` feature is gone, PROFILING 29 Nov settlement 5; RECHECK 29 Nov: J3). | pre-commit and CI |
 | Contract tests in the crate | The store contract test every store adapter runs: rows read back, a released table is gone, a new file sees nothing of the last, a steady file loop allocates nothing. Plus main's 4 room and 7 pool rows, lent and owned columns answer alike. New: the per-worker share, free readers, a packing round trip, which types are `Send`, the layout unreachable. | `cargo test` |
 | The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md); instructions in this crate no more than 0.2% worse. Packed answers (peak 1,845 -> 1,510 MiB), the per-worker share (peaks 7 to 10% lower) and the pools (allocations 67 to 73% fewer) must hold. | once, at the end of the build |
 
@@ -132,4 +138,4 @@ Applied 28 Nov (the split): the tree section left for `domain/tree`; the languag
 
 Applied 28 Nov (domain reconcile): `impl ryo_table::Tables for Store`; `src/domain/tables/` implements table's contract (V66), its values in `tables/<name>/value.rs` (nu-hex 0.4.0, sheet 5u).
 
-**Full detail for a builder:** `sheet.md` and `api.txt` (65 public lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` and `api.txt` (96 public lines; RECHECK 29 Nov: J3: was 65). You don't need them to decide.

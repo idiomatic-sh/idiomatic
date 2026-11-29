@@ -1293,7 +1293,7 @@ crates/ryo/crates/core/LICENSE	inbound/lint	path-only
 crates/ryo/crates/core/README.md	inbound/lint	left-behind
 crates/ryo/crates/core/benches/performance.rs	outbound/scheduler	rewritten
 crates/ryo/crates/core/benches/performance/corpus/bench.rs	outbound/corpus	rewritten
-crates/ryo/crates/core/benches/performance/scheduler/bench.rs	outbound/scheduler	path-only
+crates/ryo/crates/core/benches/performance/scheduler/bench.rs	outbound/scheduler	rewritten
 crates/ryo/crates/core/src/application.rs	inbound/lint	left-behind
 crates/ryo/crates/core/src/application/metadata.rs	inbound/describe	left-behind
 crates/ryo/crates/core/src/application/metadata/service.rs	inbound/describe	left-behind
@@ -2455,7 +2455,7 @@ crates/ryo/crates/sdk/Cargo.toml	edges/sdk	rewritten
 crates/ryo/crates/sdk/LICENSE	edges/sdk	path-only
 crates/ryo/crates/sdk/README.md	edges/sdk	path-only
 crates/ryo/crates/sdk/api.txt	edges/sdk	rewritten
-crates/ryo/crates/sdk/benches/performance.rs	edges/sdk	left-behind
+crates/ryo/crates/sdk/benches/performance.rs	edges/sdk	rewritten
 crates/ryo/crates/sdk/src/cases.rs	edges/sdk	left-behind
 crates/ryo/crates/sdk/src/domain.rs	edges/sdk	left-behind
 crates/ryo/crates/sdk/src/domain/capacity.rs	edges/sdk	left-behind

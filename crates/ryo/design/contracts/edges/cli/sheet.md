@@ -544,7 +544,8 @@ active worker count as the `WorkerShare` (store review S3; lint's `LintPorts.wor
 
 ## 9. Checks
 
-IMPORTS: lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators, tree, screen, execute, project, relations, table, languages, measure (describe dropped 29 Nov, owner: "crate? delete both."; measure: the edge composes `MeterOff` in the product and gate images and `MeterClock` in the metered images)
+IMPORTS: lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators, tree, screen, execute, project, relations, table, languages, measure (describe dropped 29 Nov, owner: "crate? delete both."; measure: the edge composes `ryo_scheduler::GateKit` for every build and has no metered build by settlement 6)
+[changed: RECHECK 29 Nov: N57, N58: the line above said the edge composes `MeterOff` and `MeterClock`, the withdrawn meter design's names]
 [changed: PROFILING 29 Nov: IMPORTS + measure: the edge composes the meter every service takes through `new` (domain/measure)]
 CROSSED: per request
 

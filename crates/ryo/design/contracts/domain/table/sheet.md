@@ -10,7 +10,7 @@ Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch
 Read-only: `git show <rev>:<path>`. No checkout. Quotes are `@rev:path:line`.
 
 ## 1. Owns
-What a table is, in logical words only: its columns, their kinds, its rows, and its cells.
+What a table is, in logical words only: its columns, their kinds, its rows, its cells. [changed: RECHECK 29 Nov: H1: one thing, without "and"; was "its rows, and its cells"]
 (One thing. It does not own how cells are laid out; that is the store's job. It does not own a file's syntax tree:
 that is `domain/tree`, Made 28 Nov.)
 
@@ -82,7 +82,7 @@ pub trait Tables {                                                     @new (DOM
     fn distinct(&mut self, table: Self::Table) -> Self::Table;                    // ADV: rows as a set, per set
     fn release(&mut self, table: Self::Table);
     fn pack(&mut self, table: &Self::Table) -> Self::Packed;                     // MOVE: `World::carry` (M3)
-    fn renumber(&mut self, packed: Self::Packed, files: &[CellWord], words: &[CellWord]) -> Self::Packed; // MOVE: `CarriedBlock::receive` (M4)
+    fn renumber(&mut self, packed: Self::Packed, files: FileRenumbering<'_>, words: WordRenumbering<'_>) -> Self::Packed; // MOVE: `CarriedBlock::receive` (M4); RECONCILE 29 Nov: the two maps named (RECHECK 29 Nov: J3: the block said `&[CellWord]`)
     fn population(&mut self, pieces: &[&Self::Packed]) -> Self::Table;           // PICKS: dataflow D2, `Population` (M5)
     fn answers(&mut self, table: &Self::Table) -> Self::Answers;                 // MOVE: `typed` per kept row (M1)
 }
@@ -393,15 +393,17 @@ crates/domain/idiomatic-sh-ryo-table/src/
     ├── word_map/
     │   ├── value.rs           WordMap: `new`, `own` (the maps build 139's packet makes once per file, packet.rs:104-120)
     │   └── value_test.rs      a map made from base and own words answers each word's run number
-    ├── fixtures.rs            `pub mod contract; pub mod allocations; pub mod crossings; pub mod store;` only
+    ├── fixtures.rs            `pub mod contract; pub mod crossings; pub mod store;` only
     └── fixtures/
         ├── contract.rs        the cases every store runs (sections 6d, 6e; tests.tsv rows naming contract.rs)
-        ├── allocations.rs     CountingAllocator, AllocationCount (section 6e)
         ├── crossings.rs       Crossings, the spike C counters renamed (section 6e)
         └── store.rs           CountingStore: the one fixture store, one `Vec<CellWord>` per column, implements `Tables` and `StoreFactory`
 ```
 Outside src: the crate's tests folder holds the allocations binary (moves.tsv row 30; tests.tsv), which declares
-`CountingAllocator` and runs every case of both contract case files over `CountingStore`.
+`ryo_measure::fixtures::allocation::service::CountingAllocator` (the one counting allocator, settlement 4; a dev-dependency) and
+runs every case of both contract case files over `CountingStore`; `benches/performance.rs` is the crate's bench (moves.tsv row 34;
+brief item 9). [changed: RECHECK 29 Nov: N53, N36: `fixtures/allocations.rs` gone (a second counting allocator beside ryo_measure's);
+the bench added]
 [changed: REVIEW 29 Nov: D2, D3: the tree now equals moves.tsv: `store_factory/` is a contract concept and so has `fixtures.rs` +
 `fixtures/contract.rs` (tm-entries.md `domain-table` lists it in `contracts`; `concept@0.2.0` `is-contract` requires both); the three
 fixture files moves.tsv rows 33-35 make are listed; `fixtures.rs` holds `mod` lines only, so the reference store and `CountingStore`
@@ -546,11 +548,12 @@ actually be implemented like that". The compiler holds the shapes (api.txt heade
 cannot see: whether a read allocates, and whether a clone copies cells. They sit in `fixtures/contract.rs`, so every store
 runs them: the real store (outbound/store) and the fixture store below.
 
-This crate's `fixtures` feature (test-only; tm-entries.md 6c `test-only-features`) gives three things, each defined once:
-- `src/tables/fixtures/allocations.rs`: `CountingAllocator`, a `GlobalAlloc` over `std::alloc::System` that counts every `alloc`,
-  `alloc_zeroed` and `realloc` in one atomic, and `AllocationCount` with `during(|| ..)`. A test binary declares
-  `#[global_allocator] static A: CountingAllocator = CountingAllocator;` and holds one `#[test]`, so no other test's
-  allocations are counted.
+This crate's `fixtures` feature (test-only; tm-entries.md 6c `test-only-features`) gives two things, each defined once; the
+allocation counter is not one of them [changed: RECHECK 29 Nov: N53: was three, with `src/tables/fixtures/allocations.rs`
+(`CountingAllocator`, `AllocationCount::during`), a second counting allocator beside ryo_measure's]:
+- the counter is `ryo_measure::fixtures::allocation::service::CountingAllocator` (settlement 4; profiling.md M6), a
+  dev-dependency (idiomatic-sh-ryo-measure with features ["fixtures"]). The test binary declares it as its
+  `#[global_allocator]` and holds one test, so no other test's allocations are counted.
 - `src/tables/fixtures/crossings.rs`: `Crossings`, the table spike C's counter set under its own names (spike-c.md `CROSSED` lines).
   Set-level: `read`, `write`, `write_retained`, `prepare`, `distinct`, `release`, `pack`, `renumber`, `population`, `answers`,
   `gather`, `finish`, `row`, `column`, `append`, `matching`, `fact_read`. Per cell: `owned_cell`, `fact_cell`, `owned_at`, `fact_at`.
@@ -580,7 +583,7 @@ Tests a work order copies into `tests.tsv` (columns: source_rev, source_path, te
 -	-	crossings_count_each_call_once	crates/domain/idiomatic-sh-ryo-table/src/tables/fixtures/contract.rs	new
 -	-	contract_cases_on_the_fixture_store	crates/domain/idiomatic-sh-ryo-table/tests/allocations.rs	new
 ```
-The last row is the binary that declares `CountingAllocator` and runs every case above over `CountingStore`. The store runs
+The last row is the binary that declares ryo_measure's `CountingAllocator` and runs every case above over `CountingStore`. The store runs
 the same cases over `Stores` (store sheet section 6).
 
 [changed: REVIEW 29 Nov: F3, I3: the calls MOVE 29 Nov added get cases of their own, and the second contract concept gets its case;
@@ -850,3 +853,8 @@ No point here (one line per place: per cell, per row, per element or per token; 
 - `WordMap::own` (one file word): none: per-token
 
 Swappable parts injected through `new`: swap the store as a whole (columnar, packed).
+
+Bench and allocation counter [changed: RECHECK 29 Nov: N35, N36, N53]: `benches/performance.rs` (moves.tsv row 34) times the
+crate's own code, `shape/from`, `shape/columns`, `word_map/new`, `word_map/own`, at N and 4N; the contract's calls are timed by
+the store's bench through `Stores`. The allocation binary counts through `ryo_measure::fixtures::allocation::service::CountingAllocator`
+(settlement 4), a dev-dependency; `[dependencies]` stays empty.

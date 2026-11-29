@@ -13,7 +13,7 @@ plus three more homes: core (`LanguagePort`, `LanguageConnection`), the SDK (`La
 
 
 
-**How it is measured.** Its services take the measuring kit through `new` (`factory::linked`) and call it at 22 named points (`language.vocabulary`, `language.open`, `language.walk`, `language.walk.syntax`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+**How it is measured.** Its services take the measuring kit through `new` (`factory::linked`, `NumberedWalk::new`, `LinkedProject::new`; RECHECK 29 Nov: J3) and call it at 22 named points (`language.vocabulary`, `language.open`, `language.walk`, `language.walk.syntax`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
 
 ## The public API
 
@@ -45,7 +45,7 @@ pub trait ProjectUseCase: Send + Sync {
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<Self::Derived>, ProjectError>;
 }
 // What the engine holds: one value per linked language, made only by `link!`; a list of them (`Languages`) becomes the
-// `LanguagePort` through its one adapter: `ryo_language::outbound::language::factory::linked(languages) -> impl LanguagePort`.
+// `LanguagePort` through its one adapter: `ryo_language::outbound::language::factory::linked(languages, instruments) -> impl LanguagePort` (RECHECK 29 Nov: J3: the kit added).
 pub struct LanguageConnection { .. }   // name(), build(), walk() -> &dyn WalkEngine, project() -> &dyn ProjectEngine
 // What the engine calls: the erased twin of the walk.
 pub trait WalkEngine: Send + Sync {
@@ -213,6 +213,15 @@ pub trait Connection {   // REVIEW 29 Nov: was four free functions; the nine and
 }
 ```
 
+```rust
+// PROFILING 29 Nov (RECHECK 29 Nov: J3: not shown before): the constructors that take the measuring kit, and the point type.
+pub fn outbound::language::factory::linked<I: Instruments>(languages: Languages, instruments: I) -> impl LanguagePort;
+impl<W: WalkUseCase, I: Instruments> NumberedWalk<W, I> { pub fn new(walk: W, instruments: I) -> Self; }    // a WalkEngine
+impl<P: ProjectUseCase, I: Instruments> LinkedProject<P, I> { pub fn new(project: P, instruments: I) -> Self; } // the one ProjectEngine
+pub use ryo_measure::{Instruments, Kit, AllOff};   // so the nine import this crate alone
+pub enum LanguagePoint { Vocabulary, Open, Walk, .., Fill(Relation), Projection(Relation), .., ProjectSpread }  // 22 points
+```
+
 Private now: 1 item leaves the public surface. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
 
 `impl Rows<Row>` is generic, not `dyn`, so a row costs no indirect call. Also public, unchanged: the author library
@@ -276,4 +285,4 @@ Applied 28 Nov (reconcile). lint L6: `coverage` (`Absent(_)` absent, `Absent(Not
 
 Applied 28 Nov (domain reconcile): `pub use ryo_symbols::{Intern, Lookup}`, `pub use ryo_relations::{Catalog, CatalogService, Cells, CellsService, Terms, TermsService}`; `connection/` (`Connection`) and the author-library modules take the concept shape (nu-hex 0.4.0).
 
-**Full detail for a builder:** `sheet.md` (804 lines) and `api.txt` (856 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` (858 lines) and `api.txt` (1031 lines; RECHECK 29 Nov: J3: was 804 and 856). You don't need them to decide.

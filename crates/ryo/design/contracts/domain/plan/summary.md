@@ -76,24 +76,37 @@ pub enum PlanError { MissingEmit, UnknownKind(UnknownKind), Unplanned(PlanLoweri
 ```rust
 // src/lower/service.rs. How an edge builds it, once; the collaborators one environment (form B), never `dyn`.
 pub struct LowerService<E>;                                                    // REVIEW 29 Nov: J3, was <C, R, O>
-impl<E: LowerEnv> LowerService<E> { pub fn new(compare: E::Compare, catalog: E::Catalog, operators: E::Operators) -> Self; }
+impl<E: LowerEnv> LowerService<E> { pub fn new(compare: E::Compare, catalog: E::Catalog, operators: E::Operators,
+    passes: E::Passes, partition: E::Partition, instruments: E::Instruments) -> Self; }
 impl<E: LowerEnv> Lower for LowerService<E> {}
 pub trait LowerEnv: Send + Sync {
     type Compare: ryo_operators::Compare + Send + Sync;
     type Catalog: ryo_relations::Catalog + Send + Sync;
     type Operators: ryo_operators::OperatorCatalog + Send + Sync;
+    type Passes: Passes;              // the marking passes, swappable (build 139's: PassesService)
+    type Partition: Partition;        // the cut, swappable (build 139's: PartitionService)
+    type Instruments: ryo_measure::Instruments;
 }
+// The two seams, crossed per pack and per rule at load; their services take the kit.
+pub trait Passes: Send + Sync { fn mark(&self, steps: &mut Steps); }
+pub trait Partition: Send + Sync { fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule; }
+pub struct PassesService<I>;    impl<I: Instruments> PassesService<I> { pub fn new(instruments: I) -> Self; }
+pub struct PartitionService<I>; impl<I: Instruments> PartitionService<I> { pub fn new(instruments: I) -> Self; }
+// The points (lower/types.rs): PlanPoint, 12 variants (`plan.lower` ..), From<PlanPoint> for PointName.
 ```
+[changed: RECHECK 29 Nov: J3: the factories showed `new(compare, catalog, operators)`; the listing injects the passes, the cut and
+the kit (api.txt:162-205)]
 
 Why `Refused(CheckError)`: a refusal that needs an input's columns is decided in plan, by the private `typing` concept,
 and answered as ryoql's own located `CheckError` (built by `From<LocatedFault> for CheckError`), so validate and
 `query run` print the same bytes as today through ryoql's `RefusedQuery`.
 
-The private five, each `pub(crate) trait` + service, crossed once per load per rule or per step: `Expansion` (numbered,
+The private three, each `pub(crate) trait` + service, crossed once per load per rule or per step: `Expansion` (numbered,
 hash-consed steps; argument reading with its faults; each fragment's source frame), `Typing` (each step's typed
-columns, once, beside the step), `Passes` (pushdown and axis marks), `KindCheck` (each rule's first unknown kind word),
-`Partition` (each rule's cut and slice). Why: one responsibility each of the one lowering; each tested from a hand-built
-`Steps`.
+columns, once, beside the step), `KindCheck` (each rule's first unknown kind word). `Passes` (semijoins, counts, axes with
+pushdown) and `Partition` (each rule's cut and slice) are public and injected (above), so an edge or a test can swap them.
+Why: one responsibility each of the one lowering; each tested from a hand-built `Steps`. [changed: RECHECK 29 Nov: J3: was
+"The private five", with `Passes` and `Partition` crate-private]
 
 ## The contract: what it promises
 

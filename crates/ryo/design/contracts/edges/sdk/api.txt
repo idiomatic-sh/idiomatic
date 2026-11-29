@@ -11,6 +11,7 @@
 # COUNT (REVIEW 29 Nov, counted by script: lines starting `pub`, `impl` or `#[non_exhaustive]` between USE CASES and NO LONGER PUBLIC):
 # 116 public lines = 95 re-exports + 21 of the SDK's own (Linter, new, lint, Debug; Cache and its 2 variants; WorkerPool, From<Workers>,
 # over; Workers; query::run, query::validate; RunError and its 7 variants). 0 PORTS, 0 FACTORIES. The COUNT lines below are history.
+# [changed: RECHECK 29 Nov: J3: now 117 public lines = 95 re-exports + 22 of the SDK's own: `Linter::instrumented` (PROFILING 29 Nov) was not counted]
 # It does NOT lint, validate, parse, keep, list files or schedule: each is the crate it composes.
 # DROPPED 29 Nov (owner, bead ryo-fmx3.1.13.23.4.131: "crate? delete both."): `query::describe`, `operator::{list, describe}`,
 # `relation::{list, describe}`, the `ryo::operator` and `ryo::relation` resources and every type only they reached (39 lines,
@@ -214,7 +215,12 @@ pub use ryo::query::ValidateRequest = ryo_validate::ValidateRequest  [changed: t
 # PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166; profiling.md section 1): the composition makes one kit, `Kit::all_off()` in the product and
 #   gate images and the real tools of tools/profile_tools in the metered images, hands a clone to every service's `new`, and after the
 #   round's lines prints the kit's METER rows: it CALLS `ryo_measure::instruments::interface::Instruments` (`lines`).
-# ryo_store::{Stores, Store}: `Stores::new()`, handed to the scan's and the cross-file's `new` (DI 28 Nov: the `StoreFactory`; no `worker` call here)                                   outbound/store
+#   [changed: RECHECK 29 Nov: N52, J3: the lines above are the morning's; as listed (`Linter::new` composes `ryo_scheduler::GateKit`,
+#   `Linter::instrumented` takes the caller's kit, `print_measurement` is lint's no-argument re-export), the SDK CALLS `Instruments::enter`
+#   and `leave` at its two private points (`sdk.linter.new`, `sdk.linter.lint`) and never `lines`: the metered image that built the real
+#   kit writes its METER rows]
+# ryo_store::{Stores, Store}: `Stores::new(kit.clone())`, handed to the scan's and the cross-file's `new` (DI 28 Nov: the `StoreFactory`; no `worker` call here)                                   outbound/store
+#   [changed: RECHECK 29 Nov: K1, J3: was `Stores::new()`; the store's factory takes the kit since PROFILING 29 Nov (outbound/store api.txt:160)]
 # ryo_scheduler::{SchedulerPort, outbound::scheduler::factory::rayon, WorkerCount, WorkersAsked}
 # ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase                     outbound/scheduler (`From<Workers>` calls it)
 #   [changed: REVIEW 29 Nov: K1: scheduler's REVIEW 29 Nov (A2) made the free `workers_to_start` a use case: `From<Workers>` is
@@ -223,7 +229,7 @@ pub use ryo::query::ValidateRequest = ryo_validate::ValidateRequest  [changed: t
 #                                                                                                             outbound/scheduler (held as `Arc<dyn SchedulerPort>`)
 
 # NO LONGER PUBLIC
-pub fn ryo::linter::Linter::ledger(&self, &std::path::Path) -> Result<(), std::io::Error>  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; no ledger file (the metered images print METER lines instead, edges/measure); was tagged [new: PICKS 29 Nov: pick 7: profile lines returned by lint; the SDK writes them (operators 5.9): build 139's `operators::configure(path)` at the edge: creates the ledger file and opens operators' in-memory ledger (`Profile::open`); every later `lint` round writes its lines there; the STEP-COSTS split reads the file as before]
+pub fn ryo::linter::Linter::ledger(&self, &std::path::Path) -> Result<(), std::io::Error>  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the injected kit's points in each crate (domain/measure; the clock's and the counts' METER rows), the rest out of process by crate; no ledger file (the metered images print METER lines instead, through `print_measurement`) [changed: RECHECK 29 Nov: N58: was "from the edge's `Timed<T>` around the injected collaborators (edges/measure)", the withdrawn design A]; was tagged [new: PICKS 29 Nov: pick 7: profile lines returned by lint; the SDK writes them (operators 5.9): build 139's `operators::configure(path)` at the edge: creates the ledger file and opens operators' in-memory ledger (`Profile::open`); every later `lint` round writes its lines there; the STEP-COSTS split reads the file as before]
 pub use ryo::languages::ElementSets  -- PICKS 29 Nov: DECISIONS.md domain/tree 6 accepted (owner: sure.): carried private in domain/tree beside `KindSet`; no SDK user reads it (the tip's sdk api.txt:88)
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 # DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the describe capability goes, these lines with it:

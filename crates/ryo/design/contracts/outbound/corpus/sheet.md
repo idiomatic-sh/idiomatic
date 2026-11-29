@@ -435,13 +435,13 @@ rows V13, V26, V41, V63, V64, V67 (corpus' part) and V75 FIXED.
 - `src/lib.rs`: `pub mod outbound; #[cfg(test)] mod cases;` and the flat re-exports of the types, the errors and `FileBytes`; `src/cases.rs` (the case harness). [changed: FIXES 29 Nov (pick 5's fix applied to corpus): no `inbound` module: the use case's files (`src/inbound.rs`, `src/inbound/use_cases.rs`, `src/inbound/use_cases/corpus.rs`, `.../corpus/interface.rs`, `.../corpus/fixtures.rs`, `.../corpus/fixtures/contract.rs`) become the port's, below]
 - `src/outbound.rs`, `src/outbound/corpus.rs` (`pub mod interface; pub mod types; pub mod errors; pub mod factory; pub mod adapters; #[cfg(any(test, feature = "fixtures"))] pub mod fixtures;`) [changed: FIXES 29 Nov: + `interface`: the port `CorpusPort` sits here, as on main (f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/interface.rs:10); was "no interface: the adapters answer the use case"], `src/outbound/corpus/interface.rs` (`CorpusPort`), `src/outbound/corpus/fixtures.rs` (`pub mod contract; pub mod fake;`), `src/outbound/corpus/fixtures/contract.rs` (`check`: the cases every implementer of the port runs), `src/outbound/corpus/types.rs` (`CorpusEntry`, `CorpusFile`, `CorpusInput`, `CorpusInventory`,
   `CorpusListing`, `ExecutablePermission`, `FileIdentity`, `DeviceNumber`, `InodeNumber`, `FileOrigin`, `FileSize`, `FileVersion`, `InputReadFailure`,
-  `Nanoseconds`, `PathStat`, `SkippedDirectories`, `Stamp`, `StampedEntry`), behaviour value `corpus/types/file_bytes.rs` +
+  `Nanoseconds`, `PathStat`, `SkippedDirectories`, `Stamp`, `StampedEntry`, and `CorpusPoint` [changed: RECHECK 29 Nov: D2: PROFILING 29 Nov's point type]), behaviour value `corpus/types/file_bytes.rs` +
   `file_bytes/value.rs` + `file_bytes/value_test.rs` (`FileBytes`), `corpus/errors.rs` (`CorpusError`), `corpus/factory.rs` (`ignore`, `memory`),
   `corpus/adapters.rs`, `corpus/adapters/{ignore,memory}.rs`, `corpus/adapters/{ignore,memory}/adapter.rs` + `adapter_test.rs` + `constants.rs`,
   `corpus/adapters/ignore/types.rs` (`BytesRead`, `Stability`, the private `PlatformPath`, and two trait impls that keep adapter.rs under the
   400-line `file-length` budget: `impl From<&std::fs::Metadata> for Stamp` and `impl From<PlatformPath<'_>> for FilePath`),
   `corpus/adapters/ignore/fixtures.rs` + `fixtures/**` (test repositories), `corpus/fixtures.rs` (`pub mod fake;`), `corpus/fixtures/fake.rs` (`CorpusFake`) + `fake_test.rs`.
-- `benches/performance.rs`, `benches/performance/corpus/bench.rs`.
+- `benches/performance.rs`, `benches/performance/corpus/bench.rs`; `tests/points.rs` (`corpus_enters_every_point`, `a_listed_inventory_enters_no_walk_point`), `tests/allocation.rs` (`inventory_and_read_allocations_per_file_do_not_grow_with_n`) [changed: RECHECK 29 Nov: D2: the test files tests.tsv names]
 - [changed: DATAFLOW 29 Nov: this bullet is lint's now (its sheet's Files paragraph, section 5df); kept as the record] `path_globs.rs`, `path_globs/interface.rs` (the port), `path_globs/types.rs` (the glob types),
   `path_globs/errors.rs`, `path_globs/schemas.rs` + `schemas_test.rs` (the conversion), `path_globs/factory.rs`
   (globset), `path_globs/adapters.rs`, `path_globs/adapters/globset/adapter.rs` + `adapter_test.rs`, `path_globs/fixtures/fake.rs` (the fake),
@@ -546,7 +546,7 @@ corpus: sdk::Corpus::Listed(request.files.into_iter().map(sdk::RelativePath).col
 IMPORTS: language, measure
 [changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per file
-- **Imports.** `language` only, for `FilePath`, `RootPath`, `EntryObservation`, `ObservedEntryState` and
+- **Imports.** [changed: RECHECK 29 Nov: D5: and `measure`, the injected kit (the IMPORTS line above)] `language` only, for `FilePath`, `RootPath`, `EntryObservation`, `ObservedEntryState` and
   `GivenProjectInventory` (main's corpus already imports them from `ryo_language`). outbound/language's drafted
   `IMPORTS: table, symbols, relations, operators, store` does not name corpus, so there is no cycle. This is an
   outbound -> outbound import: Appendix A section 2 and `checks/check-graph.py` allow it; the plan's section 4 and the common
