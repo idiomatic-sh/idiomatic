@@ -1,118 +1,405 @@
-DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
-PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md): Pick 14: `load` moves `Admission::prepare` as it is and admits again what lint re-shaped (mechanisms.md M48); no start-up improvement is credited to this crate.
-RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; reconcile.md; sheet section "RECONCILE 29 Nov"): `RuleRefusal::Module(UnreadFragment)`; `ReaderPlan`'s host aliasing and `plan`/`finish` (shared.rs 1-41, 64-84) move into `bind/service.rs` (moves.tsv).
-MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M8 binding and the reader-plan merge run per worker at execute's `open` (decision 2); M9 plans split per query and lowered per catalog (decisions 3, 7); M10 language facts asked at `open` (decision 5); M11 producers carried with their text (decision 4). Each is stated in the sheet's decision (its MOVE line) and the listing.
-DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the load calls the operators' `Profile::query` per rule text (check_session/replay/batch.rs:236) (api.txt `# DATAFLOW` CALLS line).  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
-REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.148, review.md): the work order now carries M8-M11 as the listing does (sheet 5r): a `bind/` concept holds the binding code execute's `open` calls; `Profile` is injected through `LoadEnv`; the restated scenarios are rows of `load/service_test.rs`; PERF TO HOLD claims no frozen set and no producer re-parse saving; every DONE WHEN line is a command.  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+# Build domain/programs
 
-```
-BEAD: ryo-fmx3.1.13.23.5.11            WORKTREE: /workspaces/ryo-build/programs   [changed: HANDOFF 29 Nov: was BEAD <id>, WORKTREE <the new branch's worktree>]
-CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-programs
-SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
-1. MOVE (moves.tsv, 61 rows: 26 rewritten, 12 restored-133, 5 restored-main, 18 left-behind; 11 rows are new files)  [changed: RECHECK 29 Nov: I2: recounted from the file, was 60 rows, 25 rewritten]
-   f0219b3b3  crates/ryo/crates/engine/src/inbound/use_cases/load/{interface, types, use_case, service}.rs
-                                                                       -> src/load/{interface, types, service}.rs     restored-133 (Load, infallible)
-   f0219b3b3  .../load/{acceptance.feature, acceptance.rs, use_case_test.rs, use_case_test/*/test.rs}
-                                                                       -> src/load/service_test.rs   restored-133 (restated as test rows)
-   f0219b3b3  .../engine/src/domain/lowering/types.rs 150-174, domain/programs/types.rs -> load/types.rs (RefusedRule, RuleRefusal),
-                                                                          load/programs/value.rs (Programs + its compile_fail doctest)
-   2a207464c  crates/ryo/crates/executor/src/check_session.rs 43-45, 56-69, 87-133, 250-263, 313-341
-                                                                       -> load/{types, service}.rs, load/programs/value.rs   rewritten (lowered at load, as build 139 admits)
-   2a207464c  .../check_session.rs 549-600, 601-706, 951-958 and 975-991; finish.rs 490-497 (emits)
-                                                                       -> bind/{types, service}.rs   rewritten (bound per worker at execute's open, M8)
-   2a207464c  .../check_session/replay/batch.rs 82-148, 205-238; check_session/query.rs 40-80; check_session/refusal.rs 7-41 and 43-70
-                                                                       -> load/service.rs, load/types.rs (RuleSource, RuleRefusal)
-   2a207464c  .../check_session/kinds_test.rs                          -> load/service_test.rs                      rewritten (through load)
-   f4ae3bd802 crates/ryo/crates/execution/{compile_rules use_case_test.rs 99-135, rule_compilation service_test.rs 40-174,
-              compile_rules and prepare acceptance.feature, tests/boundary_contract/compiled_rules/test.rs}
-                                                                       -> load/service_test.rs   restored-main (restated)
-   LEFT BEHIND: refusal.rs 73 (Planned); plan_load.rs 19-95 (from_typed: plan's logical and operators' prepare inside bind); B133 LoadError,
-               load fixtures and test module files. Not here: lower.rs is ryoql's and plan's; batch.rs 149-204 is plan's (the cut);
-               check_session/shared.rs is plan's (the merge, `Lower::logical`) and is called from bind/service.rs; requirements and
-               reader_declaration are application/screen's; the file half of Bound and the call of bind at open are application/execute's.
-2. BUILD TO api.txt (110 listing lines above NO LONGER PUBLIC: 94 USE CASES, 0 PORTS, 16 FACTORIES; counted as the non-comment,
-   non-empty lines before `# NO LONGER PUBLIC`, 101 `pub` and 9 `impl` lines; RECHECK 29 Nov: I4: recounted after PROFILING 29 Nov added
-   `ProgramsPoint` and the two `Instruments` slots, was 100: 85, 0, 15; 92 and 8). The built crate's generated listing must equal it.
-   Files exactly as sheet 5t "Files": lib.rs, load.rs, load/{interface, service, service_test, types}.rs, load/programs.rs,
-   load/programs/{value, value_test}.rs, bind.rs, bind/{interface, service, service_test, types}.rs, bind/bound_programs.rs,
-   bind/bound_programs/{value, value_test}.rs; no errors.rs, constants.rs, collections/, fixtures/ or acceptance files.
-   LoadService<E: LoadEnv> with Parse, Lower, Instruments; BindService<E: BindEnv> with Lower, Prepare, Instruments (form B); BindEnv's Prepare: Send.  [changed: RECHECK 29 Nov: C1: was "LoadService<E: LoadEnv> with Parse, Lower, Profile; BindService<E: BindEnv> with Lower, Prepare": the ledger is dropped (O2) and both environments carry the kit (api.txt:150, 154, 173, 174)]
-   Load, in order, once per call (sheet 5r): each catalog parsed once (Parse::modules); packs formed as Schedule::prepare_many groups
-   queries (a catalog's rules with no observation, two or more, one pack; every other rule its own pack; an observing rule's pack also
-   holds each producer as an Observed rule with the producer's text, parsed again); one Lower::lower over the packs; per rule its own
-   plan (PlannedRule.steps), bases, renders, emit and cut; Profile::query per rule text. Nothing prepared or bound at load.  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
-   Bind, in order, once per call (sheet 5r): for each rule of BindRequest.rules, its load refusal or the tip's bind against
-   BindLanguage (Claimed: the language's declarations and supplies; Unclaimed: the tip's parser None), crossing words interned into the
-   dictionary given, outputs identified over this call's bindings; then Lower::logical over the bound rules and Prepare::prepare
-   with the dictionary given. No OnceLock, Mutex, Rc or RefCell in the crate.
-3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-symbols, idiomatic-sh-ryo-relations, idiomatic-sh-ryo-operators,  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
-   idiomatic-sh-ryo-ryoql, idiomatic-sh-ryo-plan. Outside: none. Not language (languages enter as LinkedLanguage data), not executor.
-4. TESTS (tests.tsv, 49 rows): 5 carried (the tip's 5 kind tests through load), 27 restated (main's 4 compile_rules rows, 2
-   rule_compilation rows, 3 scenarios, 2 boundary-contract tests; build 133's 8 load scenarios and its 4 test files; the Programs
-   compile_fail doctest; 3 execution_domain rows), 17 new (Send + Sync and sharing, nothing changes after load, producers parsed
-   again for an observing rule, one lowering per catalog group, one bad rule refuses only itself, typed refusal at load, crossings
-   equal the tip's per worker, unclaimed files, host declarations merged by name, two binds give equal reads, equal steps shared in a
-   worker's plan, the binding's refusal sentences, the BoundPrograms compile_fail doctest, load and bind enter their points in order
-   over the recording kit (`load_enters_its_points`), every point entered (`programs_enters_every_point`), the listing, end to end).  [changed: RECHECK 29 Nov: I3, I4: was 48 rows, 16 new, with "Profile called per rule text through a fixture": the ledger is dropped (O2), so that row is `load_enters_its_points` (profiling-beads/8-programs.md "Done when"); `programs_enters_every_point` (N42) is counted] No allocation or crossing test of its own: the crate holds no cells and is crossed once per call
-   (load) or once per worker and language (bind).
-5. PERF TO HOLD: perf-gains.tsv rows 1 (each catalog group lowered in one call), 8 (one lowering per catalog group of two or more
-   rules, as build 139's prepare_many), 25 (in process, no encoded plan: logical and prepare inside bind), 32 and 41 (prepare inside
-   bind, built complete); 49 is screen's; 13 is parked and NOT carried (M8: bound per worker as build 139; the frozen set is a later
-   perf iteration, a second Bind); 46 and 48 lost (the load contract restored; no plan cache, decision 1).
-   Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
-   re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
-   Gate cells: start-up (Python, TypeScript, Rust; Python 317.9 ms at build 139), the ten-worker wall and one-edit cells, each at build
-   139 or better beyond its noise floor; G1 instructions in ryo_programs and the total no more than +0.2% (fastapi, dagster, hono,
-   ripgrep, root); G2 peak at build 139 or better beyond noise; G3, G4 hold.
-   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): none of its own. One admission (bead ryo-fmx3.1.13.19) is a later
-   perf iteration (mechanisms.md M48): `load` admits what lint's `admit` re-shaped, as build 139's `Admission::prepare` does, the
-   empty epoch included, so the Python start-up cells are held at build 139 (nf139), never below it by this crate; RUF100's
-   re-lowering (M11) and the frozen set (row 13, M8) are later perf iterations too.  [changed: PICKS 29 Nov: pick 14: one admission is a later perf iteration (mechanisms.md M48): was "the double
-   admission removed with lint's one load per call .. the cell is Python start-up, expected below 317.9 ms by more than its noise floor
-   (about 299 ms, estimate) .."]
-6. TASTEMAKER (tm-entries.md): crate-programs, domain-programs (contracts = [], item-trait = []), internal-package-allowlist (table,
-   symbols, relations, operators, ryoql, plan), static-domain-interfaces, env-beside-struct (LoadEnv in load/service.rs, BindEnv in
-   bind/service.rs), no-cell-copies, crate-layers (programs above plan, below language and scheduler).
-7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
-   BUILDER (in the builder's worktree, against the generated stubs, BUILD.md section 2; these and only these finish the bead):  [changed: SCOPE-R1 29 Nov: S9: DONE WHEN split; the builder runs only the BUILDER half against the stubs]
+BEAD: ryo-fmx3.1.13.23.5.11            WORKTREE: /workspaces/ryo-build/programs
+CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-programs      (package idiomatic-sh-ryo-programs, library ryo_programs)
+
+C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence repository). Your sheet: C/domain/programs/
+{sheet.md, api.txt, moves.tsv, tests.tsv, summary.md}.
+
+## What you are building
+
+programs takes a lint call's rules as text and lowers them once per call (`Load::load`), as build 139 admits them: it
+answers `LoadedRules`, the accepted rules as one fixed `Programs` and each refused rule with its typed reason. Then, once per
+worker and language, `Bind::bind` binds the rules that worker needs and merges them into the worker's own plan
+(`BoundPrograms`), as build 139's visit does before its first file. Callers: inbound/lint calls `load` once per call;
+application/execute calls `bind` at each worker's `open`. `LoadService::new` is handed ryoql's `Parse`, plan's `Lower` and the
+measuring adapter; `BindService::new` is handed plan's `Lower`, operators' `Prepare` and the measuring adapter.
+
+This build moves build 139's mechanisms behind the contract, never redesigned (mechanisms.md): M8 binding and the reader-plan
+merge run per worker at execute's `open` (decision 2); M9 plans lowered per catalog group and split per query (decisions 3, 7);
+M10 language facts asked at `open` (decision 5); M11 an observing rule's producers carried with their text (decision 4); M48
+`load` moves `Admission::prepare` as it is and admits again what lint re-shaped.
+
+## Success: the crate passes when every row holds
+
+| Criterion | Measure | Pass | Checked by | When |
+|---|---|---|---|---|
+| Compiles clean | `RUSTFLAGS=-Dwarnings cargo check .. --all-targets --all-features` | exits 0, no warning | Builder | item 9 BUILDER |
+| Public interface equals api.txt | `cargo public-api` + `listing-diff.py ryo_programs` | prints nothing (110 listing lines) | Builder | item 9 BUILDER |
+| No shared mutable state | `git grep 'OnceLock\|Mutex\|RefCell\|Rc<'` over src | prints nothing | Builder | item 9 BUILDER |
+| Every tests.tsv test passes | `cargo test -p idiomatic-sh-ryo-programs` | the 49 rows pass by name, none ignored; both compile_fail doctests fail to compile | Builder (stub run), Integrator (full run) | item 9 |
+| Checklist A-N | item 8 | every line PASS or n/a with its reason | Builder and Integrator | before done |
+| Findings identical to build 139 | `landing-gate.sh` (findings step); `short-check.sh` 12 workloads | "landing-gate: PASS"; 12 of 12 equal | Integrator | at join |
+| G1 instructions, this crate | `PRICE_BY_CRATE=1 price-root-split.py`, `CRATE ryo_programs` | no more than +0.2% against build 139 where at least 1% of build 139's total, on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13, :70-73) | Integrator | at join |
+| G1 instructions, program total | the same run, `TOTAL` | no more than +0.2% on the same five (gate-nocopy.md:13, :77-78) | Integrator | at join |
+| G3 allocator calls | `price-malloc-calls.py` | no workload more than build 139 +0.5% (gate-nocopy.md:15, :88-96) | Integrator | at join |
+| G2 peak | window (landing-gate) | no workload worse than build 139 beyond its noise floor (gate-nocopy.md:14) | Integrator | at join |
+| G4 holds | `nm` over tm, vec, vec_ts, vec_rust | 0 test-only symbols (gate-nocopy.md:16) | Integrator (gate .27) | at the gate |
+| Start-up cells | zero-file start-up | Python: dagster <= 299.1 ms x (1 + 2.21%), Django <= 298.0 x (1 + 2.69%), pandas <= 297.8 x (1 + 3.07%), fastapi <= 298.5 x (1 + 6.51%); TypeScript: hono, vite <= 27.4 x (1 + 3.20% / 1.43%); Rust: ripgrep, clap <= 21.7 x (1 + 1.65% / 1.26%) (gate-outcome.md:176, :183, :190, :197, :204, :211, :218, :225) | Integrator | at join |
+| Ten-worker wall cells | ten workers, CPUs 0-9 | dagster <= 4,385.3 ms x (1 + 1.15%); Django <= 1,898.9 x (1 + 1.90%); pandas <= 2,141.9 x (1 + 2.58%); fastapi <= 807.1 x (1 + 3.95%); hono <= 189.6 x (1 + 5.32%); vite <= 328.7 x (1 + 10.55%); ripgrep <= 117.7 x (1 + 8.84%); clap <= 129.2 x (1 + 16.36%) (gate-outcome.md:172-221) | Integrator | at join |
+| One-edit cells | one edit | dagster <= 5,384.0 ms x (1 + 5.16%); Django <= 2,313.2 x (1 + 6.05%); pandas <= 2,524.6 x (1 + 9.25%); fastapi <= 835.8 x (1 + 1.77%); hono <= 55.9 x (1 + 25.57%); vite <= 70.2 x (1 + 8.94%); ripgrep <= 58.7 x (1 + 25.49%); clap <= 55.4 x (1 + 13.63%) (gate-outcome.md:175-224) | Integrator | at join |
+| Bar-cell rule, every cell | gate-outcome.md:41-53 | no cell worse than build 139 beyond that cell's measured noise floor: build 139 re-measured in the same window, medians of three passes, NF from nf139 (never "+0.5%"); an expected improvement that does not show is OWED | Integrator | at join and gate |
+| Per-step landing gate | none: this crate has no per-step point | n/a | - | - |
+| Expected improvement | none of its own: one admission (M48), RUF100's re-lowering (M11) and the frozen set (row 13, M8) are later perf iterations; the Python start-up cells are held at build 139 (nf139), never below it by this crate (gate-outcome.md:440-447) | - | Integrator | at join |
+| Crate bench | `cargo bench .. --bench performance` | prints the three growth measures for `load/*`, `bind/*` | Integrator | after .25 joins |
+| Crate profile | `benchmark-collector profile crate:ryo_programs` + `profiling.py outputs` | by-crate.json written; no `MISSING` line | Integrator | after .25 joins |
+
+## Before you start
+
+- Read: api.txt (110 public lines above `# NO LONGER PUBLIC`: 94 USE CASES, 0 PORTS, 16 FACTORIES); sheet.md sections 5a (the
+  call), 5b (what a caller hands in), 5c (what a load answers), 5d (the prepared set), 5h (domain pattern), 5t (Files), 5r
+  (review: M8-M11 as the listing has them), 7 (perf gains), 8 (benchmarks), 9 (checks), 10 (decisions), PROFILING 29 Nov;
+  C/mechanisms.md M8, M9, M10, M11, M48; C/BUILD.md step 3.
+- Your dependencies are the generated stubs (BUILD.md step 3):
+  `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`, then
+  `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`. Your crate is its own workspace root (an empty
+  `[workspace]` table), each Ryo dependency an absolute path into `<out>`, build 139's lock beside it, resolved offline.
+  Stubs have no `fixtures` feature: leave it off stub dev-dependencies.
+- MAY IMPORT: Ryo crates idiomatic-sh-ryo-table, idiomatic-sh-ryo-symbols, idiomatic-sh-ryo-relations, idiomatic-sh-ryo-operators,
+  idiomatic-sh-ryo-ryoql, idiomatic-sh-ryo-plan, idiomatic-sh-ryo-measure (the injected adapter). Outside crates: none.
+  Not language (languages enter as `LinkedLanguage` data), not executor.
+
+1. CREATE THE CRATE
+   Cargo.toml (moves.tsv row 1):
+   ```
+   [dependencies]       ryo_table, ryo_symbols, ryo_relations, ryo_operators, ryo_ryoql, ryo_plan, ryo_measure
+                        (package idiomatic-sh-ryo-{table,symbols,relations,operators,ryoql,plan,measure}); no outside crate
+   [dev-dependencies]   idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator); divan =0.1.21 (bench)
+   [[bench]] performance, path benches/performance.rs, harness = false
+   [features]           none (no `fixtures`: no contract concept; callers take the real services)
+   ```
+   The src tree (sheet 5t "Files"; every `<dir>.rs` holds `mod` lines only):
+   ```
+   src/
+   ├── lib.rs                     `mod load; mod bind;` and the flat pub use of the listed items
+   ├── load.rs, load/
+   │   ├── interface.rs           pub trait Load: Send + Sync { load(&self, LoadRequest<'_>) -> LoadedRules }  (infallible)
+   │   ├── service.rs             LoadService<E>, LoadEnv { Parse, Lower, Instruments }, impl Load
+   │   ├── service_test.rs        the load rows of tests.tsv (the restated scenarios are rows here)
+   │   ├── types.rs               LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, DeclaredRelation, RelationSupply,
+   │   │                          Supply, LoadedRules, RefusedRule, RuleRefusal, ProgramsPoint (+ From for PointName)
+   │   └── programs.rs, programs/{value.rs, value_test.rs}     Programs (private fields, the reads, Clone shares, compile_fail doctest)
+   └── bind.rs, bind/
+       ├── interface.rs           pub trait Bind: Send + Sync { bind(&self, &Programs, BindRequest<'_>, &mut impl Intern) -> BoundPrograms }
+       ├── service.rs             BindService<E>, BindEnv { Lower, Prepare: Send, Instruments }, impl Bind
+       ├── service_test.rs
+       ├── types.rs               BindRequest, BindLanguage, RuleReads, FilledRead, InputSource, TreeNeed, BoundCrossing, BoundKey, BoundEmit, CrossingOutput
+       └── bound_programs.rs, bound_programs/{value.rs, value_test.rs}   BoundPrograms (private fields, compile_fail doctest)
+   tests/points.rs; benches/performance.rs
+   ```
+   No errors.rs, constants.rs, collections/, fixtures/ or acceptance files. No OnceLock, Mutex, Rc or RefCell in the crate.
+
+2. MOVE THE CODE (moves.tsv, 61 rows)
+   Counts: 26 rewritten (11 of them new files, source `-`), 12 restored-133, 5 restored-main, 18 left-behind = 61.
+   B133 = f0219b3b3:crates/ryo/crates/engine/src, X = 2a207464c:crates/ryo/crates/executor/src,
+   M = f4ae3bd802:crates/ryo/crates/execution.
+   | Destination | Rows | Source -> destination | Kind | What changes |
+   |---|---|---|---|---|
+   | Cargo.toml, lib.rs, module files | 6 | new (Cargo.toml, lib.rs, load.rs, load/programs.rs, bind.rs, bind/bound_programs.rs) | 6 new | deps as item 1; lib.rs `mod load; mod bind;` and the flat pub use |
+   | load/interface.rs, types.rs, service.rs | 5 | B133 inbound/use_cases/load/{interface, types, use_case, service}.rs; B133 domain/lowering/types.rs 150-174 | 5 restored-133 | LoadUseCase -> `Load` (infallible, no LoadError); LoadSource::Pack goes ("we aren't shipping rule packs"); `LoadedRules { programs, refused }` minus matched; LoadUseCaseImpl -> `LoadService<E: LoadEnv>`; `RefusedRule`; LoadRefusal -> `RuleRefusal { Plan(PlanError), Operator(OperatorFault), UnknownRelation { name }, Module(UnreadFragment) }` |
+   | load/programs/value.rs | 1 | B133 domain/programs/types.rs | restored-133 | `Programs`: private fields, its reads, Clone shares, Debug, pub(crate) construction, its compile_fail doctest |
+   | load/service_test.rs (restored-133) | 6 | B133 load/{acceptance.feature, acceptance.rs, use_case_test.rs, use_case_test/{orders, unrun, words}/test.rs} | restored-133 | 4 of 12 scenarios restated as test rows over LoadService; the pack and statistics rows dropped |
+   | load/ (from build 139) | 9 | X/check_session.rs 43-45, 56-69, 87-133, 250-263, 313-341; X/check_session/replay/batch.rs 82-148, 205-238; X/check_session/query.rs 40-80; X/check_session/refusal.rs 7-41, 43-70 | rewritten | Parameters -> `Parameter { name, value: PlanConstant }`; Program per (query, parameters) -> one `Programs` per load (requirements, a Mutex, go to application/screen; unknown_kind, a OnceLock, computed once in load); `Program::prepare`, `assemble`, `refuse_unknown_kind` done once in load, refusals typed; the per-session dedup goes (lint dedups per call, decision 1); `prepare_many`'s grouping as build 139 (M9); `Admission::prepare` moved as it is (M48); Query -> `RuleSource { rule, role, text, parameters, observes }` (digest -> outbound/cache); refusal sentences byte for byte ("unplanned query no caller gives {name}", ...) |
+   | load/service_test.rs (from build 139 and main) | 6 | X/check_session/kinds_test.rs; M compile_rules use_case_test.rs 99-135, rule_compilation service_test.rs 40-174, compile_rules and prepare acceptance.feature, tests/boundary_contract/compiled_rules/test.rs | 1 rewritten, 5 restored-main | the 5 kind tests driven through load (a fake language, leaks.md item 19); main's rows restated ("A repeated rule id is refused" -> inbound/lint) |
+   | load/programs/value_test.rs | 1 | new | new | Send + Sync; Clone shares; two loads give equal reads; nothing changes after load |
+   | bind/ | 9 | X/check_session.rs 549-600, 601-706, 951-958 and 975-991; X/check_session/shared.rs 1-41, 64-84; X/finish.rs 490-497; new interface, bound_programs/{value, value_test}, service_test | 5 rewritten, 4 new | Bindings, FactMask, requested_facts, Bound's per-rule, per-language half -> `RuleReads`; `bind` (reads, reads_unclaimed for a language with no parser) per worker and language at execute's open (M8); the per-visit merge -> `Lower::logical` inside `Bind::bind` (M9); `ReaderPlan`'s host aliasing (`add`, 17-40) and `plan`/`finish` (64-84); Plan.emits -> `BoundEmit { node, subject, key }` by number |
+   (Rows: 6 + 5 + 1 + 6 + 9 + 6 + 1 + 9 = 43 moved, 18 left behind = 61.)
+
+   LEFT BEHIND (18 rows):
+   | What | Rows | Why |
+   |---|---|---|
+   | B133 load/errors.rs (LoadError) | 1 | load is infallible: every failure is one rule's (refused) or one rule's on one language |
+   | B133 load/fixtures.rs | 1 | no fixtures/: no contract concept; callers take the real LoadService |
+   | B133 load/use_case_test/{orders, unrun, words}.rs | 3 | module files |
+   | X/check_session/refusal.rs 73 (`Planned`) | 1 | becomes `LoadedRules.refused` |
+   | X/finish/plan_load.rs 19-95 (IndexedSteps, StepInputs, from_typed) | 1 | replaced by plan's `logical` and operators' `prepare` inside bind |
+   | 2a207464c execution_domain/src/domain/{rule_intent, rules, spelling}/** | 11 | no caller outside execution_domain at the tip |
+   Not here: lower.rs is ryoql's and plan's; batch.rs 149-204 is plan's (the cut); shared.rs 42-63 is plan's (`Lower::logical`),
+   called from bind/service.rs; requirements and reader_declaration are application/screen's; the file half of Bound and the call
+   of bind at open are application/execute's.
+
+3. MATCH THE PUBLIC INTERFACE (api.txt, 110 lines)
+   110 non-comment lines before `# NO LONGER PUBLIC`: 94 USE CASES, 0 PORTS, 16 FACTORIES (101 `pub` and 9 `impl` lines).
+   | Group | Items |
+   |---|---|
+   | Use cases | `Load` (load), `Bind` (bind), each `Send + Sync` |
+   | Load's types | LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, DeclaredRelation, RelationSupply, Supply, LoadedRules, RefusedRule, RuleRefusal, `Programs` and its reads (`cut`, `emit`, `symbols`, ...) |
+   | Bind's types | BindRequest, BindLanguage, BoundPrograms and its reads, RuleReads, FilledRead, InputSource, TreeNeed, BoundCrossing, BoundKey, BoundEmit, CrossingOutput |
+   | Points | `ProgramsPoint` (6 variants, load/types.rs) and `impl From<ProgramsPoint> for ryo_measure::instruments::types::PointName` |
+   | Ports | none |
+   | Factories (not a contract) | `LoadService<E>` + `new(E::Parse, E::Lower, E::Instruments)`, `LoadEnv`; `BindService<E>` + `new(E::Lower, E::Prepare, E::Instruments)`, `BindEnv` |
+   MUST NOT be public (NO LONGER PUBLIC gives each reason): LoadError, the load fixtures, `Programs`/`BoundPrograms` constructors
+   (pub(crate)), the tip's `check_session::{Program, Schedule, bind, Bound}`, `from_typed`, `prepare_rules`, `prepared_rule`.
+   How the services run (sheet 5r):
+   - Load, in order, once per call: each catalog parsed once (`Parse::modules`); packs formed as `Schedule::prepare_many` groups
+     queries (a catalog's rules with no observation, two or more, one pack; every other rule its own pack; an observing rule's
+     pack also holds each producer as an `Observed` rule with the producer's text, parsed again); one `Lower::lower` over the
+     packs; per rule its own plan (`PlannedRule.steps`), bases, renders, emit and cut. Nothing prepared or bound at load.
+   - Bind, in order, once per call: for each rule of `BindRequest.rules`, its load refusal or the tip's bind against
+     `BindLanguage` (Claimed: the language's declarations and supplies; Unclaimed: the tip's parser None), crossing words interned
+     into the dictionary given, outputs identified over this call's bindings; then `Lower::logical` over the bound rules and
+     `Prepare::prepare` with the dictionary given. The dictionary is `&mut impl Intern`, lent within the one call, never kept
+     (decision 8.10, PATTERN.md section 7).
+
+4. DEPENDENCY INJECTION AND NO FLAGS
+   a) Constructors:
+   | Constructor / factory | What it is handed | Who calls it |
+   |---|---|---|
+   | `LoadService::<E>::new(E::Parse, E::Lower, E::Instruments)` where `E: LoadEnv` | ryoql's `Parse` (`ryo_ryoql::Parse`); plan's `Lower` (`ryo_plan::Lower`); the adapter (`ryo_measure::instruments::interface::Instruments`) | edges/sdk and edges/cli compositions; handed to inbound/lint |
+   | `BindService::<E>::new(E::Lower, E::Prepare, E::Instruments)` where `E: BindEnv` | plan's `Lower`; operators' `Prepare` (`ryo_operators::Prepare + Send`); the adapter | the same edges; handed to application/execute (called at `open`) |
+   All generic, no `dyn`. `LoadEnv` in load/service.rs and `BindEnv` in bind/service.rs (form B: other crates' services).
+   b) The crate must NEVER build or reach for: a parser, lowering or prepare of its own (`winnow()` and `lowered` were built in
+   place at X/lower.rs:27, :141; now injected); a `ReaderPlan` built in place (the merge is the injected `Lower::logical`);
+   a plan cache across calls; a store, scheduler or cache; a dictionary kept past one `bind` call; a clock (the old
+   `clocks.prepare` reads become points); a global, static, OnceLock, Mutex or singleton (PATTERN.md section 7; `checks/check-di.py`, no exemption).
+   c) NO CONFIG FLAGS: no cargo feature (not even `fixtures`); no environment read; no mode or boolean argument that picks an
+   algorithm; no cfg switch (cfg(test) only). Build 139's moved ranges hold no `env::var` and no feature; the state they held is
+   replaced: `Program.requirements` (a Mutex) goes to application/screen, `Program.unknown_kind` (a OnceLock) is computed once in
+   load. flags-audit.md has no row for this crate. Swappable parts instead: the parser and the lowering at load, the lowering
+   and the prepare at bind.
+   d) Measuring: 6 points through the injected adapter; none per token. Default compositions pass `ryo_measure::InstrumentsOff`.
+   4. PROFILE (item 4 d)
+   TAKES INSTRUMENTS: `LoadService::new`, `BindService::new`: each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
+   POINTS: `programs.load` (`Load`, Load::load); `programs.load.parse` (`LoadParse`, around the injected Parse); `programs.load.lower` (`LoadLower`, around the injected Lower; plan's points nest inside); `programs.load.assemble` (`LoadAssemble`, assembling Programs); `programs.bind` (`Bind`, Bind::bind); `programs.bind.rule` (`BindRule`, one rule bound)
+   NOT MEASURED AT A POINT: each place below is per token or has no work of its own; measured out of process by crate
+      Each rule's text recorded in the step ledger: none: dropped with the ledger (dormant since d93a15aab4). No point replaces it, because no point is per rule text in this crate
+      A literal alternative interned while binding: none: per-token
+   SWAPPABLE PARTS: The parser and the lowering, swappable -> `ryo_ryoql::Parse`, `ryo_plan::Lower` (existing, through LoadEnv); The lowering and the prepare, swappable at bind -> `ryo_plan::Lower`, `ryo_operators::Prepare` (existing, through BindEnv)
+   OWNS: P38
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()` and its `fixtures`: `load/*`, `bind/*`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE: none (no per-step point)
+   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
+   DONE WHEN: (Integrator, after benchmarks (.25) joins; the same three lines are in item 9 INTEGRATOR)
+      cargo bench -p idiomatic-sh-ryo-programs --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+      benchmark-collector profile crate:ryo_programs --by-crate --observers all --out /tmp/ryo_programs-profile   exits 0 and writes /tmp/ryo_programs-profile/by-crate.json
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/programs && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_programs-profile --crate ryo_programs   prints nothing
+
+5. WRITE THE TESTS (tests.tsv, 49 rows)
+   5 carried, 27 restated, 17 new = 49.
+   | What it proves | Tests (tests.tsv row) | Kind |
+   |---|---|---|
+   | Kind refusals, through load | `a_parameter_nothing_is_bound_to_is_refused_by_name` (20), `a_word_for_a_kind_no_language_has_is_refused_with_the_languages_looked..` (21), `a_word_that_names_a_kind_is_not_refused` (22), `a_pattern_is_checked_against_the_kinds_and_not_as_a_kind` (23), `a_query_that_writes_no_kind_asks_no_language` (24) | carried |
+   | Main's compile rows | `compiles_each_pattern_once` (1), `each_module_is_parsed_once_per_session` (2), `a_word_for_a_kind_no_linked_language_has_is_refused_before_any_file` (3), `an_index_past_the_rules_is_refused_with_the_count` (4), `a_blank_rule_never_reaches_the_compiler` (5), `blank_rule_is_refused_before_any_compile` (6) | restated |
+   | Main's scenarios and boundary tests | Distinct rules compile (7), An empty request is prepared (8), A binding without its rule is refused (9); `public_compiled_independent_rules_keep_exact_per_rule_source_declarati..` (10, bind), `closure_runs_every_partition_and_empty_input_through_the_owner` (11) | restated |
+   | Build 133's load | its scenarios: load accepts what it can lower (12), a shared sub-plan lowered once (13), bound values keep nodes apart (14), a 65,536-column step refused (15), load accepts a rule set (45), a keyless join loads (46), a 65-column definition loads (47), a fixed name twice refused (48); `use_case_test::*` (16), `orders` (17), `unrun` (18), `words` (19) | restated |
+   | Execution_domain rows | `succeeds` (41, 42), `refuses` (43) | restated |
+   | Programs is sealed and shared | Programs compile_fail doctest (25, restated); `programs_is_send_sync_and_shares` (26); `nothing_changes_after_load` (27) | restated / new |
+   | Load's mechanisms | `observing_rule_parses_its_producers_again` (28, M11), `one_bad_rule_refuses_only_itself` (29), `typed_refusal_at_load` (30), `hosted_union_by_name` (33), `one_lowering_per_catalog_group` (39, M9) | new |
+   | Bind | `crossings_equal_tip` (31), `reads_unclaimed` (32), `two_binds_give_equal_reads` (34), `bound_plan_shares_equal_steps` (35), `binding_refusals_keep_their_sentences` (36), BoundPrograms compile_fail doctest (37) | new |
+   | Measuring | `load_enters_its_points` (38, fixture Parse and Lower over RecordingInstruments), `programs_enters_every_point` (49, tests/points.rs) | new |
+   | End to end and listing | start-up and ten-worker wall within build 139, the Tastemaker capture (40); the listing (44) | new |
+   No allocation or crossing test of its own: the crate holds no cells and is crossed once per call (load) or once per worker
+   and language (bind).
+
+6. HOLD THE PERFORMANCE
+   | Perf gain it carries (perf-gains.tsv row) | Where it lives in this crate | What in the interface it depends on |
+   |---|---|---|
+   | 1: each catalog group lowered in one call; the cut once (start-up 341.3 -> 317.9 ms) | load/service.rs | `Load::load` takes every pack; `Programs::cut(rule)`, never per source or file |
+   | 8: one lowering per catalog group of two or more rules, as `prepare_many` (888 -> 586 M instructions) | load/service.rs | `LoadRequest.packs`, one `Lower::lower` |
+   | 25: in process, no encoded plan (django 166.1 -> 77.6 ms) | bind/service.rs | `Bind::bind` calls `Lower::logical` and `Prepare::prepare` in process, per worker |
+   | 32: filters compiled at plan load (2.144 -> 0.137 s) | bind/service.rs (operators' prepare) | `Bind::bind`, once per node of the worker's merged plan |
+   | 41: per-node data flat at plan load (django 26.49 -> 18.14) | bind/service.rs | `PreparedProgram` built complete in `Bind::bind` |
+   Row 49 is screen's (`Programs` is fixed after load). Row 13 is parked and NOT carried (M8: bound per worker as build 139; the
+   frozen set is a later perf iteration, a second Bind). Rows 46 and 48 lost (the load contract restored; no plan cache, decision 1).
+   Mechanisms it must not change (mechanisms.md): M8 (bind per worker and language, at execute's open); M9 (lowered per catalog
+   group, split per query, merged only by `Lower::logical` inside `Bind::bind`); M10 (language facts asked at open, handed to
+   `Bind::bind`; at load only kinds and declarations are read); M11 (producers carried with their text, parsed again); M48 (`load`
+   admits again what lint's `admit` re-shaped, the empty epoch included).
+   How each perf criterion is measured (all Integrator, item 9):
+   | Criterion | Command | Workload |
+   |---|---|---|
+   | G1 crate and total | `PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 .../price-root-split.py <tag>` | fastapi, dagster, hono, ripgrep, root |
+   | G3 | `python3 .../price-malloc-calls.py <tag> $p` | the same five |
+   | Findings, start-up, ten-worker wall, peak (G2) | `images.sh` then `landing-gate.sh` | the gate's workloads, build 139's images |
+   | One-edit cells | the window-nine run of item 9 | the nine benches |
+   | Crate bench and profile | `cargo bench`, `benchmark-collector profile`, `profiling.py` | the crate's fixtures at N and 4N |
+
+6b. THE BENCHMARKS THAT PROVE IT
+   | Benchmark | What it proves for this crate | Command | Pass | Builder or Integrator |
+   |---|---|---|---|---|
+   | The crate's own `benches/performance.rs` (divan) | `load/*`, `bind/*` grow linearly; Asymptote `performance/programs` lock entries | `cargo bench -p idiomatic-sh-ryo-programs --bench performance -- --sample-count 3` | exits 0, prints ns-per-element, ns-per-element-4n, growth-percent per bench | Integrator |
+   | Linter parity (Ruff 12,770 of 13,167, Oxlint 2,644 of 2,687, Clippy 1,015 of 1,015) | every rule still loads and binds to the same findings | `ONE_PATH_IMAGES=/workspaces/idiomatic-target/programs-landing-images TIP_TREE=$(git rev-parse --show-toplevel) TIP_PYTHON_PACK=$(git rev-parse --show-toplevel)/crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/three-scores.py gate$(git rev-parse --short=9 HEAD)` (benchmarks/brief.md item 7) | prints `SCORES ruff 12770 of 13167 \| oxlint 2644 of 2687 \| clippy 1015 of 1015` | Integrator (once benchmarks joins) |
+   | Per-rule compile and case times (P38, `bench-verify`) | `compile-ms`, `max-case-ms`, `total-ms` (Asymptote 1,742, 1,745, 1,744 entries) through `verify_cases` (benchmarks/sheet.md:518-520) | the benchmarks crate's `benchmark-collector bench` line (benchmarks/brief.md item 7) | each exits 0 with build 139's PASS, FAIL, DEFERRED counts | Integrator |
+   | Landing gate | findings, start-up, ten-worker wall, peak | the images.sh + landing-gate.sh line of item 9 | prints "landing-gate: PASS" | Integrator |
+   | 12-workload findings check | findings identical to build 139 | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)` | every step PASS, exit 0 | Integrator |
+   | Bar-table window (window-nine) | one-edit cells (start-up is inside the findings-only edit) | the window-nine line of item 9 | each cell at build 139 or better beyond nf139's floor | Integrator |
+   | Tastemaker benchmark capture | it reaches load through the SDK (was `ryo_executor::check_session::replay`); what it measures is unchanged | run by benchmarks (.25) | unchanged | Integrator |
+   | Price line by crate | G1: ryo_programs and the total | the PRICE_BY_CRATE loop of item 9 | within +0.2%, no BREACH | Integrator |
+   | Allocator calls | G3 | the price-malloc-calls loop of item 9 | within +0.5% | Integrator |
+   | Allocation / crossing tests | none: no cells; crossed once per call or per worker | - | - | - |
+
+7. TASTEMAKER ENTRIES (tm-entries.md)
+   - `crate-programs` (spec idiomatic.arch/crate, at crates/domain/idiomatic-sh-ryo-programs)
+   - `domain-programs` (spec idiomatic.arch/domain; contracts = [], item-trait = [])
+   - `internal-package-allowlist` for this Cargo.toml: table, symbols, relations, operators, ryoql, plan, measure
+   - `static-domain-interfaces`
+   - `env-beside-struct` (LoadEnv in load/service.rs, BindEnv in bind/service.rs)
+   - `no-cell-copies`
+   - `crate-layers` (programs above plan, below language and scheduler)
+   - `lint-path-never-checks` (programs never names `Check`, `check` or `check_parsed`)
+   - `entry-traits-witnessed` (line 71, re-pointed to lint; no other old-path rule names programs)
+   - `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing`
+
+8. CHECKLIST: verify every line before you say done
+   | # | Check | How you verify it for this crate | Builder or Integrator |
+   |---|---|---|---|
+   | A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt:44, :146, :149, :177 | Builder |
+   | A2 | one trait per concept | `Load` (load/), `Bind` (bind/); the rest reachable | Builder |
+   | A3 | each port declared by the crate that uses it | no port | Builder |
+   | A4 | an implementer has everything public | no port to implement; the stub compile builds | Builder |
+   | A5 | everything else private, with a reason | NO LONGER PUBLIC items are `pub(crate)` or gone (item 3) | Builder |
+   | A6 | one factory per adapter; only edges call factories | one `new` per service (api.txt:150, 154) | Builder |
+   | A7 | built API equals api.txt | `cargo public-api` + `listing-diff.py ryo_programs` prints nothing | Builder |
+   | B1 | no public Option | `python3 C/checks/check-plain.py C` | Builder |
+   | B2 | no bare primitives | the same script | Builder |
+   | B3 | one definition per concept | `python3 C/checks/check-types.py C` | Builder |
+   | B4 | enums list variants, structs fields | built listing equals api.txt | Builder |
+   | B5 | no layout word in a signature | no Rc, Vec of rows or column store in a signature (sheet.md:676-678) | Builder |
+   | C1 | long-lived deps injected once through `new` | item 4 a) | Builder |
+   | C2 | no store in a method | `python3 C/checks/check-di.py C` | Builder |
+   | C3 | methods take only what they act on | `bind(&self, &Programs, BindRequest, &mut impl Intern)`: the dictionary lent within one call | Builder |
+   | C4 | injected types generic; one env trait | `LoadEnv`, `BindEnv` (form B) | Builder |
+   | C5 | no `dyn` on a domain trait | `git grep -n 'dyn ' -- src` prints nothing | Builder |
+   | C6 | only edges name concrete implementations | no fixtures; compositions only on the edges | Builder |
+   | C7 | a test drives the crate through fakes | `typed_refusal_at_load` (fixture Parse), `load_enters_its_points` (fixture Parse, Lower), `hosted_union_by_name` (fixture Lower) | Builder |
+   | D1 | spec matches namespace | `domain-programs` = idiomatic.arch/domain | Integrator (tm check) |
+   | D2 | files are concept dir + primitive | `python3 C/checks/check-files.py C`; your tree equals item 1 | Builder |
+   | D3 | behaviour is one trait in interface.rs, impl in service.rs, no I/O | load/, bind/ | Builder |
+   | D4 | no file over the length rule; no catch-all names | Tastemaker | Integrator (tm check) |
+   | D5 | imports only allowed; IMPORTS = MAY IMPORT | the `cargo tree` line of item 9; `check-graph.py` | Integrator |
+   | E1 | no open tm-violations row | V6, V20, V45, V81 FIXED | Builder |
+   | E2 | crate-programs and its spec entry at the new path | tm-entries.md:81-82 | Builder |
+   | E3 | rules with old paths re-pointed | `entry-traits-witnessed` (line 71) | Integrator (tm check) |
+   | E4 | new rules drafted | static-domain-interfaces, env-beside-struct, no-cell-copies; `test-only-features` covers measure/fixtures | Builder |
+   | F1 | every live gain names a listing item | item 6 table | Builder |
+   | F2 | hot data stays in the store | n/a: the crate holds no cell; `BoundPrograms` reads are borrowed | - |
+   | F3 | allocation and crossing tests where hot data is touched | n/a: no hot data; crossed once per call or per worker | - |
+   | F4 | gate cells, bar-cell rule, G1, improvements stated | Success table and item 6 ("none of its own") | Builder |
+   | G1 | every benchmark reaching this crate still builds and measures the same | item 6b; sheet 8 | Integrator |
+   | G2 | stderr keys and tracing events still produced | `clocks.prepare` around load (batch.rs:223/:235) and around `Bind::bind` at open (check_session.rs:914/:991) still fed, through the points read by the run-counter adapter in the measuring images | Integrator |
+   | H1 | Owns is one thing | sheet.md:28 | Builder |
+   | H2 | each lever changeable inside the crate | rows 1, 8 (L4), L2, L3 in load/service.rs (levers.md:47-49 ONE-CRATE); L7 parked | Builder |
+   | I1 | no open choice; DONE WHEN lines are commands | `python3 C/checks/check-workorders.py C` | Builder |
+   | I2 | moves.tsv covers every file | `coverage.py`; 61 rows accounted for in item 2 | Builder |
+   | I3 | tests.tsv carries every old test or says why | item 5 (49 rows) | Builder |
+   | I4 | every DONE WHEN command runs as written | item 9: values, not prose; result after each | Builder |
+   | I5 | contracts compile together | stub workspace 0 errors 0 warnings | Builder |
+   | J1 | quoted signatures match the code | `check-quotes.py` | Builder |
+   | J2 | no trait without a fate | `check-ledger.py` | Builder |
+   | J3 | summary matches the listing | summary.md FACTORIES: the adapter in both `new`s, `ProgramsPoint`, `RuleRefusal::Module` | Builder |
+   | K1 | dataflow.dot nodes and edges match | Bind, BindEnv, BindService(::new), Load, LoadEnv, LoadService(::new); each service implements its trait | Builder |
+   | K2 | dataflow.py passes | `python3 C/checks/dataflow.py` | Builder |
+   | K3 | composition probe type-checks | stub workspace with the probe, 0/0 | Builder |
+   | L1 | no language concept | `leaks.py`; the kind tests use a fake language (leaks.md item 19) | Builder |
+   | L2 | no linter or benchmark rule concept | `leaks.py` | Builder |
+   | L3 | relations and words come from a language | relations enter as `LinkedLanguage` data | Builder |
+   | L4 | no benchmark pack read | `leaks.py`, `check-graph.py` | Builder |
+   | M1 | new semantic families need no contract change | `InputSource`, `Supply`, `RuleReads` name relations by catalog value | Builder |
+   | M2 | nothing assumes a parser-filled relation | `Supply::{Embedded, Filled, Tree, Unavailable}` | Builder |
+   | M3 | repository-wide answers reach rules | `InputSource::Project`; `Programs::cut` | Builder |
+   | M4 | a whole-program phase could be added | load (per call) and bind (per worker) are separate calls | Builder |
+   | M5 | nothing semantic folded or dropped | `RuleReads.tree` keeps every `TreeNeed` | Builder |
+   | N1 | wall time | crate profile `P1-wall` | Integrator |
+   | N2 | CPU time | crate profile `P2-cpu` | Integrator |
+   | N3 | phase clocks | n/a: OWNS P38 only; produces no phase clock | - |
+   | N4 | start-up keys | n/a: start-up not owned (profiling.md section 3, P4 n) | - |
+   | N5 | warm and one edit | n/a: not owned (P5 n) | - |
+   | N6 | CPU samples | `P6-samples` lists ryo_programs | Integrator |
+   | N7 | off-CPU per point | clock rows carry `off_cpu_ns` | Integrator |
+   | N8 | call time per point | clock rows carry `calls cpu_ns self_cpu_ns wall_ns` | Integrator |
+   | N9 | latency distribution | clock rows carry `p50_ns p90_ns p99_ns max_ns` | Integrator |
+   | N10 | thread utilisation | n/a: runs no workers | - |
+   | N11 | start-up by crate | `P12-startup-ir` lists ryo_programs | Integrator |
+   | N12 | instructions, G1 +0.2%, PRICE_BY_CRATE command | the PRICE_BY_CRATE loop of item 9 | Integrator |
+   | N13 | inclusive instructions and calls | `P14-inclusive`; counts rows carry `calls` | Integrator |
+   | N14 | cache misses | `P15-cache-misses` | Integrator |
+   | N15 | branch mispredictions | `P16-branch-misses` | Integrator |
+   | N16 | hardware counters | cycles and IPC, or `unsupported` | Integrator |
+   | N17 | peak RSS | `P18-peak-rss` | Integrator |
+   | N18 | peak heap | `P19-peak-heap` | Integrator |
+   | N19 | heap at peak by crate | `P20-heap-at-peak` | Integrator |
+   | N20 | allocator calls, G3 | `P21-alloc-calls`; allocations rows carry `allocs`; the malloc loop of item 9 | Integrator |
+   | N21 | allocated bytes | `P22-alloc-bytes`; rows carry `alloc_bytes` | Integrator |
+   | N22 | allocations independent of N | n/a: not on the per-file path | - |
+   | N23 | cell crossings | n/a: touches no cell | - |
+   | N24 | retained bytes | n/a: keeps no answers past the run | - |
+   | N25 | page faults | the crate's profile reports them | Integrator |
+   | N26 | context switches | the crate's profile reports them | Integrator |
+   | N27 | CPU migrations | the crate's profile reports them | Integrator |
+   | N28 | system calls by crate | `P29-syscalls`: 0 (domain) | Integrator |
+   | N29 | file bytes by crate | `P30-io-bytes`: 0 (no I/O) | Integrator |
+   | N30 | kept-store size | n/a: keeps no records | - |
+   | N31 | session counters | n/a: feeds no CHECK_SESSION key | - |
+   | N32 | node counters | n/a: counts no node runs | - |
+   | N33 | rows in and out | counts rows carry rules in and out at `programs.load` | Integrator |
+   | N34 | outcomes | refused or accepted shows as rows in less rows out at `programs.load` | Integrator |
+   | N35 | growth at N and 4N | BENCH line of item 4 d | Integrator |
+   | N36 | micro-bench of every use case through public `new` with `InstrumentsOff::new()` | `load/*`, `bind/*` | Integrator |
+   | N37 | per-rule compile and case times | `compile-ms`, `max-case-ms`, `total-ms` still run (item 6b) | Integrator |
+   | N38 | binary size by crate | `P39-binary-bytes` | Integrator |
+   | N39 | compile time by crate | `P40-compile-s` | Integrator |
+   | N40 | tool: clock | clock row per point in the metered run; none with InstrumentsOff | Integrator |
+   | N41 | tool: allocations | allocations row per point | Integrator |
+   | N42 | tool: counts | counts row per point; `programs_enters_every_point` passes | Builder (test), Integrator (run) |
+   | N43 | tool: trace | a trace span per point | Integrator |
+   | N44 | tool: instructions | Callgrind trace at the points holds only them | Integrator |
+   | N45 | tool: samples | point markers in the perf run | Integrator |
+   | N46 | tool: heap | heap row per point | Integrator |
+   | N47 | tool: hardware | hardware row or `unsupported` | Integrator |
+   | N48 | run counters only through the adapter | n/a: reads no run counter itself | - |
+   | N49 | every service `new` takes the adapter, generic | api.txt:150, 154, 173-174; `profiling.py static domain/programs` | Builder |
+   | N50 | `ProgramsPoint` and its From on the listing; no `PointName(` outside types.rs | api.txt:136-143; `git grep -n 'PointName(' -- src` only in load/types.rs | Builder |
+   | N51 | no point in a per-token loop | NOT MEASURED AT A POINT lines of item 4 d | Builder |
+   | N52 | swappable parts injected | Parse, Lower (LoadEnv); Lower, Prepare (BindEnv) (profiling-beads/8-programs.md rows 7, 11) | Builder |
+   | N53 | only edges pick the tools | no `ryo_profile`, real tool, clock or span in src; `profiling.py static` | Builder |
+   | N54 | zero cost off | gate images compose `InstrumentsOff`; G1 and G5 at the gate | Integrator |
+   | N55 | per-step points have a landing gate | n/a: no per-step point | - |
+   | N56 | brief has its PROFILE item | item 4 d; `profiling.py static domain/programs` prints nothing | Builder |
+   | N57 | IMPORTS and MAY IMPORT name measure | sheet.md section 9 IMPORTS; "Before you start" MAY IMPORT | Builder |
+   | N58 | no withdrawn design on the listing | `profiling.py static` (no ledger, no `Timed<T>`) | Builder |
+   | N59 | the crate appears in every per-crate measure | `profiling.py outputs /tmp/ryo_programs-profile --crate ryo_programs` prints no MISSING | Integrator |
+
+9. DONE WHEN:
+   BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-programs --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-programs -sss > /tmp/ryo_programs.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_programs /tmp/ryo_programs.api   prints nothing
       cargo test -p idiomatic-sh-ryo-programs --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
       git grep -n -E 'OnceLock|Mutex|RefCell|Rc<' -- crates/ryo/crates/domain/idiomatic-sh-ryo-programs/src   prints nothing
-   INTEGRATOR (bead .26 runs these in its per-layer check once this crate joins; the builder does not: they need real dependencies, the tree-built tm or images, domain/operators/trial.md:885):
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/programs   prints nothing
+   INTEGRATOR (bead .26 runs these in its per-layer check once this crate joins; not yours: they need real dependencies, the tree-built tm or images, domain/operators/trial.md:885):
       cargo test -p idiomatic-sh-ryo-programs   passes every row of tests.tsv whose destination is in this crate, by name, none ignored; both compile_fail doctests fail to compile
-      cargo tree -p idiomatic-sh-ryo-programs --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u   prints exactly measure, operators, plan, programs, relations, ryoql, symbols, table  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
+      cargo tree -p idiomatic-sh-ryo-programs --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u   prints exactly measure, operators, plan, programs, relations, ryoql, symbols, table
       git grep -n -E 'check_session::(Program|Schedule|bind|Bound)|from_typed|prepare_rules|prepared_rule' -- crates/ryo   prints nothing
-      tm check crates/ryo   passes the section 6 entries with no new violation
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo_programs line within +0.2% of build 139 for each project and no BREACH line (gate-nocopy.md G1; run by the integrator)  [changed: RECHECK 29 Nov: N12, I4: was `MECH_PROJECT=root` alone with `<rev>`: root runs Tastemaker on its pinned Ryo, so it measures none of the new crates (profiling.md section 3 notes); the four gate workloads are where ryo_programs runs]
-      bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD) /workspaces/idiomatic-target/programs-landing-images && bash /workspaces/ryo-poc-evidence/next/build/ports/landing/landing-gate.sh $(git rev-parse HEAD) $(git rev-parse --show-toplevel) /workspaces/idiomatic-target/programs-landing-images   prints "landing-gate: PASS" (findings equal build 139's; start-up, ten-worker wall and peak (G2) within build 139's noise floor, gate-outcome.md)  [changed: RECHECK 29 Nov: I4: was `landing-gate.sh <rev> <tree> <images>   PASS: ..`: the arguments are now values (landing-gate.sh usage: HEAD TREE OUTDIR) and the expected result is the line the script prints]
-8. DO NOT: add a public item that is not in api.txt; cache plans across calls; bind at load or once for every worker (M8: per worker
-   and language, at execute's open, through Bind::bind); merge plans anywhere but Lower::logical inside Bind::bind (M9); lower every
-   pack into one plan, or lower a catalog's rules together when one has an observation (M9); name an observing rule's producers
-   without their text (M11); give load or bind an error type; import language; hold Parse, Lower, Prepare or the instruments kit as `dyn`.  [changed: RECHECK 29 Nov: C5: was "Parse, Lower, Prepare or Profile": the ledger is dropped (O2)]
-9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/8-programs.md)  [changed: PROFILING 29 Nov: new item]
-   TAKES INSTRUMENTS: `LoadService::new`, `BindService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_measure::InstrumentsOff` in the product and gate images)  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)] [changed: SIMPLER 29 Nov: owner "simplify it"]
-   POINTS: `programs.load` (`Load`); `programs.load.parse` (`LoadParse`); `programs.load.lower` (`LoadLower`); `programs.load.assemble` (`LoadAssemble`); `programs.bind` (`Bind`); `programs.bind.rule` (`BindRule`)
-   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
-      Each rule's text recorded in the step ledger: none: dropped with the ledger (dormant since d93a15aab4). No point replaces it, because no point is per rule text in this crate  [changed: RECHECK 29 Nov: N51: the line was cut after "No"; completed from profiling-beads/8-programs.md]
-      A literal alternative interned while binding: none: per-token
-   SWAPPABLE PARTS: The parser and the lowering, swappable -> `ryo_ryoql::Parse`, `ryo_plan::Lower` (existing); The lowering and the prepare, swappable at bind -> `ryo_plan::Lower`, `ryo_operators::Prepare` (existing)
-   OWNS: P38
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()` and its `fixtures`: `load/*`, `bind/*`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent [changed: SIMPLER 29 Nov: owner "simplify it"]
-   LANDING GATE: none (no per-step point)
-   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator) [changed: SIMPLER 29 Nov: owner "simplify it"]
-   DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
-   DONE WHEN: (INTEGRATOR: bead .26 runs these once benchmarks (.25) has joined, since .25 builds `benchmark-collector profile --by-crate`; the builder runs none of them)  [changed: SCOPE-R1 29 Nov: S9]
-   cargo bench -p idiomatic-sh-ryo-programs --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-   benchmark-collector profile crate:ryo_programs --by-crate --observers all --out /tmp/ryo_programs-profile   exits 0 and writes /tmp/ryo_programs-profile/by-crate.json
-   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/programs && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_programs-profile --crate ryo_programs   prints nothing
+      tm check crates/ryo   passes the item 7 entries with no new violation
+      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo_programs line within +0.2% of build 139 for each project and no BREACH line (gate-nocopy.md G1; root runs Tastemaker on its pinned Ryo, so the four gate workloads are where ryo_programs runs)
+      for p in fastapi dagster hono ripgrep root; do python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"; done   prints MALLOC no more than +0.5% on each and no BREACH line (gate-nocopy.md G3)
+      bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD) /workspaces/idiomatic-target/programs-landing-images && bash /workspaces/ryo-poc-evidence/next/build/ports/landing/landing-gate.sh $(git rev-parse HEAD) $(git rev-parse --show-toplevel) /workspaces/idiomatic-target/programs-landing-images   prints "landing-gate: PASS" (findings equal build 139's; start-up, ten-worker wall and peak (G2) within build 139's noise floor, gate-outcome.md)
+      for r in 1 2 3; do bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh gate-programs-r$r "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/programs-landing-images@$(git rev-parse HEAD)"; done   records the one-edit, ten-worker and start-up cells; each cell's median no worse than build 139's x (1 + NF) (gate-outcome.md, NF from nf139)
+      bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)   prints PASS for every step and exits 0 (the twelve workloads equal build 139's)
+      cargo bench -p idiomatic-sh-ryo-programs --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+      benchmark-collector profile crate:ryo_programs --by-crate --observers all --out /tmp/ryo_programs-profile   exits 0 and writes /tmp/ryo_programs-profile/by-crate.json
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_programs-profile --crate ryo_programs   prints nothing
 
-DECIDED: DECISIONS.md 8.1, accepted 29 Nov (owner: accept all picks for now): one load per lint call; lint may keep Programs for an equal next call; no plan cache in programs
-DECIDED: DECISIONS.md 8.2, accepted 29 Nov, then MOVE 29 Nov (mechanisms.md M8): reads and the reader plan bound per worker and language at execute's open, by this crate's Bind::bind
-DECIDED: DECISIONS.md 8.4, accepted 29 Nov, then MOVE 29 Nov (mechanisms.md M11): an observing rule's pack holds its producers with their text, parsed again
-DECIDED: DECISIONS.md 8.5, accepted 29 Nov, then MOVE 29 Nov (mechanisms.md M10): LinkedLanguage is the language's facts as data, asked at execute's open and handed to Bind::bind; at load only its kinds and declarations are read
-DECIDED: DECISIONS.md 8.7, accepted 29 Nov, then MOVE 29 Nov (mechanisms.md M9): lowered per catalog group as build 139; each rule its own plan; merged per worker by Lower::logical
-Not blocking: 8.6 (host declarations merged by name, a separate load per distinct shape) was made 28 Nov; 8.10 (bind takes the
-worker's dictionary as `&mut impl Intern`, lent within the one call and never kept) is DECIDED (PICKS 29 Nov, pick 1; PATTERN.md
-section 7), the form api.txt lists.  [changed: RECHECK 29 Nov: I1: was "8.10 .. is open with the owner; this order builds the recommended form": summary.md decision 10 and PATTERN.md section 7 record it accepted]
-```
+10. DO NOT
+   - add a public item that is not in api.txt
+   - cache plans across calls
+   - bind at load or once for every worker (M8: per worker and language, at execute's open, through `Bind::bind`)
+   - merge plans anywhere but `Lower::logical` inside `Bind::bind` (M9)
+   - lower every pack into one plan, or lower a catalog's rules together when one has an observation (M9)
+   - name an observing rule's producers without their text (M11)
+   - give load or bind an error type
+   - keep the dictionary past one `bind` call
+   - import language or executor
+   - hold Parse, Lower, Prepare or the measuring adapter as `dyn`
+   - time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool inside the crate
+   - put a point inside a per-cell, per-row, per-element or per-token loop
+   - touch anything outside your crate folder, the files moves.tsv names, and build-notes.md; edit a contracts page
+   - When an item here is wrong: stop on that item only, write the exact fix (file, line, replacement) in C/domain/programs/build-notes.md, carry on
+
+Settled decisions this page applies (DECISIONS.md, accepted 29 Nov): 8.1 one load per lint call, lint may keep `Programs` for an
+equal next call, no plan cache in programs; 8.2 reads and the reader plan bound per worker and language at execute's open by
+`Bind::bind` (M8); 8.4 an observing rule's pack holds its producers with their text, parsed again (M11); 8.5 `LinkedLanguage` is
+the language's facts as data, asked at execute's open and handed to `Bind::bind`, at load only its kinds and declarations are
+read (M10); 8.6 host declarations merged by name, a separate load per distinct shape; 8.7 lowered per catalog group as build 139,
+each rule its own plan, merged per worker by `Lower::logical` (M9); 8.10 `bind` takes the worker's dictionary as
+`&mut impl Intern`, lent within the one call and never kept.
