@@ -45,7 +45,7 @@ SHEET: build/ports/stage2/contracts/domain/ryoql/{sheet.md, api.txt, moves.tsv, 
    the owner's, DECISIONS.md 6.6; build to this until it is answered). Services: SyntaxService<E: SyntaxEnv>
    (SyntaxEnv::Operators), CheckService<E: CheckEnv> (CheckEnv::Syntax, CheckEnv::Catalog), ParseService<S> (no bound on the
    struct; the impl bounds S: Syntax); no Arc<dyn>. [changed: REVIEW 29 Nov: I1: describe/ and DescribeService gone; C4]
-3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-relations, idiomatic-sh-ryo-operators. Outside: winnow, thiserror, hashbrown.
+3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-relations, idiomatic-sh-ryo-operators. Outside: winnow, thiserror, hashbrown.  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
    Not ryo_language (RenderContext goes with rendering), not matching (names_kind is operators' Compare), not values, not plan.
    Feature `fixtures` (the fixture Syntax, Parse and Check, and their contracts: syntax/, parse/, check/ fixtures.rs and
    fixtures/contract.rs), dev-only for callers. [changed: REVIEW 29 Nov: A2: Check gains its fixture and contract]
@@ -80,7 +80,7 @@ SHEET: build/ports/stage2/contracts/domain/ryoql/{sheet.md, api.txt, moves.tsv, 
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
    cargo public-api -p idiomatic-sh-ryo-ryoql -sss > /tmp/ryo_ryoql.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_ryoql /tmp/ryo_ryoql.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo test -p idiomatic-sh-ryo-ryoql --features fixtures    (the rows of tests.tsv whose destination is in this crate pass, by name; none ignored)
-   cargo tree -p idiomatic-sh-ryo-ryoql --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u    prints exactly operators, relations, ryoql, table
+   cargo tree -p idiomatic-sh-ryo-ryoql --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u    prints exactly measure, operators, relations, ryoql, table  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
    git grep -n -E 'lower_with_observations|LoweringError|Checked::|Deferred|lowering_builder|keeper::|CatalogPort|winnow\(\)' -- crates/ryo    prints nothing
    git grep -n -E 'ryo_values::domain::(plans|written_rows|lineage|plan_orders)' -- crates/ryo    prints nothing
    cd /tmp && rm -rf ryo_plan_oracle && mkdir ryo_plan_oracle && cd - && cp C/../validate-oracle/oracle-span.tsv /tmp/ryo_plan_oracle/oracle-old.tsv && sed 's/ryo_sdk::/ryo::/g' C/../validate-oracle/zz_validate_oracle.rs > crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs && ORACLE_OUT=/tmp/ryo_plan_oracle/oracle-new.tsv cargo test -p idiomatic-sh-ryo-sdk --test zz_validate_oracle dump; rm crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs; cd /tmp/ryo_plan_oracle && python3 C/../validate-oracle/classify.py    prints `same` for every row but at most 707 `(a) computed -> keeper/other refusal` (decision A's 694 mutant + 13 plan rows) and the 20 `unplanned query` rows of validate decision 2 (design-ryoql-lowering.md section 3); the harness file is removed  [changed: RECONCILE 29 Nov (plan's REVIEW 29 Nov item 6): the same command as plan's brief, so both regenerate one oracle; was "python3 C/../validate-oracle/classify.py on the regenerated oracle    shows no change in the front's 30,543 answers"]
@@ -89,6 +89,22 @@ SHEET: build/ports/stage2/contracts/domain/ryoql/{sheet.md, api.txt, moves.tsv, 
    bash /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh <tag> <spec> <rev> startup   shows Python, TypeScript and Rust zero-file start-up at build 139 or better beyond nf139's noise floor (gate-outcome.md; run by the integrator)  [changed: REVIEW 29 Nov: I1, I4: was "gate-nocopy.md G1 (ryo_ryoql row) prints PASS; start-up within build 139 on the three languages"]
 8. DO NOT: keep or re-add any part of the older lowering; add a public item that is not in api.txt; parse in a domain crate other than
    through Syntax; call a factory; import plan, language, matching or values; hold Syntax or Catalog as `dyn`; change a refusal's text.
+9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/6-ryoql.md)  [changed: PROFILING 29 Nov: new item]
+   TAKES INSTRUMENTS: `SyntaxService::new`, `CheckService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
+   POINTS: `ryoql.parse.modules` (`ParseModules`); `ryoql.parse.rules` (`ParseRules`); `ryoql.syntax.read` (`SyntaxRead`); `ryoql.syntax.fragment` (`SyntaxFragment`); `ryoql.syntax.bundle` (`SyntaxBundle`); `ryoql.syntax.root` (`SyntaxRoot`); `ryoql.check` (`Check`); `ryoql.check.parsed` (`CheckParsed`); `ryoql.check.link` (`CheckLink`); `ryoql.check.inputs` (`CheckInputs`); `ryoql.check.validate` (`CheckValidate`); `ryoql.check.locate` (`Locate`)
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      Grammar productions (lines, steps, expressions): none: per-token
+      Operator word lookup while parsing (`OperatorCatalog::find`): none: per-token
+   SWAPPABLE PARTS: The parser (the winnow adapter behind `Syntax`) -> `ryo_ryoql::syntax::interface::Syntax` (existing, api.txt:245)
+   OWNS: P38 (shared with plan, programs)
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `parse`, `check`, `syntax` over the crate's fixture queries, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE: none (no per-step point)
+   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
+   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_ryoql --by-crate --observers all --out /tmp/ryo_ryoql-profile   exits 0 and writes /tmp/ryo_ryoql-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/ryoql && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_ryoql-profile --crate ryo_ryoql   prints nothing
 
 DECIDED: DECISIONS.md 6.4, accepted 29 Nov (owner: accept all picks for now): read_root kept, and the request's parsed modules are a second call:
 `Check::check(QueryRequest)` parses the query's modules itself, `Check::check_parsed(QueryRequest, &ParsedModules)` reads only

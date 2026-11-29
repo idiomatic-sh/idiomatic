@@ -15,8 +15,9 @@ Tastemaker".
 ## 1. Owns
 
 The instruments: one injected kit, `Instruments`, that every measuring service is handed through its `new`, with one slot
-per measuring tool (clock, allocations, counts, trace, instructions, samples, heap, hardware); each tool's contract and its
-zero-sized `<Tool>Off`; the `Kit` value that holds one tool per slot (`AllOff`: every slot Off); the point and row values.
+per measuring tool (clock, allocations, counts, trace, instructions, samples, heap, hardware, run counters); each tool's
+contract and its zero-sized `<Tool>Off`; the `Kit` value that holds one tool per slot (`AllOff`: every slot Off); the point,
+row and outcome values; under `fixtures`, the test doubles (`RecordingCounts`, the counting allocator).
 One thing: the contracts of measuring at points. It does not own the real tools (adapters in tools/profile_tools, the one
 home of the profiling tools, composed by the edges and tools), where the points are (each crate's own `<Crate>Point`),
 which kit an image composes (the edges), or anything measured out of process (the benchmarks' collector, by crate).
@@ -50,94 +51,94 @@ No crate. Two clocks, each private to the code that keeps it:
 Main's per-operator counters behind a feature became the tip's file ledger behind `configure`; the images stopped
 calling `configure` on 26 Nov. Neither is a contract; neither reaches every crate.
 
-## 5. The drafted public interface        (explains every line of api.txt; all new)
+## 5. The drafted public interface        (explains every line of api.txt; all new; aligned 29 Nov with profiling-beads/22-measure.md and the coordinator's settlements)
 
 ```rust
 // USE CASES: the kit every measuring service takes through `new` (generic `I: Instruments`, never `dyn`)
 pub trait Instruments: Clone + Send + Sync {
     type Clock: Clock; type Allocations: Allocations; type Counts: Counts; type Trace: Trace;
     type Instructions: Instructions; type Samples: Samples; type Heap: Heap; type Hardware: Hardware;
+    type RunCounters: RunCounters;                                                   // O8, decided 29 Nov
     type Start;
     fn clock(&self) -> &Self::Clock;   // .. one getter per slot
-    fn enter(&self, point: MeterPoint) -> Self::Start;                                  // starts every tool
-    fn leave(&self, start: Self::Start, rows_in: MeterRowsIn, rows_out: MeterRowsOut);  // stops every tool
-    fn lines(&self) -> MeterLines;                                                      // every tool's METER rows
+    fn enter(&self, point: PointName) -> Self::Start;                                // starts every tool, clock last
+    fn leave(&self, start: Self::Start, rows_in: RowsIn, rows_out: RowsOut);         // stops them in reverse
+    fn outcome(&self, point: PointName, outcome: OutcomeName);                       // to the counts tool
+    fn lines(&self) -> MeterLines;                                                   // every tool's METER rows
 }
-pub struct MeterPoint(pub &'static str);   // `<crate>.<concept>.<point>`, made only by the crate's own `<Crate>Point`
-pub struct MeterRowsIn(pub u64);  pub struct MeterRowsOut(pub u64);
-pub struct MeterLines(pub Vec<MeterLine>);  pub struct MeterLine(pub Box<str>);
-// PORTS: one contract per tool, the same shape each (start at a point, stop with the rows, its lines)
-pub trait Clock: Clone + Send + Sync { type Start; fn start(&self, p: MeterPoint) -> Self::Start;
-    fn stop(&self, s: Self::Start, i: MeterRowsIn, o: MeterRowsOut); fn lines(&self) -> MeterLines; }
-// .. Allocations, Counts, Trace, Instructions, Samples, Heap, Hardware
+pub struct PointName(pub &'static str);   // `<crate>.<concept>.<point>`, made only by the crate's own `<Crate>Point` (`From`)
+pub struct RowsIn(pub u64);  pub struct RowsOut(pub u64);  pub struct OutcomeName(pub &'static str);
+pub struct MeterLines(pub Vec<MeterLine>);  pub struct MeterLine(pub Box<str>);  pub struct Unmeasured;
+pub type AllOff = Kit<ClockOff, AllocationsOff, CountsOff, TraceOff, InstructionsOff, SamplesOff, HeapOff, HardwareOff, RunCountersOff>;
+// PORTS: one contract per tool, the same shape each
+pub trait Clock: Clone + Send + Sync { type Start; fn enter(&self, p: PointName) -> Self::Start;
+    fn leave(&self, s: Self::Start, i: RowsIn, o: RowsOut); fn lines(&self) -> MeterLines; }
+// .. Allocations, Counts (+ outcome), Trace, Instructions, Samples, Heap, Hardware,
+//    RunCounters (+ thread_cpu(&self) -> ThreadCpu: build 139's printed clocks, O8)
 // FACTORIES
-ClockOff::new() -> Self;   // .. one zero-sized Off per tool: start and stop #[inline] and empty, no lines
-pub struct Kit<C, A, N, T, I, S, H, W> { .. }          // implements Instruments over its eight slots
-Kit::all_off() -> AllOff;                               // the product's and every gate image's kit
-Kit::with_clock(self, clock) -> Kit<X, A, ..>;          // .. one per slot: an edge picks tools one by one
-pub type AllOff = Kit<ClockOff, AllocationsOff, CountsOff, TraceOff, InstructionsOff, SamplesOff, HeapOff, HardwareOff>;
-// behind `fixtures`: RecordingCounts::{new, points}, for each crate's point tests
+ClockOff::new() -> Self;   // .. one zero-sized Off per tool: enter and leave #[inline] and empty, no lines
+pub struct Kit<C, A, N, T, I, S, H, W, R> { .. }     // implements Instruments over its nine slots
+Kit::all_off() -> AllOff;                             // const
+Kit::with_clock(self, clock) -> Kit<C2, A, ..>;       // .. one per slot: an edge picks tools one by one
+// fixtures (feature "fixtures", test-only): RecordingCounts::{new, events, enters}, RecordedEvents, RecordedEvent,
+// EnterCount, RecordingKit, contract::{reports_every_point, tool_contract}, CountingAllocator (settlement 4)
 ```
 
 How a crate uses it (the pattern every crate follows; its own points come from profiling-beads/):
 
 ```rust
-pub enum OperatorsPoint { KernelSelect, KernelJoin, /* one per point */ }      // the crate's types.rs
-impl OperatorsPoint { pub fn point(self) -> MeterPoint { match self { Self::KernelSelect => MeterPoint("operators.kernel.select"), /* .. */ } } }
-pub struct RunService<K, I> { kernels: K, instruments: I }                      // the kit injected like any port
-impl<K: Kernels, I: Instruments> RunService<K, I> { pub fn new(kernels: K, instruments: I) -> Self { .. } }
+pub enum OperatorsPoint { Kernel(OperatorName), Run, /* one per point */ }      // the crate's types.rs
+impl From<OperatorsPoint> for PointName { fn from(p: OperatorsPoint) -> Self { /* a const match: "operators.kernel.<word>", .. */ } }
+pub struct RunService<K, T, I> { kernels: K, stops: T, instruments: I }         // the kit injected like any port
+impl<K: Kernels, T, I: Instruments> RunService<K, T, I> { pub fn new(kernels: K, stops: T, instruments: I) -> Self { .. } }
 // inside `run`, at a point (never inside a per-cell, per-row, per-element or per-token loop):
-let start = self.instruments.enter(OperatorsPoint::KernelSelect.point());
-/* the kernel runs */
-self.instruments.leave(start, MeterRowsIn(read), MeterRowsOut(made));
+let start = self.instruments.enter(OperatorsPoint::Run.into());
+/* the step runs */
+self.instruments.leave(start, RowsIn(read), RowsOut(made));
 ```
 
-The edges: the product and every gate image compose `Kit::all_off()` and hand it (cloned, zero-sized) to every service's
-`new`; a `*_metered` image composes `Kit::all_off().with_clock(..).with_allocations(..).with_counts(..)` and the other slots
-from tools/profile_tools' adapters. The METER line (metered images only; `AllOff::lines` is empty, so a product or gate
-image prints nothing new), one per point and tool, printed by the SDK's `print_measurement` after build 139's lines
-unchanged: `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..`; the clock's keys `calls cpu_ns self_cpu_ns wall_ns
-off_cpu_ns p50_ns p90_ns p99_ns max_ns`, the allocations' `allocs alloc_bytes`, the counts' `calls rows_in rows_out`. The
-counts' `calls`, `rows_in`, `rows_out` and the clock's `cpu_ns` are the old ledger's runs, input, output and CPU, so
-STEP-COSTS reports compare.
+The edges: the product and every gate image compose `ryo_scheduler::GateKit` (`Kit::all_off().with_run_counters(thread_cpu())`:
+every slot Off but RunCounters, whose real adapter `ThreadCpuClock` is scheduler's, so `CHECK_SESSION` prints as build 139, O8)
+and hand a clone to every service's `new`; a `*_metered` image passes the real tools of tools/profile_tools through the SDK's
+`Linter::instrumented(.., kit)`; tests compose `Kit::all_off()` or `RecordingKit`. The METER row (metered images only; an Off
+tool has no lines) is `METER\t<tool>\t<point>\t<key>=<value>..`; the clock's keys `calls cpu_ns self_cpu_ns wall_ns off_cpu_ns
+p50_ns p90_ns p99_ns max_ns`, the allocations' `allocs alloc_bytes`, the counts' `calls rows_in rows_out` and outcomes. The counts'
+`calls`, `rows_in`, `rows_out` and the clock's `cpu_ns` are the old ledger's runs, input, output and CPU, so STEP-COSTS reports
+compare.
 
 Why each shape (PATTERN.md section 5's five tests):
-- One kit, not one port per tool: the owner's "we are necessarily including all of our tools in every single instance
-  of it". A service names one parameter; a new tool is a new slot, and every service has it at once.
-- Every slot is a real tool or a zero-sized Off: the product composes `AllOff`, whose `#[inline]` empty methods vanish
-  after monomorphisation, so a product or gate binary is today's code (G1, extended G4). Second implementation of each
-  tool: its real adapter in tools/profile_tools (and `RecordingCounts` in tests).
-- Generic `I: Instruments`, never `dyn`: the slots are associated types, so `dyn` cannot name the kit, and the hot path
-  keeps static calls (PATTERN.md section 6).
-- `leave` takes the rows always: a point that makes none passes zero, which is a count, not a missing value (no `Option`).
-- `MeterPoint` wraps a `&'static str` so a point costs no allocation and its address keys a tool's slot; a crate never
-  writes the literal at a call site, only its `<Crate>Point` (typed).
-- The crate is pure (Tastemaker `measure-is-pure`): no outside crate, not even `cpu-time`; the clocks, the counting
-  allocator and the profiler clients are adapters in tools/profile_tools, which no engine crate imports.
+- One kit, not one port per tool: the owner's "we are necessarily including all of our tools in every single instance of it".
+  A service names one parameter; a new tool is a new slot, and every service has it.
+- Every slot is a real tool or a zero-sized Off: the gate kit's Off slots vanish after monomorphisation, and its one real slot
+  (RunCounters) reads the clock build 139 already reads, so a product or gate binary is today's code (G1, the new real-tool
+  gate row).
+- Generic `I: Instruments`, never `dyn`: the slots are associated types, so `dyn` cannot name the kit (PATTERN.md section 6).
+- `leave` takes the rows always: a point that makes none passes zero, a count, not a missing value (no `Option`).
+- `PointName` wraps a `&'static str` so a point costs no allocation; a crate never writes the literal at a call site, only its
+  `<Crate>Point` through `From` (typed).
+- The crate is pure (Tastemaker `measure-is-pure`): no outside crate. The clocks, the profiler clients and the RunCounters
+  clock are adapters elsewhere (tools/profile_tools; scheduler's `ThreadCpuClock`). The one `unsafe` is the test-only
+  `CountingAllocator`'s `unsafe impl GlobalAlloc`: the language makes `GlobalAlloc` an unsafe trait (settlement 4).
 
 **Files** (domain pattern, PATTERN.md sections 2 and 3): `src/lib.rs` (the `pub mod` lines and the flat `pub use` of every
-listed item); `src/instruments.rs` (mod lines); `src/instruments/interface.rs` (`Instruments`); `src/instruments/types.rs`
-(`MeterPoint`, `MeterRowsIn`, `MeterRowsOut`, `MeterLines`, `MeterLine`); per tool `src/<tool>.rs` (mod lines),
-`src/<tool>/interface.rs` (the tool's trait), `src/<tool>/service.rs` (its `<Tool>Off`), for the eight tools `clock`,
-`allocations`, `counts`, `trace`, `instructions`, `samples`, `heap`, `hardware`; `src/counts/fixtures.rs`
-(`RecordingCounts`, behind `fixtures`); `src/kit.rs` (mod lines); `src/kit/value.rs` (`Kit`, `KitStart`, `AllOff`);
-`src/kit/value_test.rs`; `benches/performance.rs`.
+listed item); `src/instruments.rs` (mod lines); `src/instruments/interface.rs` (`Instruments`); `src/instruments/service.rs`
+(`Kit`'s `Instruments` impl); `src/instruments/types.rs` (the point, row, outcome and line values, `Unmeasured`, `KitStart`,
+`AllOff`); `src/instruments/kit.rs` (mod lines); `src/instruments/kit/value.rs` (`Kit`); per tool `src/<tool>.rs` (mod lines),
+`src/<tool>/interface.rs` (the tool's trait), `src/<tool>/service.rs` (its Off), for the nine tools `clock`, `allocations`,
+`counts`, `trace`, `instructions`, `samples`, `heap`, `hardware`, `run_counters` (and `src/run_counters/types.rs`, `ThreadCpu`);
+`src/fixtures.rs` (mod lines, behind `fixtures`); `src/fixtures/recording_counts.rs`, `src/fixtures/recording_counts/service.rs`,
+`src/fixtures/recording_counts/types.rs`, `src/fixtures/contract.rs`, `src/fixtures/allocation.rs`,
+`src/fixtures/allocation/service.rs`, `src/fixtures/allocation/types.rs`; `src/instruments/kit/value_test.rs`;
+`benches/performance.rs`.
 
 ### 5t. Tastemaker (PROFILING 29 Nov; tm-entries.md section 10)
 
 **Files (PROFILING 29 Nov).**
 - `Cargo.toml` (no dependencies), `src/lib.rs` (the `pub mod` lines and the flat `pub use`).
-- `src/instruments.rs` (mod lines), `src/instruments/interface.rs` (`Instruments`), `src/instruments/types.rs` (the point and row values).
-- `src/clock.rs` (mod lines), `src/clock/interface.rs` (the tool's trait), `src/clock/service.rs` (its Off).
-- `src/allocations.rs` (mod lines), `src/allocations/interface.rs` (the tool's trait), `src/allocations/service.rs` (its Off).
-- `src/counts.rs` (mod lines), `src/counts/interface.rs` (the tool's trait), `src/counts/service.rs` (its Off).
-- `src/trace.rs` (mod lines), `src/trace/interface.rs` (the tool's trait), `src/trace/service.rs` (its Off).
-- `src/instructions.rs` (mod lines), `src/instructions/interface.rs` (the tool's trait), `src/instructions/service.rs` (its Off).
-- `src/samples.rs` (mod lines), `src/samples/interface.rs` (the tool's trait), `src/samples/service.rs` (its Off).
-- `src/heap.rs` (mod lines), `src/heap/interface.rs` (the tool's trait), `src/heap/service.rs` (its Off).
-- `src/hardware.rs` (mod lines), `src/hardware/interface.rs` (the tool's trait), `src/hardware/service.rs` (its Off).
-- `src/counts/fixtures.rs` (`RecordingCounts`, behind `fixtures`).
-- `src/kit.rs` (mod lines), `src/kit/value.rs` (`Kit`, `KitStart`, `AllOff`), `src/kit/value_test.rs`.
+- `src/instruments.rs`, `src/instruments/interface.rs`, `src/instruments/service.rs`, `src/instruments/types.rs`, `src/instruments/kit.rs`, `src/instruments/kit/value.rs`, `src/instruments/kit/value_test.rs`.
+- `src/clock.rs`, `src/clock/interface.rs`, `src/clock/service.rs`; the same three for `allocations`, `counts`, `trace`, `instructions`, `samples`, `heap`, `hardware`.
+- `src/run_counters.rs`, `src/run_counters/interface.rs`, `src/run_counters/service.rs`, `src/run_counters/types.rs`.
+- `src/fixtures.rs`, `src/fixtures/recording_counts.rs`, `src/fixtures/recording_counts/service.rs`, `src/fixtures/recording_counts/types.rs`, `src/fixtures/contract.rs`, `src/fixtures/allocation.rs`, `src/fixtures/allocation/service.rs`, `src/fixtures/allocation/types.rs`.
 - `benches/performance.rs`.
 
 **Entries.** `crate-measure`, `domain-measure`, `internal-package-allowlist` (allowed-packages = []); the workspace rules
@@ -145,21 +146,23 @@ listed item); `src/instruments.rs` (mod lines); `src/instruments/interface.rs` (
 
 ## 6. Proof it brings
 
-tests.tsv (9 rows): every Off is zero-sized and silent; `AllOff` is zero-sized and its `lines` is empty; `Kit` starts its
-slots in order and stops them in reverse; each `with_<tool>` replaces one slot only; `RecordingCounts` records order and
-rows; every tool has an Off and a slot (the `every-tool-has-off` rule's scenario); the listing; the Tastemaker rules. The
-product cost: G1 (+0.2% instructions or less per crate against build 139 with `AllOff` composed) and the extended G4 (0
-real-tool symbols in `tm`, `vec`, `vec_ts`, `vec_rust` and the release `ryo`).
+tests.tsv: `all_off_is_zero_sized`, `every_off_tool_is_zero_sized`, `with_builders_replace_one_slot_and_keep_eight`,
+`kit_enters_in_tool_order_and_leaves_in_reverse`, `off_lines_are_empty`, `recording_counts_records_in_order`,
+`recording_counts_counts_enters_per_point`, `reports_every_point_fails_on_an_unentered_point`,
+`reports_every_point_fails_on_an_unbalanced_enter`, `counting_allocator_counts_calls_and_bytes`, the listing and the
+Tastemaker rules. The product cost: G1 (+0.2% instructions or less per crate against build 139 with the gate kit) and the
+real-tool gate row (gate-nocopy.md: no profile_tools or fixture symbol in a release image).
 
 ## 7. Perf gains it carries
 
-None. It must cost nothing in the product: `AllOff` compiles away (G1, G4). Each real tool's own cost is measured by
-tools/profile_tools' bench and reported, so a METER line's self time can be corrected.
+None. It must cost nothing in the product: the gate kit's Off slots compile away and its RunCounters slot reads the clock
+build 139 already reads (G1).
 
 ## 8. Benchmarks that cover it
 
-`benches/performance.rs` (divan, harness = false): `all_off/enter_leave` (must equal an empty bench) at N and 4N points,
-printing ns-per-element, ns-per-element-4n, growth-percent (Asymptote `performance/measure`).
+`benches/performance.rs` (divan, harness = false): `bare_probe`, `all_off_probe`, `recording_probe` at N and 4N, printing
+ns-per-element, ns-per-element-4n, growth-percent (Asymptote `performance/measure`); under Callgrind `all_off_probe`'s Ir equals
+`bare_probe`'s.
 
 ## 9. Checks
 IMPORTS: none
@@ -177,18 +180,23 @@ Outside crates: none (`measure-is-pure`). Dev: divan, the crate itself with `fix
    29 Nov: "we should have a data structure which holds all of our tools and we inject that".
 3. Its own crate at the bottom of the domain layer, imported by every crate, importing none, holding only contracts and
    Off types; the real tools in tools/profile_tools (profiling.md O1). **Yes**.
-4. One counting allocator, a tools/profile_tools adapter behind the allocations slot, installed only by the metered
-   images and the benches (profiling.md O3). **Yes**.
+4. One counting allocator (profiling.md O3). Settled by the coordinator 29 Nov (settlement 4): **here, under `fixtures`**
+   (`ryo_measure::fixtures::allocation::service::CountingAllocator`, std only, the crate's one `unsafe impl`), the engine
+   crates' allocation tests take it as a dev-dependency; the allocations slot's real adapter in tools/profile_tools reads
+   allocations in the metered images.
 5. A fourth image family (`*_metered`) composing the real kit; the bar images stay byte-for-byte `AllOff` (profiling.md
    O6). **Yes**.
 6. The dormant step ledger is dropped, not moved (profiling.md O2, revised): its columns come back as the clock's and the
    counts' METER rows. **Yes**.
+7. Build 139's printed run counters (O8): **a ninth tool, `RunCounters`**, the one real slot of the product's and every gate
+   image's kit (`ryo_scheduler::GateKit`), so `CHECK_SESSION` prints as build 139 and `no-local-timing` holds with no
+   exception. Decided by the coordinator, 29 Nov (move, don't redesign: build 139 pays this cost already).
 
 ## 11. Not checked
 
 - The cost of each real tool at a point (no timed runs here): a thread CPU read is a system call on Linux, so a
   per-kernel point costs more than a per-file one. It changes only the metered images.
-- That `AllOff` vanishes in every crate's hot path after monomorphisation: G1 and the extended G4 prove it at the gate,
+- That `AllOff` vanishes in every crate's hot path after monomorphisation: G1 and G5 (gate-nocopy.md) prove it at the gate,
   not here.
 - Where each crate's points go: profiling-beads/ (one locked spec per crate), not this sheet.
 - `Instructions`, `Samples`, `Hardware` at a point need a profiler running the process (Callgrind, perf); outside one,

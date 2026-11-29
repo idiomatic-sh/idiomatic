@@ -813,7 +813,8 @@ clocks.nodes_made += exec.made.iter().filter(|made| **made).count() as u64;  @2a
 ```
 
 ## 9. Checks
-IMPORTS: table, tree, symbols, relations, operators, plan, programs, screen, language, corpus
+IMPORTS: table, tree, symbols, relations, operators, plan, programs, screen, language, corpus, measure
+[changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per file
 
 - Directions: `application` may import `domain` and `outbound`, and `screen` before `execute`: table, symbols, relations,
@@ -1028,3 +1029,43 @@ that lives for one call and that every worker reads]
 - **Crossing.** `share` once per call; `open` once per worker; static (form A/B, the use case is `LintEnv::Scan`). `Shared`
   borrows what `ScanInputs` borrows, so nothing is copied. No `Option`, no bare primitive.
 - **Test.** `share_binds_nothing` (tests.tsv, seams group) counts `intern` and `bind` calls across `share`: zero now.
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.10; locked spec profiling-beads/10-execute.md; PATTERN.md section 9)
+
+Takes the kit: `ScanUseCaseImpl::new`, `ScreeningPassService::new` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+- `execute.open` (`Open`)
+- `execute.open.host_tables` (`OpenHostTables`)
+- `execute.share` (`Share`)
+- `execute.scan` (`Scan`)
+- `execute.scan.demand` (`ScanDemand`)
+- `execute.scan.read_parse` (`ScanReadParse`)
+- `execute.scan.contents` (`ScanContents`)
+- `execute.scan.fill` (`ScanFill`)
+- `execute.scan.checks` (`ScanChecks`)
+- `execute.scan.publish` (`ScanPublish`)
+- `execute.scan.named` (`ScanNamed`)
+- `execute.scan.project_tables` (`ScanProjectTables`)
+- `execute.rule.frame` (`RuleFrame`)
+- `execute.rule.coverage` (`RuleCoverage`)
+- `execute.rule.evaluate` (`RuleEvaluate`)
+- `execute.rule.carry` (`RuleCarry`)
+- `execute.carry.gather` (`CarryGather`)
+- `execute.rule.reachable_partials` (`RuleReachablePartials`)
+- `execute.rule.covered_empty` (`RuleCoveredEmpty`)
+- `execute.rule.locate` (`RuleLocate`)
+- `execute.close` (`Close`)
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- locate one row: none: per-row
+- decode a filled node cell (`file_node`): none: per-cell
+- line count of the file (host relation): none: per-element
+
+Swappable parts injected through `new`: the screening pass: contents screen, fill, checks screen, publish of `Answered` (M15).
+
+Landing-gate lines (per-step points):
+- `execute.scan` and its eight `execute.scan.*` points (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- The `execute.rule.*` points (per rule per file, the per-step class): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- `execute.carry.gather` (per carried step): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- The injected `ScreeningPass::pass` seam (per file, generic, never `dyn`): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+
+O8 (decided 29 Nov by the coordinator): build 139's printed run counters this crate keeps (see the work order's OWNS) read their clock through the kit's RunCounters slot (`run_counters().thread_cpu()`); the product and gate images compose `ryo_scheduler::GateKit`, so `CHECK_SESSION` prints as build 139; this crate names no clock crate (`no-local-timing`).

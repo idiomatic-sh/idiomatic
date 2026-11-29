@@ -10,6 +10,10 @@ it), turns a rule's program into a prepared plan once, and runs that plan's step
 others. The perf branch has none: `finish.rs` (4,388 lines), 41 files beside it and a 1,892-line screening file pick
 the operator by its name as text, in five separate lists. The new crate keeps one list of operators, one of functions.
 
+
+
+**How it is measured.** Its services take the measuring kit through `new` (`PrepareService::new`, `RunService::new`, `OperatorCatalogService::new`, `CompareService::new`, `KernelsService::new`, `StopsService::new`) and call it at 12 named points (`operators.prepare`, `operators.prepare.<word`, `operators.compare.bind.<function`, `operators.catalog.shape`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (3). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+
 ## The public API
 
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Four concepts,
@@ -50,7 +54,7 @@ pub trait Compare { fn bind(&self, function: Function, literal: TextBytes<'_>) -
 // answering equality only is three lines; a matcher without a regex engine could replace it for a build without
 // `regex`.
 // profile/interface.rs: build 139's step ledger (M46), called by execute, project, programs and lint.  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
-pub trait Profile {  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+pub trait Profile {
     fn open(&self) -> Result<(), ProfileError>;  fn flush(&self) -> LedgerLines;   // decision 9 (PICKS 29 Nov, pick 7: was `configure(&self, path: &Path)`, `flush -> Result<(), io::Error>`)  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
     fn query(..); fn scope(..) -> LedgerScope; fn enter(..) -> LedgerEntry; fn rows_in(..); fn leave(..);  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 }

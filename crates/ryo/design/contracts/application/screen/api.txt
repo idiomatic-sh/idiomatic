@@ -76,6 +76,15 @@ pub enum ryo_screen::Availability::Available  [new: TM 28 Nov no-bare-bool: was 
 pub enum ryo_screen::Availability::Unavailable  [new: TM 28 Nov no-bare-bool: was `false`]
 pub struct ryo_screen::RelationOffer { pub relation: ryo_relations::Relation, pub offered: ryo_screen::Offered }  [new: TM 28 Nov no-bare-tuples: one entry of `ScreenLanguage.relations`, was `(Relation, Offered)`]
 
+# PROFILING 29 Nov (profiling-beads): the crate's point type and the parts it injects
+pub trait ryo_screen::domain::price::interface::Price: Send + Sync  [new: PROFILING 29 Nov: the screens' cost order, swappable; CROSSED: per worker per language (once per prepare_screens)]
+pub fn ryo_screen::domain::price::interface::Price::arrange(&self, &mut ryo_screen::WitnessProgram)  [new: PROFILING 29 Nov: build 139's `cost::arrange(p, omitted())` with the fixed omitted families (`VEC_PAIR_OMIT` goes); CROSSED: per worker per language]
+pub struct ryo_screen::WitnessProgram  [new: PROFILING 29 Nov: opaque (private fields), build 139's `pair_summary::Program`, named only so `Price` can be implemented and swapped]
+pub trait ryo_screen::domain::clauses::interface::Clauses: Send + Sync  [new: PROFILING 29 Nov: the contents pass, swappable; CROSSED: per file]
+pub fn ryo_screen::domain::clauses::interface::Clauses::contents<F: ryo_screen::ScreenFile>(&self, &ryo_screen::Screens, &[ryo_operators::RuleOrdinal], &F, &mut ryo_screen::ScreenScratch, &mut [ryo_screen::Verdict])  [new: PROFILING 29 Nov: build 139's `FileSummary::excludes` per rule (check_session.rs:1174-1199); reads no fact; CROSSED: per file]
+pub trait ryo_screen::domain::witness_run::interface::WitnessRun: Send + Sync  [new: PROFILING 29 Nov: the checks pass, swappable; CROSSED: per file]
+pub fn ryo_screen::domain::witness_run::interface::WitnessRun::checks<F: ryo_screen::ScreenFile>(&self, &ryo_screen::Screens, &[ryo_operators::RuleOrdinal], &F, &mut ryo_screen::ScreenScratch, &mut [ryo_screen::Verdict])  [new: PROFILING 29 Nov: build 139's `Checks::exclude` then `exact_roots`/`exact_locations` (check_session.rs:1286-1305); CROSSED: per file]
+
 # PORTS
 pub trait ryo_screen::ScreenFile  [changed: TM 28 Nov extension-point-ports: was `ScreenFilePort`: a value trait in src/inbound/use_cases/screen/types.rs, not a port (execute implements it; a port's adapter would have to sit in this crate); new; ADV: no store parameter: nothing it hands out borrows the store, so a fill on first use can write while the screen holds earlier columns]
 pub type ryo_screen::ScreenFile::Tree: ryo_tree::TreeRead  [changed: the tip's `tree: &l::NodeTable` read through `node_table` free functions; ADV: execute's is `ryo_tree::FileTree` (store api.txt:65); UNPROVEN (names TreeRead)]
@@ -112,12 +121,12 @@ pub enum ryo_screen::ProjectionCoverage::Complete  [new: TM 28 Nov no-bare-bool:
 pub enum ryo_screen::ProjectionCoverage::Partial  [new: TM 28 Nov no-bare-bool: was `false`]
 
 # FACTORIES (not a contract)
-pub struct ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl  [new: TM 28 Nov use-case-declares: was the data type `Screen`; holds nothing (no port: the plan and the language data come in the call)]
-pub fn ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl::new() -> Self  [new: TM 28 Nov use-case-declares: was `Screen::default()`]
-impl ryo_screen::inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase for ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl  [new: TM 28 Nov use-case-declares]
-pub struct ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl  [new: TM 28 Nov use-case-declares: was the data type `Screen`; holds nothing, the file is a type parameter of `screen` (no `dyn`)]
-pub fn ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl::new() -> Self  [new: TM 28 Nov use-case-declares: was `Screen::default()`]
-impl ryo_screen::inbound::use_cases::screen::interface::ScreenUseCase for ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl  [new: TM 28 Nov use-case-declares]
+pub struct ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl<P, I>  [changed: PROFILING 29 Nov: holds the injected cost order and the instruments (form A, two collaborators); was `PrepareScreensUseCaseImpl` (no parameter)]
+pub fn ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl::new(P, I) -> Self where P: ryo_screen::domain::price::interface::Price, I: ryo_measure::instruments::interface::Instruments  [changed: PROFILING 29 Nov: the cost order (build 139's `cost::arrange`) is swappable and the kit is injected; it builds its crate-private services (screening, summarize, atoms, filters, selections, witness_program, optimize, projections, predicates, guards, certify) from clones of the kit; was `new() -> Self`]
+impl<P: ryo_screen::domain::price::interface::Price, I: ryo_measure::instruments::interface::Instruments> ryo_screen::inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase for ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl<P, I>  [changed: PROFILING 29 Nov: over its two collaborators]
+pub struct ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl<C, W, I>  [changed: PROFILING 29 Nov: holds the two passes and the instruments (form A, three collaborators); was `ScreenUseCaseImpl` (no parameter)]
+pub fn ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl::new(C, W, I) -> Self where C: ryo_screen::domain::clauses::interface::Clauses, W: ryo_screen::domain::witness_run::interface::WitnessRun, I: ryo_measure::instruments::interface::Instruments  [changed: PROFILING 29 Nov: `ScreenPass::Contents` calls `C::contents`, `ScreenPass::Checks` calls `W::checks`; mechanisms unchanged (M15); was `new() -> Self`]
+impl<C: ryo_screen::domain::clauses::interface::Clauses, W: ryo_screen::domain::witness_run::interface::WitnessRun, I: ryo_measure::instruments::interface::Instruments> ryo_screen::inbound::use_cases::screen::interface::ScreenUseCase for ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl<C, W, I>  [changed: PROFILING 29 Nov]
 
 # Nothing is handed in at construction. ADV: the operator's part of screening is read from the plan at `prepare`
 # (`PreparedProgram::{gate, summary}`, plus each node's call and inputs: SYS 28 Nov: listed now, `PreparedProgram::call`/`inputs`;
@@ -132,7 +141,44 @@ impl ryo_screen::inbound::use_cases::screen::interface::ScreenUseCase for ryo_sc
 # DATAFLOW 29 Nov (dataflow.py: unreached `Profile`, `Description`; build 139's callers moved with their code): this crate CALLS, privately: `ryo_relations::description::interface::Description`
 #   (`class_of`, to skip engine relations when the screens are prepared: executor check_session/pairs.rs:87, moved to prepare_screens).
 
+# PROFILING 29 Nov (profiling-beads): the constructors that take the kit and the injected parts
+pub struct ryo_screen::domain::price::service::PriceService<I>  [new: PROFILING 29 Nov: was crate-private and stateless]
+pub fn ryo_screen::domain::price::service::PriceService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments  [new: PROFILING 29 Nov]
+impl<I: ryo_measure::instruments::interface::Instruments> ryo_screen::domain::price::interface::Price for ryo_screen::domain::price::service::PriceService<I>  [new: PROFILING 29 Nov: the standard implementation of the injected part (profiling-beads/9-screen.md)]
+impl<I: core::clone::Clone> core::clone::Clone for ryo_screen::domain::price::service::PriceService<I>  [new: PROFILING 29 Nov: derived]
+pub struct ryo_screen::domain::clauses::service::ClausesService<I>  [new: PROFILING 29 Nov: was crate-private and stateless]
+pub fn ryo_screen::domain::clauses::service::ClausesService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments  [new: PROFILING 29 Nov]
+impl<I: ryo_measure::instruments::interface::Instruments> ryo_screen::domain::clauses::interface::Clauses for ryo_screen::domain::clauses::service::ClausesService<I>  [new: PROFILING 29 Nov: the standard implementation of the injected part (profiling-beads/9-screen.md)]
+impl<I: core::clone::Clone> core::clone::Clone for ryo_screen::domain::clauses::service::ClausesService<I>  [new: PROFILING 29 Nov: derived]
+pub struct ryo_screen::domain::witness_run::service::WitnessRunService<I>  [new: PROFILING 29 Nov: was crate-private and stateless]
+pub fn ryo_screen::domain::witness_run::service::WitnessRunService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments  [new: PROFILING 29 Nov]
+impl<I: ryo_measure::instruments::interface::Instruments> ryo_screen::domain::witness_run::interface::WitnessRun for ryo_screen::domain::witness_run::service::WitnessRunService<I>  [new: PROFILING 29 Nov: the standard implementation of the injected part (profiling-beads/9-screen.md)]
+impl<I: core::clone::Clone> core::clone::Clone for ryo_screen::domain::witness_run::service::WitnessRunService<I>  [new: PROFILING 29 Nov: derived]
+
 # NO LONGER PUBLIC
+# PROFILING 29 Nov (profiling-beads): the crate's point type, private (no use case names it); each variant's stable name after `--`
+pub enum ryo_screen::ScreenPoint  -- SURFACE private: no use case names it; src/domain/screening/types.rs  [new: PROFILING 29 Nov]
+pub enum ryo_screen::ScreenPoint::PrepareScreens  -- with its ScreenPoint: "screen.prepare_screens"  [new]
+pub enum ryo_screen::ScreenPoint::PrepareLive  -- "screen.prepare.live" (build 139's phase "live")  [new]
+pub enum ryo_screen::ScreenPoint::PrepareProof  -- "screen.prepare.proof" (phase "proof")  [new]
+pub enum ryo_screen::ScreenPoint::PrepareRowsAndSkips  -- "screen.prepare.rows_and_skips" (phase "rows-and-skips")  [new]
+pub enum ryo_screen::ScreenPoint::PrepareRoots  -- "screen.prepare.roots" (phase "roots")  [new]
+pub enum ryo_screen::ScreenPoint::PrepareArrange  -- "screen.prepare.arrange" (phase "arrange")  [new]
+pub enum ryo_screen::ScreenPoint::PrepareBindClauses  -- "screen.prepare.bind_clauses"  [new]
+pub enum ryo_screen::ScreenPoint::PrepareBindAtoms  -- "screen.prepare.bind_atoms"  [new]
+pub enum ryo_screen::ScreenPoint::ScreenContents  -- "screen.screen.contents"  [new]
+pub enum ryo_screen::ScreenPoint::ContentsPopulate  -- "screen.contents.populate"  [new]
+pub enum ryo_screen::ScreenPoint::ScreenChecks  -- "screen.screen.checks"  [new]
+pub enum ryo_screen::ScreenPoint::ChecksRowGuards  -- "screen.checks.row_guards"  [new]
+pub enum ryo_screen::ScreenPoint::ChecksWitness  -- "screen.checks.witness"  [new]
+pub enum ryo_screen::ScreenPoint::ChecksExact  -- "screen.checks.exact"  [new]
+impl core::convert::From<ryo_screen::ScreenPoint> for ryo_measure::instruments::types::PointName  -- SURFACE private: the one place a point becomes its stable name  [new]
+pub struct ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/9); was tagged [new: TM 28 Nov use-case-declares: was the data type `Screen`; holds nothing (no port: the plan and the language data come in the call)]
+pub fn ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl::new() -> Self  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/9); was tagged [new: TM 28 Nov use-case-declares: was `Screen::default()`]
+impl ryo_screen::inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase for ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/9); was tagged [new: TM 28 Nov use-case-declares]
+pub struct ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/9); was tagged [new: TM 28 Nov use-case-declares: was the data type `Screen`; holds nothing, the file is a type parameter of `screen` (no `dyn`)]
+pub fn ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl::new() -> Self  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/9); was tagged [new: TM 28 Nov use-case-declares: was `Screen::default()`]
+impl ryo_screen::inbound::use_cases::screen::interface::ScreenUseCase for ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/9); was tagged [new: TM 28 Nov use-case-declares]
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 pub enum ryo_screen::LocationColumn  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
 pub enum ryo_screen::LocationColumn::File  -- SURFACE private: with its LocationColumn  [perf]

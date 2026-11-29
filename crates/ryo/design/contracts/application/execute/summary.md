@@ -9,6 +9,10 @@ hands back that file's findings in one go.
 parameters. It also prepares rules, screens them, writes cross-file state and reads files from disk. The new crate
 keeps only "run one file"; the rest goes to the crates that own it.
 
+
+
+**How it is measured.** Its services take the measuring kit through `new` (`ScanUseCaseImpl::new`, `ScreeningPassService::new`) and call it at 21 named points (`execute.open`, `execute.open.host_tables`, `execute.share`, `execute.scan`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+
 ## The public API
 
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.

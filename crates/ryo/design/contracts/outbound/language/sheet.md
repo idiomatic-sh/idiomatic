@@ -630,7 +630,8 @@ The bars this crate answers for: the fill share of CPU (13% on the latest split,
 bar cell of its own.
 
 ## 9. Checks
-IMPORTS: table, tree, symbols, relations, operators
+IMPORTS: table, tree, symbols, relations, operators, measure
+[changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per file
 - **Imports.** Today `relations` only (Tastemaker tip line 29). Drafted: `table` (`TableFill`, `CellWord`, `Count`,
   `NameText`), `tree` (Made 28 Nov: `TreeRead`/`TreeWrite`, `FileTree`, `FileTreeWriter`, `KindSet`, `KindBits`, the
@@ -809,3 +810,45 @@ we get with (a): one per-file entry for the engine and the kit alike. **My pick:
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
 - moves.tsv claims relations' `kinds/service.rs` and `service_test.rs` into `kind_index/` (item 3). The languages listing's CALLS name `Connection`; python's fixtures take the per-file `Dictionary`, no `FixedIds` (item 2). `contract::routes_frozen` digests each relation of `named_declarations()` under its declared name with the count and digest it computes for a catalog relation, so python's and rust's frozen tables, re-keyed `IndentRegion` -> `indent-region` and `Mention` -> `mention`, prove their rows did not change (languages' item 2). The stub generator reads `pub type X<'n>::Error` and `impl Iterator .. Item` (item 8). DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 12.11 (check-plain's `fixtures` exception).
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.12; locked spec profiling-beads/12-language.md; PATTERN.md section 9)
+
+Takes the kit: `factory::linked` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+- `language.vocabulary` (`Vocabulary`)
+- `language.open` (`Open`)
+- `language.walk` (`Walk`)
+- `language.walk.syntax` (`WalkSyntax`)
+- `language.walk.tree` (`WalkTree`)
+- `language.walk.model` (`WalkModel`)
+- `language.walk.recognize` (`WalkRecognize`)
+- `language.consume` (`Consume`)
+- `language.token_words` (`TokenWords`)
+- `language.notes` (`Notes`)
+- `language.fill.<relation` (`Fill`)
+- `language.named` (`Named`)
+- `language.render` (`Render`)
+- `language.projection.<relation` (`Projection`)
+- `language.project` (`Project`)
+- `language.project_entries` (`ProjectEntries`)
+- `language.project.resolve` (`ProjectResolve`)
+- `language.project.file_rows` (`ProjectFileRows`)
+- `language.project.file_entries` (`ProjectFileEntries`)
+- `language.project.context` (`ProjectContext`)
+- `language.project.manifest` (`ProjectManifest`)
+- `language.project.spread` (`ProjectSpread`)
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- One token word inside that loop: none: per-element
+- One row of a fill (`Rows::write` into the columns writer): none: per-row
+- One projected row: none: per-element
+- Port: `reads_manifest` of one path: none: per-element
+- `Languages::reads` (which language reads a path): none: per-element
+- Author library (14 unit services: builders, element reads, names, symbols, keys, shapes, ..): none: per-element
+
+Swappable parts injected through `new`: The language's walk and project (whole languages, swapped by linking another).
+
+Landing-gate lines (per-step points):
+- `language.walk`, `language.consume`, `language.token_words`, `language.notes` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff (and on hono and ripgrep for the typescript and rust walks).
+- `language.fill.<relation>` (per relation per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff; the fill share of CPU (13% today) no worse.
+- `language.projection.<relation>`, `language.named`, `language.render` (per relation or batch per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- `language.project.file_rows`, `language.project.file_entries` (per project file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.

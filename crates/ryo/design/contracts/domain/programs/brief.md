@@ -35,7 +35,7 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
    Files exactly as sheet 5t "Files": lib.rs, load.rs, load/{interface, service, service_test, types}.rs, load/programs.rs,
    load/programs/{value, value_test}.rs, bind.rs, bind/{interface, service, service_test, types}.rs, bind/bound_programs.rs,
    bind/bound_programs/{value, value_test}.rs; no errors.rs, constants.rs, collections/, fixtures/ or acceptance files.
-   LoadService<E: LoadEnv> with Parse, Lower, Profile; BindService<E: BindEnv> with Lower, Prepare (form B); BindEnv's Prepare: Send.  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+   LoadService<E: LoadEnv> with Parse, Lower, Profile; BindService<E: BindEnv> with Lower, Prepare (form B); BindEnv's Prepare: Send.
    Load, in order, once per call (sheet 5r): each catalog parsed once (Parse::modules); packs formed as Schedule::prepare_many groups
    queries (a catalog's rules with no observation, two or more, one pack; every other rule its own pack; an observing rule's pack also
    holds each producer as an Observed rule with the producer's text, parsed again); one Lower::lower over the packs; per rule its own
@@ -44,14 +44,14 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
    BindLanguage (Claimed: the language's declarations and supplies; Unclaimed: the tip's parser None), crossing words interned into the
    dictionary given, outputs identified over this call's bindings; then Lower::logical over the bound rules and Prepare::prepare
    with the dictionary given. No OnceLock, Mutex, Rc or RefCell in the crate.
-3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-symbols, idiomatic-sh-ryo-relations, idiomatic-sh-ryo-operators,
+3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-symbols, idiomatic-sh-ryo-relations, idiomatic-sh-ryo-operators,  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
    idiomatic-sh-ryo-ryoql, idiomatic-sh-ryo-plan. Outside: none. Not language (languages enter as LinkedLanguage data), not executor.
 4. TESTS (tests.tsv, 48 rows): 5 carried (the tip's 5 kind tests through load), 27 restated (main's 4 compile_rules rows, 2
    rule_compilation rows, 3 scenarios, 2 boundary-contract tests; build 133's 8 load scenarios and its 4 test files; the Programs
    compile_fail doctest; 3 execution_domain rows), 16 new (Send + Sync and sharing, nothing changes after load, producers parsed
    again for an observing rule, one lowering per catalog group, one bad rule refuses only itself, typed refusal at load, crossings
    equal the tip's per worker, unclaimed files, host declarations merged by name, two binds give equal reads, equal steps shared in a
-   worker's plan, the binding's refusal sentences, the BoundPrograms compile_fail doctest, Profile called per rule text through a  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+   worker's plan, the binding's refusal sentences, the BoundPrograms compile_fail doctest, Profile called per rule text through a
    fixture, the listing, end to end). No allocation or crossing test of its own: the crate holds no cells and is crossed once per call
    (load) or once per worker and language (bind).
 5. PERF TO HOLD: perf-gains.tsv rows 1 (each catalog group lowered in one call), 8 (one lowering per catalog group of two or more
@@ -75,7 +75,7 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
    cargo public-api -p idiomatic-sh-ryo-programs -sss > /tmp/ryo_programs.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_programs /tmp/ryo_programs.api   prints nothing
    cargo test -p idiomatic-sh-ryo-programs   passes every row of tests.tsv whose destination is in this crate, by name, none ignored; both compile_fail doctests fail to compile
-   cargo tree -p idiomatic-sh-ryo-programs --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u   prints exactly operators, plan, programs, relations, ryoql, symbols, table
+   cargo tree -p idiomatic-sh-ryo-programs --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u   prints exactly measure, operators, plan, programs, relations, ryoql, symbols, table  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
    git grep -n -E 'OnceLock|Mutex|RefCell|Rc<' -- crates/ryo/crates/domain/idiomatic-sh-ryo-programs/src   prints nothing
    git grep -n -E 'check_session::(Program|Schedule|bind|Bound)|from_typed|prepare_rules|prepared_rule' -- crates/ryo   prints nothing
    tm check crates/ryo   passes the section 6 entries with no new violation
@@ -84,7 +84,23 @@ SHEET: build/ports/stage2/contracts/domain/programs/{sheet.md, api.txt, moves.ts
 8. DO NOT: add a public item that is not in api.txt; cache plans across calls; bind at load or once for every worker (M8: per worker
    and language, at execute's open, through Bind::bind); merge plans anywhere but Lower::logical inside Bind::bind (M9); lower every
    pack into one plan, or lower a catalog's rules together when one has an observation (M9); name an observing rule's producers
-   without their text (M11); give load or bind an error type; import language; hold Parse, Lower, Prepare or Profile as `dyn`.  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+   without their text (M11); give load or bind an error type; import language; hold Parse, Lower, Prepare or Profile as `dyn`.
+9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/8-programs.md)  [changed: PROFILING 29 Nov: new item]
+   TAKES INSTRUMENTS: `LoadService::new`, `BindService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
+   POINTS: `programs.load` (`Load`); `programs.load.parse` (`LoadParse`); `programs.load.lower` (`LoadLower`); `programs.load.assemble` (`LoadAssemble`); `programs.bind` (`Bind`); `programs.bind.rule` (`BindRule`)
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      Each rule's text recorded in the step ledger: none: dropped with the ledger (dormant since d93a15aab4). No
+      A literal alternative interned while binding: none: per-token
+   SWAPPABLE PARTS: The parser and the lowering, swappable -> `ryo_ryoql::Parse`, `ryo_plan::Lower` (existing); The lowering and the prepare, swappable at bind -> `ryo_plan::Lower`, `ryo_operators::Prepare` (existing)
+   OWNS: P38
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `load/*`, `bind/*`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE: none (no per-step point)
+   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
+   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-programs --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_programs --by-crate --observers all --out /tmp/ryo_programs-profile   exits 0 and writes /tmp/ryo_programs-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/programs && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_programs-profile --crate ryo_programs   prints nothing
 
 DECIDED: DECISIONS.md 8.1, accepted 29 Nov (owner: accept all picks for now): one load per lint call; lint may keep Programs for an equal next call; no plan cache in programs
 DECIDED: DECISIONS.md 8.2, accepted 29 Nov, then MOVE 29 Nov (mechanisms.md M8): reads and the reader plan bound per worker and language at execute's open, by this crate's Bind::bind

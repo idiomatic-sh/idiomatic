@@ -8,6 +8,10 @@ warm figures of every cell in the plan's bar table. It is not a crate and owns n
 `vec_ts`, `vec_rust` beside the executor, `tm` in Tastemaker), the Asymptote locks, and about twenty gate scripts in the
 evidence repository. Today eight internal Ryo names are reached by benchmarks; after the rebuild, none.
 
+
+
+**How it is measured.** It does the measuring: tools/profile_tools holds the real tools behind the kit's slots, the collector attributes every observer by crate (`--by-crate`), and the metered images pass the real kit through `Linter::instrumented`. Its own benches stay as drafted. [new: PROFILING 29 Nov]
+
 ## The public API
 
 There is no listing: the benchmarks offer nothing to Ryo. What must stay fixed is how each one is run.

@@ -51,7 +51,7 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
    Files exactly as sheet 5t "Files": prepare/, run/, operator_catalog/ (collections/operators: 34 item directories), compare/
    (collections/functions: 14 item directories), profile/; every file named by its primitive; no inbound/, outbound/, application/, domain/.
    `PlanInputs::fill` takes `&mut FileBuffers<S>` (C2, REVIEW 29 Nov): the implementers write the fill through the buffers' `prepare` and `write`; `FileBuffers::store` is pub(crate) (PICKS 29 Nov, "that should be DI'd in").
-3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree, idiomatic-sh-ryo-symbols. Outside: regex (or regex-automata, as
+3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree, idiomatic-sh-ryo-symbols. Outside: regex (or regex-automata, as  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
    matching used), heck, hashbrown, rustc-hash, num-bigint, unicode-width, thiserror. Not globset. Features: `fixtures` (test
    store, run fixtures, contract cases) and `profile` (NodeCounters, take_counters), both off by default and dev-only for callers.
    Dev: idiomatic-sh-ryo-table with `fixtures` (Crossings counters), a counting global allocator, divan.
@@ -90,7 +90,7 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
    cargo test -p idiomatic-sh-ryo-operators --features fixtures    passes: every tests.tsv row whose destination is in the crate passes, by name (241 rows: 55 carried, 165 restated, 21 new; the end-to-end row runs at the gate); none ignored; the 8 compile_fail doctests fail to compile   [changed: REVIEW 29 Nov: I4: the count was 178]
    cargo test -p idiomatic-sh-ryo-operators --test allocation --features fixtures    passes (it was red at B133)
    cargo bench -p idiomatic-sh-ryo-operators --bench performance --no-run    exits 0 (the bench builds against the listing)   [changed: REVIEW 29 Nov: I4: no expected result was stated]
-   cargo tree -p idiomatic-sh-ryo-operators --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u    prints exactly operators, symbols, table, tree
+   cargo tree -p idiomatic-sh-ryo-operators --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u    prints exactly measure, operators, symbols, table, tree  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
    find crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators -name item.rs | wc -l    prints 34
    find crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions -name item.rs | wc -l    prints 14
    git grep -n -E 'VEC_OLD_|sw!\(|visit_slots|fn parameters\(|"operator \{other\} not in the step set"|unimplemented functions' -- crates/ryo    prints nothing
@@ -105,6 +105,35 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
    add a second path or an environment switch; dispatch on an operator's name as text; hold a reader, a store or a dictionary
    layer as a `dyn`; copy cells out of the store (no owned cell list in a type; no exception, not even the keyed antijoin's probe keys: M6 REMOVED 29 Nov); import relations, ryoql, plan,
    language or matching; put a clock or counter in a product build outside the `profile` feature (the step ledger excepted: M46, its clock runs only once `open` opened it, as build 139's; PICKS 29 Nov, pick 7: was `configure`).  [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/5-operators.md)  [changed: PROFILING 29 Nov: new item]
+   TAKES INSTRUMENTS: `PrepareService::new`, `RunService::new`, `OperatorCatalogService::new`, `CompareService::new`, `KernelsService::new`, `StopsService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
+   POINTS: `operators.prepare` (`Prepare`); `operators.prepare.<word` (`PrepareStep`); `operators.compare.bind.<function` (`Bind`); `operators.catalog.shape` (`Shape`); `operators.run` (`Run`) (per step); `operators.stop` (`Stop`) (per step); `operators.fill` (`Fill`) (per step); `operators.kernel.<word` (`Kernel`) (per step); `operators.kernel.antijoin.probe` (`Probe`) (per step); `operators.kernel.select.band` (`Band`) (per step); `operators.kernel.closure.adjacency` (`Adjacency`) (per step); `operators.render` (`Render`) (per step)
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      Operator word lookup (`find`, `word`): none: per-token
+      Expression evaluation: none: per-row
+      Function call (14 functions): none: per-row
+      A bound test's answer, cached per interned word: none: per-element
+      Select row filter: none: per-row
+      Antijoin knock-out: none: per-row
+      Interning a word inside a kernel: none: per-token
+   SWAPPABLE PARTS: The 34 kernels, one item per operator: build 139's text switch `Exec::step`, plus union, a -> trait `ryo_operators::kernels::interface::Kernels` (new); collection item = one `OperatorsItem` per `OperatorC; The file-decided early stop (`empty_when`: kinds absent, path test fails, no-row and liter -> trait `ryo_operators::stops::interface::Stops` (new); `StopsService::new(I)` is build 139's check. A stops val; Function and pattern binding at prepare (regex compile, glob compile, word sets) -> `ryo_operators::compare::interface::Compare`
+   OWNS: P34 (rows in and out per kernel run, at its points)
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: main's `kernels`, `graphs` restored, plus `prepare/*`, `run/*`, one per kernel of `KernelsService`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE:
+      `operators.kernel.<word>` and the `Kernels::kernel` call that replaces `Exec::step` (per step): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+      `operators.run` (per emitted node per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+      `Stops::stopped` and `operators.stop` (per node per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+      `operators.fill` (per relation per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+      `operators.kernel.antijoin.probe` (per antijoin run): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+      `operators.kernel.select.band` (per select run with a probed side): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+      `operators.kernel.closure.adjacency` (per closure node per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+      `operators.render` (per render-syntax run): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
+   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-operators --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_operators --by-crate --observers all --out /tmp/ryo_operators-profile   exits 0 and writes /tmp/ryo_operators-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/operators && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_operators-profile --crate ryo_operators   prints nothing
 
 DECIDED: DECISIONS.md 5.1, accepted 29 Nov (owner: accept all picks for now): run generic over the store, Run<S>, the store opened in FileBuffers from the injected factory; sheet decision 1
 DECIDED: DECISIONS.md 5.2, accepted 29 Nov (owner: accept all picks for now): the two calls are the contract; shape, gate, screening are PreparedProgram reads; OperatorCatalog and Compare beside them; sheet decision 2

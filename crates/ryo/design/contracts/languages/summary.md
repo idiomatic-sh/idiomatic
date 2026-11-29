@@ -8,6 +8,10 @@ recognises its files, parses them with its parser library, writes the tree, fill
 contract three times over: the walk, the project reader, and a `ParseContract` (94 to 142 lines) that only wraps the
 walk again and drifts from it. All nine depend on the whole SDK. 96 files hold only a comment.
 
+
+
+**How it is measured.** Its services take the measuring kit through `new` (`ryo_css::linked`, `ryo_go::linked`, `ryo_html::linked`, `ryo_json::linked`, `ryo_markdown::linked`, `ryo_python::linked`, ..) and call it at 0 named points (); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (3). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+
 ## The public API
 
 

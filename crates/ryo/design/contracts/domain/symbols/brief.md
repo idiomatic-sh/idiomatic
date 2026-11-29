@@ -62,6 +62,25 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
    body or a dyn use; answer Option anywhere; return the empty text for a foreign id; give a worker's run dictionary a frozen
    base under it (M12: `seeded` copies, its base is empty); make one `Dictionary` both a file's words and the run's; remove a
    contract.  [changed: REVIEW 29 Nov: was "or copy the frozen dictionary into a worker", which `seeded` does by M12]
+9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/3-symbols.md)  [changed: PROFILING 29 Nov: new item]
+   TAKES INSTRUMENTS: none: **takes no `I: Instruments`.** `Intern` and `Lookup` are crossed per token (`intern`, `find`, `text`, `count`): no point (B rule 4). The value calls that do real work once per worker, file or phase (`seeded`, `share`, `freeze`, `clear`, `layer`) are made by services that hold the kit (execute, project, outbound/language, lint), and a point at that call site measures exactly that span. Holding a kit in `Dictionary` would put a type parameter on the one value every language, operators' `prepare`, programs' `bind` and the screen are lent per call (`&mut Dictionary`), for no reading a caller's point does not give. Below the callers' points `ryo_symbols` is measured out of process by crate (Callgrind `CRATE ryo_symbols`, allocator calls). (its once-per-file work is called by services that hold the kit, which place the point at the call)
+   POINTS: none (no point of its own; see TAKES INSTRUMENTS)
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      `Intern::intern` (`Run::sym`, the language's `intern`): none: per-token
+      `Intern::reserve` (the absent word, each unresolved name): none: per-token
+      `Lookup::find` (the one probe, never adds): none: per-token
+      `Lookup::text` (a number's text back): none: per-cell
+      `Lookup::count`: none: per-token
+   SWAPPABLE PARTS: swap the dictionary's layout (a per-file arena, a frozen base with a layer per worker) -> already: callers take `&impl Lookup` / `&mut impl Intern`, and both shapes are on the listing (`seeded` and `l
+   OWNS: none
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `intern`, `find`, `freeze`, `seeded` over N and 4N words, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE: none (no per-step point)
+   MAY IMPORT gains: nothing (the crate takes no kit)
+   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_symbols --by-crate --observers all --out /tmp/ryo_symbols-profile   exits 0 and writes /tmp/ryo_symbols-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/symbols && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_symbols-profile --crate ryo_symbols   prints nothing
 DECIDED: DECISIONS.md 3.2, accepted 29 Nov, withdrawn by MOVE 29 Nov (mechanisms.md M12): each worker's dictionary is seeded (`Dictionary::seeded`), no frozen base under it
 DECIDED: DECISIONS.md 3.3, made 28 Nov, withdrawn by MOVE 29 Nov (mechanisms.md M13): two dictionaries as build 139; the caller translates a lent column
 DECIDED: DECISIONS.md 3.4, accepted 29 Nov (owner: accept all picks for now): drop mint

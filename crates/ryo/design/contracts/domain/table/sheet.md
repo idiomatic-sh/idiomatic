@@ -834,3 +834,19 @@ later pass must settle.
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
 - `Tables::renumber(&mut self, Self::Packed, FileRenumbering<'_>, WordRenumbering<'_>)`: the two maps are named (store's item 1, B5). tm-entries.md's `domain-table` says each contract concept is an interface and its `fixtures/contract.rs`, no service. The word map hand-off (store's item 2, lint's item 5: a lookup lent by `Tables::Answers`) is DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) store 13.8.
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.1; locked spec profiling-beads/1-table.md; PATTERN.md section 9)
+
+Takes no kit (one line, settlement 2): **takes no `I: Instruments`.** It holds no code that runs (contract concepts, no `service.rs`), so no point is placed here. Every point of the table contract is placed by its implementer, inside `ryo_store`'s code, named by `StorePoint` (bead .13). This file classifies each contract call so the store's points and the callers' "no point here" lines agree.
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- `Tables::read` (a reader is a pointer copy): none: per-cell
+- `TableRead::cell`: none: per-cell
+- `ColumnRead::at`: none: per-cell
+- `TableRead::kind`, `TableRead::rows`: none: per-cell
+- `TableRead::column` (the cursor): none: per-cell
+- `TableRead::matching`: none: per-row
+- `TableWrite::row`: none: per-row
+- `WordMap::own` (one file word): none: per-token
+
+Swappable parts injected through `new`: swap the store as a whole (columnar, packed).

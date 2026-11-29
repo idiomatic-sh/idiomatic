@@ -902,7 +902,8 @@ pub fn leave(start: ThreadTime, kind: &str, rows: usize, ran: bool) {  @2a207464
 ```
 
 ## 9. Checks
-IMPORTS: table, tree, symbols
+IMPORTS: table, tree, symbols, measure
+[changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per step
 - Directions: domain imports only domain; `table`, `tree`, `symbols` < `operators`. Not `relations` (decision 5), not
   `language` (main imported it for `Elements`, `RenderRequest`, `RenderOutcome`: all restated or replaced), not
@@ -1053,3 +1054,40 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 
 - `Profile` is injected by its holders (execute's `ScanEnv::Profile`, cross_file's `CrossFileEnv::Profile` and `ProjectPopulationUseCaseImpl<P>`, programs' `LoadEnv::Profile`, lint's `LintEnv::Profile`); the edges call `ProfileService::new()` (item 4). ryoql names `ryo_operators::SourceAlias` and its `Alias` is gone (item 5). Select reads `NodeColumn::Ordinal` and sorts views by ordinal with `TreeRead::ordinal_of` (tree's item 4). The restored `kernels` and `graphs` benches build over the table's reference store, not `ryo_store` (store's item 6; PATTERN.md section 7). [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
 - Decided 29 Nov (PICKS): operators 5.10 (`FileBuffers::store` pub(crate); the buffers do the store's work) and 5.9 (the ledger hands its lines back). [was: DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING)]
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.5; locked spec profiling-beads/5-operators.md; PATTERN.md section 9)
+
+Takes the kit: `PrepareService::new`, `RunService::new`, `OperatorCatalogService::new`, `CompareService::new`, `KernelsService::new`, `StopsService::new` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+- `operators.prepare` (`Prepare`)
+- `operators.prepare.<word` (`PrepareStep`)
+- `operators.compare.bind.<function` (`Bind`)
+- `operators.catalog.shape` (`Shape`)
+- `operators.run` (`Run`)
+- `operators.stop` (`Stop`)
+- `operators.fill` (`Fill`)
+- `operators.kernel.<word` (`Kernel`)
+- `operators.kernel.antijoin.probe` (`Probe`)
+- `operators.kernel.select.band` (`Band`)
+- `operators.kernel.closure.adjacency` (`Adjacency`)
+- `operators.render` (`Render`)
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- Operator word lookup (`find`, `word`): none: per-token
+- Expression evaluation: none: per-row
+- Function call (14 functions): none: per-row
+- A bound test's answer, cached per interned word: none: per-element
+- Select row filter: none: per-row
+- Antijoin knock-out: none: per-row
+- Interning a word inside a kernel: none: per-token
+
+Swappable parts injected through `new`: The 34 kernels, one item per operator: build 139's text switch `Exec::step`, plus union, a; The file-decided early stop (`empty_when`: kinds absent, path test fails, no-row and liter; Function and pattern binding at prepare (regex compile, glob compile, word sets).
+
+Landing-gate lines (per-step points):
+- `operators.kernel.<word>` and the `Kernels::kernel` call that replaces `Exec::step` (per step): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- `operators.run` (per emitted node per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- `Stops::stopped` and `operators.stop` (per node per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- `operators.fill` (per relation per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- `operators.kernel.antijoin.probe` (per antijoin run): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- `operators.kernel.select.band` (per select run with a probed side): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- `operators.kernel.closure.adjacency` (per closure node per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- `operators.render` (per render-syntax run): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.

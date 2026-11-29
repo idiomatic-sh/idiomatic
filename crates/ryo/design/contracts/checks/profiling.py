@@ -6,17 +6,17 @@ to have profiling for every type of profiling set on it"; "that must be added to
 nothing when every check holds (exit 1 on a failure, 0 when clean, 2 when an input is missing or unreadable).
 
 static (default: every crate folder that is not DROPPED) prints `<FOLDER> <N-line> <what>`:
-  N55 the work order's `<n>. PROFILE` item, its labels and its DONE WHEN commands, each with an expected result;
-  N48 engine crates: every `..Service::new` / `..Impl::new` FACTORIES line takes the kit (`ryo_measure::..Instruments`, or
+  N56 the work order's `<n>. PROFILE` item, its labels and its DONE WHEN commands, each with an expected result;
+  N49 engine crates: every `..Service::new` / `..Impl::new` FACTORIES line takes the kit (`ryo_measure::..Instruments`, or
       `E::Instruments` with the environment's `Instruments` slot), never `dyn`;
-  N49 engine crates with points: the `<Crate>Point` enum in a `types` module and its `point(self) -> MeterPoint`; no
-      `MeterPoint(` outside a `types` line;
-  N54 each `(per step)` point has its landing-gate line;
-  N42 engine crates with points: tests.tsv has `points_reported`;
-  N56 every crate but measure and the tools: IMPORTS and MAY IMPORT name `measure`;
-  N52 engine crates: no `profile_tools`, `idiomatic-sh-profile-tools` or `Kit::all_on` on the listing, the moves or the
+  N50 engine crates with points: the `<Crate>Point` enum in a `types` module and its `From<<Crate>Point> for PointName`; no
+      `PointName(` outside a `types` line;
+  N55 each `(per step)` point has its landing-gate line;
+  N42 engine crates with points: tests.tsv has `<crate>_enters_every_point`;
+  N57 every crate but measure and the tools: IMPORTS and MAY IMPORT name `measure`;
+  N53 engine crates: no `profile_tools`, `idiomatic-sh-profile-tools` or `Kit::all_on` on the listing, the moves or the
       brief's MAY IMPORT;
-  N57 every crate: no item of the withdrawn designs (the `Profile` ledger, `LedgerLines`, `LintRound`, `#[metered]`,
+  N58 every crate: no item of the withdrawn designs (the `Profile` ledger, `LedgerLines`, `LintRound`, `#[metered]`,
       `#[unmetered`, `ryo_measure::Meter`, `Timed<`, an Env `::Profile` slot) on the listing;
   N12 lint, sdk, cli: the `PRICE_BY_CRATE=1` command;
   measure: pure (no other `ryo_` library, IMPORTS none) and every tool has its `<Tool>Off` and its `Instruments` slot.
@@ -145,66 +145,72 @@ def check_static(folder, files, out):
     body = profile_item(brief)
     points = ""
     if body is None:
-        say("N55", "brief.md has no `<n>. PROFILE` item")
+        say("N56", "brief.md has no `<n>. PROFILE` item")
     else:
         for lab in LABELS:
             if label_text(body, lab) is None:
-                say("N55", f"PROFILE item has no `{lab}` line")
+                say("N56", f"PROFILE item has no `{lab}` line")
         cmds = done_when(body)
         if not cmds:
-            say("N55", "PROFILE item's DONE WHEN has no command")
+            say("N56", "PROFILE item's DONE WHEN has no command")
         for c in cmds:
             if not RESULT.search(c):
-                say("N55", f"DONE WHEN line has no expected result: {c[:100]}")
+                say("N56", f"DONE WHEN line has no expected result: {c[:100]}")
         points = label_text(body, "POINTS:") or ""
         for m in re.finditer(r"`?([A-Za-z][A-Za-z0-9_]*)`?[^,;]*?\(per step\)", points):
             gate = label_text(body, "LANDING GATE:") or ""
             gates = " ".join(l.strip() for l in body if "LANDING GATE" in l or GATE_LINE in l) + " " + gate
             if m.group(1) not in gates or GATE_LINE not in gates:
-                say("N54", f"per-step point `{m.group(1)}` has no landing-gate line")
+                say("N55", f"per-step point `{m.group(1)}` has no landing-gate line")
     has_points = bool(points) and not points.lower().startswith("none")
     if engine:
         for section, line in items:
-            if section == "FACTORIES" and re.match(r"^pub fn \S+?(Service|Impl)::new\(", line):
-                if "dyn ryo_measure" in line or not ("ryo_measure::" in line or "E::Instruments" in line):
-                    say("N48", f"constructor does not take the kit: {line[:120]}")
+            m = re.match(r"^pub fn \S+?::(\w+(?:Service|Impl))::new\(", line)
+            if section == "FACTORIES" and m:
+                exempt_by_scope = m.group(1) in (label_text(body or [], "NOT MEASURED AT A POINT:") or "")  # settlement 3: named under NOT MEASURED AT A POINT (per element)
+                envs_here = {e.group(1) for _, x in items for e in [re.match(r"^pub type \S*::(\w+Env)::Instruments:", x)] if e}
+                if "dyn ryo_measure" in line or not ("ryo_measure::" in line or "E::Instruments" in line or any(e in line for e in envs_here)) and not exempt_by_scope:
+                    say("N49", f"constructor does not take the kit: {line[:120]}")
         envs = {m.group(1) for _, l in items for m in [re.match(r"^pub trait \S*::(\w+Env)\b", l)] if m}
         for env in sorted(envs):
             if not any(re.match(rf"^pub type \S*::{env}::Instruments:.*ryo_measure::", l) for _, l in items):
-                say("N48", f"`{env}` has no `Instruments` slot bounded by the kit")
+                say("N49", f"`{env}` has no `Instruments` slot bounded by the kit")
         if has_points:
-            if not any(re.match(r"^pub enum ryo_\w+::(\w+::)*types::\w+Point\b", l) for _, l in items):
-                say("N49", "no `<Crate>Point` enum in a `types` module on the listing")
-            if not any(re.match(r"^pub fn \S+Point::point\(self\) -> ryo_measure::instruments::types::MeterPoint", l) for _, l in items):
-                say("N49", "no `<Crate>Point::point(self) -> MeterPoint` on the listing")
-            if not any(r.split("\t")[2:3] == ["points_reported"] for r in tests.split("\n")):
-                say("N42", "tests.tsv has no `points_reported` row")
+            whole = [re.split(r"  \[", l, maxsplit=1)[0] for l in api.split("\n") if not l.startswith("#")]
+            if not any(re.match(r"^pub enum ryo_\w+::(\w+::)*\w+Point\b(?!::)", l) for l in whole):
+                say("N50", "no `<Crate>Point` enum on the listing (public, or under NO LONGER PUBLIC as `-- SURFACE private`)")
+            if not any(re.match(r"^impl core::convert::From<\S+Point> for ryo_measure::instruments::types::PointName", l) for l in whole):
+                say("N50", "no `impl From<<Crate>Point> for ryo_measure::instruments::types::PointName` on the listing")
+            if not any(r.split("\t")[2:3] and r.split("\t")[2].endswith("_enters_every_point") for r in tests.split("\n")):
+                say("N42", "tests.tsv has no `<crate>_enters_every_point` row")
         for _, l in items:
-            if "MeterPoint(" in l and "::types::" not in l.split("MeterPoint(")[0]:
-                say("N49", f"`MeterPoint(` outside a types line: {l[:100]}")
+            if "PointName(" in l and "::types::" not in l.split("PointName(")[0]:
+                say("N50", f"`PointName(` outside a types line: {l[:100]}")
         hits = [l for _, l in items if REAL_TOOL.search(l)]
         hits += [r for r in moves.split("\n") if REAL_TOOL.search(r)]
         if REAL_TOOL.search(may_import(brief)):
             hits.append("brief MAY IMPORT")
         for h in hits:
-            say("N52", f"names a real tool: {h[:100]}")
-    if folder not in (MEASURE, TOOLS_FOLDER):
+            say("N53", f"names a real tool: {h[:100]}")
+    takes_kit = body is not None and not (label_text(body, "TAKES INSTRUMENTS:") or "").lower().startswith("none:") or folder in COMPOSERS
+    # the nine languages import only `language` (languages decision 8), which re-exports the kit (`ryo_language::Instruments`)
+    if folder not in (MEASURE, TOOLS_FOLDER, "languages") and takes_kit:
         if "measure" not in re.sub(r"\(.*?\)", "", imports_line(sheet)).replace("`", ""):
-            say("N56", "the sheet's IMPORTS line does not name `measure`")
+            say("N57", "the sheet's IMPORTS line does not name `measure`")
         if "measure" not in may_import(brief):
-            say("N56", "the brief's MAY IMPORT does not name `measure`")
+            say("N57", "the brief's MAY IMPORT does not name `measure`")
     for _, l in items:
         if WITHDRAWN.search(l):
-            say("N57", f"an item of a withdrawn design: {l[:100]}")
+            say("N58", f"an item of a withdrawn design: {l[:100]}")
     if folder in LINT_PATH and "PRICE_BY_CRATE=1" not in brief:
         say("N12", "the brief carries no `PRICE_BY_CRATE=1` command")
     if folder == MEASURE:
         for _, l in items:
             m = re.search(r"\bryo_(?!measure\b)[a-z_]+::", l)
             if m:
-                say("N52", f"measure names another crate: {l[:100]}")
+                say("N53", f"measure names another crate: {l[:100]}")
         if not re.match(r"\s*none\b", imports_line(sheet)):
-            say("N52", "measure's IMPORTS line is not `none`")
+            say("N53", "measure's IMPORTS line is not `none`")
         for _, l in items:
             m = re.match(r"^pub trait ryo_measure::(\w+)::interface::(\w+)\b", l)
             if not m or m.group(2) == "Instruments":
@@ -244,7 +250,7 @@ NO_IO = {"ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators
          "ryo_screen", "ryo_execute", "ryo_cross_file", "ryo_measure"}
 KEYS = {"clock": ["calls", "cpu_ns", "self_cpu_ns", "wall_ns", "off_cpu_ns", "p50_ns", "p90_ns", "p99_ns", "max_ns"],
         "allocations": ["allocs", "alloc_bytes"], "counts": ["calls", "rows_in", "rows_out"]}
-TOOLS = ["clock", "allocations", "counts", "trace", "instructions", "samples", "heap", "hardware"]
+TOOLS = ["clock", "allocations", "counts", "trace", "instructions", "samples", "heap", "hardware", "run_counters"]
 
 
 def matrix(root):
@@ -336,19 +342,19 @@ def plant(root):
     base = {n: read(os.path.join(root, "domain/measure", n)) for n in ("sheet.md", "api.txt", "brief.md", "tests.tsv", "moves.tsv")}
     out = []
     check_static("domain/measure", dict(base, **{"brief.md": base["brief.md"].replace(". PROFILE", ". PROFILES")}), out)
-    if not any(" N55 " in l for l in out):
-        missed.append("a brief without its PROFILE item (N55)")
+    if not any(" N56 " in l for l in out):
+        missed.append("a brief without its PROFILE item (N56)")
     eng = {"sheet.md": "IMPORTS: measure\n", "brief.md": "", "tests.tsv": "", "moves.tsv": "",
            "api.txt": "# FACTORIES\npub fn ryo_x::y::service::YService::new() -> Self  [new]\n"}
     out = []
     check_static("domain/x", eng, out)
-    if not any(" N48 " in l for l in out):
-        missed.append("a service `new` without the kit (N48)")
+    if not any(" N49 " in l for l in out):
+        missed.append("a service `new` without the kit (N49)")
     eng["api.txt"] = "# USE CASES\npub struct ryo_lint::LintRound { pub reports: Vec<ryo_lint::LintReport> }  [new]\n"
     out = []
     check_static("domain/x", eng, out)
-    if not any(" N57 " in l for l in out):
-        missed.append("a `LintRound` line (N57)")
+    if not any(" N58 " in l for l in out):
+        missed.append("a `LintRound` line (N58)")
     return [f"plant not caught: {m}" for m in missed]
 
 

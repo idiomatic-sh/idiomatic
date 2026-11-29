@@ -41,7 +41,7 @@ SHEET: build/ports/stage2/contracts/outbound/language/{sheet.md, api.txt, moves.
    no Option in a public line; no NodeTable, NodeTableBuilder, FilledColumns, FactColumn, Wanted, FileWords, FixedIds anywhere public;
    no `pub fn` outside an impl but the listed ones (`absent`, `reads_manifests`, `outbound::language::factory::linked`): the connection's calls are
    `Connection` methods on `ConnectionService`, a connection is made by `LanguageConnection::new`, checked names by `CheckedNames::try_from` (D3).
-3. MAY IMPORT: ryo_table, ryo_tree, ryo_symbols, ryo_relations, ryo_operators. No outbound crate (no store), no SDK.
+3. MAY IMPORT: ryo_table, ryo_tree, ryo_symbols, ryo_relations, ryo_operators. No outbound crate (no store), no SDK.  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
    Outside: the tip's language crate's outside dependencies, unchanged. Dev: a counting global allocator in tests/allocation.rs,
    trybuild for tests/compile_fail.rs, cucumber for tests/bdd.rs (as at the tip).
 4. TESTS (tests.tsv, 94 rows: 27 carried, 56 restated, 11 new). Walk use case 3 tests (12 rows), project 2, 11 scenarios (walk 8,
@@ -67,7 +67,7 @@ SHEET: build/ports/stage2/contracts/outbound/language/{sheet.md, api.txt, moves.
    cargo public-api -p idiomatic-sh-ryo-language --features fixtures -sss > /tmp/ryo_language.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_language /tmp/ryo_language.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo test -p idiomatic-sh-ryo-language --features fixtures       (the 94 rows of tests.tsv pass, bdd and compile_fail included; none ignored)
    cargo test -p idiomatic-sh-ryo-language --test allocation          (alone in its process)
-   cargo tree -p idiomatic-sh-ryo-language --edges normal --depth 1 | grep 'idiomatic-sh-ryo'    prints itself, table, tree, symbols, relations, operators only
+   cargo tree -p idiomatic-sh-ryo-language --edges normal --depth 1 | grep 'idiomatic-sh-ryo'    prints itself, table, tree, symbols, relations, operators, measure only  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
    git grep -n -E 'ParseUseCase|NumberedVisit|NumberedFacts|FileRelations|ParseEngine|NodeTable|FilledColumns|FileWords|FixedIds|Wanted::' -- crates/ryo/crates    prints nothing
    tm check crates/ryo    passes crate-language, nu-hex-language, the allowlist, no-default-trait-methods and the re-pointed entries with no new violation
    PRICE_COMPARE_TAG=<tag> python3 one-engine/scripts/price-line-run.py REV OUTDIR cg fastapi dagster hono ripgrep root   findings equal build 139's on all five or it stops (run by the integrator; <tag>, REV and OUTDIR are the gate's, gate-nocopy.md G1; REVIEW 29 Nov: I1/I4, was one prose line)
@@ -80,6 +80,30 @@ SHEET: build/ports/stage2/contracts/outbound/language/{sheet.md, api.txt, moves.
 8. DO NOT: keep ParseUseCase or any of its twins beside the walk; give the language a tree or a column buffer of its own, or a dictionary
    beyond the reader's per-file words over its base (M13); put a dyn call per row or per node on the per-file path; add a default trait body; re-export through the SDK; import the
    store; add a public item or an Option; add a free `pub fn` (D3); drop a designed member without the successor api.txt names.
+9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/12-language.md)  [changed: PROFILING 29 Nov: new item]
+   TAKES INSTRUMENTS: `factory::linked`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
+   POINTS: `language.vocabulary` (`Vocabulary`); `language.open` (`Open`); `language.walk` (`Walk`) (per step); `language.walk.syntax` (`WalkSyntax`); `language.walk.tree` (`WalkTree`); `language.walk.model` (`WalkModel`); `language.walk.recognize` (`WalkRecognize`); `language.consume` (`Consume`) (per step); `language.token_words` (`TokenWords`) (per step); `language.notes` (`Notes`) (per step); `language.fill.<relation` (`Fill`) (per step); `language.named` (`Named`) (per step); `language.render` (`Render`) (per step); `language.projection.<relation` (`Projection`) (per step); `language.project` (`Project`); `language.project_entries` (`ProjectEntries`); `language.project.resolve` (`ProjectResolve`); `language.project.file_rows` (`ProjectFileRows`) (per step); `language.project.file_entries` (`ProjectFileEntries`) (per step); `language.project.context` (`ProjectContext`); `language.project.manifest` (`ProjectManifest`); `language.project.spread` (`ProjectSpread`)
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      One token word inside that loop: none: per-element
+      One row of a fill (`Rows::write` into the columns writer): none: per-row
+      One projected row: none: per-element
+      Port: `reads_manifest` of one path: none: per-element
+      `Languages::reads` (which language reads a path): none: per-element
+      Author library (14 unit services: builders, element reads, names, symbols, keys, shapes, ..): none: per-element
+   SWAPPABLE PARTS: The language's walk and project (whole languages, swapped by linking another) -> already: `WalkEngine`, `ProjectEngine` through `LanguageConnection::new`, `Languages` through `factory::linked
+   OWNS: P34 (fill elements, with languages)
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: walk and fill of the fixture language, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE:
+      `language.walk`, `language.consume`, `language.token_words`, `language.notes` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff (and on hono and ripgrep for the typescript and rust walks).
+      `language.fill.<relation>` (per relation per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff; the fill share of CPU (13% today) no worse.
+      `language.projection.<relation>`, `language.named`, `language.render` (per relation or batch per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+      `language.project.file_rows`, `language.project.file_entries` (per project file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
+   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-language --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_language --by-crate --observers all --out /tmp/ryo_language-profile   exits 0 and writes /tmp/ryo_language-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/language && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_language-profile --crate ryo_language   prints nothing
 
 DECIDED: DECISIONS.md 12.8, accepted 29 Nov (owner: accept all picks for now): the nine import this crate alone, through the 78 re-exports
 DECIDED: DECISIONS.md 12.9, accepted 29 Nov (owner: accept all picks for now): walk_file, buffers, project_structure replaced by open then visit

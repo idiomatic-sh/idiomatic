@@ -12,6 +12,10 @@ themselves; `query run` calls the SDK instead, which breaks the rule that the tw
 keeps two commands, `query run` and `query validate` (the other four are dropped with describe), and builds both itself,
 as the released version did.
 
+
+
+**How it is measured.** It holds no point of its own: it composes the measuring kit and hands a clone to every service's `new`: the gate kit (every tool off but build 139's run counters, so `CHECK_SESSION` prints as build 139) in the product and gate images. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov]
+
 ## The public API
 
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.

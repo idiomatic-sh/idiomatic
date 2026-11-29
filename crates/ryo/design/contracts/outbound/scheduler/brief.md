@@ -28,7 +28,7 @@ SHEET: build/ports/stage2/contracts/outbound/scheduler/{sheet.md, api.txt, moves
 2. BUILD TO api.txt (93 public lines, 57 of them derive and trait impls; 17 USE CASES, 46 PORTS, 30 FACTORIES). The built crate's
    generated listing must equal it. No `impl SchedulerPort for Arc<P>`. Factories at ryo_scheduler::outbound::scheduler::factory::*;
    use cases at ryo_scheduler::inbound::use_cases::{spread, workers_to_start}::{interface, use_case}::*.  [changed: REVIEW 29 Nov: A1, A2, A7: was 23 lines, no use case]
-3. MAY IMPORT: no Ryo crate. Outside: rayon, thiserror, cpu-time ([changed: REVIEW 29 Nov: D5: `spread`'s clock, M33]); dhat only behind the `fixtures` feature. Dev: divan, dhat, the crate itself with `fixtures`.
+3. MAY IMPORT: measure (the kit; PROFILING 29 Nov). Outside: rayon, thiserror, cpu-time ([changed: REVIEW 29 Nov: D5: `spread`'s clock, M33]); dhat only behind the `fixtures` feature. Dev: divan, dhat, the crate itself with `fixtures`.  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]  [changed: PROFILING 29 Nov: O8 (decided): `spread`'s `child_cpu` reads the kit's RunCounters slot; cpu-time stays only in the outbound adapter `ThreadCpuClock` (src/outbound/run_clock/adapters/thread_cpu/adapter.rs), RunCounters' real adapter, which `ryo_scheduler::GateKit` composes for the product and gate images; `no-local-timing` (client-at-adapter) holds]
 4. TESTS (tests.tsv, 36 rows): 15 carried, 7 restated (the 3 run-inside-on_owner rows from d2502dca4 into the contract under their
    own names, 2 spread tests from d2502dca4, 2 tip rayon rows), 14 new (rayon_over 2, one-thread row, Arc<dyn> row, drop row,
    on_owner-one-thread row, 2 on_owner refusal rows, active count, refusal, spread allocations, off-thread CPU, the listing and the
@@ -49,7 +49,7 @@ SHEET: build/ports/stage2/contracts/outbound/scheduler/{sheet.md, api.txt, moves
    cargo public-api -p idiomatic-sh-ryo-scheduler --features fixtures -sss > /tmp/ryo_scheduler.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_scheduler /tmp/ryo_scheduler.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo test -p idiomatic-sh-ryo-scheduler --features fixtures        (the 24 rows of tests.tsv pass; none ignored)
    cargo bench -p idiomatic-sh-ryo-scheduler --bench performance --no-run
-   cargo tree -p idiomatic-sh-ryo-scheduler --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo'    prints 1 (itself only)
+   cargo tree -p idiomatic-sh-ryo-scheduler --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo'    prints 2 (itself and idiomatic-sh-ryo-measure)  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
    git grep -l -E '^rayon' -- 'crates/ryo/crates/*/*/Cargo.toml' | grep -v -E 'idiomatic-sh-ryo-scheduler/|crates/languages/'    prints nothing
                                                     (one place spreads jobs; corpus drops main's par_iter with its listed stat; the Rust language's
                                                     JobSchedulingPort runs on the caller's pool, decision 16.4)
@@ -61,6 +61,23 @@ SHEET: build/ports/stage2/contracts/outbound/scheduler/{sheet.md, api.txt, moves
 8. DO NOT: add a public item or the blanket Arc impl; add an owner-thread method beside `on_owner` or give `on_owner` a default body;
    change `run`'s signature or make it generic; make `spread` or `workers_to_start` a free function again; take the scheduler or a
    worker count in a use-case method; drop the sequential adapter or a fake; import a Ryo crate; read the machine (no I/O) in the crate.  [changed: REVIEW 29 Nov: I1: "put a CPU clock in spread" contradicted M33]
+9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/16-scheduler.md)  [changed: PROFILING 29 Nov: new item]
+   TAKES INSTRUMENTS: `SpreadUseCaseImpl::new`, `WorkersToStartUseCaseImpl::new`, `factory::rayon`, `factory::rayon_over`, `factory::sequential`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
+   POINTS: `scheduler.spread` (`Spread`); `scheduler.run` (`Run`); `scheduler.job` (`Job`) (per step); `scheduler.on_owner` (`OnOwner`); `scheduler.workers_to_start` (`WorkersToStart`)
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      spread: one answer put in its slot in job order: none: per-element
+      run: the atomic fetch of the next job number: none: per-element
+   SWAPPABLE PARTS: the pool and its adapter (rayon, rayon over a given pool, sequential) -> already: the edge picks a factory (`rayon_over` takes the pool itself) and hands `Arc<dyn SchedulerPort>` to `
+   OWNS: P11 (`worker_cpu` through `spread`'s `child_cpu`, read through RunCounters, O8); the real RunCounters adapter `ThreadCpuClock` and `GateKit`
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: 64 jobs on each adapter; `thread_cpu` read, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE:
+      `scheduler.job` (per job, at most per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
+   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-scheduler --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_scheduler --by-crate --observers all --out /tmp/ryo_scheduler-profile   exits 0 and writes /tmp/ryo_scheduler-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/scheduler && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_scheduler-profile --crate ryo_scheduler   prints nothing
 
 DECIDED: DECISIONS.md 16.2, accepted 29 Nov (owner: accept all picks for now): spread lives here, public
 DECIDED: DECISIONS.md 16.3, accepted 29 Nov (owner: accept all picks for now): workers_to_start moves here; MachineWorkers and StartedWorkers fold into WorkerCount

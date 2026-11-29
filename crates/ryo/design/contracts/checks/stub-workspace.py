@@ -647,7 +647,10 @@ def phantom(gen):
     for nm in names:
         parts.append(f"&{nm} ()" if nm.startswith("'") else nm)
     return f"core::marker::PhantomData<({', '.join(parts)},)>" if len(parts) == 1 and parts[0].startswith("&") else \
-        ("(" + ", ".join(f"core::marker::PhantomData<{p}>" if p.startswith("&") else p for p in parts) + ("," if len(parts) == 1 else "") + ")")
+        ("(" + ", ".join(f"core::marker::PhantomData<{p}>" if p.startswith("&") or p == "I" else p for p in parts) + ("," if len(parts) == 1 else "") + ")")
+# PROFILING 29 Nov: an opaque struct's kit parameter `I` (the injected instruments) is held as `PhantomData<I>`, not by value:
+# the listing says only that the struct is generic over the kit; a value field would make a `Copy` reader (the store's
+# `WorkerReader<'t, I>`) uncopyable and ask `I: 't` of every borrow, which the real type (a pointer to its table) does not
 
 def emit_struct(c, d):
     w = f" where {d.where}" if d.where else ""
@@ -954,45 +957,65 @@ COMPOSITION = """//! The SDK's composition (sheet 5a) as types: each bound `Lint
 //! the scan and lint use cases take one environment each (form B), named here, at the edge, as the SDK names them.
 //! SURFACE 28 Nov (bead .115, PATTERN.md section 7): the parser, the checker, the lowering and the load service hold other
 //! crates' services, so each takes one environment (form B); the edge names the four marker types below.
+//! PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166, profiling-beads/): every service takes the kit through `new`; the product
+//! composes the gate kit (`ryo_scheduler::GateKit`: every slot Off but RunCounters, O8), a clone to each service.
+type Kit = ryo_scheduler::GateKit;
+fn kit() -> Kit {
+    ryo_measure::instruments::types::AllOff::all_off().with_run_counters(ryo_scheduler::outbound::run_clock::factory::thread_cpu())
+}
+type Ops = ryo_operators::operator_catalog::service::OperatorCatalogService<Kit>;
+type Cmp = ryo_operators::compare::service::CompareService<Kit>;
+type Kn = ryo_operators::kernels::service::KernelsService<Kit>;
+type Prep = ryo_operators::prepare::service::PrepareService<Kn, Cmp, Kit>;
+type RunS = ryo_operators::run::service::RunService<Kn, ryo_operators::stops::service::StopsService<Kit>, Kit>;
 struct SynEnv;
-impl ryo_ryoql::syntax::service::SyntaxEnv for SynEnv { type Operators = ryo_operators::OperatorCatalogService; }
-type Syn = ryo_ryoql::SyntaxService<SynEnv>;
+impl ryo_ryoql::syntax::service::SyntaxEnv for SynEnv { type Operators = Ops; type Instruments = Kit; }
+type Syn = ryo_ryoql::syntax::service::SyntaxService<SynEnv>;
 struct LwEnv;
 impl ryo_plan::lower::service::LowerEnv for LwEnv {
-    type Compare = ryo_operators::CompareService;
+    type Compare = Cmp;
     type Catalog = ryo_relations::CatalogService;
-    type Operators = ryo_operators::OperatorCatalogService;
+    type Operators = Ops;
+    type Passes = ryo_plan::passes::service::PassesService<Kit>;
+    type Partition = ryo_plan::partition::service::PartitionService<Kit>;
+    type Instruments = Kit;
 }
-type Lw = ryo_plan::LowerService<LwEnv>;
+type Lw = ryo_plan::lower::service::LowerService<LwEnv>;
 struct LdEnv;
 impl ryo_programs::load::service::LoadEnv for LdEnv {
-    type Parse = ryo_ryoql::ParseService<Syn>;
+    type Parse = ryo_ryoql::parse::service::ParseService<Syn, Kit>;
     type Lower = Lw;
+    type Instruments = Kit;
 }
-type Ld = ryo_programs::LoadService<LdEnv>;
+type Ld = ryo_programs::load::service::LoadService<LdEnv>;
 struct BdEnv;
-impl ryo_programs::bind::service::BindEnv for BdEnv { type Lower = Lw; type Prepare = ryo_operators::PrepareService; }
-type Bd = ryo_programs::BindService<BdEnv>;
+impl ryo_programs::bind::service::BindEnv for BdEnv { type Lower = Lw; type Prepare = Prep; type Instruments = Kit; }
+type Bd = ryo_programs::bind::service::BindService<BdEnv>;
 struct CkEnv;
-impl ryo_ryoql::check::service::CheckEnv for CkEnv { type Syntax = Syn; type Catalog = ryo_relations::CatalogService; }
-type Ck = ryo_ryoql::CheckService<CkEnv>;
-type Stores = ryo_store::Stores;
-type Store = ryo_store::Store;
+impl ryo_ryoql::check::service::CheckEnv for CkEnv { type Syntax = Syn; type Catalog = ryo_relations::CatalogService; type Instruments = Kit; }
+type Ck = ryo_ryoql::check::service::CheckService<CkEnv>;
+type Stores = ryo_store::Stores<Kit>;
+type Store = ryo_store::Store<Kit>;
+type Screen = ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl<ryo_screen::domain::clauses::service::ClausesService<Kit>, ryo_screen::domain::witness_run::service::WitnessRunService<Kit>, Kit>;
+type Prices = ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl<ryo_screen::domain::price::service::PriceService<Kit>, Kit>;
 struct ScanEnv;
 impl ryo_execute::inbound::use_cases::scan::use_case::ScanEnv for ScanEnv {
     type Stores = Stores;
-    type Screen = ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl;
-    type Run = ryo_operators::RunService;
+    type ScreeningPass = ryo_execute::domain::screening_pass::service::ScreeningPassService<Screen, Kit>;
+    type Run = RunS;
     type Bind = Bd;
-    type PrepareScreens = ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl;
+    type PrepareScreens = Prices;
     type Locate = ryo_tree::LocateService;
+    type Instruments = Kit;
 }
 type Ex = ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl<ScanEnv>;
-type Rv = ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl;
+type Rv = ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl<Kit>;
 struct CfEnv;
 impl ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv for CfEnv {
     type Stores = Stores;
     type Locate = ryo_tree::LocateService;
+    type Spread = ryo_cross_file::domain::spread::service::SpreadService<Kit>;
+    type Instruments = Kit;
 }
 type Cf = ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl<CfEnv>;
 struct LintEnv;
@@ -1001,6 +1024,7 @@ impl ryo_lint::inbound::use_cases::lint::use_case::LintEnv for LintEnv {
     type Receive = Rv;
     type CrossFile = Cf;
     type Spread = ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl;
+    type Instruments = Kit;
 }
 type Lint = ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<LintEnv>;
 fn lint<T: ryo_lint::inbound::use_cases::lint::interface::LintUseCase>() {}
@@ -1012,16 +1036,25 @@ fn tables<T: ryo_table::Tables>() {}
 fn factory<T: ryo_table::StoreFactory<Store = Store> + Clone + Send + Sync>() {}
 fn operators<T: ryo_operators::OperatorCatalog + Send + Sync + 'static>() {}
 fn shared<T: Send + Sync>() {}
+fn instruments<T: ryo_measure::instruments::interface::Instruments>() {}
 fn validate<T: ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase>() {}
+fn lower_service() -> Lw {
+    Lw::new(Cmp::new(kit()), <ryo_relations::CatalogService as Default>::default(), Ops::new(kit()),
+            ryo_plan::passes::service::PassesService::new(kit()), ryo_plan::partition::service::PartitionService::new(kit()), kit())
+}
+fn kernels() -> Kn { Kn::new(kit()) }
 // the edge's wiring: the factory handed to the two use cases that open worker stores, at `new`
-fn wire(screen: ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl, languages: std::sync::Arc<dyn ryo_language::LanguagePort>,
+fn wire(languages: std::sync::Arc<dyn ryo_language::LanguagePort>,
         scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>) -> (Ex, Cf) {
-    let stores = ryo_store::Stores::new();
-    let lower = Lw::new(ryo_operators::CompareService::new(), <ryo_relations::CatalogService as Default>::default(), ryo_operators::OperatorCatalogService::new());
-    let scan = Ex::new(screen, ryo_operators::RunService::new(), stores.clone(), Bd::new(lower, ryo_operators::PrepareService::new()),
-                       ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl::new(),
-                       <ryo_tree::LocateService as Default>::default());
-    let cross_file = Cf::new(languages, scheduler, stores, <ryo_tree::LocateService as Default>::default());
+    let stores = Stores::new(kit());
+    let screen = Screen::new(ryo_screen::domain::clauses::service::ClausesService::new(kit()), ryo_screen::domain::witness_run::service::WitnessRunService::new(kit()), kit());
+    let scan = Ex::new(ryo_execute::domain::screening_pass::service::ScreeningPassService::new(screen, kit()),
+                       RunS::new(kernels(), ryo_operators::stops::service::StopsService::new(kit()), kit()), stores.clone(),
+                       Bd::new(lower_service(), Prep::new(kernels(), Cmp::new(kit()), kit()), kit()),
+                       Prices::new(ryo_screen::domain::price::service::PriceService::new(kit()), kit()),
+                       <ryo_tree::LocateService as Default>::default(), kit());
+    let cross_file = Cf::new(languages, stores, <ryo_tree::LocateService as Default>::default(),
+                             ryo_cross_file::domain::spread::service::SpreadService::new(scheduler, kit()), kit());
     (scan, cross_file)
 }
 // lint's per-worker and per-file calls, as its use case makes them: open the worker's scratch from the injected factory,
@@ -1046,7 +1079,7 @@ fn cross(cf: &Cf, run: ryo_cross_file::CrossFileRun<'_>, handovers: ryo_cross_fi
 }
 #[test]
 fn the_composition_type_checks() {
-    let _wire: fn(ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl, std::sync::Arc<dyn ryo_language::LanguagePort>, std::sync::Arc<dyn ryo_scheduler::SchedulerPort>) -> (Ex, Cf) = wire;
+    let _wire: fn(std::sync::Arc<dyn ryo_language::LanguagePort>, std::sync::Arc<dyn ryo_scheduler::SchedulerPort>) -> (Ex, Cf) = wire;
     let _per_worker: fn(&Ex, ryo_execute::ScanInputs<'_>, ryo_table::WorkerShare) = per_worker;
     let _per_file: fn(&Ex, &Rv, ryo_execute::ScanFile<'_>, &mut ryo_execute::ScanScratch<'_, Store>, &mut ryo_execute::FileAnswers<Store>, &mut ryo_cross_file::Handover<Store>) = per_file;
     let _cross: fn(&Cf, ryo_cross_file::CrossFileRun<'_>, ryo_cross_file::Handovers<Store>) = cross;
@@ -1057,26 +1090,25 @@ fn the_composition_type_checks() {
     scan::<Ex>();
     tables::<Store>();
     factory::<Stores>();
-    operators::<ryo_operators::OperatorCatalogService>();
+    operators::<Ops>();
     shared::<Lint>();
     shared::<Ex>();
     shared::<Cf>();
-    validate::<ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl>();
+    instruments::<Kit>();
+    instruments::<ryo_measure::instruments::types::AllOff>();
+    instruments::<ryo_measure::fixtures::recording_counts::types::RecordingKit>();
+    validate::<ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl<Kit>>();
     let _load_port = ryo_lint::outbound::load::factory::programs::<Ld>;
     let _check_port = ryo_validate::outbound::check::factory::ryoql::<Ck>;
     let _judge_port = ryo_validate::outbound::judge::factory::plan::<Lw>;
     let _new = Lint::new;
-    // SURFACE 28 Nov (bead .115): lint declares the path-globs port. FIXES 29 Nov (pick 5's fix applied to corpus): the corpus
-    // declares its own `CorpusPort`, which the edge hands lint directly, unwrapped. PICKS 29 Nov (pick 5): the cache declares its own `CachePort`, which the edge hands lint directly
-    let _cache_port: std::sync::Arc<dyn ryo_cache::outbound::cache::interface::CachePort> = std::sync::Arc::new(ryo_cache::outbound::cache::factory::discard());
-    // DATAFLOW 29 Nov: the path-globs concept is lint's (moved from corpus): lint's own globset factory answers its port
+    let _cache_port: std::sync::Arc<dyn ryo_cache::outbound::cache::interface::CachePort> = std::sync::Arc::new(ryo_cache::outbound::cache::factory::discard(kit()));
     let _globs_port = ryo_lint::outbound::path_globs::factory::globset();
     let _corpus_port = |files: Vec<ryo_corpus::CorpusFile>, given: ryo_language::GivenProjectInventory|
-        -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> { Box::new(ryo_corpus::outbound::corpus::factory::memory(files, given)) };
-    let _wired: (ryo_programs::LoadService<LdEnv>, ryo_plan::LowerService<LwEnv>) = (
-        ryo_programs::LoadService::new(ryo_ryoql::ParseService::new(Syn::new(ryo_operators::OperatorCatalogService::new())),
-            Lw::new(ryo_operators::CompareService::new(), <ryo_relations::CatalogService as Default>::default(), ryo_operators::OperatorCatalogService::new())),
-        Lw::new(ryo_operators::CompareService::new(), <ryo_relations::CatalogService as Default>::default(), ryo_operators::OperatorCatalogService::new()));
+        -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> { Box::new(ryo_corpus::outbound::corpus::factory::memory(files, given, kit())) };
+    let _wired: (Ld, Lw) = (
+        Ld::new(ryo_ryoql::parse::service::ParseService::new(Syn::new(Ops::new(kit()), kit()), kit()), lower_service(), kit()),
+        lower_service());
 }
 """
 

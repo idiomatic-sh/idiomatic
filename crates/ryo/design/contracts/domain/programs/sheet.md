@@ -233,7 +233,7 @@ kinds: &KindVocabulary,  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cas
   plan's (Appendix A 3.6).
 
 ### 5a. The call
-[changed: REVIEW 29 Nov: `LoadService<E: LoadEnv>` with `new(E::Parse, E::Lower, E::Profile)`; the load order below (one lowering of every pack, `prepare` and the bindings at load) is the withdrawn design: section 5r gives build 139's order, moved.] [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+[changed: REVIEW 29 Nov: `LoadService<E: LoadEnv>` with `new(E::Parse, E::Lower, E::Profile)`; the load order below (one lowering of every pack, `prepare` and the bindings at load) is the withdrawn design: section 5r gives build 139's order, moved.]
 ```
 pub trait Load: Send + Sync {                                              @new (B133's trait, changed; load/interface.rs)
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules;
@@ -470,7 +470,7 @@ crates/domain/idiomatic-sh-ryo-programs/src/
 ├── load.rs                       pub mod interface; pub mod service; pub mod types; pub mod programs; #[cfg(test)] mod service_test;
 ├── load/
 │   ├── interface.rs              pub trait Load: Send + Sync { fn load(&self, LoadRequest<'_>) -> LoadedRules; }
-│   ├── service.rs                pub struct LoadService<E>; pub trait LoadEnv { Parse, Lower, Profile }; new; impl Load for it  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+│   ├── service.rs                pub struct LoadService<E>; pub trait LoadEnv { Parse, Lower, Profile }; new; impl Load for it
 │   ├── service_test.rs           the restated and missing load rows of section 6, the restated scenarios among them
 │   ├── types.rs                  LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, RelationSupply, Supply,
 │   │                             DeclaredRelation, LoadedRules, RefusedRule, RuleRefusal
@@ -540,7 +540,7 @@ impl BoundPrograms {                  // bind/bound_programs/value.rs: one worke
     pub fn input(&self, input: RelationInput) -> InputSource;
     pub fn crossings(&self, rule: RuleOrdinal) -> &[BoundCrossing];
 }
-pub struct LoadService<E: LoadEnv>;   // LoadEnv { Parse, Lower, Profile }; new(E::Parse, E::Lower, E::Profile)  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+pub struct LoadService<E: LoadEnv>;   // LoadEnv { Parse, Lower, Profile }; new(E::Parse, E::Lower, E::Profile)
 pub struct BindService<E: BindEnv>;   // BindEnv { Lower, Prepare }; new(E::Lower, E::Prepare)
 ```
 **What `load` does, in order (build 139's admission, moved).**
@@ -666,7 +666,8 @@ let mut work = batch.register_query(query.into(), req, |root| self.inventory(roo
   would give start-up its own number (`review-performance.md` (d)); proposed, not written.
 
 ## 9. Checks
-IMPORTS: table, symbols, relations, operators, ryoql, plan
+IMPORTS: table, symbols, relations, operators, ryoql, plan, measure
+[changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per request (load); per worker and language (bind) [changed: REVIEW 29 Nov: M8]
 - Imports: all domain and all before programs in the order (`table`, `symbols` < `relations` < `operators` < `ryoql` <
   `plan` < `programs`). No outbound crate: the languages enter as data (`LinkedLanguage`), which each language crate
@@ -807,3 +808,19 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 - `Bind` is called by execute's `open` (`ScanEnv::Bind`), once per worker and language, as build 139's visit binds (execute's item 3); `Bind::bind` calls `Lower::logical(plan, rules, then)` with the worker's rules and keeps `StepNodes` per worker (plan's item 1). Packs are grouped as `prepare_many` groups them (M11). `ReaderPlan`'s host aliasing and `plan`/`finish` (shared.rs 1-41, 64-84) move here (moves.tsv; was plan's row 110).
 - `RuleRefusal::Module(ryo_ryoql::UnreadFragment)`: a module catalog that does not read refuses each rule of the catalog with `module {id}: {error}` (ryoql's item 1). `Programs::symbols()` is the declared words interned and reserved into `FrozenDictionary::default().layer()` then `freeze`; a worker copies them with `Dictionary::seeded` (symbols' item 8). It reads `PreparedProgram::rule_demands` (operators' item 3).
 - The edges compose `BindService::new(LowerService, PrepareService)` into execute's `ScanUseCaseImpl::new` and `LoadService::new(parse, lower, ProfileService::new())` (programs' item 5, applied on the edges). tm-entries.md: `crate-programs`/`domain-programs` restated, `env-beside-struct` lists `BindEnv`. The intern lend into `bind` (`&mut impl Intern`) and its PATTERN.md wording: DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) programs 8.10. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.8; locked spec profiling-beads/8-programs.md; PATTERN.md section 9)
+
+Takes the kit: `LoadService::new`, `BindService::new` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+- `programs.load` (`Load`)
+- `programs.load.parse` (`LoadParse`)
+- `programs.load.lower` (`LoadLower`)
+- `programs.load.assemble` (`LoadAssemble`)
+- `programs.bind` (`Bind`)
+- `programs.bind.rule` (`BindRule`)
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- Each rule's text recorded in the step ledger: none: dropped with the ledger (dormant since d93a15aab4). No point rep
+- A literal alternative interned while binding: none: per-token
+
+Swappable parts injected through `new`: The parser and the lowering, swappable; The lowering and the prepare, swappable at bind.

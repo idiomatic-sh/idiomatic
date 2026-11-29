@@ -10,6 +10,10 @@ finished table (`rows`). [changed: REVIEW 29 Nov: A2]
 it one 911-line file that keeps a hidden session per linter in a thread-local map and drives the executor directly.
 Core's old `LintUseCase` trait (541 lines with its types) has no implementor; the new crate puts the call behind it.
 
+
+
+**How it is measured.** Its services take the measuring kit through `new` (`LintUseCaseImpl::new`, `RowsUseCaseImpl::new`) and call it at 16 named points (`lint.lint`, `lint.rows`, `lint.rows.memory`, `lint.lint.admit`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (6). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+
 ## The public API
 
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.

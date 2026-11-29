@@ -35,7 +35,7 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-screen   (package idiomati
    `filters`, `selections`; enums go to types.rs, literals to constants.rs (PATTERN.md section 2). No file over 400 lines.
 2. BUILD TO api.txt (70 public lines: 31 USE CASES, 33 PORTS, 6 FACTORIES; 13 lines listed private, kept private) [changed: REVIEW 29 Nov: A4, A5, B3, I1: + `ScreenPass` and its two variants; `prepare_screens` takes `&BoundPrograms` and `&mut impl Intern`; `Screens::symbols` and `ScreenLanguage.number` gone; was 66 (28, 32, 6) and 14, PORTS miscounted]. The
    built crate's generated listing must equal the three sections of api.txt with the tags removed.
-3. MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, language (exactly these 8). Outside: regex,
+3. MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, language (exactly these 8). Outside: regex,  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
    smallvec, rustc-hash, bumpalo. Dev: idiomatic-sh-ryo-table with features ["fixtures"]. No execute, no project, no
    matching (the compiled glob comes from operators' `PreparedProgram::call`), no execution_domain.
 4. TESTS (tests.tsv, 25 rows [changed: REVIEW 29 Nov: I3, F3: was 21, miscounted, and two rows asserted reverted mechanisms]): 7 carried (4 content-screen, 3 witness),
@@ -67,7 +67,7 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-screen   (package idiomati
    (`domain/screening`).
 7. DONE WHEN:
    cargo public-api -p idiomatic-sh-ryo-screen -sss > /tmp/ryo_screen.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_screen /tmp/ryo_screen.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
-   cargo tree -p idiomatic-sh-ryo-screen -e normal --depth 1 --prefix none | sort -u   lists exactly the 8 crates of 3 and regex, smallvec, rustc-hash, bumpalo
+   cargo tree -p idiomatic-sh-ryo-screen -e normal --depth 1 --prefix none | sort -u   lists exactly the 8 crates of 3, idiomatic-sh-ryo-measure and regex, smallvec, rustc-hash, bumpalo  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
    cargo test -p idiomatic-sh-ryo-screen --features fixtures   passes, no test ignored
    cargo test -p idiomatic-sh-ryo-screen --features fixtures -- --list > /tmp/screen-tests.txt; awk -F'\t' 'NR > 2 && $4 ~ /^crates\// {print $3}' /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/application/screen/tests.tsv | sort -u | while read t; do grep -q "$t: test" /tmp/screen-tests.txt || echo "MISSING $t"; done   prints nothing (the 24 tests of tests.tsv whose destination is in this crate; REVIEW 29 Nov I4: was a relative path and also read the listing row)
    cargo clippy -p idiomatic-sh-ryo-screen --all-targets --all-features -- -D warnings   exits 0
@@ -79,6 +79,30 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-screen   (package idiomati
 8. DO NOT: add a public item or change a line of api.txt; take a dictionary in any call but `prepare_screens` (decision 7), or a store or a `FileFacts` in any call;
    copy a column out of the store; prepare anything per file, or share one `Screens` across workers (REVIEW 29 Nov, M14: was "per worker or per file"); screen both passes in one call (M15); read `host_columns`, `Layout` or a
    language crate; decide rule applicability (execute's); add a verify call after `Verdict`; remove a contract.
+9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/9-screen.md)  [changed: PROFILING 29 Nov: new item]
+   TAKES INSTRUMENTS: `PrepareScreensUseCaseImpl::new`, `ScreenUseCaseImpl::new`, `PriceService::new`, `ClausesService::new`, `WitnessRunService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
+   POINTS: `screen.prepare_screens` (`PrepareScreens`); `screen.prepare.live` (`PrepareLive`); `screen.prepare.proof` (`PrepareProof`); `screen.prepare.rows_and_skips` (`PrepareRowsAndSkips`); `screen.prepare.roots` (`PrepareRoots`); `screen.prepare.arrange` (`PrepareArrange`); `screen.prepare.bind_clauses` (`PrepareBindClauses`); `screen.prepare.bind_atoms` (`PrepareBindAtoms`); `screen.screen.contents` (`ScreenContents`) (per step); `screen.contents.populate` (`ContentsPopulate`) (per step); `screen.screen.checks` (`ScreenChecks`) (per step); `screen.checks.row_guards` (`ChecksRowGuards`) (per step); `screen.checks.witness` (`ChecksWitness`) (per step); `screen.checks.exact` (`ChecksExact`) (per step)
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      engine-relation skip (`Description::class_of`): none: per-element
+      step compiler (`Builder::step`, domains, needs): none: per-element
+      one witness test (`File::pass`, `pass_miss`): none: per-element
+      node-set evaluation (`nodes_miss`, six domain families): none: per-element
+      regex and glob tests (`Matcher::is_match`): none: per-token
+      distinct-word scan (`FileSymbols::any`): none: per-token
+      per-family test counters (`Meter`, `Sample`, PAY lines): none: per-element
+   SWAPPABLE PARTS: prepare phase "arrange": cost order, then `paths::compile` -> `screen.prepare.arrange`; trait `Price` (domain/price/interface.rs); contents pass (`FileSummary::excludes`) -> `screen.screen.contents`; trait `Clauses` (domain/clauses/interface.rs); checks pass (`Checks::exclude`) -> `screen.screen.checks`; trait `WitnessRun` (domain/witness_run/interface.rs)
+   OWNS: P32 (`bound_proofs`, `certified_pairs`, `literal_positions`, `requirement_programs`, `requirement_bindings`)
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `prepare_screens/*`, `screen/*`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE:
+      `screen.screen.contents`, `screen.contents.populate` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+      `screen.screen.checks`, `screen.checks.row_guards`, `screen.checks.witness`, `screen.checks.exact` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+      The two injected per-file seams (`Clauses::contents`, `WitnessRun::checks`, generic, never `dyn`): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
+   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-screen --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_screen --by-crate --observers all --out /tmp/ryo_screen-profile   exits 0 and writes /tmp/ryo_screen-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static application/screen && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_screen-profile --crate ryo_screen   prints nothing
 DECIDED: DECISIONS.md 9.1, accepted 29 Nov (owner: accept all picks for now): the operator's part of screening read from operators' `Gate`/`StepSummary` and each node's `call`/`inputs`, the language-aware part kept here; built as picked
 DECIDED: DECISIONS.md 9.3, accepted 29 Nov (owner: accept all picks for now): one `Screens` per language per request set, shared by every worker; built as picked [changed: REVIEW 29 Nov: withdrawn by MOVE 29 Nov (mechanisms.md M14, sheet decision 3): built per worker at execute's `open`]
 DECIDED: DECISIONS.md 9.4, accepted 29 Nov (owner: accept all picks for now): one `screen` call per file, fills through `ScreenFile::facts`; built as picked [changed: REVIEW 29 Nov: withdrawn by MOVE 29 Nov (mechanisms.md M15, sheet decision 4): two calls, `ScreenPass::Contents` then `ScreenPass::Checks`, execute's fill between]

@@ -81,6 +81,37 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
 8. DO NOT: add a public item not on api.txt; read KEYS in is_key; answer Option from any public call; make a catalog call
    dyn; let any function allocate per call on a row path; drop a [perf] declaration (FORM, NODE_COLUMNS, KEYS, key_columns,
    declared_terms) for having no caller; keep a public free function (every one is a method); remove a contract.
+9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/4-relations.md)  [changed: PROFILING 29 Nov: new item]
+   TAKES INSTRUMENTS: none: **takes no `I: Instruments`.** The catalog is pure data and compile-time code: every method answers one element of the closed catalog (a relation, a column, a cell kind, a term, a cell) with one `match` arm, a shift or a static slice, so the call is a few instructions that inline into the caller (B rule 4: no point on a per-element, per-row or per-cell call). The two calls that walk a list (`declared_terms`, `words_of`) run once per run or per word block, inside a caller that holds the kit, and a point at that call site measures exactly that span. A kit held by a `Copy + Default` unit service that never calls it is a hollow field. Below the callers' points `ryo_relations` is measured out of process by crate (Callgrind `CRATE ryo_relations`). (its once-per-file work is called by services that hold the kit, which place the point at the call)
+   POINTS: none (no point of its own; see TAKES INSTRUMENTS)
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      `Catalog::name`, `columns`, `kind`, `kinds` (per relation or column, generated per item): none: per-element
+      `Catalog::all`, `relation_named`, `column_named` (lookup by name): none: per-element
+      `Catalog::is_key`, `number_of`, `relation_of`, `host_cell_kind`, `kind_column`: none: per-element
+      `Catalog::scope_of`, `fact_form`, `key_columns`: none: per-element
+      `Catalog::effective_extent`, `covers_own_tree_for`: none: per-element
+      `Description::class_of`, `folder_of`, `promise_of`, `provenance_of`, `is_declaring`, `kind_name`: none: per-element
+      `Description::vocabulary_of`: none: per-element
+      `Description::needs_notes`, `capability_relation`: none: per-element
+      `Terms::is_term`, `symbol_meaning` (a Symbol cell's meaning): none: per-cell
+      `Terms::term_symbol`, `unknown_symbol`, `owner_of`, `reason_name`: none: per-element
+      `Cells::to_bits`, `from_bits` (a typed cell to its word and back): none: per-cell
+      `Cells::node_id`, `node_file`, `node_position`, `diagnostic_id`: none: per-cell
+      `Cells::location`: none: per-cell
+      `RowWriter` / `Rows<Row>` (the typed row sink a language writes): none: per-row
+      `RelationsItem` (one catalog item per relation, sealed): none: per-element
+      `Term` (the handle of `Terms`): none: per-element
+      swap the catalog: none: per-element
+   SWAPPABLE PARTS: none
+   OWNS: none
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: one bench per method of `Catalog`, `Description`, `Terms`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE: none (no per-step point)
+   MAY IMPORT gains: nothing (the crate takes no kit)
+   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-relations --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_relations --by-crate --observers all --out /tmp/ryo_relations-profile   exits 0 and writes /tmp/ryo_relations-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/relations && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_relations-profile --crate ryo_relations   prints nothing
 DECIDED: DECISIONS.md 4.1, accepted 29 Nov (owner: accept all picks for now): the 12 layout words and NameText move down; Symbol, NO_SYMBOL, TextHash, Rows, RowWriter stay; DECISIONS.md 4.1, sheet decision 1
 DECIDED: DECISIONS.md 4.2, accepted 29 Nov (owner: accept all picks for now): form, extent, size, keys stay here; is_key derived from the form, never KEYS; DECISIONS.md 4.2, sheet decision 2
 DECIDED: DECISIONS.md 4.3, accepted 29 Nov (owner: accept all picks for now): restore capability_relation and is_declaring from main with the round-trip row; DECISIONS.md 4.3, sheet decision 4

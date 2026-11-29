@@ -703,3 +703,12 @@ CROSSED: per request
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
 - The composition (sheet 5r) adds `BindService::new(LowerService, PrepareService)` to execute's `ScanUseCaseImpl::new`, with `PrepareScreensUseCaseImpl::new()`, `ProfileService::new()` and `LocateService::default()`; `ProfileService::new()` also to the load, cross-file, the population and lint; `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` into `LintPorts.spread`; lint's `refusal` is the private `SdkRefusal` over the composed `ValidateUseCaseImpl` (only validate's `Refused` is spanned); `query::run` composes `RowsUseCaseImpl` per call and holds `Box<dyn RowsUseCase>`; `From<Workers>` calls `WorkersToStartUseCaseImpl::new(machine).workers_to_start(..)`; `WorkerPool::over` builds nothing; the SDK takes `Languages` from its caller. IMPORTS gains `tree` (`LocateService`). The cache is `Arc<dyn ryo_lint::CachePort>` (lines 7, 11, 190, 211, 319, 684 are the pre-SURFACE record). tests.tsv owns `validate_accepts_each_operator_example`. tm-entries.md: the SDK spec's `reexports` example names `ryo_lint::PathGlobsError`, `test-contracts` lists sheet 5r's paths, `the-sdk-picks-nothing-below` placed. check-files.py admits the sdk spec's `resource` template. DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 20.8, 20.9. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.20; locked spec profiling-beads/20-sdk.md; PATTERN.md section 9)
+
+Composes the kit (no point of its own); see the work order's PROFILE item.
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- none
+
+Swappable parts injected through `new`: the kit the SDK composes (AllOff or the real kit); `print_measurement`: build 139's lines, then the kit's METER lines; `SdkRefusal` (lint's `RefusalPort` over validate); the scheduler pool; the walk of a request's corpus; the owner-thread hop.

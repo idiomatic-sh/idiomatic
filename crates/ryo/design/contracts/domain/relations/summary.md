@@ -13,6 +13,10 @@ notes buffers, tree words) only because it depended on nothing. The new crate ke
 words to `table`, the notes words to `language` and the tree words to `tree` (28 Nov). Domain pattern (28 Nov): four
 concepts behind interfaces and one contract, each a directory (`catalog/`, `description/`, `terms/`, `cells/`, `row_writer/`). Inside, one crate-private concept, `form/`, holds the catalog's form, keys and extent code, so no file passes 400 lines; no caller sees it. [changed: REVIEW 29 Nov: D4]
 
+
+
+**How it is measured.** It takes no measuring kit: it has no service of its own crossed per file, step, worker or request; its once-per-file work is called by services that hold the kit and place the point at the call. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov]
+
 ## The public API
 
 

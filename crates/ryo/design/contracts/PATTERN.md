@@ -173,17 +173,20 @@ that's not good?", then "yes this is right".
    in an engine crate) takes `I: ryo_measure::Instruments` through its `new`, generic (form A or one more associated type of
    its environment, form B; never `dyn`), keeps it, and hands a clone to nothing it builds: children get the kit from the
    edge that composes them, as any collaborator (rule 3). The kit has one slot per tool (clock, allocations, counts, trace,
-   instructions, samples, heap, hardware); each slot is a real tool or the tool's zero-sized Off.
+   instructions, samples, heap, hardware, run counters); each slot is a real tool or the tool's zero-sized Off. The rule's
+   scope: every public constructor of a service, adapter or use-case implementation whose interface is CROSSED per file,
+   step, worker or request (settlement 3, 29 Nov); a unit service crossed per element takes none.
 2. **Typed points, in the crate's own code.** The crate names its points in one `<Crate>Point` enum in its `types.rs`, each
-   mapping to a stable `MeterPoint` name (`operators.kernel.select`), and calls `self.instruments.enter(point)` and
+   mapping to a stable `PointName` name (`operators.kernel.select`), and calls `self.instruments.enter(point)` and
    `leave(start, rows_in, rows_out)` at each public method and at each phase, stage, kernel or function worth seeing inside
    it. No string literal at a call site.
 3. **Never inside a per-cell, per-row, per-element or per-token loop.** The sheet says so in one line per such place;
    what runs there is measured out of process by crate (profiling.md rule 5). A per-step point (each kernel run, about
    1 us) is allowed and its brief carries the landing-gate line "+0.2% instructions or less against build 139 on fastapi and
    dagster, with AllOff".
-4. **Only edges choose tools.** The product and every gate image compose `Kit::all_off()` (every slot Off: it compiles
-   away); the `*_metered` images compose the real tools, which are adapters in tools/profile_tools; no engine crate imports
+4. **Only edges choose tools.** The product and every gate image compose `ryo_scheduler::GateKit` (every slot Off, which
+   compiles away, but RunCounters, build 139's printed clocks, O8); the `*_metered` images compose the real tools, which are
+   adapters in tools/profile_tools, through `Linter::instrumented`; no engine crate imports
    profile_tools, calls a clock, an allocator counter, a tracing span or a profiler itself (Tastemaker
    `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing`, tm-entries.md section 10).
 5. **A part worth swapping on its own is injected through `new`, never built privately** (owner: "yes this is right"):
@@ -191,6 +194,6 @@ that's not good?", then "yes this is right".
    service, generic, so an edge or a test can swap it. A part stays private only when it is per cell, per row, per element
    or per token, and the sheet says so on one line. Each crate's list is locked in `profiling-beads/<bead>-<crate>.md`.
    Move, don't redesign: this changes seams, not mechanisms.
-6. **The gate.** G1 (+0.2% instructions or less per crate against build 139 with `AllOff`) and G4 (gate-nocopy.md, extended:
+6. **The gate.** G1 (+0.2% instructions or less per crate against build 139 with `AllOff`) and G5 (gate-nocopy.md, its own row:
    0 real-tool symbols in `tm`, `vec`, `vec_ts`, `vec_rust` and the release `ryo`). Checklist section N holds each crate to
    every measure, one line each; `checks/profiling.py` checks the pages.

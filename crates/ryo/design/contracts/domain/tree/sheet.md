@@ -403,3 +403,19 @@ Crossing: the `TreeRead` reads per node (per cell), `TreeWrite` per element pars
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
 - tm-entries.md: `domain-tree` names three concepts and `test-only-features` lists `idiomatic-sh-ryo-tree/fixtures`; domain-interfaces.md section 2 gains `locate/` and `TreeRead::ordinal_of`. Execute and cross_file take `L: Locate` through their environments; the edges pass `LocateService::default()`.
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.2; locked spec profiling-beads/2-tree.md; PATTERN.md section 9)
+
+Takes no kit (one line, settlement 2): **takes no `I: Instruments`.** Every call of `TreeRead` and `TreeWrite` is per element and `Locate::place_of` is per finding row (B rule 4: no point). The calls made once per file or per worker (`default`, `writer`, `finished`, `classify_written_fields`, `next_file`) are made by a service that holds the kit (the language's walk, execute, project), and a point at that call site measures exactly the same span; giving the values a kit would make `FileTree` generic in nine languages, operators and the screen for no extra reading, and a kit the crate never calls is a hollow field. Below those points `ryo_tree` is measured out of process by crate (Callgrind `CRATE ryo_tree`, perf, heap, allocator calls).
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- `TreeRead` on `FileTree` (`kind_of`, `parent_of`, `span_of`, `children_of`, `form_of`, `decoded_of`, `property_of`, `ordinal_of`, ..): none: per-element
+- `TreeWrite` on `FileTreeWriter` (`enter_node`, `token`, `leave_node`, `enter_implied_node`, ..): none: per-element
+- `starting_at` / `ending_at` and the start/end probes: none: per-row
+- the probes' build, once per file version (today lazily inside the first keyed read): none: per-row
+- `KindSet` (an enclosing column's kinds): none: per-element
+- `ElementSets` (private, one cache line per element): none: per-element
+- `Locate::place_of` (`FindingCoordinates::at`): none: per-row
+- the line starts, filled on a file's first `place_of` (`fill_line_starts`): none: per-row
+
+Swappable parts injected through `new`: swap the tree (a second `TreeRead`/`TreeWrite` backend, e.g. kinds present only, for a scr.

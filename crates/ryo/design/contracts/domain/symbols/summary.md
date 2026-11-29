@@ -11,6 +11,10 @@ shape (`facts/types.rs` 377 lines, `facts/service.rs` 341): 11 more public items
 [changed: REVIEW 29 Nov: J3: was "The new crate is the one dictionary"; under MOVE (mechanisms.md M12, M13) the run's words and a
 file's words stay two dictionaries, as in build 139, both made of this crate's two types.]
 
+
+
+**How it is measured.** It takes no measuring kit: it has no service of its own crossed per file, step, worker or request; its once-per-file work is called by services that hold the kit and place the point at the call. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov]
+
 ## The public API
 
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Two concepts,

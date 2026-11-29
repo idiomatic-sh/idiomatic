@@ -730,7 +730,8 @@ replay::batch_mode_with_workers(&readers(linked), manifest, output, None, worker
 No divan bench measures the phase on either side.
 
 ## 9. Checks
-IMPORTS: table, tree, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus
+IMPORTS: table, tree, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus, measure
+[changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per file
 
 - Directions: domain (`table`, `tree` [changed: CONSIST 28 Nov: for `ryo_tree::Locate`, the one locate code, decision 8], `symbols`, `relations`, `operators`, `programs`), outbound (`language`, `scheduler`),
@@ -919,3 +920,47 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 - **Unchanged.** `ScanFile.project_tables: &dyn ProjectTables` is execute's, crossed once per file by `scan` (execute's sheet,
   form C). The cross-file use case is held as `LintEnv::CrossFile` (form B), so a generic method costs no object safety.
 
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.11; locked spec profiling-beads/11-project.md; PATTERN.md section 9)
+
+Takes the kit: `CrossFileUseCaseImpl::new`, `ProjectPopulationUseCaseImpl::new`, `ReceiveUseCaseImpl::new`, `SpreadService::new` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+- `cross_file.project_population` (`ProjectPopulation`)
+- `cross_file.population.files` (`PopulationFiles`)
+- `cross_file.population.entries` (`PopulationEntries`)
+- `cross_file.population.observe` (`PopulationObserve`)
+- `cross_file.population.numbers` (`PopulationNumbers`)
+- `cross_file.population.provider` (`PopulationProvider`)
+- `cross_file.population.file_tables` (`PopulationFileTables`)
+- `cross_file.receive` (`Receive`)
+- `cross_file.cross_file` (`CrossFile`)
+- `cross_file.carry.join` (`CarryJoin`)
+- `cross_file.last_reader.count` (`LastReaderCount`)
+- `cross_file.joined.inputs` (`JoinedInputs`)
+- `cross_file.repeats.prior` (`RepeatsPrior`)
+- `cross_file.joined.number` (`JoinedNumber`)
+- `cross_file.evaluate.program` (`EvaluateProgram`)
+- `cross_file.evaluate.bind_hosted` (`EvaluateBindHosted`)
+- `cross_file.evaluate.setup` (`EvaluateSetup`)
+- `cross_file.evaluate.memo_hit` (`EvaluateMemoHit`)
+- `cross_file.evaluate.memo_miss` (`EvaluateMemoMiss`)
+- `cross_file.evaluate.frame` (`EvaluateFrame`)
+- `cross_file.evaluate.publish` (`EvaluatePublish`)
+- `cross_file.locate` (`Locate`)
+- `cross_file.last_reader.release` (`LastReaderRelease`)
+- `cross_file.spread` (`Spread`)
+- `cross_file.spread.job` (`SpreadJob`)
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- relations split by notes (`Description::needs_notes`): none: per-element
+- provider cells decoded into the population: none: per-cell
+- one row located: none: per-row
+- keyed reads of joined blocks (`TableRead::matching`): none: per-row
+
+Swappable parts injected through `new`: spreading the call's work on workers (cohort rule, jobs).
+
+Landing-gate lines (per-step points):
+- `cross_file.receive` and `cross_file.population.file_tables` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- `cross_file.evaluate.memo_hit` and `cross_file.evaluate.memo_miss` (per plan node, the per-step class): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- The per-rule-per-request points (`cross_file.joined.*`, `cross_file.repeats.prior`, `cross_file.evaluate.*`, `cross_file.locate`, `cross_file.last_reader.release`) and `cross_file.spread.job`: +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- The injected `Spread::spread` seam (per call, generic, never `dyn`): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+
+O8 (decided 29 Nov by the coordinator): build 139's printed run counters this crate keeps (see the work order's OWNS) read their clock through the kit's RunCounters slot (`run_counters().thread_cpu()`); the product and gate images compose `ryo_scheduler::GateKit`, so `CHECK_SESSION` prints as build 139; this crate names no clock crate (`no-local-timing`).

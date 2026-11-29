@@ -8,6 +8,10 @@ lines, 160 public declarations, no interface; it grows to 290 MB on Django and 5
 store exists on a parked branch: one 762-line SDK file (`kept.rs`), 2.6 MB on Django. The new crate is that small store
 behind an interface; the whole-session store is not carried.
 
+
+
+**How it is measured.** Its services take the measuring kit through `new` (`factory::discard`, `factory::file`, `factory::memory`) and call it at 7 named points (`cache.keeps`, `cache.read`, `cache.read.io`, `cache.read.decode`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+
 ## The public API
 
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.

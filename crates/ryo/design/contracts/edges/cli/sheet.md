@@ -372,7 +372,7 @@ Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/datafl
 Where this section and sections 5, 5t, 5j, 6 or 7 differ, this section holds. It is build 139's wiring moved (the tip's
 `query run` through the SDK's entry, main's `composition.rs` shape), written against the listings as they stand after
 their own re-reviews: lint's `RowsUseCase` (lint api.txt `rows::interface`), scheduler's `WorkersToStartUseCase`,
-programs' `LoadService::new(E::Parse, E::Lower, E::Profile)`, ryoql's `SyntaxService::new(E::Operators)`, and lint's [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+programs' `LoadService::new(E::Parse, E::Lower, E::Profile)`, ryoql's `SyntaxService::new(E::Operators)`, and lint's
 `LintError::Rule` (only validate's `Refused` becomes it). It is the same `LintPorts` the SDK's section 5r composes, with
 this crate's own marker names, `discard()` for the cache and its own language list (decision 1: the two edges share nothing).
 
@@ -673,3 +673,14 @@ CROSSED: per request
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
 - The composition (sheet 5r) as the SDK's above, plus `ryo_python::linked` (the command line links its languages), `WorkersToStartUseCaseImpl::new(machine)` with `.workers_to_start(asked)` where it called the free `workers_to_start`, and lint's `refusal` as `Arc::new(CliRefusal(validate))` over its `ValidateUseCaseImpl` (`answered` drops its after-call wording of `Unrunnable`). IMPORTS gains `tree`. moves.tsv: scenarios.rs and the replay rule are left behind to benchmarks; governing.rs (35-81) and manifests.rs (6-11, 33-55, 108-141) carry the inline-query tests and `workspace()`; main.rs keeps `mod governing;`/`mod manifests;`; base.rs drops `mod rules` and `parameter`; the workspace members list the three linter-bench packages. tests.tsv: the 18 scenario rows go, the three inline-query tests are carried. tm-entries.md: the alias is `crate-cli`, the cli line takes main's `probe` and `languages`; the cli spec 0.14.0 draft is DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 21.9. check-files.py admits the cli spec's `resource` and `command-module`.
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.21; locked spec profiling-beads/21-cli.md; PATTERN.md section 9)
+
+Composes the kit (no point of its own); see the work order's PROFILE item.
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- one cell rendered: none: per-cell
+
+Swappable parts injected through `new`: the kit the command line composes; `--timings` tree (the user's own timing view, a tracing subscriber); the global allocator.
+
+The bench (O4, settlement 7): `benches/performance.rs` is restored as the cli's `performance` bench (moves.tsv row), one bench per command, run by the Asymptote template; the never-run `commands` bench stays deleted (cli spec 0.13.0, "owner, option 1"). The cli composes `ryo_scheduler::GateKit` and has no `metered` feature (settlement 6).

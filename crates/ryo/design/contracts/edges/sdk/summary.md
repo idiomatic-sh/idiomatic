@@ -16,6 +16,10 @@ once, wires them together and hands each call to the crate that does the work; i
 thread-local map and reached through a function pointer on the scheduler's thread. All of that leaves; the SDK keeps
 the wiring and the public names. Most of its 739 public items (the language-author surface) move to `language`.
 
+
+
+**How it is measured.** It holds no point of its own: it composes the measuring kit and hands a clone to every service's `new`: the gate kit (every tool off but build 139's run counters, so `CHECK_SESSION` prints as build 139) in the product and gate images, and the caller's kit through `Linter::instrumented` in the metered images. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov]
+
 ## The public API
 
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match: 116 public

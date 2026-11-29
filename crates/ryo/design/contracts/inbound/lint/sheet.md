@@ -625,7 +625,8 @@ keys (cache and corpus), row 6's one load (programs), row 53 (cache, and the pla
 | a bench of lint alone | — | none on either side | none proposed: lint's own cost is per call (admission, decoding); the images measure it |
 
 ## 9. Checks
-IMPORTS: table, tree, symbols, relations, operators, ryoql, plan, programs, screen, execute, project, language, corpus, cache, scheduler
+IMPORTS: table, tree, symbols, relations, operators, ryoql, plan, programs, screen, execute, project, language, corpus, cache, scheduler, measure
+[changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per request
 
 - **Directions.** `inbound` may import `application`, `domain` and `outbound`: screen, execute, project are application;
@@ -795,7 +796,7 @@ CROSSED: per request
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
 - `ScreensPort`, its adapter and `factory::screen` go (execute prepares the screens per worker, M14); lint builds each language's `ScreenLanguage` for `ScanLanguage.screen`, and its M19 session keeps the last `Programs` and glob matchers, no `Screens` (screen's item 2, lint's item 4).
-- `LintPorts` gains `refusal: Arc<dyn RefusalPort>` (`RefusalPort::refusal(RyoQlQuery, &[HostedRelation]) -> Refusal { Spanned(RefusedQuery), Unspanned }`, the SDK's item 1): lint asks it for a rule it refuses past `MissingParameter` and the kind check (build 139's `rule_error` order) and answers `LintError::Rule { id, error }` for `Spanned`, `Unrunnable` for `Unspanned`; section 5s's "the edge calls validate on the text of each `Unrunnable` rule" (and lines 246, 408, 438-439, 633) is superseded. `spread: E::Spread` (scheduler's item 1) and `profile: E::Profile` (operators' item 4) too. [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+- `LintPorts` gains `refusal: Arc<dyn RefusalPort>` (`RefusalPort::refusal(RyoQlQuery, &[HostedRelation]) -> Refusal { Spanned(RefusedQuery), Unspanned }`, the SDK's item 1): lint asks it for a rule it refuses past `MissingParameter` and the kind check (build 139's `rule_error` order) and answers `LintError::Rule { id, error }` for `Spanned`, `Unrunnable` for `Unspanned`; section 5s's "the edge calls validate on the text of each `Unrunnable` rule" (and lines 246, 408, 438-439, 633) is superseded. `spread: E::Spread` (scheduler's item 1) and `profile: E::Profile` (operators' item 4) too.
 - Lint implements execute's `HostTables` privately (`RequestHosts`, over each request's `HostRelation`s; `bind_tables`, hosted.rs:56-134, claimed in moves.tsv) and hands it as `ScanInputs.hosted` and `CrossFileRequest.hosted`; it no longer makes or packs host tables in a worker's store (execute's item 1). It decodes answers through `ScanScratch::symbols` (the lookup lent by `Tables::Answers`, lint's item 5: DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) store 13.8). `RunReport`'s columns come from a worker's `BoundPrograms::emit` node shape (`PreparedProgram::shape`) or plan's `JudgedQuery.headings`; `Programs::emit(rule)` answers plan's `PlanEmit` (programs' item 4).
 - tests.tsv gains `compact_slots_preserve_report_order_and_duplicates` (from application/project). The edges compose `RowsUseCaseImpl::new(RowsPorts { lint, memory })` per `query run` (items 1-3). DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 17.9 (the rows/columns names in the report types).
 
@@ -815,3 +816,36 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
   `CorpusPort` over corpus's `CorpusUseCase` through a forwarding adapter (SURFACE 28 Nov)]
 - **The cross-file request (project's FIXES 29 Nov).** Step 7 hands each request's population as
   `RequestProject::Read(&population)` with `P = ProjectPopulation<'_, S::Packed>`, statically dispatched; was `&dyn ProjectTables`.
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.18; locked spec profiling-beads/18-lint.md; PATTERN.md section 9)
+
+Takes the kit: `LintUseCaseImpl::new`, `RowsUseCaseImpl::new` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+- `lint.lint` (`Lint`)
+- `lint.rows` (`Rows`)
+- `lint.rows.memory` (`Memory`)
+- `lint.lint.admit` (`Admit`)
+- `lint.lint.admit_chunk` (`AdmitChunk`)
+- `lint.lint.globs` (`Globs`)
+- `lint.lint.kept` (`Kept`)
+- `lint.lint.load` (`Load`)
+- `lint.lint.route` (`Route`)
+- `lint.lint.job` (`Job`)
+- `lint.lint.read` (`Read`)
+- `lint.lint.host_tables` (`HostTables`)
+- `lint.lint.cross_file` (`CrossFile`)
+- `lint.lint.keep` (`Keep`)
+- `lint.lint.decode` (`Decode`)
+- `lint.lint.decode_chunk` (`DecodeChunk`)
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- one path tested against a compiled glob set: none: per-element
+- one record's lookup inside step 2: none: per-element
+- one host row, and one host cell, written: none: per-row
+- one answer row decoded: none: per-row
+
+Swappable parts injected through `new`: path selection (`PathGlobsPort::select`); the cache port; the load port; the scan, receive and cross-file use cases; a refused rule's validate call; the thread-local session on the owner thread (M19).
+
+Landing-gate lines (per-step points):
+- `lint.lint.read` (per file, the finest of lint's points): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+
+O8 (decided 29 Nov by the coordinator): build 139's printed run counters this crate keeps (see the work order's OWNS) read their clock through the kit's RunCounters slot (`run_counters().thread_cpu()`); the product and gate images compose `ryo_scheduler::GateKit`, so `CHECK_SESSION` prints as build 139; this crate names no clock crate (`no-local-timing`).

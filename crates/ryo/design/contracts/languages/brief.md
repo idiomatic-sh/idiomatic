@@ -44,7 +44,7 @@ SHEET: build/ports/stage2/contracts/languages/{sheet.md, api.txt, moves.tsv, tes
    The built crates' generated listings together must equal it. Product surface per crate: linked() (python also linked_with_settings
    and settings); behind `fixtures`: fixtures::walk(), fixtures::expected() (python also walk_with_settings, fixtures::contracts::*).
    Each language implements WalkUseCase and ProjectUseCase by their full paths, privately; no default bodies to inherit.
-3. MAY IMPORT: ryo_language only (every word through its re-exports). Outside, as at the tip: python num-bigint, strum, serde, serde_json,
+3. MAY IMPORT: ryo_language only (every word through its re-exports). Outside, as at the tip: python num-bigint, strum, serde, serde_json,  [changed: PROFILING 29 Nov: unchanged: the kit comes through `ryo_language`'s re-export `ryo_language::Instruments`; dev: idiomatic-sh-ryo-measure with features ["fixtures"] for the points and allocation tests]
    toml, pyproject-toml, pep508_rs, thiserror, postcard, ruff_python_parser, ruff_python_ast, ruff_text_size, unicode-properties;
    typescript serde, postcard, serde_json, globset, thiserror, jsonc-parser, yaml_serde, strum, oxc_{allocator, ast, ast_visit, syntax,
    parser, span, semantic, cfg, regular_expression}; rust thiserror, toml, serde, globset, rayon (JobSchedulingPort, on the caller's
@@ -91,6 +91,29 @@ SHEET: build/ports/stage2/contracts/languages/{sheet.md, api.txt, moves.tsv, tes
 8. DO NOT: keep ParseContract or a second walk; name the SDK or any Ryo crate but ryo_language; leave a `&mut dyn Rows` in a fill
    path; keep walk() on the product surface; carry a comment-only file or a module file of husks; leave a file named by its concept or over 400 lines (R1, R2); change what any language fills (columns and rows stay as at
    the tip, the frozen routes prove it); restore an old-reader item test whose code is gone.
+9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/17-languages.md)  [changed: PROFILING 29 Nov: new item]
+   TAKES INSTRUMENTS: `ryo_css::linked`, `ryo_go::linked`, `ryo_html::linked`, `ryo_json::linked`, `ryo_markdown::linked`, `ryo_python::linked`, `ryo_rust::linked`, `ryo_toml::linked`, `ryo_typescript::linked`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
+   POINTS: none (no point of its own; see TAKES INSTRUMENTS)
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      all nine: each tree element written inside the syntax adapter: none: per-element
+      all nine: one `Fillers::<relation>` row written: none: per-row
+      all nine: recognising a path (`recognizes`): none: per-element
+      python: one file's note decoded: none: per-element
+      rust: one project job: none: per-element
+   SWAPPABLE PARTS: all nine: the parser library (syntax port) -> already: the language's own `SyntaxPort`, built in its `linked` and held in `WalkPorts` (one `dyn` call per fi; python: module context, manifest readers, notes codec -> already: `ProjectContract::new(adapters, notes, module_context)` inside `linked`; rust: the job scheduler -> already: `ProjectContract::new(.., scheduler: Arc<dyn JobSchedulingPort>)` inside `linked` (scheduler decision
+   OWNS: P34, P36
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `provider` (all nine): walk, fill per relation, project, at N and 4N; python `fillers` registered (G11), each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE:
+      python `language.walk.syntax`, `language.walk.model` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+      typescript `language.walk.recognize`, `language.walk.syntax` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff (no typescript there: also on hono, `vec_ts`).
+      rust `language.walk.syntax`, `language.walk.tree` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff (no rust there: also on ripgrep, `vec_rust`).
+      go, html, css, markdown, json, toml `language.walk.syntax`, go `language.walk.tree` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff (their own files run only in their provider benches: the bench at N and 4N no worse than build 139's).
+   MAY IMPORT gains: nothing at run time (the kit is `ryo_language::Instruments`, re-exported); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
+   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-python --bench provider -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_python --by-crate --observers all --out /tmp/ryo_python-profile   exits 0 and writes /tmp/ryo_python-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static languages && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_python-profile --crate ryo_python   prints nothing
 
 DECIDED: DECISIONS.md 22.1, accepted 29 Nov (owner: accept all picks for now): all nine on the one contract, ParseContract dropped, same landing as outbound/language
 DECIDED: DECISIONS.md 22.2, accepted 29 Nov (owner: accept all picks for now): walk() off the product surface; fixtures::walk() in every language

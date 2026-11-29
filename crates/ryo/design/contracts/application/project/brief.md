@@ -38,7 +38,7 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-cross_file   (package idio
                main's facts port, project_phase, observation_stage, core CrossFile replaced by the three use cases
 2. BUILD TO api.txt (51 public lines: 41 USE CASES, 0 PORTS, 10 FACTORIES; 0 listed private) [changed: REVIEW 29 Nov: J3: was "46 public lines: 36 USE CASES", before the PICKS and FACT lines]. The built crate's
    generated listing must equal the three sections of api.txt with the tags removed.
-3. MAY IMPORT: table, tree (`Locate` only), symbols, relations, operators, plan, programs, execute, language, scheduler, corpus (exactly
+3. MAY IMPORT: table, tree (`Locate` only), symbols, relations, operators, plan, programs, execute, language, scheduler, corpus (exactly  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
    these 11; `corpus` only for `FileVersion`, `plan` only where `Programs` hands plan types, `tree` only for `Locate`). Outside: rustc-hash. Dev:
    idiomatic-sh-ryo-table with features ["fixtures"], idiomatic-sh-ryo-scheduler's fixture. No store, no cache,
    no screen, no rayon, no serde. [changed: REVIEW 29 Nov: I4: was "No store, no cache, no tree,", which contradicted `tree (Locate only)`]
@@ -70,7 +70,7 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-cross_file   (package idio
    (`domain/population`, `domain/carry`).
 7. DONE WHEN:
    cargo public-api -p idiomatic-sh-ryo-cross_file -sss > /tmp/ryo_cross_file.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_cross_file /tmp/ryo_cross_file.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
-   cargo tree -p idiomatic-sh-ryo-cross_file -e normal --depth 1 --prefix none | sort -u   lists the crate itself, exactly the 11 crates of 3 and rustc-hash  [changed: REVIEW 29 Nov: I4: was "the 10 crates of 3"]
+   cargo tree -p idiomatic-sh-ryo-cross_file -e normal --depth 1 --prefix none | sort -u   lists the crate itself, exactly the 11 crates of 3, idiomatic-sh-ryo-measure and rustc-hash  [changed: REVIEW 29 Nov: I4: was "the 10 crates of 3"]  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
    cargo test -p idiomatic-sh-ryo-cross_file   passes, no test ignored, the 8 compile_fail doctests included
    cargo test -p idiomatic-sh-ryo-cross_file -- --list > /tmp/project-tests.txt; tail -n +3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/application/project/tests.tsv | cut -f3 | grep -v -E '^(Scenario|compile_fail|listing:)' | sed 's/.*:://' | sort -u | while read t; do grep -q "$t: test" /tmp/project-tests.txt || echo "MISSING $t"; done   prints nothing  [changed: REVIEW 29 Nov: I4: tests.tsv by its absolute path; the "listing: one answer type" row is a gate check, not a test]
    cargo test -p idiomatic-sh-ryo-cross_file --test allocations --test crossings   passes
@@ -84,6 +84,28 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-cross_file   (package idio
    carried row through the cache; spread jobs with rayon; copy a carried cell outside the store (pack and renumber only, M3, M4);
    drop `Reuse` (M17: carried); decide what a file carries (execute's); compute the cut (plan's); remove a contract;
    put a crate-private concept's code in another concept's file (sheet 5t holds each file's sources and its line budget, D4).
+9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/11-project.md)  [changed: PROFILING 29 Nov: new item]
+   TAKES INSTRUMENTS: `CrossFileUseCaseImpl::new`, `ProjectPopulationUseCaseImpl::new`, `ReceiveUseCaseImpl::new`, `SpreadService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
+   POINTS: `cross_file.project_population` (`ProjectPopulation`); `cross_file.population.files` (`PopulationFiles`); `cross_file.population.entries` (`PopulationEntries`); `cross_file.population.observe` (`PopulationObserve`); `cross_file.population.numbers` (`PopulationNumbers`); `cross_file.population.provider` (`PopulationProvider`); `cross_file.population.file_tables` (`PopulationFileTables`) (per step); `cross_file.receive` (`Receive`) (per step); `cross_file.cross_file` (`CrossFile`); `cross_file.carry.join` (`CarryJoin`); `cross_file.last_reader.count` (`LastReaderCount`); `cross_file.joined.inputs` (`JoinedInputs`); `cross_file.repeats.prior` (`RepeatsPrior`) (per step); `cross_file.joined.number` (`JoinedNumber`); `cross_file.evaluate.program` (`EvaluateProgram`); `cross_file.evaluate.bind_hosted` (`EvaluateBindHosted`); `cross_file.evaluate.setup` (`EvaluateSetup`); `cross_file.evaluate.memo_hit` (`EvaluateMemoHit`) (per step); `cross_file.evaluate.memo_miss` (`EvaluateMemoMiss`) (per step); `cross_file.evaluate.frame` (`EvaluateFrame`); `cross_file.evaluate.publish` (`EvaluatePublish`); `cross_file.locate` (`Locate`) (per step); `cross_file.last_reader.release` (`LastReaderRelease`) (per step); `cross_file.spread` (`Spread`); `cross_file.spread.job` (`SpreadJob`) (per step)
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      relations split by notes (`Description::needs_notes`): none: per-element
+      provider cells decoded into the population: none: per-cell
+      one row located: none: per-row
+      keyed reads of joined blocks (`TableRead::matching`): none: per-row
+   SWAPPABLE PARTS: spreading the call's work on workers (cohort rule, jobs) -> `cross_file.spread`; trait `Spread` (domain/spread/interface.rs)
+   OWNS: P3 (`project`, through RunCounters, O8), P32 (`visit_projects`)
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: one per use-case method, over the fake language, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE:
+      `cross_file.receive` and `cross_file.population.file_tables` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+      `cross_file.evaluate.memo_hit` and `cross_file.evaluate.memo_miss` (per plan node, the per-step class): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+      The per-rule-per-request points (`cross_file.joined.*`, `cross_file.repeats.prior`, `cross_file.evaluate.*`, `cross_file.locate`, `cross_file.last_reader.release`) and `cross_file.spread.job`: +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+      The injected `Spread::spread` seam (per call, generic, never `dyn`): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
+   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-cross_file --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_cross_file --by-crate --observers all --out /tmp/ryo_cross_file-profile   exits 0 and writes /tmp/ryo_cross_file-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static application/project && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file   prints nothing
 DECIDED: DECISIONS.md 11.11, accepted 29 Nov (owner: "sure whatever those look fine"): the project population's cells live in the store. Build
    `src/domain/population/service.rs` so the read opens a store from the injected factory (`ProjectPopulationUseCaseImpl::new(language, profile, stores)`),
    the language fills it through `RowWriter`, and each relation is packed once per file (`Tables::pack`, one `S::Packed` block per (relation, file), as

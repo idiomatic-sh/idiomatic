@@ -1,6 +1,6 @@
 # DRAFT (28 Nov): final when the owner agrees the sheet
 source_rev	source_path	source_lines	destination_path	change	note
--	-		crates/ryo/crates/domain/idiomatic-sh-ryo-plan/Cargo.toml	rewritten	new: deps exactly table, symbols, relations, operators, ryoql + rustc-hash, hashbrown, thiserror (sheet 9); feature `fixtures`
+-	-		crates/ryo/crates/domain/idiomatic-sh-ryo-plan/Cargo.toml	rewritten	new: deps exactly table, symbols, relations, operators, ryoql + rustc-hash, hashbrown, thiserror (sheet 9); feature `fixtures` [changed: PROFILING 29 Nov: [dependencies] + idiomatic-sh-ryo-measure (the injected kit); [dev-dependencies] + idiomatic-sh-ryo-measure with features ["fixtures"]]
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-plan/src/lib.rs	rewritten	new: concept mod lines (lower public; expansion, typing, passes, kind_check, partition crate-private) and the flat pub use of the listing
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-plan/src/{lower,expansion,typing,passes,kind_check,partition}.rs and every <dir>.rs module file of the tree	rewritten	new: mod lines only (PATTERN.md section 2)
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-plan/src/lower/constants.rs	rewritten	new: the capture separator "/" (sheet 5t), today an Option<&str> threaded through query_parts/finish_plan

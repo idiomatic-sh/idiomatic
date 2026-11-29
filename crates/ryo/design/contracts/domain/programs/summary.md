@@ -13,6 +13,10 @@ and the per-worker `bind` (`check_session.rs`), the admission (`replay/batch.rs`
 `kinds.rs`. Today every worker binds the rules it needs on every visit; the new crate keeps that (mechanisms.md M8), with the
 binding behind one call, so a later perf step can bind once for every worker without changing a caller.
 
+
+
+**How it is measured.** Its services take the measuring kit through `new` (`LoadService::new`, `BindService::new`) and call it at 6 named points (`programs.load`, `programs.load.parse`, `programs.load.lower`, `programs.load.assemble`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (2). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+
 ## The public API
 
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
@@ -72,7 +76,7 @@ pub enum InputSource { Filled(Relation), Named(RelationName), Project(RelationNa
 // services over one rule's text in milliseconds; a second backend for `bind` (bind once, hand every worker the same
 // `BoundPrograms`: the frozen set, a later perf step) swaps in without a caller change. Nothing is `dyn`.
 pub struct LoadService<E: LoadEnv>;
-impl<E: LoadEnv> LoadService<E> { pub fn new(parse: E::Parse, lower: E::Lower, profile: E::Profile) -> Self; }  // [superseded: PROFILING 29 Nov: O2: the dormant step ledger is dropped (profiling.md section 7); the injected instruments kit's points replace it (domain/measure)]
+impl<E: LoadEnv> LoadService<E> { pub fn new(parse: E::Parse, lower: E::Lower, profile: E::Profile) -> Self; }
 pub trait LoadEnv: Send + Sync {
     type Parse: ryo_ryoql::Parse;
     type Lower: ryo_plan::Lower;

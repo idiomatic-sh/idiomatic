@@ -603,3 +603,16 @@ CROSSED: per cell
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
 - The sheet's and listing's mentions of the language's `fixed` as `WalkEngine::fixed_ids` are stale: under decision 3 (B), restored by M13, `fixed` is place + 1 in the file's own words (`Connection::fixed`); `NumberedWalk` needs only `FrozenDictionary::layer`, `Dictionary::clear` and `Intern::reserve` (outbound/language's item 4). execute seeds with `Dictionary::seeded(programs.symbols())`; cross_file seeds closed workers with `share` then `seeded`. moves.tsv rows 39-40 cite outbound/store, which claims answer.rs's `Words` (store's item 3). The per-file translation (`Dictionary::base`, `FrozenDictionary::same`, `base_word_sym`) and its one owner: DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) store 13.8. DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 3.6.
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.3; locked spec profiling-beads/3-symbols.md; PATTERN.md section 9)
+
+Takes no kit (one line, settlement 2): **takes no `I: Instruments`.** `Intern` and `Lookup` are crossed per token (`intern`, `find`, `text`, `count`): no point (B rule 4). The value calls that do real work once per worker, file or phase (`seeded`, `share`, `freeze`, `clear`, `layer`) are made by services that hold the kit (execute, project, outbound/language, lint), and a point at that call site measures exactly that span. Holding a kit in `Dictionary` would put a type parameter on the one value every language, operators' `prepare`, programs' `bind` and the screen are lent per call (`&mut Dictionary`), for no reading a caller's point does not give. Below the callers' points `ryo_symbols` is measured out of process by crate (Callgrind `CRATE ryo_symbols`, allocator calls).
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- `Intern::intern` (`Run::sym`, the language's `intern`): none: per-token
+- `Intern::reserve` (the absent word, each unresolved name): none: per-token
+- `Lookup::find` (the one probe, never adds): none: per-token
+- `Lookup::text` (a number's text back): none: per-cell
+- `Lookup::count`: none: per-token
+
+Swappable parts injected through `new`: swap the dictionary's layout (a per-file arena, a frozen base with a layer per worker).

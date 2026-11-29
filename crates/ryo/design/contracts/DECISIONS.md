@@ -4,7 +4,7 @@ One section per crate, copied from its one-page summary. My pick is in bold. Own
 
 ## State
 
-188 decisions: 131 accepted, 4 applied, 32 made, 14 settled, 1 precondition, 6 measured, 0 open.
+189 decisions: 131 accepted, 5 applied, 32 made, 14 settled, 1 precondition, 6 measured, 0 open.
 Open: none.
 
 ## 1. domain/table
@@ -639,9 +639,11 @@ Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the 
    Accepted 29 Nov (owner: "we should have a data structure which holds all of our tools and we inject that").
 3. [applied] Its own crate at the bottom of the domain layer, imported by every crate, holding only contracts and offs? **Yes.**
    Applied 29 Nov (my pick, after the owner's silence on profiling.md O1).
-4. [applied] One counting allocator, a real tool in tools/profile_tools, only in the metered images and the benches? **Yes.**
-   Applied 29 Nov (my pick, after the owner's silence on profiling.md O3).
+4. [applied] Where the one counting allocator lives? **Here, test-only (under `fixtures`), for every crate's allocation tests.**
+   Applied 29 Nov (the coordinator's settlement of profiling.md O3).
 5. [applied] A separate set of metered images, the bar images untouched? **Yes.**
    Applied 29 Nov (my pick, after the owner's silence on profiling.md O6).
 6. [applied] Drop the dormant step ledger instead of moving it? **Yes**: its columns come back as METER rows.
    Applied 29 Nov (my pick, revised after the owner asked "what is ledger why would you need that" and "who calls it").
+7. [applied] How build 139's printed run counters (the phase clocks of `CHECK_SESSION`) survive? **As a ninth tool, the one tool the product turns on.**
+   Applied 29 Nov (the coordinator's call on profiling.md O8: move, don't redesign).

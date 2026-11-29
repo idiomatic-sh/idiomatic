@@ -10,6 +10,10 @@ path-glob matching in `execution` (117) and the file types in `values` (184). Bu
 reads, stats and checks the disk itself in seven places, and the SDK has its own, faster path-glob code (`PathFilter`).
 The memory adapter (files given as text) and both fakes were deleted for having no caller. The new crate puts it all back.
 
+
+
+**How it is measured.** Its services take the measuring kit through `new` (`factory::ignore`, `factory::memory`) and call it at 6 named points (`corpus.inventory`, `corpus.inventory.walk`, `corpus.read`, `corpus.stat`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+
 ## The public API
 
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.

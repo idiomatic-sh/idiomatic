@@ -67,6 +67,28 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree
 8. DO NOT: add a public item or method not on api.txt (ElementSets included); give TreeRead/TreeWrite a default body or a
    dyn use; add an errors.rs; hand out a raw &[u16]/&[u32] column publicly; reallocate a reused FileTree's columns per file;
    remove a contract; add a file-length ignore other than the two of item 6.
+9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/2-tree.md)  [changed: PROFILING 29 Nov: new item]
+   TAKES INSTRUMENTS: none: **takes no `I: Instruments`.** Every call of `TreeRead` and `TreeWrite` is per element and `Locate::place_of` is per finding row (B rule 4: no point). The calls made once per file or per worker (`default`, `writer`, `finished`, `classify_written_fields`, `next_file`) are made by a service that holds the kit (the language's walk, execute, project), and a point at that call site measures exactly the same span; giving the values a kit would make `FileTree` generic in nine languages, operators and the screen for no extra reading, and a kit the crate never calls is a hollow field. Below those points `ryo_tree` is measured out of process by crate (Callgrind `CRATE ryo_tree`, perf, heap, allocator calls). (its once-per-file work is called by services that hold the kit, which place the point at the call)
+   POINTS: none (no point of its own; see TAKES INSTRUMENTS)
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      `TreeRead` on `FileTree` (`kind_of`, `parent_of`, `span_of`, `children_of`, `form_of`, `decoded_of`, `property_of`, `ordinal_of`, ..): none: per-element
+      `TreeWrite` on `FileTreeWriter` (`enter_node`, `token`, `leave_node`, `enter_implied_node`, ..): none: per-element
+      `starting_at` / `ending_at` and the start/end probes: none: per-row
+      the probes' build, once per file version (today lazily inside the first keyed read): none: per-row
+      `KindSet` (an enclosing column's kinds): none: per-element
+      `ElementSets` (private, one cache line per element): none: per-element
+      `Locate::place_of` (`FindingCoordinates::at`): none: per-row
+      the line starts, filled on a file's first `place_of` (`fill_line_starts`): none: per-row
+   SWAPPABLE PARTS: swap the tree (a second `TreeRead`/`TreeWrite` backend, e.g. kinds present only, for a scr -> already generic at every reader (`ryo_screen::ScreenFile::Tree: ryo_tree::TreeRead`, operators' `PlanInputs::T
+   OWNS: none
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `tree/write` and `tree/read` (the one-pass write and the pre-order read of a fixture tree), at N and 4N elements, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE: none (no per-step point)
+   MAY IMPORT gains: nothing (the crate takes no kit)
+   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-tree --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_tree --by-crate --observers all --out /tmp/ryo_tree-profile   exits 0 and writes /tmp/ryo_tree-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/tree && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_tree-profile --crate ryo_tree   prints nothing
 DECIDED: none open (decisions 1-5 made 28 Nov)
 ```
 

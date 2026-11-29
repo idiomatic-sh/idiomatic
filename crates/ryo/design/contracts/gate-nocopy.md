@@ -13,7 +13,8 @@ lands. Every figure is paired: the build under test and build 139 are measured i
 | G1 | instructions per crate (Callgrind exclusive Ir), and the whole program's total | no crate of at least **1%** of build 139's total on that bench (`std` excepted), and no total, more than **+0.2%** against build 139; a smaller crate is judged only inside the total | fastapi, dagster (Python), hono (TypeScript), ripgrep (Rust), root (Tastemaker on this repository) |
 | G2 | peak memory (maximum resident set) | no workload worse than build 139 beyond its measured noise floor (gate-outcome.md; was +0.5% until 29 Nov), median of three passes | the nine benches of `window-nine.sh`; root through `tm-int/scripts/full.py`'s `heap` mode, once its paths move to `gate-paths.conf` (gate-repair.md, Known limits) |
 | G3 | allocator calls per bench, counted by Callgrind | no workload more than build 139's count **+0.5%** | as G1 |
-| G4 | no test-only code and no real measuring tool in a release image | 0 symbols matching `Crossings`, `CountingStore`, `CountingAllocator`, `profile_tools` or `RecordingCounts` in any image | the four images the gate builds (`tm`, `vec`, `vec_ts`, `vec_rust`) and the release `ryo` | [changed: PROFILING 29 Nov: extended: the instruments kit's real tools (tools/profile_tools adapters) and its test recorder; every slot of the product's kit is a zero-sized Off of domain/measure, which leaves no symbol]
+| G4 | no test-only code in a release image | 0 symbols matching `Crossings`, `CountingStore` or `CountingAllocator` in any image | the four images the gate builds (`tm`, `vec`, `vec_ts`, `vec_rust`) |
+| G5 | no real measuring tool in a release image (PROFILING 29 Nov, settlement 8: its own row) | 0 symbols matching `profile_tools` or `RecordingCounts` in any image; the kit composed there is `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8) | the four gate images and the release `ryo` | [new: PROFILING 29 Nov: the instruments kit's real tools (tools/profile_tools adapters) and its test recorder stay out of every release image]
 
 The other layers are gated where they already run. Layer 2: PLAN.md section 9, "every crate's generated listing equals its
 `api.txt`" (`cargo public-api`, prior-art.md row 11; no script yet). Layer 3: the direction rules with the tree-built `tm`,
@@ -95,9 +96,13 @@ Build 139: `$REFERENCE_IMAGES` (`/workspaces/ryo-reference-images/2a207464c`, re
 - Why calls and not bytes: a copy of cells out of the store shows as allocations made once per table or per row, which grow
   with the input. Peak (G2) catches the bytes.
 
-**G4, release images.** `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust,ryo} | grep -cE 'Crossings|CountingStore|CountingAllocator|profile_tools|RecordingCounts'` [changed: PROFILING 29 Nov: + `profile_tools`, `RecordingCounts` and the release `ryo`: the product composes `Kit::all_off()`, so no real tool reaches a release image]
+**G4, release images.** `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust} | grep -cE 'Crossings|CountingStore|CountingAllocator'`
 must print 0 for each image. The store's `crossings` feature and the table's `fixtures` feature are `[dev-dependencies]` only
 (tm-entries.md 6c), so a release build carries neither. This line proves it on the binary.
+
+**G5, release images (PROFILING 29 Nov).** `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust,ryo} | grep -cE 'profile_tools|RecordingCounts'`
+must print 0 for each image: the product composes `ryo_scheduler::GateKit`, so no real tool of tools/profile_tools and no test
+recorder reaches a release image (profiling.md section 1).
 
 ## What each line catches, and what it does not
 

@@ -60,6 +60,28 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
    From<ColumnNumber> for usize (not on api.txt); copy a column out of the store anywhere, the keyed antijoin included (M6 REMOVED 29 Nov) (no owned cell list
    outside the fill); make any trait dyn-callable beyond TableFill; put a pool, a layout or Vec<Vec<..>> in this crate;
    enable `fixtures` outside [dev-dependencies]; remove a contract.
+9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/1-table.md)  [changed: PROFILING 29 Nov: new item]
+   TAKES INSTRUMENTS: none: **takes no `I: Instruments`.** It holds no code that runs (contract concepts, no `service.rs`), so no point is placed here. Every point of the table contract is placed by its implementer, inside `ryo_store`'s code, named by `StorePoint` (bead .13). This file classifies each contract call so the store's points and the callers' "no point here" lines agree. (its once-per-file work is called by services that hold the kit, which place the point at the call)
+   POINTS: none (no point of its own; see TAKES INSTRUMENTS)
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      `Tables::read` (a reader is a pointer copy): none: per-cell
+      `TableRead::cell`: none: per-cell
+      `ColumnRead::at`: none: per-cell
+      `TableRead::kind`, `TableRead::rows`: none: per-cell
+      `TableRead::column` (the cursor): none: per-cell
+      `TableRead::matching`: none: per-row
+      `TableWrite::row`: none: per-row
+      `WordMap::own` (one file word): none: per-token
+   SWAPPABLE PARTS: swap the store as a whole (columnar, packed) -> already injected: `StoreFactory` at `new` (api.txt:99); a second store is a second `StoreFactory` at the edge
+   OWNS: none (the `Crossings` counters stay test-only)
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: none of its own: the store's bench measures the contract (`tables/*`, `store_factory/worker`), each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE: none (no per-step point)
+   MAY IMPORT gains: nothing (the crate takes no kit)
+   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_table --by-crate --observers all --out /tmp/ryo_table-profile   exits 0 and writes /tmp/ryo_table-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/table && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_table-profile --crate ryo_table   prints nothing
 DECIDED: DECISIONS.md 1.1, accepted 29 Nov (owner: accept all picks for now): logical words only, no layout in the interface
 DECIDED: DECISIONS.md 1.2, accepted 29 Nov (owner: accept all picks for now): table is its own crate in domain
 ```

@@ -592,7 +592,8 @@ it) [adv]; row 1 (plan and programs; ryoql only by staying off the lint path); t
   follows `plan_lowering` to the plan.
 
 ## 9. Checks
-IMPORTS: table, relations, operators
+IMPORTS: table, relations, operators, measure
+[changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per request
 - [DOMAIN 28 Nov] No `dyn`: the services hold `Syntax` and `Catalog` as type parameters; the edge to `ryo_language` goes with
   the older lowering's `rendering`, so ryoql imports table, relations and operators only.
@@ -736,3 +737,25 @@ CROSSED: per request
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
 - `RyoQlQuery::root(&self) -> QueryView<'_>` listed beside `modules()` (validate's item 1). `Alias` is gone: `ColumnReference.alias` and `QuerySource.alias` are `ryo_operators::SourceAlias` (operators' item 5). `lint-path-never-checks` is placed (tm-entries.md 9d). The DONE WHEN oracle line is plan's command (plan's item 6). DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 6.6 and 6.7.
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.6; locked spec profiling-beads/6-ryoql.md; PATTERN.md section 9)
+
+Takes the kit: `SyntaxService::new`, `CheckService::new` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+- `ryoql.parse.modules` (`ParseModules`)
+- `ryoql.parse.rules` (`ParseRules`)
+- `ryoql.syntax.read` (`SyntaxRead`)
+- `ryoql.syntax.fragment` (`SyntaxFragment`)
+- `ryoql.syntax.bundle` (`SyntaxBundle`)
+- `ryoql.syntax.root` (`SyntaxRoot`)
+- `ryoql.check` (`Check`)
+- `ryoql.check.parsed` (`CheckParsed`)
+- `ryoql.check.link` (`CheckLink`)
+- `ryoql.check.inputs` (`CheckInputs`)
+- `ryoql.check.validate` (`CheckValidate`)
+- `ryoql.check.locate` (`Locate`)
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- Grammar productions (lines, steps, expressions): none: per-token
+- Operator word lookup while parsing (`OperatorCatalog::find`): none: per-token
+
+Swappable parts injected through `new`: The parser (the winnow adapter behind `Syntax`).

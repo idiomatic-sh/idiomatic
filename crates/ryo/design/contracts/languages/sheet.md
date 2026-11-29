@@ -496,6 +496,7 @@ no bar cell of their own.
 
 ## 9. Checks
 IMPORTS: language
+[changed: PROFILING 29 Nov: IMPORTS unchanged (decision 8: a language imports only `language`); the kit reaches the nine through `ryo_language`'s re-export `ryo_language::Instruments` (`linked<I: ryo_language::Instruments>(I)`)]
 CROSSED: per file
 - **Imports.** Today the SDK in all nine (tip line 22), and python `relations` optionally against that rule. Drafted: the
   language contract only (owner: "a language crate imports the language contract, not the SDK", engine/STATE.md:11655;
@@ -593,3 +594,23 @@ the work order do not carry empty files. **My pick:** yes, listed `left-behind` 
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
 - The listing's CALLS name `Connection`; call sites are `ConnectionService.syntax_error_rows(..)`, `.fixed(..)`, `CheckedNames::try_from(..)`; python's fixtures take the per-file `Dictionary`, no `FixedIds`; the header's dictionary line follows M13 (outbound/language's item 2, symbols' item 5). Relations now leaves behind `collections/relations/indent_region.rs` and `mention.rs`; this crate's own module files declare each relation with their `mod` lines (relations' item 4). tm-entries.md 9b: the nine `crate-<lang>` and `nu-hex-<lang>` entries.
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.17; locked spec profiling-beads/17-languages.md; PATTERN.md section 9)
+
+Takes the kit: `ryo_css::linked`, `ryo_go::linked`, `ryo_html::linked`, `ryo_json::linked`, `ryo_markdown::linked`, `ryo_python::linked`, `ryo_rust::linked`, `ryo_toml::linked`, `ryo_typescript::linked` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+- none
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- all nine: each tree element written inside the syntax adapter: none: per-element
+- all nine: one `Fillers::<relation>` row written: none: per-row
+- all nine: recognising a path (`recognizes`): none: per-element
+- python: one file's note decoded: none: per-element
+- rust: one project job: none: per-element
+
+Swappable parts injected through `new`: all nine: the parser library (syntax port); python: module context, manifest readers, notes codec; rust: the job scheduler.
+
+Landing-gate lines (per-step points):
+- python `language.walk.syntax`, `language.walk.model` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- typescript `language.walk.recognize`, `language.walk.syntax` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff (no typescript there: also on hono, `vec_ts`).
+- rust `language.walk.syntax`, `language.walk.tree` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff (no rust there: also on ripgrep, `vec_rust`).
+- go, html, css, markdown, json, toml `language.walk.syntax`, go `language.walk.tree` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff (their own files run only in their provider benches: the bench at N and 4N no worse than build 139's).

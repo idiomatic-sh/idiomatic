@@ -651,7 +651,8 @@ project-layout and permission witnesses: the screen side is here, the rows come 
 - No micro-benchmark of the screen exists on either side; none is proposed (the images are the measure).
 
 ## 9. Checks
-IMPORTS: table, tree, symbols, relations, operators, plan, programs, language
+IMPORTS: table, tree, symbols, relations, operators, plan, programs, language, measure
+[changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per file
 - Directions: application may import domain and outbound. `table`, `tree` (Made 28 Nov: `TreeRead`), `symbols`,
   `relations`, `operators`, `plan`, `programs` are domain; `language` is outbound. It imports neither `execute` nor `project` (screen < execute <
@@ -786,3 +787,37 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 
 - Execute's `open` prepares the screens per worker, after `Bind::bind`, over that worker's `BoundPrograms` and dictionary (M14); lint's `ScreensPort` is gone, and `PrepareScreensUseCase` is held by execute's `ScanEnv::PrepareScreens`. The screen reads `BoundPrograms::{plan, reads, crossings, emit}` (programs' item 2), never `Programs::plan` or `Programs::reads(rule, language)`, which programs withdrew; `Crossing.bound`, not `Crossing.rows`, and `StepNodes::node` for a crossing's step (plan's item 3). It reads `PreparedProgram::summary` and `StepSummary` (operators' item 3). The lend of the worker's dictionary into `prepare_screens` is DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) screen 9.7.
 - gate-outcome.md row 13 no longer names this crate (a later perf iteration); `test-only-features` lists `idiomatic-sh-ryo-screen/fixtures` (tm-entries.md 6a).
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.9; locked spec profiling-beads/9-screen.md; PATTERN.md section 9)
+
+Takes the kit: `PrepareScreensUseCaseImpl::new`, `ScreenUseCaseImpl::new`, `PriceService::new`, `ClausesService::new`, `WitnessRunService::new` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+- `screen.prepare_screens` (`PrepareScreens`)
+- `screen.prepare.live` (`PrepareLive`)
+- `screen.prepare.proof` (`PrepareProof`)
+- `screen.prepare.rows_and_skips` (`PrepareRowsAndSkips`)
+- `screen.prepare.roots` (`PrepareRoots`)
+- `screen.prepare.arrange` (`PrepareArrange`)
+- `screen.prepare.bind_clauses` (`PrepareBindClauses`)
+- `screen.prepare.bind_atoms` (`PrepareBindAtoms`)
+- `screen.screen.contents` (`ScreenContents`)
+- `screen.contents.populate` (`ContentsPopulate`)
+- `screen.screen.checks` (`ScreenChecks`)
+- `screen.checks.row_guards` (`ChecksRowGuards`)
+- `screen.checks.witness` (`ChecksWitness`)
+- `screen.checks.exact` (`ChecksExact`)
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- engine-relation skip (`Description::class_of`): none: per-element
+- step compiler (`Builder::step`, domains, needs): none: per-element
+- one witness test (`File::pass`, `pass_miss`): none: per-element
+- node-set evaluation (`nodes_miss`, six domain families): none: per-element
+- regex and glob tests (`Matcher::is_match`): none: per-token
+- distinct-word scan (`FileSymbols::any`): none: per-token
+- per-family test counters (`Meter`, `Sample`, PAY lines): none: per-element
+
+Swappable parts injected through `new`: prepare phase "arrange": cost order, then `paths::compile`; contents pass (`FileSummary::excludes`); checks pass (`Checks::exclude`).
+
+Landing-gate lines (per-step points):
+- `screen.screen.contents`, `screen.contents.populate` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- `screen.screen.checks`, `screen.checks.row_guards`, `screen.checks.witness`, `screen.checks.exact` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- The two injected per-file seams (`Clauses::contents`, `WitnessRun::checks`, generic, never `dyn`): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.

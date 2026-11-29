@@ -33,8 +33,9 @@ SHEET: build/ports/stage2/contracts/outbound/store/{sheet.md, api.txt, moves.tsv
 2. BUILD TO api.txt (65 public lines above # NO LONGER PUBLIC: 0 USE CASES, 64 PORTS (the ryo_table contract it implements and the
    types it names), 1 FACTORIES (`Stores::new`, the one factory, called by the two edges only)) [changed: REVIEW 29 Nov: A1, A6: was "58 ... the sheet's SURFACE note says 59"]. The built crate's generated listing must equal it.
    Every field private; no Option; no dyn; Store, WorkerTable, WorkerReader, WorkerWriter not Send; Stores Send + Sync + Clone.
-3. MAY IMPORT: ryo_table only (DI 28 Nov; not ryo_scheduler: the share is ryo_table::WorkerShare). Outside: rustc-hash. Feature
+3. MAY IMPORT: ryo_table only (DI 28 Nov; not ryo_scheduler: the share is ryo_table::WorkerShare). Outside: rustc-hash. Feature  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
    crossings = ["idiomatic-sh-ryo-table/fixtures"], test-only. Dev: ryo_table with `fixtures`, the crate itself with `crossings`, divan.
+   [changed: PROFILING 29 Nov: settlement 5: the store's `crossings` feature is dropped; its crossing test counts through `RecordingCounts::enters` over the store's own points (`Stores::new(RecordingKit)`), no feature]; dev: idiomatic-sh-ryo-measure with features ["fixtures"]
 4. TESTS (tests.tsv, 32 rows: 1 carried, 16 restated, 15 new) [changed: REVIEW 29 Nov: I3: was 25 rows; renumber, answers, the column index and write_retained gained rows]. ryo_table's contract cases over Stores (the table work order's last row);
    the store's port contract (6 of main's facts cases restated, packed forms new); the share and the Send bounds; 11 pool rows; the
    three NOCOPY binaries (allocations, crossings, translation), each alone in its process.
@@ -56,9 +57,9 @@ SHEET: build/ports/stage2/contracts/outbound/store/{sheet.md, api.txt, moves.tsv
    item l); no-cell-copies and test-only-features (tm-entries.md section 6) pass on the crate.
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts; the five gate lines run from /workspaces/ryo-poc-evidence/next/build by the integrator, gate-nocopy.md, where <tag>, <REV>, <OUTDIR> are the gate's run tag, revision and image folder):
    cargo public-api -p idiomatic-sh-ryo-store -sss > /tmp/ryo_store.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_store /tmp/ryo_store.api   prints nothing (CONSIST 28 Nov: checks/listing-diff.py normalises paths, whitespace and the listing's notations) [changed: REVIEW 29 Nov: I4: "rustdoc JSON may stand in" dropped: one command]
-   cargo test -p idiomatic-sh-ryo-store --features crossings     the 32 test rows of tests.tsv pass, none ignored [changed: REVIEW 29 Nov: I4: was 24]
+   cargo test -p idiomatic-sh-ryo-store     the 32 test rows of tests.tsv pass, none ignored [changed: REVIEW 29 Nov: I4: was 24]
    cargo bench -p idiomatic-sh-ryo-store --bench performance --no-run
-   cargo tree -p idiomatic-sh-ryo-store --edges normal --depth 1 | grep 'idiomatic-sh-ryo'    prints itself and idiomatic-sh-ryo-table only
+   cargo tree -p idiomatic-sh-ryo-store --edges normal --depth 1 | grep 'idiomatic-sh-ryo'    prints itself, idiomatic-sh-ryo-table and idiomatic-sh-ryo-measure only  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
    git grep -n -E 'finish::(Table|PoolBudget|take_col)|recycle::|FilledColumns|FactsPort|KeptPool' -- crates/ryo    prints nothing
    PRICE_COMPARE_TAG=<tag> python3 one-engine/scripts/price-line-run.py <REV> <OUTDIR> cg fastapi dagster hono ripgrep root    writes both arms' traces, findings equal build 139's [changed: REVIEW 29 Nov: I1, I4: the five gate lines replace "gate-nocopy.md G1 (PRICE_BY_CRATE=1 row ryo_store), G2, G3, G4 print PASS", which was not a command]
    for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 one-engine/scripts/price-root-split.py <tag> || exit 1; done    exits 0: CRATE ryo_store and TOTAL within +0.2% (or ryo_store below the 1% floor)
@@ -68,7 +69,29 @@ SHEET: build/ports/stage2/contracts/outbound/store/{sheet.md, api.txt, moves.tsv
    tm check crates/ryo    passes crate-store, nu-hex-store, the allowlist, no-cell-copies, test-only-features with no new violation
 8. DO NOT: change the pool's policy (POOL_CELLS, CLASSES, the 1/16 cap, thread-local pools); make Store or a table Send; hand out a
    column vector, a slice of words or an Rc; copy cells outside the packing; re-encode a word; import symbols, scheduler, tree or
-   relations; add a trait of its own or a public item; build a spill adapter; enable `crossings` by default.
+   relations; add a trait of its own or a public item; build a spill adapter; enable `crossings` by default (settlement 5: the feature is gone; add no feature).
+9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/13-store.md)  [changed: PROFILING 29 Nov: new item]
+   TAKES INSTRUMENTS: `Stores::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
+   POINTS: `store.factory.worker` (`FactoryWorker`); `store.tables.prepare` (`TablesPrepare`); `store.tables.write` (`TablesWrite`); `store.tables.write_retained` (`TablesWriteRetained`); `store.tables.write_filled` (`TablesWriteFilled`); `store.tables.distinct` (`TablesDistinct`); `store.tables.release` (`TablesRelease`); `store.tables.pack` (`TablesPack`); `store.tables.renumber` (`TablesRenumber`); `store.tables.population` (`TablesPopulation`); `store.tables.answers` (`TablesAnswers`); `store.reader.translate` (`ReaderTranslate`); `store.reader.index` (`ReaderIndex`); `store.population.postings` (`PopulationPostings`); `store.population.full` (`PopulationFull`); `store.writer.column` (`WriterColumn`); `store.writer.gather` (`WriterGather`); `store.writer.append` (`WriterAppend`); `store.writer.finish` (`WriterFinish`); `store.fill.take` (`FillTake`); `store.fill.column` (`FillColumn`); `store.pool.take` (`PoolTake`)
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      the answer words behind their lock (`answer::Words`): none: per-row
+      `Tables::read` (`WorkerReader`, a pointer copy): none: per-cell
+      `WorkerReader::cell`: none: per-cell
+      `WorkerColumn::at`: none: per-cell
+      `WorkerReader::kind`, `WorkerReader::rows`: none: per-cell
+      `WorkerReader::column` (the cursor, matched once per column): none: per-cell
+      `WorkerReader::matching` (`Index::get`): none: per-row
+      `WorkerWriter::row` (`Table::push_row`): none: per-row
+   SWAPPABLE PARTS: swap the store as a whole (columnar, packed, another pool policy) -> already injected: `Stores` is the `ryo_table::StoreFactory` the edge hands to execute, project and operators a
+   OWNS: none
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: main's `facts` restored over `Stores`, plus `tables/*`, `store_factory/worker`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE: none (no per-step point)
+   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
+   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-store --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_store --by-crate --observers all --out /tmp/ryo_store-profile   exits 0 and writes /tmp/ryo_store-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/store && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_store-profile --crate ryo_store   prints nothing
 
 DECIDED: DECISIONS.md 13.2, accepted 29 Nov (owner: accept all picks for now): MemoryPort is inbound/lint's, not the store's
 Not blocking: 13.1, 13.3, 13.4 made 28 Nov; 13.5 accepted with its MOVE line (the translation stays in the store); 13.6 no longer asked (DI 28 Nov); 13.7 is the gate cell of line 5.

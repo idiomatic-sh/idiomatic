@@ -10,6 +10,10 @@ DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): t
 by a 23-parameter call that reaches into the driver's state, and prepared again on every worker. The new crate is
 still prepared on every worker (as build 139 does; sharing one is a later perf step), with 39 public items [changed: REVIEW 29 Nov: J3: was "prepared once per language and shared, with 34 public items"].
 
+
+
+**How it is measured.** Its services take the measuring kit through `new` (`PrepareScreensUseCaseImpl::new`, `ScreenUseCaseImpl::new`, `PriceService::new`, `ClausesService::new`, `WitnessRunService::new`) and call it at 14 named points (`screen.prepare_screens`, `screen.prepare.live`, `screen.prepare.proof`, `screen.prepare.rows_and_skips`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (3). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+
 ## The public API
 
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.

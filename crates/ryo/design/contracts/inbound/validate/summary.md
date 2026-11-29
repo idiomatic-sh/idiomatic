@@ -8,6 +8,10 @@ everything to the query language's `typecheck_kinds`. Its tests (3 tests over 24
 27 Nov; only the SDK's oracle test (31 recorded answers) is left. The report type sits in `values`. The new crate keeps
 the same call and composes the query language's check and the plan's judgement, lowering nothing itself.
 
+
+
+**How it is measured.** Its services take the measuring kit through `new` (`ValidateUseCaseImpl::new`) and call it at 5 named points (`validate.validate`, `validate.validate.kinds`, `validate.validate.check`, `validate.validate.judge`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (3). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+
 ## The public API
 
 

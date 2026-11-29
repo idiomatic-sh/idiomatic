@@ -30,7 +30,7 @@ SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.ts
 2. BUILD TO api.txt (52 public lines: 0 USE CASES, 47 PORTS, 5 FACTORIES [changed: FIXES 29 Nov: pick 5's fix applied to corpus: was 47 USE CASES, 0 PORTS]; before: (52 public lines: 47 USE CASES, 0 PORTS, 5 FACTORIES [changed: REVIEW 29 Nov: A7: was "71 public lines: 53 USE CASES, 2 PORTS, 16 FACTORIES", counted before DATAFLOW 29 Nov]). The built crate's generated listing must equal it.
    The port at ryo_corpus::outbound::corpus::interface::CorpusPort, its contract cases beside it at ryo_corpus::outbound::corpus::fixtures::contract (FIXES 29 Nov: pick 5's fix, as the cache's; no use case; lint, the SDK and the command line hold the port directly; was the use case at ryo_corpus::inbound::use_cases::corpus::interface); factories at ryo_corpus::outbound::corpus::factory (DATAFLOW 29 Nov: path_globs is lint's);
    the two adapters are pub(crate) (no public CorpusAdapter); no Option in a public line; contracts and fakes behind `fixtures`.
-3. MAY IMPORT: ryo_language (FilePath, RootPath, SourcePath, EntryObservation, ObservedEntryState, GivenProjectInventory, ByteSlice, Bytes).
+3. MAY IMPORT: ryo_language (FilePath, RootPath, SourcePath, EntryObservation, ObservedEntryState, GivenProjectInventory, ByteSlice, Bytes).  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
    Outside: ignore, thiserror (DATAFLOW 29 Nov: globset is lint's). Not rayon. Dev: tempfile, divan, the crate itself with `fixtures`.
 4. TESTS (tests.tsv, 27 rows [changed: DATAFLOW 29 Nov: the 11 path-glob rows are lint's]; before: 31 rows; 30 in this crate: 6 carried, 14 restated (the bench among them), 10 new; plus the SDK's walk_test, carried).
    The corpus contract (5 main rows, 3 new) runs over ignore, memory and the fake; [changed: REVIEW 29 Nov: I3: the rows that count disk calls
@@ -56,7 +56,7 @@ SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.ts
    cargo public-api -p idiomatic-sh-ryo-corpus --features fixtures -sss > /tmp/ryo_corpus.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_corpus /tmp/ryo_corpus.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo test -p idiomatic-sh-ryo-corpus --features fixtures      exit 0: the 24 in-crate test rows of tests.tsv pass, none ignored [changed: REVIEW 29 Nov: I4: was "29"; 27 rows less the SDK's walk_test, the bench and the Tastemaker row]
    cargo bench -p idiomatic-sh-ryo-corpus --bench performance --no-run      exit 0 [changed: REVIEW 29 Nov: I4: the expected result stated]
-   cargo tree -p idiomatic-sh-ryo-corpus --edges normal --depth 1 | grep 'idiomatic-sh-ryo'    prints itself and idiomatic-sh-ryo-language only
+   cargo tree -p idiomatic-sh-ryo-corpus --edges normal --depth 1 | grep 'idiomatic-sh-ryo'    prints itself, idiomatic-sh-ryo-language and idiomatic-sh-ryo-measure only  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
    git grep -n -E 'globset' -- 'crates/ryo/crates/outbound/idiomatic-sh-ryo-corpus/Cargo.toml'    prints nothing (DATAFLOW 29 Nov: the one path-glob implementation is lint's)
    git grep -n -E 'std::fs::(read|metadata|File::open)' -- crates/ryo/crates/application crates/ryo/crates/inbound    prints nothing (one place reads the disk)
    for arm in b139:/workspaces/ryo-reference-images/2a207464c new:$NEW_IMAGES; do eval "$(bash /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/tip-pack.sh 2a207464c)"; ONE_PATH_IMAGES=${arm#*:} strace -f -c -e trace=%stat,statx,newfstatat,fstat -o /tmp/ryo_corpus.stat.${arm%%:*} python3 -IB /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price.py gate ryo-corpus-stat-${arm%%:*} fastapi hono ripgrep; done      both runs exit 0 (findings equal), and the `total` calls of /tmp/ryo_corpus.stat.new are at or below those of /tmp/ryo_corpus.stat.b139 ($NEW_IMAGES: the new tree's images.sh folder) [changed: REVIEW 29 Nov: I4, F4: was "strace ... on the tm image over the Tastemaker check (gate window, one worker and ten): stat-family calls at or below 57,985", prose and a recorded figure over an image that runs the pinned old SDK]
@@ -67,6 +67,27 @@ SHEET: build/ports/stage2/contracts/outbound/corpus/{sheet.md, api.txt, moves.ts
 8. DO NOT: stat a listed path in `inventory`; make a second fstat per read; hash bytes or add a content key; walk with rayon; keep
    PlatformPath, NativeSeparator, with_separator or separator public; expose an adapter type; put the FileProject bridge here (language
    may not import corpus); keep the selection memo here (lint's); add a public item or an Option.
+9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/15-corpus.md)  [changed: PROFILING 29 Nov: new item]
+   TAKES INSTRUMENTS: `factory::ignore`, `factory::memory`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
+   POINTS: `corpus.inventory` (`Inventory`); `corpus.inventory.walk` (`InventoryWalk`); `corpus.read` (`Read`) (per step); `corpus.stat` (`Stat`) (per step); `corpus.observe_entry` (`ObserveEntry`) (per step); `corpus.observed` (`Observed`)
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      inventory: one walked entry's metadata: none: per-element
+      inventory: a listed path observed (`observed`): none: per-element
+      read: the stability check (`agree`): none: per-element
+      `FileBytes::bytes` (the bytes lent): none: per-element
+   SWAPPABLE PARTS: the corpus itself (disk or given) -> already: the edge picks `ignore` or `memory`; lint holds `Box<dyn CorpusPort>`
+   OWNS: P29 (stat family, row 51)
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `inventory_and_read`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE:
+      `corpus.read` (per file version): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff; the stat-family syscall count (`strace -f -c`, row 51) unchanged.
+      `corpus.observe_entry` (per project lookup): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+      `corpus.stat` (per path checked on a warm run): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff; the warm cells (P5) hold.
+   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
+   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-corpus --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_corpus --by-crate --observers all --out /tmp/ryo_corpus-profile   exits 0 and writes /tmp/ryo_corpus-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/corpus && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_corpus-profile --crate ryo_corpus   prints nothing
 
 DECIDED: DECISIONS.md 15.1, accepted 29 Nov (owner: accept all picks for now): corpus imports language: same-layer imports allowed when acyclic
 DECIDED: DECISIONS.md 15.2, accepted 29 Nov (owner: accept all picks for now): one path-glob implementation, the SDK's, with select

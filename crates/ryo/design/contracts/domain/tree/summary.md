@@ -8,6 +8,10 @@ column (`Locate`), the one locate code execute and project share. [changed: REVI
 54 public items), its words split between the language and relations, and two probes the executor builds over the
 tree's raw columns (`file_version.rs`). Split out of `table` on 28 Nov by the owner ("just make the split now").
 
+
+
+**How it is measured.** It takes no measuring kit: it has no service of its own crossed per file, step, worker or request; its once-per-file work is called by services that hold the kit and place the point at the call. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov]
+
 ## The public API
 
 

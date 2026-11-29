@@ -158,20 +158,55 @@ pub use ryo_plan::partition::types::NodeDemand  [new: DOMAIN 28 Nov: root re-exp
 pub use ryo_plan::partition::types::RuleCut  [new: DOMAIN 28 Nov: root re-export of `src/partition/types.rs`]
 pub use ryo_plan::partition::types::RuleSlice  [new: DOMAIN 28 Nov: root re-export of `src/partition/types.rs`]
 
+# PROFILING 29 Nov (profiling-beads): the crate's point type and the parts it injects
+pub trait ryo_plan::passes::interface::Passes: Send + Sync  [new: PROFILING 29 Nov: was `pub(crate) trait Passes { mark }`; CROSSED: per pack per load]
+pub fn ryo_plan::passes::interface::Passes::mark(&self, &mut ryo_plan::expansion::steps::value::Steps)  [new: CROSSED: per pack per load; marks the expanded steps in place, as build 139's `mark_through` does]
+pub trait ryo_plan::partition::interface::Partition: Send + Sync  [new: PROFILING 29 Nov: was `pub(crate) trait Partition { cut }`; CROSSED: per rule per load]
+pub fn ryo_plan::partition::interface::Partition::cut(&self, &ryo_plan::expansion::steps::value::Steps, ryo_operators::RuleOrdinal) -> ryo_plan::partition::partitioned_rule::value::PartitionedRule  [new: CROSSED: per rule per load]
+pub struct ryo_plan::expansion::steps::value::Steps  [new: PROFILING 29 Nov: the expanded, typed steps of one pack, private fields (was crate-private); public only so the two seams can name it]
+pub struct ryo_plan::partition::partitioned_rule::value::PartitionedRule  [new: PROFILING 29 Nov: one rule's `RuleCut` and `RuleSlice` as the cut answers them, private fields (was crate-private)]
+pub enum ryo_plan::lower::types::PlanPoint  [new: PROFILING 29 Nov: every point this crate's services enter; `Copy`]
+pub enum ryo_plan::lower::types::PlanPoint::Lower  [new: "plan.lower"]
+pub enum ryo_plan::lower::types::PlanPoint::LowerPack  [new: "plan.lower.pack"]
+pub enum ryo_plan::lower::types::PlanPoint::Expansion  [new: "plan.expansion"]
+pub enum ryo_plan::lower::types::PlanPoint::Typing  [new: "plan.typing"]
+pub enum ryo_plan::lower::types::PlanPoint::PassUses  [new: "plan.passes.uses"]
+pub enum ryo_plan::lower::types::PlanPoint::PassSemijoins  [new: "plan.passes.semijoins"]
+pub enum ryo_plan::lower::types::PlanPoint::PassCounts  [new: "plan.passes.counts"]
+pub enum ryo_plan::lower::types::PlanPoint::PassAxes  [new: "plan.passes.axes"]
+pub enum ryo_plan::lower::types::PlanPoint::Partition  [new: "plan.partition"]
+pub enum ryo_plan::lower::types::PlanPoint::KindCheck  [new: "plan.kind_check"]
+pub enum ryo_plan::lower::types::PlanPoint::Logical  [new: "plan.logical"]
+pub enum ryo_plan::lower::types::PlanPoint::Judge  [new: "plan.judge"]
+impl core::convert::From<ryo_plan::lower::types::PlanPoint> for ryo_measure::instruments::types::PointName  [new: the stable names above]
+
 # PORTS
 # none: this crate needs no port
 
 # FACTORIES (not a contract)
 impl<E: ryo_plan::lower::service::LowerEnv> ryo_plan::Lower for ryo_plan::lower::service::LowerService<E>  [changed: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment; was `impl<C: ryo_operators::Compare + Send + Sync, R: ryo_relations::Catalog + Send + Sync, O: ryo_operators::OperatorCatalog + Send + Sync> ryo_plan::Lower for ryo_plan::lower::service::LowerService<C, R, O>`]  [changed: DOMAIN 28 Nov: was `impl<C: ryo_operators::CompareUseCase + Send + Sync> ryo_plan::LowerUseCase for ryo_plan::LowerUseCaseImpl<C>` (V44: collaborators as type parameters are the domain spec's `service-shape`); each bound Send + Sync for the trait's supertraits]
-pub struct ryo_plan::lower::service::LowerService<E>  [changed: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment (no bound on the struct; the impls state `E: LowerEnv`); was `pub struct ryo_plan::lower::service::LowerService<C: ryo_operators::Compare, R: ryo_relations::Catalog, O: ryo_operators::OperatorCatalog>`]  [changed: DOMAIN 28 Nov: was `ryo_plan::LowerUseCaseImpl<C: ryo_operators::CompareUseCase>`: relations' catalog (was free functions, now its `Catalog` interface) and operators' catalog (the `shape` typing and the cut read) are held as type parameters, as the comparisons are]
-pub fn ryo_plan::lower::service::LowerService::new(E::Compare, E::Catalog, E::Operators) -> Self where E: ryo_plan::lower::service::LowerEnv  [changed: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment; was `pub fn ryo_plan::lower::service::LowerService::new(C, R, O) -> Self`]  [changed: DOMAIN 28 Nov: was `LowerUseCaseImpl::new(C)`; the comparisons the kind check makes, the relation catalog and the operator catalog are handed in, as main's `first_unknown` took a `PatternMatcher`; generic, not dyn]
+pub struct ryo_plan::lower::service::LowerService<E>  [unchanged line: the passes, the cut and the instruments are members of the environment]
+pub fn ryo_plan::lower::service::LowerService::new(E::Compare, E::Catalog, E::Operators, E::Passes, E::Partition, E::Instruments) -> Self where E: ryo_plan::lower::service::LowerEnv  [changed: PROFILING 29 Nov: was `new(E::Compare, E::Catalog, E::Operators)`; the marking passes and the cut were built privately (`pub(crate)` concepts) and are injected so either can be swapped; enters `plan.lower`, `.lower.pack`, `.expansion`, `.typing`, `.kind_check`, `.logical`, `.judge`]
 pub use ryo_plan::lower::service::LowerService  [new: DOMAIN 28 Nov: root re-export of `src/lower/service.rs`]
 pub trait ryo_plan::lower::service::LowerEnv: Send + Sync  [new: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the lowering service's environment, beside the struct it parameterises (`src/lower/service.rs`, tm-entries.md env-beside-struct)]
 pub type ryo_plan::lower::service::LowerEnv::Compare: ryo_operators::Compare + Send + Sync  [new: SURFACE 28 Nov (bead .115): was the parameter `C`]
 pub type ryo_plan::lower::service::LowerEnv::Catalog: ryo_relations::Catalog + Send + Sync  [new: SURFACE 28 Nov (bead .115): was the parameter `R`]
 pub type ryo_plan::lower::service::LowerEnv::Operators: ryo_operators::OperatorCatalog + Send + Sync  [new: SURFACE 28 Nov (bead .115): was the parameter `O`]
 
+# PROFILING 29 Nov (profiling-beads): the constructors that take the kit and the injected parts
+pub type ryo_plan::lower::service::LowerEnv::Passes: ryo_plan::passes::interface::Passes  [new: PROFILING 29 Nov]
+pub type ryo_plan::lower::service::LowerEnv::Partition: ryo_plan::partition::interface::Partition  [new: PROFILING 29 Nov]
+pub type ryo_plan::lower::service::LowerEnv::Instruments: ryo_measure::instruments::interface::Instruments  [new: PROFILING 29 Nov]
+pub struct ryo_plan::passes::service::PassesService<I>  [new: PROFILING 29 Nov: build 139's marking passes (semijoins, counts, axes, pushdown), moved; was crate-private]
+pub fn ryo_plan::passes::service::PassesService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments  [new: PROFILING 29 Nov: enters `plan.passes.uses`, `.semijoins`, `.counts`, `.axes`]
+impl<I: ryo_measure::instruments::interface::Instruments> ryo_plan::passes::interface::Passes for ryo_plan::passes::service::PassesService<I>  [new: PROFILING 29 Nov]
+pub struct ryo_plan::partition::service::PartitionService<I>  [new: PROFILING 29 Nov: build 139's cut (X/finish/partition.rs), moved; was crate-private]
+pub fn ryo_plan::partition::service::PartitionService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments  [new: PROFILING 29 Nov: enters `plan.partition`]
+impl<I: ryo_measure::instruments::interface::Instruments> ryo_plan::partition::interface::Partition for ryo_plan::partition::service::PartitionService<I>  [new: PROFILING 29 Nov]
+
 # NO LONGER PUBLIC
+pub struct ryo_plan::lower::service::LowerService<E>  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/7); was tagged [changed: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment (no bound on the struct; the impls state `E: LowerEnv`); was `pub struct ryo_plan::lower::service::LowerService<C: ryo_operators::Compare, R: ryo_relations::Catalog, O: ryo_operators::OperatorCatalog>`]  [changed: DOMAIN 28 Nov: was `ryo_plan::LowerUseCaseImpl<C: ryo_operators::CompareUseCase>`: relations' catalog (was free functions, now its `Catalog` interface) and operators' catalog (the `shape` typing and the cut read) are held as type parameters, as the comparisons are]
+pub fn ryo_plan::lower::service::LowerService::new(E::Compare, E::Catalog, E::Operators) -> Self where E: ryo_plan::lower::service::LowerEnv  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/7); was tagged [changed: SURFACE 28 Nov (bead .115): form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment; was `pub fn ryo_plan::lower::service::LowerService::new(C, R, O) -> Self`]  [changed: DOMAIN 28 Nov: was `LowerUseCaseImpl::new(C)`; the comparisons the kind check makes, the relation catalog and the operator catalog are handed in, as main's `first_unknown` took a `PatternMatcher`; generic, not dyn]
 # REVIEW 29 Nov (A5): never public, so not listed line by line: the five crate-private concepts `expansion/`, `typing/`, `passes/`,
 # `kind_check/`, `partition/` (each a `pub(crate)` trait and its service, sheet 5t), and the value types they pass between them (`Steps`,
 # `SourceFrame`, `StepColumns`, `TypingError`, `ArgumentFault`, `LocatedFault`, `KindVerdict`, `PartitionedRule`, `SharedSteps`). Reason: each

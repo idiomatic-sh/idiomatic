@@ -11,6 +11,10 @@ the cross-file rules once, after the last file, for every request of the call.
 helpers), the release and repeat bookkeeping (`replay/readers.rs`, `closed_workers.rs`) and one 223-line driver method,
 `finish_projects`: about 4,400 lines and 183 public items, with no contract. It also reads the disk, which leaves.
 
+
+
+**How it is measured.** Its services take the measuring kit through `new` (`CrossFileUseCaseImpl::new`, `ProjectPopulationUseCaseImpl::new`, `ReceiveUseCaseImpl::new`, `SpreadService::new`) and call it at 25 named points (`cross_file.project_population`, `cross_file.population.files`, `cross_file.population.entries`, `cross_file.population.observe`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+
 ## The public API
 
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.

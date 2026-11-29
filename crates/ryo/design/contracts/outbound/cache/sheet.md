@@ -507,7 +507,8 @@ ryo::linter::Cache::At(std::path::PathBuf::from(&*store.directory.0).join(RYO_ST
 G2 (REVIEW 29 Nov): the gate reads no stderr key or tracing event of this crate. `window-warm.py` reads the store's size as the bytes under `.ryo_cache` (`size(store)`) and whether each run's output equals the cold one; the file adapter writes only `findings.bin` (and its temp file, renamed) under `CacheLocation.directory`, which the SDK sets to the `Cache::At` directory, so the store cell measures this crate's file. K's `files_evaluated` counter stays with the SDK's hooks (5e).
 
 ## 9. Checks
-IMPORTS: none
+IMPORTS: measure
+[changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per request
 
 - Imports: no Ryo crate (the draft names no domain type: keys and records are the cache's own). Outside: `blake3` (K
@@ -640,3 +641,22 @@ CROSSED: per request
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
 - edges/sdk and inbound/lint now name `Arc<dyn ryo_lint::CachePort>` over this crate's `CacheUseCase` (lint's imports line restated; the SDK sheet's earlier `Box<dyn CachePort>` lines, 7, 11, 190, 211, 319, 684, are the pre-SURFACE record, superseded by its section 5r line 431). benchmarks' `edit_matrix.py` reads `.ryo_cache/findings.bin` (moves row: the builder writes it). DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 14.8, 14.9.
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.14; locked spec profiling-beads/14-cache.md; PATTERN.md section 9)
+
+Takes the kit: `factory::discard`, `factory::file`, `factory::memory` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+- `cache.keeps` (`Keeps`)
+- `cache.read` (`Read`)
+- `cache.read.io` (`ReadIo`)
+- `cache.read.decode` (`ReadDecode`)
+- `cache.keep` (`Keep`)
+- `cache.keep.encode` (`KeepEncode`)
+- `cache.keep.io` (`KeepIo`)
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- `Kept::find` (a scope looked up): none: per-element
+- `Kept::put`: none: per-element
+- `KeyWriter::field` / `key` (blake3 over key fields): none: per-element
+- `RecordWriter::number`/`bytes`, `RecordReader::number`/`bytes`: none: per-element
+
+Swappable parts injected through `new`: the store itself (file, memory, discard).

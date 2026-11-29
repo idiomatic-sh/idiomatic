@@ -650,7 +650,8 @@ and this crate's cut); the RUF100 room (ryoql's `Arc`, `RuleRole::Observed` here
   harness's; the start-up split reads symbol names (`price-root-split.py`'s "lower" bucket, above).
 
 ## 9. Checks
-IMPORTS: table, symbols, relations, operators, ryoql
+IMPORTS: table, symbols, relations, operators, ryoql, measure
+[changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per request
 - (ADV) symbols is imported because operators' `Compare::holds` takes `ryo_symbols::TextBytes`, the type the
   kind check hands it.
@@ -802,3 +803,27 @@ CROSSED: per request
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
 - Its moves.tsv row 110 (check_session/shared.rs 1-41, 64-84) is programs' claim now (destination `bind/service.rs`, M8); plan keeps 42-63 (`logical`). The plan names the vocabulary ryoql lists (`WrittenProgram` .. `Linking`, `ParsedModules::fragments`, `From<QueryView> for QuerySourceId`, `QueryOrigin { source_id, span, trace: QueryTrace }`) where its moved plan_lowering reads them, and its `SourceFrame` makes the trace with `QueryTrace::from(Vec<QueryTraceSite>)` (ryoql's item 2). It builds each operators' argument struct by its listed fields, the expressions as `PlanExpression`/`ExpressionColumn`, the shared values by `From`, and binds and tests through `BoundComparison::holds` (operators' item 3). ryoql's DONE WHEN regenerates the validate oracle with this brief's command (plan's own item 6).
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.7; locked spec profiling-beads/7-plan.md; PATTERN.md section 9)
+
+Takes the kit: `LowerService::new`, `PassesService::new`, `PartitionService::new` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+- `plan.lower` (`Lower`)
+- `plan.lower.pack` (`LowerPack`)
+- `plan.expansion` (`Expansion`)
+- `plan.typing` (`Typing`)
+- `plan.passes.uses` (`PassUses`)
+- `plan.passes.semijoins` (`PassSemijoins`)
+- `plan.passes.counts` (`PassCounts`)
+- `plan.passes.axes` (`PassAxes`)
+- `plan.partition` (`Partition`)
+- `plan.kind_check` (`KindCheck`)
+- `plan.logical` (`Logical`)
+- `plan.judge` (`Judge`)
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- Step numbering (hash-consing one step): none: per-element
+- A column's use, asked per step and column: none: per-element
+- One word against the vocabularies: none: per-element
+- One step appended to the merged program: none: per-element
+
+Swappable parts injected through `new`: The marking passes (semijoins, counts, axes with pushdown); The cut: each rule's file and cross-file split, crossings, slice.

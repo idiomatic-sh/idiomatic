@@ -41,13 +41,13 @@
 # none: this crate needs no port
 
 # FACTORIES (not a contract)
-pub fn ryo_css::linked() -> ryo_language::LanguageConnection  [changed: was `-> ryo::languages::Language` (the SDK's); made by ryo_language::link!(name, walk: .., project: ..), the `parse:` argument gone]
-pub fn ryo_go::linked() -> ryo_language::LanguageConnection  [changed: as css]
-pub fn ryo_html::linked() -> ryo_language::LanguageConnection  [changed: as css]
-pub fn ryo_json::linked() -> ryo_language::LanguageConnection  [changed: as css]
-pub fn ryo_markdown::linked() -> ryo_language::LanguageConnection  [changed: as css]
-pub fn ryo_python::linked() -> ryo_language::LanguageConnection  [changed: as css]
-pub fn ryo_python::linked_with_settings(ryo_python::settings::parser_settings::value::PythonParserSettings) -> ryo_language::LanguageConnection  [changed: was `-> ryo::languages::Language`; the Ruff benchmark sets the target version through it]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
+pub fn ryo_css::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: the kit through the connection's construction: `link!(name, walk: .., project: .., instruments: instruments)`, its walk's `WalkPorts` holding a clone; was `linked()`]
+pub fn ryo_go::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as css]
+pub fn ryo_html::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as css]
+pub fn ryo_json::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as css]
+pub fn ryo_markdown::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as css]
+pub fn ryo_python::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as css; the project contract holds a clone too (manifest and context points)]
+pub fn ryo_python::linked_with_settings<I: ryo_language::Instruments>(ryo_python::settings::parser_settings::value::PythonParserSettings, I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as linked]
 pub mod ryo_python::settings  [main]
 pub mod ryo_python::settings::parser_settings  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
 pub mod ryo_python::settings::parser_settings::value  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
@@ -65,9 +65,9 @@ pub enum ryo_python::settings::types::PythonTargetVersion  [main]  [changed: REV
     Py314
     Py315
     Latest
-pub fn ryo_rust::linked() -> ryo_language::LanguageConnection  [changed: as css]
-pub fn ryo_toml::linked() -> ryo_language::LanguageConnection  [changed: as css]
-pub fn ryo_typescript::linked() -> ryo_language::LanguageConnection  [changed: as css]
+pub fn ryo_rust::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as css; the project contract holds a clone (spread point)]
+pub fn ryo_toml::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as css]
+pub fn ryo_typescript::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as css]
 pub mod ryo_css::fixtures  [main]
 pub fn ryo_css::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
 pub fn ryo_css::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [new]
@@ -86,7 +86,7 @@ pub fn ryo_markdown::fixtures::walk() -> impl ryo_language::inbound::use_cases::
 pub mod ryo_python::fixtures  [main]
 pub fn ryo_python::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
 pub fn ryo_python::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]
-pub fn ryo_python::fixtures::walk_with_settings(ryo_python::settings::parser_settings::value::PythonParserSettings) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was the crate-root `walk_with_settings`]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
+pub fn ryo_python::fixtures::walk_with_settings<I: ryo_language::Instruments>(ryo_python::settings::parser_settings::value::PythonParserSettings, I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: PROFILING 29 Nov]
 pub mod ryo_rust::fixtures  [main]
 pub fn ryo_rust::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
 pub fn ryo_rust::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]
@@ -103,7 +103,7 @@ pub fn ryo_python::fixtures::contracts::pipenv() -> impl ryo_language::inbound::
 pub fn ryo_python::fixtures::contracts::poetry() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: as pep621]
 pub fn ryo_python::fixtures::contracts::uv() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: as pep621]
 pub mod ryo_rust::fixtures::contracts  [main]  [changed: REVIEW 29 Nov: A7: the module of `project()`, public at main and the tip, was missing from the listing]
-pub fn ryo_rust::fixtures::contracts::project() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: `impl languages::Project` named directly]
+pub fn ryo_rust::fixtures::contracts::project<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: PROFILING 29 Nov]
 
 # DATAFLOW 29 Nov (D13): each language crate IMPLEMENTS, privately: `ryo_language::IdentifierTest`, `ryo_language::FillItem`, `ryo_language::KeyedFillItem`,
 #   `ryo_language::ManifestItem` and `ryo_language::declared::Manifest` (through `fills!` and `reads!`), and `ryo_language::ExpectedRow` (its fixtures).
@@ -117,7 +117,23 @@ pub fn ryo_rust::fixtures::contracts::project() -> impl ryo_language::inbound::u
 #   (all nine call `syntax_error_rows`, python `fixed`, every `fills!` expansion `filled`/`filled_keyed`), as `ConnectionService.syntax_error_rows(..)`,
 #   `.fixed(..)` with `use ryo_language::Connection`; `fixed_names::checked(..)` is `CheckedNames::try_from(..)`; the author library's services are made by `Default`.
 
+# PROFILING 29 Nov (profiling-beads): the constructors that take the kit and the injected parts
+pub fn ryo_<language>::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: PROFILING 29 Nov: all nine; tests pass `ryo_language::Kit::all_off()`, the provider bench passes the real kit]
+pub fn ryo_python::fixtures::contracts::{pep621, pip, pipenv, poetry, uv}<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: PROFILING 29 Nov: five lines, one each]
+
 # NO LONGER PUBLIC
+pub fn ryo_css::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: was `-> ryo::languages::Language` (the SDK's); made by ryo_language::link!(name, walk: .., project: ..), the `parse:` argument gone]
+pub fn ryo_go::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: as css]
+pub fn ryo_html::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: as css]
+pub fn ryo_json::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: as css]
+pub fn ryo_markdown::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: as css]
+pub fn ryo_python::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: as css]
+pub fn ryo_python::linked_with_settings(ryo_python::settings::parser_settings::value::PythonParserSettings) -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: was `-> ryo::languages::Language`; the Ruff benchmark sets the target version through it]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
+pub fn ryo_rust::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: as css]
+pub fn ryo_toml::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: as css]
+pub fn ryo_typescript::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: as css]
+pub fn ryo_python::fixtures::walk_with_settings(ryo_python::settings::parser_settings::value::PythonParserSettings) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: was the crate-root `walk_with_settings`]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
+pub fn ryo_rust::fixtures::contracts::project() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: `impl languages::Project` named directly]
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 pub fn ryo_python::settings::parser_settings::value::PythonParserSettings::target_version(self) -> ryo_python::settings::types::PythonTargetVersion  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it  [main]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
 pub mod ryo_python::fixtures::configuration  -- SURFACE private: a module of private items only  [main]  [changed: REVIEW 29 Nov: A5: the module was public (`pub mod configuration;`, fixtures.rs) and unlisted; its one item is private]

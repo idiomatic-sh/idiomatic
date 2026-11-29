@@ -44,7 +44,7 @@ SHEET: build/ports/stage2/contracts/domain/plan/{sheet.md, api.txt, moves.tsv, t
    numbered step; TypingError one enum (texts verbatim); ArgumentFault a payload in typing/types.rs; LocatedFault local for the
    orphan rule. Argument reading (given, operators, filters) stays in expansion with its faults (design decision C). The cut
    matches the typed OperatorCall variants it needs: select, axis, antijoin, the joins (sheet decision 6 (a), made).
-3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-symbols, idiomatic-sh-ryo-relations, idiomatic-sh-ryo-operators,
+3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-symbols, idiomatic-sh-ryo-relations, idiomatic-sh-ryo-operators,  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
    idiomatic-sh-ryo-ryoql. Outside: rustc-hash, hashbrown, thiserror. Not language, matching, values, executor. Feature `fixtures`.
    Needs from operators (its work order): OperatorCall::inputs and their renumbering (finish_plans/service.rs 1-94), OperatorCatalog::shape.
 4. TESTS (tests.tsv, 94 rows: 4 carried, 37 restated, 53 new; REVIEW 29 Nov: recounted, + logical_merges_equal_steps,
@@ -85,7 +85,7 @@ SHEET: build/ports/stage2/contracts/domain/plan/{sheet.md, api.txt, moves.tsv, t
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
    cargo public-api -p idiomatic-sh-ryo-plan -sss > /tmp/ryo_plan.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_plan /tmp/ryo_plan.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo test -p idiomatic-sh-ryo-plan --features fixtures    (the rows of tests.tsv whose destination is in this crate pass, by name; none ignored)
-   cargo tree -p idiomatic-sh-ryo-plan --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u    prints exactly operators, plan, relations, ryoql, symbols, table
+   cargo tree -p idiomatic-sh-ryo-plan --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u    prints exactly measure, operators, plan, relations, ryoql, symbols, table  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
    git grep -n -E 'finish::partition|lower::query_parts|query_batch|from_typed|SharedSteps|kinds::unknown|MatchingUseCaseImpl' -- crates/ryo    prints nothing outside crates/ryo/crates/domain/idiomatic-sh-ryo-plan
    cargo test -p idiomatic-sh-ryo resources::query::run::command_test    passes every case, the 45 frozen answers byte-identical (no case ignored)  [changed: REVIEW 29 Nov: I1, I4: was "the 45 frozen answers of the command line's query run command test pass unchanged"]
    cd /tmp && rm -rf ryo_plan_oracle && mkdir ryo_plan_oracle && cd - && cp C/../validate-oracle/oracle-span.tsv /tmp/ryo_plan_oracle/oracle-old.tsv && sed 's/ryo_sdk::/ryo::/g' C/../validate-oracle/zz_validate_oracle.rs > crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs && ORACLE_OUT=/tmp/ryo_plan_oracle/oracle-new.tsv cargo test -p idiomatic-sh-ryo-sdk --test zz_validate_oracle dump; rm crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs; cd /tmp/ryo_plan_oracle && python3 C/../validate-oracle/classify.py    prints `same` for every row but at most 707 `(a) computed -> keeper/other refusal` (decision A's 694 mutant + 13 plan rows) and the 20 `unplanned query` rows of validate decision 2 (design-ryoql-lowering.md section 3); the harness file is removed  [changed: REVIEW 29 Nov: I4: was "python3 C/../validate-oracle/classify.py over the regenerated oracle"]
@@ -96,6 +96,24 @@ SHEET: build/ports/stage2/contracts/domain/plan/{sheet.md, api.txt, moves.tsv, t
    split plans anywhere but `logical` (M9; REVIEW 29 Nov: was "merge plans per reader or per worker");
    compute the cut from a run (exec.schema) instead of OperatorCatalog::shape; add a per-call read to operators for the cut; change a
    refusal text; import language, matching or values; hold Compare, Catalog or OperatorCatalog as `dyn`.
+9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/7-plan.md)  [changed: PROFILING 29 Nov: new item]
+   TAKES INSTRUMENTS: `LowerService::new`, `PassesService::new`, `PartitionService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
+   POINTS: `plan.lower` (`Lower`); `plan.lower.pack` (`LowerPack`); `plan.expansion` (`Expansion`); `plan.typing` (`Typing`); `plan.passes.uses` (`PassUses`); `plan.passes.semijoins` (`PassSemijoins`); `plan.passes.counts` (`PassCounts`); `plan.passes.axes` (`PassAxes`); `plan.partition` (`Partition`); `plan.kind_check` (`KindCheck`); `plan.logical` (`Logical`); `plan.judge` (`Judge`)
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      Step numbering (hash-consing one step): none: per-element
+      A column's use, asked per step and column: none: per-element
+      One word against the vocabularies: none: per-element
+      One step appended to the merged program: none: per-element
+   SWAPPABLE PARTS: The marking passes (semijoins, counts, axes with pushdown) -> trait `ryo_plan::passes::interface::Passes` (was `pub(crate)`, sheet.md:563); `PassesService::new(I)` is build; The cut: each rule's file and cross-file split, crossings, slice -> trait `ryo_plan::partition::interface::Partition` (was `pub(crate)`, sheet.md:567); `PartitionService::new(I)`
+   OWNS: P38
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: `lower/*`, `passes/*`, `partition/*`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE: none (no per-step point)
+   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
+   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-plan --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_plan --by-crate --observers all --out /tmp/ryo_plan-profile   exits 0 and writes /tmp/ryo_plan-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/plan && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_plan-profile --crate ryo_plan   prints nothing
 
 DECIDED: DECISIONS.md 7.1, accepted 29 Nov (owner: accept all picks for now): the cut is the plan's, PlannedRule.cut, with operators' OperatorCatalog::shape; partition/ and demand.rs rows
 DECIDED: DECISIONS.md 7.3, accepted 29 Nov (owner: accept all picks for now): plan answers steps, headings or the refusal through judge; inbound/validate assembles the report

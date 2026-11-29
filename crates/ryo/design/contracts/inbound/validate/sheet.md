@@ -333,7 +333,8 @@ No benchmark reaches an internal name of validate; all go through the SDK's free
 What they write changes only through decision 5's re-export (field and variant names), never through this crate's call.
 
 ## 9. Checks
-IMPORTS: relations, operators, ryoql, plan, language
+IMPORTS: relations, operators, ryoql, plan, language, measure
+[changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per request
 - Directions: inbound may import domain and outbound; relations, operators, ryoql and plan are domain, language is
   outbound (its `LanguagePort`, decision 1). No application import, no other inbound crate. Outside crates: `thiserror`
@@ -419,3 +420,17 @@ CROSSED: per request
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
 - ryoql lists `RyoQlQuery::root` (item 1). The row `validate_accepts_each_operator_example` moved to edges/sdk/tests.tsv, its owner (item 2). edges/cli's sheet composes `ValidateUseCaseImpl::new(ValidatePorts { check, judge, language })` (item 3).
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.19; locked spec profiling-beads/19-validate.md; PATTERN.md section 9)
+
+Takes the kit: `ValidateUseCaseImpl::new` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+- `validate.validate` (`Validate`)
+- `validate.validate.kinds` (`Kinds`)
+- `validate.validate.check` (`Check`)
+- `validate.validate.judge` (`Judge`)
+- `validate.validate.locate` (`Locate`)
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- tokens and grammar inside the check: none: per-token
+
+Swappable parts injected through `new`: the check adapter over ryoql; the judge adapter over plan; the language port.

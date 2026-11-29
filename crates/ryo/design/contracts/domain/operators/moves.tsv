@@ -1,6 +1,6 @@
 # DRAFT (28 Nov): final when the owner agrees the sheet
 source_rev	source_path	source_lines	destination_path	change	note
--	-		crates/ryo/crates/domain/idiomatic-sh-ryo-operators/Cargo.toml	rewritten	new: deps exactly table, tree, symbols + regex, heck, hashbrown, rustc-hash, num-bigint, unicode-width, thiserror (sheet 5e); features `fixtures` and `profile`, both off by default
+-	-		crates/ryo/crates/domain/idiomatic-sh-ryo-operators/Cargo.toml	rewritten	new: deps exactly table, tree, symbols + regex, heck, hashbrown, rustc-hash, num-bigint, unicode-width, thiserror (sheet 5e); features `fixtures` and `profile`, both off by default [changed: PROFILING 29 Nov: [dependencies] + idiomatic-sh-ryo-measure (the injected kit); [dev-dependencies] + idiomatic-sh-ryo-measure with features ["fixtures"]]
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/lib.rs	rewritten	new: concept mod lines (prepare, run, operator_catalog, compare) and the flat pub use of every api.txt line
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/{prepare,run,operator_catalog,compare}.rs and every <dir>.rs module file of the tree	rewritten	new: mod lines only (PATTERN.md section 2)
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/run/types.rs	rewritten	new: NodeRows, RunPhase, AdmittedSubjects, RunCounts, StepCount (moved from plan), FactRows, HeldRows, WithheldInput, RenderOutcome(s), RenderContext, RenderRequest(s), OpenFileBytes; KernelRun crate-private (sheet 5b, 5c, 5t)
@@ -20,7 +20,7 @@ source_rev	source_path	source_lines	destination_path	change	note
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators/difference/item_test.rs	rewritten	new: difference's own case table (main tested it only through the shared probe kernel)
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/matches/item_test.rs	rewritten	new: matches has no case table on either side (main tested regex only through MatchingPort)
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions/integer_successor/item_test.rs	rewritten	new: integer_successor has no case table on either side
-f4ae3bd802	crates/ryo/crates/operators/Cargo.toml		crates/ryo/crates/domain/idiomatic-sh-ryo-operators/Cargo.toml	rewritten	main deps minus language, matching, derived, relations, values (sheet 9)
+f4ae3bd802	crates/ryo/crates/operators/Cargo.toml		crates/ryo/crates/domain/idiomatic-sh-ryo-operators/Cargo.toml	rewritten	main deps minus language, matching, derived, relations, values (sheet 9) [changed: PROFILING 29 Nov: [dependencies] + idiomatic-sh-ryo-measure (the injected kit); [dev-dependencies] + idiomatic-sh-ryo-measure with features ["fixtures"]]
 f4ae3bd802	crates/ryo/crates/operators/LICENSE		crates/ryo/crates/domain/idiomatic-sh-ryo-operators/LICENSE	path-only	
 f4ae3bd802	crates/ryo/crates/operators/README.md		crates/ryo/crates/domain/idiomatic-sh-ryo-operators/README.md	rewritten	what operators owns (sheet 1); the four concepts
 f4ae3bd802	crates/ryo/crates/operators/benches/performance.rs		crates/ryo/crates/domain/idiomatic-sh-ryo-operators/benches/performance.rs	restored-main	bench module file

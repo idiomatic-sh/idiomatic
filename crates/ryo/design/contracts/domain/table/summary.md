@@ -6,6 +6,10 @@
 public as `cols`, touched on 206 lines in 35 files), and `fact_view.rs` (214 lines). It is not a contract today.
 The file's syntax tree, which this crate also held until 28 Nov, is `domain/tree` (the owner: "just make the split now").
 
+
+
+**How it is measured.** It takes no measuring kit: it has no service of its own crossed per file, step, worker or request; its once-per-file work is called by services that hold the kit and place the point at the call. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov]
+
 ## The public API
 
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Domain pattern

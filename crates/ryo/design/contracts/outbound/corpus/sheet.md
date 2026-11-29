@@ -543,7 +543,8 @@ corpus: sdk::Corpus::Listed(request.files.into_iter().map(sdk::RelativePath).col
 ```
 
 ## 9. Checks
-IMPORTS: language
+IMPORTS: language, measure
+[changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per file
 - **Imports.** `language` only, for `FilePath`, `RootPath`, `EntryObservation`, `ObservedEntryState` and
   `GivenProjectInventory` (main's corpus already imports them from `ryo_language`). outbound/language's drafted
@@ -699,3 +700,25 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
   `src/inbound/use_cases/lint/fixtures/corpus.rs`, run against this crate's contract.
 - **No mechanism changes.** No call, type or crossing moves; one `dyn` hop per call is removed (the forwarding adapter).
 
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.15; locked spec profiling-beads/15-corpus.md; PATTERN.md section 9)
+
+Takes the kit: `factory::ignore`, `factory::memory` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+- `corpus.inventory` (`Inventory`)
+- `corpus.inventory.walk` (`InventoryWalk`)
+- `corpus.read` (`Read`)
+- `corpus.stat` (`Stat`)
+- `corpus.observe_entry` (`ObserveEntry`)
+- `corpus.observed` (`Observed`)
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- inventory: one walked entry's metadata: none: per-element
+- inventory: a listed path observed (`observed`): none: per-element
+- read: the stability check (`agree`): none: per-element
+- `FileBytes::bytes` (the bytes lent): none: per-element
+
+Swappable parts injected through `new`: the corpus itself (disk or given).
+
+Landing-gate lines (per-step points):
+- `corpus.read` (per file version): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff; the stat-family syscall count (`strace -f -c`, row 51) unchanged.
+- `corpus.observe_entry` (per project lookup): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+- `corpus.stat` (per path checked on a warm run): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff; the warm cells (P5) hold.

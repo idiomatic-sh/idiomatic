@@ -10,6 +10,10 @@ query language (2,951 lines), the kind check there (197), the plan's types insid
 module), and the executor's driver of the lowering, its late cut and its kind refusal (806 lines, the cut with no
 tests). About 5,900 lines. The new crate holds all of it as one value computed once, when rules load.
 
+
+
+**How it is measured.** Its services take the measuring kit through `new` (`LowerService::new`, `PassesService::new`, `PartitionService::new`) and call it at 12 named points (`plan.lower`, `plan.lower.pack`, `plan.expansion`, `plan.typing`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (2). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+
 ## The public API
 
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. One public

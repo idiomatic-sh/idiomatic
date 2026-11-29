@@ -23,7 +23,7 @@ SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv
 2. BUILD TO api.txt (50 public lines: 0 USE CASES, 45 PORTS, 5 FACTORIES) [changed: PICKS 29 Nov: pick 5: was 45 USE CASES, 0 PORTS] [changed: REVIEW 29 Nov: A1: was 44 (38, 0, 6)]. The built crate's generated listing must equal it.
    The trait is ryo_cache::outbound::cache::interface::CachePort (PICKS 29 Nov, pick 5; was ryo_cache::inbound::use_cases::cache::interface::CacheUseCase); factories at ryo_cache::outbound::cache::factory::*;
    no public line returns or holds an Option; no fixture is public.
-3. MAY IMPORT: no Ryo crate. Outside: blake3, thiserror. Dev: tempfile, divan, a counting global allocator in the test (no new crate).
+3. MAY IMPORT: no Ryo crate. Outside: blake3, thiserror. Dev: tempfile, divan, a counting global allocator in the test (no new crate).  [changed: PROFILING 29 Nov: + measure (idiomatic-sh-ryo-measure, the injected kit); dev: idiomatic-sh-ryo-measure with features ["fixtures"]]
 4. TESTS (tests.tsv, 56 rows; 27 in this crate: 4 carried, 6 restated, 17 new; 11 dropped with the whole-session store). The contract
    (src/outbound/cache/fixtures/contract.rs: 4 carried main cases, the damaged case and the restored-rows case restated, 7 new)
    runs over file, memory, discard, the fake and Box<dyn CachePort> over each. The other 18 rows are end-to-end proofs carried by the
@@ -55,7 +55,7 @@ SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv
    cargo test -p idiomatic-sh-ryo-cache            (the 27 in-crate rows of tests.tsv pass; none ignored)
    cargo test -p idiomatic-sh-ryo-sdk --test lint_cache    (the 11 SDK rows pass)
    cargo bench -p idiomatic-sh-ryo-cache --bench performance --no-run    builds the restored bench over file, memory and discard; exits 0 [changed: REVIEW 29 Nov: I4: expected result stated]
-   cargo tree -p idiomatic-sh-ryo-cache --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo'    prints 1 (itself only)
+   cargo tree -p idiomatic-sh-ryo-cache --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo'    prints 2 (itself and idiomatic-sh-ryo-measure)  [changed: PROFILING 29 Nov: + idiomatic-sh-ryo-measure, the injected kit]
    git grep -n -E 'check_session::replay::stored|stored_block|Cache::Session|LintStorePort|ReadStore' -- crates/ryo    prints nothing
    codex/lane.sh timing python3 build/tm-int/scripts/window-warm.py cache-gate-new $OUTDIR django pandas fastapi dagster hono vite ripgrep clap check
                                                     (three repetitions after wait-timing-window.sh, as stub-compile.md section 4; medians against
@@ -72,6 +72,24 @@ SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv
    [changed: REVIEW 29 Nov: I1: was "hash every read or keep a stamp shortcut", which with no stamp shortcut left no way to make a file key];
    walk the tree into a scope key; make the build identity inside the crate; write on an unchanged keep; import a Ryo crate; add a
    public item or an Option.
+9. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N; locked spec profiling-beads/14-cache.md)  [changed: PROFILING 29 Nov: new item]
+   TAKES INSTRUMENTS: `factory::discard`, `factory::file`, `factory::memory`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_scheduler::GateKit` in the product and gate images)
+   POINTS: `cache.keeps` (`Keeps`); `cache.read` (`Read`); `cache.read.io` (`ReadIo`); `cache.read.decode` (`ReadDecode`); `cache.keep` (`Keep`); `cache.keep.encode` (`KeepEncode`); `cache.keep.io` (`KeepIo`)
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      `Kept::find` (a scope looked up): none: per-element
+      `Kept::put`: none: per-element
+      `KeyWriter::field` / `key` (blake3 over key fields): none: per-element
+      `RecordWriter::number`/`bytes`, `RecordReader::number`/`bytes`: none: per-element
+   SWAPPABLE PARTS: the store itself (file, memory, discard) -> already: the edge picks a factory and lint holds `Arc<dyn CachePort>` (decision 8)
+   OWNS: P5, P31
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `Kit::all_off()` and its `fixtures`: main's `lint_store` restored over `file`, `memory`, `discard`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE: none (no per-step point)
+   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingKit, CountingAllocator)
+   DO NOT: time, count or trace anything outside the injected kit; import profile_tools; build a kit or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-cache --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_cache --by-crate --observers all --out /tmp/ryo_cache-profile   exits 0 and writes /tmp/ryo_cache-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/cache && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_cache-profile --crate ryo_cache   prints nothing
 
 DECIDED: DECISIONS.md 14.1, accepted 29 Nov (owner: accept all picks for now): drop the whole-session store rather than keep it under bench-hooks
 DECIDED: DECISIONS.md 14.2, accepted 29 Nov (owner: accept all picks for now): the edge makes the build identity once, build id else blake3 of the executable

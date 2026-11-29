@@ -75,7 +75,7 @@ pub fn ryo_language::inbound::use_cases::project::interface::ProjectUseCase::pro
 pub fn ryo_language::inbound::use_cases::project::interface::ProjectUseCase::resolve(&self, &ryo_language::ProjectRequest) -> Result<ryo_language::Resolved<Self::Derived>, ryo_language::ProjectError>  [main]
 pub macro ryo_language::fills!  [changed: from the SDK; each key clause's column is checked at compile time against the catalog's keys; no KEYS const is written]
 pub macro ryo_language::kinds!  [changed: from ryo_relations (relations decision 5)]
-pub macro ryo_language::link!  [changed: from the SDK; one arm, `link!(name, walk: .., project: ..)`; the `parse:` part goes]
+pub macro ryo_language::link!  [changed: from the SDK; one arm, `link!(name, walk: .., project: ..)`; the `parse:` part goes]  [changed: PROFILING 29 Nov: one arm, `link!(name, walk: .., project: .., instruments: ..)`: expands to `LanguageConnection::new(name, build, NumberedWalk::new(walk, instruments.clone()), LinkedProject::new(project, instruments))`]
 pub macro ryo_language::reads!  [changed: from the SDK; its manifests arm (the syntax arm has no user at the tip)]
 pub macro ryo_language::selects!  [main]
 pub trait ryo_language::domain::connection::interface::Connection  [changed: REVIEW 29 Nov: D3 (PATTERN.md section 2: a concept's behaviour is one trait in `interface.rs` on its unit service; no `pub fn` outside an impl): the connection concept of sheet 5u, `Connection` on `ConnectionService`, public because the nine languages and the macros call these four (as relations' `Terms`); `link` is `LanguageConnection::new` (FACTORIES) and `file_source` a private function of `connection/service.rs`; `connection.rs` declares `pub mod interface; pub mod service;` and keeps `types` and the values private, re-exported flat]
@@ -630,6 +630,38 @@ pub use ryo_language::domain::trees::service::TreesService  [changed: STUB 28 No
 pub use ryo_language::domain::trees::types::Lossless  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export]
 pub use ryo_language::domain::trees::types::ReadableText  [changed: STUB 28 Nov (bead .110, settling .107 phase C): flat re-export]
 
+# PROFILING 29 Nov (profiling-beads): the crate's point type and the parts it injects
+pub enum ryo_language::LanguagePoint  [new: PROFILING 29 Nov: src/domain/connection/types.rs; every place this crate's own code drives the kit; no variant names a language]
+pub ryo_language::LanguagePoint::Vocabulary  [new: language.vocabulary]
+pub ryo_language::LanguagePoint::Open  [new: language.open]
+pub ryo_language::LanguagePoint::Walk  [new: language.walk]
+pub ryo_language::LanguagePoint::WalkSyntax  [new: language.walk.syntax: placed by a language around its parser library (bead .17)]
+pub ryo_language::LanguagePoint::WalkTree  [new: language.walk.tree: placed by a language that writes its tree after the parse (bead .17)]
+pub ryo_language::LanguagePoint::WalkModel  [new: language.walk.model: placed by a language that builds a model in the walk (bead .17)]
+pub ryo_language::LanguagePoint::WalkRecognize  [new: language.walk.recognize: placed by a language that searches a file for embedded parts (bead .17)]
+pub ryo_language::LanguagePoint::Consume  [new: language.consume]
+pub ryo_language::LanguagePoint::TokenWords  [new: language.token_words]
+pub ryo_language::LanguagePoint::Notes  [new: language.notes]
+pub ryo_language::LanguagePoint::Fill(ryo_relations::Relation)  [new: language.fill.<relation name from the catalog>]
+pub ryo_language::LanguagePoint::Named  [new: language.named]
+pub ryo_language::LanguagePoint::Render  [new: language.render]
+pub ryo_language::LanguagePoint::Projection(ryo_relations::Relation)  [new: language.projection.<relation>]
+pub ryo_language::LanguagePoint::Project  [new: language.project]
+pub ryo_language::LanguagePoint::ProjectEntries  [new: language.project_entries]
+pub ryo_language::LanguagePoint::ProjectResolve  [new: language.project.resolve]
+pub ryo_language::LanguagePoint::ProjectFileRows  [new: language.project.file_rows]
+pub ryo_language::LanguagePoint::ProjectFileEntries  [new: language.project.file_entries]
+pub ryo_language::LanguagePoint::ProjectContext  [new: language.project.context: placed by a language that reads module context below the root (bead .17)]
+pub ryo_language::LanguagePoint::ProjectManifest  [new: language.project.manifest: placed by a language per manifest reader (bead .17)]
+pub ryo_language::LanguagePoint::ProjectSpread  [new: language.project.spread: placed by a language that spreads its own project jobs (bead .17)]
+impl core::clone::Clone for ryo_language::LanguagePoint  [new]
+impl core::marker::Copy for ryo_language::LanguagePoint  [new]
+impl core::fmt::Debug for ryo_language::LanguagePoint  [new]
+impl core::cmp::PartialEq for ryo_language::LanguagePoint  [new]
+impl core::cmp::Eq for ryo_language::LanguagePoint  [new]
+impl core::convert::From<ryo_language::LanguagePoint> for ryo_measure::instruments::types::PointName  [new: the stable name above; the trait name is domain/measure's]
+# PROFILING 29 Nov: `LanguagePoint` is listed flat at the root above, so no `pub use` of a concept path is needed
+
 # PORTS
 pub trait ryo_language::LanguagePort: Send + Sync  [changed: moved from core (application/project's draft names ryo_language::LanguagePort)]  [changed: REVIEW 29 Nov: A1/A3: moved from USE CASES to PORTS: the outbound port project, lint and validate hold (`Arc<dyn LanguagePort>`) and the edges build with `factory::linked`; declared here, beside its one adapter, as the sheet's Surface paragraph (end of section 5w) says]
 pub fn ryo_language::LanguagePort::connections(&self) -> &[ryo_language::LanguageConnection]  [changed: the tip's `walks() -> Vec<Arc<dyn WalkEngine>>`; a caller gets the linked language whole]
@@ -803,10 +835,10 @@ impl core::default::Default for ryo_language::domain::connection::service::Conne
 pub use ryo_language::domain::connection::service::ConnectionService  [changed: REVIEW 29 Nov: D3: flat]
 pub fn ryo_language::LanguageConnection::new<W: ryo_language::WalkEngine + 'static, P: ryo_language::ProjectEngine + 'static>(ryo_relations::LanguageName, ryo_language::LanguageBuild, W, P) -> ryo_language::LanguageConnection  [changed: REVIEW 29 Nov: D3: was the free `ryo_language::link` (PATTERN.md section 2: a value's construction is its own; no `pub fn` outside an impl): the value's `new` in `connection/language_connection/value.rs`, called by `link!` alone]  [changed: TM 28 Nov no-sync-in-public-api: was `link(.., Arc<dyn WalkEngine>, Arc<dyn ProjectEngine>): the engines are moved in and shared inside the connection`; changed: the SDK's hidden `link` and `walking`, one call; doc(hidden), called only by link!]
 impl<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase> ryo_language::ProjectEngine for P  [changed: DATAFLOW 29 Nov: D11: a language hands its `ProjectUseCase` value to `link`; the tip's blanket impl (language inbound/use_cases/project/service.rs:118)]
-pub struct ryo_language::NumberedWalk<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>  [changed: DOMAIN 28 Nov nu-hex 0.4.0: the value sits at src/domain/connection/numbered_walk/value.rs (+ value_test.rs, module file connection/numbered_walk.rs), no longer under connection/types/ (concept 0.2.0, PATTERN.md)]  [changed: TM 28 Nov no-inherent-impls, value-companions: a behaviour value: src/domain/connection/types/numbered_walk.rs, .../numbered_walk/value.rs, .../value_test.rs; perf]
-pub fn ryo_language::NumberedWalk::new(W) -> Self  [perf]
-impl<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase> ryo_language::WalkEngine for ryo_language::NumberedWalk<W>  [changed: was `impl NumberedVisit`; the one adapter from a walk to the engine]
-pub fn ryo_language::outbound::language::factory::linked(ryo_language::Languages) -> impl ryo_language::LanguagePort  [new: TM 28 Nov extension-point-ports: the port's one adapter, `LanguageLinkedAdapter` (src/outbound/language/adapters/linked/adapter.rs, pub(crate)), built here; replaces `impl LanguagePort for Languages`; edges hold it as `Arc<dyn LanguagePort>`]
+pub struct ryo_language::NumberedWalk<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: ryo_measure::instruments::interface::Instruments>  [changed: PROFILING 29 Nov: holds the kit; was `NumberedWalk<W>`]
+pub fn ryo_language::NumberedWalk::new(W, I) -> Self  [changed: PROFILING 29 Nov: the kit through `new` (service-takes-instruments); was `new(W)`; the reader it opens and the `FileSource` it lends borrow it]
+impl<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: ryo_measure::instruments::interface::Instruments> ryo_language::WalkEngine for ryo_language::NumberedWalk<W, I>  [changed: PROFILING 29 Nov]
+pub fn ryo_language::outbound::language::factory::linked<I: ryo_measure::instruments::interface::Instruments>(ryo_language::Languages, I) -> impl ryo_language::LanguagePort  [changed: PROFILING 29 Nov: the kit for the port's `language.project` and `language.project_entries`; was `linked(Languages)`]
 pub struct ryo_language::domain::builders::service::BuildersService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the stateless implementation]  [changed: REVIEW 29 Nov: A4: moved to FACTORIES beside its impl, as relations' unit services]
 impl ryo_language::domain::builders::interface::Builders for ryo_language::domain::builders::service::BuildersService  [changed: STUB 28 Nov (bead .110, settling .107 phase C): the module's bodies, unchanged]
 impl core::clone::Clone for ryo_language::domain::builders::service::BuildersService  [changed: REVIEW 29 Nov: A4: as relations' unit services (Clone + Copy + Default)]
@@ -881,7 +913,20 @@ impl core::default::Default for ryo_language::domain::trees::service::TreesServi
 # DATAFLOW 29 Nov (D13): this crate IMPLEMENTS, privately: `ryo_language::FactSource`, `ryo_language::NumberedReader` and `ryo_language::FileVisit` (the numbered walk, tip
 #   language walk/numbered.rs:113, :145; walk/fillers/types.rs:329), and `ryo_relations::Rows` (the fill's columns writer, walk/fillers/types.rs:282).
 
+# PROFILING 29 Nov (profiling-beads): the constructors that take the kit and the injected parts
+pub struct ryo_language::LinkedProject<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase, I: ryo_measure::instruments::interface::Instruments>  [new: PROFILING 29 Nov: the project drive (project/service.rs:63-167 at 2a207464c, unchanged) as a value, so it holds the kit; the blanket impl had no `new`]
+pub fn ryo_language::LinkedProject::new(P, I) -> Self  [new: PROFILING 29 Nov: the language's project use case and the kit]
+impl<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase, I: ryo_measure::instruments::interface::Instruments> ryo_language::ProjectEngine for ryo_language::LinkedProject<P, I>  [changed: PROFILING 29 Nov: was `impl<P: ProjectUseCase> ProjectEngine for P` (api.txt:805), which goes]
+# PROFILING 29 Nov: the spec's `pub macro ryo_language::link!` line is the one already listed above (one definition)
+pub use ryo_measure::instruments::interface::Instruments  [new: PROFILING 29 Nov: re-exported for the nine languages, which import only `language`]
+pub use ryo_measure::instruments::kit::value::Kit  [new: PROFILING 29 Nov]
+pub use ryo_measure::instruments::types::AllOff  [new: PROFILING 29 Nov: re-exported so the nine import this crate alone (decision 8) and name the kit their `linked` takes]
+
 # NO LONGER PUBLIC
+pub struct ryo_language::NumberedWalk<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/12); was tagged [changed: DOMAIN 28 Nov nu-hex 0.4.0: the value sits at src/domain/connection/numbered_walk/value.rs (+ value_test.rs, module file connection/numbered_walk.rs), no longer under connection/types/ (concept 0.2.0, PATTERN.md)]  [changed: TM 28 Nov no-inherent-impls, value-companions: a behaviour value: src/domain/connection/types/numbered_walk.rs, .../numbered_walk/value.rs, .../value_test.rs; perf]
+pub fn ryo_language::NumberedWalk::new(W) -> Self  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/12); was tagged [perf]
+impl<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase> ryo_language::WalkEngine for ryo_language::NumberedWalk<W>  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/12); was tagged [changed: was `impl NumberedVisit`; the one adapter from a walk to the engine]
+pub fn ryo_language::outbound::language::factory::linked(ryo_language::Languages) -> impl ryo_language::LanguagePort  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/12); was tagged [new: TM 28 Nov extension-point-ports: the port's one adapter, `LanguageLinkedAdapter` (src/outbound/language/adapters/linked/adapter.rs, pub(crate)), built here; replaces `impl LanguagePort for Languages`; edges hold it as `Arc<dyn LanguagePort>`]
 # REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.152; review.md beside the sheet): left the public listing in the re-review:
 pub fn ryo_language::fixed(&ryo_language::FixedIds, ryo_language::FixedWord) -> ryo_symbols::TextId  -- REVIEW 29 Nov: D3: now `Connection::fixed` on `ConnectionService` (`&self` first)
 pub fn ryo_language::syntax_error_rows(&ryo_tree::FileTree, ryo_relations::FileId, &mut ryo_symbols::Dictionary, &mut impl ryo_relations::Rows<ryo_relations::syntax_error::SyntaxErrorRow>)  -- REVIEW 29 Nov: D3: now `Connection::syntax_error_rows` on `ConnectionService` (`&self` first)

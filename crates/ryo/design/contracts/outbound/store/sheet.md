@@ -498,7 +498,7 @@ code, read through `WorkerColumn::at`. The store proves the rule two ways:
   table fixtures' `CountingAllocator` and holds one `#[test]`. It covers the cases where a read allocates nothing, a clone
   shares, a fill reuses its spare, and set calls allocate per set.
   `tests/translation.rs` and `tests/crossings.rs` are binaries of their own, one `#[test]` each, so no test counts another's allocations.
-- **The `crossings` feature.** It is off by default and never in a release build (tm-entries.md 6c `test-only-features`; the
+- **The `crossings` feature.** It is off by default and never in a release build (tm-entries.md 6c `test-only-features`; the [changed: PROFILING 29 Nov: settlement 5: the store's `crossings` feature is dropped; its crossing test counts through `RecordingCounts::enters` over the store's own points (`Stores::new(RecordingKit)`), no feature]
   gate's symbol check, gate-nocopy.md G4). It is declared as `crossings = ["idiomatic-sh-ryo-table/fixtures"]`, and with it
   `Store`, `WorkerReader`, `WorkerColumn` and `WorkerWriter` count every crossing into the table fixtures' `Crossings`, the
   table spike C's counter set (spike-c.md), held per worker in the store. No public item is added, so this listing is
@@ -561,7 +561,8 @@ this crate only through G1's per-crate split, which places instructions by sourc
 (`checks/crate-map-from-moves.py`), so nothing here must be kept. [changed: REVIEW 29 Nov: G2: stated]
 
 ## 9. Checks
-IMPORTS: table
+IMPORTS: table, measure
+[changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per cell
 (DI 28 Nov, bead .114: `scheduler` goes: `Stores::worker` takes the table's `WorkerShare` (it implements `ryo_table::StoreFactory`), so decision 6 (the same-layer import) is no longer asked. No `symbols`: decision 5, Made 28 Nov.)
 - **Directions.** outbound imports domain: `table` alone (the traits it implements, their types, and `WorkerShare`, the
@@ -744,3 +745,41 @@ opaque table value made by execute from the file's `Dictionary` and the worker's
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
 - `renumber` takes `ryo_table::FileRenumbering`, `WordRenumbering` (item 1). moves.tsv claims answer.rs 1-58, 101-198, 232-260, 268-341 (`answer_rows/value.rs`) and population.rs 374-571 (`population/value.rs`), 572-673 (`carried_block/value.rs`); execute's, symbols' and project's rows cite them (item 3). tests.tsv runs the table's `store_factory/fixtures/contract.rs` cases over `Stores` (table's item 1). perf-gains.tsv row 9 names `StoreFactory::worker(WorkerShare)`. Section 5's `lend` lines are the record (M4). DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 13.8 (the word map).
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.13; locked spec profiling-beads/13-store.md; PATTERN.md section 9)
+
+Takes the kit: `Stores::new` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+- `store.factory.worker` (`FactoryWorker`)
+- `store.tables.prepare` (`TablesPrepare`)
+- `store.tables.write` (`TablesWrite`)
+- `store.tables.write_retained` (`TablesWriteRetained`)
+- `store.tables.write_filled` (`TablesWriteFilled`)
+- `store.tables.distinct` (`TablesDistinct`)
+- `store.tables.release` (`TablesRelease`)
+- `store.tables.pack` (`TablesPack`)
+- `store.tables.renumber` (`TablesRenumber`)
+- `store.tables.population` (`TablesPopulation`)
+- `store.tables.answers` (`TablesAnswers`)
+- `store.reader.translate` (`ReaderTranslate`)
+- `store.reader.index` (`ReaderIndex`)
+- `store.population.postings` (`PopulationPostings`)
+- `store.population.full` (`PopulationFull`)
+- `store.writer.column` (`WriterColumn`)
+- `store.writer.gather` (`WriterGather`)
+- `store.writer.append` (`WriterAppend`)
+- `store.writer.finish` (`WriterFinish`)
+- `store.fill.take` (`FillTake`)
+- `store.fill.column` (`FillColumn`)
+- `store.pool.take` (`PoolTake`)
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- the answer words behind their lock (`answer::Words`): none: per-row
+- `Tables::read` (`WorkerReader`, a pointer copy): none: per-cell
+- `WorkerReader::cell`: none: per-cell
+- `WorkerColumn::at`: none: per-cell
+- `WorkerReader::kind`, `WorkerReader::rows`: none: per-cell
+- `WorkerReader::column` (the cursor, matched once per column): none: per-cell
+- `WorkerReader::matching` (`Index::get`): none: per-row
+- `WorkerWriter::row` (`Table::push_row`): none: per-row
+
+Swappable parts injected through `new`: swap the store as a whole (columnar, packed, another pool policy).

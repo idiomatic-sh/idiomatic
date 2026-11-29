@@ -1,6 +1,6 @@
 # DRAFT (28 Nov): final when the owner agrees the sheet
 source_rev	source_path	source_lines	destination_path	change	note
--	-		crates/ryo/crates/domain/idiomatic-sh-ryo-programs/Cargo.toml	rewritten	new: deps exactly table, symbols, relations, operators, ryoql, plan; no outside crate (sheet 9); no feature (no fixtures: callers take the real LoadService)
+-	-		crates/ryo/crates/domain/idiomatic-sh-ryo-programs/Cargo.toml	rewritten	new: deps exactly table, symbols, relations, operators, ryoql, plan; no outside crate (sheet 9); no feature (no fixtures: callers take the real LoadService) [changed: PROFILING 29 Nov: [dependencies] + idiomatic-sh-ryo-measure (the injected kit); [dev-dependencies] + idiomatic-sh-ryo-measure with features ["fixtures"]]
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-programs/src/lib.rs	rewritten	new: mod load; the flat pub use of the 23 listed items (sheet 5h) [changed: REVIEW 29 Nov: `mod load; mod bind;` and the flat pub use of 27 items (sheet 5r)]
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-programs/src/load.rs	rewritten	new: pub mod interface; pub mod service; pub mod types; pub mod programs; #[cfg(test)] mod service_test;
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-programs/src/load/programs.rs	rewritten	new: pub mod value; #[cfg(test)] mod value_test;

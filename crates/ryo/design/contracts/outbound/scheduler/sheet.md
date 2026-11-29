@@ -382,7 +382,8 @@ Arc::new(benchmark::outbound::scheduler::factory::threads()),  @2a207464c:crates
 No benchmark names `JobCount`, `JobNumber` or `SchedulerError` outside the core workload.
 
 ## 9. Checks
-IMPORTS: none
+IMPORTS: measure
+[changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
 CROSSED: per file
 - **Directions.** Imports no Ryo crate (outbound may import domain; it needs none). Outside crates:
   `rayon` (adapter), `thiserror` (error); `dhat` only behind `fixtures` (`CountingSchedulerFake`). [changed: REVIEW 29 Nov: D5: and `cpu-time` (`spread`'s off-thread clock, M33; build 139's executor dependency, `cpu-time = "=1.0.0"`)] Imported by:
@@ -498,3 +499,23 @@ CROSSED: per file
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
 
 - lint holds `LintEnv::Spread` and calls `self.spread.spread(..)`; the edges build `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` and `WorkersToStartUseCaseImpl::new(machine).workers_to_start(asked)` (items 1-3). tm-entries.md: `one-place-spreads-jobs` placed, `test-only-features` lists `idiomatic-sh-ryo-scheduler/fixtures`. listing-diff.py drops `impl StructuralPartialEq` from the built side. ledger.tsv rows 38 and 197 give the harness's `SchedulerPort` to the benchmarks sheet; tm-violations.md says `on_owner` keeps its method without the default.
+
+## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.16; locked spec profiling-beads/16-scheduler.md; PATTERN.md section 9)
+
+Takes the kit: `SpreadUseCaseImpl::new`, `WorkersToStartUseCaseImpl::new`, `factory::rayon`, `factory::rayon_over`, `factory::sequential` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+- `scheduler.spread` (`Spread`)
+- `scheduler.run` (`Run`)
+- `scheduler.job` (`Job`)
+- `scheduler.on_owner` (`OnOwner`)
+- `scheduler.workers_to_start` (`WorkersToStart`)
+
+No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+- spread: one answer put in its slot in job order: none: per-element
+- run: the atomic fetch of the next job number: none: per-element
+
+Swappable parts injected through `new`: the pool and its adapter (rayon, rayon over a given pool, sequential).
+
+Landing-gate lines (per-step points):
+- `scheduler.job` (per job, at most per file): +0.2% instructions or less against build 139 on fastapi and dagster, with AllOff.
+
+O8 (decided 29 Nov by the coordinator): the kit's ninth slot, RunCounters, is how build 139's printed clocks survive. This crate holds its real adapter, `ThreadCpuClock` (an outbound adapter over `cpu_time::ThreadTime`, the clock `spread`'s `child_cpu` already read, M33), its factory `ryo_scheduler::outbound::run_clock::factory::thread_cpu()`, and the alias `ryo_scheduler::GateKit` (every slot Off but RunCounters), which every edge composes in the product and gate images. `spread` itself reads `child_cpu` through its kit.

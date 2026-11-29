@@ -11,6 +11,10 @@ it into a tree, fill its relations when a rule asks, read the repository's manif
 plus three more homes: core (`LanguagePort`, `LanguageConnection`), the SDK (`Language`, the macros) and the executor
 (`Linked`). The engine never calls the walk a language implements; it reads each one through a second copy.
 
+
+
+**How it is measured.** Its services take the measuring kit through `new` (`factory::linked`) and call it at 22 named points (`language.vocabulary`, `language.open`, `language.walk`, `language.walk.syntax`, ..); never inside a per-cell, per-row, per-element or per-token loop. The product and gate images hand it the gate kit (every tool off but build 139's run counters), so it costs nothing there. Parts that can be swapped are injected too (1). Everything below the points is measured out of process by crate; its bench drives it through its public `new`. [new: PROFILING 29 Nov]
+
 ## The public API
 
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
