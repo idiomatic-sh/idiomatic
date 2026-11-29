@@ -1,6 +1,12 @@
 # sdk: one page
-DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): `ryo::linter::{Glob, GlobSchema, PathGlobsError}` are re-exported from lint (the path globs moved there from corpus); the composition hands lint its own `path_globs::factory::globset()`.
-DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `query::describe`, `operator::{list, describe}`, `relation::{list, describe}` and the `ryo::operator` and `ryo::relation` resources go with their tests (api.txt header and NO LONGER PUBLIC; moves.tsv and tests.tsv rows say so); `describe` leaves IMPORTS. Tastemaker stays on its pinned Ryo release (brief item 8). Sections below that name these calls are the record.
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.159; review.md): this page is restated against the listing as it stands (J3): the
+describe calls are gone from it, the counts are the script's, the composition is the one the data-flow probe checks
+(sheet 5r), and two questions are new (8, 9). [changed: REVIEW 29 Nov: J3: the page still showed `query::describe`,
+`operator::*`, `relation::*`, `ryo_describe` re-exports, 17 crates with describe and rayon, 134 items and a `nu-hex-sdk` entry]
+DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): `ryo::linter::{Glob, GlobSchema, PathGlobsError}` are re-exported from lint.
+DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `query::describe`,
+`operator::{list, describe}`, `relation::{list, describe}` and the `ryo::operator` and `ryo::relation` resources go with
+their tests. Tastemaker stays on its pinned Ryo release (brief item 8).
 
 **What it does.** The library a user of Ryo calls (Tastemaker, the benchmarks). It builds every part of the linter
 once, wires them together and hands each call to the crate that does the work; it does no linting itself.
@@ -12,10 +18,12 @@ the wiring and the public names. Most of its 739 public items (the language-auth
 
 ## The public API
 
+Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match: 116 public
+lines, 95 of them re-exports and 21 the SDK's own; no port, no factory.
 
-Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
-
-Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
+Three kinds, shown apart (owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the
+contract this crate offers; PORTS the contract it needs or implements; FACTORIES is not a contract, only the wiring an
+edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
 
 ### USE CASES
 
@@ -32,27 +40,21 @@ impl Linter {
 pub struct Workers(pub NonZeroUsize);
 pub struct WorkerPool(..);                                // opaque: a scheduler and its worker count
 impl From<Workers> for WorkerPool;                        // start our own pool of this size
-impl WorkerPool { pub fn over(scheduler: Arc<dyn SchedulerPort>, workers: WorkerCount) -> Self; }  // the caller's own pool (TM 28 Nov)
-// The query and catalog calls, each composed once per call.
+impl WorkerPool { pub fn over(scheduler: Arc<dyn SchedulerPort>, workers: WorkerCount) -> Self; }  // the caller's own pool
+// The two query calls, each composed once per call.
 /// Once per `ryo query run`: one query over a project, answered as a table.
 pub fn query::run(languages: Languages, pool: &WorkerPool, memory: MemoryBudget, request: RunRequest)
     -> Result<RunReport, RunError>;
 /// Once per query a user writes: is it valid, and if not, where and why.
 pub fn query::validate(languages: &Languages, request: ValidateRequest) -> Result<ValidateReport, ValidateError>;
-/// Once per call: the reference for the query language, its operators and its relations.
-pub fn query::describe() -> Result<DescribeReport, DescribeError>;
-pub fn operator::list() -> Result<ListOperatorsReport, ListOperatorsError>;
-pub fn operator::describe(request: DescribeOperatorRequest) -> Result<DescribeOperatorReport, DescribeOperatorError>;
-pub fn relation::list() -> Result<ListRelationsReport, ListRelationsError>;
-pub fn relation::describe(languages: Languages, request: DescribeRelationRequest)
-    -> Result<DescribeRelationReport, DescribeRelationError>;
 #[non_exhaustive] pub enum RunError { Evaluate { .. }, Io { what: Port, .. }, Language { .. },
     MemoryBudgetExceeded { .. }, PathNotText { .. }, Query { .. }, TooLarge { .. } }
-// Every other name a user writes is re-exported from its one owner, at today's paths (117 names).
-pub use ryo_lint::{LintRequest, LintReport, LintError, Rule, Finding, Corpus, ..};   // as ryo::linter::*
-pub use ryo_validate::{ValidateRequest, ValidateReport, ValidateError};               // as ryo::query::*
-pub use ryo_describe::{ColumnWords, RelationReadability, ..};                       // as ryo::relation::*
-pub use ryo_ryoql::{RyoQlQuery, Attribution, ..}; pub use ryo_plan::RuleId; // ..
+// Every other name a user writes is re-exported from its one owner, at today's paths (95 lines).
+pub use ryo_lint::{LintRequest, LintReport, LintError, Rule, Finding, Corpus, RunRequest, RunReport, ..};  // ryo::linter, ryo::query
+pub use ryo_validate::{ValidateRequest, ValidateReport, ValidateError};                                  // ryo::query
+pub use ryo_ryoql::{RyoQlQuery, QueryText, RefusedQuery, Attribution, ..}; pub use ryo_plan::{RuleId, WrittenText};
+pub use ryo_language::{Languages, LanguageConnection, Recognition, SourcePath, PrimaryFileRole, ..};      // ryo::linter, ryo::languages
+#[cfg(feature = "bench-hooks")] pub use ryo_lint::print_measurement;                                      // ryo::linter
 ```
 
 ### PORTS
@@ -77,15 +79,18 @@ pub use ryo_ryoql::{RyoQlQuery, Attribution, ..}; pub use ryo_plan::RuleId; // .
 4. **One definition per name.** The SDK copies no type; every type a user writes is its owner's, re-exported.
 5. **The caller picks the cache and the pool; nothing below may.** The SDK names no allocator and keeps no state.
 6. **Safe to share across threads.** `Linter` and `WorkerPool` are `Send + Sync`.
+7. **A refused rule is worded where build 139 words it.** Lint asks the SDK's validate, through a port lint declares,
+   only for a rule it refuses; a spanned refusal is `LintError::Rule`, anything else `Unrunnable` (sheet 5r; the port is
+   requested from lint).
 
 ## How it's enforced
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `sdk` may depend on exactly 17 crates (`lint`, `validate`, `describe`, `programs`, `ryoql`, `plan`, `operators`, `relations`, `table`, `screen`, `execute`, `project`, `language`, `store`, `cache`, `corpus`, `scheduler`) plus `rayon` and `thiserror`; never the executor or a language. `Send + Sync` is checked too. | every build |
-| The listing check | The built crate's generated public API must equal `api.txt` line for line (134 items). A new public item or a changed signature fails. | every gate |
-| Tastemaker rules | `crate-sdk` and `nu-hex-sdk`; the `sdk` spec with a new re-export allowlist naming the 117 re-exports; `edges-apart` (the command line stops depending on the SDK). | pre-commit and CI |
-| Contract tests in the crate | The tip's 42 end-to-end lint tests with a real language, carried (one is the "on disk before it returns" gate); `query run`'s 3 tests carried; validate's 2 restated; main's 8 cache-directory-skip cases restored. New: a refused rule answered with validate's reason; stores opened with the workers actually active; `Send + Sync`; `lint(vec![])` does no work; no third method on `Linter`. | the crate's tests |
+| Rust compiler and `Cargo.toml` | `sdk` may depend on exactly 16 crates (`lint`, `validate`, `programs`, `ryoql`, `plan`, `operators`, `relations`, `table`, `screen`, `execute`, `cross_file`, `language`, `store`, `cache`, `corpus`, `scheduler`) plus `thiserror`; never the executor, a language (outside its tests) or `rayon`. `Send + Sync` is checked too. | every build |
+| The listing check | The built crate's public API, read with all features as build 139 reads it, must equal `api.txt` line for line (116 lines). A new public item or a changed signature fails. | every gate |
+| Tastemaker rules | `crate-sdk` and the `idiomatic.arch/sdk` spec (the edge's crate kind, PATTERN.md section 4) with its re-export allowlist regenerated from the 95 `pub use` lines; the package allowlist; `edges-apart` (the command line stops depending on the SDK). | pre-commit and CI |
+| Contract tests in the crate | The tip's 42 end-to-end lint tests with a real language, carried (one is the "on disk before it returns" gate); main's 25 lint-entry cases restated; `query run`'s 3 tests carried; validate's neutral refusal cases; main's 8 cache-directory-skip cases restored. New: a refused rule answered with validate's reason; stores opened with the workers actually active; a fake scheduler through `WorkerPool::over`; `Send + Sync`; `lint(vec![])` does no work; no third method on `Linter`; one crossing per call. 90 tests in this crate. | the crate's tests |
 | The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md). | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
@@ -104,6 +109,7 @@ pub use ryo_ryoql::{RyoQlQuery, Attribution, ..}; pub use ryo_plan::RuleId; // .
 4. What `ryo::languages` keeps. **Three names (`LanguageConnection`, `LanguageName`, `Recognition`)**; `reads` and
    `skipped` become public methods of the language crate's `Languages`, and the benchmark asks a language through it.
    Accepted 29 Nov (owner: accept all picks for now): `ryo::languages` keeps three names (`LanguageConnection`, `LanguageName`, `Recognition`); `reads` and `skipped` become methods of the language crate's `Languages`.
+   [changed: REVIEW 29 Nov: J3: the listing carries five: the three plus `SourcePath` and `PrimaryFileRole`, which the benchmarks write (SYS 28 Nov); see 8]
 5. One home for query text and the checked names. **ryoql defines `RyoQlQuery` and the catalog types; plan's `RuleId` and corpus' `Glob` get private fields with checked construction.**
    Accepted 29 Nov (owner: accept all picks for now): ryoql defines `RyoQlQuery` and the catalog types; plan's `RuleId` and corpus' `Glob` get private fields with checked construction.
 6. Eight public names (`ColumnName`, `CellKind`, `RowCount`, `ByteSpan`, ..) belong to `table`. **Keep them in
@@ -113,11 +119,23 @@ pub use ryo_ryoql::{RyoQlQuery, Attribution, ..}; pub use ryo_plan::RuleId; // .
    without lower names such as `RuleId`. **Widen the rule: an edge may also re-export the types an inbound request or
    report names.**
    Accepted 29 Nov (owner: accept all picks for now): the rule is widened: an edge may also re-export the types an inbound request or report names.
+8. (REVIEW 29 Nov, open) Do the five `ryo::languages` names stay a resource of their own, or join `ryo::linter` beside
+   `Languages`? A file of only re-exports is what Tastemaker's `hollow-artifacts` refuses, so the build's `tm check`
+   cannot pass as drafted. **Fold them into `ryo::linter`**: one file fewer; every caller already rewrites these paths.
+   Cost: today's `ryo::languages::*` paths change.
+9. (REVIEW 29 Nov, open) The review's A2 says each use case is one trait with one method. The SDK's are entry functions
+   (`Linter::new`, `Linter::lint`, `query::run`, `query::validate`), as its Tastemaker spec places them and as you set on
+   24 Nov ("new" and "lint"). **A2 reads "entry" for an edge**; making them traits would make every user import a trait
+   to call `lint`.
 
 ## Callers to update
 
 Applied 28 Nov (reconcile). lint keeps its `LintParts` names `disk_corpus`/`given_corpus` (lint owns the struct); this sheet's 5 and 5s use them in place of `disk`/`given`.
 
-Applied 28 Nov (domain reconcile): `Ld` over the domain `*Service`s, validate composed through its ports, `query run` headings from `JudgedQuery`, `ryo::operator::{OperatorCatalog, OperatorCatalogService}` re-exported (136 items).
+Applied 28 Nov (domain reconcile): `Ld` over the domain `*Service`s, validate composed through its ports, `query run` headings from `JudgedQuery`.
 
-**Full detail for a builder:** `sheet.md` (490 lines) and `api.txt` (260 lines). You don't need them to decide.
+Needed (REVIEW 29 Nov, review.md "Needs other crates"): lint declares `RefusalPort` and `Refusal` and takes `refusal` in
+`LintPorts`; the command line fills it as this crate does; the data-flow paths stop giving the SDK a language and a
+`rayon_over` it does not build.
+
+**Full detail for a builder:** `sheet.md` (about 620 lines) and `api.txt` (about 300 lines). You don't need them to decide.

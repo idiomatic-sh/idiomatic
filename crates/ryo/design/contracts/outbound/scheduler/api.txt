@@ -4,15 +4,16 @@
 # in the form of the SDK's listing, sorted within each group; each line ends with two spaces and one tag.
 # Quotes with @rev:path:line for every [main], [perf] and [changed] line are in sheet.md, section 5.
 # Names no table type, so no line here is UNPROVEN on the table spike's account.
-# STATUS: drafted (28 Nov 2026); not reviewed, not agreed by the owner. Revised after review.md (28 Nov): `on_owner`
-# is dropped in this build (B5); its nested-run rows stay as contract rows of `run`.
-# Decisions that change this listing: sheet section 10, decisions 2 (spread), 3 (pool sizing), 4 (dyn jobs), 7 (Arc impl, adv); decision 1
-# (on_owner) is settled by review B5.
+# STATUS: drafted (28 Nov 2026); not agreed by the owner. Revised after review.md (28 Nov); MOVE 29 Nov (mechanisms.md M19, M33):
+# `on_owner` is kept as build 139 has it, and `spread` answers the jobs' off-thread CPU; re-reviewed 29 Nov (review.md).
+# Decisions that change this listing: sheet section 10, decisions 1 (on_owner kept, M19), 2 (spread), 3 (pool sizing), 4 (dyn jobs),
+# 7 (the SDK holds `Arc<dyn SchedulerPort>`, no blanket impl).
 # Adversarial review (28 Nov): the SDK could not name the opaque scheduler it holds, so a blanket `Arc<P>` impl is
 # added (decision 7); `run` and `spread` docs now say thread-bound state is made and dropped inside one job and fix
 # `spread`'s active worker count (adversarial-review.md). Lines changed by it end in (adv).
 #
-# Public items: 13 (main 9, tip 9; 12 plus the blanket impl, adv), plus 2 behind the `fixtures` feature (main 4, tip 4). Variants and fields are listed
+# Public items (REVIEW 29 Nov): 2 use cases with their 4 types, the port and its 5 types, 2 use-case factories, 3 adapter factories, plus the fakes behind `fixtures`; every derive and trait impl the built crate has is listed as an impl line (A7). Variants and fields are listed under their type and not counted as items.
+# REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.156, review.md): `spread` and `workers_to_start` are use cases (A2, C1, C3, C6, D3: a free function over an injected port is neither a use case, a port nor an adapter factory); the scheduler and the worker counts go in at `new`. `on_owner` has no default body (no-default-trait-methods): every adapter and fake answers it. Lines tagged `[changed: REVIEW 29 Nov: ..]`.
 # under their type and not counted as items.
 # TM 28 Nov (bead .104): the three factories at `ryo_scheduler::outbound::scheduler::factory::*`, each named for its adapter directory (`rayon`, `rayon_over`, `sequential`: factory-name, factory-calls); no `impl SchedulerPort for Arc<P>` (no-sync-in-public-api); `Unavailable.reason` is `SchedulerFailure`; the fakes at the port's fixtures path, typed (owner: no exemption for fixtures). Files: sheet section 5t.
 
@@ -25,42 +26,110 @@
 # under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
 
 # USE CASES
-# none: this crate offers no use case of its own
+pub trait ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase: core::marker::Send + core::marker::Sync  [new: REVIEW 29 Nov: A2, C1, C3, C6, D3: was the free `ryo_scheduler::spread(&(impl SchedulerPort + ?Sized), WorkerCount, Vec<J>, work)`: the scheduler and the worker count are long-lived, so they go in at `SpreadUseCaseImpl::new` and the call takes only the jobs and the work; decision 2 (accepted: public, here, named `spread`) kept]
+pub fn ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase::spread<J: core::marker::Send, T: core::marker::Send>(&self, alloc::vec::Vec<J>, impl core::ops::function::Fn(J) -> T + core::marker::Sync) -> core::result::Result<ryo_scheduler::Spread<T>, ryo_scheduler::SchedulerError>  [changed: REVIEW 29 Nov: A2, C3: the free function's body as a use-case method; the mechanism unchanged: d2502dca4's `jobs::run` (one `run` per set; exactly min(workers, jobs.len()) closures, at least 1; answers in job order; a job off the calling thread times itself with `cpu_time::ThreadTime`, as build 139's `jobs::run` with `thread_cpu`, MOVE 29 Nov M33); answers the port's refusal instead of panicking; panics above u32::MAX jobs, as d2502dca4 `expect`s]
+pub struct ryo_scheduler::Spread<T> { pub values: alloc::vec::Vec<T>, pub child_cpu: ryo_scheduler::ChildCpu }  [new: MOVE 29 Nov (mechanisms.md M33): what `spread` answers, build 139's `(Vec<T>, f64)` named (no tuples)]  [changed: REVIEW 29 Nov: A2: what the use case answers; was under PORTS beside the free function]
+pub struct ryo_scheduler::ChildCpu(pub f64)  [new: MOVE 29 Nov (mechanisms.md M33): seconds of thread CPU the jobs spent off the calling thread, build 139's `child_cpu`]
+impl core::clone::Clone for ryo_scheduler::ChildCpu  [new: REVIEW 29 Nov: A7, B4: derived (Clone, Copy, Debug, PartialEq); seconds as `f64`, so no Eq]
+impl core::marker::Copy for ryo_scheduler::ChildCpu  [new: REVIEW 29 Nov: A7]
+impl core::fmt::Debug for ryo_scheduler::ChildCpu  [new: REVIEW 29 Nov: A7]
+impl core::cmp::PartialEq for ryo_scheduler::ChildCpu  [new: REVIEW 29 Nov: A7]
+pub trait ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase: core::marker::Send + core::marker::Sync  [new: REVIEW 29 Nov: A2, A6, C1: was the free `ryo_scheduler::workers_to_start(WorkersAsked, WorkerCount)` under FACTORIES, which is no adapter's factory; the machine's count is read once by the edge and goes in at `WorkersToStartUseCaseImpl::new`]
+pub fn ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase::workers_to_start(&self, ryo_scheduler::WorkersAsked) -> ryo_scheduler::WorkerCount  [changed: REVIEW 29 Nov: A2, C3: the free function's body, unchanged (values `runs/service.rs:7` at 2a207464c: zero asked starts the machine's count, else the smaller of the two); was `workers_to_start(asked: WorkersAsked, machine: MachineWorkers) -> StartedWorkers`; MachineWorkers and StartedWorkers fold into WorkerCount (decision 3)]
+pub struct ryo_scheduler::WorkersAsked(pub usize)  [changed: moved from `ryo_values::domain::runs::types::WorkersAsked`, unchanged in shape]  [changed: REVIEW 29 Nov: A2: moves under USE CASES with the use case that takes it]
+impl core::clone::Clone for ryo_scheduler::WorkersAsked  [new: REVIEW 29 Nov: A7, B4: derived as on 2a207464c (values runs/types.rs:21-23: Clone, Copy, Debug, Default, PartialEq, Eq)]
+impl core::marker::Copy for ryo_scheduler::WorkersAsked  [new: REVIEW 29 Nov: A7]
+impl core::fmt::Debug for ryo_scheduler::WorkersAsked  [new: REVIEW 29 Nov: A7]
+impl core::default::Default for ryo_scheduler::WorkersAsked  [new: REVIEW 29 Nov: A7]
+impl core::cmp::PartialEq for ryo_scheduler::WorkersAsked  [new: REVIEW 29 Nov: A7]
+impl core::cmp::Eq for ryo_scheduler::WorkersAsked  [new: REVIEW 29 Nov: A7]
 
 # PORTS
 pub trait ryo_scheduler::SchedulerPort: core::marker::Send + core::marker::Sync + core::fmt::Debug  [main]
 pub fn ryo_scheduler::SchedulerPort::run(&self, &mut [alloc::boxed::Box<dyn core::ops::function::FnMut(ryo_scheduler::JobNumber) + core::marker::Send + '_>], ryo_scheduler::JobCount) -> core::result::Result<(), ryo_scheduler::SchedulerError>  [main; doc gains: within one run a worker's calls are on one thread; closures are dropped by the caller on its thread, so thread-bound state is made and dropped inside one job (adv)]
-pub fn ryo_scheduler::SchedulerPort::on_owner(&self, &mut (dyn core::ops::function::FnMut() + core::marker::Send)) -> core::result::Result<(), ryo_scheduler::SchedulerError>  [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M19): kept as build 139 has it (753bddbb90): lint runs a call on the pool's owner thread to reach its thread-local session (decision 1; inbound/lint decision 4)]
+pub fn ryo_scheduler::SchedulerPort::on_owner(&self, &mut (dyn core::ops::function::FnMut() + core::marker::Send)) -> core::result::Result<(), ryo_scheduler::SchedulerError>  [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M19): kept as build 139 has it (753bddbb90): lint runs a call on the pool's owner thread to reach its thread-local session (decision 1; inbound/lint decision 4)]  [changed: REVIEW 29 Nov: I1, I3: a required method, no default body (no-default-trait-methods, interface-shape 0.2.0; the tip's default ran it through `run` with one job): the rayon and rayon_over adapters answer it as the tip's rayon override (pool thread 0 directly, `install` on a one-thread pool, `broadcast` otherwise); sequential and both fakes call the job once on the calling thread; a pool that could not be built, or `FakeOutcome::Fails`, answers `Unavailable`]
 pub enum ryo_scheduler::SchedulerError  [main]
 pub ryo_scheduler::SchedulerError::NoWorkers  [main]
 pub ryo_scheduler::SchedulerError::Unavailable  [main]
 pub ryo_scheduler::SchedulerError::Unavailable::reason: ryo_scheduler::SchedulerFailure  [changed: TM 28 Nov no-bare-text (errors: owner, no exemption): was `reason: String`; main]
+impl core::clone::Clone for ryo_scheduler::SchedulerError  [new: REVIEW 29 Nov: A7, B4: derived as on main and the tip (errors.rs:4: Clone, Debug, PartialEq, Eq, thiserror::Error)]
+impl core::fmt::Debug for ryo_scheduler::SchedulerError  [new: REVIEW 29 Nov: A7, B4]
+impl core::cmp::PartialEq for ryo_scheduler::SchedulerError  [new: REVIEW 29 Nov: A7, B4]
+impl core::cmp::Eq for ryo_scheduler::SchedulerError  [new: REVIEW 29 Nov: A7, B4]
+impl core::fmt::Display for ryo_scheduler::SchedulerError  [new: REVIEW 29 Nov: A7, B4]
+impl core::error::Error for ryo_scheduler::SchedulerError  [new: REVIEW 29 Nov: A7, B4]
 pub struct ryo_scheduler::JobCount(pub u32)  [main]
+impl core::clone::Clone for ryo_scheduler::JobCount  [new: REVIEW 29 Nov: A7, B4: derived as on main and the tip (types.rs:5)]
+impl core::marker::Copy for ryo_scheduler::JobCount  [new: REVIEW 29 Nov: A7, B4]
+impl core::fmt::Debug for ryo_scheduler::JobCount  [new: REVIEW 29 Nov: A7, B4]
+impl core::cmp::PartialEq for ryo_scheduler::JobCount  [new: REVIEW 29 Nov: A7, B4]
+impl core::cmp::Eq for ryo_scheduler::JobCount  [new: REVIEW 29 Nov: A7, B4]
+impl core::cmp::PartialOrd for ryo_scheduler::JobCount  [new: REVIEW 29 Nov: A7, B4]
+impl core::cmp::Ord for ryo_scheduler::JobCount  [new: REVIEW 29 Nov: A7, B4]
+impl core::hash::Hash for ryo_scheduler::JobCount  [new: REVIEW 29 Nov: A7, B4]
 pub struct ryo_scheduler::JobNumber(pub u32)  [main]
+impl core::clone::Clone for ryo_scheduler::JobNumber  [new: REVIEW 29 Nov: A7, B4: derived as on main and the tip (types.rs:9)]
+impl core::marker::Copy for ryo_scheduler::JobNumber  [new: REVIEW 29 Nov: A7, B4]
+impl core::fmt::Debug for ryo_scheduler::JobNumber  [new: REVIEW 29 Nov: A7, B4]
+impl core::cmp::PartialEq for ryo_scheduler::JobNumber  [new: REVIEW 29 Nov: A7, B4]
+impl core::cmp::Eq for ryo_scheduler::JobNumber  [new: REVIEW 29 Nov: A7, B4]
+impl core::cmp::PartialOrd for ryo_scheduler::JobNumber  [new: REVIEW 29 Nov: A7, B4]
+impl core::cmp::Ord for ryo_scheduler::JobNumber  [new: REVIEW 29 Nov: A7, B4]
+impl core::hash::Hash for ryo_scheduler::JobNumber  [new: REVIEW 29 Nov: A7, B4]
 pub struct ryo_scheduler::WorkerCount(pub u32)  [main]
+impl core::clone::Clone for ryo_scheduler::WorkerCount  [new: REVIEW 29 Nov: A7, B4: derived as on main and the tip (types.rs:13)]
+impl core::marker::Copy for ryo_scheduler::WorkerCount  [new: REVIEW 29 Nov: A7, B4]
+impl core::fmt::Debug for ryo_scheduler::WorkerCount  [new: REVIEW 29 Nov: A7, B4]
+impl core::cmp::PartialEq for ryo_scheduler::WorkerCount  [new: REVIEW 29 Nov: A7, B4]
+impl core::cmp::Eq for ryo_scheduler::WorkerCount  [new: REVIEW 29 Nov: A7, B4]
+impl core::cmp::PartialOrd for ryo_scheduler::WorkerCount  [new: REVIEW 29 Nov: A7, B4]
+impl core::cmp::Ord for ryo_scheduler::WorkerCount  [new: REVIEW 29 Nov: A7, B4]
+impl core::hash::Hash for ryo_scheduler::WorkerCount  [new: REVIEW 29 Nov: A7, B4]
 pub struct ryo_scheduler::SchedulerFailure(pub Box<str>)  [new: TM 28 Nov no-bare-text: why the pool could not be built or reached, was `String`]
-pub fn ryo_scheduler::spread<J: core::marker::Send, T: core::marker::Send>(&(impl ryo_scheduler::SchedulerPort + ?core::marker::Sized), ryo_scheduler::WorkerCount, alloc::vec::Vec<J>, impl core::ops::function::Fn(J) -> T + core::marker::Sync) -> core::result::Result<ryo_scheduler::Spread<T>, ryo_scheduler::SchedulerError>  [changed: MOVE 29 Nov (mechanisms.md M33, RELOCATE "the same helper"; bead .120 U-scheduler-05): answers the jobs' values and the CPU they spent off the calling thread, as build 139's `jobs::run` answers `(Vec<T>, f64)` (check_session/jobs.rs:5-22 at 2a207464c: a job on another thread times itself with `thread_cpu`); the SDK prints that sum as `worker_cpu` (lint/session/entry.rs:344, measure.rs:67); was `Result<Vec<T>, ..>` with the clock left to callers]  [changed: the tip's `ryo_executor::check_session::jobs::run<I, T, F>(jobs: I, work: F) -> (Vec<T>, f64)` as parked at d2502dca4 (over `&dyn SchedulerPort`, answers in job order) without its CPU clock, which stays with the caller; and main's crate-private `storing` `spread<T>(&self, count, work) -> Result<Vec<T>, StoringError>`; doc: hands `run` exactly min(workers, jobs) closures, at least 1, and panics above u32::MAX jobs (adv)]
-pub struct ryo_scheduler::Spread<T> { pub values: alloc::vec::Vec<T>, pub child_cpu: ryo_scheduler::ChildCpu }  [new: MOVE 29 Nov (mechanisms.md M33): what `spread` answers, build 139's `(Vec<T>, f64)` named (no tuples)]
-pub struct ryo_scheduler::ChildCpu(pub f64)  [new: MOVE 29 Nov (mechanisms.md M33): seconds of thread CPU the jobs spent off the calling thread, build 139's `child_cpu`]
+impl core::clone::Clone for ryo_scheduler::SchedulerFailure  [new: REVIEW 29 Nov: A7, B4: what `SchedulerError`'s derives and its `#[error("cannot start workers: {reason}")]` need]
+impl core::fmt::Debug for ryo_scheduler::SchedulerFailure  [new: REVIEW 29 Nov: A7, B4]
+impl core::cmp::PartialEq for ryo_scheduler::SchedulerFailure  [new: REVIEW 29 Nov: A7, B4]
+impl core::cmp::Eq for ryo_scheduler::SchedulerFailure  [new: REVIEW 29 Nov: A7, B4]
+impl core::fmt::Display for ryo_scheduler::SchedulerFailure  [new: REVIEW 29 Nov: A7, B4]
 
 # FACTORIES (not a contract)
-pub struct ryo_scheduler::WorkersAsked(pub usize)  [changed: moved from `ryo_values::domain::runs::types::WorkersAsked`, unchanged in shape]
-pub fn ryo_scheduler::workers_to_start(ryo_scheduler::WorkersAsked, ryo_scheduler::WorkerCount) -> ryo_scheduler::WorkerCount  [changed: moved from `ryo_values::domain::runs::service::workers_to_start(asked: WorkersAsked, machine: MachineWorkers) -> StartedWorkers`; `MachineWorkers(pub u32)` and `StartedWorkers(pub u32)` fold into `WorkerCount(pub u32)`, one definition of a worker count]
+pub struct ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl  [new: REVIEW 29 Nov: A2, C1: holds the scheduler (`Arc<dyn SchedulerPort>`, form C: crossed once per set) and the edge's worker count]
+pub fn ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl::new(std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount) -> Self  [new: REVIEW 29 Nov: C1: the edge's one scheduler and its started worker count, once per run (decision 7: the SDK holds `Arc<dyn SchedulerPort>`)]
+impl ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase for ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl  [new: REVIEW 29 Nov]
+pub struct ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl  [new: REVIEW 29 Nov: A2, A6: holds the machine's worker count]
+pub fn ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl::new(ryo_scheduler::WorkerCount) -> Self  [new: REVIEW 29 Nov: C1: the machine's count, which the edge reads (`std::thread::available_parallelism`, the SDK's `machine_workers`); the crate does no I/O]
+impl ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase for ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl  [new: REVIEW 29 Nov]
 pub fn ryo_scheduler::outbound::scheduler::factory::rayon(ryo_scheduler::WorkerCount) -> impl ryo_scheduler::SchedulerPort  [changed: TM 28 Nov factory-calls: was `ryo_scheduler::rayon (flat)`; main]
 pub fn ryo_scheduler::outbound::scheduler::factory::rayon_over<P: core::convert::AsRef<rayon_core::thread_pool::ThreadPool> + core::marker::Send + core::marker::Sync + 'static>(P) -> impl ryo_scheduler::SchedulerPort  [changed: TM 28 Nov port/factory-name, factory-calls: was `ryo_scheduler::rayon_over (flat; named for no adapter directory): now the factory of the adapter directory `adapters/rayon_over/` (`SchedulerRayonOverAdapter`, a pool the caller owns)`; main]
 pub fn ryo_scheduler::outbound::scheduler::factory::sequential() -> impl ryo_scheduler::SchedulerPort  [changed: TM 28 Nov factory-calls: was `ryo_scheduler::sequential (flat)`; main]
 pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake  [changed: TM 28 Nov nu-hex core-fakes: was `ryo_scheduler::fixtures::fake::CountingSchedulerFake`; main]
 pub ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake::blocks: std::sync::mutex::Mutex<alloc::vec::Vec<ryo_scheduler::JobCount>>  [changed: TM 28 Nov no-bare-integers (fixtures: owner, no exemption): was `Mutex<Vec<u64>>: the job count of each `run` call`; main]
+impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake  [new: REVIEW 29 Nov: A4, A7: listed (other crates' tests pass it as the port); `run` as on main; `on_owner` calls the job once on the calling thread]
+impl core::fmt::Debug for ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake  [new: REVIEW 29 Nov: A7: derived as on main (fake.rs:38: Debug, Default)]
+impl core::default::Default for ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake  [new: REVIEW 29 Nov: A7]
 pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake  [changed: TM 28 Nov nu-hex core-fakes: was `ryo_scheduler::fixtures::fake::SchedulerFake`; main]
 pub ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake::outcome: ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome  [changed: TM 28 Nov no-bare-bool (fixtures: owner, no exemption): was `fails: bool`; main]
+impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake  [new: REVIEW 29 Nov: A4, A7: listed (other crates' tests pass it as the port); `run` as on main; `on_owner` calls the job once on the calling thread, or answers `Unavailable` under `FakeOutcome::Fails`]
+impl core::clone::Clone for ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake  [new: REVIEW 29 Nov: A7: derived as on main (fake.rs:10: Clone, Copy, Debug, Default)]
+impl core::marker::Copy for ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake  [new: REVIEW 29 Nov: A7]
+impl core::fmt::Debug for ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake  [new: REVIEW 29 Nov: A7]
+impl core::default::Default for ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake  [new: REVIEW 29 Nov: A7]
 pub enum ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome  [new: TM 28 Nov no-bare-bool: what the fake's `run` does, was `fails: bool`]
 pub enum ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome::Runs  [new: TM 28 Nov: was `false`]
 pub enum ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome::Fails  [new: TM 28 Nov: was `true`: `run` answers `SchedulerError::Unavailable`]
+impl core::clone::Clone for ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome  [new: REVIEW 29 Nov: A7, B4: derived (Clone, Copy, Debug, Default with `#[default] Runs`, PartialEq, Eq): `SchedulerFake` derives Clone, Copy and Default over it]
+impl core::marker::Copy for ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome  [new: REVIEW 29 Nov: A7]
+impl core::fmt::Debug for ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome  [new: REVIEW 29 Nov: A7]
+impl core::default::Default for ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome  [new: REVIEW 29 Nov: A7: `Runs`, as main's `fails: false` default]
+impl core::cmp::PartialEq for ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome  [new: REVIEW 29 Nov: A7]
+impl core::cmp::Eq for ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome  [new: REVIEW 29 Nov: A7]
 
 # NO LONGER PUBLIC
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 # Before 28 Nov (surface): items that left the public interface earlier.
 # TM 28 Nov (bead .104): moved out of the public listing
+pub fn ryo_scheduler::spread<J: core::marker::Send, T: core::marker::Send>(&(impl ryo_scheduler::SchedulerPort + ?core::marker::Sized), ryo_scheduler::WorkerCount, alloc::vec::Vec<J>, impl core::ops::function::Fn(J) -> T + core::marker::Sync) -> core::result::Result<ryo_scheduler::Spread<T>, ryo_scheduler::SchedulerError>  -- REVIEW 29 Nov: A2, C1, C3: now `SpreadUseCase::spread` on `SpreadUseCaseImpl::new(scheduler, workers)` (USE CASES)
+pub fn ryo_scheduler::workers_to_start(ryo_scheduler::WorkersAsked, ryo_scheduler::WorkerCount) -> ryo_scheduler::WorkerCount  -- REVIEW 29 Nov: A2, A6: now `WorkersToStartUseCase::workers_to_start` on `WorkersToStartUseCaseImpl::new(machine)` (USE CASES)
 impl<P: ryo_scheduler::SchedulerPort + ?core::marker::Sized> ryo_scheduler::SchedulerPort for alloc::sync::Arc<P>  -- TM 28 Nov no-sync-in-public-api: dropped: a holder calls through `Arc<dyn SchedulerPort>` by deref
 # (1) Moved: the module paths of core's port. Every item keeps its name; only the path changes.
 #   ryo_core::outbound::scheduler::interface::SchedulerPort  -> ryo_scheduler::SchedulerPort
@@ -70,7 +139,7 @@ impl<P: ryo_scheduler::SchedulerPort + ?core::marker::Sized> ryo_scheduler::Sche
 #   ryo_core::outbound::scheduler::fixtures::fake::{SchedulerFake, CountingSchedulerFake}  -> ryo_scheduler::fixtures::fake::{..}
 #   ryo_core::outbound::scheduler::fixtures::contract::{CASES, check}  -> crate-private (#[cfg(test)]): only the crate's own
 #     adapter tests call them on both sides; the contract gains four rows (sheet section 6)
-# (2) Goes: the owner-thread method, and the proof of concept's own job runner, which reaches rayon without the port.
+# (2) Goes: the proof of concept's own job runner, which reaches rayon without the port (the owner-thread method stays, M19).
 pub fn ryo_core::outbound::scheduler::interface::SchedulerPort::on_owner(&self, &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError>  -- MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M19): kept, now `ryo_scheduler::SchedulerPort::on_owner` above
 #   pub fn ryo_executor::check_session::jobs::run<I, T, F>(I, F) -> (Vec<T>, f64)  -- replaced by `ryo_scheduler::spread`
 # (3) Moved and folded from `values` (the crate dissolves):

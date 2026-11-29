@@ -5,7 +5,7 @@ MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
-1. MOVE (moves.tsv, 48 rows: 9 path-only, 3 signature, 15 rewritten, 4 restored-main, 5 from claude/spike-table-port, 12 left behind)
+1. MOVE (moves.tsv, 50 rows: 9 path-only, 3 signature, 17 rewritten, 4 restored-main, 5 from claude/spike-table-port, 12 left behind) [changed: REVIEW 29 Nov: D3: was 48 rows, 15 rewritten; store_factory/fixtures.rs and fixtures/contract.rs added]
    d98af47df8 .../executor/src/finish/table_port.rs 25-77 (variant C)   -> src/tables/interface.rs          from-branch: TablePort -> Tables, Column -> Cursor,
                                                                                                              no column_into (M6 REMOVED 29 Nov), Writer + TableFill, Packed/pack/renumber and Answers/answers (M1, M3, M4), TableFill { take, column }
    d98af47df8 table_port.rs RowNumber, ColumnName, Shape                 -> src/tables/types.rs, src/tables/shape/value.rs
@@ -16,16 +16,19 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
    f4ae3bd802 values rows/service_test.rs, operators tests/allocation.rs, operators distinct_rows/service_test.rs
                                                                           -> shape/value_test.rs, tests/allocations.rs, fixtures/contract.rs   restored-main (restated)
    98fd2fdee9 executor finish/table_store.rs 13-32 (CROSSED counters)     -> src/tables/fixtures/crossings.rs  from-branch, renamed per sheet 6e
-   new        tables/fixtures.rs (reference store), fixtures/{contract,allocations,store}.rs, store_factory/{interface,types}.rs,
+   new        tables/fixtures.rs (mod lines only), fixtures/{contract,allocations,store}.rs (store.rs: CountingStore, the one fixture store), store_factory/{interface,types,fixtures}.rs, store_factory/fixtures/contract.rs [changed: REVIEW 29 Nov: D2, D3],
               ShapeColumn, module files, Cargo.toml, README.md
    LEFT BEHIND values rows Table/RowIndex/column_in/push_row/rows.rs; executor finish.rs:100-292 (Ty, V, Names, Tys, Table, pools,
               PoolBudget, take_col), finish::distinct, fact_view.rs:1-175, recycle::rc      the layout and its pool: outbound/store's work order
-2. BUILD TO api.txt (79 public lines above # NO LONGER PUBLIC: USE CASES 10, PORTS 69, FACTORIES 0; the sheet's SURFACE note says 80).
+2. BUILD TO api.txt (83 public lines above # NO LONGER PUBLIC: USE CASES 10, PORTS 73 (72 pub, 1 impl From), FACTORIES 0) [changed: REVIEW 29 Nov: J3: was "79 ... PORTS 69; the sheet's SURFACE note says 80"; recounted, sheet 5 and 5g say 83].
    The built crate's generated listing must equal it. Shape::column_number, TableError are pub(crate).
 3. MAY IMPORT: no Ryo crate. Outside: none (std only; dev: none beyond std). Feature `fixtures` = [] (test-only).
-4. TESTS (tests.tsv, 19 rows): 6 restated (2 from main's rows, 1 from the tip's fact_view, main's allocation test, main's two
-   distinct rows), 13 new (the six NOCOPY cases of sheet 6e, contract_cases_on_the_fixture_store, gather/append/matching,
-   pack/lend, the layout compile_fail). The store's adapter runs every case of fixtures/contract.rs (last row).
+4. TESTS (tests.tsv, 25 rows): 5 restated (main's 2 row cases, main's allocation test, main's two distinct rows), 20 new
+   (the tip's fact_view agreement case, the six NOCOPY cases of sheet 6e, contract_cases_on_the_fixture_store,
+   gather/append/matching, the packed table, renumber, population, answers, write_retained, the store factory's case, the
+   layout compile_fail, the store's run of the cases, the Tastemaker rule). The store's adapter runs every case of both
+   fixtures/contract.rs files. [changed: REVIEW 29 Nov: I3: was 19 rows (6 restated, 13 new) with "pack/lend"; lend removed (M4),
+   the MOVE 29 Nov calls and store_factory get cases (sheet 6e)]
 5. PERF TO HOLD: no code of its own carries a gain; the listing is what rows 18, 22, 25, 30, 32, 37, 39, 42, 43, 54 depend on
    (sheet 7: Copy readers and cursors, room on write, TableFill by value, distinct per set, Packed for row 18).
    Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
@@ -36,7 +39,7 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
    fastapi 2.19 CPU-s, dagster 19.89, django 8.89, pandas 10.93, tm one worker 22.618, start-up 317.9 ms, peak 267.3 MiB
    (fastapi) (gates.tsv:3); row 18: peak no more than 1,510.0 MiB, retained answer rows no more than 58,324,039 bytes.
    EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): variant C, -0.068% fastapi and -0.294% dagster Ir against build
-   139 (spike-c.md:35-36; shows in G1); no column copies anywhere (M6 REMOVED 29 Nov: variant C's 119,471 `column_into` calls and 2,007,200 copied cells on dagster go; the narrowed spike, bead .121, prices the cursor read).
+   139 (spike-c.md:35-36; shows in G1); no column copies anywhere (M6 REMOVED 29 Nov: variant C's 119,471 `column_into` calls and 2,007,200 copied cells on dagster go, not timed; shows in the dagster CPU cell and G3 allocator calls, gate-outcome.md row "no column copies"; the narrowed spike, bead .121, prices the cursor read). [changed: REVIEW 29 Nov: F4: the cell that must show it added]
 6. TASTEMAKER: crate-table, domain-table, internal-package-allowlist (table, allowed-packages = []);
    workspace rules no-default-trait-methods (includes table), static-domain-interfaces (dyn-allowed ryo_table::TableFill),
    test-only-features (idiomatic-sh-ryo-table/fixtures). no-cell-copies excludes this crate.
@@ -49,8 +52,8 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table
    cargo tree -p idiomatic-sh-ryo-table -e normal --depth 1   lists no dependency
    (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-table
    git grep -n -E 'pub struct (RowIndex|FactColumn|ColumnsView)\b|fn lend' -- crates/ryo/crates   prints nothing
-   nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust} | grep -cE 'Crossings|CountingStore|CountingAllocator'   prints 0 for each image
-   price-root-split.py by crate (gate-nocopy.md G1, PRICE_BY_CRATE=1): ryo_table and every crate no more than +0.2%   (run by the integrator)
+   for i in tm vec vec_ts vec_rust; do nm --defined-only "$OUTDIR/$i" | grep -cE 'Crossings|CountingStore|CountingAllocator'; done   prints 0 four times
+   cd /workspaces/ryo-poc-evidence/next/build && for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 one-engine/scripts/price-root-split.py "$PRICE_COMPARE_TAG" || echo "BREACH $p"; done   prints no BREACH line: every CRATE line at least 1% of build 139's total, ryo_table included, within +0.2% (gate-nocopy.md G1; run by the integrator after the gate's step 1) [changed: REVIEW 29 Nov: I1, I4: the last two lines were prose ("price-root-split.py by crate ...") and a placeholder (OUTDIR); now commands with their expected output]
 8. DO NOT: add a public item or a method not on api.txt; give an interface method a default body; carry From<Position> or
    From<ColumnNumber> for usize (not on api.txt); copy a column out of the store anywhere, the keyed antijoin included (M6 REMOVED 29 Nov) (no owned cell list
    outside the fill); make any trait dyn-callable beyond TableFill; put a pool, a layout or Vec<Vec<..>> in this crate;
@@ -59,5 +62,6 @@ DECIDED: DECISIONS.md 1.1, accepted 29 Nov (owner: accept all picks for now): lo
 DECIDED: DECISIONS.md 1.2, accepted 29 Nov (owner: accept all picks for now): table is its own crate in domain
 ```
 
-`$SHEETS` is `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts`. Paths in moves.tsv are in
+`$SHEETS` is `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts`. `$OUTDIR` is the image folder the gate's
+`price-line-run.py REV OUTDIR ..` built (gate-nocopy.md step 1) and `$PRICE_COMPARE_TAG` that run's tag. Paths in moves.tsv are in
 `/workspaces/idiomatic-public-benchmark` at the named revision, read with `git -C .. show "REV:PATH"`.

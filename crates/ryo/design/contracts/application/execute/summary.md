@@ -1,4 +1,5 @@
 # execute: one page
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.150; review.md): no call hands out the worker's store any more (checklist C2). The request's host tables are made when a worker opens, from a new port `HostTables` lint implements; a file's project tables are written through store writers execute lends to `ProjectTables`; execute packs what crosses before `CrossFileSink::rows`. The promises, the code block and the enforcement table now match the listing (J3). Decision 14 is new and open.
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): the scan opens an operators' `Profile` ledger scope per rule step (`scope`), as build 139 did; named on the listing's CALLS line. The per-file inputs answer `PlanInputs<S>` handles (D2); the probe's scan body type-checks.
 
 **What it does.** Takes one source file and the rules already prepared for it, runs the rules that could match, and
@@ -22,26 +23,27 @@ Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY c
 // DI 28 Nov (PATTERN.md rule 3): no method takes the store or is generic over it; `Store` is the injected factory's.
 pub trait ScanUseCase: ScanWorkers + Send + Sync {
     /// Once per file: screen it, run the rules that survive, return its findings and what it carries cross-file.
-    fn scan<X: CrossFileSink<Self::Store>>(&self, file: ScanFile<'_, Self::Store>, scratch: &mut ScanScratch<'_, Self::Store>,
+    fn scan<X: CrossFileSink<Self::Store>>(&self, file: ScanFile<'_>, scratch: &mut ScanScratch<'_, Self::Store>,
                                            findings: &mut FileAnswers<Self::Store>, cross_file: &mut X) -> Result<ScanCounters, ScanError>;
 }
 // Its handle: once per worker, on that worker's thread, the worker's store (from the injected factory), buffers and
 // dictionary layer are made into the scratch; `close` ends them there, giving the pool's share back.
 pub trait ScanWorkers { type Store: Tables; fn open<'p>(&self, inputs: ScanInputs<'p>, share: WorkerShare) -> ScanScratch<'p, Self::Store>; }
-impl<'p, S: Tables> ScanScratch<'p, S> { pub fn close(self); pub fn store(&mut self) -> &mut S; /* lends its own store */ }
+impl<'p, S: Tables> ScanScratch<'p, S> { pub fn close(self); pub fn symbols(&self) -> &Dictionary; /* the worker's dictionary; no call lends the store */ }
 pub struct EnabledRule { rule: RuleOrdinal, syntax: SyntaxGate, rows: RowKeeping, request: RequestPlace }   // enums, no bool
 // What goes in.
-pub struct ScanInputs<'p> { programs: &'p Programs, languages: &'p [ScanLanguage<'p>],
+pub struct ScanInputs<'p> { programs: &'p Programs, rules: &'p [RuleOrdinal], languages: &'p [ScanLanguage<'p>],   // ScanLanguage { connection, linked, screens }
                             unclaimed: &'p Screens,   // from screen's `prepare_screens(.., Unclaimed)`
-                            paths: &'p [SourcePath<'p>] }
-pub struct ScanFile<'f, S> { file: FileId, path: SourcePath<'f>, language: FileLanguage,
-                             read: Result<&'f FileVersion, &'f CorpusError>, rules: EnabledRules<'f>, hosted: ..,
-                             observe: &'f dyn FileProject,                     // called only by a language that reads the repository
-                             project_tables: &'f dyn ProjectTables<S>, .. }  // called only for project relations
-pub enum FileLanguage { Claimed(LanguageNumber), Unclaimed }   // Unclaimed: only path and host rules run
+                            paths: &'p [SourcePath<'p>],
+                            hosted: &'p [&'p dyn HostTables] }   // each request's host rows; `open` writes them into the worker's store
+pub struct ScanFile<'f> { file: FileId, path: SourcePath<'f>, language: FileLanguage,
+                          read: Result<&'f FileVersion, &'f CorpusError>, rules: EnabledRules<'f>,
+                          observe: &'f dyn FileProject,                  // called only by a language that reads the repository
+                          project_tables: &'f dyn ProjectTables, .. }  // called only for project relations
+pub enum FileLanguage { Claimed(LanguageNumber), Unclaimed }   // LanguageNumber: this crate's, the place in `languages`; Unclaimed: only path and host rules run
 // What comes out, once per file.
 pub struct FileAnswers<S> { rules: Vec<RuleOutcome<S>> }   // the file's own findings only: RuleOutcome { rule, answer }
-pub enum RuleAnswer<S> { Empty { .. }, Rows { table: S::Table, .. }, Refused(FileRefusal) }
+pub enum RuleAnswer<S> { Empty { .. }, Rows { rows: S::Answers, .. }, Refused(FileRefusal) }   // the store's packed answer rows
 pub struct ScanCounters { skipped, certified, evaluated, productive, empty, .., clocks: ScanClocks }
 pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
 ```
@@ -50,16 +52,22 @@ pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
 
 ```rust
 // What it must be handed: a file's share of the cross-file data (implemented by `project`; a value trait, not a port).
-pub trait ProjectTables<S: Tables>: Sync {
+pub trait ProjectTables: Sync {
     /// Once per file, only when one of its rules reads a project relation.
     /// `notes`: the bytes also sent to `CrossFileSink::notes`, empty when the language writes none.
-    fn file_tables(&self, file: FileId, notes: &Bytes, wanted: &[Relation], scratch: &mut ScanScratch<'_, S>,
-                   into: &mut Vec<RelationTable<S>>) -> Result<Vec<PartialRead>, FileRefusal>;   // the worker's scratch, not its store
+    /// `fills[n]` is a writer of the worker's store for `wanted[n]`; Symbol cells are numbered in `words`.
+    fn file_tables(&self, file: FileId, notes: &Bytes, language: FileLanguage, wanted: &[Relation],
+                   words: &mut Dictionary, fills: &mut [&mut dyn TableFill]) -> Result<Vec<PartialRead>, FileRefusal>;
+}
+// What it must be handed: each request's host tables as cells (implemented by `lint`), written by `open`.
+pub trait HostTables: Sync {
+    fn shapes(&self) -> &[Shape];                                                        // the declared host relations, in order
+    fn fill(&self, relation: HostedNumber, words: &mut Dictionary, fill: &mut dyn TableFill);   // one relation's rows
 }
 // What it must be handed: where a file's cross-file contributions go (implemented by `project`; a value trait).
 // A file with nothing that crosses calls none of these.
 pub trait CrossFileSink<S: Tables> {
-    fn rows(&mut self, file: FileId, crossing: CrossingOutput, rows: S::Table, partial: &[PartialRead]);
+    fn rows(&mut self, file: FileId, crossing: CrossingOutput, rows: S::Packed, partial: &[PartialRead]);   // packed by execute
     fn none(&mut self, file: FileId, crossing: CrossingOutput, partial: &[PartialRead]);   // proved: no rows for it
     fn notes(&mut self, file: FileId, notes: Bytes);                                         // the language's project notes
     fn manifest(&mut self, file: FileId, text: ManifestText);                                // Cargo.toml, pyproject.toml, ...
@@ -71,8 +79,9 @@ pub trait CrossFileSink<S: Tables> {
 ```rust
 // How an edge builds it, once: every long-lived collaborator goes in at `new`, the store factory among them (rule 3, form B:
 // the use case holds screen's service, so its collaborators are one environment the edge names).
-pub trait ScanEnv: Send + Sync { type Stores: StoreFactory; type Screen: ScreenUseCase; type Run: Run<<Self::Stores as StoreFactory>::Store>; }
-impl<E: ScanEnv> ScanUseCaseImpl<E> { pub fn new(screen: E::Screen, run: E::Run, stores: E::Stores) -> Self; }   // decision 7, settled
+pub trait ScanEnv: Send + Sync { type Stores: StoreFactory; type Screen: ScreenUseCase; type Run: Run<<Self::Stores as StoreFactory>::Store>;
+                                 type Bind: Bind; }   // programs' binder: `open` binds the worker's programs once per language (M8)
+impl<E: ScanEnv> ScanUseCaseImpl<E> { pub fn new(screen: E::Screen, run: E::Run, stores: E::Stores, bind: E::Bind) -> Self; }   // decision 9, settled
 ```
 
 `Store` (and `S` in a value's type) is the worker's memory pool for tables (the `store` crate). It is fixed when the edge
@@ -83,11 +92,13 @@ stays a type, never a `dyn` object, so the hot path makes no indirect calls.
 
 1. **One file in, one answer out.** `scan` reads the file once and returns all its findings in one value. There is
    no callback per found row. What the cross-file phase needs goes to `CrossFileSink` during the same read.
-2. **Nothing is prepared per worker.** `open` only reads the shared prepared rules; it never compiles, binds or
-   copies them. It makes only the worker's own state (its store, from the injected factory, and its dictionary layer).
+2. **Set-up once per worker, never per file.** `open` binds the worker's programs, merges its reader plan, seeds its
+   dictionary and makes the request's host tables, once, as build 139's visit set-up does (M8); it compiles nothing.
+   `scan` binds nothing. [changed: REVIEW 29 Nov: J3: M8; was "Nothing is prepared per worker. `open` only reads the shared prepared rules; it never compiles, binds or copies them. It makes only the worker's own state (its store, from the injected factory, and its dictionary layer)."]
 3. **Each fact is filled at most once per file**, and only if a rule or the screen actually reads it.
 4. **Memory stays on its worker.** Tables are made in the worker's store, which `open` makes on that worker's thread
-   from the injected factory and `close` ends there; no call hands a store in or out (DI 28 Nov).
+   from the injected factory and `close` ends there; no call hands a store in or out (DI 28 Nov), not even to the caller:
+   what lint and project write goes in through store writers execute lends [changed: REVIEW 29 Nov: C2]
 5. **Nothing is optional.** Every input is always handed; a part a file does not need is simply not called.
 6. **It touches nothing outside.** No disk reads (the caller passes the file's bytes in), no cross-file state, no
    kept cache, no threads.
@@ -96,10 +107,10 @@ stays a type, never a `dyn` object, so the hot path makes no indirect calls.
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `execute` may depend on exactly 9 crates (`table`, `tree`, `symbols`, `relations`, `operators`, `programs`, `screen`, `language`, `corpus`); any other import fails to build. Thread-safety (`Send`/`Sync`) and the fixed pool type are checked too. | every build |
+| Rust compiler and `Cargo.toml` | `execute` may depend on exactly 10 crates (`table`, `tree`, `symbols`, `relations`, `operators`, `plan`, `programs`, `screen`, `language`, `corpus`) [changed: REVIEW 29 Nov: J3: was 9, without `plan`]; any other import fails to build. Thread-safety (`Send`/`Sync`) and the fixed pool type are checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-execute` and `nu-hex-execute` (inside: `inbound` → `application` → `domain`/`outbound`, never back); `layer-order` (application never imports inbound or edges). | pre-commit and CI |
-| Contract tests in the crate | (a) the language is asked once per file; (b) a fact is filled at most once per file, and never if unread; (c) `open` binds nothing. Plus the restated boundary tests from main (149 there) and the 22 scan scenarios from build 133. | `cargo test` |
+| Contract tests in the crate | (a) the language is asked once per file; (b) a fact is filled at most once per file, and never if unread; (c) `scan` binds nothing after `open` (M8); (d) `open` writes each request's host tables once. Plus 99 of main's 149 boundary tests restated here and 13 of build 133's scan scenarios [changed: REVIEW 29 Nov: J3: was "(c) `open` binds nothing. Plus the restated boundary tests from main (149 there) and the 22 scan scenarios from build 133"]. | `cargo test` |
 | The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md); instructions in this crate no more than 0.2% worse. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
@@ -141,6 +152,13 @@ stays a type, never a `dyn` object, so the hot path makes no indirect calls.
 13. Host rows carry text; lint must number it in the worker's dictionary as it builds the host tables. **Lend the dictionary
    mutably beside the store**, as build 139 does.
    Accepted 29 Nov (owner: sure.): the dictionary is lent mutably.
+   [changed: REVIEW 29 Nov: C2: still lent mutably, now by `open` to lint's `HostTables::fill`, beside a store writer; `ScratchParts` (which handed out the store) goes]
+
+### Open (REVIEW 29 Nov)
+
+14. A port execute calls (`HostTables`, `ProjectTables`) is lent the worker's dictionary and a store writer, as the
+   language's fill is; the pattern's rule says no method takes a dictionary as an argument. **Lend them, as build 139 writes
+   into the worker's run, and say so in the pattern.** Open (REVIEW 29 Nov).
 
 ## Callers to update
 
@@ -150,4 +168,6 @@ Applied 28 Nov (reconcile). project: `ProjectTables::file_tables` takes the file
 
 Applied 28 Nov (domain reconcile): `S: Tables` (was `TablePort<Writer: TableFill>`), `R: Run`; `src/domain/scanning/` is a concept with interface `Scanning` and its values out of `types/` (nu-hex 0.4.0).
 
-**Full detail for a builder:** `sheet.md` (771 lines) and `api.txt` (177 lines). You don't need them to decide.
+Applied 29 Nov (REVIEW, C2): lint implements `HostTables` per request and hands them in `ScanInputs.hosted` (no host table of its own, no `ScanFile.hosted`), decodes through `ScanScratch::symbols`; project implements `ProjectTables::file_tables` over lent fills and takes `CrossFileSink::rows` packed. Listed in review.md for the reconcile pass.
+
+**Full detail for a builder:** `sheet.md` (983 lines) and `api.txt` (225 lines). You don't need them to decide.

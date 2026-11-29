@@ -2,6 +2,8 @@
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): `Description` has callers again (screen's `class_of`, project's `needs_notes`, build 139's own), so decision 7's flag is settled.
 DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `Description::summary` and `Holds` go (describe's relation listing was their one reader), and each relation item's `summary()` constant with them. Sections below that name them are the record.
 
+**Owns.** The relation catalog: what each relation declares, down to the words and typed cells its rows are written in. [changed: REVIEW 29 Nov: H1]
+
 **What it does.** The catalog of tables: which relations exist (78 of them; LEAK 29 Nov: the two one language fills alone, `indent-region` and `mention`, are declared by that language), their columns, what each column holds,
 and how each relation's rows come about. Pure data and compile-time code; it runs nothing.
 
@@ -9,7 +11,7 @@ and how each relation's rows come about. Pure data and compile-time code; it run
 folder per relation, its only dependency `strum`. It also holds things that are not the catalog (cell layout words,
 notes buffers, tree words) only because it depended on nothing. The new crate keeps the catalog, sends the layout
 words to `table`, the notes words to `language` and the tree words to `tree` (28 Nov). Domain pattern (28 Nov): four
-concepts behind interfaces and one contract, each a directory (`catalog/`, `description/`, `terms/`, `cells/`, `row_writer/`).
+concepts behind interfaces and one contract, each a directory (`catalog/`, `description/`, `terms/`, `cells/`, `row_writer/`). Inside, one crate-private concept, `form/`, holds the catalog's form, keys and extent code, so no file passes 400 lines; no caller sees it. [changed: REVIEW 29 Nov: D4]
 
 ## The public API
 
@@ -31,21 +33,24 @@ pub trait Catalog {
     fn fact_form(&self, r: Relation) -> FactForm;   // NodeTable(NodeExtent) | Filled { key, size }
     fn is_key(&self, c: Column) -> ColumnKeyness;   // derived from what each item declares
     fn effective_extent(&self, e: NodeExtent, x: Expansions) -> NodeExtent;
+    fn tree_reading(&self, r: Relation) -> TreeReading;  // Nodes | Edges | Places | TokenLinks | Filled: what the engine reads from the tree itself
     // .. name, column_name, kinds, kind, key_columns, kind_column, relation_of, scope_of, number_of,
-    //    covers_own_tree_for, host_cell_kind (18 in all)
+    //    covers_own_tree_for, host_cell_kind (19 in all)
 }
 // Why this shape: ryoql, plan, programs and validate ask these, once per relation per load; each is a `match` that
 // inlines, a test hands in a two-relation fixture instead of the 80, and a second catalog could add a request's hosted
 // relations.
 // description/: what is said of a relation. DescriptionService.
 pub trait Description {
-    fn summary(&self, r: Relation) -> Holds;
     fn promise_of(&self, r: Relation) -> RelationPromise;          // Baseline | Optional(OptionalCapability)
     fn capability_relation(&self, c: OptionalCapability) -> Relation;
-    // .. folder_of, class_of, provenance_of, needs_notes, is_declaring, vocabulary_of, kind_name (10 in all)
+    // .. folder_of, class_of, provenance_of, needs_notes, is_declaring, vocabulary_of, kind_name (9 in all)
 }
-// Why this shape: describe and the SDK read the words, language and programs the promise, per request or at link; a
-// localised description could replace it with the same facts in other words.
+// Also here: the names a relation and its kinds are known by beyond the catalog (RelationName, LanguageName, KindWord,
+// KindVocabulary, HostedRelation, ..), which plan, programs, ryoql, validate, lint and the SDK name.
+// Why this shape: screen reads a relation's class, project whether it needs notes, language and programs the promise,
+// per request or at link; a localised description could replace it with the same facts in other words.
+// terms/: what a Symbol cell stands for. TermsService.
 pub trait Terms {
     fn symbol_meaning(&self, s: Symbol) -> SymbolMeaning;          // Name | Word(text) | Unknown(reason) | Unassigned
     fn term_symbol<T: Term>(&self, term: T) -> Symbol;
@@ -69,7 +74,7 @@ pub enum Value { .. }  pub struct FileId(pub u32);  pub struct NodeId(pub u64); 
 ### PORTS
 
 ```rust
-// terms/: what a Symbol cell stands for. TermsService.
+// terms/: the closed word sets implement it.
 pub trait Term: Copy { .. }                                        // handle: the closed word sets implement it
 // row_writer/: the contract a language's filler writes to; outbound/language implements it. No service.
 pub trait Rows<Row> { fn write(&mut self, row: Row); fn partial(..); fn partial_at(..); }   // handle
@@ -92,7 +97,7 @@ macro each_relation!; macro relation_row!; ..   // + per relation: a unit type, 
 // CatalogService, DescriptionService, TermsService, CellsService
 ```
 
-Private now: 29 items leave the public surface, among them those this page showed: `relation_row`. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
+Private now: 52 lines leave the public surface (the 20 name constants, three cell constants, five collection macros and the 78 declaration macros as one line, with their re-exports), among them `relation_row!`. [changed: REVIEW 29 Nov: J3: was "29 items"] Each is listed with its reason under NO LONGER PUBLIC in api.txt.
 
 Why this shape: every filler writes typed rows once per row, statically (`W: RowWriter`); a list sink is the test fixture
 and the contract's cases (`row_writer/fixtures/contract.rs`) hold every writer, the store's column writer included.
@@ -115,7 +120,7 @@ and the contract's cases (`row_writer/fixtures/contract.rs`) hold every writer, 
 | Rust compiler and `Cargo.toml` | `relations` may depend on exactly 2 crates (`table`, `tree`); any other import fails to build. The seal and the fixed item types are checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker: the `domain` spec (`domain-relations`, `contracts = ["row_writer"]`) | concept 0.2.0: each concept has `interface.rs` (one trait named for its directory, `kind-suffix` 0.2.0, `interface-shape` 0.2.0) and `service.rs` (`service-shape` 0.2.0: impls, one unit `<Dir>Service`, no `pub fn` outside an impl); `row_writer` has `fixtures/contract.rs` and no service; `domain-dependencies` (domain crates only); `no-hex-folders`; `root-declares` (lib.rs only `mod` and `pub use`); `io-at-boundary`; `orphan-rust-files`; `no-default-trait-methods`; `no-runtime-fixtures`; `hollow-artifacts`; collection and item 0.1.1 (`catalog-lists-every-item`). Plus `crate-relations` and the workspace rule `static-domain-interfaces` (no `dyn Catalog` anywhere). | pre-commit and CI |
-| Contract tests in the crate | 80 item tests (81 rows, `words` per relation); catalog 14 rows; relations 8; terms 8; answers 1, each in its concept's `service_test.rs`; the capability round trip, restored; the seal's compile-fail test, moved here; the `row_writer` contract cases; about 34 doctests. To add: `is_key` equals today's 13-column list, and a column only in `KEYS` is not a key. | the crate's tests |
+| Contract tests in the crate | 78 item tests (79 rows, `words` per relation); catalog 14 rows; relations 8; terms 8; answers 1, each in its concept's `service_test.rs`; the capability round trip, restored; the seal's compile-fail test, moved here; the `row_writer` contract cases; about 34 doctests. To add: `is_key` equals today's 13-column list, a column only in `KEYS` is not a key, and `tree_reading` names the six relations the engine reads from the tree. [changed: REVIEW 29 Nov: I3, J3] | the crate's tests |
 | The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md). | once, at the end of the build |
 
 ## Your decisions (my pick in bold)

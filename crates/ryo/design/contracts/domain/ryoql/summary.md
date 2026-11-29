@@ -15,85 +15,87 @@ with its own copy of the front door; that moves in here.
 ## The public API
 
 
-Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Four
+Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match. Three
 concepts, each a directory holding one interface and its service; `lib.rs` re-exports them flat.
+[changed: REVIEW 29 Nov: this page matched the listing of 28 Nov (with `describe`, `Syntax::grammar`, `QueryRequest.modules`, no
+`check_parsed`); it now matches api.txt after the review (review.md)]
 
 Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract this crate offers; PORTS the contract it needs or implements, with what an implementer must build; FACTORIES is not a contract, only the wiring an edge calls. Everything else is private (api.txt, NO LONGER PUBLIC, gives each reason).
 
 ### USE CASES
 
 ```rust
-// syntax/: RyoQL text to a written program.
-pub trait Syntax: Send + Sync {
-    fn grammar(&self) -> Grammar;
-    fn read(&self, text: QueryView<'_>) -> Result<WrittenProgram, SyntaxError>;
-    fn read_bundle(&self, query: &RyoQlQuery) -> Result<ParsedQueryBundle, SyntaxError>;
-    fn read_fragment(&self, id: &QuerySourceId, text: QueryView<'_>) -> Result<FragmentProgram, SyntaxError>;
-    fn read_root(&self, query: &RyoQlQuery) -> Result<WrittenProgram, SyntaxError>;
-}
 // parse/: the lint path's front end (handed to `programs`).
 pub trait Parse: Send + Sync {
-    /// Once per module catalog per round: one module that does not read refuses the whole catalog.
+    /// Once per module catalog per load: one module that does not read refuses the whole catalog.
     fn modules(&self, catalog: &QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment>;
     /// Once per load: every rule's text, answered in the order given.
     fn rules(&self, rules: &[&RuleText]) -> Vec<RuleProgram>;
 }
 // check/: the front checks; validate and `query run` call it.
 pub trait Check: Send + Sync {
-    /// Once per request: read, link and check the query; hand on everything read so nobody parses it again.
+    /// Once per request: read, link and check the query (its modules too); hand on everything read.
     fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError>;
+    /// The same, with the modules already parsed once per catalog: reads only the root.
+    fn check_parsed(&self, request: QueryRequest, modules: &ParsedModules) -> Result<CheckedQuery, CheckError>;
     /// At most once per request: where the query compares `kind` with a word, for an "unknown kind" refusal.
     fn locate(&self, query: &CheckedQuery, word: QueryView<'_>) -> Attribution;
 }
-// describe/: the grammar, for `query describe`.
-pub trait Describe { fn describe(&self) -> Result<DescribeReport, DescribeError>; }
 // What goes in and comes out.
-pub struct QueryRequest { text: RyoQlQuery, hosted: Vec<HostedRelation>, observations: .., modules: ParsedModules }
+pub struct QueryRequest { text: RyoQlQuery, hosted: Vec<HostedRelation>, observations: Vec<BoundObservationInput> }
 pub struct CheckedQuery { source, root, modules, linked, parameters, observations, hosted, reads, operators }
+pub struct PlanParameter { name: ParameterName, kind: ParameterType }      // plan makes each placeholder from `kind`
 pub enum RuleText { Written(QueryText), Missing }
 pub enum RuleProgram { Parsed(SharedProgram), Unread(UnreadQuery) }   // SharedProgram: the one parse, shared, behind a private field
+pub struct UnreadFragment { id, error }                                // prints "module {id}: {error}", as today
 pub enum Attribution { Located(QueryOrigin), Unlocated }
 // Values a user makes (the SDK re-exports them), each in its own value.rs with its checked construction.
 pub struct RyoQlQuery { .. }          // TryFrom<QueryText>, with_modules(QueryView, QueryView, &catalog), modules()
-pub struct QueryModuleCatalog { .. }  // try_new(..), content(), identity(), sources()
+pub struct QueryModuleCatalog { .. }  // try_new(..), content() (the benchmark tool asks it), Eq
+pub struct ParsedModules { .. }       // fragments(): plan's expansion reads the parsed modules
+pub struct QuerySourceId { .. }       // From<QueryView>, Display
 pub enum CheckError { Syntax{..}, UnknownRelation{..}, Type{..}, Invalid{..}, Located{..}, ObservationInputs{..} }
 impl From<CheckError> for RefusedQuery;   // plan's typed refusals come back as a CheckError and print the same way
-// Plus the RyoQL vocabulary moved in whole from `values` (program, syntax, tokens, bindings).
+// The written program, listed with every field: what plan's lowering and typing read.
+pub struct WrittenProgram { linked, imports, origins, fragment_contracts, step_origins, emit_origin, parameters, steps, observations, emit }
+pub struct FragmentProgram { imports, inputs, parameters, output, output_span, steps, result }
+pub struct LetStep { name: StepName, expression: Expression, span: QuerySpan }
+pub enum Expression { Select(Select), Call(Call) }   // and Select, Condition, Filter, Call, Argument, ArgumentValue, ... as in api.txt
+pub struct QueryOrigin { source_id, span, trace: QueryTrace }   // QueryTrace: the shared trace behind a private field
 ```
 
 ### PORTS
 
 ```rust
-// none
+// syntax/: RyoQL text to a written program. Needed by ParseService and CheckService; SyntaxService is its adapter,
+// a fixture the other (with syntax/fixtures/contract.rs, the cases every implementer runs).
+pub trait Syntax: Send + Sync {
+    fn read(&self, text: QueryView<'_>) -> Result<WrittenProgram, SyntaxError>;
+    fn read_bundle(&self, query: &RyoQlQuery) -> Result<ParsedQueryBundle, SyntaxError>;
+    fn read_fragment(&self, id: &QuerySourceId, text: QueryView<'_>) -> Result<FragmentProgram, SyntaxError>;
+    fn read_root(&self, query: &RyoQlQuery) -> Result<WrittenProgram, SyntaxError>;
+}
 ```
 
 ### FACTORIES (not a contract)
 
 ```rust
-// Why this shape: three services call it, once per text (rule, fragment, query), never per token; a test hands Check a
+// Why this shape: two services call it, once per text (rule, fragment, query), never per token; a test hands Check a
 // Syntax answering one canned program; a hand-written parser could replace winnow without a caller changing.
-pub struct SyntaxService<O: OperatorCatalog>;  // new(O): the winnow parsers, operator words through O (STUB 28 Nov)
-// Why this shape: programs' load is its one caller, per catalog and per load; a fixture answers rules from a map; a
-// parse reusing a session's parsed modules could replace it; Unread and Missing stand where an Option would.
-pub struct ParseService<S: Syntax>;           // new(S)
-// Why this shape: validate and the SDK's `query run`, once per query; a fixture answers a fixed CheckedQuery or
-// CheckError; an editor's incremental checker could replace it; Attribution stands where an Option would.
-pub struct CheckService<S: Syntax, C: ryo_relations::Catalog>;   // new(S, C): the catalog read through relations
-// Why this shape: inbound/describe and the grammar help, once per request; a fixture is a one-production grammar.
-pub struct DescribeService<S: Syntax>;        // new(S)
-// Added by the surface pass (bead .115): in api.txt, not shown on this page before.
-pub trait SyntaxEnv: Send + Sync {
-    type Operators: ryo_operators::OperatorCatalog + Send + Sync;
-}
-pub trait CheckEnv: Send + Sync {
-    type Syntax: Syntax;
-    type Catalog: ryo_relations::Catalog + Send + Sync;
-}
+pub struct SyntaxService<E>;      // new(E::Operators) where E: SyntaxEnv: the winnow parsers, operator words through operators' catalog
+pub trait SyntaxEnv: Send + Sync { type Operators: ryo_operators::OperatorCatalog + Send + Sync; }
+// Why this shape: programs' load is its one caller, per catalog and per load; a fixture answers rules from a map.
+pub struct ParseService<S>;       // new(S); impl<S: Syntax> Parse
+// Why this shape: validate and the SDK's `query run`, once per query; a fixture answers a fixed CheckedQuery or CheckError.
+pub struct CheckService<E>;       // new(E::Syntax, E::Catalog) where E: CheckEnv
+pub trait CheckEnv: Send + Sync { type Syntax: Syntax; type Catalog: ryo_relations::Catalog + Send + Sync; }
 ```
 
-Private now: 12 items leave the public surface, among them those this page showed: `DeclaredType`, `ParameterDeclaration`, `ParameterType`, `QueryModuleCatalog::content`, `QueryModuleCatalog::identity`, `QueryModuleCatalog::sources`, `QuerySourceId::text`, `TypeName`. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
+Private: the catalog's source view (`CatalogSource`) and `sources()`, read by `ParseService` alone; `QuerySourceId::text`;
+the parser's word views (`BareWord`, `QuerySpelling`). Dropped in the review: `identity` and `CatalogIdentity` (no reader left).
+Each is listed with its reason under NO LONGER PUBLIC in api.txt.
 
-No `dyn`, no `Arc`, no port, no factory: callers hold each interface as a type parameter, so it costs nothing.
+No `dyn`, no `Arc`, no factory function: callers hold each interface as a type parameter, so it costs nothing.
 
 ## The contract: what it promises
 
@@ -113,9 +115,9 @@ No `dyn`, no `Arc`, no port, no factory: callers hold each interface as a type p
 |---|---|---|
 | Rust compiler and `Cargo.toml` | `ryoql` may depend on exactly 3 crates (`table`, `relations`, `operators`): `internal-package-allowlist`, and the `domain` spec's `domain-dependencies` (domain crates only, dev-dependencies too). Today's edges to `plan`, `matching` and `language` fail to build. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. | every gate |
-| The `domain` spec (`idiomatic.arch/domain@0.1.0`, entry `domain-ryoql`) | Each of `syntax/`, `parse/`, `check/`, `describe/` is a concept (concept 0.2.0): `interface.rs` with one trait named for its directory and no `UseCase`/`Port` suffix (`kind-suffix` 0.2.0, `interface-shape` 0.2.0), `service.rs` holding only `impl <Interface> for <Dir>Service` (`service-shape` 0.2.0); values in `<value>/value.rs`. `no-hex-folders` (no inbound/outbound/use_cases/adapters), `root-declares` (lib.rs only `mod` and `pub use`), `io-at-boundary`, `orphan-rust-files`, `no-default-trait-methods`, `no-runtime-fixtures`, `hollow-artifacts`, and the module files hold `mod` lines only (`part-module`). | pre-commit and CI |
+| The `domain` spec (`idiomatic.arch/domain@0.1.0`, entry `domain-ryoql`) | Each of `syntax/`, `parse/`, `check/` is a concept (concept 0.2.0): `interface.rs` with one trait named for its directory and no `UseCase`/`Port` suffix (`kind-suffix` 0.2.0, `interface-shape` 0.2.0), `service.rs` holding only `impl <Interface> for <Dir>Service` (`service-shape` 0.2.0); values in `<value>/value.rs`. `no-hex-folders` (no inbound/outbound/use_cases/adapters), `root-declares` (lib.rs only `mod` and `pub use`), `io-at-boundary`, `orphan-rust-files`, `no-default-trait-methods`, `no-runtime-fixtures`, `hollow-artifacts`, and the module files hold `mod` lines only (`part-module`). | pre-commit and CI |
 | Workspace rules | `static-domain-interfaces` (no `dyn Syntax`, `dyn Check` ... anywhere in the workspace); `crate-ryoql`; `grammar-lists-every-parser` (the grammar names every parser); `relation-columns-by-name`. | pre-commit and CI |
-| Contract tests in the crate | Carried: syntax 3 tests (28 rows), describe 1 and its scenario, the front's harnesses. Restated against `check`: typecheck's refusal rows. New: a `Parse` contract (a bad module fails its catalog, order kept, an unread rule reported, a catalog read once per round); a `DeclaredType` row table (`set<>` refused with today's text); a `locate` row table; a seam test that `check` does not parse twice. | every test run |
+| Contract tests in the crate | Carried: syntax 3 tests (28 rows), the front's harnesses. Driven through fakes: `CheckService` with a fixture Syntax and Catalog, `ParseService` with a counting fixture Syntax; contracts for `Syntax`, `Parse` and `Check`. Restated against `check`: typecheck's refusal rows. New: a `Parse` contract (a bad module fails its catalog, order kept, an unread rule reported, a catalog read once per round); a `DeclaredType` row table (`set<>` refused with today's text); a `locate` row table; a seam test that `check` does not parse twice. | every test run |
 | The gate against build 139 | Same findings on all twelve workloads; validate's 31 contract rows, the span oracle's front and older-lowering classes and the 45 frozen `query run` answers byte-identical (the changes design-ryoql-lowering.md section 3 names excepted); no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md). | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
@@ -131,13 +133,36 @@ No `dyn`, no `Arc`, no port, no factory: callers hold each interface as a type p
    Accepted 29 Nov (owner: accept all picks for now): `read_root` is kept, and modules already parsed are a second call: `Check::check(QueryRequest)` parses the query's modules itself, `Check::check_parsed(QueryRequest, &ParsedModules)` reads only the root and takes the parsed modules; `QueryRequest` loses its `modules` field.
 5. Who owns a request's declared inputs. Settled in the review round: **`HostedRelation` is relations'; `BoundObservationInput` and `ObservationName` are this crate's**.
 
+### Open (REVIEW 29 Nov, for the owner)
+
+6. **File length.** The work order moves the tip's eight front modules (about 1,860 lines without tests) into one
+   `check/service.rs`, the winnow parser and the grammar's operation shapes (1,160 + 353 lines) into `syntax/service.rs`, two
+   constants files (376 + 291) into `syntax/constants.rs`, and the whole written vocabulary (about 750 lines) into
+   `syntax/types.rs`. Each is over the file-length rule (D4; the tip's 1,160-line parser is already over it, under a lock). The
+   pattern has no primitive for a concept's types or service larger than one file except a private sibling concept, which needs an
+   interface. **Pick: each tip module becomes a private sibling concept named for it (`binding/`, `checking/`, `expanding/`,
+   `linking/`, `remapping/`, `rooting/`, `validation/`, `observation_inputs/`; the parser's parts likewise), its `interface.rs` one
+   `pub(crate)` trait whose methods are the module's `pub(crate)` entry functions, its code moved verbatim into `service.rs`;
+   and the vocabulary split by the three tip modules it came from (`program`, `query_syntax`, `query_tokens`) as private
+   concepts re-exported flat, so no file is over the rule and no public item changes (only the module path in each api.txt line,
+   which listing-diff.py normalises).** Until you answer, the work order
+   builds to the files as drafted.
+7. **A2 for a domain interface.** The checklist asks one method per use case; `Parse` has two, `Check` three, as the code does
+   it and as you accepted (decision 4 made `check_parsed` a second call). Tastemaker's `use-case-methods` admits several methods
+   beside a `fixtures/contract.rs`, and V34 says the rule does not reach a domain crate. **Pick: keep both as they are, each
+   with its contract (`parse/fixtures/contract.rs`, `check/fixtures/contract.rs`, now drafted), and read A2 for domain crates
+   as use-case-methods reads it.**
+
 Settled by the design and no longer asked: the older lowering (deleted; its typed checks are plan's), where the validate
 report and kind check go (plan), `Parse` as its own concept, and who owns the request's inputs (applied).
 
 ## Callers to update
 
+Needed after the review (29 Nov; review.md, Needs other crates): programs refuses a catalog with `UnreadFragment`; plan reads the vocabulary now listed; tm-entries.md carries `lint-path-never-checks`.
+
+
 Applied 28 Nov (reconcile). validate: `UnknownKind.origin: Attribution`; sdk: re-exports `ryo::query::Attribution`.
 
-Applied 28 Nov (domain reconcile): `Check`, `Parse`, `Describe`, `Syntax` and `CheckService`, `ParseService`, `DescribeService`, `SyntaxService` in validate, describe, plan, programs, cli and sdk; `catalog::language()` replaced by relations' `CatalogService`; validate's `Deferred` route and row removed (`PlanError::Refused` answers `Refused`); the SDK's `query run` headings come from plan's `JudgedQuery`.
+Applied 28 Nov (domain reconcile): `Check`, `Parse`, `Syntax` and `CheckService`, `ParseService`, `SyntaxService` in validate, plan, programs, cli and sdk (describe since dropped); `catalog::language()` replaced by relations' `CatalogService`; validate's `Deferred` route and row removed (`PlanError::Refused` answers `Refused`); the SDK's `query run` headings come from plan's `JudgedQuery`.
 
 **Full detail for a builder:** `sheet.md` (section 5p for this pass) and `api.txt`. You don't need them to decide.

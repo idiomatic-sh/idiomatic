@@ -1,10 +1,11 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
 MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M1 answers are the store's packed answer rows (decision 5); M8, M12, M14 `open` binds the worker's programs, merges its reader plan, seeds its dictionary and prepares its screens, once per worker; M15 the screen runs twice with the fill between; M16 the screen reads a store-table copy; M18 clocks in every build. Each is stated in the sheet's decision (its MOVE line) and the listing.
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.150, REVIEW-CHECKLIST.md): C2: no method hands out the worker's store (`ScanScratch::store`, `parts`, `ScratchParts` go); `open` makes each request's host tables from `ScanInputs.hosted` (`HostTables`, build 139's `host` closure called in `visit`'s set-up, check_session.rs:957); `ProjectTables::file_tables` writes into fills `scan` lends; `scan` packs a crossing before `CrossFileSink::rows` (`S::Packed`). F4: the expected improvements are gate-outcome.md's for this crate (row 13 is not). M18: `cpu-time` is a normal dependency (clocks in every build). I1/I4: the DONE WHEN lines run as written.
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the scan calls the operators' `Profile::scope` per rule step (check_session.rs:1561) (api.txt `# DATAFLOW` CALLS line).
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-execute   (package idiomatic-sh-ryo-execute, library ryo_execute)
-1. MOVE (moves.tsv, 119 rows: 13 path-only, 6 signature, 58 rewritten, 8 restored-133, 34 left-behind)
+1. MOVE (moves.tsv, 119 rows: 13 path-only, 6 signature, 63 rewritten, 8 restored-133, 29 left-behind) [changed: REVIEW 29 Nov: I2: counted again; `bench_support.rs` (`thread_cpu`) is rewritten here (M18), was 58 rewritten, 34 left-behind]
    2a207464c  executor/src/check_session.rs:864-882, 883-906, 909-949, 1009-1653  -> src/inbound/use_cases/scan/{interface,use_case}.rs  signature/rewritten
               (`visit` becomes `ScanWorkers::open` once per worker and `ScanUseCase::scan` once per file)
    f0219b3b3  engine/src/inbound/use_cases/scan/{interface,use_case,errors,acceptance.feature,acceptance,use_case_test}.rs -> scan/ same names  restored-133
@@ -26,13 +27,13 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-execute   (package idiomat
                frontier.rs:186-555, project.rs, finish/session.rs:1-284                      application/project
                finish/{known,frame,emptyprop,fill_len,lazy_view}.rs                          domain/operators (Run::run)
                finish/answer.rs Words/Row/RestoredRows/decode                                outbound/store `AnswerRows` (M1, decision 5)
-2. BUILD TO api.txt (72 public lines: 53 USE CASES (with `FileRefusal::{InputWithheld, OverBudget}`, CONSIST 28 Nov), 10 PORTS, 9 FACTORIES; 0 listed private). The built crate's
+2. BUILD TO api.txt (73 public lines: 51 USE CASES (with `FileRefusal::{InputWithheld, OverBudget}`, CONSIST 28 Nov), 12 PORTS (`ProjectTables`, `CrossFileSink`, `HostTables`), 10 FACTORIES (`ScanEnv` with `Bind`); 0 listed private) [changed: REVIEW 29 Nov: C2, and programs' `Bind` (M8): was 72: 53, 10, 9]. `open` binds through `E::Bind` once per language of `ScanInputs.languages` (`BindLanguage::Claimed(linked)`) and once for unclaimed files (`BindLanguage::Unclaimed`), over `ScanInputs.rules`, interning into the worker's dictionary, and reads the worker's `BoundPrograms` (`reads`, `input`, `emit`, `crossings`, `plan`) wherever the sheet says `Programs::reads`/`input`/`emit`/`crossings`/`plan`. The built crate's
    generated listing must equal the three sections of api.txt with the tags removed.
 3. MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, screen, language, corpus (exactly these 10;
-   `plan` only for `StepCount`, `tree` only for the reused `FileTree` and `Locate`, the one locate code, CONSIST 28 Nov). Outside: rustc-hash; cpu-time only under the
-   feature bench-hooks. Dev: idiomatic-sh-ryo-table with features ["fixtures"]. Nothing else: no store, no project, no
+   `plan` only for `StepCount`, `tree` only for the reused `FileTree` and `Locate`, the one locate code, CONSIST 28 Nov). Outside: rustc-hash and cpu-time
+   (`ScanClocks`, taken in every build as build 139's `thread_cpu`, M18) [changed: REVIEW 29 Nov: I4: was "cpu-time only under the feature bench-hooks", which M18 withdrew; no `bench-hooks` feature]. Dev: idiomatic-sh-ryo-table with features ["fixtures"]. Nothing else: no store, no project, no
    scheduler, no cache, no ryoql, no rayon, no serde.
-4. TESTS (tests.tsv, 158 rows): 145 restated (101 of main's boundary suite by group through `scan`, 18 of main's
+4. TESTS (tests.tsv, 170 rows: 135 restated, 15 carried, 20 new [changed: REVIEW 29 Nov: I3: counted again; `scan_binds_nothing_after_open` replaces `open_binds_nothing` (M8), `open_makes_each_request_host_tables_once` replaces `parts_lends_store_and_layer_at_once` (C2), + `host_tables_contract`; the group counts below are the 28 Nov draft's]): 145 restated (101 of main's boundary suite by group through `scan`, 18 of main's
    execution use case, 10 of core's file analysis, 4 file-pass, 2 fact-lookup, 1 rendering; 3 tests and 6 scenarios of
    133's scan), 15 carried (5 provider-fault, 4 fill, 3 answer and row-keeping, 2 cell-namespace, and screen's
    `ScreenFile` contract run against `FileInputs`), 13 new (5 seam tests, 3 NOCOPY, 3 value tests, the
@@ -45,7 +46,7 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-execute   (package idiomat
    is application/project's; file analysis replay (outbound/cache), manifest
    (application/project); program/preparation and request_identity (domain/programs); 133's operator-meaning,
    keyed-fill, tree, field and work-allowance scenarios.
-5. PERF TO HOLD: rows 9, 12, 18, 20, 22, 24, 37, 38, 41, 49, 50, 51, 54 live and 8, 13 at risk (sheet section 7): no
+5. PERF TO HOLD: rows 6 (no admission here), 7, 9, 12, 18, 20, 22, 24, 37, 38, 39, 41, 49, 50, 51, 54 live and 8, 13 at risk [changed: REVIEW 29 Nov: F1: + 6, 7, 39, the live rows of perf-gains.tsv that name this crate] (sheet section 7): no
    lowering in `open` or `scan`, and binding, merging or screen preparation in `scan` (they are `open`'s, once per worker: M8, M14); one lend per file; one fill per relation per file;
    one frame per file; one `FileBuffers`, one seeded dictionary (M12), one set of prepared shapes per worker; answers one packed answer-rows value (M1) per rule, not one
    store table per rule. Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
@@ -55,9 +56,12 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-execute   (package idiomat
    beyond noise; G3 allocator calls no more than +0.5%; G4 0 test-only symbols in tm, vec, vec_ts, vec_rust. Decision 10.3
    (made): row 18 on dagster, peak no more than 1,510.0 MiB and retained answer bytes no more than 58,324,039. Findings
    identical on the twelve workloads.
-   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): no column copies (2,007,200 copied cells on dagster go; G1/G3);
-   the ten-worker wall cells below build 139 through one set of prepared shapes per worker borrowed from `&Programs` (row 13:
-   fastapi prep 1.637 -> 0.351 CPU-s, targets 0.276 / 0.842 / 1.090 / 1.668 s); no admission here (row 6's double admission goes).
+   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md, "The plan's improvements"): no column copies (119,471
+   `owned_column_into` calls and 2,007,200 copied cells on dagster go; shown in G1 on dagster and in G3); the three-driver join
+   loss, admission half only (row 6): this crate admits nothing, so it adds no admission cost; its cells (Python start-up) are
+   restored by lint and programs, none of its own. The ten-worker wall cells are held to the bar-cell floor: row 13's frozen set
+   is not this crate's item (gate-outcome.md names programs, symbols, screen, operators, lint, scheduler; `open` binds once per
+   worker as build 139 does, M8) [changed: REVIEW 29 Nov: F4: was "the ten-worker wall cells below build 139 through one set of prepared shapes per worker borrowed from `&Programs` (row 13: fastapi prep 1.637 -> 0.351 CPU-s, targets 0.276 / 0.842 / 1.090 / 1.668 s)"].
    The `ryo::node_counters` event keeps its target and its fields `runs`, `nodes` (lint sums `step_runs`, `nodes_made`).
 6. TASTEMAKER: crate-execute, nu-hex-execute, the internal-package-allowlist of execute's Cargo.toml (tm-entries.md
    section 2); fact-reads-through-lookup (section 3, trunk line 70); env-beside-struct (`ScanEnv` in
@@ -66,16 +70,16 @@ CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-execute   (package idiomat
    concept 0.2.1 (`domain/scanning`).
 7. DONE WHEN:
    cargo public-api -p idiomatic-sh-ryo-execute -sss > /tmp/ryo_execute.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_execute /tmp/ryo_execute.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
-   cargo tree -p idiomatic-sh-ryo-execute -e normal --depth 1 --prefix none | sort -u   lists exactly the 10 crates of 3 and rustc-hash
+   cargo tree -p idiomatic-sh-ryo-execute -e normal --depth 1 --prefix none | sort -u   lists the crate itself, exactly the 10 crates of 3, rustc-hash and cpu-time [changed: REVIEW 29 Nov: I4: + cpu-time (M18)]
    cargo test -p idiomatic-sh-ryo-execute   passes, no test ignored
-   cargo test -p idiomatic-sh-ryo-execute -- --list > /tmp/execute-tests.txt; tail -n +3 tests.tsv | cut -f3 | grep -v -E '^(Scenario|compile_fail)' | sed 's/.*:://' | sort -u | while read t; do grep -q "$t: test" /tmp/execute-tests.txt || echo "MISSING $t"; done   prints nothing
+   cargo test -p idiomatic-sh-ryo-execute -- --list > /tmp/execute-tests.txt; awk -F'\t' 'NR>2 && $4 ~ /(_test|_test\/[a-z_]+|\/tests\/[a-z_]+)\.rs$/ {print $3}' /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/application/execute/tests.tsv | sed 's/.*:://' | sort -u | while read t; do grep -q "$t: test" /tmp/execute-tests.txt || echo "MISSING $t"; done   prints nothing [changed: REVIEW 29 Nov: I4: tests.tsv by its absolute path, and only the rows that are Rust tests of this crate (destination `*_test.rs`, `*_test/*.rs`, `tests/*.rs`): the feature scenarios run through `acceptance.rs`, the contract cases of `fixtures/contract.rs` are run by their implementers, and the two check rows are not tests; was `tail -n +3 tests.tsv | cut -f3 | grep -v -E '^(Scenario|compile_fail)'`, which printed MISSING for those]
    cargo test -p idiomatic-sh-ryo-execute --test allocations --test crossings --test screen_file   passes
    cargo clippy -p idiomatic-sh-ryo-execute --all-targets --all-features -- -D warnings   exits 0
-   cargo build -p idiomatic-sh-ryo-execute --features bench-hooks   exits 0
+   cargo build -p idiomatic-sh-ryo-execute --release   exits 0 [changed: REVIEW 29 Nov: I4: the crate has no `bench-hooks` feature (M18: clocks in every build); was `cargo build -p idiomatic-sh-ryo-execute --features bench-hooks   exits 0`]
    (cd crates/ryo && tm check crates/application/idiomatic-sh-ryo-execute)   exits 0 with the tree-built tm
    git grep -n -E 'std::fs|std::thread|rayon|Rc<Table>|Vec<Vec<u64>>|Box<\[u64\]>' -- crates/ryo/crates/application/idiomatic-sh-ryo-execute/src   prints nothing
-   at the gate: PRICE_BY_CRATE=1 MECH_PROJECT=<p> python3 one-engine/scripts/price-root-split.py <tag>   shows ryo_execute:: within +0.2% for each of the five workloads of 5 (gate-nocopy.md G1)
-8. DO NOT: add a public item or change a line of api.txt; take a store, a factory or a dictionary as a method argument;
+   for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a `CRATE ryo_execute` line within +0.2% for each workload and no BREACH line (run by the integrator from the worktree, after gate-nocopy.md G1 step 1 traced this HEAD) [changed: REVIEW 29 Nov: I1, I4: a command with its values; was `at the gate: PRICE_BY_CRATE=1 MECH_PROJECT=<p> python3 one-engine/scripts/price-root-split.py <tag>   shows ryo_execute:: within +0.2% for each of the five workloads of 5 (gate-nocopy.md G1)`]
+8. DO NOT: add a public item or change a line of api.txt; take a store, a factory or a dictionary as an argument of a method this crate offers, or hand the store out of the scratch (the ports it calls are lent the worker's dictionary and a fill, as the language's `FactSource::fill` is) [changed: REVIEW 29 Nov: C2];
    name a concrete store type; put a `dyn` on a domain interface except `&mut dyn TableFill`; copy a cell out of the
    store; lower anything in `open` (it binds once per worker, M8); read the disk; spawn a thread; write project state outside
    `CrossFileSink`; remove a contract; carry the executor's own lint table.

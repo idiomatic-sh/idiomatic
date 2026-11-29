@@ -3,19 +3,22 @@
 # The drafted public interface of inbound/validate, one public item per line, grouped and sorted within each group.
 # Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
 # Quotes with @<rev>:<path>:<line> are in the sheet, sections 2, 3 and 5; this listing carries only the tag.
-# Owns: the verdict on one RyoQL query: valid against the linked languages, and what a valid one uses.
+# Owns: the verdict on one RyoQL query.  [changed: REVIEW 29 Nov: H1: was "the verdict on one RyoQL query: valid against the linked languages, and what a valid one uses" (two things joined by "and"); what the verdict holds is the report and the error below]
 # It composes ryoql's `Check` (check, locate) and plan's `Lower::judge`; it lowers nothing itself.
 # Types named from other sheets (never redefined here): ryo_ryoql::{Check, CheckedQuery, RyoQlQuery,
-# BoundObservationInput, RefusedQuery, Attribution} (adv: and, in the body only, CheckError, QuerySpan,
+# BoundObservationInput, RefusedQuery, Attribution, QueryRequest, CheckError, QueryView, RefusalMessage} [changed: REVIEW 29 Nov: J3: the four the PORTS and `UnknownKind` lines name added] (adv: and, in the body only, CheckError, QuerySpan,
 # QueryView); ryo_plan::{Lower, JudgedQuery, PlanError}; ryo_operators::{OperatorName, StepCount};
 # ryo_language::LanguagePort; ryo_relations::{HostedRelation, RelationName, KindVocabularies} (written as the ryoql,
 # plan and language listings write them; the relations sheet added them in the review round, B1).
 # No line names a table type, so the table spike does not gate this sheet. No layout word in any signature.
 # STATUS: drafted 28 Nov. Not reviewed, not agreed. Revised after review.md (28 Nov): the language port is handed in
 # again (review B, "Language port"), `Join` stays a written operator name (review B, "Join"), the SDK re-exports these
-# types instead of mirroring them (review B), `StepCount` is plan's at width u64 (B3).
-# COUNT: 6 public items plus 1 trait method and 3 error variants (and 3 trait impls). Main 7 (+1, 3 variants), tip 7
-# (+1, 3 variants, one never built); `StepCount` leaves for domain/plan (sheet section 5e).
+# types instead of mirroring them (review B), `StepCount` is one type at width u64 (B3), defined by domain/operators as `ryo_operators::StepCount(pub u64)` (plan's listing line 171 names it there) [changed: REVIEW 29 Nov: J3: was "plan's"].
+# COUNT: 11 public items (traits ValidateUseCase, CheckPort, JudgePort; structs ValidateRequest, ValidateReport,
+# ValidateUseCaseImpl, ValidatePorts; enum ValidateError; fns ValidateUseCaseImpl::new, factory::ryoql, factory::plan) plus
+# 4 trait methods, 3 error variants and 5 trait impls: 23 lines. Main 7 (+1, 3 variants), tip 7 (+1, 3 variants, one never
+# built); `StepCount` leaves values for domain/operators (sheet section 5e).  [changed: REVIEW 29 Nov: J3, A7: was "6 public
+# items plus 1 trait method and 3 error variants (and 3 trait impls)" and "leaves for domain/plan", stale since TM 28 Nov]
 # STATUS: Adversarial review (28 Nov): five blocking gaps fixed (Deferred-with-observations routed to `Refused`,
 # `Uncompilable` built through ryoql's `CheckError` without a table type, oracle and benchmarks restated under the
 # re-export, `C: Send + Sync` on the impl); lines it changed carry "adv" in their tag (adversarial-review.md).
@@ -52,7 +55,7 @@ pub trait ryo_validate::JudgePort: Send + Sync  [new: TM 28 Nov use-case-ports: 
 pub fn ryo_validate::JudgePort::judge(&self, &ryo_ryoql::CheckedQuery, &ryo_relations::KindVocabularies) -> Result<ryo_plan::JudgedQuery, ryo_plan::PlanError>  [changed: DOMAIN 28 Nov: was `-> Result<StepCount, PlanError>`; plan's `judge` answers `JudgedQuery` (steps and headings)]  [new: TM 28 Nov: `ryo_plan::Lower::judge`, passed through]
 
 # FACTORIES (not a contract)
-pub struct ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl  [changed: TM 28 Nov use-case-ports: was `ValidateUseCaseImpl<C: CheckUseCase, L: LowerUseCase, G: LanguagePort>`; changed: main's and the tip's `ValidateUseCaseImpl` held `Arc<dyn ..>` ports; now generic over the two use cases it composes and the language port it asks, so the types are fixed at compile time]
+pub struct ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl  [changed: TM 28 Nov use-case-ports: was `ValidateUseCaseImpl<C: CheckUseCase, L: LowerUseCase, G: LanguagePort>`; changed: main's and the tip's `ValidateUseCaseImpl` held `Arc<dyn ..>` ports; now generic over the two use cases it composes and the language port it asks, so the types are fixed at compile time]  [changed: REVIEW 29 Nov: J3: the generic form above is superseded by the TM 28 Nov tag: no type parameter; the struct holds `ValidatePorts`' three `Arc<dyn ..Port>`, each crossed once per query (PATTERN.md section 7 form C)]
 pub fn ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::new(ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts) -> Self  [changed: TM 28 Nov use-case-ports: was `new(C, L, G)`; changed: main `new(Arc<dyn QueryLanguagePort>, Arc<dyn LanguagePort>)`, tip `new(Arc<dyn TypecheckUseCase>, Arc<dyn LanguagePort>)`; ryoql's check and plan's lowering replace the typecheck, the language port stays (outbound/language's, asked `kind_vocabularies()` once per call; review B "Language port": a contract is not dropped for having one caller; decision 1)]
 impl core::fmt::Debug for ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl  [changed: TM 28 Nov use-case-ports: was `Debug for ValidateUseCaseImpl<C, L, G>`; main]
 impl ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase for ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl  [changed: DOMAIN 28 Nov: the `Deferred` route goes (ryoql has no `Checked`); a type refusal is `judge`'s `PlanError::Refused`, answered `Refused`; `steps` is `JudgedQuery.steps`]  [changed: TM 28 Nov use-case-ports: was `impl<C, L, G> ValidateUseCase for ValidateUseCaseImpl<C, L, G>`; changed: check, then (with observations) a `Deferred` check refused as `Refused`, then judge over the port's kind vocabularies, then the report from the checked query; see sheet 5c; adv: `C` bound Send + Sync for the trait's supertraits (ryoql lists `Check` without them), the Deferred branch added]

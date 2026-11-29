@@ -1,8 +1,10 @@
 # project: one page
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.151; review.md): the page now matches api.txt (host tables are packed, the crate imports 11 crates with `tree`, 36 boundary tests); the code moves into seven small internal parts so no file passes 400 lines; one new decision (11: where the project population's cells live). No public line changed.
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): this crate calls relations' `Description` (`needs_notes`) and the operators' `Profile` ledger (around the population and the cross-file run), as build 139's executor did; named on the listing's CALLS line.
 
-**What it does.** Runs the rules that look across files. It holds what each file hands over, reads the project's own
-facts (its manifests and layout) once, and runs the cross-file rules once, after the last file.
+**What it does.** It owns the cross-file phase of a lint call: the rules that look across files. It holds what each file
+hands over until its last reader. It reads the project's own facts (its manifests and layout) once per project. It runs
+the cross-file rules once, after the last file, for every request of the call.
 
 **Where that code is today.** Spread through the executor: the hand-over (`frontier.rs`), the project read
 (`project.rs`), the joined input (`finish/population.rs`), the cross-file evaluation (`finish/session.rs` and its
@@ -49,7 +51,7 @@ pub struct ProjectInputs<'a> { inventory: &'a [FilePath], observe: &'a (dyn File
 pub struct CrossFileRun<'r, S> { programs: &'r Programs, requests: &'r [CrossFileRequest<'r, S>],
                                  budget: &'r (dyn Fn(RuleOrdinal) -> BudgetCheck + Sync) }   // Fits | Exceeds
 pub struct CrossFileRequest<'r, S> { project: RequestProject<'r>, rules: &'r [RuleOrdinal],
-                                     files: &'r [RequestFile<'r>], hosted: &'r [S::Table] }
+                                     files: &'r [RequestFile<'r>], hosted: &'r [S::Packed] }   // REVIEW 29 Nov: packed, as api.txt (was S::Table)
 pub enum RequestProject<'r> { Read(&'r ProjectPopulation<'r>), NotRead }
 pub enum RequestFile<'r> { Read { file: FileId, version: &'r FileVersion }, Unread(FileId) }
 // What comes out, once per run.
@@ -91,10 +93,10 @@ impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) 
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `project` may depend on exactly 10 crates (`table`, `symbols`, `relations`, `operators`, `plan`, `programs`, `execute`, `language`, `scheduler`, `corpus`); any other import fails to build. Thread-safety (`Send`/`Sync`) and the packed hand-over are checked too. | every build |
+| Rust compiler and `Cargo.toml` | `cross_file` may depend on exactly 11 crates (`table`, `tree`, `symbols`, `relations`, `operators`, `plan`, `programs`, `execute`, `language`, `scheduler`, `corpus`); any other import fails to build. Thread-safety (`Send`/`Sync`) and the packed hand-over are checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-project` and `nu-hex-project` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
-| Contract tests in the crate | Restated from main: 35 boundary tests, the hand-over release cases (8 + 3 rows), withheld-input refusals (3 rows), the cross-file service tests (11) and budget tests (3), 8 compile-fail checks. Carried from the tip: 3 tests (release after last reader; a file's slice equals what `run` reads; the per-file route). One acceptance feature (1 test, 2 scenarios). Still to write: a shared contract test with planted bugs, and a peak-memory test. | `cargo test` |
+| Contract tests in the crate | Restated from main: 36 boundary tests, the hand-over release cases (8 + 3 rows), withheld-input refusals (3 rows), the cross-file service tests (11) and budget tests (3), 8 compile-fail checks. Carried from the tip: 3 tests (release after last reader; a file's slice equals what `run` reads; the per-file route). One acceptance feature (1 test, 2 scenarios). Still to write: a shared contract test with planted bugs, a peak-memory test, and allocation and crossing tests of `receive`, `cross_file` and `file_tables`. | `cargo test` |
 | The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md); the cross-file memory gains (peak 9,488 → 1,874 MiB; dagster 1,245 → 477 MiB) kept. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
@@ -108,7 +110,7 @@ impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) 
    Accepted 29 Nov (owner: accept all picks for now): a carried table crosses workers as a finished table frozen read-only, read by any worker with no copy; no spill adapter is built.
    [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): a carried table leaves the worker as build 139 carries it: `Tables::pack` is `World::carry` (`frontier.rs:304-405`), once per file per crossing at `CrossFileSink::rows`, into `S::Packed`, the tip's `population::Block`; the coordinator re-numbers each worker's blocks once (`Tables::renumber`, the tip's `CarriedBlock::receive`; `World::receive`, `frontier.rs:498-555`), and cross-file kernels read the joined blocks in place (`Population`); no `lend`. A frozen read-only table any worker reads is a later perf iteration. The pick above is withdrawn.]
 3. Carried rows are never kept between runs; on an unchanged rerun the last cross-file answers are replayed and this
-   phase is not entered. **Yes, as reworded.** Measured at the gate (decision 5).
+   phase is not entered. **Yes, as reworded.** Measured at the gate (decision 6).
 4. The disk lookups for the project (today's `Environment`, `Authority`) **move to the corpus crate**, offered as the
    language's `FileProject`; this crate and execute see only that.
    Accepted 29 Nov (owner: accept all picks for now): the project's disk lookups (`Environment`, `Authority`) move to the corpus crate, offered as the language's `FileProject`.
@@ -128,12 +130,19 @@ impl ProjectPopulationUseCaseImpl { pub fn new(language: Arc<dyn LanguagePort>) 
 10. Files a cross-file rule could not read were reported once per call. **Per request**, so each report says its own.
    Accepted 29 Nov (owner: sure.): per request.
 
+### Open
+
+11. Where the project's own facts are kept between files. Today they sit in a plain list per file, outside the memory pool
+   for tables, which the "hot data stays in the store" rule refuses. **Keep them in the pool**, packed once per file, so
+   each file's share is read from there (this changes four public lines here and the callers in lint, the SDK and the
+   command line). The other way: keep today's plain list and exempt this one folder from the rule.
+
 ## Callers to update
 
 Applied 28 Nov (DI, bead .114): lint calls `receive(handover, &mut scratch)` and `cross_file(run, handovers)` (no store, no opener); execute's `ProjectTables::file_tables` hands the worker's `ScanScratch`; the SDK and the command line pass a clone of their `Stores` to `CrossFileUseCaseImpl::new`.
 
-Applied 28 Nov (reconcile). lint steps 6-7: `Handover::file()` handed to `scan` as its `CrossFileSink`, then `receive(handover, store, words)`; `CrossFileRequest` with `RequestProject`/`RequestFile`; `observe` always given. corpus 5b: the bridge over every request's corpus value is its `FileProject` (no memo-less second one). execute sheet: `CrossFileSink`/`FileHandover` throughout. screen: `CrossFileSink::none` (already).
+Applied 28 Nov (reconcile). lint steps 6-7: `Handover::file()` handed to `scan` as its `CrossFileSink`, then `receive(handover, &mut scratch)` (DI 28 Nov; was `receive(handover, store, words)`); `CrossFileRequest` with `RequestProject`/`RequestFile`; `observe` always given. corpus 5b: the bridge over every request's corpus value is its `FileProject` (no memo-less second one). execute sheet: `CrossFileSink`/`FileHandover` throughout. screen: `CrossFileSink::none` (already).
 
 Applied 28 Nov (domain reconcile): `S: Tables`, `&impl Lookup`, `Run::run`; concepts `population/` (`Population`) and `carry/` (`Carry`, was `handover/`) under nu-hex 0.4.0.
 
-**Full detail for a builder:** `sheet.md` (720 lines) and `api.txt` (140 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` (about 890 lines) and `api.txt` (about 190 lines). You don't need them to decide.

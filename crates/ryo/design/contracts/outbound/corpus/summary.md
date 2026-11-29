@@ -1,5 +1,6 @@
 # corpus: one page
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; the Tastemaker finding `plugin-schemas` on `path_globs/schemas.rs`): the path globs (`PathGlobsUseCase`, `Glob`, `PathGlobs`, `PathGlobsError`, `globset()`, the globs fake and contract) move whole to lint, whose `PathGlobsPort` they answer; this crate keeps the files. Sections below that name them are the record; the promise is lint's (its promise 7).
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.155; review.md): the contract cases now sit beside the use case, the public lines are 47 use-case lines and 5 factory lines (no port), the disk-call tests are the disk adapter's, and the syscall gate runs on the linter benchmarks against build 139. Decision 7 is new.
 
 **What it does.** Owns the files a request covers, as the disk or the caller has them: lists them, reads one, says
 whether a path is there. (Picking which of them a rule's path globs name is lint's, DATAFLOW 29 Nov.)
@@ -32,12 +33,13 @@ pub trait CorpusUseCase: Send + Sync {
     /// Once per run, for the kept store: every path `observe_entry` asked the disk about.
     fn observed(&self, into: &mut Vec<EntryObservation>);
 }
+// The cases every implementation runs, beside the use case (fixtures feature): check(&impl CorpusUseCase).
 // Path globs: moved to lint with its `PathGlobsPort` (DATAFLOW 29 Nov).
 // What goes in and comes out.
 pub enum CorpusListing { Walked, Listed(Vec<FilePath>) }
 pub enum CorpusEntry { Listed(FilePath), Stamped(StampedEntry) }   // a listed path nothing looked at, or one with a stamp
 pub struct StampedEntry { path: FilePath, stamp: Stamp }
-pub struct FileVersion { bytes: FileBytes, stamp: Stamp }   // FileBytes: shared behind a private field, bytes() -> ByteSlice
+pub struct FileVersion { bytes: FileBytes, stamp: Stamp }   // FileBytes: shared behind a private field, bytes() -> ByteSlice, Clone shares
 pub struct Stamp { origin: FileOrigin, size: FileSize, executable: ExecutablePermission }
 pub enum FileOrigin { Disk { identity: FileIdentity, modified, changed }, Given }   // given as text: no inode, no dates
 pub enum PathStat { Found(StampedEntry), Missing }
@@ -47,8 +49,7 @@ pub enum CorpusError { Missing { path, reason }, Unreadable { .. }, Unstable { .
 ### PORTS
 
 ```rust
-// The types other crates' signatures name (full form in api.txt):
-// check
+// None: corpus uses no port. Lint declares the port it calls (`ryo_lint::CorpusPort`) and adapts it to `CorpusUseCase`.
 ```
 
 ### FACTORIES (not a contract)
@@ -58,6 +59,8 @@ pub enum CorpusError { Missing { path, reason }, Unreadable { .. }, Unstable { .
 // The factories, at ryo_corpus::outbound::corpus::factory; only an edge calls them (`globset()` is lint's now, DATAFLOW 29 Nov).
 pub fn ignore(root: RootPath, beside: Vec<CorpusFile>, skipped: SkippedDirectories) -> impl CorpusUseCase;
 pub fn memory(files: Vec<CorpusFile>, inventory: GivenProjectInventory) -> impl CorpusUseCase;
+pub struct CorpusFile { executable, path, bytes: FileBytes }   pub struct SkippedDirectories(..);
+pub struct CorpusFake;   // fixtures feature: a fake corpus for other crates' tests
 ```
 
 ## The contract: what it promises
@@ -76,11 +79,11 @@ pub fn memory(files: Vec<CorpusFile>, inventory: GivenProjectInventory) -> impl 
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `corpus` may depend on exactly 1 crate (`language`, for the file-path words); any other import fails to build. `Send`/`Sync` on both traits is checked too. | every build |
+| Rust compiler and `Cargo.toml` | `corpus` may depend on exactly 1 crate (`language`, for the file-path words); any other import fails to build. `Send`/`Sync` on the use case is checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-corpus` and `nu-hex-corpus` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
-| Contract tests in the crate | Carried: the port contract (5 rows, run by both adapters), the disk adapter (17 rows). Restored from main: the memory adapter (11 rows), the corpus fake (2 tests, the only test of `Unstable`). (The globs contract, its adapter's tests and the globs fake are lint's now, DATAFLOW 29 Nov.) To write: a listed inventory makes no syscall; a file is read once per identity; `observe_entry` asks the disk once per path. | `cargo test` |
-| The gate against build 139 | Same findings; stat-family calls on the Tastemaker check at or below 57,985 on one worker and on many; no worse CPU or peak memory on the Ruff, Oxlint and Clippy linter benchmarks and the Tastemaker one-worker cell. | once, at the end of the build |
+| Contract tests in the crate | Carried: the contract (5 rows, run by both adapters and the fake), the disk adapter (17 rows). Restored from main: the memory adapter (11 rows), the corpus fake (2 tests, the only test of `Unstable`). (The globs contract, its adapter's tests and the globs fake are lint's now, DATAFLOW 29 Nov.) To write, in the disk adapter's tests with a test-only count of its disk calls: a listed inventory makes no syscall; `observe_entry` asks the disk once per path; one `fstat` per read; one identity per path under two corpus values. Reading a shared file once per identity is execute's test, where the grouping lives. | `cargo test` |
+| The gate against build 139 | Same findings; stat-family calls on the fastapi, hono and ripgrep linter runs no more than build 139's in the same run (the Tastemaker check runs Tastemaker's pinned old Ryo, so it cannot show this crate); no worse CPU or peak memory on the Ruff, Oxlint and Clippy linter benchmarks; the Tastemaker one-worker cell held to its floor. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
 
@@ -103,8 +106,15 @@ pub fn memory(files: Vec<CorpusFile>, inventory: GivenProjectInventory) -> impl 
    root per call**: requests over one root share reads and disk lookups, as today.
    Accepted 29 Nov (owner: accept all picks for now): one corpus value per root per call, the listing passed to `inventory`.
 
+### Open (REVIEW 29 Nov)
+
+7. One use case with five calls, or five use cases of one call each? The review checklist says one call per use case;
+   Tastemaker allows several when the use case's contract cases sit beside it, as they now do. The five calls share one
+   memo and one value per root per call, as build 139's one `Environment` does. **My pick: keep one use case with its
+   contract beside it**; five would need four more traits and a way to share the value that no caller asks for.
+
 ## Callers to update
 
 Applied 28 Nov (reconcile). lint step 5: identity from `Stamp.origin`'s `FileOrigin::Disk` (a `Given` file never grouped); cache 11: any stamp rule reads both times under `FileOrigin::Disk` only, a stat answers `PathStat::Found(StampedEntry)`. At the build: the kept store's validity check matches `StampedEntry` (no cache sheet line stats).
 
-**Full detail for a builder:** `sheet.md` (597 lines) and `api.txt` (123 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` (about 680 lines) and `api.txt` (about 150 lines; 52 public lines). You don't need them to decide.

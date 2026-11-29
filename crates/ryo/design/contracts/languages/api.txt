@@ -45,11 +45,14 @@ pub fn ryo_html::linked() -> ryo_language::LanguageConnection  [changed: as css]
 pub fn ryo_json::linked() -> ryo_language::LanguageConnection  [changed: as css]
 pub fn ryo_markdown::linked() -> ryo_language::LanguageConnection  [changed: as css]
 pub fn ryo_python::linked() -> ryo_language::LanguageConnection  [changed: as css]
-pub fn ryo_python::linked_with_settings(ryo_python::settings::PythonParserSettings) -> ryo_language::LanguageConnection  [changed: was `-> ryo::languages::Language`; the Ruff benchmark sets the target version through it]
+pub fn ryo_python::linked_with_settings(ryo_python::settings::parser_settings::value::PythonParserSettings) -> ryo_language::LanguageConnection  [changed: was `-> ryo::languages::Language`; the Ruff benchmark sets the target version through it]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
 pub mod ryo_python::settings  [main]
-pub struct ryo_python::settings::PythonParserSettings  [main]
-pub fn ryo_python::settings::PythonParserSettings::new(ryo_python::settings::PythonTargetVersion) -> Self  [main]
-pub enum ryo_python::settings::PythonTargetVersion  [main]
+pub mod ryo_python::settings::parser_settings  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
+pub mod ryo_python::settings::parser_settings::value  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
+pub struct ryo_python::settings::parser_settings::value::PythonParserSettings  [main]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
+pub fn ryo_python::settings::parser_settings::value::PythonParserSettings::new(ryo_python::settings::types::PythonTargetVersion) -> Self  [main]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
+pub mod ryo_python::settings::types  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
+pub enum ryo_python::settings::types::PythonTargetVersion  [main]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
     Py37
     Py38
     Py39
@@ -81,7 +84,7 @@ pub fn ryo_markdown::fixtures::walk() -> impl ryo_language::inbound::use_cases::
 pub mod ryo_python::fixtures  [main]
 pub fn ryo_python::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
 pub fn ryo_python::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]
-pub fn ryo_python::fixtures::walk_with_settings(ryo_python::settings::PythonParserSettings) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was the crate-root `walk_with_settings`]
+pub fn ryo_python::fixtures::walk_with_settings(ryo_python::settings::parser_settings::value::PythonParserSettings) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was the crate-root `walk_with_settings`]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
 pub mod ryo_rust::fixtures  [main]
 pub fn ryo_rust::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
 pub fn ryo_rust::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]
@@ -91,11 +94,13 @@ pub fn ryo_toml::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk
 pub mod ryo_typescript::fixtures  [main]
 pub fn ryo_typescript::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
 pub fn ryo_typescript::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]
+pub mod ryo_python::fixtures::contracts  [main]  [changed: REVIEW 29 Nov: A7: the module of the five manifest fixtures below, public at main and the tip (`pub mod contracts;`, fixtures.rs), was missing from the listing]
 pub fn ryo_python::fixtures::contracts::pep621() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: `impl languages::Project` is the language contract's trait, named directly]
 pub fn ryo_python::fixtures::contracts::pip() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: as pep621]
 pub fn ryo_python::fixtures::contracts::pipenv() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: as pep621]
 pub fn ryo_python::fixtures::contracts::poetry() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: as pep621]
 pub fn ryo_python::fixtures::contracts::uv() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: as pep621]
+pub mod ryo_rust::fixtures::contracts  [main]  [changed: REVIEW 29 Nov: A7: the module of `project()`, public at main and the tip, was missing from the listing]
 pub fn ryo_rust::fixtures::contracts::project() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: `impl languages::Project` named directly]
 
 # DATAFLOW 29 Nov (D13): each language crate IMPLEMENTS, privately: `ryo_language::IdentifierTest`, `ryo_language::FillItem`, `ryo_language::KeyedFillItem`,
@@ -109,7 +114,11 @@ pub fn ryo_rust::fixtures::contracts::project() -> impl ryo_language::inbound::u
 
 # NO LONGER PUBLIC
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
-pub fn ryo_python::settings::PythonParserSettings::target_version(self) -> ryo_python::settings::PythonTargetVersion  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it  [main]
+pub fn ryo_python::settings::parser_settings::value::PythonParserSettings::target_version(self) -> ryo_python::settings::types::PythonTargetVersion  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it  [main]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
+pub mod ryo_python::fixtures::configuration  -- SURFACE private: a module of private items only  [main]  [changed: REVIEW 29 Nov: A5: the module was public (`pub mod configuration;`, fixtures.rs) and unlisted; its one item is private]
+pub mod ryo_python::fixtures::grown  -- SURFACE private: a module of private items only  [perf]  [changed: REVIEW 29 Nov: A5: public at the tip and unlisted; every item in it is private]
+pub mod ryo_python::fixtures::table_laws  -- SURFACE private: a module of private items only  [perf]  [changed: REVIEW 29 Nov: A5: public at the tip and unlisted; `broken_laws` is pub(crate) (below)]
+pub mod ryo_python::fixtures::walking  -- SURFACE private: a module of private items only  [perf]  [changed: REVIEW 29 Nov: A5: public at the tip and unlisted; every item in it is private]
 pub fn ryo_python::fixtures::configuration::select(ryo_language::contract::FixtureText<'_>) -> Result<ryo_language::contract::ConfiguredFixture, ryo_language::contract::FixtureRefusal>  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: TM 28 Nov no-bare-text (fixtures: owner, no exemption): was `select(&str) -> Result<_, String>`; changed: OWNER 28 Nov no Option: was `-> Result<Option<ConfiguredFixture>, String>`, `None` when the fixture declares no target-version; that case is the language's default settings (`Latest`, what `linked()` builds), so it answers `linked_with_settings(PythonParserSettings::default())` and every fixture gets a language; ConfiguredFixture is the conformance kit's, moved from the SDK]
 pub const ryo_python::fixtures::grown::SHAPES: [ryo_python::fixtures::grown::GrownShape; 5]  -- SURFACE private: an inner constant: no public signature names it  [perf]
 pub enum ryo_python::fixtures::grown::GrownShape  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]

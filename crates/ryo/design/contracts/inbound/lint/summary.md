@@ -1,8 +1,10 @@
 # lint: one page
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.157, REVIEW-CHECKLIST.md; review.md beside the sheet): `query run`'s call is its own use case, `RowsUseCase::rows(request)`, with the memory port given when it is built (A2, C1, C3); promises 2 and 5 now say what build 139 does and the listing keeps (screens per worker job, M14; the thread-local session on the owner thread, M19); the crate count is 15. Lines changed end `[changed: REVIEW 29 Nov: ..]`.
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132): the path globs move here whole from corpus (the Tastemaker finding `plugin-schemas`: their `schemas.rs` must stand at a port, and the port, `PathGlobsPort`, is lint's): `Glob`, `GlobSchema`, `PathGlobs`, `PathGlobsError`, `ListedNumber`, the `TryFrom<GlobSchema> for Glob` in `src/outbound/path_globs/schemas.rs`, the globset adapter behind `factory::globset()`; build 139's `PathFilter` unchanged (promise 7). Lint also calls the operators' `Profile` (`flush` once per round, as build 139's session did).
 
 **What it does.** Takes a list of lint requests (rules plus the files to check), runs them all as one job, and hands
-back one report, or one refusal, per request, in the order they were asked.
+back one report, or one refusal, per request, in the order they were asked. The same run answers `query run` as one
+finished table (`rows`). [changed: REVIEW 29 Nov: A2]
 
 **Where that code is today.** Inside the SDK, not in a crate of its own: the SDK's lint folder is 2,523 lines, most of
 it one 911-line file that keeps a hidden session per linter in a thread-local map and drives the executor directly.
@@ -18,12 +20,16 @@ Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY c
 ### USE CASES
 
 ```rust
-// What the crate offers, at ryo_lint::inbound::use_cases::lint::interface (TM 28 Nov). The SDK's `Linter` and `query run` call it.
+// What the crate offers, at ryo_lint::inbound::use_cases::{lint, rows}::interface (TM 28 Nov). The SDK's `Linter` calls `lint`;
+// the SDK's `query::run` and the command line's `query run` call `rows`. REVIEW 29 Nov (A2, C1, C3): one method each; the
+// memory budget is given when the rows use case is built, not per call.
 pub trait LintUseCase: Send + Sync {
     /// Once per call: many requests in, one result per request out, in request order.
     fn lint(&self, requests: Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>;
+}
+pub trait RowsUseCase: Send + Sync {
     /// Once per `query run`: run the queries over a folder and answer the finished table, held to a memory budget.
-    fn rows(&self, request: RunRequest, memory: &dyn MemoryPort) -> Result<RunReport, LintError>;
+    fn rows(&self, request: RunRequest) -> Result<RunReport, LintError>;
 }
 // What goes in.
 pub struct LintRequest { source_language, root, rules: BTreeMap<RuleId, Rule>, files, hosted, corpus: Corpus, .. }
@@ -40,7 +46,7 @@ pub enum LintError { Unrunnable { id, reason }, MissingParameter { id }, Rule { 
 ### PORTS
 
 ```rust
-// What it must be handed for `rows`: how much memory there is (its own port; `outbound::memory::factory::sysinfo` is the real one).
+// What the rows use case is built with: how much memory there is (its own port; `outbound::memory::factory::sysinfo` is the real one).
 pub trait MemoryPort: Send + Sync {
     fn budget(&self) -> Result<MemoryBytes, MemoryError>;
     fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError>;
@@ -81,6 +87,8 @@ pub trait LintEnv: Send + Sync { type Scan: ScanUseCase; type Receive: ReceiveUs
 pub struct LintPorts<E: LintEnv> { languages, load, screens, population, scan: E::Scan, receive: E::Receive,
                                    cross_file: E::CrossFile, disk_corpus, given_corpus, globs, cache, scheduler, workers }
 impl<E: LintEnv> LintUseCaseImpl<E> { pub fn new(ports: LintPorts<E>) -> Self; }   // decision 7, settled
+pub struct RowsPorts<E: LintEnv> { lint: LintPorts<E>, memory: Arc<dyn MemoryPort> }   // REVIEW 29 Nov: A2, C1
+impl<E: LintEnv> RowsUseCaseImpl<E> { pub fn new(ports: RowsPorts<E>) -> Self; }
 pub fn print_measurement();   // benchmark builds only: prints the `CHECK_SESSION live` line
 // Added by the surface pass (bead .115): in api.txt, not shown on this page before.
 pub fn memory::factory::sysinfo(MemoryBudget) -> impl MemoryPort;
@@ -91,22 +99,25 @@ pub fn cache::factory::cache<C: ryo_cache::CacheUseCase + 'static>(C) -> impl Ca
 pub fn path_globs::factory::globset() -> impl PathGlobsPort;   // DATAFLOW 29 Nov: the globset adapter itself, moved from corpus
 ```
 
-The per-file parts are type parameters fixed at build time (no indirect call per cell); edges hold one `Box<dyn LintUseCase>`.
+The per-file parts are type parameters fixed at build time (no indirect call per cell); edges hold one `Box<dyn LintUseCase>` or `Box<dyn RowsUseCase>`.
 
 ## The contract: what it promises
 
 1. **N requests in, N results out, in order.** A refused request gets its own error; the others still answer.
-2. **One preparation per call.** Every request's rules become one load, screens are prepared once per language, and
-   the files are spread over the workers once, however many requests there are.
+2. **One preparation per call.** Every request's rules become one load and the files are spread over the workers
+   once, however many requests there are; each worker prepares the screens once per language, as build 139 does.
+   [changed: REVIEW 29 Nov: J3, M14: was "screens are prepared once per language"]
 3. **The cache is asked first.** A request whose files and rules are all kept is answered without loading or running
    anything; whatever the cache should keep is on disk before `lint` returns.
 4. **Each file is read once per call, inside its worker**, and no bytes are held between steps: memory follows the
    files being worked on, not the workspace. What crosses files goes to `project` during that one read. Each worker's
    store is opened by the scan use case from its injected factory (`scan.open(inputs, share)`, the share being the
    job's active workers); lint never holds or passes a store.
-5. **No hidden shared state.** No thread-local session, no "run on the owner thread"; two callers on one linter run
-   side by side, and a call made from inside another scheduler job does not deadlock.
-6. **Rules in `rows` are numbered by their query's place, from 1**, so an edge can find and word a refused rule.
+5. **What one call keeps for the next is lint's own.** The last prepared rules, screens and glob matchers sit in a
+   thread-local session reached on the worker pool's owner thread, as build 139 does; nothing of it is public, and a call
+   made from inside another scheduler job does not deadlock. [changed: REVIEW 29 Nov: J3, M19: was "No thread-local
+   session, no run on the owner thread; two callers on one linter run side by side", which MOVE 29 Nov withdrew]
+6. **Rules in `rows` and in every request are numbered by their query's place, from 1**, so an edge can find and word a refused rule.
 7. **One path-glob implementation**, with the fast literal and prefix search, giving the same files as a plain scan
    (moved from corpus with the path globs, DATAFLOW 29 Nov; was corpus' promise 6).
 
@@ -114,10 +125,10 @@ The per-file parts are type parameters fixed at build time (no indirect call per
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `lint` may depend on exactly 14 crates (and `globset`, for the path globs, DATAFLOW 29 Nov) (`table`, `symbols`, `relations`, `operators`, `ryoql`, `plan`, `programs`, `screen`, `execute`, `project`, `language`, `corpus`, `cache`, `scheduler`): no other inbound crate and no `store`. A compile-time check that `Box<dyn LintUseCase>` is `Send + Sync`. | every build |
+| Rust compiler and `Cargo.toml` | `lint` may depend on exactly 15 crates (and `globset`, for the path globs, DATAFLOW 29 Nov) (`table`, `tree`, `symbols`, `relations`, `operators`, `ryoql`, `plan`, `programs`, `screen`, `execute`, `project`, `language`, `corpus`, `cache`, `scheduler`): no other inbound crate and no `store`. A compile-time check that `Box<dyn LintUseCase>` and `Box<dyn RowsUseCase>` are `Send + Sync`. [changed: REVIEW 29 Nov: J3: was "14 crates", without `tree`] | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-lint` and `nu-hex-lint`; the stale `pipeline` spec re-pointed at this crate; the stale lint allocation entry re-pointed or removed with a reason. | pre-commit and CI |
-| Contract tests in the crate | The contract test every implementor runs (3 cases); main's 19 use-case tests (97 cases), 4 scenario examples and `open`'s 3 tests restated; the SDK's 42 lint tests carried; the whole-path allocation test restored. New seam tests: one load per call for N requests; one screen per language; a full cache hit calls neither load nor scan; `rows` checks memory before reading; a nested call at 1, 2 and 10 workers; files shared by requests with different host rows. The command line's 45 frozen `query run` answers prove `rows` byte for byte. From corpus (DATAFLOW 29 Nov): the globs contract (3 rows), its globset adapter (2 tests), the globs fake (1 test), `select` equals a plain scan. | `cargo test` |
+| Contract tests in the crate | The contract test every implementor runs (3 cases); main's 19 use-case tests (97 cases), 4 scenario examples and `open`'s 3 tests restated; the SDK's 42 lint tests carried; the whole-path allocation test restored. New seam tests: one load per call for N requests; one screen per language; a full cache hit calls neither load nor scan; `rows` checks memory before reading (in the rows use case's own tests); a nested call at 1, 2 and 10 workers; files shared by requests with different host rows. The command line's 45 frozen `query run` answers prove `rows` byte for byte. From corpus (DATAFLOW 29 Nov): the globs contract (3 rows), its globset adapter (2 tests), the globs fake (1 test), `select` equals a plain scan. | `cargo test` |
 | The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md). | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
@@ -129,6 +140,8 @@ The per-file parts are type parameters fixed at build time (no indirect call per
    Accepted 29 Nov (owner: accept all picks for now): one definition per request word, in its owner; lint keeps only lint's own words.
 2. `query run` needs the same run as lint but prints a table. **A second call, `rows`, that returns the finished
    table**, with the memory budget passed to that call only; the SDK's `Linter` still shows only `new` and `lint`.
+   [changed: REVIEW 29 Nov: A2, C1, C3: the second call is its own use case, `RowsUseCase`, and the budget's port is given
+   when the rows use case is built (the edges build one per `query run`); only it holds the port, so the pick stands]
    Accepted 29 Nov (owner: accept all picks for now): a second call, `rows`, returns the finished table, with the memory budget passed to that call only.
 3. Today an identical later call is answered from a short list of past answers: a second cache, whose hashing cost
    about 600 million instructions to reuse 205 of 46,831 calls. Made 28 Nov (owner: make it now): **drop it.** Measured
@@ -147,7 +160,15 @@ The per-file parts are type parameters fixed at build time (no indirect call per
    fills them at the tip. **Drop all four.**
    Accepted 29 Nov (owner: sure.): drop all four; the code behind them stays behind.
 
+### Open (REVIEW 29 Nov)
+
+9. The report names `rows`, `columns` (query run's table, a finding's columns, a host's rows) and `Slot` (a value or
+   nothing) read like the layout words the review checklist bans (B5). They are the SDK's names for what users see, not
+   how memory is laid out. **Keep the names; the layout rule is about storage.**
+
 ## Callers to update
+
+REVIEW 29 Nov (A2, C1): the SDK's `query::run` and the command line's `query run` compose `RowsUseCaseImpl::new(RowsPorts { lint, memory: Arc::new(sysinfo(budget)) })`, hold `Box<dyn RowsUseCase>` and call `rows(request)`; the SDK's `Linter` is unchanged (review.md, Needs other crates).
 
 Applied 28 Nov (DI, bead .114): the SDK's and the command line's compositions name a `LintEnv` marker type over their `ScanUseCaseImpl<ScanEnv>`, `ReceiveUseCaseImpl` and `CrossFileUseCaseImpl<Stores>`, and pass `Stores::new()` to the scan's and the cross-file's `new` (no `stores` field in `LintPorts`).
 
@@ -155,4 +176,4 @@ Applied 28 Nov (reconcile). sdk 5 and 5s: `disk_corpus`/`given_corpus` (lint's n
 
 Applied 28 Nov (domain reconcile): `Load`, `Lookup`, `S: Tables`; `RuleRefusal::Plan(PlanError::Refused(..))` is a new refusal at load.
 
-**Full detail for a builder:** `sheet.md` (643 lines) and `api.txt` (221 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` and `api.txt` (164 public lines). You don't need them to decide. [changed: REVIEW 29 Nov: J3: the line counts were stale]

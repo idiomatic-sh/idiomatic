@@ -17,7 +17,9 @@ UNPROVEN until `domain/table/spike.md` records a pass.
 What each query operator means: its name, its typed arguments, its output columns, what it needs of its inputs, and
 the kernel that computes it, together with the expressions and functions a `where` or `extend` holds.
 (One thing: "what an operator call means". The functions are inside it because a function means nothing outside the
-expression of an operator call; the owner chose "functions in operators", 28 Nov.)
+expression of an operator call; the owner chose "functions in operators", 28 Nov.) [changed: REVIEW 29 Nov: H1: the step
+ledger (`profile/`, M46) is the cost of running a call, keyed by the operator's name: it records what a call costs and
+says nothing else; whether it belongs here is owner question 9 of section 10, because it writes a file (D3)]
 
 ## 2. On main (f4ae3bd802)
 **Where.** The crate `crates/ryo/crates/operators` (package `idiomatic-sh-ryo-operators`, library `ryo_operators`):
@@ -380,7 +382,12 @@ pub fn ryo_operators::Run::run<S: Tables>(&self, &PreparedProgram, PlanNodeId, &
   (no table made, the tip's `empty_rc`), `Absent` a node not run. That is main's shape with the layout taken out.
   Rows stay until `ended()` (the tip's `File::memo`). The caller reaches the worker's store through
   `FileBuffers::store()` (a reader borrows the table, not the store, in the table listing's revision) and takes it back with
-  `into_store()` (execute's `close`).
+  `into_store()` (execute's `close`). [changed: REVIEW 29 Nov: as listed now: `run(&self, &PreparedProgram, PlanNodeId,
+  &mut FileBuffers<S>, &mut impl PlanInputs<S>, &mut impl Resources)` on `Run<S>` (DI 28 Nov); `into_store` is gone (the store
+  ends with the buffers); `ended()` is public (execute ends each file); the fill takes the buffers, not the store
+  (`PlanInputs::fill(&mut self, RelationInput, &Demand, &mut FileBuffers<S>)`, C2), and its implementer writes the filled
+  relation through `FileBuffers::store()`; `store()` stays the one lend of the worker's store, to the buffers' owner (owner
+  question 10 of section 10)]
 - Crossing: `plan` once per request; `run` once per emitted node per file (the driver's `exec.eval` per emit today).
   No kernel, cell or row crosses.
 
@@ -578,7 +585,7 @@ crates/domain/idiomatic-sh-ryo-operators/src/
 │   ├── logical_program/{value.rs, value_test.rs}      LogicalProgram: new, node, input, emit, hold, nodes
 │   ├── prepared_program.rs
 │   ├── prepared_program/{value.rs, value_test.rs}     PreparedProgram: call, inputs, gate, shape, summary, demands,
-│   │                                                  rule_demands, refused, subject_scope, node_count, node_kind
+│   │                                                  rule_demands, refused, subject_scope, node_count, node_kind, empty_when
 │   ├── collections.rs
 │   ├── collections/rewrites.rs
 │   └── collections/rewrites/{interface.rs, <rewrite>.rs, <rewrite>/{item.rs, item_test.rs}}   RewritesItem (crate-private)
@@ -591,31 +598,48 @@ crates/domain/idiomatic-sh-ryo-operators/src/
 │   │                             RenderOutcome, RenderOutcomes, RenderContext, RenderRequest, RenderRequests, OpenFileBytes;
 │   │                             KernelRun (crate-private)
 │   ├── fixtures.rs               a PlanInputs and a Resources over fixture rows (the kernels' item tests use them)
+│   ├── fixtures/                 contract.rs (PlanInputs, Resources cases) and the case-table fixtures of moves.tsv
+│   ├── groups.rs
+│   ├── groups/{value.rs, value_test.rs}               the grouping index, no cell copies (section 5x)
 │   ├── file_buffers.rs
-│   └── file_buffers/{value.rs, value_test.rs}         FileBuffers<S>: new, rows, counts, ended, store, into_store
+│   └── file_buffers/{value.rs, value_test.rs}         FileBuffers<S>: open, rows, seed, counts, ended, store   [changed: REVIEW 29 Nov: was new, into_store]
 ├── operator_catalog.rs
 ├── operator_catalog/
 │   ├── interface.rs              OperatorCatalog
 │   ├── service.rs                OperatorCatalogService, impl OperatorCatalog
 │   ├── service_test.rs
-│   ├── types.rs                  OperatorCall, the 30 *Arguments, OperatorName, OperatorLookup, OperatorWord, ParameterName,
-│   │                             OperatorDescription, FieldDescription, FieldName, FieldRequirement, Example, OptionLine,
-│   │                             Purpose, OperatorFault, RenderRefusal
+│   ├── types.rs                  OperatorCall, the 30 *Arguments and what their fields name (AsOfBound, OutputColumn, Side,
+│   │                             Direction, EdgeKeys, CountedRows, ExtendedValue, RowsArguments, ConstantRow, CapturedText,
+│   │                             OptionalColumn, CaptureSeparator, SelectSource, SelectedColumns, SelectItem, RowCondition,
+│   │                             ProbeMark, SourceOrdinal, CountMark, ExistsMark, OrderComparison, OrderKind, SortDirection),
+│   │                             OperatorName, OperatorLookup, OperatorWord, ParameterName, OperatorFault, RenderRefusal
+│   │                             [changed: REVIEW 29 Nov: B4; the describe types are dropped]
 │   ├── shared_rows.rs
-│   ├── shared_rows/{value.rs, value_test.rs}          SharedRows: arguments
+│   ├── shared_rows/{value.rs, value_test.rs}          SharedRows: arguments; From<RowsArguments>
+│   ├── shared_items.rs
+│   ├── shared_items/{value.rs, value_test.rs}         SharedItems: items; From<Vec<SelectItem>>   [new: REVIEW 29 Nov]
 │   ├── collections.rs
 │   ├── collections/operators.rs
 │   └── collections/operators/
 │       ├── interface.rs          OperatorsItem (crate-private; section 5c's shape)
 │       ├── select.rs             .. 34 item module files
 │       └── select/{item.rs, item_test.rs, constants.rs}   .. 34 item directories
+├── profile.rs
+├── profile/
+│   ├── interface.rs              Profile (the step ledger, M46)   [new: REVIEW 29 Nov: the tree had no profile/]
+│   ├── service.rs                ProfileService, impl Profile (build 139's ledger statics and ThreadTime clock)
+│   └── types.rs                  LedgerQuery, LedgerText, LedgerPhase, LedgerNode, LedgerKind, LedgerScope, LedgerStart,
+│                                 LedgerEntry, LedgerRun
 ├── compare.rs
 └── compare/
     ├── interface.rs              Compare
     ├── service.rs                CompareService, impl Compare
     ├── service_test.rs
-    ├── types.rs                  Comparator, Expression, ExpressionPair, Function, FunctionCall, ColumnReference, LiteralText,
-    │                             RowComparison, PlanConstant, PlanNumber, PredicateOutcome
+    ├── types.rs                  Comparator, PlanExpression, ExpressionPair, Function, FunctionCall, ExpressionColumn, SourceAlias,
+    │                             AliasName, LiteralText, RowComparison, PlanConstant, PlanNumber, ConstantEntry,
+    │                             ConstantEntryKey, WholeNumber, FractionNumber, PredicateOutcome   [changed: REVIEW 29 Nov: B4]
+    ├── shared_expression.rs
+    ├── shared_expression/{value.rs, value_test.rs}    SharedExpression: expression; From<PlanExpression>   [new: REVIEW 29 Nov]
     ├── bound_comparison.rs
     ├── bound_comparison/{value.rs, value_test.rs}     BoundComparison: holds
     ├── collections.rs
@@ -701,6 +725,32 @@ Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/datafl
 - `PlanInputs<S>`'s handles (D2) are a named point of dataflow.py's hot-data check: the handle belongs to the store
   `Run::run` holds in `&mut FileBuffers<S>` in the same call.
 
+### 5r. Re-review (REVIEW 29 Nov, bead ryo-fmx3.1.13.23.4.145; REVIEW-CHECKLIST.md; review.md beside this sheet)
+
+Each api.txt line changed is tagged `[changed: REVIEW 29 Nov: <check>: ..]` or `[new: REVIEW 29 Nov: ..]`.
+- **C2.** `PlanInputs::fill(&mut self, RelationInput, &Demand, &mut FileBuffers<S>)`: the fill reaches the store through the
+  buffers that hold it, so no method takes the store. `FileBuffers::store` still returns it (decision 10).
+- **A1.** The `Profile` ledger (interface, seven methods, `Ledger*` types) is in USE CASES; `ProfileService`, its impls and its
+  one factory `ProfileService::new` (A6) are in FACTORIES; `Default` goes (a second constructor).
+- **A2/A4.** The SURFACE pass made private what callers need: `FileBuffers::ended` (execute ends each file),
+  `PreparedProgram::summary` with `StepSummary`, `ColumnOrigin`, `RowFailure`, `StepTest` (the screen, DECISIONS 9.1),
+  `PreparedProgram::rule_demands` (programs), `BoundComparison::holds` and `PredicateOutcome` (plan's kind check), and the
+  expression types plan writes (`Comparator`, `ExpressionPair`, `FunctionCall`, `RowComparison`, and `Expression` and
+  `ColumnReference` renamed `PlanExpression` (the tip's name) and `ExpressionColumn`, because ryoql's query syntax now lists
+  its own `Expression` and `ColumnReference`, other concepts: B3). All are public again.
+- **B4.** The 22 argument structs that were opaque (`[perf]`, "moved, not changed") list the tip's fields
+  (`values/src/domain/finish_plans/arguments/*/types.rs`, `finish_plans/types.rs` at 2a207464c), with the types those fields
+  name: `AsOfBound`, `OutputColumn`, `Side`, `Direction` (8 variants), `EdgeKeys`, `CountedRows`, `ExtendedValue`,
+  `RowsArguments`, `ConstantRow`, `CapturedText`, `OptionalColumn`, `SelectSource`, `SelectedColumns`, `SelectItem`,
+  `RowCondition`, `ProbeMark`, `SourceOrdinal`, `CountMark`, `SourceAlias`, `AliasName`. Without them plan could not build an
+  `OperatorCall`. The tip's `CaptureArguments.separator: Option<LiteralText>` is `CaptureSeparator::{Unwritten, Written}`
+  (the tip's own `OptionalColumn` form). Its two `Arc`s (`SelectedColumns::Items`, `RowCondition::Tested`) are the opaque
+  values `SharedItems` and `SharedExpression`, each built by `From`, as `SharedRows` now is (`From<RowsArguments>`).
+- **D2.** The plan and run acceptance features move to `tests/features/{prepare, run}.feature`, and their steps into
+  `tests/bdd.rs`.
+- **F1, F4, I1, I4, J3.** Section 7's stale item names, the brief's gate lines (now commands) and its expected improvements
+  (each with its figure and its cell; row 13 is OWED under M8), and the summary's promises (M7, M8) are corrected.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
@@ -764,19 +814,19 @@ named (12, 20, 25, 37, 38) and 47 (lost) for room. Figures are the TSV's.
 | Row | State | Gain (TSV figure) | Code at the tip | What in the draft keeps it |
 |---|---|---|---|---|
 | 16 | live | scalar test pushed through an inner join into the scan (23.887 -> 23.267 CPU-s, paired -0.036: flat) | `plan_lowering/pushdown.rs` (to `plan`), `select_kernel.rs` | `SelectArguments` keeps a condition per source; the plan writes it, `prepare` binds it on the scan |
-| 21 | live | literal glob compiled once, answer reused per interned subject (57.226 -> 36.237) | `symbol_predicate.rs` (`PreparedGlob`, `Bound::answer`), `Run::prepared_globs`, `pair_summary/regexes.rs` | `plan(.., &mut impl InternUseCase)` binds the glob once; `TextId` stable for the run; the answer pages per worker in `FileBuffers`, kept across files by `ended()` (ADV); the bound test visible to screen as `StepSummary::tests` (ADV: the first draft's summary had no field for it) |
-| 22 | live | columns and indexes set up once per file version; symbol tests bound once (paired -5.645 and -2.338 CPU-s) | `symbol_predicate.rs`, `cold_text.rs`, `file_version.rs`, `File::index`, `fact_ix` | lent readers (`PlanInputs::Rows`, `tree()`) shared by every rule on the file; per-file indexes inside `FileBuffers`, reset by `ended()`. (ADV) At risk where readers are made per kernel run: the store's lent column cache and per-column index must live with the filled table, not in `WorkerReader` (needs outbound/store) |
+| 21 | live | literal glob compiled once, answer reused per interned subject (57.226 -> 36.237) | `symbol_predicate.rs` (`PreparedGlob`, `Bound::answer`), `Run::prepared_globs`, `pair_summary/regexes.rs` | `Prepare::prepare(.., &mut impl Intern)` binds the glob once [changed: REVIEW 29 Nov: F1: was `plan(.., &mut impl InternUseCase)`]; `TextId` stable for the run; the answer pages per worker in `FileBuffers`, kept across files by `ended()` (ADV); the bound test visible to screen as `StepSummary::tests` (ADV: the first draft's summary had no field for it) |
+| 22 | live | columns and indexes set up once per file version; symbol tests bound once (paired -5.645 and -2.338 CPU-s) | `symbol_predicate.rs`, `cold_text.rs`, `file_version.rs`, `File::index`, `fact_ix` | fact handles (`PlanInputs::facts -> FactRows<S::Table>`, `tree()`) shared by every rule on the file, read through readers `run` makes (D2) [changed: REVIEW 29 Nov: F1: was `PlanInputs::Rows`, which no listing has]; per-file indexes inside `FileBuffers`, reset by `ended()`. (ADV) At risk where readers are made per kernel run: the store's lent column cache and per-column index must live with the filled table, not in `WorkerReader` (needs outbound/store) |
 | 30 | live | equijoin bound at plan load; joins read base views (small) | `view_pair.rs`, `view_probe.rs`, `select_kernel.rs` | `prepare` at `plan`; joins read `PlanInputs` readers in place |
 | 32 | live | filters compiled at plan load; row-id lists borrow the provider's index (cold-list 2.144 -> 0.961 s, then on another base 0.419 -> 0.137 s: two passes, not one chain) | `cold_word.rs`, `cold_pred.rs`, `cold_test.rs`, `cold_text.rs` | compile in `prepare`; the borrowed index is the table sheet's `TableRead::matching` on a lent reader |
 | 34 | lost | typed projection kernel; fused tuple pass (no gain on the second half) | - | nothing to carry (TSV: "nothing to keep") |
-| 36 | live | keyed path deleted: every step made whole (django 13.02 -> 11.98) | `finish.rs` `make_`, `File::memo` | (ADV) `run` makes a node whole once per file and keeps it until `ended()`; no keyed or demand-driven evaluation crosses `run` or `fill` (`Demand::Key` is a plan constant; `fill` once per relation per file). The narrow keyed read that came back (`finish/keyed.rs`, `Exec::probe`; TSV row 36) is an index over an input made before the kernel, inside it |
+| 36 | live | keyed path deleted: every step made whole (django 13.02 -> 11.98) | `finish.rs` `make_`, `File::memo` | (ADV) `run` makes a node whole once per file and keeps it until `ended()`; no keyed or demand-driven evaluation crosses `run` or `fill` (`Demand::Key` is a plan constant; `fill` once per relation per file). The narrow keyed read that came back (`finish/keyed.rs`, `Exec::probe`; TSV row 36) is pulled inside the kernel as build 139 does (M7) [changed: REVIEW 29 Nov: F1: was "an index over an input made before the kernel", withdrawn by M7] |
 | 42 | live | union and antijoin kernels; the step clock stops calling the system (32.68 -> 24.82) | `union_kernel.rs`, `antijoin_kernel.rs` | `Prepared` per node at `plan`; scratch in `FileBuffers`; counters only under the `profile` feature (no system call per step in a product build) |
 | 43 | live | two select kernels (17.30 -> 16.73 s, little) | `select_kernel.rs` | `Prepared` per node at `plan` |
 | 41 | live (crate column: execute, programs) | known-empty before the step bracket; per-node data flat at plan load (26.49 -> 18.14) | `known.rs`, `frame.rs`, `finish.rs:1735-1751` | `Gate` computed in `plan`, checked by `run` before any set-up; flat per-node data in `PreparedProgram` (built complete, no `OnceLock`) |
-| 12 | live (language, execute) | fill on first use (not measured) | `Provider::fill` | `PlanInputs::facts(relation, &Demand)` is a pull: called the first time a kernel reads the relation in the file, told what is wanted |
+| 12 | live (language, execute) | fill on first use (not measured) | `Provider::fill` | `PlanInputs::fill(relation, &Demand, &mut FileBuffers<S>)` is a pull: called by `run` the first time a kernel reads the relation in the file, told what is wanted, then read through `facts(relation)` [changed: REVIEW 29 Nov: F1: was `facts(relation, &Demand)`; the demand is `fill`'s] |
 | 20 | live (plan, execute) | one shared plan; step results reused per file version (64.064 -> 52.952) | `check_session/shared.rs`, `File::memo` | with one pack plan (plan sheet, review B4) equal steps are one node, made once per file and read by every rule's emit; constant nodes kept across files in `FileBuffers` (the tip's `Exec::run_memo`) |
-| 25 | live (programs, store) | bound from the typed plan, no JSON plan; provider columns lent (django start-up 166.1 -> 77.6 ms) | `plan_load.rs` `from_typed` | `plan` takes the typed `LogicalProgram` in process (no codec in any signature); lent columns through `PlanInputs::Rows` |
-| 37 | live (store, sdk, cli) | pools for columns, tables, per-file buffers; allocator in the binary (-14 to -17%) | `finish.rs:155-275` pools | the store moves into `FileBuffers` and its tables are released on that worker (`ended()`, `into_store()`); the allocator is the binary's. (ADV) A first-draft `write(&Shape)` from `PreparedProgram::shape` per output table copied names and kinds each time (spike A: +1.2 B, 755,324 writes on dagster); the kernels write from each node's `S::Prepared`, made once per worker and kept in `FileBuffers`, with the room they expect (`write(&Prepared, RowCount)`, the table listing's revision) |
+| 25 | live (programs, store) | bound from the typed plan, no JSON plan; provider columns lent (django start-up 166.1 -> 77.6 ms) | `plan_load.rs` `from_typed` | `plan` takes the typed `LogicalProgram` in process (no codec in any signature); filled columns read in place through `PlanInputs::facts` handles [changed: REVIEW 29 Nov: F1: was `PlanInputs::Rows`] |
+| 37 | live (store, sdk, cli) | pools for columns, tables, per-file buffers; allocator in the binary (-14 to -17%) | `finish.rs:155-275` pools | the store is opened in `FileBuffers` from the injected factory and its tables are released on that worker (`ended()`) [changed: REVIEW 29 Nov: F1: `into_store()` is gone (DI 28 Nov)]; the allocator is the binary's. (ADV) A first-draft `write(&Shape)` from `PreparedProgram::shape` per output table copied names and kinds each time (spike A: +1.2 B, 755,324 writes on dagster); the kernels write from each node's `S::Prepared`, made once per worker and kept in `FileBuffers`, with the room they expect (`write(&Prepared, RowCount)`, the table listing's revision) |
 | 38 | live (execute, screen) | empty-run propagation (django 16.28 -> 14.34) | `known.rs`, `frame.rs` | `Gate` per node, propagated by `run` over the plan per file, the gate input made first and re-checked after each input (ADV); a node known empty is not entered and makes no table (`NodeRows::Empty`, the tip's shared `empty_rc`) |
 | 47 | lost | old engine stages: release after last reader, per-file guards | - | (ADV) room: release after the last reader needs the file's enabled rules, which `run` is not told (main's `used`/`unread`); the draft releases at `ended()` as the tip does; the `Gate` per file is kept |
 
@@ -928,6 +978,22 @@ CROSSED: per step
    `run` makes each reader from the buffers' store between its writes; (b) `FileBuffers` holds the fact tables; (c) `run`
    takes the store split from its buffers. **Recommend: (a): one store, no alias, the per-cell read still static.**
    Accepted 29 Nov (owner: sure.): (a): `PlanInputs<S>` answers `FactRows<S::Table>` and `HeldRows<S::Table>`, `fill` takes the store `run` lends (`&mut S`), `Input<'a>` goes; the cross-file run's inputs are the store's populations (`Tables::population`, table and store listings; application/project).
+   [changed: REVIEW 29 Nov: C2: `fill` now takes `&mut FileBuffers<S>` (the buffers hold the store), so no method takes the store; see 10]
+9. **(REVIEW 29 Nov, D3) The step ledger writes a file from a domain crate.** Example: `Profile::configure(&self, &Path) ->
+   Result<(), io::Error>` opens build 139's STEP-COSTS file and `flush` writes it (`values/src/profile.rs:83-135`, moved whole
+   by M46). PATTERN.md section 2: a service has "no I/O"; mechanisms.md: move, don't redesign. Options: (a) keep build 139's
+   ledger as it is in `ryo_operators::profile` (the I/O stays in a domain crate); (b) the ledger keeps its entries in memory
+   (`enter`/`leave`/`scope`/`query`/`rows_in` unchanged) and `flush(&self) -> LedgerLines` hands them back, the SDK edge
+   writing the file it was told (`configure` becomes `open(&self)`, no path); (c) the ledger moves to an outbound crate.
+   **Recommend: (b)**: no I/O in the domain, the ledger's clock and keys unchanged, one write at the edge as today's one
+   flush; it changes the two edge calls (SDK `configure`, lint's round `flush`) only.
+10. **(REVIEW 29 Nov, C2) `FileBuffers::store(&mut self) -> &mut S`.** Example: execute's `ScanScratch::store` (host tables,
+   located answers, their release) and every `PlanInputs::fill` implementer write into the worker's store through it.
+   checks/check-di.py fails it ("returns the worker's store"); PATTERN.md section 7 allows it ("A scratch may lend its own state
+   to its owner (`ScanScratch::store`, `parts`)"). Options: (a) keep the lend and exempt, in C2 and check-di.py, a value's
+   lend of a store it owns to its owner; (b) `FileBuffers` forwards each store call its owners make (`write`, `answers`,
+   `pack`, `population`, `release`), a second copy of `Tables`' surface. **Recommend: (a)**: one lend, the compiler keeps the
+   store on its worker, and (b) only renames the store.
 
 ## 11. Not checked
 - The argument structs' fields: names only; the 37 tip types are said to move unchanged, not compared field by field

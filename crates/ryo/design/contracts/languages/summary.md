@@ -36,8 +36,10 @@ pub fn linked() -> LanguageConnection;
 // Python only: the Ruff benchmark picks the Python version it parses.
 /// Once per run, at start-up, instead of `linked()`.
 pub fn linked_with_settings(settings: PythonParserSettings) -> LanguageConnection;
-pub struct PythonParserSettings { .. }  // new(PythonTargetVersion), target_version()
-pub enum PythonTargetVersion { Py37, Py38, .., Py315, Latest }
+pub mod settings {
+    pub mod types { pub enum PythonTargetVersion { Py37, Py38, .., Py315, Latest } }
+    pub mod parser_settings { pub mod value { pub struct PythonParserSettings { .. } } }  // new(PythonTargetVersion)
+}
 // Test support, behind the `fixtures` feature, the same in all nine.
 pub mod fixtures {
     /// Once per conformance test: the hand-written rows the language must produce.
@@ -45,15 +47,19 @@ pub mod fixtures {
     /// Once per test or bench: the language's walk on its own, its type fixed at build time.
     pub fn walk() -> impl WalkUseCase;
 }
-// .. plus walk_words, walked_rows, walked_keys, grown_source and the five manifest readers (pep621, pip, pipenv, poetry, uv).
-// Added by the surface pass (bead .115): in api.txt, not shown on this page before.
-pub fn fixtures::walk_with_settings(settings::PythonParserSettings) -> impl ryo_language::WalkUseCase;
+// Python and rust: the manifest readers, behind `fixtures`.
+pub fn fixtures::walk_with_settings(PythonParserSettings) -> impl ryo_language::WalkUseCase;
 pub fn fixtures::contracts::pep621() -> impl ryo_language::ProjectUseCase;
 pub fn fixtures::contracts::pip() -> impl ryo_language::ProjectUseCase;
 pub fn fixtures::contracts::pipenv() -> impl ryo_language::ProjectUseCase;
 pub fn fixtures::contracts::poetry() -> impl ryo_language::ProjectUseCase;
 pub fn fixtures::contracts::uv() -> impl ryo_language::ProjectUseCase;
+pub fn fixtures::contracts::project() -> impl ryo_language::ProjectUseCase;  // rust
 ```
+
+REVIEW 29 Nov (review.md): python's settings live at `settings::types` and `settings::parser_settings::value` (files named by
+their primitive); `target_version()` and the walk and growth helpers (`walk_words`, `walked_rows`, `walked_keys`, `grown_source`) are
+private, as api.txt lists them; this page no longer shows them as public. 53 public lines in all (python 19, rust 6, seven 4 each).
 
 Private now: 33 items leave the public surface, among them those this page showed: `Case`, `PythonParserSettings::target_version`, `cases`, `grown_source`, `run`, `select`, `walk_words`, `walked`, `walked_keys`, `walked_rows`, `walked_structured`. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
 
@@ -78,7 +84,9 @@ Private now: 33 items leave the public surface, among them those this page showe
    traits); `ParseContract` is gone, so no second copy can give a different answer.
 3. **One dependency.** A language imports the `language` crate alone and never the SDK, the linter or the query engine.
 4. **No per-row indirect call.** Rows and the tree are written through generic and concrete calls (45 lines change).
-5. **What each language fills does not change.** The same facts and the same rows as build 139. The move is mechanical.
+5. **What each language fills does not change.** The same facts and the same rows as build 139. The move is mechanical. Two
+   relations only one language fills become that language's own (python's `indent-region`, rust's `mention`; leaks.md item 1):
+   declared by the language and filled through its named relation, with the same rows.
 
 ## How it's enforced
 
@@ -86,7 +94,7 @@ Private now: 33 items leave the public surface, among them those this page showe
 |---|---|---|
 | Rust compiler and `Cargo.toml` | Each language may depend on exactly 1 internal crate (`language`); the SDK and python's unused `relations` dependency go. Any other import fails to build. | every build |
 | The listing check | The built crates' generated public API must equal `api.txt` line for line. | every gate |
-| Tastemaker rules | `crate-languages` and `nu-hex-languages`; new versions of the internal-package allowlist (naming `language`), `provider-imports` (allowing `ryo_language::*`), `collection-members` (`FillItem`, `ManifestItem`), and the language spec ("two use cases", the allocation test). | pre-commit and CI |
+| Tastemaker rules | the nine `crate-<lang>` and `nu-hex-<lang>` entries (not yet drafted in tm-entries.md: review.md, needs); new versions of the internal-package allowlist (naming `language`), `provider-imports` (allowing `ryo_language::*`), `collection-members` (`FillItem`, `ManifestItem`), and the language spec ("two use cases", the allocation test). | pre-commit and CI |
 | Contract tests in each crate | conformance against hand-written rows (53, 35, 26, 23, 12, 12, 11, 11, 10 fixtures); frozen routes and the numbered visit in all nine; the allocation test restored in all nine; python's growth harness; the case tables kept. | `cargo test` |
 | The gate against build 139 | Same findings on every workload; no speed, memory or start-up figure worse. Django's instruction count must hold, since text now goes into the worker's dictionary. | once, at the end of the build |
 
@@ -116,4 +124,4 @@ Applied 28 Nov (reconcile). outbound/language section 4 lists `contract::conform
 
 Applied 28 Nov (domain reconcile): `Lookup::text`; relations' free functions are called as methods through the language's re-exported `Catalog`/`Cells`/`Terms` and their services.
 
-**Full detail for a builder:** `sheet.md` (467 lines) and `api.txt` (183 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` (574 lines), `api.txt` (295 lines), `brief.md`, `moves.tsv` and `tests.tsv`; `review.md` for the 29 Nov re-review. You don't need them to decide.

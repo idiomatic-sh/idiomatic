@@ -104,3 +104,12 @@ decides it and cites the line. The scripts' current findings for the re-review a
 | L2 | No linter or benchmark rule concept in any Ryo crate: no rule id or code (Ruff, Oxlint, Clippy, e.g. `E722`, `F401`), no relation, column, operator, function or special case that exists for one rule or one linter | Script: `checks/leaks.py` |
 | L3 | Every relation, kind and word the engine names is declared by a language through the language contract, never hard-coded in `domain`, `application`, `outbound`, `inbound` or the edges | Script: `checks/leaks.py` + Read |
 | L4 | Benchmark rule packs, cases and references live only under `tools/` and `languages/*/benchmarks/`; no Ryo crate reads them | Script: `checks/leaks.py` + `check-graph.py` |
+
+## M. Semantic analysis is not boxed out (owner, 2026-10-01: "we will eventually also do semantic analysis we msut support it all"; 2026-11-27: "the point is to not box us out f it")
+| # | Check | How |
+|---|---|---|
+| M1 | A new family of semantic relations (types, resolved references, call targets) can be added through the catalog or a language's declarations without changing this crate's contract shape | Read |
+| M2 | Nothing in this crate assumes a relation is filled by the parser; a relation could be backed by another library (a type checker) | Read |
+| M3 | Repository-wide answers can reach the rules that need them; nothing assumes facts are per file only | Read |
+| M4 | A phase before the per-file one (whole-program knowledge first, then per-file rules using it) could be added without breaking this crate's contract | Read |
+| M5 | Nothing semantic is folded or dropped | Read |

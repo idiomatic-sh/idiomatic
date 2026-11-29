@@ -6,6 +6,7 @@ Adversarial review (28 Nov): `TextId` is scoped to the dictionary that gave it (
 no longer merges the type before direct interning is measured (and names the `fixed` break), `base`/`same` keep
 `base_count`/`base_changed`, and answers keep only the texts they name (decision 5); lines changed by it are marked
 **[adv]** (findings in `adversarial-review.md`).
+Re-review (REVIEW 29 Nov, bead ryo-fmx3.1.13.23.4.143, review.md beside this sheet): MOVE (mechanisms.md M2, M12, M13) applied to the listing, section 5 ("MOVE, applied"), sections 6, 7 and 9, the summary and the work order; `seeded` and `share` added, `same`, `base`, `BodyMatch` public again; owner question 6 added.
 System review (28 Nov): consistent with the system: the language's `fixed` is `WalkEngine::fixed_ids` (a per-language `[TextId]` table built at link), the stale lint note is dropped; decision 3 (per-worker layer) stays the owner's.
 
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. Parked: b4210de05c, fae1469dd7, 89d13a19ee (24 Nov).
@@ -13,7 +14,9 @@ Every quote is one line, two spaces, `@rev:path:line`; all were re-checked with 
 (section 11 gives the count). "X" below is `crates/ryo/crates/executor/src` at TIP.
 
 ## 1. Owns
-The run's text dictionary: each distinct text gets one dense number, and a number gives its text back.
+The text dictionary: one dense number per distinct text, read both ways. [changed: REVIEW 29 Nov: H1: was "The run's text
+dictionary: each distinct text gets one dense number, and a number gives its text back" (an "and"; and under MOVE, mechanisms.md
+M12, M13, the crate's values serve a worker's run words and a file's words alike, as build 139's `Run` words and `FileWords` do)]
 (One thing. Case folding, the language-code tables, the reserved words' bookkeeping, file paths and the answers'
 words are other crates' and leave the dictionary; see 5, "What leaves".)
 
@@ -205,7 +208,10 @@ text gets a reserved word). (4) Kernels intern computed texts directly, per row,
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
 `api.txt` beside this sheet: **18 public items** (2 traits, 5 methods, 6 types, 5 inherent functions) plus 5 impl
-lines and 2 enum variants. **[adv]** (was 15: `Dictionary::base` and `FrozenDictionary::same` added, see "How it is
+lines and 2 enum variants. [changed: REVIEW 29 Nov: A5, F1: now **20 public items** (2 traits, 5 methods, 6 types, 7 inherent
+functions: `layer`, `same`, `base`, `clear`, `freeze`, `seeded`, `share`) plus 5 impl lines, 4 enum variants and 9 root
+re-exports; nothing private. `seeded` and `share` are added by MOVE (mechanisms.md M12, which names `Dictionary::seeded`);
+`same`, `base` and `BodyMatch` are public again (M13: the translating caller needs them). See "MOVE, applied" below.] **[adv]** (was 15: `Dictionary::base` and `FrozenDictionary::same` added, see "How it is
 built"; OWNER 28 Nov: `TextLookup` added, `find` no longer answers `Option`). Working names as in the plan's Appendix A §3.2; decision 1 renames them. Corrections to Appendix A and to
 the earlier draft of `api.txt` that this pass replaced:
 - `freeze(self) -> FrozenDictionary` on the use case and `FrozenDictionary::worker() -> impl DictionaryUseCase + '_` become a
@@ -287,6 +293,31 @@ at or above `base().count()` and gives those numbers to other texts; no cache by
 the additions; a freeze or a layer may flatten, once per set (load, the cross-file phase's start, a worker's end), never
 per file or cell. Today's `share_words`/`install` already copies every word into every closed shard, so one flattening
 copy is no more than today.
+
+**MOVE, applied (REVIEW 29 Nov: F1, J3; mechanisms.md M2, M12, M13).** [changed: REVIEW 29 Nov: the paragraph above
+describes the frozen-plus-layer design that decisions 2, 3 and 5 withdrew; this is what replaces it, build 139's mechanisms
+behind the same listing.] The crate's two values serve the two dictionaries build 139 keeps, never one instance for both:
+- **A worker's run dictionary** (the tip's `Run.texts`/`Run.ids`): `Dictionary::seeded(programs.symbols())` once per worker,
+  a copy of the declared words under their numbers, reserved words kept reserved (the tip's visit seed, `run.sym(b"")`,
+  `run.links()`, `reader::public_words`, `check_session.rs:886-889`; `World::declare_words`, `check_session/project.rs:291-298`).
+  Its base is the empty frozen dictionary, so `intern` probes one table, as `Run::sym` does (`finish.rs:360-369`). It is never
+  cleared. For the cross-file ("closed") workers the coordinator calls `share()` once (the tip's `share_words`,
+  `closed_workers.rs:249`) and each closed worker `Dictionary::seeded(&shared)` (the tip's `install`, `closed_workers.rs:267`);
+  the words a worker adds past that prefix are read back with `count`/`text` and re-interned by the coordinator in path order
+  (`frontier.rs:498-529`, cross_file's). At the end the coordinator's dictionary is `freeze`d for the decode
+  (`CrossFileAnswers.words`).
+- **A file's words** (the tip's `FileWords` over `BaseWords`): a language's base is a layer over `FrozenDictionary::default()`
+  with its fixed names interned, then `freeze`d (the tip's `base_words`); each worker takes `base.layer()` once and `clear`s it
+  per file (`file_words`, `clear_words`). `fixed` stays place + 1 in the language (one language's base).
+- **The translation** (perf row 39) stays where build 139 has it, outside this crate: once per lent Symbol column the caller
+  reads `words.base().count()`, asks `words.base().same(&previous)` and on `Separate` re-translates the base through the run
+  dictionary's `intern` and keeps `previous = words.base().clone()`; the file's own words past the base are translated one by one
+  (`packet.rs:107-120`). That is why `base`, `same` and `BodyMatch` are public.
+- **Answers** keep build 139's `answer::Words` in the store's `AnswerRows` (M2), reading `Lookup::text`; no answer dictionary here.
+- **Layout** (private, both values): the parked byte buffer plus offsets and one `hashbrown::HashTable<u32>` hashed with
+  `FxBuildHasher` (`b4210de05c`, section 4), the same hash and probe count as the tip's `Run::sym`, Send and Sync where the tip's
+  `Rc<[u8]>` texts are not (`FrozenDictionary` crosses workers as `Programs::symbols()` and `CrossFileAnswers.words`). Owner
+  question 6 in section 10.
 
 **The types.** `TextId(pub u32)` is the tip's bare run number (`Run::sym -> u32`) given a type. **[adv]** Its scope:
 it names a text in the dictionary that gave it, dense from zero; below a frozen dictionary's count it is the same text in
@@ -379,13 +410,17 @@ crates/domain/idiomatic-sh-ryo-symbols/src/
     ├── service_test.rs          # one text one id; reserve never found by intern; low ids equal across layers; a foreign id panics
     ├── dictionary.rs            # pub mod value; #[cfg(test)] mod value_test;
     └── dictionary/
-        ├── value.rs             # pub struct Dictionary { .. }: base, clear, freeze
-        └── value_test.rs        # clear voids own ids; freeze keeps reserved words reserved; Send assertion
+        ├── value.rs             # pub struct Dictionary { .. }: base, clear, freeze, seeded, share [REVIEW 29 Nov: seeded, share added]
+        └── value_test.rs        # clear voids own ids; freeze keeps reserved words reserved; seeded copies share's words and reserved marks; Send assertion
 ```
 No `constants.rs` (no literal: the width is `u32` in the newtypes), no `errors.rs` (no failure: api.txt "failures"), no
 `fixtures.rs` (a caller's fixture is the real value, `FrozenDictionary::default().layer()` and a few interns: pure and
 cheap, PATTERN.md test 3). The layout (`hashbrown::HashTable`, the byte buffer) is private to the two `value.rs` files.
 
+**Surface (REVIEW 29 Nov: A5).** [changed: REVIEW 29 Nov: A5: the SURFACE paragraph below made `same`, `base` and
+`BodyMatch` private for want of a caller outside; MOVE (M13) gives them one, the translating caller, so the listing has 39 public
+lines, 0 private: USE CASES 39, PORTS 0, FACTORIES 0. `seeded` (execute's `open`, cross_file's closed workers) and `share`
+(cross_file's coordinator) are new public calls.]
 **Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 37 before, 31 after (31 USE CASES, 0 PORTS, 0 FACTORIES). 6 lines are listed private, each with its reason. USE CASES: `Lookup` and `Intern` and their four types. The values that implement them stay public, with the three calls other crates make: `FrozenDictionary::layer` (execute, programs and the languages, once per worker), `Dictionary::clear` (a language, per file), `Dictionary::freeze` (programs' load, project's cross-file start). Private: `FrozenDictionary::same`, `Dictionary::base`, `BodyMatch` (no drafted caller outside).
 
 ## 6. Proof it brings
@@ -399,6 +434,7 @@ cheap, PATTERN.md test 3). The layout (`hashbrown::HashTable`, the byte buffer) 
 | main/tip per-file `symbols` tests (13 cases) | `language/src/domain/symbols/service_test*` | stay in language |
 | numbers below a frozen count are the same in every layer; a reserved word stays reserved across `freeze`/`layer` (the `67fc9724bc` bug) | none | **MISSING** on both sides: `share_words`/`install` have no test |
 | `FrozenDictionary: Send + Sync`, `Dictionary: Send` | none | **MISSING**: a compile-time assertion |
+| **[REVIEW 29 Nov: F1, I3]** `share` then `seeded` gives every word its number and keeps each reserved word reserved (the `67fc9724bc` bug lives in `share_words`/`install`); a seeded dictionary's own additions are numbered from the shared count and do not reach the source | none | **MISSING**: `share_words`/`install` have no test (section 3) |
 | a `compile_fail` doctest that the layout cannot be reached | none | **MISSING** (precedent: `BaseWords`'s `compile_fail,E0603`, tip `facts/types.rs:179`) |
 | **[adv]** two layers over one frozen dictionary give the same id to different own texts; `clear` gives a voided id to another text; `same` is true for clones and false for two equal-content freezes; `text` of a foreign id panics (`#[should_panic]`) | none | **MISSING**: the scope of `TextId` (adversarial A1, A3, A8) |
 
@@ -409,10 +445,10 @@ Re-checked row by row against `perf-gains.tsv` (this sheet was first written fro
 
 | Row | State, crates (tsv) | Measured (tsv) | What the tsv says the interface must keep | What in the draft keeps it |
 |---|---|---|---|---|
-| 13 | `parked:89d13a19e`; programs, symbols, scheduler | ten cores fastapi 3.619 -> 1.380 CPU-s, 838 -> 387 MiB; django 12.635 -> 6.866; prep CPU 1.637 against 0.351 s; the port failed (19 of 20 picks conflicted) | "the prepared set (plan, layout, constants, patterns, symbol tables) is built once, frozen (Send + Sync, no Rc) and read by every worker; a worker adds only its own symbols on top" | `FrozenDictionary` (Send + Sync, `Clone` shares) built once at load; each worker's `layer()` adds only its own texts, numbered after the frozen count, so a `TextId` constant in the shared plan means the same text in every worker. The tsv's wording is the draft's shape exactly; the parked code met it by copying (section 4), the draft without the copy. PLAN 10.6's correction (the prototype copied rather than shared) is the same finding |
+| 13 [REVIEW 29 Nov: F1, F4: MOVE, mechanisms.md M8, M12: not carried in this build (each worker is seeded with a copy); room kept: `FrozenDictionary` (Send + Sync, `Clone` shares) and `layer` stay, so a later perf iteration makes the shared base without a listing change] | `parked:89d13a19e`; programs, symbols, scheduler | ten cores fastapi 3.619 -> 1.380 CPU-s, 838 -> 387 MiB; django 12.635 -> 6.866; prep CPU 1.637 against 0.351 s; the port failed (19 of 20 picks conflicted) | "the prepared set (plan, layout, constants, patterns, symbol tables) is built once, frozen (Send + Sync, no Rc) and read by every worker; a worker adds only its own symbols on top" | `FrozenDictionary` (Send + Sync, `Clone` shares) built once at load; each worker's `layer()` adds only its own texts, numbered after the frozen count, so a `TextId` constant in the shared plan means the same text in every worker. The tsv's wording is the draft's shape exactly; the parked code met it by copying (section 4), the draft without the copy. PLAN 10.6's correction (the prototype copied rather than shared) is the same finding |
 | 21 | live; operators, symbols, screen | 57.226 -> 36.237 CPU-s; 133,606,432 prepared glob calls in the control | "its answer reused per interned text (symbol id)" | **[adv]** `TextId` dense from zero, one text one id within one layer that is never cleared (the worker's): what the answer pages index (`id / 512`, `symbol_predicate.rs:43`). The pages hold a `RefCell`, so they stay per worker even when the prepared set is shared (row 13); pages for ids below the frozen count could be precomputed at load. The binding and the cache are operators'; the screen's typed test is screen's |
 | 22 | live; store, operators, symbols | set-ups 557,238 -> 24,973 (paired -5.645 CPU-s); regex calls 325.3 M -> 8.7 M (paired -2.338 CPU-s) | "symbol tests bound once per distinct text" | the same property of `TextId`, same condition **[adv]**; the column and index half is the store's (`matching`), the bound test operators' |
-| 39 | live; language, symbols | django 16.29 -> 13.93 CPU-s; native_get 229.2 M -> 12.5 M calls | "a text cell becomes a symbol id through the run's one dictionary" | **[adv]** decision 3. (A) a language interns straight into the worker's layer: lent symbol columns carry `TextId`s, so the per-file translation (`packet.rs:108-116`, `base_word_sym`) and the per-cell id map of `Columns::Lent` go, but each occurrence probes the worker's larger table instead of a small per-file one: kept only if measured on all four families. (B) the language keeps its word set and execute translates as today: the gain is untouched. The draft keeps it either way; the earlier claim that merging the type alone removes `base_word_sym` did not hold (the base is per language, fixed names only, `numbered.rs:62`) |
+| 39 [REVIEW 29 Nov: F1: MOVE, mechanisms.md M13: decision 3 is (B), build 139's translation: kept by `Dictionary::base` (`base().count()`), `FrozenDictionary::same` with `BodyMatch` (translate the base once per base), `Lookup::count`/`text` and the run dictionary's `Intern::intern`, all public; the word cache is its caller's] | live; language, symbols | django 16.29 -> 13.93 CPU-s; native_get 229.2 M -> 12.5 M calls | "a text cell becomes a symbol id through the run's one dictionary" | **[adv]** decision 3. (A) a language interns straight into the worker's layer: lent symbol columns carry `TextId`s, so the per-file translation (`packet.rs:108-116`, `base_word_sym`) and the per-cell id map of `Columns::Lent` go, but each occurrence probes the worker's larger table instead of a small per-file one: kept only if measured on all four families. (B) the language keeps its word set and execute translates as today: the gain is untouched. The draft keeps it either way; the earlier claim that merging the type alone removes `base_word_sym` did not hold (the base is per language, fixed names only, `numbered.rs:62`) |
 
 Lost and to make room for: the shared prepared plan of row 13 (constants as `TextId`s in an `Arc`ed plan) needs
 exactly `FrozenDictionary` + `find`.
@@ -449,6 +485,8 @@ CROSSED: per cell
   `Dictionary` and `FrozenDictionary` are concrete, so no call is virtual and each inlines across the crate under the
   release profile (`lto = "fat"`, `codegen-units = 1`, per the table sheet 8b). The per-cell count itself is the
   operators' and execute's to cut; this crate cannot.
+- [changed: REVIEW 29 Nov: F1: MOVE, M12: the worker's seeded dictionary probes one table, as `Run::sym`; only a file's layer
+  probes two (the language's base, then its own), as the tip's `facts::intern`.]
 - **[adv]** Per call, nothing is built: `TextBytes` is a slice newtype and no reader value carries state (the table
   spike's F8 cost, about 28 Ir per reader built per cell, does not arise). A lookup probes at most two tables (frozen,
   own) and hashes the text once for both (one hasher; the parked `HashTable<u32>` allows `find(hash, eq)`); today's
@@ -512,6 +550,17 @@ CROSSED: per cell
    name.**
    Accepted 29 Nov (owner: accept all picks for now): kept findings carry a small frozen dictionary of only the texts they name; no lock-guarded store written while workers run.
    [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M2): kept findings carry build 139's answer words, `answer::Words` behind its lock, filled as each row is typed (`answer.rs:16-22`, `:268-277`, `:326-329`), inside the store's packed answer rows (execute decision 5); a small frozen dictionary is a later perf iteration. The pick above is withdrawn.]
+6. **The private layout of both values.** [new: REVIEW 29 Nov: owner question, move-don't-redesign] Example: build 139 keeps
+   two layouts for this one concept: the run's `texts: Vec<Rc<[u8]>>` plus `ids: FxHashMap<Rc<[u8]>, u32>` (`finish.rs:308-309`,
+   one probe, the text shared by `Rc`, not Send) and the language's `WordSet` (`Vec<InternedText>` plus a `hashbrown::HashMap`,
+   `facts/types.rs:234-252`, each text boxed twice, Send + Sync). The work order takes neither: it takes the parked
+   `b4210de05c` form (one byte buffer plus offsets and a `hashbrown::HashTable<u32>` hashed with `FxBuildHasher`,
+   `finish.rs:365-400`, `:457-464`). Why: `FrozenDictionary` must be Send + Sync (`Programs::symbols()`, `CrossFileAnswers.words`
+   cross workers), which rules out the run's `Rc`; the parked form keeps the run's hash and its one probe, holds each text once
+   and allocates per buffer growth, not per word. It is a representation, not a mechanism (mechanisms.md lists none for it),
+   private to the two `value.rs` files, so a later perf iteration can change it inside this crate alone. Options: (A) the parked
+   form; (B) build 139's `Rc` form with `Arc` in place of `Rc` for both values. **Recommend A**: same hash and probe count as
+   build 139's run dictionary, fewer allocations, and the gate (G1 +0.2% for `ryo_symbols`, allocator calls +0.5%) judges it.
 
 ## 11. Not checked
 - Quotes: all 86 `@rev:path:line` quotes in this sheet (82 before the adversarial review, 4 added by it **[adv]**) were

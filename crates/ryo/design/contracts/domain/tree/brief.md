@@ -4,33 +4,43 @@ DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision belo
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree
-1. MOVE (moves.tsv, 82 rows: 29 path-only, 24 signature, 21 rewritten, 1 restored-main, 7 left behind)
+1. MOVE (moves.tsv, 103 rows: 30 path-only, 24 signature, 24 rewritten, 1 restored-main, 24 left behind) [changed: REVIEW 29 Nov: I2: counts as the file has them; was 82 rows]
    2a207464c  language node_table/types.rs NodeTable, NodeTableBuilder      -> tree_read/file_tree/value.rs (FileTree),
                                                                              tree_write/file_tree_writer/value.rs (FileTreeWriter)   signature
    2a207464c  language node_table/types.rs KindSet, Implied, FieldCode, EmbeddedRoot, EmbeddedText, EmbeddedSpan;
               language diagnostics/types.rs DiagnosticCode..DiagnosticMetadata; language elements SyntaxAcceptance;
               relations Extent, KindBits, Flags, PropertyId, NodeColumn, elements/types.rs 5-62, ChildOrdinal  -> tree_read/types.rs   path-only
    2a207464c  relations TOKEN, IMPLIED; NO_FIELD (FieldCode), KIND_LIMIT (Count)                     -> tree_read/constants.rs
-   2a207464c  node_table/service.rs: 19 reads -> tree_read/service.rs (impl TreeRead for FileTree); 12 writes -> tree_write/service.rs
-              (impl TreeWrite for FileTreeWriter); builder/structured -> FileTree::writer/structured_writer; finished,
-              classify_written_fields -> FileTreeWriter; kind_codes (&[KindBits]), ordinal_of, field_codes, parent_ids private;
+   2a207464c  node_table/service.rs: 20 reads (ordinal_of among them) -> tree_read/service.rs (impl TreeRead for FileTree); 12 writes
+              -> tree_write/service.rs (impl TreeWrite for FileTreeWriter); builder/structured -> FileTree::writer/structured_writer
+              and kind_codes (&[KindBits]) public inherent on FileTree; finished, classify_written_fields public inherent on
+              FileTreeWriter; field_codes, parent_ids, starts, ends, classify_fields private;
               is_token -> form_of (ElementForm); decoded_of -> TokenText; property_of -> PropertyText          signature
+              [changed: REVIEW 29 Nov: A5: ordinal_of a TreeRead read; kind_codes, classify_written_fields public (callers outside the crate)]
    2a207464c  node_table starts/ends + executor finish.rs:1059-1068 (by_start/by_end)   -> starting_at/ending_at, probes inside FileTree   rewritten
    2a207464c  language facts/service.rs syntax_error_rows (read only)                  -> TreeRead::diagnostics                rewritten
    2a207464c  node_table/service_test.rs; executor file_version.rs:126-149              -> tree_read/service_test.rs
-   f4ae3bd802 language tests/allocation.rs                                              -> tree_read/file_tree/value_test.rs    restored-main (restated)
+   f4ae3bd802 language tests/allocation.rs                                              -> tests/allocations.rs (harness = false, alone in its process)   restored-main (restated)
+              [changed: REVIEW 29 Nov: I3: was tree_read/file_tree/value_test.rs, where dhat as global allocator counts every unit test]
    2a207464c  core lint/coordinates.rs FindingCoordinates; core domain/finish fill_line_starts, place_in, LineStarts,
               FileLine, ColumnNumber, Point                       -> locate/{service,types}.rs (Locate, LocateService, Place,
                                                                     Line, LineColumn (moved down from lint); CONSIST 28 Nov, sheet 5x)   signature
-   new        TreeRead/TreeWrite interface.rs, ElementForm/TokenText/PropertyText, tree_write/fixtures.rs, value tests, module files
-   LEFT BEHIND node_table ByteSpan (the table's ByteSpan is the one), relations FieldId (FieldCode is the one), node_table.rs,
-              ElementSets (no line on any listing; recorded for the sheet); core finish.rs, constants.rs, errors.rs (module file, comments only)
-2. BUILD TO api.txt (188 public lines above # NO LONGER PUBLIC: USE CASES 185 (20 of them `locate/`, CONSIST 28 Nov), PORTS 3, FACTORIES 0). The built crate's
-   generated listing must equal it. kind_codes, ordinal_of, classify_written_fields are pub(crate).
-3. MAY IMPORT: idiomatic-sh-ryo-table (Position, Offset, ByteSpan, Count, NameText only). Outside: memchr (the line starts of `locate/`, CONSIST 28 Nov); dev: dhat (the
-   restated allocation test, as main's). Feature `fixtures` = [] (the recording TreeWrite).
-4. TESTS (tests.tsv, 18 rows): 11 carried (the tree's case rows, the E0603 doctest), 4 restated (the parent probe, main's
-   allocation test, the 42 doc examples, form_of as is_token), 2 new (Send + Sync assertion, the recorder fixture).
+   new        TreeRead/TreeWrite/Locate interface.rs, ElementForm/TokenText/PropertyText, tree_write/fixtures.rs, the three value_test.rs,
+              module files (tree_read.rs, tree_write.rs, locate.rs, file_tree.rs, kinds_present.rs, file_tree_writer.rs), lib.rs, Cargo.toml
+   2a207464c  language node_table/types.rs:99-122 ElementSets                         -> tree_read/types.rs, pub(crate) (decision 6)   path-only
+   LEFT BEHIND node_table ByteSpan (the table's ByteSpan is the one), relations FieldId (FieldCode is the one), node_table.rs;
+              core finish.rs, constants.rs, errors.rs (module file, comments only); language elements/types.rs's 18 element-table builder
+              words (Numbers .. CompletionRequirement, moves.tsv rows 85-102: the tree is built by FileTreeWriter's one pass)
+              [changed: REVIEW 29 Nov: I2: ElementSets is carried private (decision 6, accepted 29 Nov), not left behind; the 18 builder words named]
+2. BUILD TO api.txt (190 public lines above # NO LONGER PUBLIC: USE CASES 186, PORTS 0, FACTORIES 4 (`LocateService`)). The built crate's
+   generated listing must equal it. ElementSets is pub(crate). [changed: REVIEW 29 Nov: A3, A5, A6: NodeColumn a word in USE CASES;
+   LocateService under FACTORIES; kind_codes, ordinal_of, classify_written_fields public; was 188 (185, 3, 0)]
+3. MAY IMPORT: idiomatic-sh-ryo-table (Position, Offset, ByteSpan, Count, NameText only). Outside: memchr (the line starts of `locate/`, CONSIST 28 Nov); dev: dhat and libtest-mimic (the
+   restated allocation test, `[[test]] name = "allocations", harness = false`, as main's). Feature `fixtures` = [] (the recording TreeWrite).
+   [changed: REVIEW 29 Nov: I3: libtest-mimic and the [[test]] table added]
+4. TESTS (tests.tsv, 21 rows): 11 carried (the tree's case rows, the E0603 doctest), 5 restated (the parent probe, main's
+   allocation test, the 42 doc examples, form_of as is_token, locate's finding columns), 5 new (Send + Sync assertion, the recorder
+   fixture, one test in each value_test.rs). [changed: REVIEW 29 Nov: I3: was 18 rows; the locate row counted; the three value tests named]
 5. PERF TO HOLD: row 33 (the writer's one pass: first half django 1.826 -> 0.703, dagster 3.878 -> 1.560) through TreeWrite's
    calls unchanged; row 22's tree half (start/end probes once per file version). Every call static, never dyn.
    Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
@@ -39,20 +49,24 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree
    dagster, hono, ripgrep, root; peak at build 139 or better beyond noise; allocator calls no more than +0.5%.
    EXPECTED IMPROVEMENTS: none of its own (gate-outcome.md).
 6. TASTEMAKER: crate-tree, domain-tree, internal-package-allowlist (tree, allowed-packages = ["idiomatic-sh-ryo-table"]);
-   workspace rules no-default-trait-methods (includes tree), static-domain-interfaces, no-cell-copies.
+   workspace rules no-default-trait-methods (includes tree), static-domain-interfaces, no-cell-copies, test-only-features (the
+   tree's `fixtures` feature only under a caller's [dev-dependencies]). Two file-length ignores, both written as moves.tsv rows 18
+   and 19 give them: tree_read/service.rs (about 610 lines) and tree_write/service.rs (about 740), each one concept moved whole
+   from the tip's node_table/service.rs, which carries the same ignore (service.rs:1). No other ignore.
+   [changed: REVIEW 29 Nov: E4, D4: test-only-features listed; the two ignores stated]
 7. DONE WHEN:
    cargo public-api -p idiomatic-sh-ryo-tree -sss > /tmp/ryo_tree.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_tree /tmp/ryo_tree.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
    cargo nextest run -p idiomatic-sh-ryo-tree --features fixtures   passes
    cargo test --doc -p idiomatic-sh-ryo-tree   passes
    tail -n +3 $SHEETS/domain/tree/tests.tsv | awk -F'\t' '$3 !~ / / {print $3}' | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-tree || echo "MISSING $n"; done   prints nothing
    cargo clippy -p idiomatic-sh-ryo-tree --all-targets --features fixtures -- -D warnings   passes
-   cargo tree -p idiomatic-sh-ryo-tree -e normal --depth 1   lists idiomatic-sh-ryo-table only
+   cargo tree -p idiomatic-sh-ryo-tree -e normal --depth 1   lists idiomatic-sh-ryo-table and memchr only [changed: REVIEW 29 Nov: I4: memchr (locate/) was missing]
    (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-tree
    git grep -n -E 'NodeTable(Builder)?\b|node_table::' -- crates/ryo   prints nothing
-   price-root-split.py by crate (gate-nocopy.md G1): ryo_tree no more than +0.2%   (run by the integrator)
+   for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py $GATE_TAG || echo "BREACH $p"; done   prints no BREACH line, and each run's `CRATE ryo_tree` line shows delta no more than +0.2% or `below floor` ($GATE_TAG: the tag of the integrator's price-line-run, gate-nocopy.md G1 step 1; run by the integrator) [changed: REVIEW 29 Nov: I1: was the prose line "price-root-split.py by crate ..."]
 8. DO NOT: add a public item or method not on api.txt (ElementSets included); give TreeRead/TreeWrite a default body or a
    dyn use; add an errors.rs; hand out a raw &[u16]/&[u32] column publicly; reallocate a reused FileTree's columns per file;
-   remove a contract.
+   remove a contract; add a file-length ignore other than the two of item 6.
 DECIDED: none open (decisions 1-5 made 28 Nov)
 ```
 

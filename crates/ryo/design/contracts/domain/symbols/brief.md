@@ -1,38 +1,50 @@
 DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision below is the accepted pick; final when the owner audits the sheet
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.143, review.md): MOVE applied to the work order: `Dictionary::seeded` and `Dictionary::share` added (M12, the tip's `install`/`share_words`), `same`/`base`/`BodyMatch` public (M13, the tip's `base_changed`/`base_count` for the translating caller), answers out of this crate (M2); DECISIONS.md 3.6 (the private layout) is open and this work order follows its recommendation (A), the parked one-buffer layout.
 MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md): build 139's mechanisms move behind the contract, never redesigned: M2 answers keep build 139's `answer::Words` inside the store's packed rows (decision 5); M12 each worker's dictionary is seeded with the declared words (decision 2); M13 a language keeps its per-file words and the store translates on lend (decision 3). Each is stated in the sheet's decision (its MOVE line) and the listing.
 # Work order: domain/symbols (bead ryo-fmx3.1.13.23.4.111)
 
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
-1. MOVE (moves.tsv, 38 rows: 3 path-only, 8 signature, 19 rewritten, 2 from b4210de05c, 6 left behind)
+1. MOVE (moves.tsv, 38 rows: 3 path-only, 8 signature, 22 rewritten (two land in the store: answer::Words), 2 from b4210de05c, 3 left behind)  [changed: REVIEW 29 Nov: I2: recounted; population.rs:12-35 now lands here]
    2a207464c  language facts/types.rs BaseWords+BaseSet           -> lookup/frozen_dictionary/value.rs (FrozenDictionary)   signature
    2a207464c  language facts/types.rs FileWords+WordsEngine       -> intern/dictionary/value.rs (Dictionary)               signature
-   2a207464c  language facts/service.rs file_words -> layer; clear_words -> clear; base_count -> base() (private);
-              base_changed -> same -> BodyMatch (private); words_end -> Lookup::count; text -> Lookup::text; intern -> Intern::intern
+   2a207464c  language facts/service.rs file_words -> layer; clear_words -> clear; base_count -> base() (public);
+              base_changed -> same -> BodyMatch (public); words_end -> Lookup::count; text -> Lookup::text; intern -> Intern::intern
    2a207464c  executor finish.rs:360-369 Run::sym, :379-381 Run::text; reader.rs:33-41 (reserved pushes) -> intern/, lookup/   rewritten
+   2a207464c  executor finish/population.rs:12-35 SharedWords, share_words, install -> Dictionary::share, Dictionary::seeded
+              (intern/dictionary/value.rs; reserved marks kept; their callers closed_workers.rs:249, :267 are cross_file's)   rewritten
    b4210de05c engine/benches/vec/finish.rs 365-400 (Texts: byte buffer + HashTable<u32>), 457-464 (lookup_word)
                                                                    -> dictionary layout, Lookup::find -> TextLookup        from-branch (parked, no branch)
    new        TextId, TextBytes, TextCount, TextLookup, BodyMatch; Lookup, Intern; module files; value tests
-   LEFT BEHIND executor Run's other fields and links/lower_symbol (to execute, operators), population.rs SharedWords/install
-              (replaced by layer, no copy), answer::Words (decision 5), reader.rs public_words/symbol (execute)
-2. BUILD TO api.txt (31 public lines above # NO LONGER PUBLIC: USE CASES 31). The built crate's generated listing must equal it.
-   FrozenDictionary::same, Dictionary::base, BodyMatch are pub(crate).
+   LEFT BEHIND executor Run's other fields and links/lower_symbol (to execute, operators), base_word_sym and the translation
+              (packet.rs:107-120, its caller's: M13), answer::Words (to the store, M2), reader.rs public_words/symbol (execute)
+2. BUILD TO api.txt (39 public lines above # NO LONGER PUBLIC: USE CASES 39). The built crate's generated listing must equal it.
+   Nothing is pub(crate) from the listing.  [changed: REVIEW 29 Nov: A5: was 31 lines with same, base, BodyMatch pub(crate)]
+   `seeded(words)` builds an own dictionary holding every word of `words` in order under the same number, each reserved word
+   reserved (the tip's `install`), base the empty `FrozenDictionary`; `share(&self)` copies every word of `self` in order,
+   each marked interned or reserved, into a new `FrozenDictionary` (the tip's `share_words`) and leaves `self` as it was.
 3. MAY IMPORT: no Ryo crate. Outside: hashbrown, rustc-hash.
-4. TESTS (tests.tsv, 16 rows): 7 restated (six layered-dictionary rows of language facts/service_test.rs, the absent-symbol
-   test of executor pair_checks.rs), 9 new (layers agree below the frozen count, reserve survives freeze/layer, TextId scope,
-   clear reuses ids, same by identity, foreign id panics, find never adds, Send/Sync, layout compile_fail).
+4. TESTS (tests.tsv, 17 rows): 7 restated (six layered-dictionary rows of language facts/service_test.rs, the absent-symbol
+   test of executor pair_checks.rs), 10 new (layers agree below the frozen count, reserve survives freeze/layer, reserve and
+   numbers survive share/seeded, TextId scope, clear reuses ids, same by identity, foreign id panics, find never adds,
+   Send/Sync, layout compile_fail).  [changed: REVIEW 29 Nov: I3: the share/seeded row added]
    The four fixed-word rows stay in outbound/language with `fixed`.
-5. PERF TO HOLD: rows 21 and 22 (TextId dense from zero, one text one id within the worker's layer: what the answer pages
-   index); row 39 under decision 3 (A) (languages intern straight into the worker's layer, no translation); room for row 13
-   (FrozenDictionary Send + Sync, Clone shares, layer per worker without a copy). A lookup hashes once and probes at most two
-   tables. Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
+5. PERF TO HOLD: rows 21 and 22 (TextId dense from zero, one text one id within the worker's seeded dictionary, never
+   cleared: what the answer pages index); row 39 as build 139 has it (M13: the caller translates a lent Symbol column through
+   the word cache, reading `base().count()` and asking `same` once per column); room for row 13 (FrozenDictionary Send + Sync,
+   Clone shares, `layer` without a copy; not used by workers in this build, M8/M12). A lookup hashes once (FxBuildHasher, as
+   `Run::sym`) and probes one table in a seeded dictionary, two in a file's layer (as `facts::intern`).
+   [changed: REVIEW 29 Nov: F4: was row 39 under decision 3 (A) and a layer per worker, both withdrawn by MOVE] Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
    re-measured in the same window, medians of three passes, NF from nf139); an expected improvement that does not show is OWED.
-   Gate cells: decision 3's bar, CPU on Python (four repos), TypeScript, Rust and Tastemaker at build 139 or better beyond noise
-   (a miss is a perf bead on the intern probe, never a switch to option B); instructions per crate no more than +0.2%
-   (gate-nocopy.md G1); the ten-worker wall column for row 13.
-   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): FrozenDictionary shared by every worker, part of row 13's
-   ten-worker wall gain (targets 0.276 / 0.842 / 1.090 / 1.668 s on fastapi / Django / pandas / dagster).
+   Gate cells: CPU on Python (four repos), TypeScript, Rust and Tastemaker at build 139 or better beyond noise (Tastemaker the
+   floor only); peak memory on the same cells; the ten-worker wall column on the eight benches; instructions for ryo_symbols no
+   more than +0.2% (gate-nocopy.md G1); allocator calls per bench no more than +0.5% (G3). A miss is a perf bead on this crate.
+   EXPECTED IMPROVEMENTS this crate carries: none of its own in this build. gate-outcome.md's row-13 line (the frozen prepared
+   set shared by every worker: ten-worker wall targets 0.276 / 0.842 / 1.090 / 1.668 s on fastapi / Django / pandas / dagster,
+   fastapi prep 1.637 -> 0.351 CPU-s) still names this crate, but mechanisms.md M8 and M12 make it a later perf iteration, so
+   the ten-worker wall cells hold the bar (build 139 beyond NF) and nothing is OWED here (review.md: Needs other crates).
+   [changed: REVIEW 29 Nov: F4: was "FrozenDictionary shared by every worker, part of row 13's gain" and decision 3's bar]
 6. TASTEMAKER: crate-symbols, domain-symbols, internal-package-allowlist (symbols, allowed-packages = []);
    workspace rules static-domain-interfaces, no-cell-copies.
 7. DONE WHEN:
@@ -43,15 +55,17 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols
    cargo clippy -p idiomatic-sh-ryo-symbols --all-targets -- -D warnings   passes
    cargo tree -p idiomatic-sh-ryo-symbols -e normal --depth 1   lists hashbrown and rustc-hash only
    (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-symbols
-   git grep -n -E '\b(BaseWords|FileWords|SharedWords|share_words|base_word_sym)\b' -- crates/ryo   prints nothing
-   price-root-split.py by crate (gate-nocopy.md G1): ryo_symbols no more than +0.2%   (run by the integrator)
+   git grep -n -E '\b(BaseWords|FileWords|SharedWords)\b' -- crates/ryo   prints nothing  [changed: REVIEW 29 Nov: F1: `share_words` and `base_word_sym` dropped from the pattern: under M12/M13 the translation cache and the closed workers' seed stay with their callers]
+   for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $E/build/one-engine/scripts/price-root-split.py $TAG || echo "BREACH $p"; done   prints a CRATE ryo_symbols line within +0.2% for each project and no BREACH line ($TAG: the integrator's price-line-run.py tag, gate-nocopy.md G1; run by the integrator)  [changed: REVIEW 29 Nov: I1, I4: was prose]
 8. DO NOT: add `mint`, `lowered`, `hash`, `TextHash` or any item not on api.txt; seal Lookup/Intern; give either a default
-   body or a dyn use; answer Option anywhere; return the empty text for a foreign id; share one frozen base across workers (M12: each worker's dictionary is seeded) or copy the frozen dictionary into a
-   worker; remove a contract.
-DECIDED: DECISIONS.md 3.2, accepted 29 Nov (owner: accept all picks for now): frozen dictionary plus a layer per worker
+   body or a dyn use; answer Option anywhere; return the empty text for a foreign id; give a worker's run dictionary a frozen
+   base under it (M12: `seeded` copies, its base is empty); make one `Dictionary` both a file's words and the run's; remove a
+   contract.  [changed: REVIEW 29 Nov: was "or copy the frozen dictionary into a worker", which `seeded` does by M12]
+DECIDED: DECISIONS.md 3.2, accepted 29 Nov, withdrawn by MOVE 29 Nov (mechanisms.md M12): each worker's dictionary is seeded (`Dictionary::seeded`), no frozen base under it
+DECIDED: DECISIONS.md 3.3, made 28 Nov, withdrawn by MOVE 29 Nov (mechanisms.md M13): two dictionaries as build 139; the caller translates a lent column
 DECIDED: DECISIONS.md 3.4, accepted 29 Nov (owner: accept all picks for now): drop mint
-DECIDED: DECISIONS.md 3.5, accepted 29 Nov (owner: accept all picks for now): answers keep a frozen dictionary of only the texts they name
+DECIDED: DECISIONS.md 3.5, accepted 29 Nov, withdrawn by MOVE 29 Nov (mechanisms.md M2): answers keep build 139's `answer::Words` in the store
 ```
 
-`$SHEETS` is `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts`. Paths in moves.tsv are in
+`$SHEETS` is `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts`; `$E` is `/workspaces/ryo-poc-evidence/next`. Paths in moves.tsv are in
 `/workspaces/idiomatic-public-benchmark` at the named revision, read with `git -C .. show "REV:PATH"`.

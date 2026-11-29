@@ -6,6 +6,12 @@ Adversarial review (28 Nov): load could not be built from plan's and operators' 
 per-rule refusals, relation numbering, several packs), so rule identity, observations and load-time refusals now use
 plan's types, `reads` covers an unclaimed file, the cut's keys and shared outputs are bound at load (`crossings`), and
 the calls load needs from plan and operators are listed in `adversarial-review.md`. Lines it changed are marked [ADV].
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.148, review.md beside this sheet): the listing now carries build 139's mechanisms
+(mechanisms.md M8-M11) instead of the withdrawn picks it still stated: a second concept `bind/` (`Bind::bind`, `BindService<E:
+BindEnv>`, `BoundPrograms`) holds the binding code execute's `open` calls once per worker and language; `Programs` keeps only
+what build 139 makes at load (each rule's own lowered plan, its cut, its emit); `LoadEnv` injects `Profile` and drops
+`Prepare`; section 5r states the design, and the sections below are tagged where they changed. Text untagged below 5r that
+says "bound at load", "one merged plan" or "a worker binds nothing" is the withdrawn design, kept as history.
 System review (28 Nov): the input -> relation map is listed (`Programs::input` -> `InputSource`, resolved once at load from `Plan.relations[n]`), `ParameterName` is operators' one definition, and plan's per-rule faults and demands come from operators' `PreparedProgram::refused`/`rule_demands`.
 
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. "X" below is `crates/ryo/crates/executor/src` at TIP.
@@ -19,7 +25,9 @@ From `plan`: `Lower`, `RuleCut`, and [ADV] `RuleId`, `RuleRole`, `ContextObserva
 element of a relations type; review B1 listed it under plan).
 
 ## 1. Owns
-A request's rules prepared to run: made once before the first file, frozen, and read by every worker.
+A request's rules made ready to run, from their text to each worker's bound plan. [changed: REVIEW 29 Nov: H1 and
+mechanisms.md M8: was "A request's rules prepared to run: made once before the first file, frozen, and read by every
+worker." Lowered once per call at `load`; bound once per worker and language at `Bind::bind`, which execute's `open` calls.]
 (One thing. Parsing is ryoql's, lowering and the file/cross-file cut are plan's, binding steps to kernels is operators',
 the dictionary is symbols'. Programs calls each of them once per load and owns the result. Which rules run on a file is
 screen's; running them is execute's.)
@@ -204,6 +212,7 @@ let program = self.batch.prepared_rule(query.clone(), &parameters);  @2a207464c:
   lower and names each one it refuses"); (3) one contract for the concept: the tip's is five places and 42 pub items.
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
+[changed: REVIEW 29 Nov: 46 public items, 19 variants, 8 impl lines, 27 re-exports, in two concepts `load/` and `bind/`; section 5r is the current design and 5g its count row.]
 `api.txt` beside this sheet: **33 public items** (1 trait, 1 method, 10 inherent functions, 18 structs, 3 enums) plus 10
 variants and 5 impl lines [ADV: was 29 and 13; OWNER 28 Nov no Option: was 31, `reads` and `input` each split in two]. Appendix A 3.7's claim, checked:
 - `LoadUseCase::load(rules: SelectedRules<'_>, given: LoadGiven<'_>, kinds: &KindVocabulary) -> Result<..>` assumed
@@ -224,6 +233,7 @@ kinds: &KindVocabulary,  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cas
   plan's (Appendix A 3.6).
 
 ### 5a. The call
+[changed: REVIEW 29 Nov: `LoadService<E: LoadEnv>` with `new(E::Parse, E::Lower, E::Profile)`; the load order below (one lowering of every pack, `prepare` and the bindings at load) is the withdrawn design: section 5r gives build 139's order, moved.]
 ```
 pub trait Load: Send + Sync {                                              @new (B133's trait, changed; load/interface.rs)
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules;
@@ -320,6 +330,7 @@ PlanLoweringError::NotGiven)`, `MissingEmit`, `UnknownKind`, `Unplanned`, `Unpla
 fault. `Provider` stays with execute (a per-file fault); `Other(String)` goes (every load-time sentence is typed).
 
 ### 5d. The prepared set
+[changed: REVIEW 29 Nov: `Programs` keeps `cut`, `emit` (now plan's `PlanEmit`) and `symbols`; `plan`, `reads`, `reads_unclaimed`, `input`, `input_unclaimed` and `crossings` are `BoundPrograms` reads made per worker by `Bind::bind` (section 5r, mechanisms.md M8). What follows is the withdrawn design, kept for its evidence.]
 ```
 pub struct Programs;                 // Send + Sync; Clone shares (Arc); built only by load      @new (B133's, changed)
 impl Programs {
@@ -400,6 +411,7 @@ let outputs = registry.identify(&projections, cut);  @2a207464c:crates/ryo/crate
 | main | 49 (+4 in `QueryLanguagePort`) | none carried as it is; 2 calls become 1 |
 | tip | 42 (my boundary, listed in 3 and in api.txt) | all stop being public |
 | B133 | `LoadUseCase` and 9 types used here (quoted in 5a, 5d) | trait and `LoadedRules`, `RefusedRule`, `Programs` carried, changed |
+| review (29 Nov) | **46** (+19 variants, +7 impl lines): the bind concept (`Bind`, `bind`, `BindRequest`, `BindLanguage`, `BoundPrograms` and its 5 reads, `BindService`, `new`, `BindEnv` and 2 types), `LoadEnv` and its 3 types, 2 refusal variants; six `Programs` reads and `LanguageNumber` gone (section 5r) | |
 | draft | **33** (+10 variants, +5 impl lines) [OWNER 28 Nov no Option: +`reads_unclaimed`, +`input_unclaimed`; ADV: -`ObservedInput`, -`Producer`, -5 refusal variants, +`Plan`, +`crossings`, +`BoundCrossing`, +`BoundKey`, +`CrossingOutput`, +`TreeNeed::Render`] | |
 
 ### 5h. Domain pattern (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107)
@@ -428,7 +440,7 @@ dropped and no signature changes shape; every change is a name or a place:
   `BoundEmit`, `BoundCrossing`, `BoundKey`, `CrossingOutput`): plain data, public fields, no inherent impl. `RuleRefusal`
   stays in `types.rs`, not `errors.rs`: it is a rule's refusal carried in the answer, not the concept's failure (`load`
   has none, so the concept has no `errors.rs`).
-- **The root** (`src/lib.rs`) is `mod load;` and the flat `pub use` of the 23 items (api.txt's root block), so every
+- **The root** (`src/lib.rs`) is `mod load;` [changed: REVIEW 29 Nov: and `mod bind;`, 27 items, section 5r] and the flat `pub use` of the 23 items (api.txt's root block), so every
   caller's `ryo_programs::Programs`, `ryo_programs::LoadRequest` and the rest keep resolving; only the two renamed names
   move (summary.md, "Callers to update").
 - **Enforced by** the `domain-programs` entry (spec `idiomatic.arch/domain@0.1.0`, `contracts = []`, `item-trait = []`),
@@ -454,25 +466,40 @@ No bare primitive, `Option` or `Arc` is left in a public line.
 **Files (DOMAIN 28 Nov).** The concept tree (`PATTERN.md`; files named only by primitive; spec `idiomatic.arch/domain@0.1.0`):
 ```
 crates/domain/idiomatic-sh-ryo-programs/src/
-├── lib.rs                        mod load; the flat pub use of the 23 listed items
+├── lib.rs                        mod load; mod bind; the flat pub use of the 27 listed items
 ├── load.rs                       pub mod interface; pub mod service; pub mod types; pub mod programs; #[cfg(test)] mod service_test;
-└── load/
-    ├── interface.rs              pub trait Load: Send + Sync { fn load(&self, LoadRequest<'_>) -> LoadedRules; }
-    ├── service.rs                pub struct LoadService<P, L, O>; new; impl<P: Parse, L: Lower, O: Prepare + Send> Load for it
-    ├── service_test.rs           the restated and missing load rows of section 6
-    ├── types.rs                  LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, RelationSupply, Supply,
-    │                             DeclaredRelation, LanguageNumber, LoadedRules, RefusedRule, RuleRefusal, BoundCrossing,
-    │                             BoundEmit, BoundKey, CrossingOutput, FilledRead, RuleReads, InputSource, TreeNeed
-    ├── programs.rs               pub mod value; #[cfg(test)] mod value_test;
-    └── programs/
-        ├── value.rs              pub struct Programs (private fields): accepted, emit, cut, crossings, reads, reads_unclaimed,
-        │                         input, input_unclaimed, plan, symbols; Clone (shares), Debug; pub(crate) construction for load
-        └── value_test.rs         Send + Sync assertion; two loads give equal reads; nothing changes after load
+├── load/
+│   ├── interface.rs              pub trait Load: Send + Sync { fn load(&self, LoadRequest<'_>) -> LoadedRules; }
+│   ├── service.rs                pub struct LoadService<E>; pub trait LoadEnv { Parse, Lower, Profile }; new; impl Load for it
+│   ├── service_test.rs           the restated and missing load rows of section 6, the restated scenarios among them
+│   ├── types.rs                  LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, RelationSupply, Supply,
+│   │                             DeclaredRelation, LoadedRules, RefusedRule, RuleRefusal
+│   ├── programs.rs               pub mod value; #[cfg(test)] mod value_test;
+│   └── programs/
+│       ├── value.rs              pub struct Programs (private fields): accepted, cut, emit, symbols; Clone (shares), Debug;
+│       │                         pub(crate) construction for load
+│       └── value_test.rs         Send + Sync assertion; Clone shares; nothing changes after load
+├── bind.rs                       pub mod interface; pub mod service; pub mod types; pub mod bound_programs; #[cfg(test)] mod service_test;
+└── bind/
+    ├── interface.rs              pub trait Bind: Send + Sync { fn bind(&self, &Programs, BindRequest<'_>, &mut impl Intern) -> BoundPrograms; }
+    ├── service.rs                pub struct BindService<E>; pub trait BindEnv { Lower, Prepare }; new; impl Bind for it; the
+    │                             private binding of one rule and the reader-plan merge (the tip's bind, ReaderPlan)
+    ├── service_test.rs           the binding rows of section 6
+    ├── types.rs                  BindRequest, BindLanguage, RuleReads, FilledRead, TreeNeed, InputSource, BoundEmit,
+    │                             BoundCrossing, BoundKey, CrossingOutput
+    ├── bound_programs.rs         pub mod value; #[cfg(test)] mod value_test;
+    └── bound_programs/
+        ├── value.rs              pub struct BoundPrograms (private fields): plan, emit, reads, input, crossings; Debug;
+        │                         pub(crate) construction for bind
+        └── value_test.rs         two binds of one Programs give equal reads; nothing in Programs changes
 ```
-No `errors.rs` (load is infallible), no `constants.rs`, no `collections/`, no `fixtures/` (no contract concept; callers
-take the real `LoadService`). Nothing in `inbound/`, `outbound/`, `application/` or `domain/` folders (`no-hex-folders`).
+[changed: REVIEW 29 Nov: D2, D3, A2: the `bind/` concept added (mechanisms.md M8); no acceptance feature or step file (a
+domain crate's files are the primitives; the restated scenarios are rows of the load's service test).]
+No `errors.rs` (load and bind are infallible), no `constants.rs`, no `collections/`, no `fixtures/` (no contract concept; callers
+take the real `LoadService` and `BindService`). Nothing in `inbound/`, `outbound/`, `application/` or `domain/` folders (`no-hex-folders`).
 
 **Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 79 before, 82 after (72 USE CASES, 2 PORTS, 8 FACTORIES). 1 lines are listed private, each with its reason. USE CASES: `Load`, its request and answer, and the `Programs` reads other crates make (`crossings`, `cut`, `emit`, `input`, `input_unclaimed`, `plan`, `reads`, `reads_unclaimed`, `symbols`). Form B (PATTERN.md section 7): `LoadService` holds ryoql's parse, plan's lowering and operators' preparation, so it is `LoadService<E: LoadEnv>`, `new(E::Parse, E::Lower, E::Prepare)`; `LoadEnv` is under FACTORIES. Private: `Programs::accepted`.
+[changed: REVIEW 29 Nov: 100 public lines (85 USE CASES, 0 PORTS, 15 FACTORIES; 92 `pub`, 8 `impl`). USE CASES adds the `bind/` concept and `BoundPrograms`; `CrossingOutput` moves there from PORTS (A3: a type, not a port), so PORTS is empty; FACTORIES adds `BindService`, `BindEnv`, and `LoadEnv::Profile` in place of `LoadEnv::Prepare` (C1). Gone, not private: six `Programs` reads and `LanguageNumber` (section 5r).]
 
 ### 5L. Leaks (LEAK 29 Nov, bead ryo-fmx3.1.13.23.4.134; leaks.md)
 
@@ -486,6 +513,96 @@ Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/datafl
 - **`CALLS` `Profile`** (dataflow.md D18; dataflow.py: `Profile` unreached): build 139's load records each rule's text in the operator
   ledger (`query`, executor check_session/replay/batch.rs:236, moved to load/service.rs); the listing's `# DATAFLOW` comment names it.
 
+### 5r. Review (REVIEW 29 Nov, bead ryo-fmx3.1.13.23.4.148; review.md)
+Owner, 29 Nov: "take what we already learned and just put it into a sensible architecture". mechanisms.md M8-M11 reverted
+four of this sheet's picks to build 139's mechanisms, but the listing still made every binding at load. This section is the
+design the listing now states; review.md gives each check.
+
+**Two concepts.** `load/` makes, once per call, what build 139 makes when rules are admitted; `bind/` makes, once per worker
+and language, what build 139's visit makes before its first file. Both are domain: no store, no file, no I/O. M8: "programs
+owns the binding code, execute calls it once per worker".
+```
+pub trait Load: Send + Sync { fn load(&self, request: LoadRequest<'_>) -> LoadedRules; }            // load/interface.rs
+pub trait Bind: Send + Sync {                                                                         // bind/interface.rs
+    fn bind(&self, programs: &Programs, request: BindRequest<'_>, words: &mut impl Intern) -> BoundPrograms;
+}
+pub struct BindRequest<'a> { pub language: BindLanguage<'a>, pub rules: &'a [RuleOrdinal] }
+pub enum BindLanguage<'a> { Claimed(&'a LinkedLanguage), Unclaimed }
+impl Programs {                       // load/programs/value.rs: made at load, read by every worker, Clone shares
+    pub fn cut(&self, rule: RuleOrdinal) -> &RuleCut;        // plan's, at load (the tip's admission)
+    pub fn emit(&self, rule: RuleOrdinal) -> &PlanEmit;      // the rule's own plan's emit (the tip's per-query `emits`)
+    pub fn symbols(&self) -> &FrozenDictionary;              // MOVE M12: the words each worker's dictionary is seeded with
+}
+impl BoundPrograms {                  // bind/bound_programs/value.rs: one worker, one language
+    pub fn plan(&self) -> &PreparedProgram;                  // the merged reader plan, prepared over the worker's words
+    pub fn emit(&self, rule: RuleOrdinal) -> &BoundEmit;     // its node in that plan
+    pub fn reads(&self, rule: RuleOrdinal) -> Result<&RuleReads, &RuleRefusal>;
+    pub fn input(&self, input: RelationInput) -> InputSource;
+    pub fn crossings(&self, rule: RuleOrdinal) -> &[BoundCrossing];
+}
+pub struct LoadService<E: LoadEnv>;   // LoadEnv { Parse, Lower, Profile }; new(E::Parse, E::Lower, E::Profile)
+pub struct BindService<E: BindEnv>;   // BindEnv { Lower, Prepare }; new(E::Lower, E::Prepare)
+```
+**What `load` does, in order (build 139's admission, moved).**
+1. Per pack (one module catalog): the catalog parsed once (`Parse::modules`, the tip's `module_catalogs` cache).
+2. Load forms plan's packs as `prepare_many` groups queries: one pack for a catalog's rules with no observation when two or
+   more share it, and one pack for every other rule; it then calls `Lower::lower` once over all of them, and plan lowers each
+   pack alone (plan api.txt `lower`, REVIEW 29 Nov):
+```
+if group.len() < 2 { continue; }  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:327
+```
+   A rule in a pack of its own is the tip's `Schedule::prepare`. An observing rule's pack also holds each producer, its text
+   parsed again as an `Observed` rule (M11); load takes the text from the producer's own `RuleSource` in the same request:
+```
+texts.rules.push((alias.clone(), Some(source.text.to_string())));  @2a207464c:crates/ryo/crates/executor/src/lower.rs:101
+```
+3. Each emitting rule gets its own renumbered plan, the steps its emit reaches (M9, `lower.rs:186-203`): plan's
+   `PlannedRule.steps` (plan's review, same round). `Programs` keeps the one `Plan` and reads a rule's part by ordinal.
+4. Per rule, what `Program::assemble` keeps (`bases`, `base_steps`, `renders`, the emit) and plan's cut; a refusal is the
+   rule's (`Plan(PlanError)`).
+5. Each rule's text recorded in the step ledger (`Profile::query`, now injected through `LoadEnv`):
+```
+crate::finish::operators::query(rule, &query.text);  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:236
+```
+Nothing is prepared and no binding is made at load.
+
+**What `bind` does, in order (build 139's visit set-up, moved).** For each rule of `BindRequest.rules`, in order: the rule's
+load refusal if it has one, else the tip's `bind` against the language (each base: a hosted relation skipped; a declared
+relation `Named`, or `UnknownRelation` when the language declares none; a host-supplied relation declared; a project-scope
+relation `ProjectFacts`; a relation the language does not expand read over the file's own tree; a numbered loan; any other
+filled, an unadvertised optional one unavailable), its crossing words interned into `words` and its outputs identified over
+this worker's bindings. Last, plan's `Lower::logical(&plan, rules, ..)` merges the bound rules' plans into one program (the
+tip's `ReaderPlan::append` through `SharedSteps`) and hands back the rule-step to node map (`StepNodes`, the tip's
+`Bound.slots`), and operators' `Prepare::prepare` prepares that program with `words`; a rule `prepare` refuses answers
+`Operator` from `reads`.
+```
+let mut b = bind(&mut registry, program, parser, &mut run, tables,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:979
+merged.add(&mut b, &mut run);  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:981
+let (plan, supplied) = merged.finish();  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:989
+let mut exec = Exec::new(&plan);  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:990
+return Err(format!("{name} needs closed project facts").into());  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:643
+let (_, names, tys) = run.catalog(name).ok_or("no engine schema")?;  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:633
+```
+The two `Other` sentences become `RuleRefusal::ProjectFacts { name }` and `RuleRefusal::NoEngineSchema`, byte for byte.
+The screen's requirements (`check_session.rs:959-974`) stay screen's; the host tables per request reach a run through
+operators' `PlanInputs::hosted`, as already drafted.
+
+**Why this shape (the five tests of PATTERN.md section 5).** Callers: execute's `ScanWorkers::open`, once per worker and per
+language its files are in, plus once for unclaimed files (execute api.txt:49 already says it "binds the worker's programs and
+merges its reader plan"). Crossing: once per worker and language, never per file. Fixture: the real `BindService` over a
+one-rule `Programs` and operators' real `PrepareService` (pure, milliseconds), or a fake `Prepare` counting calls. Second
+backend: a binding that hands every worker the same `BoundPrograms` made once (perf row 13's frozen set, the first later perf
+iteration) replaces this one without a caller change. Words: no `Option` (`BindLanguage`), no bare primitive, no layout word.
+The dictionary goes in as `&mut impl Intern`, as operators' `Prepare::prepare` takes it, because a domain crate cannot name
+execute's scratch (decision 10, owner).
+
+**What moved.** `Programs::{plan, reads, reads_unclaimed, input, input_unclaimed, crossings}` are `BoundPrograms::{plan, reads,
+input, crossings}` (the `_unclaimed` twins become `BindLanguage::Unclaimed`); `Programs::emit` answers plan's `PlanEmit`, and the
+merged node is `BoundPrograms::emit`; `RuleReads`, `FilledRead`, `TreeNeed`, `InputSource`, `BoundEmit`, `BoundCrossing`,
+`BoundKey` and `CrossingOutput` sit in `bind/types.rs`; `LanguageNumber` leaves the crate (no signature names it once a binding
+is per language); `Prepare` moves from `LoadEnv` to `BindEnv`; `LoadEnv` gains `Profile`. The root re-exports keep every
+caller's `ryo_programs::<Item>` path.
+
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
@@ -496,31 +613,33 @@ Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/datafl
 | tip `kinds_test.rs`, 5 tests | `X/check_session/kinds_test.rs:28-57` | **carried**, driven through `load` instead of `query_batch` |
 | main `tests/boundary_contract/compiled_rules`, 3 tests | main `execution/tests/...` | `independent_compilation_preserves_unused_steps_and_original_frontier_order` contradicts one merged plan (unused steps are not kept); the other two **restated**; not read in full FACT 29 Nov: read: the test asserts the compiled plan equals the authored one, unused steps and frontier order kept (`@f4ae3bd802:crates/ryo/crates/execution/tests/boundary_contract/compiled_rules/test.rs:265` onward). Build 139, whose per-query split mechanisms.md M9 keeps, keeps only the steps reached from the emit (`reached` from `emit.step`, `@2a207464c:crates/ryo/crates/executor/src/lower.rs:186` to :196), so unused steps go there too; execute/tests.tsv:21 restates it without them. |
 | `Programs: Send + Sync`, `Clone` shares | none | **MISSING**: a compile-time assertion |
-| a rule observing others is lowered with the load, producers not re-parsed | none | **MISSING**: a test that counts parses (one per text) |
-| binding a load twice gives the same `reads` for every rule and language; nothing in `Programs` changes after `load` | none | **MISSING** (it is what makes sharing safe) |
+| a rule observing others is lowered with the load, producers not re-parsed | none | **MISSING**: a test that counts parses (one per text) [changed: REVIEW 29 Nov: I3, M11: an observing rule is lowered alone with its producers' texts parsed again, as build 139; the test counts parses through a fixture `Parse` (each producer's text once for itself and once per observing rule) and checks the observing rule's findings equal build 139's] |
+| binding a load twice gives the same `reads` for every rule and language; nothing in `Programs` changes after `load` [changed: REVIEW 29 Nov: I3, M8: two `Bind::bind` calls over one `Programs`, each with its own dictionary, give equal `reads`, `input` and `emit`; `Programs` is read-only to `bind`] | none | **MISSING** (it is what makes sharing safe) |
 | a `compile_fail` doctest that `Programs` cannot be built outside load | precedent: B133 `programs/types.rs:14`, main `preparation/types.rs:64` | **MISSING** at the tip; restated |
 | [ADV] one bad rule refuses only itself: a rule whose node operators' `plan` faults on, and a rule with an unknown kind, are in `refused`; every other rule is accepted | none | **MISSING**; needs the per-rule fault and kind check (needs other sheets) |
-| [ADV] `crossings` equal to the tip's per-worker `filters`/`identify` for every cut rule of the Ruff pack; nothing interned after `freeze` | none | **MISSING** |
+| [ADV] `crossings` equal to the tip's per-worker `filters`/`identify` for every cut rule of the Ruff pack [changed: REVIEW 29 Nov: I3, M8: `BoundPrograms::crossings` from `Bind::bind`, per worker, as the tip's; the words interned into the worker's dictionary]; nothing interned after `freeze` | none | **MISSING** |
+| [REVIEW 29 Nov] the binding's refusals: a project-scope relation and a declared relation no language declares refuse only their rule, with today's sentences ("{name} needs closed project facts", "no reader declares file relation {name}"); one worker's bound plan shares the equal steps of every rule it binds, across catalogs (the tip's `SharedSteps` merge) | none | **MISSING**: `bind/service_test.rs` (tests.tsv) |
 
 ## 7. Perf gains it carries
 From `perf-gains.tsv` (57 rows since the perf-gains review, SYS 28 Nov; read at 54, sources checked by agent H), every row whose crate column names programs:
 | Row | Gain (measured) | State | What in the draft keeps it |
 |---|---|---|---|
 | 1 | whole pack lowered in one call; partition indexes closed readers once (start-up 341.3 -> 317.9 ms) | live | `load` takes every pack of the call and calls plan's `lower` once; the cut is computed once inside it and read through `cut(rule)`, never per source or per file |
-| 8 | pack lowered once per request (lowering and parsing 888 -> 586 M instructions) | live | one lowering per load; each rule is an emit node of the one plan, not its own lowered plan; no group-of-two threshold, no observation exclusion (`check_session.rs:317, 327`). [ADV] At risk as drafted: plan's `lower` takes ONE `PackPrograms` (plan api.txt `lower`), so a call with two module catalogs gets two lowerings and two plans that `Programs::plan()` cannot hold; needs plan's `lower` over every pack (the tip already merges across catalogs, per visit, `check_session.rs:951-989`) |
-| 13 | many workers: plan, constants, patterns, symbol tables frozen once (ten cores fastapi 3.619 -> 1.380 CPU-s, 838 -> 387 MiB) | parked:89d13a19e | `Programs` is `Send + Sync` with no `Rc`, lock or lazy cell; it holds operators' `PreparedProgram` (prepared kernels, bound tests, patterns) and `FrozenDictionary`; per-language `reads` made at load, so a worker binds nothing (today `check_session.rs:979`, per worker per visit). [ADV] The first draft left the cut's filter words, projections and `identify` to execute, which sends them back here: per worker they are the same bind under another name; now `crossings`, bound at load. Risk not in this crate: one plan over every language's rules means a worker's `FileBuffers` spans all of them; its per-file reset must cost the nodes a file touched, not the plan's node count (needs operators) |
-| 25 | executor bound from the typed plan, no JSON plan (start-up django 166.1 -> 77.6 ms) | live | load calls operators' `plan` on the lowered plan in process; no text, JSON or encoded plan between lowering and run; no `LoadSource::Pack` |
-| 32 | filters compiled at plan load (cold-list 2.144 -> 0.137 s) | live | done by operators' `plan` inside load, once per node of the merged plan |
-| 41 | per-node data flat at plan load (django 26.49 -> 18.14) | live | the same: `PreparedProgram` is built complete in load (the tip fills `args` and `frames` lazily, `finish.rs:486, 491`) |
+| 8 | pack lowered once per request (lowering and parsing 888 -> 586 M instructions) | live | [changed: REVIEW 29 Nov: F1, M9: as build 139: each catalog's rules with no observation, two or more, lowered in one `Lower::lower` (`prepare_many`, check_session.rs:313-341), the rest alone; each rule split into its own plan (lower.rs:186-203) and merged per worker at `Bind::bind`; the text after this tag is the withdrawn one-plan design] one lowering per load; each rule is an emit node of the one plan, not its own lowered plan; no group-of-two threshold, no observation exclusion (`check_session.rs:317, 327`). [ADV] At risk as drafted: plan's `lower` takes ONE `PackPrograms` (plan api.txt `lower`), so a call with two module catalogs gets two lowerings and two plans that `Programs::plan()` cannot hold; needs plan's `lower` over every pack (the tip already merges across catalogs, per visit, `check_session.rs:951-989`) |
+| 13 | many workers: plan, constants, patterns, symbol tables frozen once (ten cores fastapi 3.619 -> 1.380 CPU-s, 838 -> 387 MiB) | parked:89d13a19e | [changed: REVIEW 29 Nov: F1, M8: NOT carried in this build: parked, never measured on build 139; `Bind::bind` binds per worker as build 139 does, and the frozen set is the first later perf iteration, a second `Bind` that binds once and hands every worker the same `BoundPrograms` (section 5r); the text after this tag is the withdrawn design] `Programs` is `Send + Sync` with no `Rc`, lock or lazy cell; it holds operators' `PreparedProgram` (prepared kernels, bound tests, patterns) and `FrozenDictionary`; per-language `reads` made at load, so a worker binds nothing (today `check_session.rs:979`, per worker per visit). [ADV] The first draft left the cut's filter words, projections and `identify` to execute, which sends them back here: per worker they are the same bind under another name; now `crossings`, bound at load. Risk not in this crate: one plan over every language's rules means a worker's `FileBuffers` spans all of them; its per-file reset must cost the nodes a file touched, not the plan's node count (needs operators) |
+| 25 | executor bound from the typed plan, no JSON plan (start-up django 166.1 -> 77.6 ms) | live | [changed: REVIEW 29 Nov: M8: `Bind::bind` calls plan's `logical` and operators' `prepare` on the merged plan in process, per worker] load calls operators' `plan` on the lowered plan in process; no text, JSON or encoded plan between lowering and run; no `LoadSource::Pack` |
+| 32 | filters compiled at plan load (cold-list 2.144 -> 0.137 s) | live | done by operators' `prepare` inside `Bind::bind`, once per node of the worker's merged plan [changed: REVIEW 29 Nov: M8: was "inside load"] |
+| 41 | per-node data flat at plan load (django 26.49 -> 18.14) | live | the same: `PreparedProgram` is built complete in `Bind::bind` [changed: REVIEW 29 Nov: M8: was "in load"] (the tip fills `args` and `frames` lazily, `finish.rs:486, 491`) |
 | 46 | build 133's engine: table form, needs, rule preparation (prep 2.29 -> 1.59) | lost | its `LoadUseCase`, `LoadedRules`, `RefusedRule`, opaque `Programs` are restored (changed) |
 | 48 | fused engine: compiled program cached (compile was 62% of a one-file run) | lost | not carried as a cache (decision 1); its point, compile not repeated per file, is kept by one load per call |
-| 49 | requirement cache per prepared program and reader (requirement programs 5,110 -> 552) | live | `Programs` is fixed and the linked languages are known at load, so screen computes requirements once per (load, language) into its frozen screens; nothing is cached lazily per reader |
+| 49 | requirement cache per prepared program and reader (requirement programs 5,110 -> 552) | live | [changed: REVIEW 29 Nov: M14: screen's, per worker at `open` as build 139; programs' part is only that `Programs` is fixed after load] `Programs` is fixed and the linked languages are known at load, so screen computes requirements once per (load, language) into its frozen screens; nothing is cached lazily per reader |
 Related rows that depend on this interface though their crate column names another: 6 (one admission: lint calls
 `load` once per call, the SDK's second admission goes), 14 (a full cache hit prepares nothing: `load` is separate from
 keying and can be skipped), 20 (equal steps shared: one plan), 53 (only file-local programs replayed: `cut(rule)`).
 Room it makes, not yet a gain: the 64 ms RUF100 re-lowering (producers by ordinal) and the 103 ms per-rule typing
 (operators' `plan` types each merged node once, not each program in a throwaway run, `batch.rs:149-203`).
 
+[changed: REVIEW 29 Nov: H2: the levers this crate carries are rows 1 and 8 (how a call's rules are grouped and lowered: `load/service.rs`) and the mechanisms the later perf iterations change: the per-worker binding and reader-plan merge (M8, M9: `bind/service.rs`, so the frozen set of row 13 is a second `Bind` inside this crate, with operators sharing one `PreparedProgram` and symbols layering a frozen dictionary as its other halves) and the producers' re-parse (M11: `load/service.rs`). Rows 25, 32 and 41 are operators' `prepare`; row 49 is screen's. The paragraph below is the withdrawn design's list.]
 **Aim 3: which recorded changes would land inside this crate alone under the draft.** Few, by nature: programs
 composes ryoql, plan, operators and symbols once per load and owns the result. Alone: row 48's point (compile not
 repeated per file: one load per call), row 41's "built complete, nothing lazy" (the `Programs` it freezes), and the
@@ -542,13 +661,13 @@ let mut work = batch.register_query(query.into(), req, |root| self.inventory(roo
 ```
   After the draft it calls the SDK (or lint), which calls `load`; what it measures is unchanged.
 - The bench-hooks clock `clocks.prepare` (`batch.rs:223`, `check_session.rs:914, 991`) is the only by-concept number
-  today; after the draft it is one clock around `load`.
+  today; after the draft it is one clock around `load`. [changed: REVIEW 29 Nov: G2, M8: two halves, as today: `batch.rs:223`/`:235` around `load` (lint's call), and `check_session.rs:914`/`:991` around `Bind::bind` in execute's `open` (execute's `ScanClocks`, M18); both still feed `clocks.prepare`]
 - Nothing benchmarks load alone on any side. A bench over the Ruff pack (413 rules, no files) needs no image build and
   would give start-up its own number (`review-performance.md` (d)); proposed, not written.
 
 ## 9. Checks
 IMPORTS: table, symbols, relations, operators, ryoql, plan
-CROSSED: per request
+CROSSED: per request (load); per worker and language (bind) [changed: REVIEW 29 Nov: M8]
 - Imports: all domain and all before programs in the order (`table`, `symbols` < `relations` < `operators` < `ryoql` <
   `plan` < `programs`). No outbound crate: the languages enter as data (`LinkedLanguage`), which each language crate
   fills (outbound imports domain). Outside crates: none needed by the interface.
@@ -630,7 +749,20 @@ CROSSED: per request
    contract; the builder reports any row whose behaviour no longer exists.**
    Accepted 29 Nov (owner: sure.): restated (domain/programs tests.tsv, the three execution_domain rows; outbound/language tests.tsv, the answers row); a row whose behaviour no longer exists is reported by the builder, not deleted.
 
+10. **[REVIEW 29 Nov] The worker's dictionary as `bind`'s argument.** Example: build 139's `bind(registry, program, parser,
+   run, ..)` interns each crossing word into the worker's run (`run.sym(w)`, `check_session.rs:668`), and operators' drafted
+   `Prepare::prepare(&LogicalProgram, &mut impl Intern)` takes the worker's dictionary the same way. Why: PATTERN.md section 7
+   says a method never takes a dictionary layer as an argument of its own, but `bind` is domain and cannot name execute's
+   `ScanScratch`, which owns the dictionary and lends it at `open`. What we get: one binding call, the dictionary still the
+   worker's, nothing interned anywhere else. **Recommend: `Bind::bind(&self, &Programs, BindRequest<'_>, &mut impl Intern)`,
+   the exception operators' `prepare` already has, written into PATTERN.md section 7 as "a domain call that interns takes
+   `&mut impl Intern`".** The other way, execute interning the words itself, splits the binding code over two crates, which M8
+   rules out ("programs owns the binding code").
 ## 11. Not checked
+- [REVIEW 29 Nov] The split per rule (`PlannedRule.steps`) and the per-worker merge (`Lower::logical` with `StepNodes`) are
+  plan's, drafted by plan's review in the same round; this sheet relies on both as plan's api.txt now lists them. Build 139 binds per (shard, reader) at the start of each
+  visit, so a worker binds only the languages whose files it gets; execute's `open` must call `bind` the same way, once per
+  worker for each language among its files (and once for unclaimed files when it has any), which execute's sheet states.
 - Quotes: all 99 `@rev:path:line` quotes in this sheet were re-checked by script against `git show "REV:PATH"`
   (exact line text after trimming): 99 match, 0 differ ([ADV] 5 added by the adversarial review, checked by check-quotes.py). The first pass found 8 that failed: 7 inline quotes wrapped
   over two lines (now one line each, in blocks) and 1 wrong path (`RefusedRule` is in B133's `domain/lowering/types.rs`,

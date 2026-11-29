@@ -4,7 +4,7 @@ DECIDED (29 Nov, owner: "Accept all picks for now is good"): every decision belo
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-cache
 SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv, tests.tsv}  (evidence repository; C below)
-1. MOVE (moves.tsv, 80 rows: 1 path-only, 5 signature, 27 rewritten, 1 restored-main, 9 from-branch, 37 left-behind)
+1. MOVE (moves.tsv, 94 rows: 1 path-only, 5 signature, 27 rewritten, 1 restored-main, 9 from-branch, 51 left-behind) [changed: REVIEW 29 Nov: I2: was 80 rows, 37 left-behind, before the CONSIST and FACT coverage rows]
    f4ae3bd802 crates/ryo/crates/core/src/outbound/lint_store/interface.rs 26-39,95-106 -> src/inbound/use_cases/cache/interface.rs   rewritten (CacheUseCase: keeps, read, keep)
    new        src/inbound/use_cases/cache/use_case.rs                                    the Box<C> forwarding impl
    f4ae3bd802 .../lint_store/{types.rs, errors.rs, factory.rs}       -> src/outbound/cache/ same names    signature (CacheKeeping, CacheLocation, CacheError, CacheFailure; postcard -> file)
@@ -13,19 +13,22 @@ SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv
               640-728 load/publish  -> adapters/file/{adapter.rs, schemas.rs}; 25-29 -> adapters/file/constants.rs; 43,47-69 -> domain/records/types.rs;
               65-69,179-186,376-381 -> domain/records/kept/value.rs; 374,422-425 -> key_writer/value.rs; 525-542 -> record_reader/value.rs;
               479-488 -> record_writer/value.rs; the records service and crate-internal Records trait are new (5u)
-   f4ae3bd802 .../lint_store/fixtures/{contract.rs, fake.rs, fake_test.rs} -> src/outbound/cache/fixtures/ (cfg test)   rewritten
+   f4ae3bd802 .../lint_store/fixtures/{contract.rs, fake.rs, fake_test.rs} -> src/inbound/use_cases/cache/fixtures/ (cfg test)   rewritten
+              [changed: REVIEW 29 Nov: A2: beside the use case they prove, so use-case-methods reads CacheUseCase as a contract; was src/outbound/cache/fixtures/]
    f4ae3bd802 crates/ryo/crates/core/benches/performance/lint_store/bench.rs -> benches/performance/cache/bench.rs   restored-main
    LEFT BEHIND main lint_store/adapters/postcard/** and ReadStore/OldRowBatch, fixtures/{handed, tables}.rs, values domain/stores (no table or word kept);
                tip executor replay/stored.rs, stored/{request_answers, shards}.rs, stored_block.rs (whole-session store, decision 14.1);
                tip sdk session/call_cache.rs (lint's); K's plan/replay/remember/execute/answer codecs (to inbound/lint), tree walk (dropped),
                build_identity (to the edge, decision 14.2), files_evaluated (SDK hooks)
-2. BUILD TO api.txt (44 public lines: 38 USE CASES, 0 PORTS, 6 FACTORIES). The built crate's generated listing must equal it.
+2. BUILD TO api.txt (50 public lines: 45 USE CASES, 0 PORTS, 5 FACTORIES) [changed: REVIEW 29 Nov: A1: was 44 (38, 0, 6)]. The built crate's generated listing must equal it.
    The trait is ryo_cache::inbound::use_cases::cache::interface::CacheUseCase; factories at ryo_cache::outbound::cache::factory::*;
    no public line returns or holds an Option; no fixture is public.
 3. MAY IMPORT: no Ryo crate. Outside: blake3, thiserror. Dev: tempfile, divan, a counting global allocator in the test (no new crate).
-4. TESTS (tests.tsv, 41 rows; 25 in this crate: 4 carried, 5 restated, 16 new). The contract (4 carried main cases, the damaged case
-   restated, 7 new) runs over file, memory, discard, the fake and Box<dyn CacheUseCase> over each. The other 16 rows are end-to-end
-   proofs carried by the edges/sdk, edges/cli, inbound/lint and Tastemaker work orders; they must also pass before this crate is done.
+4. TESTS (tests.tsv, 56 rows; 27 in this crate: 4 carried, 6 restated, 17 new; 11 dropped with the whole-session store). The contract
+   (src/inbound/use_cases/cache/fixtures/contract.rs: 4 carried main cases, the damaged case and the restored-rows case restated, 7 new)
+   runs over file, memory, discard, the fake and Box<dyn CacheUseCase> over each. The other 18 rows are end-to-end proofs carried by the
+   edges/sdk, edges/cli, inbound/lint and Tastemaker work orders and the listing check; they must also pass before this crate is done.
+   [changed: REVIEW 29 Nov: I3: was "41 rows; 25 in this crate"; the stamp test is dropped (no stamp rule), the hosted-identity rows go to key_writer/value_test.rs]
 5. PERF TO HOLD: perf rows 2 (store holds findings only: no plan, table or frontier block crosses), 10 (keys made only when keeps() is
    Keeps; one key per distinct rule text), 14 (read once, look-ups before any program is prepared; an unchanged keep writes nothing;
    full scope hit replays the cross-file rules), 53 (K behind the use case). Bar-cell rule (gate-outcome.md, bead .135): no cell worse than build 139 beyond that cell's measured noise floor (build 139
@@ -39,22 +42,34 @@ SHEET: build/ports/stage2/contracts/outbound/cache/{sheet.md, api.txt, moves.tsv
    390 MB -> 2.7 MB, fastapi 59 MB -> 0.84 MB; one edit Django 2,469 -> 475 ms, pandas 389 ms, fastapi 301 ms; warm fastapi
    23 ms, pandas 51 ms; Django warm 68.8 ms at most (K measured 87 ms: section 5b' is owed). Best measured, not restored: the
    5e10c3cbd store (0.69 MB Django) and one edit (154 ms), which replayed cross-file findings (decision 5).
+   Also (gate-outcome.md rows for dagster, hono, vite, ripgrep, clap, and the improvements table): dagster warm rerun below build 139's
+   (K's look-up before any preparation; not measured on K), dagster one edit below build 139's (about 1.8 s by Django's ratio), dagster
+   store a few MB (findings only); hono, vite, ripgrep and clap one edit below build 139's (K keeps no session; not measured); perf row 10,
+   keys made only when the cache keeps: the +600 M instructions of per-request hashing gone (Root go, the check after the move; benches
+   not measured). Each shows in its own cell of the window-warm.py run below; one that does not is OWED.
+   [changed: REVIEW 29 Nov: F4: these improvements gate-outcome.md assigns to outbound/cache were not listed]
 6. TASTEMAKER: crate-cache, nu-hex-cache, internal-package-allowlist (allowed-packages = []); the shared rules one-cache-one-engine and
    digest-not-stamp-alone as they are; the SDK spec's ryo::linter::Cache re-export unchanged.
-7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
+7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts; REV = the branch head under test; OUTDIR = its images, built by one-engine/scripts/build.sh REV OUTDIR):
    cargo public-api -p idiomatic-sh-ryo-cache -sss > /tmp/ryo_cache.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_cache /tmp/ryo_cache.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
-   cargo test -p idiomatic-sh-ryo-cache            (the 25 in-crate rows of tests.tsv pass; none ignored)
+   cargo test -p idiomatic-sh-ryo-cache            (the 27 in-crate rows of tests.tsv pass; none ignored)
    cargo test -p idiomatic-sh-ryo-sdk --test lint_cache    (the 11 SDK rows pass)
-   cargo bench -p idiomatic-sh-ryo-cache --bench performance --no-run
+   cargo bench -p idiomatic-sh-ryo-cache --bench performance --no-run    builds the restored bench over file, memory and discard; exits 0 [changed: REVIEW 29 Nov: I4: expected result stated]
    cargo tree -p idiomatic-sh-ryo-cache --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo'    prints 1 (itself only)
    git grep -n -E 'check_session::replay::stored|stored_block|Cache::Session|LintStorePort|ReadStore' -- crates/ryo    prints nothing
-   codex/lane.sh timing python3 build/tm-int/scripts/window-warm.py <tag>-new OUTDIR django pandas fastapi dagster hono vite ripgrep clap check
+   codex/lane.sh timing python3 build/tm-int/scripts/window-warm.py cache-gate-new $OUTDIR django pandas fastapi dagster hono vite ripgrep clap check
                                                     (three repetitions after wait-timing-window.sh, as stub-compile.md section 4; medians against
                                                     build 139's op-stub110-b139-r{1,2,3}-warm.json: warm and one-edit cells within the bars of 5)
+                                                    [changed: REVIEW 29 Nov: I4: was `<tag>-new OUTDIR`, placeholders]
    tm check crates/ryo    passes crate-cache, nu-hex-cache and the allowlist with no new violation
-   gate-nocopy.md G1 and G3 lines for ryo_cache print PASS
+   PRICE_COMPARE_TAG=cache-gate python3 one-engine/scripts/price-line-run.py $REV $OUTDIR cg fastapi dagster hono ripgrep root    writes the old and entry traces, three passes each; exits 0 (findings equal)
+   PRICE_BY_CRATE=1 MECH_PROJECT=fastapi python3 one-engine/scripts/price-root-split.py cache-gate    prints CRATE ryo_cache within +0.2% or below floor; exits 0 (G1; again with MECH_PROJECT=dagster)
+   python3 one-engine/scripts/price-malloc-calls.py cache-gate fastapi    prints MALLOC fastapi delta no more than +0.5%; exits 0 (G3; again with dagster)
+                                                    [changed: REVIEW 29 Nov: I1, I4: was "gate-nocopy.md G1 and G3 lines for ryo_cache print PASS", not a command; the commands are gate-nocopy.md's G1 steps 1 and 3 and G3]
 8. DO NOT: keep a table, column, plan, frontier block or cross-file contribution (decision 14.5, made); add a second store or a
-   bench-hooks session mode; type a record (records are bytes; what they say is lint's); hash every read or keep a stamp shortcut;
+   bench-hooks session mode; type a record (records are bytes; what they say is lint's); hash inside a corpus read (M30: only a keeping
+   run's KeyWriter hashes, every listed file's bytes into its key, as K) or keep a stamp shortcut (sheet 11, FACT 29 Nov; M26)
+   [changed: REVIEW 29 Nov: I1: was "hash every read or keep a stamp shortcut", which with no stamp shortcut left no way to make a file key];
    walk the tree into a scope key; make the build identity inside the crate; write on an unchanged keep; import a Ryo crate; add a
    public item or an Option.
 

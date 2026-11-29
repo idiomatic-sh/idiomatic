@@ -403,21 +403,22 @@ No bare primitive, `Option` or `Arc` is left in a public line (owner: "no public
   `RuleProgram::Parsed(SharedProgram)` with `SharedProgram::program`, `ParsedModules` with `fragments()`, `QuerySourceId` with `text()`.
 - Rows V21 (root re-export of the use-case traits), V37 and V38 (`Check`, `Parse` methods), V74 (where the validations are written) and V82 (inherent calls) of tm-violations.md are PENDING: logic-crate pattern; the listing keeps its shape for them.
 
-**Files (DOMAIN 28 Nov).** The concept tree (domain-interfaces.md section 6; every file named by its primitive):
+**Files (DOMAIN 28 Nov; REVIEW 29 Nov: describe/ gone, `query_trace/` added, Check's fixture and contract, the scenarios under tests/).** The concept tree (domain-interfaces.md section 6; every file named by its primitive):
 ```
 crates/domain/idiomatic-sh-ryo-ryoql/src/
-├── lib.rs                        the four concept `mod` lines and the flat `pub use` of every listed item
+├── lib.rs                    the three concept `mod` lines and the flat `pub use` of every listed item
 ├── syntax.rs
 ├── syntax/
-│   ├── interface.rs              Syntax
-│   ├── service.rs                SyntaxService<O: OperatorCatalog>, impl Syntax (the winnow parsers: grammar-lists-every-parser's `parsers`; STUB 28 Nov: operator words through O)
+│   ├── interface.rs          Syntax (a port of this crate: ParseService and CheckService need it)
+│   ├── service.rs            SyntaxService<E>, SyntaxEnv, impl Syntax (the winnow parsers: grammar-lists-every-parser's `parsers`; operator words through E::Operators)
 │   ├── service_test.rs
-│   ├── constants.rs              the GRAMMAR rows (grammar-lists-every-parser's `grammar`)
-│   ├── types.rs                  WrittenProgram, FragmentProgram, ParsedQueryBundle, Grammar, Production, ProductionForm,
-│   │                             ProductionName, QuerySpan, ByteOffset, QueryText, QueryView, QueryOrigin, QuerySource,
-│   │                             CatalogContent, CatalogIdentity, ParameterDeclaration, DeclaredType, ParameterType,
-│   │                             TypeName, WrittenParameter (and the rest of the moved vocabulary, 5e)
-│   ├── errors.rs                 SyntaxError
+│   ├── fixtures.rs, fixtures/contract.rs                 the fixture Syntax; the cases every Syntax implementer runs
+│   ├── constants.rs          the GRAMMAR rows (grammar-lists-every-parser's `grammar`), crate-private
+│   ├── types.rs              the written program and its vocabulary as api.txt lists it (WrittenProgram .. Linking), ParsedQueryBundle,
+│   │                         QuerySpan, ByteOffset, QueryText, QueryView, QueryOrigin, QueryTraceSite, Attribution, CatalogContent,
+│   │                         ParameterDeclaration, DeclaredType, ParameterType, TypeName, WrittenParameter; crate-private
+│   │                         CatalogSource, BareWord, QuerySpelling
+│   ├── errors.rs             SyntaxError
 │   ├── ryo_ql_query.rs
 │   ├── ryo_ql_query/{value.rs, value_test.rs, errors.rs}     RyoQlQuery; QueryBundleError
 │   ├── query_module_catalog.rs
@@ -425,36 +426,49 @@ crates/domain/idiomatic-sh-ryo-ryoql/src/
 │   ├── query_module_source.rs
 │   ├── query_module_source/{value.rs, value_test.rs}         QueryModuleSource
 │   ├── query_source_id.rs
-│   └── query_source_id/{value.rs, value_test.rs}             QuerySourceId
+│   ├── query_source_id/{value.rs, value_test.rs}             QuerySourceId
+│   ├── query_trace.rs
+│   └── query_trace/{value.rs, value_test.rs}                 QueryTrace
 ├── parse.rs
 ├── parse/
-│   ├── interface.rs              Parse
-│   ├── service.rs                ParseService<S: Syntax>, impl Parse
+│   ├── interface.rs          Parse
+│   ├── service.rs            ParseService<S>, impl<S: Syntax> Parse
 │   ├── service_test.rs
-│   ├── types.rs                  RuleProgram, RuleText, UnreadFragment, UnreadQuery
-│   ├── fixtures.rs, fixtures/contract.rs                     the Parse contract every implementer runs (section 6)
+│   ├── types.rs              RuleProgram, RuleText, UnreadFragment (+ Display), UnreadQuery
+│   ├── fixtures.rs, fixtures/contract.rs                     the fixture Parse; the Parse contract every implementer runs (section 6)
 │   ├── parsed_modules.rs
 │   ├── parsed_modules/{value.rs, value_test.rs}              ParsedModules
 │   ├── shared_program.rs
 │   └── shared_program/{value.rs, value_test.rs}              SharedProgram
 ├── check.rs
-├── check/
-│   ├── interface.rs              Check
-│   ├── service.rs                CheckService<S: Syntax, C: ryo_relations::Catalog>, impl Check (syntax, names, links,
-│   │                             declarations, parameter types: the front checks)
-│   ├── service_test.rs
-│   ├── types.rs                  QueryRequest, CheckedQuery, Attribution, BoundObservationInput, ObservationBindingName,
-│   │                             ObservationColumn, ObservationName, PlanParameter, RefusedKind, RefusalMessage,
-│   │                             RefusedQuery (+ From<CheckError>)
-│   └── errors.rs                 CheckError
-├── describe.rs
-└── describe/{interface.rs, service.rs, service_test.rs, types.rs, errors.rs}   Describe, DescribeService<S: Syntax>,
-                                  DescribeReport, DescribeError
+└── check/
+    ├── interface.rs          Check
+    ├── service.rs            CheckService<E>, CheckEnv, impl Check (syntax, names, links, declarations, parameter types: the
+    │                         front checks; the tip's eight front modules as private functions)
+    ├── service_test.rs
+    ├── fixtures.rs, fixtures/contract.rs                     the fixture Check; the cases every Check implementer runs
+    ├── constants.rs          the front modules' constants
+    ├── types.rs              QueryRequest, CheckedQuery, BoundObservationInput, ObservationBindingName, ObservationColumn,
+    │                         ObservationName, PlanParameter, RefusedKind, RefusalMessage, RefusedQuery (+ From<CheckError>)
+    └── errors.rs             CheckError
 ```
+Outside src/ (not under D2): the crate's tests directory holds bdd.rs (the cucumber runner, moves.tsv row 187), which declares
+check/acceptance.rs, the steps of check/acceptance.feature (the two typecheck scenarios restated against Check) [REVIEW 29 Nov: D2:
+were in src/check/].
 The tip's `inbound/use_cases/{typecheck, describe}`, `outbound/{syntax, catalog}` and `domain/*` folders go (no-hex-folders);
 the front's private parts (binding, checking, expanding, linking, remapping, rooting, validation, observation_inputs) are
-private functions of `check/service.rs` or, where one outgrows a file, a private sibling concept; that split is the builder's.
+private functions of `check/service.rs` [changed: REVIEW 29 Nov: I1: was "or, where one outgrows a file, a private sibling
+concept; that split is the builder's"; the file length of `check/service.rs`, `syntax/service.rs`, `syntax/types.rs` and
+`syntax/constants.rs` is put to the owner, summary decision 6].
 Rows V21, V37, V38, V67, V74, V82 of tm-violations.md, PENDING above, are resolved by this pattern (domain-interfaces.md section 9).
+
+**Drafted rule `lint-path-never-checks` (REVIEW 29 Nov, E4; tests.tsv relies on it, promise 3).** Intent: the lint path reads
+RyoQL through `Parse` only, so the front checks (`Check`, about 62.5% of a one-file run when fused, perf row 48) never run per
+lint call (perf row 1). A workspace line beside `static-domain-interfaces`, as RyoQL facts over the Rust provider: no path whose
+last segment is `Check`, `CheckService`, `check` or `check_parsed` of `ryo_ryoql` in a file of
+`include = ["crates/inbound/idiomatic-sh-ryo-lint/src/**/*.rs", "crates/domain/idiomatic-sh-ryo-programs/src/**/*.rs", "crates/application/**/src/**/*.rs"]`,
+`exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"]`. Planted fault for its proof: a `use ryo_ryoql::Check;` in
+programs' `load/service.rs` is refused; the same line in validate's use case passes (not included). Needs tm-entries.md (reconcile).
 
 ### 5w. Enum variants listed (ENUMS 28 Nov, bead ryo-fmx3.1.13.23.4.114)
 `ParameterType` (7) and `RefusedKind` (`Syntax`, `UnknownRelation`, `Type`, `Invalid`; `Catalog` went with `CheckError::Catalog`) list the tip's variants (2a207464c, values `query_bindings/types.rs:59`, `program/types.rs:201`). `DescribeError` is written `{}`: it has no variant on purpose, as the tip's `pub enum DescribeError {}`; `describe` cannot fail and the SDK's pinned `ryo::query::describe() -> Result<.., DescribeError>` keeps the name Tastemaker names.
@@ -465,6 +479,28 @@ Rows V21, V37, V38, V67, V74, V82 of tm-violations.md, PENDING above, are resolv
 
 Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and `L<n> drop`).
 - The grammar's help example uses neutral kinds (row 178); the import test uses a neutral module path (row 177).
+
+### 5r. Review (REVIEW 29 Nov, bead ryo-fmx3.1.13.23.4.146; review.md beside this sheet)
+Every check of REVIEW-CHECKLIST.md, with what changed (the table and the reasons are in review.md):
+- **`Syntax` is a port** (A2, A3): ParseService and CheckService need it; SyntaxService is its adapter, a fixture the other; no caller
+  outside ryoql calls its methods. USE CASES keeps `Parse` and `Check`, each beside a `fixtures/contract.rs` (use-case-methods'
+  contract exception; owner decision 7 asks whether A2 admits it for a domain interface).
+- **The written program is listed** (A4, A7, B4): plan's lowering and typing read `WrittenProgram`, `FragmentProgram`, the steps,
+  selects, calls, conditions and spans field by field (the tip's plan_lowering imports 30 of these names from values); the listing
+  had them opaque, so plan could not be built against it and the built crate (moved path-only, every item `pub`) could not equal it.
+  Now every reachable item is listed verbatim with its fields or variants (`ColumnName` the table's, `Integer` the relations',
+  `AliasName` operators'). `QueryOrigin.trace` is the value `QueryTrace` (no `Arc` in a public line).
+- **Five items public again** (A2, A5): `ParameterDeclaration`, `DeclaredType`, `ParameterType`, `TypeName`, `WrittenParameter`
+  (reachable from `WrittenProgram.parameters` and `PlanParameter.kind`, which plan's `judge` reads); `QueryModuleCatalog::content`
+  (the benchmark tool calls it, G1); `ParsedModules::fragments` (plan's expansion reads the parsed modules).
+- **Added**: `From<QueryView> for QuerySourceId` (plan finds an imported module's fragment by its path), `Display` for
+  `QuerySourceId` and `UnreadFragment` (today's "module {id}: {error}").
+- **Dropped**: `QueryModuleCatalog::identity`, `CatalogIdentity` (no reader left); `StepSpelling`'s text conversions (TM no-bare-text);
+  query_bindings' `ParameterBinding`, `BindingTable`, `BindingCell`, `RuleBindings` left behind (no reader in the new crates).
+- **Renamed**: the catalog's private source view `QuerySource<'a>` is `CatalogSource<'a>`, since the written select source keeps
+  the name `QuerySource`. `Attribution` sits in `syntax::types`, as moves.tsv already moved it.
+- **Pattern**: `ParseService<S>` carries no bound on the struct (C4); the typecheck scenarios move to `tests/check/` (D2); the
+  work order's last DONE WHEN lines are commands (I1, I4).
 
 ## 6. Proof it brings
 - **Carried as they are:** syntax 3 tests / 28 rows and the winnow adapter's tests; catalog 3 / 3; describe 1 and its
@@ -497,8 +533,8 @@ The TSV has no row whose crate column is `domain/ryoql` alone; these name it or 
 | Row | State | Gain (TSV figure) | Crate column | What in the draft keeps it |
 |---|---|---|---|---|
 | 40 | live | Rust lowering replaces the Python chain (pack preparation 8.0-8.8 -> 0.093-0.095 CPU-s) | plan; ryoql | the parse half is the winnow adapter behind `Syntax::read`: in process, into typed programs, no text plan between parse and lowering, no shipped pack |
-| 8 | live | pack lowered once per request (fastapi lowering and parsing 888 -> 586 M instructions) | programs; plan | [adv] `Parse::modules` once per catalog, its answer kept by the caller for the round under `QueryModuleCatalog::identity` (as `module_catalogs`, check_session.rs:330); `rules` once per load over every rule, never per rule; each module read once (`read_fragment`, `ParsedModules` an `Arc` map shared by every rule); rules grouped by catalog through `RyoQlQuery::modules` and the catalog's `Eq`. The first draft's single `parse` re-read the catalog on every load and gave the lint path no way to group by catalog |
-| 10 | live | per-request blake3 hashing and a whole-call cache (b640148be) | outbound/cache; inbound/lint | [adv] added: the lint call cache digests a catalog once, keyed by its address (`call_cache.rs:231`); kept by `QueryModuleCatalog::identity` and `sources` (texts lent, not copied). As first drafted the catalog was unreachable outside ryoql |
+| 8 | live | pack lowered once per request (fastapi lowering and parsing 888 -> 586 M instructions) | programs; plan | [REVIEW 29 Nov: F1: `Parse::modules` once per `PackSource`, one per catalog per load (programs D9), not kept under `identity`, which is dropped] [adv] `Parse::modules` once per catalog; `rules` once per load over every rule, never per rule; each module read once (`read_fragment`, `ParsedModules` an `Arc` map shared by every rule); rules grouped by catalog through `RyoQlQuery::modules` and the catalog's `Eq`. The first draft's single `parse` re-read the catalog on every load and gave the lint path no way to group by catalog |
+| 10 | live | per-request blake3 hashing and a whole-call cache (b640148be) | outbound/cache; inbound/lint | [REVIEW 29 Nov: F1: none of this crate's now: lint keys per distinct rule text and drops the whole-call memo (lint sheet row 10, decision 3); `identity` is dropped and `sources` is private to `ParseService`] [adv] added: the lint call cache digests a catalog once, keyed by its address (`call_cache.rs:231`); kept by `QueryModuleCatalog::identity` and `sources` (texts lent, not copied). As first drafted the catalog was unreachable outside ryoql |
 | 1 | live | lowering moved in, one front end; partition indexes closed readers once (start-up 341.3 -> 317.9 ms) | plan; programs | holds while the lint path calls `modules`/`rules` and never `check` (the old fused line measured compile at 62.5% of a one-file run, row 48); the draft keeps `check` off the lint path |
 | 45 | live | 21 rules and one fragment rewritten as per-candidate checks (19.93 -> 15.00 CPU-s on the operators engine) | languages/python | [adv] added: "RyoQL lets a rule be written as a per-candidate check" is ryoql's grammar and checks; both are carried unchanged. At risk only if decision 1 deletes the older lowering: the 22 rewritten texts must then pass `check` with the same answer |
 | 13 | parked:89d13a19e | prepared set frozen once and shared by workers | programs; symbols; scheduler | [adv] parse outputs are Send + Sync: `Arc` in `RuleProgram::Parsed` and `ParsedModules`; no `Rc`, `RefCell` or `Cell` in values' program, query_syntax, query_tokens, query_bindings at the tip (grep) |
@@ -556,7 +592,7 @@ CROSSED: per request
 - No layout word in any signature (no rows, columns, cells).
 - How often: `check`, `locate`, `describe` once per request (validate, `query run` headings, a refused lint rule);
   `modules` once per catalog per round and `rules` once per load [adv]; inside them, `Syntax` once per rule and
-  per module (413 + modules for Python), through `dyn`, each call a whole parse, so the `dyn` dispatch is noise; at
+  per module (413 + modules for Python), through a type parameter (no `dyn` since DOMAIN 28 Nov), each call a whole parse, so the `dyn` dispatch is noise; at
   load, not per file. No call is per file, step, row or cell, and no table type crosses (the table spike's per-cell
   lesson does not reach this crate) [adv].
 
@@ -616,6 +652,25 @@ CROSSED: per request
    What we get: each type with its concept. **Recommend: `HostedRelation` to relations; `BoundObservationInput` and
    `ObservationName` to ryoql (plan reads them from above); `QueryRequest` and the RyoQL syntax vocabulary to ryoql.**
    Applied in the review round: `ObservationName` is on the listing (5h); plan, programs, lint and the SDK name it.
+
+6. **File length of the moved front, parser and vocabulary** (REVIEW 29 Nov, D4). Example: the work order puts the tip's eight
+   front modules (binding 235+36, checking 256+35+4, expanding 360+17, linking 56+16, remapping 259+10+5, rooting 250,
+   validation 400+83+25, observation_inputs 42+25 lines without tests) into one `check/service.rs` (about 1,860 lines), the winnow
+   adapter (`adapter.rs` 1,160) and `domain/syntax/service.rs` (353) into `syntax/service.rs`, `constants.rs` 376 + 291 into
+   `syntax/constants.rs`, and values' program, query_syntax and query_tokens into `syntax/types.rs` (about 750); the tip's
+   `adapter.rs` is already over the file-length rule under an asymptote lock (`idiomatic.arch/file-length`, "has 596 lines, over
+   the file-length limit"). Why: PATTERN.md section 3 has one `types.rs` and one `service.rs` per concept, and its only way past
+   one file is a private sibling concept, which needs an interface. What we get: files under the rule with no public item
+   changed. **Recommend: each tip module a private sibling concept named for it (its `interface.rs` one `pub(crate)` trait whose
+   methods are the module's `pub(crate)` entry functions; its code moved verbatim into `service.rs`), the parser's parts the
+   same, and the vocabulary in three private concepts named for the tip modules it came from (`program`, `query_syntax`,
+   `query_tokens`), re-exported flat.**
+7. **A2 (one method per use case) for a domain interface** (REVIEW 29 Nov). Example: `Parse` has `modules` and `rules` (as the
+   executor does it, adv B2), `Check` has `check`, `check_parsed` (decision 4, accepted) and `locate`. Why: the checklist's A2
+   says one method; Tastemaker's `use-case-methods` admits several beside a `fixtures/contract.rs`, and tm-violations V34 says it
+   does not reach a domain crate. What we get: the shapes the code and decision 4 already have. **Recommend: keep both, each
+   with its `fixtures/contract.rs` (Parse's drafted, Check's added in this review), and read A2 for domain crates as
+   use-case-methods reads it.**
 
 ## 11. Not checked
 - Every reader of the moved vocabulary outside ryoql (program, query_syntax, query_tokens, query_bindings,

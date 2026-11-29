@@ -1,4 +1,5 @@
 # operators: one page
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.145; review.md): the fill takes the buffers, not the store (C2); the ledger sits in USE CASES with its factory (A1, A6); what callers need is public again (A2); every argument struct lists its fields (B4); the promises follow M7 and M8 (J3); decisions 9 and 10 are new.
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): `Profile` has callers (execute, project, programs, lint, as build 139's executor and SDK); nothing in the listing changes.
 DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `OperatorCatalog::describe`, `OperatorDescription`, `Purpose`, `FieldDescription`, `FieldName`, `FieldRequirement`, `OptionLine`, `Example` and each OperatorsItem's `describe` go (their readers were describe and ryoql's grammar description); `operators`, `shape`, `name`, `word`, `find` stay. Sections below that name them are the record.
 
@@ -36,29 +37,40 @@ pub trait Run<S: Tables>: Sync {   // DI 28 Nov: generic at the trait; the metho
 // operator_catalog/interface.rs: reads that execute nothing.
 pub trait OperatorCatalog {
     fn operators(&self) -> &'static [OperatorName];
-    fn describe(&self, name: OperatorName) -> OperatorDescription;
     fn shape(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault>;
     fn name(&self, call: &OperatorCall) -> OperatorName;             // was OperatorCall::name
     fn word(&self, name: OperatorName) -> OperatorWord<'static>;     // was OperatorName::word
     fn find(&self, word: OperatorWord<'_>) -> OperatorLookup;        // was OperatorName::find; Named or Unknown
 }
-// Why this shape: what ryoql's parser (`find`, `word`), plan's typing (`shape`, `name`), describe, the SDK and
-// Tastemaker (`operators`, `describe`) ask, once per operator use; the fixture is the real service (static tables); a
+// Why this shape: what ryoql's parser (`find`, `word`), plan's typing (`shape`, `name`), validate and the SDK
+// (`operators`) ask (describe is dropped: "crate? delete both."), once per operator use; the fixture is the real service (static tables); a
 // second catalog could add operators behind a feature.
 // compare/interface.rs: plan's kind check, once per distinct comparison per load.
 pub trait Compare { fn bind(&self, function: Function, literal: TextBytes<'_>) -> Result<BoundComparison, OperatorFault>; }
 // Why this shape: a pattern is compiled once and tested against every kind word (`BoundComparison::holds`); a fixture
 // answering equality only is three lines; a matcher without a regex engine could replace it for a build without
 // `regex`.
-// services, built once by an edge: PrepareService::new(), RunService::new(), OperatorCatalogService::new(), CompareService::new()
+// profile/interface.rs: build 139's step ledger (M46), called by execute, project, programs and lint.
+pub trait Profile {
+    fn configure(&self, path: &Path) -> Result<(), io::Error>;  fn flush(&self) -> Result<(), io::Error>;   // decision 9
+    fn query(..); fn scope(..) -> LedgerScope; fn enter(..) -> LedgerEntry; fn rows_in(..); fn leave(..);
+}
+// services, built once by an edge: PrepareService::new(), RunService::new(), OperatorCatalogService::new(), CompareService::new(),
+// ProfileService::new()
 // values (value.rs, private fields): LogicalProgram, PreparedProgram, FileBuffers<S>, SharedRows, BoundComparison
 impl PreparedProgram {  // read by screen, execute and programs, decided once in `prepare`
     fn call(&self, n) -> &OperatorCall;  fn inputs(&self, n) -> &[PlanNodeId];  fn gate(&self, n) -> &Gate;
     fn shape(&self, n) -> &Shape;  fn summary(&self, n) -> &StepSummary;  fn demands(&self) -> &[InputDemand];
+    fn rule_demands(&self, rule) -> &[InputDemand];  fn refused(&self) -> &[RuleFault];  fn subject_scope(&self, n) -> SubjectScope;
 }
 impl<S: Tables> FileBuffers<S> { fn open(stores: &impl StoreFactory<Store = S>, share: WorkerShare) -> Self;  // the worker's store made here
                                  fn rows(&self, n) -> NodeRows<'_, S>; fn counts(&self) -> RunCounts;
+                                 fn seed(&mut self, n, S::Table); fn ended(&mut self);   // execute ends each file
+                                 fn store(&mut self) -> &mut S; }                      // the one lend of the store: decision 10
 pub enum OperatorCall { Select(SelectArguments), Antijoin(..), Union(..), .. }   // 34 operators, typed arguments
+pub struct AntijoinArguments { pub left: StepNumber, pub right: StepNumber, pub left_on: Vec<ColumnName>, pub right_on: Vec<ColumnName> }
+// .. every argument struct with the tip's fields (REVIEW 29 Nov, B4), and the expressions plan writes into them:
+pub enum PlanExpression { Column(ExpressionColumn), Literal(PlanConstant), Compare(RowComparison), Call(FunctionCall), And(..), .. }
 pub enum NodeRows<'b, S> { Materialized(S::Reader<'b>), Empty, Absent }
 pub enum SubjectScope { AllRows, AdmittedBy(ColumnNumber) }
 pub enum OperatorFault { Unbound, InvalidPattern { .. }, NoSuchColumn { .. }, .. }   // 21 cases, none naming another crate
@@ -69,7 +81,7 @@ pub enum OperatorFault { Unbound, InvalidPattern { .. }, NoSuchColumn { .. }, ..
 ```rust
 pub trait PlanInputs<S: Tables> {   // implemented by execute (a file) and project (after the last file)
     type Tree: TreeRead;   // PICKS 29 Nov (D2, owner: sure.): handles, not readers; `run` makes each reader from its store
-    fn fill(&mut self, relation: RelationInput, demand: &Demand, store: &mut S);  // once per relation per file; `run` lends the store
+    fn fill(&mut self, relation: RelationInput, demand: &Demand, buffers: &mut FileBuffers<S>);  // once per relation per file; written through the buffers' store (C2)
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table>;                     // once per input per step
     fn tree(&self) -> &Self::Tree;  fn phase(&self) -> RunPhase<'_>;   // File, or AfterLastFile(AdmittedSubjects)
     fn frontier(..); fn observation(..); fn hosted(..);
@@ -84,22 +96,24 @@ pub trait Resources { fn source(&self) -> OpenFileBytes<'_>; fn symbols(&mut sel
 
 ```rust
 // The types other crates' signatures name (full form in api.txt):
-// PrepareService, RunService, OperatorCatalogService, CompareService
+// PrepareService, RunService, OperatorCatalogService, CompareService, ProfileService (each with `new`)
 ```
 
-Private now: 20 items leave the public surface, among them those this page showed: `BoundComparison::holds`, `FileBuffers::ended`, `PreparedProgram::node_kind`, `PreparedProgram::summary`, `SharedRows::arguments`, `StepSummary`. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
+Private: `PreparedProgram::{node_kind, node_count, empty_when}`, the emptiness types, `SharedRows::arguments` and the two new values' readers. Each is listed with its reason under NO LONGER PUBLIC in api.txt. (REVIEW 29 Nov: `BoundComparison::holds`, `FileBuffers::ended`, `PreparedProgram::summary`, `StepSummary` and the expression types are public again: plan, execute and the screen call them.)
 
 `S: Tables` is the worker's memory pool for tables (the `store` crate), a type parameter so the hot path makes no
 indirect calls; no holder ever takes any of the four interfaces as `dyn`.
 
 ## The contract: what it promises
 
-1. **Everything is bound once.** Patterns, literals and tests are compiled in `prepare`; the prepared plan is shared by
-   every worker and never changes while files run.
-2. **`run` makes only what is read.** It makes a node's producing steps before that node, the gate input first, and
-   stops at the first one that is empty; a node known empty makes no table.
-3. **Each relation is filled at most once per file**, just before the first step that reads it, with only what the
-   plan said it needs.
+1. **Everything is bound once per worker.** Patterns, literals and tests are compiled in `prepare`, which execute calls once
+   per worker at `open` with the worker's dictionary, as build 139 binds per visit (M8); one plan shared by every worker is a
+   later perf iteration. The prepared plan never changes while files run.
+2. **`run` makes only what is read.** It evaluates as build 139's `Exec::eval`: a kernel pulls the producers it reads, the
+   keyed antijoin probes by the left's distinct keys (M7), and a node the open file alone empties answers before any set-up;
+   a node known empty makes no table.
+3. **Each relation is filled at most once per file**, the first time a step reads it, with only what the plan said it
+   needs; the fill writes into the worker's store through the buffers.
 4. **One definition per operator.** Its name, arguments, columns, screening summary and code live in one item directory
    (`operator_catalog/collections/operators/<name>/`); no operator is ever chosen by matching text.
 5. **Memory stays on its worker.** Tables are made in the store `FileBuffers::open` makes, on the worker's thread, from
@@ -141,8 +155,16 @@ names, services and catalog methods are settled by the domain pattern and are no
 8. The inputs of a rule's step and the step's own output share one store. **The inputs hand over handles and the run makes
    its readers**, so nothing aliases the store.
    Accepted 29 Nov (owner: sure.): handles, readers made by the run.
+   [changed: REVIEW 29 Nov: C2: `fill` takes the buffers that hold the store, not the store]
+
+### Open (REVIEW 29 Nov)
+
+9. (REVIEW 29 Nov, open) The step ledger opens and writes its file from this domain crate. **Hand the lines back and let the SDK edge write them** (`flush -> LedgerLines`, `configure` without a path): no I/O in the domain, the ledger otherwise as build 139's.
+10. (REVIEW 29 Nov, open) `FileBuffers::store` lends the worker's store to the buffers' owner (execute's scratch, every fill). **Keep the one lend and exempt it in C2**: forwarding each store call through `FileBuffers` would only rename the store.
 
 ## Callers to update
+
+REVIEW 29 Nov (review.md, "Needs other crates"): execute's and project's `PlanInputs::fill` take `&mut FileBuffers<S>` and write through `FileBuffers::store`; execute calls `FileBuffers::ended` per file; plan builds every argument struct by its fields and calls `BoundComparison::holds`; the screen reads `PreparedProgram::summary`; programs reads `rule_demands`; execute, project, programs and lint are handed `ProfileService` through their `new` by the edges.
 
 Applied 28 Nov (DI, bead .114): execute's `ScanEnv::Run` is `Run<<Stores as StoreFactory>::Store>`; execute and project open `FileBuffers` from the factory they hold (`FileBuffers::open(&stores, share)`); their `PlanInputs` hold the worker's dictionary layer (no argument to `fill`).
 

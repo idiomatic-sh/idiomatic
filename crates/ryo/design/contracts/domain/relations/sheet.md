@@ -18,8 +18,9 @@ Paths without a root are under `crates/ryo/crates/relations/src/` (`R/` below). 
 UNPROVEN until `domain/table/spike.md` records a pass.
 
 ## 1. Owns
-The catalog of tables: which relations exist, their columns, what each column holds, and what each relation declares
-of where its rows come from. One thing. Its words include the names a relation is known by beyond the catalog (a
+The relation catalog: what each relation declares, down to the words and typed cells its rows are written in. [changed: REVIEW 29 Nov: H1: one thing, without "and"; was "The catalog of tables: which relations exist, their columns, what each column holds, and what each relation declares of where its rows come from. One thing."]
+In detail: which relations exist, their columns, what each column holds, what each relation declares of where its rows
+come from. Its words include the names a relation is known by beyond the catalog (a
 relation's name as text, a relation a host declares beside the catalog, the kind words of each linked language), which
 review.md B1 places here because plan, programs, ryoql, validate, describe, lint and the SDK all name them and only a
 domain crate below plan can hold them. The draft takes out what is not the catalog (section 5 and decision 1): the cell
@@ -426,13 +427,20 @@ Applied from `domain-interfaces.md` section 4 and `PATTERN.md`; enforced by the 
   `name`, `summary`, `column_name` words, section 5e). The root re-exports each item module as `<module>`
   (`pub use catalog::collections::relations::<module>::item as <module>`), so `ryo_relations::syntax_error::SyntaxErrorRow` keeps
   its path. The six list macros live in `catalog/service.rs`; `#[macro_export]` keeps them at the root. `relation_row!` builds
-  each row's words through `CellsService`'s `to_bits`.
+  each row's words through `CellsService`'s `to_bits`. [changed: REVIEW 29 Nov: D4, J3: the five list macros stay in `catalog/service.rs`; `relation_row!` is in `form/service.rs`; each item's `constants.rs` holds `name` and `column_name` only, `summary` gone with describe; 78 items]
 - **Proof added by the pattern.** `row_writer/fixtures/contract.rs` (the cases every writer runs, outbound/language's filler
   writer among them) and `row_writer/fixtures.rs` (a sink keeping rows in a list), behind the `fixtures` feature; each
   concept's `service_test.rs` carries the rows of section 6 for its methods (catalog 14, relations 8 split between `catalog/`
   and `description/`, terms 8, answers 1 into `terms/`).
 - **Nothing in a nu-hex folder.** No `domain/`, `inbound/`, `outbound/`, `use_cases/`: `no-hex-folders` refuses them, and the
   `nu-hex-relations` entry is replaced by `domain-relations`.
+- **The crate-private concept `form/`** [changed: REVIEW 29 Nov: D4]: `pub(crate) trait Form` (`fact_form`, `scope_of`, `key_columns`, `is_key`,
+  `effective_extent`, `covers_own_tree_for`, `tree_reading`) and `FormService`, holding the tip's `domain/catalog/` mechanics
+  (`declared_lookups!`, the extent and coverage functions, `relation_row!`) and `is_key`. `CatalogService` answers those seven
+  `Catalog` methods by calling `FormService` (`#[inline]`, static, both unit structs: no run-time cost). It exists only so
+  `catalog/service.rs` fits the 400-line `file-length` budget (section 5t); nothing outside the crate sees it. The shared names
+  of review B1 sit in `description/types.rs` for the same reason. `tree_reading` is one `match` there over `Relation` (the six
+  relations the tip named by string), not a new item clause.
 
 ### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
 
@@ -454,28 +462,38 @@ rule adds (constants and words that Tastemaker allows in a `constants.rs`; the o
 primitive; each directory's module file `<dir>.rs` beside it holds `mod` lines only.
 ```
 crates/domain/idiomatic-sh-ryo-relations/src/
-├── lib.rs                        concept `mod` lines; flat `pub use` of the listing; 80 `pub use .. ::<module>::item as <module>`
+├── lib.rs                        concept `mod` lines (form is `mod form;`, crate-private); flat `pub use` of the listing;
+│                                 78 `pub use .. ::<module>::item as <module>`
 ├── catalog.rs
 ├── catalog/
-│   ├── interface.rs              Catalog
-│   ├── service.rs                CatalogService, impl Catalog; each_relation!, baseline_relations!, kept_relations!,
-│   │                             optional_relations!, relation_names!, relation_row!; private const forms of number_of
+│   ├── interface.rs              Catalog (19 methods)
+│   ├── service.rs                CatalogService, impl Catalog (fact_form, scope_of, key_columns, is_key, effective_extent,
+│   │                             covers_own_tree_for, tree_reading answered by form's FormService); each_relation!,
+│   │                             baseline_relations!, kept_relations!, optional_relations!, relation_names!; the catalog
+│   │                             half of the tip's catalog_lookups!; private const form of number_of   (about 340 lines)
 │   ├── service_test.rs
 │   ├── types.rs                  Relation, Column, Class, ColumnKeyness, ColumnLookup, FactForm, FilledKey, KindColumn,
 │   │                             NodeExtent, OptionalCapability, Provenance, RelationDeclaring, RelationLookup, RelationNotes,
-│   │                             RelationPromise, RelationSize, RowScope, Expansions, TreeCoverage, TreeColumn<C>, Folder, Holds,
-│   │                             NameRef, HostKind, HostColumnName, HostRelationName, HostedColumn, HostedRelation,
-│   │                             KindVocabularies, KindVocabulary, KindWord, FieldWord, FixedName, LanguageName, RelationName
+│   │                             RelationPromise, RelationSize, RowScope, Expansions, TreeCoverage, TreeColumn<C>, TreeReading,
+│   │                             Folder, NameRef                                                       (about 350 lines)
 │   ├── constants.rs              BOOLEAN .. UNPARSED (the 20 words)
 │   ├── collections.rs
-│   ├── collections/relations.rs  one `mod` per item
+│   ├── collections/relations.rs  one `mod` per item (78)
 │   └── collections/relations/
 │       ├── interface.rs          RelationsItem (sealed)
-│       ├── analyzed_source.rs    .. 80 item module files
-│       └── analyzed_source/{item.rs, item_test.rs, constants.rs}   .. 80 item directories
+│       ├── analyzed_source.rs    .. 78 item module files
+│       └── analyzed_source/{item.rs, item_test.rs, constants.rs}   .. 78 item directories; constants.rs: name, column_name
+├── form.rs                       crate-private: `pub(crate) mod interface; pub(crate) mod service;`
+├── form/{interface.rs, service.rs}
+│                                 pub(crate) trait Form (the seven methods above), FormService; declared_lookups! (the tip's
+│                                 catalog/service.rs 170-308 less needs_notes), effective_extent, covers_own_tree_for, is_key,
+│                                 tree_reading (one match), relation_row!                               (about 370 lines)
 ├── description.rs
-├── description/{interface.rs, service.rs, service_test.rs}       Description, DescriptionService; private const forms
-│                                                                 of capability_relation, provenance_of
+├── description/{interface.rs, service.rs, service_test.rs, types.rs}
+│                                 Description (9 methods), DescriptionService; private const forms of capability_relation,
+│                                 provenance_of; types HostKind, HostColumnName, HostRelationName, HostedColumn,
+│                                 HostedRelation, KindVocabularies, KindVocabulary, KindWord, FieldWord, FixedName,
+│                                 LanguageName, RelationName
 ├── terms.rs
 ├── terms/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}
 │                                 Terms (handle Term), TermsService; types Symbol, AbsenceCause, DeclarationKind, DependencyKind,
@@ -491,13 +509,20 @@ crates/domain/idiomatic-sh-ryo-relations/src/
 └── row_writer/{interface.rs, types.rs, constants.rs, fixtures.rs, fixtures/contract.rs}
                                   contract: RowWriter (handle Rows<Row>); types Missing, ReportText, RowKind; constant UNLOCATED
 ```
+[changed: REVIEW 29 Nov: D2, D4, J3: the tree after LEAK 29 Nov and this review: 78 items (indent_region and mention, module files included,
+are left behind for their languages); `Holds` and each item's `summary()` gone (describe dropped); `TreeReading` added; the
+tip's `domain/catalog/` mechanics (`declared_lookups!`, the extent and keys, `relation_row!`) in the crate-private concept
+`form/`, and the shared names (review B1) in `description/types.rs`, because the first tree put about 650 lines in
+`catalog/service.rs` and about 440 in `catalog/types.rs` (line counts of the moves.tsv ranges), over `idiomatic.arch/file-length`'s
+400. `form/` follows application/screen sheet 5x: a crate-private concept (PATTERN.md section 2), so no public line changes; a
+caller still holds `R: Catalog`. Sizes are the summed source ranges plus the new glue.]
 No `errors.rs` (every lookup is total), no value directory (no type guards an invariant), no `item-trait` (the items implement
 this crate's own `RelationsItem`). The seal's compile-fail test (section 6) sits in `tests/ui/` of this crate.
 
 ### 5w. Enum variants listed (ENUMS 28 Nov, bead ryo-fmx3.1.13.23.4.114)
 `AbsenceCause`, `DeclarationKind` (22), `DependencyKind`, `DependencyOrigin`, `MappingKind`, `Optionality`, `ParameterKind`, `ValueKind`, `Vocabulary` (`Open`, `Closed(WordBlock)`), `WordBlock`, `Wordness`, `Locatedness`, `Value` (`Node(NodeId)`, `Symbol(Symbol)`, `Name(Name)`, `File(FileId)`, `Span(ByteSpan)`, `Number(Integer)`, `Flag(Flag)`) and `Origin` (`Source`, `Derived(WorkerNumber)`) list the tip's variants (2a207464c, relations `src/domain/...`; path and line in each first variant's tag). The 80 column enums (`<Relation>Column`) are one template line: one unit variant per column, the row's field in UpperCamel, in the row's order (`relation_row!`); the stub check instantiates it for its sample relations.
 
-**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 431 before, 385 after (328 USE CASES, 33 PORTS, 24 FACTORIES). 52 lines are listed private, each with its reason. USE CASES: the four interfaces (`Catalog`, `Description`, `Terms`, `Cells`), the 80-relation family (each relation's item, row and column, which `Column` names and the languages fill), and `each_relation!`, which a language expands. PORTS: `RelationsItem`, `Term`, `RowWriter` and `Rows`, the contracts the items and the languages implement, with all they name. FACTORIES: the four unit services. Private: the catalog's 19 name constants, `DIAGNOSTIC_BASE`, `CROSS_FILE`, `CROSS_PLACE` and five internal collection macros. [changed: CONSIST 28 Nov: now 388 public lines: the column enum's `Clone` and `Copy` impls listed (the listing-diff check found the stub derived them)]
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 431 before, 385 after (328 USE CASES, 33 PORTS, 24 FACTORIES). 52 lines are listed private, each with its reason. USE CASES: the four interfaces (`Catalog`, `Description`, `Terms`, `Cells`), the 80-relation family (each relation's item, row and column, which `Column` names and the languages fill), and `each_relation!`, which a language expands. PORTS: `RelationsItem`, `Term`, `RowWriter` and `Rows`, the contracts the items and the languages implement, with all they name. FACTORIES: the four unit services. Private: the catalog's 19 name constants, `DIAGNOSTIC_BASE`, `CROSS_FILE`, `CROSS_PLACE` and five internal collection macros. [changed: CONSIST 28 Nov: now 388 public lines: the column enum's `Clone` and `Copy` impls listed (the listing-diff check found the stub derived them)] [changed: REVIEW 29 Nov: J3: now 399 public lines (342 USE CASES, 33 PORTS, 24 FACTORIES) and 52 `SURFACE private` lines, after DATAFLOW (`Relation`'s Clone and Copy) and LEAK (`tree_reading`, `TreeReading` and its four impls); the private name constants are 20]
 
 ### 5L. Leaks (LEAK 29 Nov, bead ryo-fmx3.1.13.23.4.134; leaks.md)
 
@@ -509,8 +534,8 @@ Owner, 29 Nov: "we also need to prove that language concepts and benchmark rules
   and mod lines; the item tests move to languages/tests.tsv. Gate: the Ruff and Tastemaker rules that read them keep their
   answers and their cost through the named path is measured (gate-outcome.md). Fallback if that costs more than the bar: both
   stay, renamed and described in logical words, with two allowlist rows of leaks.py scoped to this crate.
-- **`Catalog::tree_reading(relation) -> TreeReading` (new)**: `Nodes`, `Edges`, `Places`, `TokenLinks`, `Filled`, declared by each
-  item. screen, operators and plan decide which relations the engine reads from the tree itself through it, never by matching
+- **`Catalog::tree_reading(relation) -> TreeReading` (new)**: `Nodes`, `Edges`, `Places`, `TokenLinks`, `Filled`, declared by the
+  catalog in one `match` (`form/service.rs`; [changed: REVIEW 29 Nov: I1: was "declared by each item", which no item clause or `RelationsItem` const carried]). screen, operators and plan decide which relations the engine reads from the tree itself through it, never by matching
   a relation's name (the tip's string matches in pair_summary.rs, exact.rs, first.rs, finish.rs, kind_check/service.rs).
 - Column docs say each column once in logical words (rows 40, 293); the doc examples and the value-kind doc name no language
   (rows 59, 76); `summary()` texts go with describe, so the interpreted-language wording in them is not carried (rows 115, 227).
@@ -535,7 +560,7 @@ Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/datafl
 ## 6. Proof it brings
 | Proof | Source | Fate |
 |---|---|---|
-| 80 item tests (81 rows): `words(row)` per relation | `R/domain/relations/collections/relations/*/item_test.rs` at the tip | carried; the compared type becomes `[CellWord; N]` |
+| 78 item tests (79 rows; [changed: REVIEW 29 Nov: J3: LEAK 29 Nov]): `words(row)` per relation | `R/domain/relations/collections/relations/*/item_test.rs` at the tip | carried; the compared type becomes `[CellWord; N]` |
 | catalog service test, 14 rows (form, extent, size, keys, scope, notes) | `fn succeeds() {`  `@2a207464c:crates/ryo/crates/relations/src/domain/catalog/service_test.rs:275` | carried as is |
 | relations service test, 8 rows | `R/domain/relations/service_test.rs` at the tip | carried |
 | the capability round trip row | `@f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/service_test.rs:115` | **restored from main** |
@@ -546,6 +571,7 @@ Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/datafl
 | growth harness (size and keys held per language) | `language/src/domain/fillers/fixtures/growth.rs` | stays with the language contract; it is the proof of `SIZE`/`KEYS` |
 | `is_key` agrees with what items declare | — | **MISSING**: one row asserting the drafted `is_key` equals the 13-column list it replaces, and one asserting a `KEYS`-only column (scope `Child`, token_link `Source`) is `Plain` **[adv]** (checked by reading at the tip: equal) |
 | the engine's copies of catalog facts match the catalog | — | **MISSING** while the copies exist (section 9: `TOKEN_COLS`, relation names as text) |
+| `tree_reading` names the six relations the tip read from the tree, every other `Filled` | — | **new** (tests.tsv) [changed: REVIEW 29 Nov: I3] |
 | acceptance feature | — | none on either side; `describe`'s features (in `core` today) cover listing and describing |
 
 ## 7. Perf gains it carries
@@ -763,7 +789,6 @@ cross-file name stays here with the typed cells (decision 2, made). Nothing is h
   so the fold holds; one query_language test writes `CellKind::File` directly.
 - **[adv]** How many times per file `Collect::rows` and `packet.rs:127` call `columns` on dagster or fastapi: not
   counted (the fix removes the allocation whatever the count).
-- The path form: api.txt writes flat paths (`ryo_relations::Relation`); whether the crate re-exports at its root or
-  keeps today's `domain::...` paths is not decided.
+- ~~The path form~~ [changed: REVIEW 29 Nov: J3: settled by DOMAIN 28 Nov: each item is defined at its concept path and `src/lib.rs` re-exports it flat]
 - The Tastemaker `collection-members` and `item-fixtures` entries (tip lines 59, 62) mention relation items in the
   language crates; not read for what they require of this crate. FACT 29 Nov: read: nothing of this crate: `collection-members` (tip line 59) says a language's relations, manifests and links collections' items implement `ryo::languages::ReadItem`, the language side's trait (re-pointed in tm-entries.md:204), and `item-fixtures` (line 62) covers `crates/core/**` and `languages/**`, re-pointed to operators and the languages (tm-entries.md:206); neither includes `crates/relations`. [changed: FACT 29 Nov: was "not read"]

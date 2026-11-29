@@ -2,6 +2,8 @@
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): the author library's values get build 139's producers: `Default` for `Elements`, `RetainedKeyIndex`, `ShapeIndex`, and `Trees::lossless(builder, start)` (was private), so a language can make what `ElementReads`, `Keys`, `Shapes` and `Trees` take.
 DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `LanguagePort::{relations, supports}` and `RelationList`, `Answers`, `RelationAnswer`, `Absence` go (describe's relation use cases were their only callers); the linked adapter and the fake lose them. Sections below that name them are the record.
 
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.152; review.md beside the sheet): the language port and its answers are listed as a port; what the nine build has its fields and constructors; the macros and the test kit sit in primitive files; the free functions are methods or constructors (`Connection`, `LanguageConnection::new`, `CheckedNames::try_from`); and, as build 139 does (mechanisms.md M13), each file's words stay the reader's own, lent as `NumberedFile.fact_words`, so `fixed_ids` and `FixedIds` go. Decision 11 below is new.
+
 **What it does.** The contract every language (python, go, rust and the other six) implements: recognise a file, walk
 it into a tree, fill its relations when a rule asks, read the repository's manifests; plus the one value a linked language is.
 
@@ -46,7 +48,6 @@ pub struct LanguageConnection { .. }   // name(), build(), walk() -> &dyn WalkEn
 pub trait WalkEngine: Send + Sync {
     /// Once per run: the metadata above, and the language's fixed names reserved in the run's dictionary.
     fn coverage(&self, relation: Relation) -> Coverage;
-    fn fixed_ids(&self, words: &mut Dictionary) -> FixedIds;
     fn open(&self) -> Box<dyn NumberedReader + '_>;   // once per worker
 }
 pub trait NumberedReader {
@@ -164,6 +165,19 @@ pub trait Trees {
 ### PORTS
 
 ```rust
+// REVIEW 29 Nov: the outbound port project, lint and validate hold; its one adapter is `factory::linked(Languages)`.
+pub trait LanguagePort: Send + Sync {
+    fn connections(&self) -> &[LanguageConnection];
+    fn kind_vocabularies(&self) -> KindVocabularies;
+    fn linked(&self) -> LinkedNames;
+    fn project(&self, &ProjectToRead<'_>, &mut Symbols, &mut dyn RowWriter) -> Result<ProjectAnswer, LanguageError>;
+    fn project_entries(&self, &ProjectToRead<'_>) -> ProjectEntries;
+    fn reads_manifest(&self, &FilePath) -> ManifestReading;
+    fn unknown_reasons(&self) -> UnknownReasons;
+}
+```
+
+```rust
 // Added by the surface pass (bead .115): in api.txt, not shown on this page before.
 pub trait FillItem {
     type Relation: ryo_relations::RelationsItem;
@@ -186,7 +200,14 @@ pub trait ExpectedRow { .. }
 
 ```rust
 // Added by the surface pass (bead .115): in api.txt, not shown on this page before.
-pub fn link<W: WalkEngine + 'static, P: ProjectEngine + 'static>(ryo_relations::LanguageName, LanguageBuild, W, P) -> LanguageConnection;
+impl LanguageConnection { pub fn new<W: WalkEngine + 'static, P: ProjectEngine + 'static>(ryo_relations::LanguageName, LanguageBuild, W, P) -> LanguageConnection; }  // REVIEW 29 Nov: was the free `link`; `link!` calls it
+// REVIEW 29 Nov: the 15 unit services (`ConnectionService` and the author library's 14) are made by `Default`, as relations' are.
+pub trait Connection {   // REVIEW 29 Nov: was four free functions; the nine and the `fills!` expansion call these
+    fn fixed(&self, words: &Dictionary, word: FixedWord) -> TextId;   // the place after the empty text in the file's own words
+    fn syntax_error_rows(&self, &FileTree, FileId, &mut Dictionary, &mut impl Rows<SyntaxErrorRow>);
+    fn filled<I: FillItem>(&self, ..) -> Fill;
+    fn filled_keyed<I: KeyedFillItem>(&self, ..) -> Fill;
+}
 ```
 
 Private now: 1 item leaves the public surface. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
@@ -201,7 +222,7 @@ Private now: 1 item leaves the public surface. Each is listed with its reason un
 3. **Columns, never rows, cross.** At most one fill per relation per file, each column whole, its buffer pooled.
 4. **A fill sees what the rule reads.** It gets the plan's `Demand` and may skip a column no rule reads.
 5. **Every relation has an answer.** `coverage` is known before any file; a parser failure carries its reason.
-6. **The language owns no dictionary and no tree layout.** Fixed names are run ids, the same in every worker.
+6. **The language owns no tree layout, and keeps each file's own words as build 139 does.** The reader clears them per file and lends them with the file; a fixed name is its place in them; the store translates a lent column of words once per column (REVIEW 29 Nov, mechanisms.md M13; was "owns no dictionary; fixed names are run ids").
 
 ## How it's enforced
 
@@ -210,7 +231,7 @@ Private now: 1 item leaves the public surface. Each is listed with its reason un
 | Rust compiler and `Cargo.toml` | `language` may depend on exactly 5 crates (`table`, `tree`, `symbols`, `relations`, `operators`); any other import fails to build. The nine languages may depend on this crate only. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-language` and `nu-hex-language`; `no-default-trait-methods` (no default bodies); `collection-members` (`FillItem`, `ManifestItem`); the compile-fail case count and the allocation-test template. | pre-commit and CI |
-| Contract tests in the crate | The walk feature (8 scenarios), parse (2, restated on the walk) and project (1); routes against frozen rows (4) and frozen (3); 7 compiler cases (4 restored from main); the allocation test, restored. Five to write: a parser failure is `Library`; a fill writes only demanded columns; no column allocates in steady state; fixed ids agree across workers; a key clause on an undeclared column fails to compile. | `cargo test` |
+| Contract tests in the crate | The walk feature (8 scenarios), parse (2, restated on the walk) and project (1); routes against frozen rows (4) and frozen (3); 7 compiler cases (4 restored from main); the allocation test, restored. Five to write: a parser failure is `Library`; a fill writes only demanded columns; no column allocates in steady state; a fixed word is its place in each language's own words; a key clause on an undeclared column fails to compile. | `cargo test` |
 | The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md); the fill share of CPU (13% today) no worse. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
@@ -239,6 +260,13 @@ Private now: 1 item leaves the public surface. Each is listed with its reason un
    own words.
    Accepted 29 Nov (owner: sure.): the tip's fields.
 
+### Open (REVIEW 29 Nov)
+
+11. The test kit (`ryo_language::contract`, test-only) is about 60 items the nine languages write, full of plain numbers, text and
+   `Option` (`node(3)`, `name("x")`, `Fixtures { shape: Option<Shape>, .. }`). Listing them as they are breaks the no-plain-types
+   check, which has no test-only exception, while Tastemaker's rules exempt test fixtures. **List them as the tip has them and give
+   the check the fixtures exception Tastemaker has** (or rename about 25 kit types across the nine). Open (REVIEW 29 Nov).
+
 ## Callers to update
 
 Applied 28 Nov (OPTION, bead .114; owner: "optional is moronic"): the author library's last ten `Option` answers are named enums (`DecodedText`, `FirstToken`, `KeyWordPush`, `ShapeClass`, `PreparedShapes`, `PlaceLookup`, `SymbolText`) and `search_roots` goes (callers match `ProjectSearchScope`); the languages' call sites are listed in the languages sheet 5v. ENUMS: the 19 enums listed bare list their variants (sheet 5w).
@@ -247,4 +275,4 @@ Applied 28 Nov (reconcile). lint L6: `coverage` (`Absent(_)` absent, `Absent(Not
 
 Applied 28 Nov (domain reconcile): `pub use ryo_symbols::{Intern, Lookup}`, `pub use ryo_relations::{Catalog, CatalogService, Cells, CellsService, Terms, TermsService}`; `connection/` (`Connection`) and the author-library modules take the concept shape (nu-hex 0.4.0).
 
-**Full detail for a builder:** `sheet.md` (666 lines) and `api.txt` (556 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` (804 lines) and `api.txt` (856 lines). You don't need them to decide.

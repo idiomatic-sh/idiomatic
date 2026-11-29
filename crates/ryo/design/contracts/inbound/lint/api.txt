@@ -4,8 +4,10 @@
 # Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
 # The quotes behind every tag are in sheet.md sections 2 to 5, each with @<rev>:<path>:<line>.
 # Paths are written flat (ryo_lint::Item), as the table, symbols, execute and programs listings write theirs; the built
-# crate keeps its nu-hex modules (inbound/use_cases/lint, outbound/memory, domain/{requests, reports, admission, decoding}).
-# Owns: one lint call: a list of rule requests in, one report (or one refusal) per request out, in request order.
+# crate keeps its nu-hex modules (inbound/use_cases/{lint, rows}, outbound/{memory, load, screens, population, cache, corpus,
+# path_globs}, domain/{admit, route, decode}; sheet 5t Files). [changed: REVIEW 29 Nov: D3: was `inbound/use_cases/lint, outbound/memory,
+# domain/{requests, reports, admission, decoding}`, which the 5t Files list did not hold]
+# Owns: one run of rule requests over files, answered per request (`lint`) or as one table (`rows`). [changed: REVIEW 29 Nov: A2: `rows` is its own use case]
 # It does NOT parse, lower, bind or freeze rules (domain/programs, which it calls once per call), decide which programs
 # can answer a file (application/screen, which it prepares once per language per call), run a file (application/execute,
 # which it calls once per file), run the cross-file phase (application/project), list or read files and match path
@@ -15,11 +17,11 @@
 # Lines marked UNPROVEN name a type of ryo_table and stand only once domain/table/spike.md records a pass.
 # STATUS: drafted 28 Nov. Not reviewed, not agreed. Revised after review.md (28 Nov): B7 (the corpus is a factory in
 # `LintParts`), B8 (`rows` takes `query run`'s request and answers its finished table), B5 (no owner-thread call).
-# Adversarial review (28 Nov, adversarial-review.md): the trait is object safe (`rows` takes `&dyn MemoryPort`) so an edge
-# holds `Box<dyn LintUseCase>`; the store opener takes the job's active worker count and the store is not `Send`; the
+# Adversarial review (28 Nov, adversarial-review.md): the trait is object safe so an edge holds `Box<dyn LintUseCase>`
+# (REVIEW 29 Nov: and `Box<dyn RowsUseCase>`; the memory port is `RowsPorts.memory`, no longer a `&dyn` argument of `rows`); the store opener takes the job's active worker count and the store is not `Send`; the
 # corpus factory is made once per (root, given files) per call; the struct names only its parts. Changed lines: "ADV 28 Nov".
-# COUNT: 118 listing lines = 63 public items (2 traits, 4 trait methods, 1 factory fn, 1 constructor, 1 bench-hooks fn,
-# 1 const, 51 structs and enums, 2 impl lines) plus 55 enum variants; tags: 61 [perf], 48 [changed], 9 [main], 0 [new], 0 [133].
+# COUNT (REVIEW 29 Nov, counted by script): the public lines above NO LONGER PUBLIC are 105 USE CASES, 34 PORTS, 25 FACTORIES = 164 (158 before this review: 104, 34, 20).
+# [changed: REVIEW 29 Nov: J3: was "118 listing lines = 63 public items ..", a count from before the surface and data-flow passes]
 # Owner (28 Nov, no Option): the corpus factory's `Option<&RootPath>` became two parts, `disk_corpus` and `given_corpus`;
 # `scan` takes project's `FileHandover` (from `Handover::file()`) as execute's `CrossFileSink`, then `receive` packs it. Changed lines: "OWNER 28 Nov no Option".
 # Main had 41 public items for the concept in core beside the SDK lint module's 37 (sheet section 2), the tip 34 in core
@@ -40,9 +42,10 @@
 # under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
 
 # USE CASES
-pub trait ryo_lint::inbound::use_cases::lint::interface::LintUseCase: Send + Sync  [changed: TM 28 Nov import-directions: was `ryo_lint::LintUseCase at the root (an SDK-facing contract: fixtures/contract.rs, so `lint` and `rows` stay)`; main]
+pub trait ryo_lint::inbound::use_cases::lint::interface::LintUseCase: Send + Sync  [changed: REVIEW 29 Nov: A2: one method, `lint`; `rows` is `RowsUseCase` below; the contract `fixtures/contract.rs` keeps `lint`]  [changed: TM 28 Nov import-directions: was `ryo_lint::LintUseCase at the root (an SDK-facing contract: fixtures/contract.rs, so `lint` and `rows` stay)`; main]
 pub fn ryo_lint::inbound::use_cases::lint::interface::LintUseCase::lint(&self, Vec<ryo_lint::LintRequest>) -> Vec<Result<ryo_lint::LintReport, ryo_lint::LintError>>  [changed: TM 28 Nov import-directions: was `ryo_lint::LintUseCase::lint`; changed: main's (and the tip core's) `lint(&self, request: LintRequest) -> Result<LintReport, LintError>` takes a list and answers one result per request, in order, as the tip SDK's `Linter::lint` does (perf row 17)]
-pub fn ryo_lint::inbound::use_cases::lint::interface::LintUseCase::rows(&self, ryo_lint::RunRequest, &dyn ryo_lint::MemoryPort) -> Result<ryo_lint::RunReport, ryo_lint::LintError>  [changed: TM 28 Nov import-directions: was `ryo_lint::LintUseCase::rows`; changed: ADV 28 Nov: `&dyn`, not a generic `M`: a generic method makes the trait not object safe, and an edge cannot name `LintUseCaseImpl<..>` (its corpus and store parts are closures, its corpus an opaque factory return), so it holds `Box<dyn LintUseCase>`; the port is crossed twice per `rows` call (main's was `Arc<dyn MemoryPort>`);the tip SDK's `query::run` body (entry.rs:20-106: each text a rule "1", "2", .., the headings, a walked lint with no cache, the findings back into rows with `rule`, `line`, `column`) over its crate-private `rows::answer(linter, request, limit: usize, memory) -> Result<LintReport, LintError>`, and main's `LintRequest.answer: AnswerShape::Rows(limit)`: every row counted, the first `limit` decoded, the memory checked before any file is read and after; answers the finished table, so both edges only print (review B8; decision 2)]
+pub trait ryo_lint::inbound::use_cases::rows::interface::RowsUseCase: Send + Sync  [new: REVIEW 29 Nov: A2, C1, C3 (REVIEW-CHECKLIST.md: one use case, one method named like it; long-lived dependencies through `new`; a method takes only what it acts on): `query run`'s call, split from `LintUseCase`; object safe, so the SDK's `query::run` and the command line's `query run` hold `Box<dyn RowsUseCase>`; decision 2 holds: the memory budget reaches `rows` alone, now through `RowsPorts.memory`]
+pub fn ryo_lint::inbound::use_cases::rows::interface::RowsUseCase::rows(&self, ryo_lint::RunRequest) -> Result<ryo_lint::RunReport, ryo_lint::LintError>  [changed: REVIEW 29 Nov: A2, C1, C3: was `ryo_lint::inbound::use_cases::lint::interface::LintUseCase::rows(&self, ryo_lint::RunRequest, &dyn ryo_lint::MemoryPort) -> Result<ryo_lint::RunReport, ryo_lint::LintError>`: the memory port, a long-lived collaborator, goes in at `RowsUseCaseImpl::new` (the edges compose a `query run` per command, when its budget is known); the method takes only the request]  [changed: TM 28 Nov import-directions: was `ryo_lint::LintUseCase::rows`; changed: ADV 28 Nov: `&dyn`, not a generic `M`: a generic method makes the trait not object safe, and an edge cannot name `LintUseCaseImpl<..>` (its corpus and store parts are closures, its corpus an opaque factory return), so it holds `Box<dyn LintUseCase>`; the port is crossed twice per `rows` call (main's was `Arc<dyn MemoryPort>`);the tip SDK's `query::run` body (entry.rs:20-106: each text a rule "1", "2", .., the headings, a walked lint with no cache, the findings back into rows with `rule`, `line`, `column`) over its crate-private `rows::answer(linter, request, limit: usize, memory) -> Result<LintReport, LintError>`, and main's `LintRequest.answer: AnswerShape::Rows(limit)`: every row counted, the first `limit` decoded, the memory checked before any file is read and after; answers the finished table, so both edges only print (review B8; decision 2)]
 pub enum ryo_lint::Corpus  [perf]
 pub enum ryo_lint::Corpus::Given(Vec<ryo_lint::CaseSource>)  [perf]
 pub enum ryo_lint::Corpus::Disk(ryo_corpus::CorpusListing)  [changed: SYS 28 Nov: the tip's `Listed(Vec<RelativePath>)` and `Walked` become corpus' `CorpusListing::{Listed, Walked}` (shared vocabulary B2: one definition of `Listed`/`Walked`); the SDK's `RelativePath` is the language's `FilePath` (decision 1)]
@@ -192,6 +195,11 @@ pub trait ryo_lint::inbound::use_cases::lint::use_case::LintEnv: Send + Sync  [n
 pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::Scan: ryo_execute::inbound::use_cases::scan::interface::ScanUseCase  [new: DI 28 Nov (bead .114, PATTERN.md rule 3): was the parameter `Ex`]
 pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::Receive: ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase<<Self::Scan as ryo_execute::inbound::use_cases::scan::interface::ScanWorkers>::Store>  [new: DI 28 Nov (bead .114, PATTERN.md rule 3): was `Rv`; over the scan's store]
 pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::CrossFile: ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase<Store = <Self::Scan as ryo_execute::inbound::use_cases::scan::interface::ScanWorkers>::Store>  [new: DI 28 Nov (bead .114, PATTERN.md rule 3): was `Cf`; over the scan's store]
+pub struct ryo_lint::inbound::use_cases::rows::use_case::RowsPorts<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> { pub lint: ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E>, pub memory: std::sync::Arc<dyn ryo_lint::MemoryPort> }  [new: REVIEW 29 Nov: A2, C1: the rows use case's bundle: the same parts as `lint` and the memory port (main's `MemoryPort`, crossed twice per call: before the first file is read and after, the tip's `rows.rs:29-67`); the edge hands `Arc::new(ryo_lint::outbound::memory::factory::sysinfo(budget))`]
+pub struct ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl<E>  [new: REVIEW 29 Nov: A2: fields private: the `LintUseCaseImpl<E>` built from `RowsPorts.lint` (the one run, its thread-local session and its decoding; mechanisms.md M19, M1) and the memory port; `rows` is the tip's `rows::answer` over lint's crate-private run with every row kept (`RowKeeping::EveryRow`) and the first `limit` decoded]
+pub fn ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl::new(ryo_lint::inbound::use_cases::rows::use_case::RowsPorts<E>) -> Self where E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv  [new: REVIEW 29 Nov: A2, C1: the edge's one call; it builds the inner `LintUseCaseImpl::new(ports.lint)`]
+impl<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> ryo_lint::inbound::use_cases::rows::interface::RowsUseCase for ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl<E>  [new: REVIEW 29 Nov: A2: once per `query run`]
+impl core::fmt::Debug for ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl<E>  [new: REVIEW 29 Nov: A2: as `LintUseCaseImpl`'s, no bound (`finish_non_exhaustive`)]
 pub fn ryo_lint::outbound::load::factory::programs<L: ryo_programs::Load + 'static>(L) -> impl ryo_lint::LoadPort  [changed: DOMAIN 28 Nov: was `LoadUseCase`; now `Load`, a domain interface named for its concept directory (domain-interfaces.md section 0)]  [new: TM 28 Nov: the port's adapter, built by an edge]
 pub fn ryo_lint::outbound::screens::factory::screen(Box<dyn ryo_screen::inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase>) -> impl ryo_lint::ScreensPort  [new: TM 28 Nov]
 pub fn ryo_lint::outbound::population::factory::project(Box<dyn ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase>) -> impl ryo_lint::PopulationPort  [new: TM 28 Nov]
@@ -204,7 +212,8 @@ pub enum ryo_lint::MemoryBudget::Machine  [perf]
 pub fn ryo_lint::print_measurement()  [changed: SYS 28 Nov: keeps the tip's `CHECK_SESSION live` line and its keys, which `full.py`, the profile ratchet and the Tastemaker bench read by name: `calls requests failed_calls prep admission read_parse first second project assembly` (prep = load; read_parse, first, second = the summed `ScanCounters.clocks` of execute; project = the cross-file run; assembly = decode and delivery; admission = worker CPU less the rest) (benchmarks A1); the tip's `ryo::linter::print_measurement` (sdk session/measure.rs); prints what lint itself counts and times (calls, rounds, requests, refusals and their reasons, load, scan, cross-file and decode clocks, the summed `ScanCounters`); the executor's private counters it printed are not reachable (sheet section 8)]
 
 # ryo_table::{Tables, ColumnName, CellKind, ByteSpan, RowCount}          domain/table (drafted; UNPROVEN)
-# ryo_symbols::Lookup                                                domain/symbols (drafted; private use: decoding Symbol cells)
+# ryo_symbols::Lookup                                                domain/symbols (drafted; private use: decoding Symbol cells through the answer words
+#                                                                            the store's `S::Answers` carries, mechanisms.md M2; REVIEW 29 Nov: F2)
 # ryo_relations::{HostedRelation, HostRelationName, HostColumnName, HostKind}   domain/relations (drafted; added to its listing in the review round, B1;
 #                                                                            the host names move there from the SDK)
 # ryo_operators::RuleOrdinal                                                 domain/operators (drafted; private use: the request-and-rule to ordinal map)
@@ -220,13 +229,16 @@ pub fn ryo_lint::print_measurement()  [changed: SYS 28 Nov: keeps the tip's `CHE
 #                                                                            `ryo_relations::LanguageName` (relations api.txt:190), as the lines above write it
 # ryo_corpus::{CorpusPort, FileSize, ExecutablePermission, CorpusListing, CorpusFile}   outbound/corpus (drafted;
 #                                                                            ADV 28 Nov: lint also passes `CorpusListing` to `inventory` per request)
-# ryo_table::TableFill                                                       domain/table (ADV 28 Nov; DOMAIN 28 Nov: `Tables::Writer` carries it, so no bound here)
+# ryo_table::{TableRead, ColumnRead}                                        domain/table (REVIEW 29 Nov: F2, M1: lint reads each file's `S::Answers` in place, one cursor
+#                                                                            per column and `at` per cell, as build 139's `Row::decode`; was `TableFill`, which lint never names)
 # ryo_cache::CachePort                                                       outbound/cache (drafted; lint also uses its `Kept`, `KeptKey`, `KeyWriter`,
 #                                                                            `RecordWriter`, `RecordReader` privately: what a record says is lint's)
-# ryo_scheduler::{SchedulerPort, WorkerCount}                                outbound/scheduler (drafted; lint calls `run`/`spread` only, never an
-#                                                                            owner-thread method: review B5 drops `on_owner`)
-# ryo_store::Stores                                                          outbound/store (drafted; named only by the edges that build the `stores` closure;
-#                                                                            ADV 28 Nov: `Stores::new()` once, `move |active| stores.worker(active)`)
+# ryo_scheduler::{SchedulerPort, WorkerCount}                                outbound/scheduler (drafted; lint calls `run`, `spread` and `on_owner`: the
+#                                                                            call runs on the pool's owner thread to reach its thread-local session, mechanisms.md M19;
+#                                                                            REVIEW 29 Nov: was "never an owner-thread method: review B5 drops `on_owner`")
+# ryo_store::Stores                                                          outbound/store (drafted; named only by the edges, which pass `Stores::new()` to the scan's
+#                                                                            and the cross-file's `new` (DI 28 Nov); lint never names it. REVIEW 29 Nov: was "the
+#                                                                            edges that build the `stores` closure", which DI 28 Nov removed)
 
 # DATAFLOW 29 Nov (D13): this crate IMPLEMENTS, privately: `ryo_language::FileProject` (lint's repository view over its corpus value: lint builds both `ScanFile.observe`
 #   and `ProjectInputs.observe`; corpus sheet 5b hands the bridge to execute, which never holds the corpus value).
@@ -268,6 +280,6 @@ pub struct ryo::query::{RunRequest, RunReport, Heading, Row, RowLimit, RowCount}
 pub trait ryo_executor::check_session::ReportSelection (one implementor, `Vec<usize>`)  -- private code in lint's report split (review D, ledger row 215: a trait with one implementation is no contract)
 # crate-private at the tip, listed because they are what this crate is built from: `session::entry::{execute_round,
 # execute_rows, release_session, Live, CallKey, Pending, RoundRequest}`, `session::call_cache::{CallCache, PathFilter}`
-# (PathFilter to corpus' `PathGlobsUseCase`), `session::sdk_request::{inputs, query}`, `walk::{listed, listed_sized, store_skip, naming_unread}`
+# (PathFilter to lint's globset adapter, DATAFLOW 29 Nov; REVIEW 29 Nov: was "to corpus' `PathGlobsUseCase`"), `session::sdk_request::{inputs, query}`, `walk::{listed, listed_sized, store_skip, naming_unread}`
 # (the walk and its skips to corpus), `rows::answer` (`rows`), `executor::{Execute, LINKED, NEXT_SESSION, in_use,
 # link_executor, report, finding, unknown, unread}` (gone: one executor, no link point).

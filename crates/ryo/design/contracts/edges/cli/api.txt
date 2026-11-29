@@ -16,8 +16,8 @@
 # No other crate may import ryo_cli (Tastemaker rule import-directions forbids `ryo_cli::*`); its public items exist for
 # its own binary and its own integration tests.
 # No layout word appears in any signature. No line names a ryo_table type.
-# STATUS: drafted 28 Nov. Not reviewed, not agreed. Revised after review.md (28 Nov): `query run` prints the finished
-# `ryo_lint::RunReport` that `LintUseCase::rows` answers and reads `ryo_lint::RowLimit::DEFAULT` (B8); it asks validate
+# STATUS: drafted 28 Nov; re-reviewed 29 Nov (review.md beside this listing); not agreed. Revised after review.md (28 Nov): `query run` prints the finished
+# `ryo_lint::RunReport` that `LintUseCase::rows` (now `RowsUseCase::rows`, REVIEW 29 Nov) answers and reads `ryo_lint::RowLimit::DEFAULT` (B8); it asks validate
 # to word an `Unrunnable` rule (review B); `query validate` hands validate the language port (review B).
 # Adversarial review (28 Nov): `query run` composes `ryo_cache::discard()` (not `memory()`), one `Arc` scheduler shared
 # by lint and project, `Stores::new()` with each job's active workers, ryoql's check for validate only; an `Unrunnable`
@@ -26,6 +26,15 @@
 # `linked_connections` and `linked_sdk` and plus `linked` and `output::progress::ProgressLine` (OWNER 28 Nov no Option); main had 58 items and 24 modules, the tip 59 and 24 (sheet
 # sections 2 and 3). Tags: 8 [changed] lines (edge_at, resources::run, Edge, query run's run, three Remedy impls,
 # progress::layer), 4 [new] (`linked`, `ProgressLine` and its two variants), every other line [perf] (identical on main where main has it). Every composition.rs changes privately.
+# [changed: REVIEW 29 Nov: J3, A7: the count above is the record before SURFACE 28 Nov. Now: 5 public lines (`pub mod resources`,
+# `resources::command`, `resources::run`, and behind `fixtures` `linked` and `resources::store_directory`), 99 lines private under
+# SURFACE (each `pub(crate)`), 27 lines dropped with describe, 3 dropped by TM 28 Nov.]
+# REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.160, review.md beside this listing): no public line changes. The private compositions
+# follow the listings as re-reviewed: `query run` builds lint's `RowsUseCaseImpl` and calls `RowsUseCase::rows(request)` (lint
+# split `rows` from `LintUseCase`, the memory port at `new`); the worker count comes from scheduler's `WorkersToStartUseCaseImpl`
+# (the free `workers_to_start` is gone); the one scheduler is an `Arc<dyn SchedulerPort>` cloned by `Arc::clone` (scheduler has no
+# `impl for Arc<P>`); the load is `LoadService::new(parse, lower, ProfileService::new())` (programs: `Prepare` left the load);
+# `SyntaxService::new(OperatorCatalogService::new())`; only validate's `Refused` becomes `LintError::Rule`. Sheet section 5r.
 # TM 28 Nov (bead .104): no bare primitive in any public line of the command line (owner: no exemption for the command line; `allowed-paths` no longer names it): `run` takes the `RootPath` it was started in, `Edge.store` is a `CacheDirectory`, an exit code is an `ExitStatus`, a remedy's text a `RemedyText`, dry runs a `DryRun` enum, event names `EventName`; `cases::selects(bool)` goes (callers write `Selection`). The compositions name use-case structs and factories by their full paths (sheet section 5t). Files: sheet section 5t.
 
 # ---- the binary's entry and the command tree (spec templates `commands`, `cli-main`) ----
@@ -45,24 +54,36 @@ pub fn ryo_cli::resources::run(ryo_language::RootPath, ryo_scheduler::WorkerCoun
 # none: this crate needs no port
 
 # FACTORIES (not a contract)
-# none: an edge builds nothing here
+# No adapter factory: an edge builds nothing here. REVIEW 29 Nov (A4, A5): the wiring the crate's own integration tests call, public
+# only behind the test-only `fixtures` feature (test-only-features; G4: absent from the release image), because the replay suite
+# (`tests/fixtures/replay/base.rs`, `tests/replay/languages.rs`) is a separate test target that a `pub(crate)` item cannot reach.
+pub fn ryo_cli::linked() -> ryo_language::Languages  [new: the one list of the languages this build links (decision 4), feature `fixtures`; replaces the tip's `linked_connections` and `linked_sdk`]  [changed: REVIEW 29 Nov: A4, A5: public again behind `fixtures`, was `-- SURFACE private`: the replay suite's base.rs and languages.rs call it from their own test target (moves rows for base.rs and languages.rs)]
+pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory  [new: REVIEW 29 Nov: A4, A5: feature `fixtures`: the store directory `edge_at` writes into `Edge.store`, from the one private constant (`.ryo_cache` at 2a207464c resources.rs:54); the replay suite's `store_at` read it through `edge_at(..).store` with `Format::Quiet` and values' `MachineWorkers` (base.rs:79-88), which stay private]
 
 # ryo_language::{RootPath, Languages, LanguageConnection}                     outbound/language (drafted)
 # TM 28 Nov: compositions name use-case structs by their full paths and factories at `<crate>::outbound::<port>::factory::<adapter>`.
 # ryo_corpus::{SkippedDirectories, CorpusListing, CorpusFile, outbound::corpus::factory::{ignore, memory}}; ryo_lint::outbound::path_globs::factory::globset (DATAFLOW 29 Nov: moved from corpus)
 #                                                                             outbound/corpus (`ignore` in the per-request corpus factory of `LintPorts`)
-# ryo_scheduler::{WorkerCount, WorkersAsked, workers_to_start, SchedulerPort, outbound::scheduler::factory::rayon}   outbound/scheduler (one pool, `Arc<dyn SchedulerPort>`)
+# ryo_scheduler::{WorkerCount, WorkersAsked, SchedulerPort, outbound::scheduler::factory::rayon}   outbound/scheduler (one pool, `Arc<dyn SchedulerPort>`)
+#   with `ryo_scheduler::inbound::use_cases::workers_to_start::{interface::WorkersToStartUseCase, use_case::WorkersToStartUseCaseImpl}`
+#   [changed: REVIEW 29 Nov: K1, K2: was the free `workers_to_start`, which scheduler's REVIEW 29 Nov made a use case over the machine's count at `new`]
 # ryo_cache::{CacheDirectory, outbound::cache::factory::discard}            outbound/cache (`query run` keeps nothing)
 # ryo_store::{Stores, Store}                                                  outbound/store (`Stores::new()` handed to the scan's and the cross-file's `new`, DI 28 Nov; no `worker` call here)
 # ryo_lint::{inbound::use_cases::lint::{interface::LintUseCase, use_case::{LintUseCaseImpl, LintPorts}}, LoadPort, ScreensPort, PopulationPort,
 #            outbound::{load::factory::programs, screens::factory::screen, population::factory::project, memory::factory::sysinfo},
 #            RunRequest, RunReport, Heading, Row, RowLimit, Slot, Cell, Unread, LintError, MemoryBudget}   inbound/lint
+#   with `ryo_lint::inbound::use_cases::rows::{interface::RowsUseCase, use_case::{RowsUseCaseImpl, RowsPorts}}` and
+#   `ryo_lint::outbound::{cache::factory::cache, corpus::factory::corpus}` (wrapping cache's and corpus' adapters as lint's ports)
+#   [changed: REVIEW 29 Nov: K1, K2: lint's REVIEW 29 Nov split `rows` out of `LintUseCase`; `query run` builds
+#   `RowsUseCaseImpl::new(RowsPorts { lint: LintPorts<CliLint>, memory: Arc::new(sysinfo(budget)) })` and calls `rows(request)` once]
 # ryo_validate::{inbound::use_cases::validate::{interface::ValidateUseCase, use_case::{ValidateUseCaseImpl, ValidatePorts}}, CheckPort, JudgePort,
 #               outbound::{check::factory::ryoql, judge::factory::plan}, ValidateRequest, ValidateReport, ValidateError}   inbound/validate
 # ryo_language::{LanguagePort, outbound::language::factory::linked}; ryo_operators::OperatorCatalogService   composed by query validate
 # ryo_programs::LoadService; ryo_ryoql::{CheckService, ParseService, SyntaxService}; ryo_relations::CatalogService (unit value);
-# ryo_plan::LowerService; ryo_operators::{PrepareService, RunService, CompareService}   (DOMAIN 28 Nov: the domain pattern's `<Dir>Service`s,
+# ryo_plan::LowerService; ryo_operators::{RunService, CompareService, ProfileService}   (DOMAIN 28 Nov: the domain pattern's `<Dir>Service`s,
 #   each `new()` but relations' unit `CatalogService`; was `*UseCaseImpl`, `syntax::winnow`, `catalog::language`)
+#   [changed: REVIEW 29 Nov: C4, K1: `PrepareService` left the load (programs REVIEW 29 Nov: `LoadService::new(E::Parse, E::Lower, E::Profile)`);
+#   the load takes operators' `ProfileService::new()`; `SyntaxService::new(E::Operators)` takes `OperatorCatalogService::new()`]
 # ryo_screen::inbound::use_cases::{prepare_screens::use_case::PrepareScreensUseCaseImpl, screen::use_case::ScreenUseCaseImpl};
 # ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl; ryo_cross_file::inbound::use_cases::*::use_case::*   (composed by query run only)
 # ryo_relations::{Cells, CellsService, Locatedness, UNLOCATED}; ryo_table::ByteSpan      domain/relations, domain/table (private use in output;
@@ -70,6 +91,11 @@ pub fn ryo_cli::resources::run(ryo_language::RootPath, ryo_scheduler::WorkerCoun
 # the nine languages' `linked() -> ryo_language::LanguageConnection`          languages sheet (drafted)
 
 # PICKS 29 Nov (dataflow.md D14, accepted 29 Nov, owner: sure.): this crate CALLS, privately: `ryo_relations::cells::interface::Cells` (`Cells::location`, in output).
+# REVIEW 29 Nov (K1): `query run` CALLS `ryo_lint::inbound::use_cases::rows::interface::RowsUseCase` and `ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase`;
+#   `query run` and `query validate` call `ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase` (sheet section 5r).
+# DATAFLOW (REVIEW 29 Nov: K1): this crate IMPLEMENTS, privately: `ryo_ryoql::syntax::service::SyntaxEnv`, `ryo_ryoql::check::service::CheckEnv`,
+#   `ryo_plan::lower::service::LowerEnv`, `ryo_programs::load::service::LoadEnv`, `ryo_execute::inbound::use_cases::scan::use_case::ScanEnv`,
+#   `ryo_lint::inbound::use_cases::lint::use_case::LintEnv` (its six private marker types `Cli*`, sheet section 5r)
 
 # NO LONGER PUBLIC
 # DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `ryo operator list|describe` and `ryo relation list|describe` go, these private lines with them:
@@ -114,7 +140,7 @@ pub ryo_cli::resources::query::QueryCommand::Run(ryo_cli::resources::query::run:
 pub ryo_cli::resources::query::QueryCommand::Validate(ryo_cli::resources::query::validate::command::ValidateArguments)  -- SURFACE private: with its QueryCommand  [perf]
 pub fn ryo_cli::resources::query::run(ryo_cli::resources::query::QueryCommand, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
 pub struct ryo_cli::resources::query::run::command::RunArguments  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
-pub fn ryo_cli::resources::query::run::command::run(ryo_cli::resources::query::run::command::RunArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: calls inbound/lint's `LintUseCase::rows` over a `LintUseCaseImpl` the command composes (decisions 1 and 2) in place of `ryo_sdk::query::run`; the command builds `ryo_lint::RunRequest` from its arguments and prints the `RunReport` it gets back, shaping nothing (review B8); an `Unrunnable` rule is worded by asking inbound/validate, as the SDK does (review B); ADV: the `Unrunnable` id is the query's place from 1, so the command keeps the queries to hand validate the one refused; the composition uses `ryo_cache::discard()`, one `Arc::new(ryo_scheduler::rayon(workers))` shared by lint and project, and `Stores::new()` with `move |active| stores.worker(active)` (sheet section 5); `--limit`'s default is `ryo_lint::RowLimit::DEFAULT.0` (20, a `usize` field) in place of core's constant; signature unchanged]
+pub fn ryo_cli::resources::query::run::command::run(ryo_cli::resources::query::run::command::RunArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: calls inbound/lint's `LintUseCase::rows` over a `LintUseCaseImpl` the command composes (decisions 1 and 2) in place of `ryo_sdk::query::run`; the command builds `ryo_lint::RunRequest` from its arguments and prints the `RunReport` it gets back, shaping nothing (review B8); an `Unrunnable` rule is worded by asking inbound/validate, as the SDK does (review B); ADV: the `Unrunnable` id is the query's place from 1, so the command keeps the queries to hand validate the one refused; the composition uses `ryo_cache::discard()`, one `Arc::new(ryo_scheduler::rayon(workers))` shared by lint and project, and `Stores::new()` with `move |active| stores.worker(active)` (sheet section 5); `--limit`'s default is `ryo_lint::RowLimit::DEFAULT.0` (20, a `usize` field) in place of core's constant; signature unchanged]  [changed: REVIEW 29 Nov: K1, C7: the body builds `RowsUseCaseImpl::new(RowsPorts { lint, memory })` and the validate use case in its `composition.rs`, then hands both to the private `answered(&impl RowsUseCase, &impl ValidateUseCase, ..)`, the seam its tests drive with fakes; the workers are `WorkersToStartUseCaseImpl::new(edge.machine).workers_to_start(WorkersAsked(0))`; no `move |active| stores.worker(active)` (DI 28 Nov); only validate's `Refused { error }` becomes `LintError::Rule { id, error }`, `Uncompilable` and `UnknownKind` leave `Unrunnable` (lint api.txt, FACT 29 Nov); sheet section 5r]
 pub struct ryo_cli::resources::query::validate::command::ValidateArguments  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
 pub fn ryo_cli::resources::query::validate::command::run(ryo_cli::resources::query::validate::command::ValidateArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
 pub mod ryo_cli::outcome  -- SURFACE private: a module of private items only  [perf]
@@ -186,7 +212,6 @@ pub fn ryo_cli::timings::TimingsTree::print(&self, std::time::Duration, &mut imp
 pub fn ryo_cli::timings::install(ryo_cli::timings::Timings, std::time::Instant) -> Result<ryo_cli::timings::TimingsGuard, tracing::subscriber::SetGlobalDefaultError>  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
 pub fn ryo_cli::timings::install_with_events(ryo_cli::timings::Timings, std::time::Instant, &'static [ryo_cli::timings::EventName]) -> Result<ryo_cli::timings::TimingsGuard, tracing::subscriber::SetGlobalDefaultError>  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: TM 28 Nov no-bare-text: was `&'static [&'static str]`; perf]
 pub struct ryo_cli::timings::EventName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [new: TM 28 Nov no-bare-text: the name of a tracing event the phases report keeps]
-pub fn ryo_cli::linked() -> ryo_language::Languages  -- SURFACE private: a helper: neither a use case, a port nor a factory  [new: the one list of the languages this build links, as the replay suite links them; replaces the tip's `linked_connections() -> Vec<LanguageConnection>` and `linked_sdk() -> ryo_sdk::linter::Languages` (decision 4)]
 pub mod ryo_cli::cases  -- SURFACE private: a module of private items only  [perf]
 pub enum ryo_cli::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
 pub ryo_cli::cases::Expect::Error(E)  -- SURFACE private: with its Expect  [perf]

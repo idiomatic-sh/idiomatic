@@ -22,13 +22,17 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
    2a207464c  crates/ryo/crates/values/src/domain/{finish_plans, query_operators, descriptions, functions, rank, words, cycles},
               plan_parts/types.rs (8 ranges), values/src/profile.rs    -> operator_catalog/types.rs (OperatorCall, OperatorName,
               *Arguments, descriptions), compare/types.rs, function and operator items, run/file_buffers (profile)
-   2a207464c  execution_domain/src/domain/{describing, operator}/constants.rs -> each OperatorsItem::describe + OperatorCatalog::describe
+   2a207464c  execution_domain/src/domain/{describing, operator}/constants.rs -> left behind with describe (owner: "crate? delete both.";
+              moves.tsv's dropped rows)   [changed: REVIEW 29 Nov: I1: the line still sent them to the dropped `describe`]
    2a207464c  execution/src/inbound/use_cases/metadata/*               -> operator_catalog/{interface, service, service_test}.rs
    2a207464c  matching/src/domain/{globbing, matching}/*               -> compare/bound_comparison/{value, value_test}.rs
+   2a207464c  crates/ryo/crates/values/src/profile.rs                 -> profile/{interface, service, types}.rs (M46; the ledger as build 139's)
    f4ae3bd802 crates/ryo/crates/operators/** (461 files)               -> prepare/ (plan use case, LogicalProgram, PhysicalPlan ->
               PreparedProgram, rewrites), run/ (run use case, FileBuffers, fixtures, the 27 case-table files), each kernel
               -> its operator's item, each domain module -> its operator/compare, comparisons -> function items,
               tests/allocation.rs, tests/bdd.rs, benches                restored-main / rewritten
+              (the plan and run acceptance features -> tests/features/{prepare, run}.feature, their steps -> tests/bdd.rs:
+              a domain crate has no acceptance.rs/.feature in src/)   [changed: REVIEW 29 Nov: D2]
    f4ae3bd802 crates/ryo/crates/derived/** (103 files)                 -> closure, cycles, ordered_dfs, ordered_match items and
               OperatorsItem's doctests                                  rewritten (DECISIONS.md 5.4, accepted 29 Nov)
    LEFT BEHIND finish.rs 1-35 (sw! switches), 1981-1982, 2433-2437, 2491-2544 (old antijoin), 3720-3757 (row distinct);
@@ -38,16 +42,18 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
                distinct_rows (store's distinct), kept_room (to outbound/store), table_texts (Resources::symbols), MatchingPort
                (application/ and outbound/matching), every nu-hex module file; matching's use case, contract, manifest
                (path globs -> outbound/corpus); derived's shell and row_cells (TableRead + symbols)
-2. BUILD TO api.txt (265 listing lines above NO LONGER PUBLIC: 207 USE CASES (the seven argument structs with fields and `Order`'s three helper types, CONSIST 28 Nov), 46 PORTS, 12 FACTORIES; counted as the non-comment,
-   non-empty lines before `# NO LONGER PUBLIC`, 256 `pub` lines and 4 `impl` lines). The built crate's generated listing must equal
+2. BUILD TO api.txt (369 listing lines above NO LONGER PUBLIC: 307 USE CASES (every argument struct with the tip's fields and the
+   types they name, the `Profile` ledger, the screening summary and expression types), 45 PORTS, 17 FACTORIES; counted as the
+   non-comment, non-empty lines before `# NO LONGER PUBLIC`, 360 `pub` lines and 9 `impl` lines).   [changed: REVIEW 29 Nov: A1, A2, B4: was 265] The built crate's generated listing must equal
    it. The 34 operator items and 14 function items are crate-private (OperatorsItem, FunctionsItem, RewritesItem, KernelRun).
    Files exactly as sheet 5t "Files": prepare/, run/, operator_catalog/ (collections/operators: 34 item directories), compare/
-   (collections/functions: 14 item directories); every file named by its primitive; no inbound/, outbound/, application/, domain/.
+   (collections/functions: 14 item directories), profile/; every file named by its primitive; no inbound/, outbound/, application/, domain/.
+   `PlanInputs::fill` takes `&mut FileBuffers<S>` (C2, REVIEW 29 Nov): the implementers write the fill through `FileBuffers::store`.
 3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree, idiomatic-sh-ryo-symbols. Outside: regex (or regex-automata, as
    matching used), heck, hashbrown, rustc-hash, num-bigint, unicode-width, thiserror. Not globset. Features: `fixtures` (test
    store, run fixtures, contract cases) and `profile` (NodeCounters, take_counters), both off by default and dev-only for callers.
    Dev: idiomatic-sh-ryo-table with `fixtures` (Crossings counters), a counting global allocator, divan.
-4. TESTS (tests.tsv, 229 rows): 56 carried (comparison families, domain-module case rows, tip function/rank/words/glob rows,
+4. TESTS (tests.tsv, 241 rows: 55 carried, 165 restated, 21 new, by the file's own column; REVIEW 29 Nov: was "229 rows"; the breakdown below is the first draft's): 56 carried (comparison families, domain-module case rows, tip function/rank/words/glob rows,
    metadata count, compile_fail doctests, plan scenarios), 105 restated (the 27 run case-table files and 171 rows generic over
    S: Tables, physical-plan rows where the kernel survives, run scenarios, allocation test, derived's three promises, matching
    cases against Compare), 17 new (8 tip-only operator tables, difference, matches, integer_successor, catalog round trip, shape,
@@ -64,25 +70,35 @@ SHEET: build/ports/stage2/contracts/domain/operators/{sheet.md, api.txt, moves.t
    hono, ripgrep, root); G2 peak on the nine benches at build 139 or better beyond noise; G3 allocator calls no more than +0.5%;
    G4 no Crossings, CountingStore or CountingAllocator symbol in the four release images; every cell of the bar table (CPU,
    ten-worker wall, peak, warm, one edit) at build 139 or better beyond noise.
-   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md): variant C's table reads (-0.068% fastapi, -0.294% dagster Ir,
-   spike-c.md:35-36; shows in G1); no column copies at the antijoin's keyed read (2,007,200 cells on dagster); PreparedProgram
-   shared by every worker for row 13's ten-worker wall cells.
+   EXPECTED IMPROVEMENTS this crate carries (gate-outcome.md rows 164, 168, 169): variant C's table reads (-0.068% fastapi,
+   -0.294% dagster Ir, spike-c.md:35-36; the cell: G1 on fastapi and dagster, inside the window's noise so G1 only); no column
+   copies at the antijoin's keyed read (119,471 `owned_column_into` calls and 2,007,200 copied cells on dagster go; the cells:
+   dagster total CPU and G3 allocator calls, not timed); the frozen prepared set shared by every worker (row 13: fastapi
+   ten-worker prep 1.637 -> 0.351 CPU-s, ten-worker CPU 3.619 -> 1.380 and 838 -> 387 MiB; the cells: ten-worker wall on all
+   eight benches, targets 0.276 / 0.842 / 1.090 / 1.668 s). Row 13 is NOT delivered by this build: M8 (owner, 29 Nov: move,
+   don't redesign) prepares `PreparedProgram` per worker as build 139 does, so its ten-worker cells are held at build 139 or
+   better beyond noise and the improvement is OWED to the later perf iteration that shares the plan (review.md, "Needs other
+   crates": gate-outcome.md must say so).   [changed: REVIEW 29 Nov: F4: each improvement with its figure and its cell]
 6. TASTEMAKER (tm-entries.md): crate-operators, domain-operators, internal-package-allowlist (table, tree, symbols),
    operator-meaning-once (re-point of line 69: calls OperatorCall::*), item-fixtures (re-point of line 62),
    no-default-trait-methods (line 42), static-domain-interfaces, no-cell-copies, test-only-features, crate-layers (operators
    above relations, below ryoql).
 7. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
    cargo public-api -p idiomatic-sh-ryo-operators -sss > /tmp/ryo_operators.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_operators /tmp/ryo_operators.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
-   cargo test -p idiomatic-sh-ryo-operators --features fixtures    (the 178 rows of tests.tsv pass, by name; none ignored; the 8 compile_fail doctests fail to compile)
+   cargo test -p idiomatic-sh-ryo-operators --features fixtures    passes: every tests.tsv row whose destination is in the crate passes, by name (241 rows: 55 carried, 165 restated, 21 new; the end-to-end row runs at the gate); none ignored; the 8 compile_fail doctests fail to compile   [changed: REVIEW 29 Nov: I4: the count was 178]
    cargo test -p idiomatic-sh-ryo-operators --test allocation --features fixtures    passes (it was red at B133)
-   cargo bench -p idiomatic-sh-ryo-operators --bench performance --no-run
+   cargo bench -p idiomatic-sh-ryo-operators --bench performance --no-run    exits 0 (the bench builds against the listing)   [changed: REVIEW 29 Nov: I4: no expected result was stated]
    cargo tree -p idiomatic-sh-ryo-operators --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u    prints exactly operators, symbols, table, tree
    find crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators -name item.rs | wc -l    prints 34
    find crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions -name item.rs | wc -l    prints 14
    git grep -n -E 'VEC_OLD_|sw!\(|visit_slots|fn parameters\(|"operator \{other\} not in the step set"|unimplemented functions' -- crates/ryo    prints nothing
-   git grep -n -E 'dyn (PlanInputs|Resources|Prepare|Run|OperatorCatalog|Compare)\b' -- crates/ryo    prints nothing
+   git grep -n -E 'dyn (PlanInputs|Resources|Prepare|Run|OperatorCatalog|Compare|Profile)\b' -- crates/ryo    prints nothing   [changed: REVIEW 29 Nov: `Profile` added]
    tm check crates/ryo    passes the section 6 entries with no new violation
-   gate-nocopy.md G1 (ryo_operators row), G2, G3, G4 print PASS; the lint images keep Ruff 412/413, Oxlint 2,644/2,687, Clippy 1,015/1,015
+   PRICE_COMPARE_TAG=gate-operators python3 one-engine/scripts/price-line-run.py REV OUTDIR cg fastapi dagster hono ripgrep root    exits 0: findings equal build 139's on every bench (Ruff 412/413 on three and 411/413 on dagster, Oxlint 2,644/2,687, Clippy 1,015/1,015 unchanged); this and the four lines after it run at the gate, by the integrator, from the evidence repository's build/ folder against build 139's images (gate-nocopy.md)   [changed: REVIEW 29 Nov: I1, I4: was one prose line]
+   for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 one-engine/scripts/price-root-split.py gate-operators || exit 1; done    exits 0: CRATE ryo_operators and TOTAL no more than +0.2% on each (G1)
+   for p in fastapi dagster hono ripgrep root; do python3 one-engine/scripts/price-malloc-calls.py gate-operators $p || exit 1; done    exits 0: MALLOC no more than +0.5% on each (G3)
+   for i in tm vec vec_ts vec_rust; do nm --defined-only OUTDIR/$i | grep -cE 'Crossings|CountingStore|CountingAllocator'; done    prints 0 four times (G4)
+   bash codex/lane.sh window bash tm-int/scripts/window-nine.sh gate-operators "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=OUTDIR@REV" cold && python3 tm-int/scripts/window-table.py gate-operators-new    every peak, CPU, ten-worker wall, warm and one-edit cell at build 139 (gate-operators-b139, same window, medians of three) or better beyond its nf139 noise floor (G2 and the bar table)
 8. DO NOT: add a public item that is not in api.txt; remove a contract (Prepare, Run, OperatorCatalog, Compare, PlanInputs, Resources);
    add a second path or an environment switch; dispatch on an operator's name as text; hold a reader, a store or a dictionary
    layer as a `dyn`; copy cells out of the store (no owned cell list in a type; no exception, not even the keyed antijoin's probe keys: M6 REMOVED 29 Nov); import relations, ryoql, plan,

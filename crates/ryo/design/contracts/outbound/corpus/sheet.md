@@ -2,6 +2,7 @@
 STATUS: drafted (28 Nov 2026; reviewed in review.md, not agreed). Bead ryo-fmx3.1.13.23.4.16. No line names a `ryo_table` type, so nothing here waits on the table spike.
 Revised after review.md (28 Nov): `GlobSchemaError` is defined here (absorbing the first draft's `GlobError`) with `Glob` made opaque behind `TryFrom<&str>` (B1), and decision 1 now follows the B10 recommendation (corpus imports language).
 Adversarial review (28 Nov): a listed inventory no longer stats every file (that undid row 51 on the one-worker Tastemaker cell), the listing moved to `inventory` so one corpus value per root and given files serves a whole call (the tip's memo and read sharing), both factories return one `CorpusAdapter`, `observe_entry` allocates nothing per lookup, and `Missing` keeps the host's text. Findings and the needs on other sheets: `adversarial-review.md`. Lines it changed are marked [ADV].
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.155; REVIEW-CHECKLIST.md A1..L4, findings and fixes in review.md): the contract cases sit beside the use case (A2), `ExecutablePermission` and `FileBytes` list under USE CASES (A2), section 1 no longer claims the path globs (H1), the Files list matches the listing (D2, D4: the ignore adapter split under 400 lines), rows 4 and 10 join section 7 (F1), the disk-call rows move to the ignore adapter's tests (I3), the stat gate runs on the linter images against build 139 (F4). Lines changed carry `[changed: REVIEW 29 Nov: ..]`.
 System review (28 Nov): the cache sheet now agrees with decision 3 (corpus hands `Stamp`, the cache hashes), lint reads every file inside its job and keeps no bytes across steps (item 1), and `Box<P>` forwards `PathGlobsUseCase` for the SDK.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). Read only through
@@ -11,10 +12,11 @@ Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch
 ## 1. Owns
 The files a request covers, as the disk or the caller has them.
 
-One thing. Listing them, reading one, telling whether a path is there and choosing which of them a rule's globs name
-are four questions about that one set, asked of one authority, which is why main put the first three behind one port.
-The "and" test passes. The path globs belong here because they choose files: the owner decided "path globs belong here"
-(PLAN 8.2, agent F). The text globs a rule's `where` compares (`glob_any`) are not files, and stay with domain/operators.
+One thing. Listing them, reading one and telling whether a path is there are three questions about that one set, asked
+of one authority, which is why main put them behind one port. The "and" test passes. [changed: REVIEW 29 Nov: H1: was
+"and choosing which of them a rule's globs name ... The path globs belong here because they choose files (PLAN 8.2, agent
+F)": the path globs moved to inbound/lint (DATAFLOW 29 Nov, section 5df), so choosing files is lint's; the text globs a
+rule's `where` compares (`glob_any`) stay with domain/operators]
 
 ## 2. On main (f4ae3bd802)
 **Where.** Three homes, 1,036 Rust lines without tests or fixtures, 2,405 with them:
@@ -232,7 +234,7 @@ Self::Memory => Box::new(memory(files.to_vec(), GivenProjectInventory::default()
 ```
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
-[ADV, owner 28 Nov] `api.txt` beside this sheet: **44 public items** (2 traits, 8 methods, 22 types, 5 impls, 3 factories, 4 fixtures;
+[changed: REVIEW 29 Nov: A7: today api.txt has **52 public lines** (47 USE CASES, 0 PORTS, 5 FACTORIES), the path globs gone to lint (5df); the counts below are the record before DATAFLOW 29 Nov] [ADV, owner 28 Nov] `api.txt` beside this sheet: **44 public items** (2 traits, 8 methods, 22 types, 5 impls, 3 factories, 4 fixtures;
 19 enum variants on their own lines), against 38 on main and 35 + about 14 on the tip. Of its 63 lines: 24 `[main]`,
 24 `[changed]`, 11 `[new]`, 4 `[perf]` (42 items and 57 lines before the owner's no-Option pass, section 5f, which added
 `StampedEntry` and `FileOrigin`; 52 lines and 36 items before the adversarial review: it added `CorpusAdapter` and its impl,
@@ -429,19 +431,26 @@ rows V13, V26, V41, V63, V64, V67 (corpus' part) and V75 FIXED.
   tip's sharing behind a private field (perf row 50) and lends `bytes() -> ByteSlice`.
 
 **Files (TM 28 Nov; TM 29 Nov: full paths, so the stub layout places each type where named, and the `TryFrom` in `schemas.rs` by its listing's `[FILE ..]` tag; stubs-specs.tsv).**
-- `src/lib.rs`: `pub mod outbound;` and the flat re-exports of the two ports, the types and the errors.
-- `src/outbound/corpus.rs`, `src/outbound/corpus/interface.rs` (`CorpusPort`), `src/outbound/corpus/types.rs` (`CorpusEntry`, `CorpusFile`, `CorpusInput`, `CorpusInventory`,
+[changed: REVIEW 29 Nov: D2, D4, A2: this list now matches moves.tsv; it named `outbound/corpus/interface.rs` (`CorpusPort`), "the two ports" in lib.rs, `ListedNumber` (lint's) and the contract under `outbound/corpus/fixtures/`]
+- `src/lib.rs`: `pub mod inbound; pub mod outbound; #[cfg(test)] mod cases;` and the flat re-exports of the types, the errors and `FileBytes`; `src/cases.rs` (the case harness).
+- `src/inbound.rs`, `src/inbound/use_cases.rs`, `src/inbound/use_cases/corpus.rs` (`pub mod interface;` and the `fixtures` module under `cfg(any(test, feature = "fixtures"))`),
+  `src/inbound/use_cases/corpus/interface.rs` (`CorpusUseCase`), `src/inbound/use_cases/corpus/fixtures.rs` (`pub mod contract;`),
+  `src/inbound/use_cases/corpus/fixtures/contract.rs` (`check`: the contract cases beside the use case, read by `use-case-methods` as a contract use case).
+- `src/outbound.rs`, `src/outbound/corpus.rs` (no interface: the adapters answer the use case), `src/outbound/corpus/types.rs` (`CorpusEntry`, `CorpusFile`, `CorpusInput`, `CorpusInventory`,
   `CorpusListing`, `ExecutablePermission`, `FileIdentity`, `DeviceNumber`, `InodeNumber`, `FileOrigin`, `FileSize`, `FileVersion`, `InputReadFailure`,
-  `ListedNumber`, `Nanoseconds`, `PathStat`, `SkippedDirectories`, `Stamp`, `StampedEntry`), behaviour value `corpus/types/file_bytes.rs` +
+  `Nanoseconds`, `PathStat`, `SkippedDirectories`, `Stamp`, `StampedEntry`), behaviour value `corpus/types/file_bytes.rs` +
   `file_bytes/value.rs` + `file_bytes/value_test.rs` (`FileBytes`), `corpus/errors.rs` (`CorpusError`), `corpus/factory.rs` (`ignore`, `memory`),
-  `corpus/adapters.rs`, `corpus/adapters/{ignore,memory}/adapter.rs` + `adapter_test.rs`, `corpus/fixtures/fake.rs` (`CorpusFake`),
-  `corpus/fixtures/contract.rs` (`check`).
+  `corpus/adapters.rs`, `corpus/adapters/{ignore,memory}.rs`, `corpus/adapters/{ignore,memory}/adapter.rs` + `adapter_test.rs` + `constants.rs`,
+  `corpus/adapters/ignore/types.rs` (`BytesRead`, `Stability`, the private `PlatformPath`, and two trait impls that keep adapter.rs under the
+  400-line `file-length` budget: `impl From<&std::fs::Metadata> for Stamp` and `impl From<PlatformPath<'_>> for FilePath`),
+  `corpus/adapters/ignore/fixtures.rs` + `fixtures/**` (test repositories), `corpus/fixtures.rs` (`pub mod fake;`), `corpus/fixtures/fake.rs` (`CorpusFake`) + `fake_test.rs`.
+- `benches/performance.rs`, `benches/performance/corpus/bench.rs`.
 - [changed: DATAFLOW 29 Nov: this bullet is lint's now (its sheet's Files paragraph, section 5df); kept as the record] `path_globs.rs`, `path_globs/interface.rs` (the port), `path_globs/types.rs` (the glob types),
   `path_globs/errors.rs`, `path_globs/schemas.rs` + `schemas_test.rs` (the conversion), `path_globs/factory.rs`
   (globset), `path_globs/adapters.rs`, `path_globs/adapters/globset/adapter.rs` + `adapter_test.rs`, `path_globs/fixtures/fake.rs` (the fake),
   `path_globs/fixtures/contract.rs` (the cases).
 
-**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 71 before, 71 after (53 USE CASES, 2 PORTS, 16 FACTORIES). 0 lines are listed private, each with its reason. Moved: `CorpusPort` and `PathGlobsPort` leave this crate for their one user. Lint declares `ryo_lint::CorpusPort` and `ryo_lint::PathGlobsPort` (same calls), each with an adapter over this crate. This crate offers them as its use cases: `ryo_corpus::inbound::use_cases::corpus::interface::CorpusUseCase` and `..::path_globs::interface::PathGlobsUseCase`. The factories (`ignore`, `memory`, `globset`) answer them. The contract cases (`fixtures::contract::check`) take them, and the fakes stay behind `fixtures`. `FileBytes::bytes` stays: lint reads the bytes a read answers. Nothing goes private.
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** [changed: REVIEW 29 Nov: A1, A7: today 52 public lines (47 USE CASES, 0 PORTS, 5 FACTORIES): DATAFLOW 29 Nov took the path globs to lint, and the review moved `check` beside the use case and `ExecutablePermission`, `FileBytes` to USE CASES; the paragraph below is the record] Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 71 before, 71 after (53 USE CASES, 2 PORTS, 16 FACTORIES). 0 lines are listed private, each with its reason. Moved: `CorpusPort` and `PathGlobsPort` leave this crate for their one user. Lint declares `ryo_lint::CorpusPort` and `ryo_lint::PathGlobsPort` (same calls), each with an adapter over this crate. This crate offers them as its use cases: `ryo_corpus::inbound::use_cases::corpus::interface::CorpusUseCase` and `..::path_globs::interface::PathGlobsUseCase`. The factories (`ignore`, `memory`, `globset`) answer them. The contract cases (`fixtures::contract::check`) take them, and the fakes stay behind `fixtures`. `FileBytes::bytes` stays: lint reads the bytes a read answers. Nothing goes private.
 
 ### 5T2. Tastemaker on the stubs (TM 29 Nov, bead ryo-fmx3.1.13.23.4.138; tm-assets/proof/stubs-specs.tsv)
 
@@ -473,12 +482,12 @@ Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/datafl
 | corpus fake, 2 tests | `fixtures/fake_test.rs` (main only) | **restored from main** (the unstable-read test is the only test of `Unstable`) |
 | globs contract, 3 rows; globset adapter, 2 tests | `execution/.../matching/fixtures/contract.rs`, `adapter_test.rs` | **carried**, restated against `PathGlobsUseCase` |
 | [ADV] matching fake, 1 test | `execution/.../matching/fixtures/fake_test.rs` (main only) | **restored from main** as `PathGlobsFake` (decision 4) |
-| [ADV] a listed inventory makes no syscall; a listed file's stamp and absence come from its read | none | **MISSING**: a counting row in the port contract (row 51) |
-| [ADV] a given path observes `File`, a prefix of one `Directory`, without the disk | tip `project_test.rs` (not read) | **MISSING** as a contract row; the tip's rows, if any, restated |
+| [ADV] a listed inventory makes no syscall; a listed file's stamp and absence come from its read | none | **NEW** (tests.tsv `a_listed_inventory_makes_no_syscall`): a row of the ignore adapter's tests, counted by its `#[cfg(test)]` disk-call counter field (row 51) [changed: REVIEW 29 Nov: I3: was "a counting row in the port contract", which cannot read an adapter's counter] |
+| [ADV] a given path observes `File`, a prefix of one `Directory`, without the disk | tip `project_test.rs` (read: no test calls `Authority::observe`, section 11) | **NEW** contract row `a_given_path_is_observed_without_the_disk`, over a given path absent from the disk [changed: REVIEW 29 Nov: I3] |
 | `walk_test.rs`, 1 (store directory skipped) | sdk (tip) | stays with the SDK (the skip is the edge's composition) |
-| `select` equals a plain scan for literal, prefixed and other sets | none | **MISSING**: the case table that makes the probe and the ranges safe |
-| a listed file read once per identity; nothing stats a listed file again | none | **MISSING**: a counting fake in the contract (rows 50, 51) |
-| `observe_entry` asks the disk once per path; `observed` lists exactly those | none | **MISSING** |
+| `select` equals a plain scan for literal, prefixed and other sets | none | lint's (DATAFLOW 29 Nov) [changed: REVIEW 29 Nov: was MISSING here] |
+| a listed file read once per identity; nothing stats a listed file again | none | **NEW**, split by owner [changed: REVIEW 29 Nov: I3]: this crate's half is `a_path_has_one_identity_under_two_corpus_values` (ignore adapter tests: one `FileOrigin::Disk { identity }` from `stat`, a walk and `read`; no stat of a listed file before its read); the read-once count is the grouping's, application/execute's (review.md, Needs other crates) |
+| `observe_entry` asks the disk once per path; `observed` lists exactly those | none | **NEW** (`the_disk_is_asked_once_per_path_and_observed_lists_exactly_those`, ignore adapter tests, its disk-call counter) [changed: REVIEW 29 Nov: I3] |
 
 Mutation table for the new behaviour: answer `Missing` as `Unreadable` (caught by the restated not-there row); stat in
 `observe_entry` on every call (caught by the counting row); drop the prefix bound in `select` (caught by the scan-equality
@@ -489,14 +498,17 @@ table); hand out a copy instead of the given `Arc` (caught by an `Arc::ptr_eq` r
 |---|---|---|---|
 | 50 | file versions shared by inode and content (Ryo workspace: 38,645 shared versions; 23,076,649 duplicate source bytes avoided; `build/tm-int/ONE-PATH.md:129`) | live | [ADV] one corpus value per (root, given files) per call, so requests over one root share it, as they share the tip's root id; the caller reads each (value, path) once, and for one path seen under several values `stat`s each and calls `read` once per `Stamp.identity`, as the tip does (`check_session.rs:782`); `FileVersion.bytes` is an `Arc` shared by every slot. The content half (equal bytes under two identities, keyed with the permission and the project environment, `check_session.rs:799`) stays in execute, comparing `FileVersion.bytes`; it needs no new call |
 | 51 | a listed file's absence known from the read made of it (stat-family calls on the Tastemaker check 119,444 -> 57,985; +2.0% CPU removed; `engine/STATE.md:11167`, `:11175`) | live | [ADV] a listed inventory makes no syscall and absence comes only from `read` (`CorpusError::Missing`), exactly the tip's mechanism; `closed_workers.rs:33`, `host_columns.rs:15` and `batch.rs:740` are answered by the read, so the draft makes at most the tip's stats. The check: stat-family syscalls on the Tastemaker check at or below 57,985, on one worker and on many |
+| 4 | a project environment only for files whose language uses the project (`perf-gains.tsv` row 4) | live | `CorpusUseCase::observe_entry` is asked only by a `FileProject` lookup and memoised per path for the value's life; the corpus builds nothing per file, so a file whose language uses no project costs it nothing (the bridge and its "no `FileProject`" choice are execute's and lint's) [changed: REVIEW 29 Nov: F1: was in the work order's PERF only] |
+| 10 | keys only when the cache keeps (`perf-gains.tsv` row 10) | live | a read makes no content hash (decision 3); a file's identity is `Stamp.origin`'s `FileOrigin::Disk { identity }`, the one type the cache keys with (it was `Stamp.identity` before the no-Option pass) [changed: REVIEW 29 Nov: F1: was prose below the table only] |
 | 55 (SYS 28 Nov: added to perf-gains.tsv by its review) | literal include lists probe the sorted listing (52,833 probes replace 9,416,109 inventory visits; rule checks and path selection 1.879 -> 0.976 CPU-s; `engine/STATE.md:6746`), and prefix ranges where cheaper by count (2,917,414 matcher visits avoided on Ryo; `engine/STATE.md:7130`) | live, in the SDK | `PathGlobsUseCase::select` over a sorted `&[FilePath]`, with `PathGlobs` concrete; **a finding for the perf-gain inventory: a landed gain with no row**  [changed: DATAFLOW 29 Nov: held in lint now, with the path globs (lint sheet 7, section 5df)] |
 
 Gains this crate makes room for: row 10 (whole-call keys) depends on "a request's key computed once per rule text from one
 place (the corpus's file identity ...)": the identity is `Stamp.identity`, one type, which the cache sheet uses instead of
 its own `Stamp`. Row 2's kept store and row 14's warm store read file stamps; they read them from `PathStat` and `FileVersion`.
 
-**Would have landed inside this crate alone under the draft:** row 51 (all of it), row 50's inode half, the literal probe and
-the prefix ranges. **Would still cross:** row 50's content half (execute), row 10's keying (cache and lint).
+**Would have landed inside this crate alone under the draft:** row 51 (all of it), row 50's inode half. **Would still cross:**
+row 50's content half (execute), row 10's keying (cache and lint). [changed: REVIEW 29 Nov: H2: the literal probe and the prefix
+ranges (row 55) are lint's since DATAFLOW 29 Nov]
 
 **A risk the draft must not carry in:** main's ignore adapter reads with an `fstat` before and after
 (`let before = stamp(&file).map_err(|error| unreadable_file(entry, &error))?;` (ignore/adapter.rs:285),
@@ -552,7 +564,8 @@ CROSSED: per file
   allocation. `select`: once per distinct (listing, include, exclude) per request, memoised by lint. Never per row or per
   cell. Generic over the adapter type (`CorpusAdapter` matches once per call).
 - **Enforcement.** Cargo: only an edge depends on `ryo_corpus`'s factories; the executor and lint lose `std::fs` reads of
-  source files (an existing Tastemaker `io-at-boundary`-style rule would hold it; not checked which rule names `std::fs`).
+  source files, held by nu-hex's `idiomatic.arch/io-at-boundary` (tm-rules.md:162: no file system outside `**/adapters/**`)
+  and the work order's `git grep` [changed: REVIEW 29 Nov: E4: was "an `io-at-boundary`-style rule would hold it; not checked"].
   Proposed entries: `crate-corpus`, `nu-hex-corpus`.
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
@@ -616,6 +629,15 @@ corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/co
 ```
    Accepted 29 Nov (owner: accept all picks for now): one corpus value per root per call, the listing passed to `inventory`.
 
+7. **[REVIEW 29 Nov, A2] One use case with five calls, or five use cases?** Example: `CorpusUseCase { inventory, read, stat,
+   observe_entry, observed }`; REVIEW-CHECKLIST A2 says one method per use case, and Tastemaker `use-case-methods` admits
+   several only for a use case with its `fixtures/contract.rs` beside it (now so: `src/inbound/use_cases/corpus/fixtures/contract.rs`).
+   Why: `observe_entry` and `observed` share one memo, and every call shares the value made once per root per call (decision 6,
+   build 139's `Environment`, M35); five use cases would be five values or one value behind five traits. (A) one contract use
+   case with its contract beside it (drafted). (B) five one-method use cases built by one factory each over a shared inner value.
+   **My pick: A**: it moves build 139's one authority as it is; B adds four traits and a sharing scheme no caller asks for.
+   Outbound/cache (three calls) is in the same shape.
+
 ## 11. Not checked
 - **The syscall arithmetic.** [ADV] With no stat in a listed inventory, the draft's stats are the tip's by construction
   (a read's `fstat`, a `stat` to group or shard), minus those the read answers (`host_columns.rs:15`,
@@ -636,7 +658,7 @@ corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/co
 - **The orphan file** `C/adapters/memory.rs` at the tip (declared by nothing) and whether the tip's `memory/adapter.rs`
   is absent (it is absent from `ls-tree`; the module file is all that is left). FACT 29 Nov: `git ls-tree -r 2a207464c crates/ryo/crates/core/src/outbound/corpus` lists `adapters/memory.rs` and no `adapters/memory/` directory: the module file is the only thing left. [changed: FACT 29 Nov]
 - **`project_test.rs`** and the project tests that exercise `Authority::observe`: not read. FACT 29 Nov: `check_session/project_test.rs` has 2 tests, both driving `collect` with `Authority::Given` (`@2a207464c:crates/ryo/crates/executor/src/check_session/project_test.rs:104`), carried in application/project/tests.tsv:71-72; no tip test calls `Authority::observe` (`git grep 'observe('` over `*_test.rs` and `tests/`: only the benchmark's own `observe`). The memo (mechanisms.md M35) has no test of its own at the tip. [changed: FACT 29 Nov: was "not read"]
-- **Tastemaker:** which existing rule would hold "no `std::fs` read of a source file outside outbound"; not looked up.
+- **Tastemaker:** which existing rule would hold "no `std::fs` read of a source file outside outbound": nu-hex's `io-at-boundary` (tm-rules.md:162, every `src/**` path of a nu-hex crate outside `**/adapters/**`). [changed: REVIEW 29 Nov: E4: was "not looked up"]
 - FACT 29 Nov: **`SourceView`'s new home** is domain/tree's `PlaceBytes`, read by `Locate::place_of` (domain/tree api.txt:223): its only readers at the tip are `core/src/domain/finish/service.rs` and `core/src/inbound/use_cases/lint/coordinates.rs` (`git grep -lw SourceView 2a207464c`), both moved to domain/tree's `locate` concept. [changed: FACT 29 Nov: was "not settled; inbound/lint is a guess"]
 - **The perf-gain row** for the path selection (section 7): the figures are quoted from `engine/STATE.md` lines 6746 and
   7130 as written; their commits (`2fd0b6d686`, "Prune SDK glob selection with sorted inventory ranges", and the admission

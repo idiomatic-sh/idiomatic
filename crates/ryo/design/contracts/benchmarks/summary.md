@@ -14,8 +14,8 @@ There is no listing: the benchmarks offer nothing to Ryo. What must stay fixed i
 
 ```sh
 # Parity and in-repo numbers, per linter (Asymptote runs these; the collector is shared with Tastemaker and Asymptote).
-benchmark-collector bench   languages/{python,typescript,rust}/benchmarks/linters/{ruff,oxlint,clippy}
-benchmark-collector profile languages/{lang}/benchmarks/linters/{linter}     # phase clocks, CPU samples, heap sites
+benchmark-collector bench   crates/languages/idiomatic-sh-ryo-{python,typescript,rust}/benchmarks/linters/{ruff,oxlint,clippy}   # from crates/ryo; was languages/<lang>/.. (REVIEW 29 Nov: J3)
+benchmark-collector profile crates/languages/idiomatic-sh-ryo-{lang}/benchmarks/linters/{linter}     # phase clocks, CPU samples, heap sites
 # Build the four images from source at a revision (the one builder).
 images.sh REV OUTDIR [tm vec vec_ts vec_rust]
 # One linter request end to end through the SDK; findings out as JSON lines.
@@ -57,8 +57,8 @@ tracing event (`ryo::node_counters`); the scripts read them by name, so their na
 | Check | What it catches | When |
 |---|---|---|
 | Rust compiler and `Cargo.toml` | Benchmarks may depend only on the SDK and the languages (`sdk`, `python`, `typescript`, `rust`; the `tm` image also the other six languages and Tastemaker); a provider bench also on its own language contract, a micro-bench on its own crate. The executor lines leave four manifests. | every build |
-| Tastemaker rules | `crate-benchmark`, `nu-hex-benchmark`, `crate-benchmark-contracts`, `nu-hex-benchmark-contracts`, `benchmark-collector`, `benchmark-doc-page`, `crate-layers`, `provider-imports`; the harness allowlist loses `values`. | pre-commit and CI |
-| Tests carried and added | Carried: the harness's 292 tests and 256 scenarios, `benchmark_contracts`' 32 and 26, the linter benches' 9 + 4 + 4 tests and 16,888 cases, the 294 Tastemaker cases, `image_sources`. Added: one smoke test that `vec` prints every `CHECK_SESSION live` key as a number; one planted failure per gate step that must turn it red; the lost Ruff bench tests restored where the behaviour still exists. | the crates' tests |
+| Tastemaker rules | `crate-benchmark`, `nu-hex-benchmark`, `crate-benchmark-contracts`, `nu-hex-benchmark-contracts`, `benchmark-collector`, `benchmark-doc-page`, `crate-layers`, `provider-imports`; the harness allowlist loses `values` and gains the nine languages for the moved Ryo tests; an allowlist on the lint images and on each linter bench holds "no benchmark names an engine crate" [changed: REVIEW 29 Nov: E4: the existing allowlist rule, not a new one; the entries are for tm-entries.md (review.md, Needs)]. | pre-commit and CI |
+| Tests carried and added | Carried: the harness's 292 tests and 256 scenarios, `benchmark_contracts`' 32 and 26, the linter benches' 9 + 4 + 4 tests and 16,888 cases, the 294 Tastemaker cases, `image_sources`. Received from Ryo [changed: REVIEW 29 Nov: A1, I3]: the validate oracle and the replay tests that run Tastemaker's rules (the 18 scenarios and four more), now built over the SDK alone. Added: one smoke test that `vec` prints every `CHECK_SESSION live` key as a number, one that the image still ends without a teardown (perf row 57); one planted failure per gate step that must turn it red; the lost Ruff bench tests restored where the behaviour still exists. | the crates' tests |
 | Asymptote locks | Keyed by tool and benchmark name, so a move keeps them; the run template is rewritten so `{lang}` still captures `python`. Three operations pointing at deleted tests are re-pointed, never deleted. A new lock holds the Python fill bench's `ns-per-element`, `ns-per-element-4n` and `growth-percent`. | every Asymptote run |
 | The gate against build 139 | Build 139's images (`/workspaces/ryo-reference-images/2a207464c/`) and the new tree's run in one quiet window; digests checked first; same findings on all twelve workloads; no cell worse than build 139 beyond its measured noise floor (gate-outcome.md). Re-checked 28 Nov: build 139 is byte-equal to the reference findings on four restored Python corpora. | once, at the end of the build |
 
@@ -80,6 +80,7 @@ tracing event (`ryo::node_counters`); the scripts read them by name, so their na
    Accepted 29 Nov (owner: accept all picks for now): the harness holds the three strings itself.
 4. The harness's two profiling contracts (`ProfileUseCase`, `ProfileToolsPort`) were removed on the perf branch.
    **Restore both**, with `profile_tools` as the one Linux adapter.
+   [changed: REVIEW 29 Nov: I1: for your audit] As built: main's port and its own Linux adapter come back as they were (jemalloc heap dumps and perf), used by the three linters' profile step as on main; `profile_tools` (heaptrack, perf, Callgrind) stays the collector's `profile` command's library. It cannot be the port's adapter without changing what the port measures (sheet 10.4). **Recommend: keep this reading.** The other way is a new port over `profile_tools`, which is a redesign.
    Accepted 29 Nov (owner: accept all picks for now): `ProfileUseCase` and `ProfileToolsPort` are restored, `profile_tools` the one Linux adapter.
 5. Repair the gate before the build, as one batch (review B9): **a precondition, not a pick**: retire G1 and G3, fix the rest with one planted failure each, copy the build-139 images, re-take build 139's cells.
 6. Three tests fail at build 139 (the harness's `measure_corpus`, the Ruff bench's two `succeeds`). **Fix all three
@@ -95,6 +96,7 @@ Not a pick: the gate is repaired before the build starts (a landing script that 
 instead of by findings, a pre-switch image found by name, no build-139 comparison in the window script); no crate is
 judged against the gate until that lands.
 
-**Full detail for a builder:** `sheet.md` (570 lines); there is no `api.txt`. You don't need it to decide.
 9. Fourteen costs can only be measured on the built crates. **Measure them at each crate's landing gate**, not with spikes.
    Accepted 29 Nov (owner: sure.): at the landing gate.
+
+**Full detail for a builder:** `sheet.md` (656 lines) and `review.md`; there is no `api.txt`. You don't need them to decide. [changed: REVIEW 29 Nov: J3: line count; decision 9 sat after this line]

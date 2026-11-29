@@ -1,7 +1,7 @@
 # store: one page
 
-**What it does.** Owns the tables during a run: how their cells sit in memory, where that memory comes from and where
-it goes back to.
+**What it does.** Owns the run's tables in memory. Where their cells sit and the pool their columns come from are one
+concern here, because the pool is a pool of columns. [changed: REVIEW 29 Nov: H1: one thing, said without "and"]
 
 **Where that code is today.** Scattered: about 3,150 lines inside the executor (`finish.rs`, `recycle.rs`,
 `population.rs`, `fact_view.rs`, `file_version.rs`), with 106 public items (160 with the tree, which is `domain/tree`'s
@@ -24,24 +24,32 @@ Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY c
 
 ### PORTS
 
+[changed: REVIEW 29 Nov: J3: restated from api.txt as it now is: `lend` is gone (MOVE 29 Nov, M4); `write_retained`, `renumber`,
+`population` and `answers` were missing; `Stores::new` is the factory, below]
+
 ```rust
-impl Stores { pub fn new() -> Stores; }                     // once per run, at the edge; `Clone`: a clone shares the budget
 // DI 28 Nov: the table's factory contract; the edge injects `Stores` at `new` into scan and cross-file, which open stores.
-impl StoreFactory for Stores {
+impl StoreFactory for Stores {   // Stores: Send + Sync + Clone; a clone shares the one run budget
     type Store = Store;
     fn worker(&self, share: WorkerShare) -> Store;            // once per job per worker, on its thread: its share of the pool
 }
-// A worker's memory pool for tables. Dropping it gives the share back.
-impl Tables for Store {      // Table = WorkerTable, Reader = WorkerReader, Writer = WorkerWriter, Packed = PackedTable
-    fn prepare(&mut self, shape: &Shape) -> PreparedShape;                     // once per step: the shared shape
-    fn write(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter; // once per table: columns from the pool
-    fn read<'t>(&self, table: &'t WorkerTable) -> WorkerReader<'t>;            // any time, even per cell: a pointer copy
-    fn distinct(&mut self, table: WorkerTable) -> WorkerTable;                 // once per table: repeated rows dropped
-    fn release(&mut self, table: WorkerTable);                                 // once per table: columns back to the pool
-    fn pack(&mut self, table: &WorkerTable) -> PackedTable;                    // once per table leaving the worker
-    fn lend(&mut self, packed: &PackedTable) -> WorkerTable;                   // once per packed table taken in
+// A worker's memory pool for tables. Dropping it gives the share back. Not Send.
+impl Tables for Store {  // Table = WorkerTable, Reader = WorkerReader, Prepared = PreparedShape, Writer = WorkerWriter,
+                         // Packed = PackedTable, Answers = AnswerRows
+    fn prepare(&mut self, shape: &Shape) -> PreparedShape;                       // once per step: the shared shape
+    fn write(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter;   // once per table: columns from the pool
+    fn write_retained(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter; // a table kept past its step: exact room, not pooled
+    fn read<'t>(&self, table: &'t WorkerTable) -> WorkerReader<'t>;              // any time, even per cell: a pointer copy
+    fn distinct(&mut self, table: WorkerTable) -> WorkerTable;                   // once per table: repeated rows dropped
+    fn release(&mut self, table: WorkerTable);                                   // once per table: columns back to the pool
+    fn pack(&mut self, table: &WorkerTable) -> PackedTable;                      // once per file per crossing, in the worker
+    fn renumber(&mut self, packed: PackedTable, files: &[CellWord], words: &[CellWord]) -> PackedTable; // once per block, at the coordinator
+    fn population(&mut self, pieces: &[&PackedTable]) -> WorkerTable;            // the cross-file pieces read as one table
+    fn answers(&mut self, located: &WorkerTable) -> AnswerRows;                  // once per rule per file: the packed answer rows
 }
-impl TableRead for WorkerReader<'_> { fn rows(..); fn kind(..); fn cell(..); fn column(..); fn matching(..); .. } // per cell
+impl TableRead for WorkerReader<'_> { fn rows(..); fn kind(..); fn cell(..); fn column(..); fn matching(..); } // per cell
+impl TableRead for PackedTable { .. }  impl TableRead for AnswerRows { .. }    // read in place, on any thread
+impl ColumnRead for WorkerColumn<'_> { fn at(..); }                             // per cell
 impl TableWrite for WorkerWriter { fn row(..); fn column(..); fn gather(..); fn append(..); fn finish(self) -> WorkerTable; }
 impl TableFill for WorkerWriter { fn take(&mut self) -> Vec<CellWord>; fn column(&mut self, c: Vec<CellWord>); } // per filled column
 ```
@@ -49,11 +57,11 @@ impl TableFill for WorkerWriter { fn take(&mut self) -> Vec<CellWord>; fn column
 ### FACTORIES (not a contract)
 
 ```rust
-// none
+impl Stores { pub fn new() -> Stores; }   // once per run, by the SDK and the command line only
 ```
 
-A `WorkerTable` and everything made from it stay on the worker that made them; only `Stores` and `PackedTable` cross
-threads.
+A `WorkerTable` and everything made from it stay on the worker that made them; only `Stores`, `PackedTable` and
+`AnswerRows` cross threads.
 
 ## The contract: what it promises
 
@@ -74,7 +82,7 @@ threads.
 |---|---|---|
 | Rust compiler and `Cargo.toml` | `store` may depend on exactly 1 crate (`table`; DI 28 Nov: `scheduler` goes) plus `rustc-hash`; any other import fails to build. Which types may cross threads is checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
-| Tastemaker rules | `crate-store` and `nu-hex-store` (an outbound crate imports domain crates and, if decision 5 holds, other outbound crates). | pre-commit and CI |
+| Tastemaker rules | `crate-store`, `nu-hex-store` and the allowlist (`idiomatic-sh-ryo-table` only); `no-cell-copies` exempts this crate, which owns the cells; `test-only-features` keeps `crossings` out of release. | pre-commit and CI |
 | Contract tests in the crate | The store contract test every store adapter runs: rows read back, a released table is gone, a new file sees nothing of the last, a steady file loop allocates nothing. Plus main's 4 room and 7 pool rows, lent and owned columns answer alike. New: the per-worker share, free readers, a packing round trip, which types are `Send`, the layout unreachable. | `cargo test` |
 | The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md); instructions in this crate no more than 0.2% worse. Packed answers (peak 1,845 -> 1,510 MiB), the per-worker share (peaks 7 to 10% lower) and the pools (allocations 67 to 73% fewer) must hold. | once, at the end of the build |
 
@@ -102,6 +110,19 @@ threads.
    bound), with `pack`/`lend` inside the same image.
    [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3, M4): with `pack` (build 139's `World::carry`), `renumber`, `answers` and `column_into` inside the same image; no `lend`. The pick above is withdrawn.] [changed: REMOVED 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"; mechanisms.md M6 REMOVED): no `column_into` in the image; the keyed antijoin's keys are read by cursor]
 
+### Open (REVIEW 29 Nov, bead ryo-fmx3.1.13.23.4.153)
+
+8. **How a file's word map reaches the store's translation.** Decision 5's MOVE line keeps build 139's translation in the
+   store: a lent Symbol column is read through the word cache, once per column (`fact_view.rs:25`, `Column::Words(&[CellWord],
+   &[u32], &FxHashMap<u32,u32>, u32)`: the cells, the base words' run ids, the file's own words' run ids, the base count; perf
+   row 39, django 16.29 -> 13.93 CPU-s). No listing line hands those maps to the store: `TableFill` has only `take` and
+   `column`, and `Tables::write` takes a shape and a room. The symbols listing says the column's caller translates; the
+   language and this sheet say the store does. **My pick: the store translates, as `fact_view` does today**, and execute
+   hands it the file's map once per file through one table-listing call, e.g. `Tables::write_filled(&mut self, &Self::Prepared,
+   RowCount, &ryo_table::WordMap) -> Self::Writer`, `WordMap` an opaque table value made by execute from the file's `Dictionary`
+   and the worker's (as `packet.rs:104-120` makes it). Why: the cache and its one-pass translation stay where build 139 reads
+   lent columns, behind the cursor; nothing is copied out. Needs table, execute and symbols (review.md).
+
 ## Callers to update
 
 Applied 28 Nov (DI, bead .114): the SDK and the command line hand `Stores::new()` (and a clone) to `ScanUseCaseImpl::new` and `CrossFileUseCaseImpl::new`; nothing else calls `worker`.
@@ -110,4 +131,4 @@ Applied 28 Nov (the split): the tree section left for `domain/tree`; the languag
 
 Applied 28 Nov (domain reconcile): `impl ryo_table::Tables for Store`; `src/domain/tables/` implements table's contract (V66), its values in `tables/<name>/value.rs` (nu-hex 0.4.0, sheet 5u).
 
-**Full detail for a builder:** `sheet.md` and `api.txt` (133 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` and `api.txt` (65 public lines). You don't need them to decide.

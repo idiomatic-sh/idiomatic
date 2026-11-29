@@ -1,6 +1,7 @@
 # cli: one page
 DATAFLOW 29 Nov (bead ryo-fmx3.1.13.23.4.132; dataflow.md D16-D19; sheet 5df): the composition's `globs` is lint's `path_globs::factory::globset()` (the path globs moved there from corpus).
 DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `ryo operator list|describe` and `ryo relation list|describe` go, with their benches (`benches/performance/{operator,relation}`), tests, the two describe remedy tests and the four describe `Remedy` impls; `describe` leaves IMPORTS; two commands remain, `query run|validate`. There was no `query describe` command at the tip. Sections below that name them are the record.
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.160; review.md beside the sheet): `query run` builds lint's rows use case and the scheduler's workers-to-start use case, as those crates now offer them; two test-support functions are public again for the crate's own replay suite, behind the test-only `fixtures` feature; decision 9 is new and open.
 
 **What it does.** The `ryo` program. Turns one command line (`ryo query run ...`) into one call of a use case, prints
 the answer in the chosen format and exits with the right code.
@@ -8,7 +9,8 @@ the answer in the chosen format and exits with the right code.
 **Where that code is today.** `crates/ryo/cli`: 3,319 lines of Rust plus 2,272 lines of unit tests, six commands
 (`operator list|describe`, `query run|validate`, `relation list|describe`). Five commands build their use cases
 themselves; `query run` calls the SDK instead, which breaks the rule that the two edges share nothing. The new crate
-builds all six itself, as the released version did.
+keeps two commands, `query run` and `query validate` (the other four are dropped with describe), and builds both itself,
+as the released version did.
 
 ## The public API
 
@@ -37,10 +39,15 @@ pub fn command() -> clap::Command;
 ### FACTORIES (not a contract)
 
 ```rust
-// none
+// No adapter factory. Test support only, behind the test-only `fixtures` feature (never in the release binary):
+// the crate's own replay suite is a separate test program, so it needs these two public.
+/// The languages this build links: the one list.
+pub fn linked() -> Languages;
+/// The directory, beneath a project's root, where `ryo` keeps its store.
+pub fn store_directory() -> CacheDirectory;
 ```
 
-Private now: 66 items leave the public surface, among them those this page showed: `Edge`, `Encoded`, `Format`, `FormatSwitch::format`, `Next`, `Outcome`, `Outcome::code`, `ProgressLine`, `Remedy`, `Remedy::next`, `RemedyText`, `RunArguments`, `Timings`, `TimingsGuard`, `TimingsTree::print`, `command`, `describe`, `edge`, `edge_at`, `fail`, `install`, `layer`, `linked`, `list`, `outcome`, `present`, `progress`, `query`, `quiet`, `relation`, `run`, `timings`, `written`. Each is listed with its reason under NO LONGER PUBLIC in api.txt.
+Private now: 99 lines of api.txt (each with its reason under NO LONGER PUBLIC), among them those this page showed: `Edge`, `Encoded`, `Format`, `FormatSwitch::format`, `Next`, `Outcome`, `Outcome::code`, `ProgressLine`, `Remedy`, `Remedy::next`, `RemedyText`, `RunArguments`, `Timings`, `TimingsGuard`, `TimingsTree::print`, `edge`, `edge_at`, `fail`, `install`, `layer`, `outcome`, `present`, `progress`, `query`, `quiet`, `timings`, `written`. The operator and relation commands are gone (describe dropped).
 
 No crate may import this one, so these items exist only for its own binary and its own tests. Their shape is written
 by the shared Tastemaker spec for command lines, which Tastemaker's and Asymptote's command lines also follow.
@@ -59,10 +66,10 @@ by the shared Tastemaker spec for command lines, which Tastemaker's and Asymptot
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `cli` may depend on exactly these: `lint`, `validate`, `describe`, `language`, `corpus`, `cache`, `scheduler`, `store`, `programs`, `ryoql`, `plan`, `operators`, `screen`, `execute`, `project`, `relations`, `table` and the nine language crates; any other import fails to build. The SDK only for tests. | every build |
-| The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
-| Tastemaker rules | `crate-cli` and `nu-hex-cli`; `edges-apart` (no SDK crate in the program); `import-directions` (no crate imports `ryo_cli`); `library-surface`, `internal-package-allowlist`, `no-negated-feature-cfg`, `no-language-names`, `cli-crate`; the shared command-line spec. | pre-commit and CI |
-| Contract tests in the crate | The generated command-line (7) and command-tree (11) tests and the README test (1); unit tests carried as they are (52); tests restated for moved types: error remedies (8), `query run` (5, over the 45 recorded answers) and its arguments (3), `query validate` (4), the language list (2); the replay suite (61). | `cargo test` |
+| Rust compiler and `Cargo.toml` | `cli` may depend on exactly these: `lint`, `validate`, `language`, `corpus`, `cache`, `scheduler`, `store`, `programs`, `ryoql`, `plan`, `operators`, `screen`, `execute`, `project` (package `idiomatic-sh-ryo-cross_file`), `relations`, `table` and the nine language crates; any other import fails to build. The SDK only for tests. | every build |
+| The listing check | The built crate's generated public API (with the `fixtures` feature) must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
+| Tastemaker rules | `cli-crate` (the crate spec) and the shared command-line spec (`idiomatic.arch/cli`, a new version for Ryo, decision 9); `edges-apart` (no SDK crate in the program); `import-directions` (no crate imports `ryo_cli`); `library-surface`, `internal-package-allowlist`, `no-negated-feature-cfg`, `no-language-names`; `test-only-features` (the two test-support functions stay out of the release binary). | pre-commit and CI |
+| Contract tests in the crate | 141 tests run by default (tests.tsv, 167 rows less 14 dropped, the 6 smoke rows that run at release and the 6 distribution rows kept where they are): the generated command-line (7) and command-tree (11) tests and the README test (1); unit tests carried as they are; tests restated for moved types: error remedies (6), `query run` (5, over the 45 recorded answers) and its arguments (3), `query validate` (4), the language list (2); the replay suite (61); 4 new tests that drive `query run` with fakes of lint's and validate's use cases and of the scheduler. | `cargo test` |
 | The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md). | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
@@ -90,10 +97,22 @@ by the shared Tastemaker spec for command lines, which Tastemaker's and Asymptot
 8. The smoke tests run only at release, as the command line's spec places them. **Release-only.**
    Accepted 29 Nov (owner: sure.): release-only.
 
+### Open (REVIEW 29 Nov)
+
+9. Which version of the shared command-line spec Ryo's command line is checked against. The spec's current version
+   writes each file whole: a progress layer that is "maybe a layer" (`Option`), an exit code as a bare `u8`, a dry run
+   as a bare `bool`, and every item public. This listing follows your later rules instead (no `Option`, no bare types
+   even in the command line, only the use cases public), so under the current version Tastemaker fails it, and
+   decision 3's accepted "no new spec version" cannot hold beside them. **Recommend: a new version (0.14.0) whose
+   templates write this listing's shapes, used by Ryo alone; Tastemaker's and Asymptote's command lines keep theirs
+   until they move. Decision 3 then reads "superseded by decision 9".**
+
 ## Callers to update
 
-Applied 28 Nov (reconcile). lint: two named factories `disk_corpus`/`given_corpus` (this sheet's section 5 closure split; `query run` calls only `disk_corpus`). At the build: Tastemaker's cli spec `output-progress` template (0.13.0 `spec.toml:799`) and Tastemaker's and Asymptote's `output/progress.rs:23` take `ProgressLine { Drawn, Silent }` in the new spec version.
+Applied 28 Nov (reconcile). lint: two named factories `disk_corpus`/`given_corpus` (this sheet's section 5 closure split; `query run` calls only `disk_corpus`). At the build: Tastemaker's cli spec `output-progress` template (0.13.0 `spec.toml:799`) and Tastemaker's and Asymptote's `output/progress.rs:23` take `ProgressLine { Drawn, Silent }` in the new spec version. [changed: REVIEW 29 Nov: decision 9: the new version (0.14.0) is locked by Ryo alone; Tastemaker's and Asymptote's command lines change only when they take it.]
+
+REVIEW 29 Nov: the reconcile pass takes the list in review.md, "Needs other crates" (the probe's `query run` path and composition list in checks/dataflow_paths.py, the cli spec 0.14.0 and the `probe`/`languages` params in tm-entries.md, check-files.py's `resource` role).
 
 Applied 28 Nov (domain reconcile): compositions name the domain `*Service`s (checked against the operators, relations, ryoql, plan and programs listings); `Cells::location`.
 
-**Full detail for a builder:** `sheet.md` (468 lines) and `api.txt` (194 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` (about 670 lines; section 5r is the composition) and `api.txt` (238 lines). You don't need them to decide.

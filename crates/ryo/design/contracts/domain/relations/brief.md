@@ -7,21 +7,32 @@ Owner, 29 Nov, on describe: "crate? delete both." (bead ryo-fmx3.1.13.23.4.131):
 ```
 BEAD: <id>            WORKTREE: <the new branch's worktree>
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
-1. MOVE (moves.tsv, 454 rows: 206 path-only, 188 signature, 25 rewritten, 3 restored-main, 32 left behind)
-   2a207464c  relations/src/domain/relations/collections/relations/** (80 items x {module, item.rs, item_test.rs, constants.rs})
+1. MOVE (moves.tsv, 466 rows: 197 path-only, 180 signature, 38 rewritten, 3 restored-main, 48 left behind) [changed: REVIEW 29 Nov: J3: counts recounted after LEAK 29 Nov and this review]
+   2a207464c  relations/src/domain/relations/collections/relations/** (78 items x {module, item.rs, item_test.rs, constants.rs}; LEAK 29 Nov: the two one-language relations are left behind for their languages, module files included)
                                                    -> src/catalog/collections/relations/**      item.rs path-only; item_test.rs
-                                                                                                 [CellWord; N]; constants.rs pub(crate)
+                                                                                                 [CellWord; N]; constants.rs name, column_name pub(crate), summary() dropped
    2a207464c  collections/relations/interface.rs   -> catalog/collections/relations/interface.rs  signature (Words: CellWord, static
                                                                                                    columns, TreeColumn, FORM carries extent/size)
    2a207464c  relations/types.rs, constants.rs, service.rs, catalog/*, terms/*, answers/*, labels/types.rs, the six *_kind types
                                                    -> catalog/, description/, terms/, cells/, row_writer/ by concept (43 free
-                                                      functions become methods of Catalog 18, Description 10, Terms 8, Cells 7)
+                                                      functions become methods of Catalog 18, Description 10, Terms 8, Cells 7;
+                                                      now Catalog 19 with tree_reading, Description 9 without summary)
    2a207464c  is_key                               -> Catalog::is_key derived from FORM, never KEYS      rewritten
    f4ae3bd802 relations service.rs capability_lookups 176-191, is_declaring 199-210, service_test.rs 114-119
                                                    -> description/service.rs, description/service_test.rs   restored-main (decision 4)
    2a207464c  values descriptions/types.rs 124-176, values hosted/types.rs, values hosted/service.rs kind_of,
               sdk host/types.rs HostRelationName   -> catalog/types.rs, Catalog::host_cell_kind   (review B1; HostedRelation folded)
    2a207464c  language tests/ui/fail_relation_defined_by_a_language.{rs,stderr}  -> tests/ui/        (the seal's test, beside the trait)
+   2a207464c  catalog/service.rs 170-364, catalog/types.rs 62-185 (relation_row!), is_key
+                                                   -> form/service.rs: the crate-private concept form/ (interface.rs
+                                                      `pub(crate) trait Form`, service.rs `FormService`); CatalogService answers
+                                                      fact_form, scope_of, key_columns, is_key, effective_extent,
+                                                      covers_own_tree_for and tree_reading through it ([changed: REVIEW 29 Nov: D4: catalog/service.rs
+                                                      would hold about 650 lines, over the 400-line file-length budget])
+   2a207464c  values descriptions/types.rs 124-176, hosted/types.rs, sdk host/types.rs
+                                                   -> description/types.rs (not catalog/types.rs: [changed: REVIEW 29 Nov: D4: about 440 lines there])
+   new        tree_reading: one match in form/service.rs over Relation (SyntaxTree, SemanticSyntax -> Nodes; SyntaxChild,
+              SemanticChild -> Edges; SourceLocation -> Places; TokenLink -> TokenLinks; every other -> Filled) [changed: REVIEW 29 Nov: I1]
    new        Catalog/Description/Terms/Cells interface.rs, the four unit services, ColumnLookup, RelationLookup, KindColumn,
               RelationPromise, Expansions, TreeCoverage, TreeColumn, SymbolMeaning, DeclaredTerm, row_writer/fixtures(.rs,/contract.rs),
               module files
@@ -29,15 +40,16 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
               PropertyId, NodeColumn, ChildOrdinal, TOKEN, NO_FIELD, IMPLIED, KIND_LIMIT, elements/types.rs; to language: Bytes,
               NameNote, kinds!; gone: Bits (CellWord), Words, FactColumn, ColumnsView, fixtures.rs, the tip's empty capability_lookups,
               the nu-hex domain/ module files
-2. BUILD TO api.txt (388 public lines above # NO LONGER PUBLIC (the column enum's Clone and Copy impls listed, CONSIST 28 Nov): USE CASES, PORTS, FACTORIES; the sheet's SURFACE note says
-   385 = 328 + 33 + 24). The built crate's generated listing must equal it. The 53 `SURFACE private` lines are pub(crate),
-   among them the 19 name constants, DIAGNOSTIC_BASE, CROSS_FILE, CROSS_PLACE, five collection macros and the 80 declaration
-   macros. src/lib.rs re-exports flat, and each item module as `<module>`.
+2. BUILD TO api.txt (399 public lines above # NO LONGER PUBLIC: 342 USE CASES, 33 PORTS, 24 FACTORIES [changed: REVIEW 29 Nov: J3: recounted; was
+   388]). The built crate's generated listing must equal it. The 52 `SURFACE private` lines are pub(crate),
+   among them the 20 name constants, DIAGNOSTIC_BASE, CROSS_FILE, CROSS_PLACE, five collection macros and the 78 declaration
+   macros. The crate-private concept form/ (interface.rs, service.rs) is not on the listing (pub(crate) throughout). src/lib.rs re-exports flat, and each item module as `<module>`.
 3. MAY IMPORT: idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree. Outside: strum.
-4. TESTS (tests.tsv, 121 rows): 32 carried (8 relations rows split catalog 6 / description 1 / cells 1, 14 catalog rows, 8 terms
-   rows, 1 answers row, the seal), 83 restated (81 item case rows as [CellWord; N], the main capability round trip, the
-   doctests), 6 new (is_key equals the 13, a KEYS-only column is Plain, columns allocate nothing, every form names its one extra
-   fact, symbol_meaning's four corners, the RowWriter contract cases outbound/language's writer must pass).
+4. TESTS (tests.tsv, 123 rows): 32 carried (8 relations rows split catalog 6 / description 1 / cells 1, 14 catalog rows, 8 terms
+   rows, 1 answers row, the seal), 84 restated (79 item case rows as [CellWord; N], the main capability round trip, the
+   doctests), 7 new (is_key equals the 13, a KEYS-only column is Plain, columns allocate nothing, every form names its one extra
+   fact, symbol_meaning's four corners, the RowWriter contract cases outbound/language's writer must pass, tree_reading names
+   the six relations read from the tree) [changed: REVIEW 29 Nov: I3, J3: tree_reading's row added; counts after LEAK 29 Nov].
 5. PERF TO HOLD: no gain's code lives here; the declarations rows 3, 4, 7, 12, 24, 31, 39, 44 depend on are kept (sheet 7).
    It must add no run-time cost: every lookup a compile-time match on a unit service held generically; columns(..) a static
    slice (two allocations per project row today: zero after); symbol_meaning, is_term, to_bits #[inline], allocation-free.
@@ -51,17 +63,20 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations
    catalog/collections/relations.rs, catalog catalog/service.rs), grammar-lists-every-parser (relations words at
    catalog/constants.rs; line 73); workspace rules no-default-trait-methods (includes relations), static-domain-interfaces,
    no-cell-copies. nu-hex-relations is replaced by domain-relations.
+   test-only-features lists `idiomatic-sh-ryo-relations/fixtures` (the row_writer sink and contract cases stay out of release)
+   [changed: REVIEW 29 Nov: E4: the tm-entries.md 6 entry names only the store's and the table's features; the reconcile pass adds
+   this one; the domain-relations description also names the crate-private concept form/]
 7. DONE WHEN:
-   cargo public-api -p idiomatic-sh-ryo-relations -sss > /tmp/ryo_relations.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_relations /tmp/ryo_relations.api   prints nothing (rustdoc JSON of the crate may stand in for the text; CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations)
-   cargo nextest run -p idiomatic-sh-ryo-relations --features fixtures   passes (81 item rows, the service rows, tests/ui)
+   cargo public-api -p idiomatic-sh-ryo-relations -sss > /tmp/ryo_relations.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_relations /tmp/ryo_relations.api   prints nothing (CONSIST 28 Nov: checks/listing-diff.py replaces the sorted diff, normalising paths, whitespace and the listing's notations) [changed: REVIEW 29 Nov: I4: the "rustdoc JSON may stand in" alternative removed: one command]
+   cargo nextest run -p idiomatic-sh-ryo-relations --features fixtures   passes (79 item rows, the service rows, tests/ui) [changed: REVIEW 29 Nov: I4: 79 since LEAK 29 Nov]
    cargo test --doc -p idiomatic-sh-ryo-relations   passes
    tail -n +3 $SHEETS/domain/relations/tests.tsv | cut -f3 | sed 's/^[a-z_]*: //' | grep -v ' (' | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-relations || echo "MISSING $n"; done   prints nothing
    cargo clippy -p idiomatic-sh-ryo-relations --all-targets --features fixtures -- -D warnings   passes
    cargo tree -p idiomatic-sh-ryo-relations -e normal --depth 1   lists idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree, strum only
    (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-relations
-   ls crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations | grep -c '\.rs$'   prints 81 (80 items + interface.rs)
+   ls crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations | grep -c '\.rs$'   prints 79 (78 item module files + interface.rs) [changed: REVIEW 29 Nov: I4: was 81; LEAK 29 Nov left two for the languages]
    git grep -n -E 'pub struct (Bits|FactColumn|ColumnsView|Words)\b|const EXTENT|const SIZE|fn (node_extent|relation_size|term_text|unknown_reason|optional_capability)\b' -- crates/ryo/crates/domain/idiomatic-sh-ryo-relations   prints nothing
-   price-root-split.py by crate (gate-nocopy.md G1): ryo_relations no more than +0.2%   (run by the integrator)
+   for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py $(git rev-parse HEAD) || echo "BREACH $p"; done   prints no BREACH line (the script exits 1 when `ryo_relations`, any crate of at least 1% of build 139's total, or the total is past +0.2%; below that floor `ryo_relations` is judged inside the total; run by the integrator after gate-nocopy.md G1 step 1 has traced HEAD) [changed: REVIEW 29 Nov: I1: was the prose line "price-root-split.py by crate ..."]
 8. DO NOT: add a public item not on api.txt; read KEYS in is_key; answer Option from any public call; make a catalog call
    dyn; let any function allocate per call on a row path; drop a [perf] declaration (FORM, NODE_COLUMNS, KEYS, key_columns,
    declared_terms) for having no caller; keep a public free function (every one is a method); remove a contract.

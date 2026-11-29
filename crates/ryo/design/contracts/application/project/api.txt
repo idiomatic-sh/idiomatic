@@ -4,11 +4,14 @@
 # The drafted public interface of application/project, one public item per line, sorted within each group.
 # Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
 # The quotes behind every tag are in sheet.md section 5, each with @<rev>:<path>:<line>.
-# Owns: the cross-file phase of a request. What each file hands over is held, read by key, released after its last
-# reader, and the cross-file rules run over it once, after the last file. The project's own relations are read here,
-# once per request, and lent to each file's visit through execute's `ProjectTables`.
+# Owns: the cross-file phase of a lint call. [changed: REVIEW 29 Nov: H1: was "the cross-file phase of a request. What each file hands over is held, read by key, released after its last reader, and the cross-file rules run over it once, after the last file. The project's own relations are read here, once per request, and lent to each file's visit through execute's `ProjectTables`": one thing, and once per call over every request (ADV 28 Nov)]
+# How: each file's hand-over is held until its last reader. The cross-file rules run once, after the last file, over every
+# request of the call. The project's own relations are read once per project and lent to each file's visit through execute's `ProjectTables`.
 # NAMES: the trait is `CrossFileUseCase`, not `ProjectUseCase`, because the language contract already has a
-# `ProjectUseCase` (the manifests a language reads). Whether the crate is renamed `cross_file` too is decision 1.
+# `ProjectUseCase` (the manifests a language reads). The crate is `cross_file` (DECISIONS.md 11.1, accepted 29 Nov). [changed: REVIEW 29 Nov: J3: was "Whether the crate is renamed `cross_file` too is decision 1"]
+# REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.151, REVIEW-CHECKLIST.md A1..L4; review.md): no public line changed. The COUNT line below is
+# superseded: 51 public lines (41 USE CASES, 0 PORTS, 10 FACTORIES): 28 items, 11 enum variants and 2 impls of execute's ports under
+# USE CASES; 3 structs, 3 `new`, 3 impls and 1 associated type under FACTORIES. Inside the crate, seven crate-private concepts (sheet 5t).
 # No layout word appears in any signature: `World`, `Block`, `Words`, `Population`, `Transfer`, `Rc<Table>`,
 # `HashMap<usize, FileFrontier>` and `Vec<u64>` are absent on purpose (sheet section 9).
 # STATUS: drafted 28 Nov; reviewed in review.md, not agreed. Revised after review.md (28 Nov): decision 3 reworded (B6),
@@ -125,6 +128,12 @@ impl<S: ryo_table::Tables> ryo_cross_file::inbound::use_cases::receive::interfac
 #   (`needs_notes`, to split the relations read in the visit: executor check_session/project.rs:62, moved to project_population) and `ryo_operators::profile::interface::Profile`
 #   (`enter`/`leave` around the population's stages, project.rs:423-569; `scope`/`enter`/`leave` in the cross-file run, replay/batch.rs:676-810;
 #   `flush` after it, replay/closed_workers.rs:308).
+#   [changed: REVIEW 29 Nov: C1, C6: how they are reached, so the builder has no choice: both through their unit services, `ryo_relations::DescriptionService`
+#   and `ryo_operators::profile::service::ProfileService` (no state, `Clone + Copy + Default`, built by `Default` where called), as the relations listing's
+#   header allows ("a caller holds `R: Catalog` (or names the service)"); not injected, since neither holds a collaborator or per-run state of its own]
+# (private) seven concepts under src/domain/ (sheet 5t): `population` (the project read), `carry` (a file's hand-over into the worker's), `joined`
+#   (a request's joined inputs and their release), `last_reader` (last-reader counts), `repeats` (equal answers once, the `Reuse` seed), `evaluate`
+#   (one cross-file program through `Run::run`), `spread` (the scheduler only for a large cohort); each file within the 400-line rule  [changed: REVIEW 29 Nov: D4]
 
 # NO LONGER PUBLIC
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.

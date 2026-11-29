@@ -29,19 +29,30 @@ Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY c
 pub trait Tables {
     type Table: Clone;  type Reader<'t>: TableRead + Copy;  type Prepared;
     type Writer: TableWrite<Table = Self::Table> + TableFill;     // a language's fill goes straight into the writer
-    type Packed: TableRead + Send + Sync;                         // the one form that may leave its worker
+    type Packed: TableRead + Send + Sync + 'static;               // a file's carried table, the form that leaves its worker
+    type Answers: TableRead + Send + Sync + 'static;              // a rule's kept rows in one file, packed (today's answer rows)
     /// Once per step, at prep: the store's form of the step's column list.
     fn prepare(&mut self, shape: &Shape) -> Self::Prepared;
     /// Once per table per set: read it (a reader holds no state).
     fn read<'t>(&self, table: &'t Self::Table) -> Self::Reader<'t>;
-    /// Once per new table, with the room the caller expects (0: unknown).
+    /// Once per new table, with the room the caller expects (0: unknown); `write_retained` for a table kept past its
+    /// step: columns at exactly that room, not from the worker's pool (today's `Table::retained`, seven sites).
     fn write(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::Writer;
+    fn write_retained(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::Writer;
     /// Once per set: first of equal rows kept, in order; the same table back if none repeats.
     fn distinct(&mut self, table: Self::Table) -> Self::Table;
     fn release(&mut self, table: Self::Table);   // once per table, when done: back to the worker's pool
-    /// Once per table leaving its worker; `lend` once per job on the worker receiving it.
-    fn pack(&mut self, table: &Self::Table) -> Self::Packed;  fn lend(&mut self, packed: &Self::Packed) -> Self::Table;
+    /// Once per file per crossing, in the worker (today's `World::carry`).
+    fn pack(&mut self, table: &Self::Table) -> Self::Packed;
+    /// Once per carried block, at the coordinator: File cells through `files`, Symbol cells through `words`.
+    fn renumber(&mut self, packed: Self::Packed, files: &[CellWord], words: &[CellWord]) -> Self::Packed;
+    /// The cross-file run's input: the packed pieces in file order, read in place, none copied.
+    fn population(&mut self, pieces: &[&Self::Packed]) -> Self::Table;
+    /// Once per rule per file: the kept rows, packed (today's `typed` per kept row).
+    fn answers(&mut self, table: &Self::Table) -> Self::Answers;
 }
+// [changed: REVIEW 29 Nov: J3: matches api.txt after MOVE 29 Nov: `lend` gone; `write_retained`, `renumber`, `population`,
+// `Answers`, `answers` added; `Packed` is `'static`]
 // Why this shape: crossed once per step or per table, per cell only through the `Copy` handles, statically (measured:
 // 0.07% faster on fastapi, 0.29% on dagster); a test gets the reference store over plain columns; a packed read-only
 // store could replace the pooled one without a caller changing.
@@ -71,9 +82,9 @@ pub struct WorkerShare(pub Count);       // the job's active workers, which shar
 // Why this shape: reads and writes per set, `cell`/`at` the only per-cell calls and both inlined; `Copy` handles
 // cannot hide state; `TableFill` is object safe because the language boundary cannot be generic, and it is crossed per
 // column.
-// tables/shape/value.rs: a step's column list, and the one refusal.
+// tables/shape/value.rs: a step's column list.
 pub struct Shape { columns: Vec<ShapeColumn> }       // From<Vec<ShapeColumn>>, columns()
-impl Shape { pub fn column_number(&self, name: NameText<'_>) -> Result<ColumnNumber, TableError>; }  // once per step, at prep
+// (private, not on the public API: `Shape::column_number`, the one refusal, once per step at prep; REVIEW 29 Nov: J3)
 // tables/types.rs: plain data.  pub struct ShapeColumn { pub name: ColumnName, pub kind: CellKind }  pub struct CellWord(pub u64);  ...
 ```
 
@@ -96,7 +107,7 @@ never needs names.
 2. **Crossed per set, not per row.** Writes, dedup and column reads are one call per table; only `cell` and `at` are per cell.
 3. **Nothing is built per cell.** Readers and cursors are `Copy`, so one with hidden state does not compile.
 4. **A column name is checked once, at prep.** `Shape::column_number` is the only call that can refuse; reads never fail.
-5. **Memory stays on its worker.** Only a `Packed` table crosses threads; a worker's tables go back to its own pool.
+5. **Memory stays on its worker.** Only a `Packed` table or a rule's `Answers` crosses threads; a worker's tables go back to its own pool. [changed: REVIEW 29 Nov: J3: `Answers` (MOVE 29 Nov, M1) added]
 6. **The store is injected, never passed.** A service is handed a `StoreFactory` at `new` and opens each worker's store
    in that worker's scratch; no call of another crate takes a store or is generic over one (DI 28 Nov), so a second
    store (columnar, packed) swaps in at the edge with no contract change.
@@ -107,9 +118,9 @@ never needs names.
 |---|---|---|
 | Rust compiler and `Cargo.toml` | `table` may depend on no other crate (IMPORTS: none); any import fails to build. `Copy` readers, the `Send + Sync` packed form and the generic store are checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
-| Tastemaker: the `domain` spec (`domain-table` entry, `contracts = ["tables"]`) | `concept@0.2.0`: `tables/` has `interface.rs` and `fixtures/contract.rs` and, being a contract, no `service.rs`; files named only by primitive; `Shape` at `shape/value.rs`. `no-default-trait-methods`: no interface method has a body, so a new method breaks every store and fixture until it answers. `root-declares`: `lib.rs` is `mod` and `pub use` only. `no-hex-folders`, `domain-dependencies`, `io-at-boundary`. Workspace rule `static-domain-interfaces`: no crate holds `Tables` or a handle as `dyn`, except `TableFill`. Plus `crate-table`. | pre-commit and CI |
-| Contract tests in the crate | One contract test every store runs, over 12 calls; 5 carried from main and the tip (a cell; the by-name refusal; lent and owned columns agree; allocations do not grow; `distinct`); 1 `compile_fail` that a reader holds no state. Still to write: cases for `gather`/`append`/`matching`, a `compile_fail` that the layout is out of reach. | every test run |
-| The gate against build 139 | Same findings; no more than +0.2% instructions on fastapi and dagster. **Measured:** the contract's third try (variant C) was 0.07% faster on fastapi and 0.29% faster on dagster than today, same findings (`spike-c.md`). Measured at the gate: `pack`/`lend` inside the same image, the same +0.2% bar, and row 18 held (peak no more than 1,510.0 MiB, retained answer rows no more than 58,324,039 bytes). | once, at the end of the build |
+| Tastemaker: the `domain` spec (`domain-table` entry, `contracts = ["tables", "store_factory"]`) | `concept@0.2.0`: `tables/` and `store_factory/` each have `interface.rs` and `fixtures/contract.rs` and, being contracts, no `service.rs` [changed: REVIEW 29 Nov: D3]; files named only by primitive; `Shape` at `shape/value.rs`. `no-default-trait-methods`: no interface method has a body, so a new method breaks every store and fixture until it answers. `root-declares`: `lib.rs` is `mod` and `pub use` only. `no-hex-folders`, `domain-dependencies`, `io-at-boundary`. Workspace rule `static-domain-interfaces`: no crate holds `Tables` or a handle as `dyn`, except `TableFill`. Plus `crate-table`. | pre-commit and CI |
+| Contract tests in the crate | One case file every store runs (`tables/fixtures/contract.rs`), over every call of `Tables` and its handles, and one every store factory runs (`store_factory/fixtures/contract.rs`); 5 restated from main and the tip (a cell; the by-name refusal; allocations do not grow; `distinct` twice), plus lent and owned columns agree; the six no-copy cases; `gather`/`append`/`matching`; the packed table, `renumber`, `population`, `answers`, `write_retained`; 2 `compile_fail` (a reader holds no state; the layout is out of reach). tests.tsv has them all. [changed: REVIEW 29 Nov: I3, J3: was "over 12 calls ... Still to write"] | every test run |
+| The gate against build 139 | Same findings; no more than +0.2% instructions on fastapi and dagster. **Measured:** the contract's third try (variant C) was 0.07% faster on fastapi and 0.29% faster on dagster than today, same findings (`spike-c.md`). Measured at the gate: `pack`, `renumber`, `population` and `answers` inside the same image [changed: REVIEW 29 Nov: J3: was `pack`/`lend`], the same +0.2% bar, and row 18 held (peak no more than 1,510.0 MiB, retained answer rows no more than 58,324,039 bytes). | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
 

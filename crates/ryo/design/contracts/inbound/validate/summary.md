@@ -56,8 +56,9 @@ pub fn check::factory::ryoql<C: ryo_ryoql::Check + 'static>(C) -> impl CheckPort
 pub fn judge::factory::plan<L: ryo_plan::Lower + 'static>(L) -> impl JudgePort;
 ```
 
-The three type parameters are fixed at build time. The call happens once per query, so this is for uniformity with
-the other crates, not speed.
+No type parameter: the service holds the three ports as `Arc<dyn ..>`, each crossed once per query, so a `dyn` call
+costs nothing measurable (PATTERN.md section 7, form C). [changed: REVIEW 29 Nov: J3: was "The three type parameters
+are fixed at build time", the generic form TM 28 Nov replaced]
 
 ## The contract: what it promises
 
@@ -78,8 +79,8 @@ the other crates, not speed.
 | Rust compiler and `Cargo.toml` | `validate` may depend on exactly 5 crates (`relations`, `operators`, `ryoql`, `plan`, `language`); any other import fails to build. No application crate, no other inbound crate, no table type. `Send`/`Sync` are checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-validate` and `nu-hex-validate` (inside: `inbound` → `application` → `domain`/`outbound`, never back). | pre-commit and CI |
-| Contract tests in the crate | Main's 3 tests (24 cases) and 2 scenario outlines (5 cases) restated over fakes of the check, the judge and the language; new cases for a plan refusal and for a query with observations whose check stopped early. The SDK's oracle test (31 cases) restated beside the SDK. | `cargo test` |
-| The gate against build 139 | The validate oracle: all 31 recorded answers equal in kind, message, span and origin, row for row, checked by its generator. Same findings on all twelve workloads. | once, at the end of the build |
+| Contract tests in the crate | Main's 3 tests (24 cases) and 2 scenario outlines (5 cases) restated over fakes of the check port, the judge port and the language; new cases for a plan refusal (`Uncompilable`) and a typed-check refusal (`Refused`). Main's 17 operator-example cases need the real check and plan, so they run in the SDK's test. The oracle (31 cases) reads benchmark packs, so it is restated in the benchmark tool. [changed: REVIEW 29 Nov: J3, I3: was "a query with observations whose check stopped early" (that route is gone) and "the oracle restated beside the SDK" (LEAK 29 Nov moved it)] | `cargo test` |
+| The gate against build 139 | The validate oracle (in the benchmark tool, `tools/benchmark/tests/validate_contract.rs`): all 31 recorded answers equal in kind, message, span and origin, row for row, checked by its generator. Same findings on all twelve workloads. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
 
@@ -109,4 +110,4 @@ Applied 28 Nov (reconcile). sdk: re-exports `ryo::query::Attribution` (the origi
 
 Applied 28 Nov (domain reconcile): `Check`, `Lower`; `JudgePort::judge -> JudgedQuery`; the `Deferred` route, planted bug and row go; `PlanError::Refused` answers `Refused`.
 
-**Full detail for a builder:** `sheet.md` (366 lines) and `api.txt` (54 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` (415 lines) and `api.txt` (78 lines). [REVIEW 29 Nov: J3: was 366 and 54] You don't need them to decide.

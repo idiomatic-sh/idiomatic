@@ -1,6 +1,7 @@
 # outbound/language
 DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `LanguagePort::{relations, supports}` and `RelationList`, `Answers`, `RelationAnswer`, `Absence` go (describe's relation use cases were their only callers); the linked adapter and the fake lose them. Sections below that name them are the record.
 STATUS: drafted (28 Nov 2026; reviewed, not agreed). Bead ryo-fmx3.1.13.23.4.13.
+REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.152; `review.md` beside this sheet, checklist A1..L4): `LanguagePort` and its answers are listed under PORTS (A1, A3); the structs the nine languages build or read carry the tip's fields, the unit services are made by `Default`, `Children` iterates (A4, B4); the macros sit in the `service.rs` of the concept they expand and the kit in `connection/fixtures/contract.rs` (D2); the root free functions become `Connection` methods, `LanguageConnection::new` and `CheckedNames::try_from` (D3); mechanisms.md M13 reaches the listing: the reader keeps each file's own words and lends them as `NumberedFile.fact_words`, `fixed` is place + 1 in them, `fixed_ids`/`FixedIds` go (F1); `answers/**` is split so what the listing keeps has rows (I2); the gate lines are commands (I1, I4). Passages changed are tagged `REVIEW 29 Nov`.
 Revised after review.md (28 Nov): the names other sheets use are defined (`Symbols`, `GivenProjectInventory` at the root; `KindSet` placed with the tree (`ryo_tree::FileTree`)), `LanguageName` and `KindVocabularies` are named from relations, the run's layer is `ryo_symbols::Dictionary`, `Demand` and the render types stay operators', the author library is sized from the nine languages' real imports (143 -> 118), `file: usize` is a `FileId`, a re-export section serves the nine languages, and the open owner points (the project path's per-row `dyn`, the same-layer import of the store) are recorded as decisions 6 to 8.
 Adversarial review (28 Nov): the fill keeps today's zero-copy, zero-allocation columns only if the table's sink lends pooled columns, the language stops owning a cleared dictionary (fixed names become run ids, `FixedIds`), the demand reaches every fill body, the nine languages' missing names (`syntax_error_rows`, `fixed`, `Noted`, 41 re-exports) are listed, named rows get a sink, and the tree calls the walkers make with no tree line are sent to the store and table sheets (adversarial-review.md; changed passages are marked ADV).
 System review (28 Nov): the tree calls of L5 are listed (table's tree half and inherent on `ryo_tree::FileTree`), the store no longer imports this crate (the 11 tree words moved to the table listing), the fill takes each column with `TableFill::take` (L1 settled on the table sheet), row 3's doc line is on `FactSource::fill`, `FileProject: Sync`, `Clone` and `Arc`/`&` forwarding added; project rows keep `&mut dyn RowWriter` (decision 6, as the tip; open).
@@ -13,8 +14,8 @@ Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch
 contract they implement and the engine reads.
 
 ## 1. Owns
-The contract a language implements: how a file is recognised, walked into the tree, and its relations filled when the
-engine asks, and how a repository's manifests are read; plus the one value a linked language is. One thing. The draft
+The language contract: the one interface between a language and the engine. [changed: REVIEW 29 Nov: H1: one thing, with no "and"; what it covers (recognising a file, walking it into the tree, filling its relations, reading the manifests, the linked value) is the contract's parts, listed in section 5] Before: "The contract a language implements: how a file is recognised, walked into the tree, and its relations filled when the
+engine asks, and how a repository's manifests are read; plus the one value a linked language is. One thing." The draft
 takes out what is not the contract (section 5): the tree's layout (to the store), the run's words (to symbols), the
 spike counters, and the three duplicate per-file hand-offs that sit beside the one the engine calls.
 
@@ -309,7 +310,7 @@ relations holds; symbols' `Intern`, `Lookup`, `TextId`, `TextBytes`, without whi
   it clears for every file (`clear_words(fact_words);`  `@2a207464c:crates/ryo/crates/language/src/inbound/use_cases/walk/numbered.rs:128`).
   Ids from a layer cleared per file mean nothing after the file, so the run would keep translating them: the cost row
   39's word cache exists for, which 5d claimed gone. `fact_words` goes: the caller's per-worker layer (the run's) is
-  the one passed to `fill`, `named` and `render`, and the language clears no dictionary.
+  the one passed to `fill`, `named` and `render`, and the language clears no dictionary. [changed: REVIEW 29 Nov: F1: reverted by mechanisms.md M13 (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"): `fact_words` is back on `NumberedFile`, the reader's per-file words over its language's base, cleared per file as numbered.rs:128 does, and the caller hands them to `fill`, `named` and `render` as check_session.rs:1223 does; the store translates a lent Symbol column once per column through the word cache (row 39), as build 139 does]
 - ADV, fixed names. A filler's fixed name is answered with no lookup, as place + 1 in the language's own words
   (`CellWord(u64::from(place.0).saturating_add(1))`  `@2a207464c:crates/ryo/crates/language/src/domain/facts/service.rs:33`;
   python calls `Some(handle) => Symbol(u32::try_from(facts::fixed(words, handle).0).unwrap_or(u32::MAX)),`
@@ -317,7 +318,7 @@ relations holds; symbols' `Intern`, `Lookup`, `TextId`, `TextBytes`, without whi
   languages, place + 1 holds for one language at most, and the draft had no line for `fixed` at all. Drafted:
   `WalkEngine::fixed_ids(&self, &mut Dictionary) -> FixedIds`, called once per language before the run's dictionary is
   frozen (the language reserves its own names); `FixedIds(Box<[TextId]>)`, the same in every worker (row 13's frozen
-  prepared set); lent per file as `WalkRequest.fixed`; `ryo_language::fixed(&FixedIds, FixedWord) -> TextId`, one index.
+  prepared set); lent per file as `WalkRequest.fixed`; `ryo_language::fixed(&FixedIds, FixedWord) -> TextId`, one index. [changed: REVIEW 29 Nov: F1: reverted by mechanisms.md M13: with one dictionary per language's files again, place + 1 holds for each language in its own words, as at the tip; `Connection::fixed(&self, &Dictionary, FixedWord) -> TextId` answers it, `NumberedWalk::new` builds the base (the empty text, then `vocabulary().fixed`, checked) and `WalkEngine::fixed_ids`, `FixedIds` and `WalkRequest.fixed` go (api.txt NO LONGER PUBLIC)]
 - ADV, tree calls with no line. The walkers and fillers write and read the tree with calls neither `TreeRead`/
   `TreeWrite` nor `ryo_tree::FileTree`/`FileTreeWriter` list: at the tip `is_token` (31 call lines in the nine),
   `decoded_of` (11), `ordinal_of` (7), `set_syntax_acceptance` (6), `own_end`, `embed`, `decoded_token` (3 each),
@@ -462,7 +463,7 @@ Callers on other sheets were applied 28 Nov (reconcile; `summary.md`).
   (python's and go's `const fn unknown` drop `const`); fill items import `ryo_symbols::Intern`. The language's own `ParseUseCase`
   and `SyntaxPort` (main's reader, retired in section 5) are not ryoql's and keep their names where they are quoted or retired.
 - **nu-hex 0.4.0** (PM 28 Nov, tm-entries.md 5b): `src/domain/connection/` is a concept. Its interface `Connection` (crate-internal)
-  holds the six calls that were free functions in its `service.rs` (`link`, `file_source`, `fixed`, `syntax_error_rows`,
+  [changed: REVIEW 29 Nov: D3: `Connection` is public (the nine call it) with four methods, `fixed`, `syntax_error_rows`, `filled`, `filled_keyed`; `link` is `LanguageConnection::new`, the value's construction; `file_source` is a private function of `service.rs`] Before: holds the six calls that were free functions in its `service.rs` (`link`, `file_source`, `fixed`, `syntax_error_rows`,
   `filled`, `filled_keyed`), on the stateless `ConnectionService`; values move out of `types/`. The author-library modules take
   the same shape (Files, below). Five tests: callers = the walk and project use cases and the language port's adapter; crossed
   once per language (`link`), per file (`file_source`, `syntax_error_rows`) or per filled relation (`filled`, `filled_keyed`),
@@ -496,22 +497,23 @@ reaches interning, 28 Nov).
 - **Behaviour values** (V86): `LanguageConnection`, `NumberedWalk`, `Languages`.
 
 **Files (TM 28 Nov).**
-- `src/lib.rs`: `pub mod inbound; pub mod outbound; pub mod domain; pub mod contract;`, the macros, and the flat re-exports (types, value traits,
-  the author library, section 4b) with no use case.
+- `src/lib.rs`: `pub mod inbound; pub mod outbound; pub mod domain;`, `#[cfg(feature = "fixtures")] pub use domain::connection::fixtures::contract;`, and the flat re-exports (types, value traits,
+  the author library, section 4b) with no use case. [changed: REVIEW 29 Nov: D2: no contract file at the crate root and no macros directory: each `#[macro_export]` macro sits in the `service.rs` of the concept it expands (PATTERN.md section 2) and is exported at the root as before]
 - `src/inbound/use_cases/walk.rs`, `walk/interface.rs` (`WalkUseCase`), `walk/types.rs` (`Fillers`, `FillItem`, `KeyedFillItem`, `FileVisit`, `IdentifierTest`
   as value traits; `WalkRequest`, `RelationNeeds`, `NamedRequest`, `FileRelation`, `FileColumn`, `SourceWords`, `DeclaredColumn`, `Spelling`, `WordForm`,
   `LanguageNaming`, `ProjectUse`, `FillCompleteness`, `TextCarriage`, `Fill`, `FillExtent`, `FileRows`, `Coverage`, `Recognition`, `WalkVocabulary`, ..),
-  `walk/errors.rs` (`WalkError`), `walk/fixtures/contract.rs` (the conformance the languages run).
+  `walk/errors.rs` (`WalkError`), `walk/fixtures/contract.rs` (the conformance the languages run), `walk/service.rs` (`fills!` and the fill macros of fillers/types.rs:195-419, about 306 lines; REVIEW 29 Nov: D2).
 - `src/inbound/use_cases/project.rs`, `project/interface.rs` (`ProjectUseCase`), `project/types.rs` (`ManifestItem`, `ProjectRequest`, `ProjectEntries`,
-  `Resolved`, `Support`, ..), `project/errors.rs` (`ProjectError`), `project/fixtures/contract.rs`.
-- `src/outbound/language.rs`, `language/interface.rs` (`LanguagePort`), `language/types.rs` (`Answers`, `RelationAnswer`, `Absence`, `RelationList`,
+  `Resolved`, `Support` and its private `Answer`, the `declared::Manifest` seal, ..), `project/service.rs` (the tip's: `reads_manifests`, `manifest_readings!`, `absent_manifests!`, the `ProjectEngine` blanket impl; with `absent`, and `reads!`'s manifests arm and its statements, about 380 lines; REVIEW 29 Nov: D2, I2), `project/errors.rs` (`ProjectError`), `project/fixtures/contract.rs`.
+- `src/outbound/language.rs`, `language/interface.rs` (`LanguagePort`), `language/types.rs` (REVIEW 29 Nov: `Answers`, `RelationAnswer`, `Absence`, `RelationList` dropped with describe;
   `ProjectAnswer`, `ProjectToRead`, `ManifestReading`, `UnknownReasons`, `LinkedNames`), `language/errors.rs` (`LanguageError`), `language/factory.rs`
   (`linked`), `language/adapters.rs`, `language/adapters/linked/adapter.rs` + `adapter_test.rs`, `language/fixtures/fake.rs`, `language/fixtures/contract.rs`.
-- `src/domain/connection.rs`, `connection/interface.rs` (`Connection`: `link`, `file_source`, `fixed`, `syntax_error_rows`, `filled`, `filled_keyed`)
+- `src/domain/connection.rs` (`pub mod interface; pub mod service;`, the rest private), `connection/interface.rs` (`Connection`, public: `fixed`, `syntax_error_rows`, `filled`, `filled_keyed`; REVIEW 29 Nov: D3)
   (nu-hex 0.4.0, DOMAIN 28 Nov: concept 0.2.0, PATTERN.md), `connection/service.rs` (+ `service_test.rs`: `ConnectionService`, `impl Connection for ConnectionService`; the six were free
-  functions), `connection/types.rs` (`WalkEngine`, `ProjectEngine`, `NumberedReader`, `FactSource`, `FileProject` as value traits; `NumberedFile`,
-  `FileFacts`, `LanguageBuild`, `FixedIds`, ..); values `connection/language_connection.rs` + `connection/language_connection/value.rs` +
-  `value_test.rs`, the same for `numbered_walk` and `languages`.
+  functions; REVIEW 29 Nov: D2: also `link!`, `catalog_names`, `language_crate_version!` and the private `file_source`, `place_word`, about 290 lines), `connection/fixtures/contract.rs` (the kit `ryo_language::contract`, REVIEW 29 Nov: D2), `connection/types.rs` (`WalkEngine`, `ProjectEngine`, `NumberedReader`, `FactSource`, `FileProject` as value traits; `NumberedFile`,
+  `FileFacts`, `LanguageBuild`, ..); values `connection/language_connection.rs` + `connection/language_connection/value.rs` +
+  `value_test.rs`, the same for `numbered_walk` and `languages` (`LanguageConnection::new` in its `value.rs`, REVIEW 29 Nov: D3).
+- `src/domain/fixed_names/checked_names/value.rs` + `value_test.rs` (`CheckedNames`, `TryFrom<&[NameText]>`; REVIEW 29 Nov: D3); `src/domain/kind_index/service.rs` gains `kinds!` (about 215 lines) once relations hands its rows over (review.md, Needs other crates).
 - The author library (section 6): each of the tip's domain modules (`domain::words`, `domain::targets`, `domain::shapes`, `domain::names`, ..)
   is a concept under nu-hex 0.4.0: `interface.rs` named for its directory (`Words`, `Targets`, `Shapes`, `Names`, ..) whose methods are the
   module's public functions, same names, on a unit `<Dir>Service` in `service.rs`; its types and values as above. The flat re-exports
@@ -551,7 +553,7 @@ holds the new `SegmentSeparator(pub char)` (the tip's bare `char`), `LanguageErr
 `String`), and `ShapeWord`'s two-word variants are struct variants (`Child { field: FieldCode, child: Position }`, `Token
 { kind, text }`, `Property { property, text }`).
 
-**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 627 before, 626 after (586 USE CASES, 21 PORTS, 19 FACTORIES). 1 lines are listed private, each with its reason. PORTS: `LanguagePort` stays here, because project, describe, lint and validate use it (several unrelated crates). Also PORTS are the traits the nine languages implement (`FillItem`, `KeyedFillItem`, `ManifestItem`, `declared::Manifest`, `ExpectedRow`) and the conformance kit. USE CASES: the walk and project use cases, the engine-facing calls execute and project make (`WalkEngine`, `ProjectEngine`, `NumberedReader`, `NumberedFile`, `LanguageConnection::walk`/`project`/`name`/`build`), the author library (the 14 concepts) and the section 4b re-exports. Every name a language must build stays public, as the owner asked (28 Nov). FACTORIES: `outbound::language::factory::linked`, `link`, `NumberedWalk`. Private: `file_source` only. **The dictionary in `FactSource::fill` is not injected.** The `&mut Dictionary` it takes is the worker's layer (from `FrozenDictionary::layer`, in execute's `ScanScratch`). The run's operators intern into that same layer between two fills of one visit, so a fact source holding it for the visit would lock it from the run. It is not long-lived, so by PATTERN.md section 7 it stays in the worker's scratch and is lent per call. The same holds for `render`, `Fillers::<relation>` and `FillItem::fill`. Promises unchanged.
+**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 627 before, 626 after (586 USE CASES, 21 PORTS, 19 FACTORIES). 1 lines are listed private, each with its reason. PORTS: `LanguagePort` stays here, because project, describe, lint and validate use it (several unrelated crates). [changed: REVIEW 29 Nov: A1/A3: the listing now has `LanguagePort` and its answers under PORTS, where this paragraph put it (it sat under USE CASES); its users are project, lint, validate and the two edges, describe being dropped; counts after the review: 562 USE CASES, 38 PORTS, 82 FACTORIES, 1 listed private] Also PORTS are the traits the nine languages implement (`FillItem`, `KeyedFillItem`, `ManifestItem`, `declared::Manifest`, `ExpectedRow`) and the conformance kit. USE CASES: the walk and project use cases, the engine-facing calls execute and project make (`WalkEngine`, `ProjectEngine`, `NumberedReader`, `NumberedFile`, `LanguageConnection::walk`/`project`/`name`/`build`), the author library (the 14 concepts) and the section 4b re-exports. Every name a language must build stays public, as the owner asked (28 Nov). FACTORIES: `outbound::language::factory::linked`, `link`, `NumberedWalk`. [changed: REVIEW 29 Nov: D3, A4: `link` is `LanguageConnection::new`; the 15 unit services (`ConnectionService` and the author library's 14) and their `Clone`, `Copy`, `Default`, as relations' unit services] Private: `file_source` only. **The dictionary in `FactSource::fill` is not injected.** The `&mut Dictionary` it takes is the worker's layer (from `FrozenDictionary::layer`, in execute's `ScanScratch`). The run's operators intern into that same layer between two fills of one visit, so a fact source holding it for the visit would lock it from the run. It is not long-lived, so by PATTERN.md section 7 it stays in the worker's scratch and is lent per call. The same holds for `render`, `Fillers::<relation>` and `FillItem::fill`. Promises unchanged.
 
 ### 5L. Leaks (LEAK 29 Nov, bead ryo-fmx3.1.13.23.4.134; leaks.md)
 
@@ -593,7 +595,7 @@ Owner, 29 Nov: "we need to prove the data flow before we commit." `checks/datafl
 | a parser failure is answered `Library`, not `Unsupported` | — | **MISSING** (the bug at `numbered.rs:141`) |
 | a fill under `Demand::Columns` writes only those columns; under `Exists` at most one row | — | **MISSING** (new with decision 4) |
 | ADV: a fill allocates no column in steady state (the restored allocation test, run on two files: the second fill's columns come from the sink's pool) | — | **MISSING** (guards rows 25 and 37 against the by-value `TableFill::column`) |
-| ADV: `fixed(&FixedIds, w)` is the id `intern` gives the same name, in every worker, for two languages linked together | — | **MISSING** (replaces the place + 1 doctest at facts/service.rs:96-108) |
+| ADV: `fixed(&FixedIds, w)` is the id `intern` gives the same name, in every worker, for two languages linked together | — | **MISSING** (replaces the place + 1 doctest at facts/service.rs:96-108) [changed: REVIEW 29 Nov: F1 (M13): now `a_fixed_word_is_its_place_in_each_languages_own_words`: the tip's doctest restated on each reader's `fact_words` (tests.tsv)] |
 | the growth harness runs for all nine languages | — | not checked (section 11) |
 
 ## 7. Perf gains it carries
@@ -605,10 +607,10 @@ and are listed because the brief asks for every row naming language):
 | 4 | project environment only for languages that use it (+25% CPU, +70 MiB without) | `WalkEngine::uses_project()`, declared once at link time, read before any file; the duplicate on `FileRelations` goes |
 | 5 | one numbered column visit for all nine (Go 15.78 -> 14.40, hono 1.38 -> 1.29) | `NumberedReader::visit` once per file, one hand-off shape for all nine; columns cross through `TableFill::column`, never a row writer across the boundary. ADV: the per-row `dyn` inside the nine (their helpers' `&mut dyn Rows`) stays until the languages sheet makes them generic |
 | 12 | fill on first use (not measured) | `NumberedFile.facts: &mut dyn FactSource` lent for the whole visit; `fill` called per relation when a step first reads it, at most once per relation per file (ADV: stated); `fills_are_complete` kept |
-| 24 | one provider call per file (dagster 13.18 -> 12.33) | one `visit` per file; every relation filled from the same lent view (`Fillers::File`). ADV: AT RISK as drafted: by-value columns with no pooled buffer allocate per column per fill where today's `spare` buffers allocate nothing (5d); kept only with the sink's pooled column (Needs other sheets: domain/table) |
+| 24 | one provider call per file (dagster 13.18 -> 12.33) | one `visit` per file; every relation filled from the same lent view (`Fillers::File`). [changed: REVIEW 29 Nov: F1: kept by `TableFill::take` and `column` (table S1, settled; 5s): the fill takes each column from the store's spare, so the AT RISK note below is closed] ADV: AT RISK as drafted: by-value columns with no pooled buffer allocate per column per fill where today's `spare` buffers allocate nothing (5d); kept only with the sink's pooled column (Needs other sheets: domain/table) |
 | 31 | binding rules and import sorting read provider facts (nine rules 1.82 -> 0.87 s) | `Fillers` has one function per `Filled` relation of the catalog, generated (`each_relation!`): a fact the language holds is a relation it fills; nothing language-specific in the contract |
 | 33 | child ids placed by parent; model and fact columns deferred (first half 1.83 -> 0.70) | `walk` writes the tree in one pass through `TreeWrite` (`enter_node`/`token`/`leave_node`); fact and model columns are built only inside a fill (the per-file view's model "built on first need") |
-| 39 | native reads as columns; text cells to symbol ids through a word cache (Django 16.29 -> 13.93) | whole columns, one `TableFill::column` call each; texts interned into the run's one `Dictionary` layer (symbols decision 3), which removes the per-file translation the cache exists for. ADV: true only because `NumberedFile.fact_words` (a layer the reader cleared per file) is gone and fixed names are run ids (`FixedIds`); as first drafted the translation stayed. Not measured: interning into the worker's whole layer instead of a small per-file one may cost more per lookup MOOT 29 Nov: mechanisms.md M13 reverted the one-dictionary interning: the language keeps its per-file `FileWords` and the store's lent-column read translates through the word cache, as `fact_view` does [changed: MOOT 29 Nov] |
+| 39 | native reads as columns; text cells to symbol ids through a word cache (Django 16.29 -> 13.93) | whole columns, one `TableFill::column` call each; texts interned into the run's one `Dictionary` layer (symbols decision 3), which removes the per-file translation the cache exists for. ADV: true only because `NumberedFile.fact_words` (a layer the reader cleared per file) is gone and fixed names are run ids (`FixedIds`); as first drafted the translation stayed. Not measured: interning into the worker's whole layer instead of a small per-file one may cost more per lookup MOOT 29 Nov: mechanisms.md M13 reverted the one-dictionary interning: the language keeps its per-file `FileWords` and the store's lent-column read translates through the word cache, as `fact_view` does [changed: MOOT 29 Nov] [changed: REVIEW 29 Nov: F1: the listing item that keeps it is `NumberedFile.fact_words` (the reader's per-file words, cleared per file) with `Connection::fixed` as place + 1 in them; `FixedIds` went with decision 3 (A)] |
 | 44 | facts as columns; one parse per file (Django 32.46 -> 28.08) | one `visit` per file holds the parse; `fill` writes columns |
 | 45 | 21 rules as per-candidate checks (19.93 -> 15.00) | nothing here forces a whole-file form; the contract is neutral to rule text |
 
@@ -642,7 +644,7 @@ CROSSED: per file
   the `node_table` readers handing out `&[u16]`. Kept and logical: `Relation`,
   `Column`, `CellWord`, `ryo_tree::FileTree` as an opaque type.
 - **How often it is crossed.** Per request: the metadata (`recognizes`, `skips`, `vocabulary`, `coverage`, ...),
-  once at load; `fixed_ids` once per language per run (ADV). Per worker: `open`. **Per file: `NumberedReader::visit`,
+  once at load. Per worker: `open` (REVIEW 29 Nov: F1, M13: `fixed_ids` gone; `open` makes the reader's per-file words over the language's base). **Per file: `NumberedReader::visit`,
   one `dyn` call** (and its callback); per relation within a file (a set): `FactSource::fill`, one `dyn` call, and per
   column one `TableFill::column` call plus, once the table sheet adds it, one call for the pooled buffer (ADV). Per
   row: nothing crosses; rows are written inside the language through a generic writer (inside the nine, once their
@@ -655,7 +657,7 @@ CROSSED: per file
 - **Default methods.** The rule at tip line 42 forbids them in this crate; the tip has at least 13 in the traits a
   language implements or the engine reads. The draft has none.
 - **Tastemaker entries the draft changes** (new versions, never edits): the languages' allowlist (line 22) names this
-  crate instead of the SDK; this crate's allowlists (29-30) add table, symbols, operators, store; `collection-members`
+  crate instead of the SDK; this crate's allowlists (29-30) add table, tree, symbols, operators (REVIEW 29 Nov: was "table, symbols, operators, store"; the store is not imported, tm-entries.md line 115); `collection-members`
   (59) names `FillItem` for the relations collection and `ManifestItem` for manifests and links instead of `ReadItem`;
   the ui-case count (80) holds at the number section 6 restores; `crate-language` (120) and `nu-hex-language` (181)
   carried.
@@ -747,6 +749,16 @@ we get with (a): one per-file entry for the engine and the kit alike. **My pick:
    file; `Repository { Disk, Given }`; `ManifestFile { path, text }`; `ObservedEntries(Arc<[EntryObservation]>)`.**
    Accepted 29 Nov (owner: sure.): as recommended (api.txt), and `ProjectRequest` gets the tip's fields too, made once per request by the linked adapter.
 
+11. **The conformance kit's public items (REVIEW 29 Nov: A7).** Example: `pub mod ryo_language::contract` is one listing line, but under
+   `--features fixtures` the kit is about 60 public items the nine languages write (`Fixtures { kinds, relations, manifests, semantic,
+   shape: Option<Shape>, oracle: Option<Oracle>, unfilled }`, `node(place: u32)`, `name(&'static str)`, `span((u32, u32), (u32, u32))`,
+   `want_flag(bool)`, `LibraryWalk = fn(&str) -> Walked`, `Collect { words: Vec<u64>, .. }`, the 80 `<Relation>ExpectedRow` types). So
+   the DONE WHEN listing check cannot pass, and listing them as they are breaks B1/B2 (check-plain has no fixtures exception, while
+   Tastemaker's no-bare rules exempt `fixtures` paths). Options: (a) list the kit as the tip has it, behind `fixtures`, and give
+   check-plain the exception Tastemaker already has; (b) name every primitive and `Option` of the kit (about 25 types renamed across
+   the nine languages' fixtures). **Recommend (a)**: the kit is test-only and Tastemaker already draws that line; the kit's lines (the
+   tip's sdk `languages/contract.rs` names, one per line) are then added to api.txt before the build, not left to the builder.
+
 ## 11. Not checked
 - `kind_names` (from `ParseUseCase`) equal to `Fillers::vocabulary().kinds` in all nine languages: assumed from go's
   code (both from `kinds()`), not compared. Same for `stable_fields` against `vocabulary().fields` (rust and
@@ -758,7 +770,7 @@ we get with (a): one per-file entry for the engine and the kit alike. **My pick:
 - ADV: the 136 absent first names were matched by name only; owner renames (`CatalogRelation`, `Span`, `FieldId`,
   `Bits`, the SDK's aliases) are listed in api.txt 4b, and the 80-relation family is taken to cover the relation, row
   and column names. Paths inside tests, fixtures and benches were counted with the rest. FACT 29 Nov: matched set-wise against the code: every `ryo::languages` name the nine languages use is on this listing, its family line (api.txt:361) or domain/tree (languages sheet section 11), so no used name is absent; names no language uses need no line. [changed: FACT 29 Nov: was "matched by name only"]
-- ADV: `fixed_ids` assumes symbols decision 3 (A); who calls it at load (application/execute) is that sheet's line.
+- ADV: `fixed_ids` assumes symbols decision 3 (A); who calls it at load (application/execute) is that sheet's line. [changed: REVIEW 29 Nov: F1: moot: `fixed_ids` goes with M13]
 - The store listing gives `FileTreeWriter::finished`; the table listing's `TreeWrite` has no such call. The walk here
   calls the store's concrete method, so it holds either way; not compiled.
 - The cost of one copy per column in `TableFill::column` against today's lent `FilledColumns` buffers (the executor

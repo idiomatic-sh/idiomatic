@@ -7,7 +7,8 @@ once; the caller decides how jobs are cut (by file, by shard); each worker keeps
 (the one-thread adapter was deleted on the perf branch). Nothing calls `run` in production any more: the proof of
 concept spreads its four kinds of jobs with rayon directly (`executor/check_session/jobs.rs`), and the SDK uses only
 a tip-only `on_owner` method to pin its thread-local session to one thread. The new crate puts every job set back
-through the port.
+through the port, and keeps `on_owner` for that session (build 139's mechanism, kept).
+[changed: REVIEW 29 Nov: J3: the page now matches api.txt: two use cases, `on_owner` kept, `spread` answers its CPU]
 
 ## The public API
 
@@ -19,7 +20,19 @@ Three kinds, shown apart (bead ryo-fmx3.1.13.23.4.115, owner 28 Nov: "the ONLY c
 ### USE CASES
 
 ```rust
-// none
+// Once per set of jobs: run them through the scheduler, answers in job order. Built once at the edge with the
+// scheduler and the started worker count; hands `run` min(workers, jobs) closures. Lint holds it.
+pub trait SpreadUseCase: Send + Sync {
+    fn spread<J: Send, T: Send>(&self, jobs: Vec<J>, work: impl Fn(J) -> T + Sync)
+        -> Result<Spread<T>, SchedulerError>;
+}
+pub struct Spread<T> { pub values: Vec<T>, pub child_cpu: ChildCpu }  // child_cpu: CPU of jobs off the calling thread
+pub struct ChildCpu(pub f64);                                        // seconds; printed as `worker_cpu`
+// Once per run, at the edge: how many workers to start from what was asked (0 = as many as the machine has).
+pub trait WorkersToStartUseCase: Send + Sync {
+    fn workers_to_start(&self, asked: WorkersAsked) -> WorkerCount;
+}
+pub struct WorkersAsked(pub usize);
 ```
 
 ### PORTS
@@ -30,27 +43,29 @@ pub trait SchedulerPort: Send + Sync + Debug {
     /// Once per set of jobs (a phase of a run): each worker closure is called once per job, on one thread.
     fn run(&self, workers: &mut [Box<dyn FnMut(JobNumber) + Send + '_>], count: JobCount)
         -> Result<(), SchedulerError>;
+    /// Once per lint call: runs `job` on the pool's owner thread (thread 0), the same thread every time, so lint
+    /// reaches its thread-local session. No default body: every adapter and fake answers it.
+    fn on_owner(&self, job: &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError>;
 }
-/// Lets the SDK hold one `Arc<dyn SchedulerPort>` and still pass it where a `SchedulerPort` is wanted.
-/// Once per set: the ordered collect every caller writes today. Answers come back in job order.
-pub fn spread<J: Send, T: Send>(scheduler: &(impl SchedulerPort + ?Sized), workers: WorkerCount,
-                                jobs: Vec<J>, work: impl Fn(J) -> T + Sync) -> Result<Vec<T>, SchedulerError>;
 // The values in those calls.
-pub struct JobCount(pub u32);  pub struct JobNumber(pub u32);
-pub struct WorkerCount(pub u32);  pub struct WorkersAsked(pub usize);
+pub struct JobCount(pub u32);  pub struct JobNumber(pub u32);  pub struct WorkerCount(pub u32);
 pub enum SchedulerError { Unavailable { reason: SchedulerFailure }, NoWorkers }
+pub struct SchedulerFailure(pub Box<str>);
 ```
 
 ### FACTORIES (not a contract)
 
 ```rust
-/// Once per run, at the edge: how many workers to start from what was asked and what the machine has.
-pub fn workers_to_start(asked: WorkersAsked, machine: WorkerCount) -> WorkerCount;
+// Once per run, at the edge: the two use cases.
+SpreadUseCaseImpl::new(scheduler: Arc<dyn SchedulerPort>, workers: WorkerCount) -> Self;
+WorkersToStartUseCaseImpl::new(machine: WorkerCount) -> Self;   // the edge reads the machine; the crate does no I/O
 /// Once per run, at the edge: build the scheduler.
 // The factories, at ryo_scheduler::outbound::scheduler::factory, one per adapter directory (TM 28 Nov).
 pub fn rayon(workers: WorkerCount) -> impl SchedulerPort;
 pub fn rayon_over<P: AsRef<rayon::ThreadPool> + Send + Sync + 'static>(pool: P) -> impl SchedulerPort;
 pub fn sequential() -> impl SchedulerPort;
+// Behind the `fixtures` feature, for other crates' tests: SchedulerFake { outcome: FakeOutcome { Runs, Fails } },
+// CountingSchedulerFake { blocks } (heap blocks per job).
 ```
 
 Jobs are boxed closures (`dyn`) so the SDK can keep one scheduler without a type parameter; that costs one indirect
@@ -65,15 +80,17 @@ call per job (per file at most), and routing the proof of concept through the po
 4. **Calling `run` from inside a job of another `run` finishes**: every job runs once, with no deadlock.
 5. **The port takes no settings.** The worker count goes to the factory once; no call asks or tells it.
 6. **One place spreads jobs.** No other engine crate reaches rayon to run work in parallel.
+7. **`on_owner` always lands on one thread**: every call on one scheduler runs on the pool's thread 0, and a `run`
+   from inside it finishes.
 
 ## How it's enforced
 
 | Check | What it catches | When |
 |---|---|---|
-| Rust compiler and `Cargo.toml` | `scheduler` depends on no Ryo crate; outside crates only `rayon` and `thiserror` (and `dhat` for the test fakes). Any other import fails to build. `Send`/`Sync` on the port and jobs are checked too. Proposed: `rayon` in no other engine crate's manifest, so nothing else can spread jobs. | every build |
+| Rust compiler and `Cargo.toml` | `scheduler` depends on no Ryo crate; outside crates only `rayon` and `thiserror` (and `dhat` for the test fakes). Any other import fails to build. `Send`/`Sync` on the port and jobs are checked too. Proposed: `rayon` in no other engine crate's manifest, so nothing else can spread jobs. `spread`'s clock adds `cpu-time`. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
-| Tastemaker rules | `crate-scheduler` and `nu-hex-scheduler` (both new); `port-takes-no-settings` with its scenario `scheduler-tells-its-worker-count`. | pre-commit and CI |
-| Contract tests in the crate | The contract (every job once, never more at once than workers) against both adapters, plus new rows: a nested `run` at 1, 2 and 10 workers, a worker stays on one thread, and the `Arc` form runs every job once. Adapter and fake tests (7 functions, 9 cases), 2 `spread` tests (job order, empty set), 3 `workers_to_start` cases. | `cargo test` |
+| Tastemaker rules | `crate-scheduler` and `nu-hex-scheduler` (both new); `port-takes-no-settings` with its scenario `scheduler-tells-its-worker-count`; drafted: `one-place-spreads-jobs` (only an adapter names rayon) and this crate's `fixtures` under `test-only-features`. | pre-commit and CI |
+| Contract tests in the crate | The contract (every job once, never more at once than workers) against both adapters, plus new rows: a `run` from inside `on_owner` at 1, 2 and 10 workers, `on_owner` on one thread every call, a worker stays on one thread, closures dropped on the caller's thread, and the shared `Arc<dyn>` form runs every job once. Adapter and fake tests, `spread` tests (job order, empty set, active count, refusal, allocations, off-thread CPU), 3 `workers_to_start` cases. | `cargo test` |
 | The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md); instructions in this crate no more than 0.2% worse. The core scheduler bench builds again. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
@@ -85,9 +102,11 @@ call per job (per file at most), and routing the proof of concept through the po
 2. The same 20-line "run these jobs, collect answers in order" helper is written three times today. Should it live
    here, public, as `spread`? **Yes**: one definition, and any change to how jobs are handed out lands in this crate.
    Accepted 29 Nov (owner: accept all picks for now): the "run these jobs, collect answers in order" helper lives here, public, as `spread`.
+   [changed: REVIEW 29 Nov: A2, C1: the pick stands; `spread` is the method of the use case `SpreadUseCase`, the scheduler and the worker count given once at `new`]
 3. Pool sizing (`workers_to_start`) sits in `values`, which is being dissolved, with three types for one worker
    count. **Move it here and fold the three into `WorkerCount`.**
    Accepted 29 Nov (owner: accept all picks for now): `workers_to_start` moves here, and the three worker-count types fold into `WorkerCount`.
+   [changed: REVIEW 29 Nov: A2, A6: the pick stands; `workers_to_start` is the method of the use case `WorkersToStartUseCase`, the machine's count given at `new`]
 4. Keep jobs as boxed closures, or make `run` generic for zero indirect calls? A generic `run` stops the SDK holding
    one scheduler without a type parameter. **Keep the boxed closures**; the cost measured within noise.
    Accepted 29 Nov (owner: accept all picks for now): jobs stay boxed closures.
@@ -103,5 +122,6 @@ call per job (per file at most), and routing the proof of concept through the po
    **Hold it as `Arc<dyn SchedulerPort>`** (one indirect call per set) rather than making the rayon adapter's type public;
    TM 28 Nov: the blanket `Arc<P>` impl goes (`no-sync-in-public-api`), a holder passes `&*pool` (`spread` takes `?Sized`).
    Accepted 29 Nov (owner: accept all picks for now): the SDK holds the scheduler as `Arc<dyn SchedulerPort>`; no blanket `Arc<P>` impl, a holder passes `&*pool`.
+   [changed: REVIEW 29 Nov: C1: `SpreadUseCaseImpl::new` takes the `Arc<dyn SchedulerPort>`, so nobody passes `&*pool` per call]
 
-**Full detail for a builder:** `sheet.md` (417 lines) and `api.txt` (73 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` (494 lines) and `api.txt` (156 lines). You don't need them to decide.

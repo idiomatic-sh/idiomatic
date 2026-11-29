@@ -27,7 +27,7 @@ pub trait CacheUseCase: Send + Sync {
     /// Once per lint call, at the end: write it all, atomically, on disk before it returns; unchanged writes nothing.
     fn keep(&self, kept: &Kept) -> Result<(), CacheError>;
 }
-impl<C: CacheUseCase + ?Sized> CacheUseCase for Box<C> { .. }   // so the SDK can pick a store at run time
+impl<C: CacheUseCase + ?Sized> CacheUseCase for Box<C> { .. }   // one value for an edge that picks a store at run time (lint wraps either)
 impl Kept {
     /// Once per request: did the last run keep this request's scope?
     pub fn find(&self, key: &KeptKey) -> ScopeLookup<'_>;
@@ -45,8 +45,9 @@ impl RecordWriter { pub fn new() -> Self; pub fn number(&mut self, n: RecordNumb
                     pub fn record(self) -> KeptRecord; }
 impl<'r> RecordReader<'r> { pub fn new(record: &'r KeptRecord) -> Self;
                             pub fn number(&mut self) -> Result<RecordNumber, RecordTruncated>;
-                            pub fn bytes(&mut self) -> Result<&'r [u8], RecordTruncated>; }
-pub enum CacheError { Unreadable { .. }, Unwritable { .. } }
+                            pub fn bytes(&mut self) -> Result<RecordBytes<'r>, RecordTruncated>; }   // REVIEW 29 Nov: J3, was &'r [u8]
+pub enum CacheError { Unreadable { .. }, Unwritable { .. } }      // each names the CacheDirectory and a CacheFailure
+// The case table every store runs sits beside the trait (src/inbound/use_cases/cache/fixtures/contract.rs). REVIEW 29 Nov: A2
 ```
 
 ### PORTS
@@ -80,7 +81,7 @@ pub fn discard() -> impl CacheUseCase;
 | Rust compiler and `Cargo.toml` | `cache` depends on no Ryo crate and one outside crate (`blake3`); any other import fails to build. Thread-safety (`Send`/`Sync`) is checked too. | every build |
 | The listing check | The built crate's generated public API must equal `api.txt` line for line. A new public item or a changed signature fails. | every gate |
 | Tastemaker rules | `crate-cache` and `nu-hex-cache` (inside: `inbound` → `application` → `domain`/`outbound`, never back); `one-cache-one-engine` and `digest-not-stamp-alone`. | pre-commit and CI |
-| Contract tests in the crate | One case table run against `file`, `memory` and `discard`: 4 carried from main, 1 from the perf branch (a damaged store reads empty), 8 new (another build reads empty, the scope limit drops the oldest, `discard` reads empty, key field boundaries, a truncated record, an atomic keep, an unchanged keep writes nothing, the `Box` form passes all). The SDK's 11 end-to-end cache tests stay. | the crate's tests |
+| Contract tests in the crate | One case table run against `file`, `memory` and `discard`: 4 carried from main, 2 from the perf branch (a damaged store reads empty; a kept record reads back byte for byte), 8 new (another build reads empty, the scope limit drops the oldest, `discard` reads empty, key field boundaries, a truncated record, an atomic keep, an unchanged keep writes nothing, the `Box` form passes all). The SDK's 11 end-to-end cache tests stay. | the crate's tests |
 | The gate against build 139 | Same findings on all twelve workloads; no speed, memory or start-up figure worse than build 139 beyond its measured noise floor (gate-outcome.md); the warm and one-edit runs measured. | once, at the end of the build |
 
 ## Your decisions (my pick in bold)
@@ -105,6 +106,22 @@ pub fn discard() -> impl CacheUseCase;
 6. The warm and one-edit runs on the small store plus decision 3. Measured at the gate: **Django warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md) beyond their measured noise floor, build 139 re-measured in the same window (gate-outcome.md)** (STUB 28 Nov: the gate compares with build 139's own cells; 32 ms and 177 ms are the stage-3 bars).
 7. Ten tests of the store this sheet drops. **They go with it.**
    Accepted 29 Nov (owner: sure.): they go with it.
+   REVIEW 29 Nov: an eleventh joins them, the old store's stamp test (both of a file's times before the run started): it was
+   pointed at a stamp rule no work order carries, since the small store hashes every file and keeps no stamp.
+
+### Open (REVIEW 29 Nov, bead ryo-fmx3.1.13.23.4.154)
+
+8. Where are the cache's three calls (keeps, read, keep) declared? Today the cache offers them as a use case and `lint`
+   declares the same three again with an adapter in between; inside the cache that makes its stores implement an
+   inbound trait, which the hex layering forbids, and the use case has no body, test or scenario of its own. Options: the
+   cache declares one port and `lint` uses it directly (as the scheduler does); or keep the use case and add a third
+   copy of the trait to satisfy the layers; or a rule exception. **The cache declares the port, `lint` uses it** (one
+   trait in place of two, no forwarding adapter; changes lint, the SDK, the command line and the probe; corpus has the
+   same shape).
+9. The key maker and the record writer and reader are public because `lint` needs them to make keys and write
+   records, but no use-case call names them, and the checklist (A2) allows only what the calls reach. **Count the one
+   builder and reader of a reachable type as reachable, and keep them public** (otherwise `lint` hashes and frames on
+   its own: the frame defined twice).
 
 ## Callers to update
 
@@ -112,4 +129,4 @@ Applied 28 Nov (reconcile). lint step 2: `Kept::find` -> `ScopeLookup::{Found, M
 
 Applied 28 Nov (domain reconcile): no rename reaches it; `src/domain/records/` is a concept with interface `Records` (nu-hex 0.4.0).
 
-**Full detail for a builder:** `sheet.md` (555 lines) and `api.txt` (111 lines). You don't need them to decide.
+**Full detail for a builder:** `sheet.md` (634 lines) and `api.txt` (131 lines, 50 of them public). You don't need them to decide. [changed: REVIEW 29 Nov: J3: was 555 and 111]

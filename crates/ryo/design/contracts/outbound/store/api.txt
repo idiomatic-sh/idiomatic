@@ -3,22 +3,28 @@
 # The drafted public interface of outbound/store, one public item per line, sorted within each group.
 # Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
 # The quotes behind every tag are in sheet.md, sections 2, 3 and 5, each with @<rev>:<path>:<line>.
-# Owns the tables during a run: their layout and their memory. It implements the traits of domain/table and adds
+# Owns the run's tables in memory. [changed: REVIEW 29 Nov: H1: was "the tables during a run: their layout and their memory"; one
+# thing: the layout and the pool are one concern because the pool is a pool of columns] It implements the traits of domain/table and adds
 # no trait of its own. Every trait, method signature and type in a signature below is the table listing's
 # (`ryo_table::*`) and is not redefined here; this listing names only the store's concrete types and its one
 # constructor. Associated types are given on the `impl` line (Table = WorkerTable, ...) so that no type name of the
 # table listing is defined twice.
-# No layout word appears in any signature: `Vec<Vec<u64>>`, `cols`, `Rc`, slices of words, pools and size classes are
-# absent on purpose (sheet section 9).
+# No layout word of the store's own appears in any signature: `Vec<Vec<u64>>`, `cols`, `Rc`, pools and size classes are
+# absent on purpose (sheet section 9). [changed: REVIEW 29 Nov: B5: was "slices of words ... absent", which is not so: the
+# slices and lists of `CellWord`/`RowNumber` below are the table listing's trait signatures, repeated because the store implements
+# them (`TableWrite::row`/`column`/`gather`, `TableRead::matching`, `TableFill::take`/`column`, `Tables::renumber`, `population`).
+# `renumber`'s two bare `&[CellWord]` maps (file cells, symbol cells) are a layout word: review.md "Needs other crates" asks table
+# for named map types; the store's lines follow the table listing when it changes]
 # Auto traits (not listed by the generator; held by compile-time assertions, sheet section 6): `Stores` is Send + Sync;
 # Store, WorkerTable,
 # WorkerReader, WorkerColumn, WorkerWriter and PreparedShape are NOT Send: a table is made,
 # read and released on the worker that made it, and a Store restores its share on the thread that set it (the tip's
 # thread-local pools, finish.rs:155-207). A caller bound `S: Tables + Send` refuses this store (ADV 28 Nov, S4).
 # SYS 28 Nov: `PackedTable` is Send + Sync (the one form that crosses the scheduler, table S3).
-# STATUS: UNPROVEN until domain/table/spike.md records a pass (<= +0.2% instructions; variant B failed, variant C not
-# run); revised after review.md (28 Nov); not agreed by the owner. Imports `scheduler` (outbound to outbound): review
-# B10, sheet decision 6.
+# STATUS: revised after review.md (28 Nov); every pick accepted 29 Nov (owner: "Accept all picks for now is good"). [changed:
+# REVIEW 29 Nov: J3, D5: was "UNPROVEN until domain/table/spike.md records a pass (variant C not run) ... Imports `scheduler`
+# (outbound to outbound): review B10, sheet decision 6"; variant C ran (-0.068% fastapi, -0.294% dagster instructions against
+# build 139, spike-c.md:35-36; mechanisms.md M25 KEEP) and IMPORTS is `table` alone since DI 28 Nov (decision 6 no longer asked)]
 # Adversarial review (28 Nov): the impl lines restated against the revised table listing (prepare, read on the table,
 # write with room, distinct, Clone, Copy readers, D1/D2 unconditional), the share taken per job from the active workers,
 # changed lines say "ADV" (adversarial-review.md).
@@ -27,7 +33,7 @@
 # System review (28 Nov): `take` and `PackedTable` with `pack`/`lend` implement the table listing's S1 and S3; lines say "SYS 28 Nov".
 # Made 28 Nov (owner: make it now; store decision 1, table decision 5, system review O1): the store holds no tree. The tree
 # section that was here (`FileTree`, `FileTreeWriter`, `KindSet`, 52 lines) is on domain/tree/api.txt, defined there only;
-# the store implements no tree trait. IMPORTS is `table, scheduler`: relations was imported only for the tree's words.
+# the store implements no tree trait. IMPORTS is `table` (DI 28 Nov; was `table, scheduler`): relations was imported only for the tree's words.
 # NOCOPY 28 Nov (bead ryo-fmx3.1.13.23.4.116): no `column_into` (left the table listing); one cargo feature, `crossings`, off by default and
 # never in a release build, counts each crossing of the table contract per reader kind (sheet section 6, the table spike C's counters);
 # it adds no public item: it counts into the table fixtures' `Crossings` (`crossings = ["idiomatic-sh-ryo-table/fixtures"]`), read by the store's own tests.
@@ -41,13 +47,17 @@
 # the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
 # implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
 # under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
+# Errors: none of its own. A shape the store cannot honour is refused at prep by the table listing's `Shape::column_number`;
+# nothing in the store fails per cell or per row. Running out of memory is the allocator's abort, as today.
+# Crate-internal (never public, on main nor here): main's `pub(crate) trait KeptRoom` (operators kept_room/types.rs:14, `kept`: the
+# room a worker's buffer keeps past a file) and `pub(crate) trait Poolable` (types.rs:79, `fits`, `held`, `emptied`), restated over the
+# tip's size-class pool (sheet 5t). [changed: REVIEW 29 Nov: A1: these lines sat under FACTORIES with a dangling fragment; moved here]
 
 # USE CASES
 # none: this crate offers no use case of its own
 
 # PORTS
 pub struct ryo_store::Stores  [changed: main's `FactsPort: Send + Sync` (execution_runtime outbound/facts/interface.rs:12), the one value an edge builds and every worker opens its handle from, made concrete; at the tip nothing: the share is set inside the executor's file job (check_session/worker.rs:194). Send + Sync]
-pub fn ryo_store::Stores::new() -> ryo_store::Stores  [changed: ADV 28 Nov: main's `facts::factory::memory() -> impl FactsPort`; takes nothing, since the count the share divides by is the active workers of each job, not the run's (S3)]
 impl ryo_table::StoreFactory for ryo_store::Stores  [new: DI 28 Nov (bead .114, PATTERN.md rule 3): the edge hands `Stores` to each service that opens per-worker stores (execute's scan, project's cross-file), at `new`]
 pub type ryo_store::Stores::Store = ryo_store::Store  [new: DI 28 Nov (bead .114, PATTERN.md rule 3): the factory's store]
 pub fn ryo_store::Stores::worker(&self, ryo_table::WorkerShare) -> ryo_store::Store  [changed: DI 28 Nov (bead .114, PATTERN.md rule 3): the table's `StoreFactory::worker`, the store's one implementation of it; the share is the table's `WorkerShare` (the job's active workers), so the store no longer names the scheduler (IMPORTS: table); was `pub fn ryo_store::Stores::worker(&self, ryo_scheduler::WorkerCount) -> ryo_store::Store`; before: changed: ADV 28 Nov: main's `FactsPort::worker(&self) -> Result<Box<dyn FactsWorker>, FactsError>` (no `Box<dyn>`, no error: the memory store cannot fail to open) and the tip's `PoolBudget::for_workers(shards.len())`, called in each job with the workers active in it (`count.min(jobs.len())`, worker.rs:127, :194), so a request with fewer files than workers keeps the larger share (perf row 54); called on the job's own thread; two stores opened on one thread nest LIFO, as `PoolBudget` does; moves onto the table listing if decision 4 (g) is taken]
@@ -113,13 +123,7 @@ pub fn ryo_store::WorkerWriter::column(&mut self, Vec<ryo_table::CellWord>)  [ch
 pub fn ryo_store::WorkerWriter::take(&mut self) -> Vec<ryo_table::CellWord>  [changed: SYS 28 Nov: the table listing's `TableFill::take` (system review S1): the next column of this `PreparedShape`'s spare, cleared, room kept; the tip's `Packet::spare` per relation (packet.rs:157, :231), kept across a worker's files; an undemanded column is never taken, so it stays empty; the row count is a demanded column's]
 
 # FACTORIES (not a contract)
-# none: an edge builds nothing here
-
-# None of its own. A shape the store cannot honour is the table listing's `TableError` at `write`; nothing in the
-# store fails per cell or per row. Running out of memory is the allocator's abort, as today.
-# (`WorkerColumn`, `WorkerReader::column`, `PreparedShape`, `Store::prepare`, `write(&PreparedShape, RowCount)`).
-# pub(crate) trait Poolable  [main: operators kept_room/types.rs:79, `fits`, `held`, `emptied`; restated over the tip's size-class pool]
-# pub(crate) trait KeptRoom  [main: operators kept_room/types.rs:14, `kept`; the room a worker's buffer keeps past a file]
+pub fn ryo_store::Stores::new() -> ryo_store::Stores  [changed: REVIEW 29 Nov: A1, A6: moved here from PORTS: the one factory of this adapter, called once per run by the two edges alone (SDK `Linter::new`, the command line; dataflow.md rows 6-7), which inject it at the scan's and the cross-file's `new`; sheet 5j already named it the factory]  [changed: ADV 28 Nov: main's `facts::factory::memory() -> impl FactsPort`; takes nothing, since the count the share divides by is the active workers of each job, not the run's (S3)]
 
 # NO LONGER PUBLIC
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
