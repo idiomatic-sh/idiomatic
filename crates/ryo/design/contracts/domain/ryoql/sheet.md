@@ -79,9 +79,9 @@ seven variants),
 `DescribeReport`, `DescribeError`, `Relations`, `CatalogError`, `SyntaxError`, three `*UseCaseImpl` with their `new`,
 and the two factories
 `pub fn winnow() -> impl crate::outbound::syntax::interface::SyntaxPort {  @f4ae3bd802:crates/ryo/crates/query_language/src/outbound/syntax/factory.rs:8`
-and `pub fn language() -> impl
-crate::outbound::catalog::interface::CatalogPort {  @f4ae3bd802:crates/ryo/crates/query_language/src/outbound/catalog/factory.rs:8`. Plus 24 items behind the `fixtures`
-feature (test support, "not a public API" by its Cargo comment).
+and
+`pub fn language() -> impl crate::outbound::catalog::interface::CatalogPort {  @f4ae3bd802:crates/ryo/crates/query_language/src/outbound/catalog/factory.rs:8`.
+Plus 24 items behind the `fixtures` feature (test support, "not a public API" by its Cargo comment).
 
 **Implementors.** One each: `CompileUseCaseImpl`, `TypecheckUseCaseImpl`, `DescribeUseCaseImpl`, the winnow adapter, the
 catalog adapter (fakes behind `fixtures`). Both checks read the same front: `read_bundle` (or `read_root` when the
@@ -149,8 +149,8 @@ pub trait CatalogPort: Send + Sync {  @2a207464c:crates/ryo/crates/query_languag
 (`read`, `read_bundle`, `read_root`, `grammar`, `relations`, `describe` unchanged from main, at
 `syntax/interface.rs:15,22,41,44`.) Also public:
 `pub enum Checked {  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/types.rs:7`
-and `pub fn refused(mut error:
-TypecheckError) -> ryo_values::domain::program::types::RefusedQuery {  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/service.rs:89`.
+and
+`pub fn refused(mut error: TypecheckError) -> ryo_values::domain::program::types::RefusedQuery {  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/service.rs:89`.
 
 **What each method really does** (this decides the cut):
 
@@ -189,8 +189,8 @@ executor refused:
 `match validate(linked, ValidateRequest { query, hosted, observations: Vec::new() }) {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:200`.
 So the spanned refusal a `lint` user reads comes from the older lowering, via validate.
 
-**The lint path parses and lowers and never runs the checks.** `pub fn parsed(texts: &PackTexts, context: RuleContext)
--> PackPrograms {  @2a207464c:crates/ryo/crates/executor/src/lower.rs:26`
+**The lint path parses and lowers and never runs the checks.**
+`pub fn parsed(texts: &PackTexts, context: RuleContext) -> PackPrograms {  @2a207464c:crates/ryo/crates/executor/src/lower.rs:26`
 calls the factory itself (`let syntax = winnow();  @2a207464c:crates/ryo/crates/executor/src/lower.rs:27`, again
 at `check_session/query.rs:87`) and drops a fragment it cannot read with a print:
 `Err(e) => println!("unread fragment {stem}: {e}"),  @2a207464c:crates/ryo/crates/executor/src/lower.rs:35`.
@@ -735,8 +735,9 @@ CROSSED: per request
   `context: ryo_language::domain::semantics::types::RenderContext,  @2a207464c:crates/ryo/crates/values/src/domain/plans/types.rs:374`):
   `RenderContext` is the render-syntax operator's
   argument and must move to operators. ryoql -> `runs` (`RuleId`) only in keeper and plan_lowering (both leave). plan ->
-  ryoql edges (plan_lowering reads `program`, `query_syntax`, `query_tokens`; `finish_plans` reads `AliasName`: `use
-  crate::domain::query_tokens::types::AliasName;  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs:5`) point the allowed way.
+  ryoql edges (plan_lowering reads `program`, `query_syntax`, `query_tokens`; `finish_plans` reads `AliasName`:
+  `use crate::domain::query_tokens::types::AliasName;  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs:5`)
+  point the allowed way.
   `query_tokens` and `query_bindings` import `plan_parts`, which goes to operators: allowed.
 - Smallest cut that leaves ryoql importing nothing above it: move out `domain/plan_lowering` (2,951),
   `domain/kind_check/service.rs`, `typecheck/keeper.rs`, the two report methods and `UnknownKind`; keep

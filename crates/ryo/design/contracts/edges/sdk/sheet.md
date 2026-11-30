@@ -447,18 +447,18 @@ mechanism.
 2. `kit` = `ryo_measure::InstrumentsOff::new()` in `new`, the caller's `K` in `instrumented`; a clone goes to every
    service's `new`. `stores = ryo_store::Stores::new(ColumnPoolService::new(), kit.clone())`, once (row 54); a clone
    goes to the scan, the original to the cross-file.
-3.  Six private marker types in `src/domain/wiring/types.rs` (Files, below), named by this edge and no library crate
+3. Six private marker types in `src/domain/wiring/types.rs` (Files, below), named by this edge and no library crate
    (PATTERN.md section 7): `SdkSyntax: SyntaxEnv { Operators = OperatorCatalogService }`; `SdkLower: LowerEnv { Compare
    = CompareService, Catalog = CatalogService, Operators = OperatorCatalogService }`; `SdkLoad: LoadEnv { Parse =
-   ParseService<SyntaxService<SdkSyntax>>, Lower = LowerService<SdkLower>, Prepare = PrepareService }`; `SdkCheck:
-   CheckEnv { Syntax = SyntaxService<SdkSyntax>, Catalog = CatalogService }` (for validate, below); `SdkScan: ScanEnv {
+   ParseService<SyntaxService<SdkSyntax>>, Lower = LowerService<SdkLower>, Prepare = PrepareService }`; 
+   `SdkCheck: CheckEnv { Syntax = SyntaxService<SdkSyntax>, Catalog = CatalogService }` (for validate, below); `SdkScan: ScanEnv {
    Stores = ryo_store::Stores, Screen = ScreenUseCaseImpl, Run = RunService }`; `SdkLint: LintEnv { Scan =
    ScanUseCaseImpl<SdkScan>, Receive = ReceiveUseCaseImpl, CrossFile = CrossFileUseCaseImpl<ryo_store::Stores>, Spread
    = SpreadUseCaseImpl, Instruments = the kit }`; `SdkBind: BindEnv` and `SdkCrossFile: CrossFileEnv` (one marker type
    each).
 4. `LintPorts<SdkLint>`, each field built once:
    - `languages: Arc::clone(&port)`;
-   -  `load:
+   - `load:
      Arc::new(ryo_lint::outbound::load::factory::programs(LoadService::<SdkLoad>::new(ParseService::new(SyntaxService::new(OperatorCatalogService::new())),
      LowerService::<SdkLower>::new(CompareService::new(), CatalogService::default(), OperatorCatalogService::new()),
      PrepareService::new())))`;
@@ -641,7 +641,7 @@ CROSSED: per request
 
 ## 10. Decisions for the owner
 
-1.  **Re-export, or keep the SDK's own public copies?** Example: the tip's `query::ValidateError` is a 7-variant mirror
+1. **Re-export, or keep the SDK's own public copies?** Example: the tip's `query::ValidateError` is a 7-variant mirror
    of query_language's `TypecheckError`, kept in step by `validate/schemas.rs` (318 lines); Tastemaker matches
    `ValidateError::Catalog` (`adapter.rs:99`). Why it matters: copies are a second definition of each concept ("one
    definition per concept") and the mapping code is where drift lives; re-exports make every inbound type a public

@@ -812,8 +812,8 @@ CROSSED: per request
 
 3. **The whole-call memo.** Example: `completed_calls` keeps up to 128 small reports per pool and answers an identical
    later call from memory (entry.rs:103, 529-556); row 10 measured +600 M instructions of hashing for 205 reused calls
-   out of 46,831. Why: it is a second cache beside the kept store, keyed by its own `CallKey`. What we get by dropping
-   it: one cache (`CachePort`), keys computed once per rule text. Risk: the Tastemaker check or the case suites may have
+   out of 46,831. Why: it is a second cache beside the kept store, keyed by its own `CallKey`. What we get by dropping it:
+   one cache (`CachePort`), keys computed once per rule text. Risk: the Tastemaker check or the case suites may have
    leaned on it; the check's bar (5 s) is the measure. **Recommend: drop it.** Made (owner: make it now): dropped.
    Measured at the gate: the Tastemaker check on build 139 and on the draft in one quiet window (CPU and wall, one and
    ten workers), no cell worse than build 139 beyond its noise floor (gate-outcome.md); a miss is a perf bead, not a

@@ -43,15 +43,15 @@ reading bytes and file metadata (outbound/corpus), the kept store (outbound/cach
 **Its contract, word for word.** The use case that begins a request:
 
 ```rust
-/// Trait `ExecutionUseCase` at main interface.rs:82: the precursor on main.
+/// Main's request-wide execution use case; its begin becomes `open` per worker.
 pub trait ExecutionUseCase {  @f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/execution/interface.rs:82
-/// Fn `execution` at main interface.rs:85: the precursor on main.
+/// Runs a whole request over a corpus with an observer; split into `share`, `open` and `scan`.
 fn execution(  @f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/execution/interface.rs:85
-/// Enum `Observing` at main interface.rs:95: the precursor on main.
+/// Main's choice of counting observer; dropped, the caller counts from `ScanCounters` (decision 7).
 pub enum Observing<O: ?Sized> {  @f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/execution/interface.rs:95
-/// Struct `ExecutionUseCaseImpl` at main use_case.rs:11: the precursor on main.
+/// Main's implementation of the execution use case; replaced by `ScanUseCaseImpl`.
 pub struct ExecutionUseCaseImpl;  @f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case.rs:11
-/// Const `fn` at main use_case.rs:16: the precursor on main.
+/// Main's constructor taking nothing; `ScanUseCaseImpl::new` takes its seven collaborators instead.
 pub const fn new() -> Self {  @f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/execution/use_case.rs:16
 ```
 
@@ -59,17 +59,17 @@ pub const fn new() -> Self {  @f4ae3bd802:crates/ryo/crates/execution/src/inboun
 RequestExecution` (`interface.rs:85-90`). The handle it returns runs one file per call:
 
 ```rust
-/// Trait `ProgramRequestExecutionPort` at main interface.rs:18: the precursor on main.
+/// Main's per-request execution port; its `run_file` is this crate's `scan`.
 pub trait ProgramRequestExecutionPort {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/request_execution/interface.rs:18
-/// Fn `observations` at main interface.rs:25: the precursor on main.
+/// Hands the cross-file phase what files observed; application/project's now.
 fn observations<'a>(  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/request_execution/interface.rs:25
-/// Fn `finish` at main interface.rs:31: the precursor on main.
+/// Ends a request's execution; lint's and project's now.
 fn finish(self)  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/request_execution/interface.rs:31
-/// Fn `run_file` at main interface.rs:37: the precursor on main.
+/// Main's per-file run, the per-file contract this crate restores as `scan`.
 fn run_file(  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/request_execution/interface.rs:37
-/// Fn `project_phase` at main interface.rs:49: the precursor on main.
+/// Opens the cross-file phase; application/project's now.
 fn project_phase(&self) -> Result<ProjectPhase<'_>, OperatingError>;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/request_execution/interface.rs:49
-/// Fn `begin` at main service.rs:123: the precursor on main.
+/// Starts a request's execution once; becomes `open`, once per worker.
 pub fn begin(  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/request_execution/service.rs:123
 ```
 
@@ -80,39 +80,39 @@ That is
 the shape this draft keeps. Its types:
 
 ```rust
-/// Struct `CaptureContext` at main types.rs:42: the precursor on main.
+/// Main's per-file capture arena; the worker's store holds it now.
 pub struct CaptureContext<'a> {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/file_session/types.rs:42
-/// Struct `FileRunInput` at main types.rs:53: the precursor on main.
+/// Main's per-file input; replaced by `ScanFile`.
 pub struct FileRunInput<'a> {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/file_session/types.rs:53
-/// Enum `FileStop` at main types.rs:102: the precursor on main.
+/// Why a file run stopped; becomes `ScanError` and `FileRefusal`.
 pub enum FileStop {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/file_session/types.rs:102
-/// Enum `RuleAfter` at main types.rs:112: the precursor on main.
+/// What happens to a rule after a file run; folded into `RuleAnswer`.
 pub enum RuleAfter {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/file_session/types.rs:112
-/// Struct `RanRule` at main types.rs:133: the precursor on main.
+/// One rule's result in a file run; becomes `RuleOutcome`.
 pub struct RanRule {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/file_session/types.rs:133
-/// Enum `FileEnd` at main types.rs:143: the precursor on main.
+/// How a file run ended; becomes `ScanError` or a full `FileAnswers`.
 pub enum FileEnd {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/file_session/types.rs:143
-/// Struct `FileRules` at main types.rs:153: the precursor on main.
+/// All rules' results for one file; becomes `FileAnswers`.
 pub struct FileRules {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/file_session/types.rs:153
-/// Struct `Partial` at main types.rs:25: the precursor on main.
+/// Main's record of a partial read; becomes `PartialRead`.
 pub struct Partial {  @f4ae3bd802:crates/ryo/crates/execution_domain/src/domain/coverage/types.rs:25
 ```
 
 What `run_file` is handed for the worker's rows (main's per-worker store, the thing `Tables` replaces):
 
 ```rust
-/// Trait `FactsWorker` at main interface.rs:34: the precursor on main.
+/// Main's worker-side fact store port; the store (`Tables`) and project's cross-file keep replace it.
 pub trait FactsWorker: Send + Sync {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs:34
 ```
 
 And the per-file driver in core, public only through its constructor:
 
 ```rust
-/// Struct `FileAnalysis` at main service.rs:46: the precursor on main.
+/// Main's per-file analysis service in core; its visit becomes `scan`, its parse, gating and replay go to language, screen and cache.
 pub struct FileAnalysis {  @f4ae3bd802:crates/ryo/crates/core/src/application/file_analysis/service.rs:46
-/// Fn `new` at main service.rs:101: the precursor on main.
+/// Builds the analysis from corpus, language, digest and memory ports; the edge builds `ScanUseCaseImpl` instead.
 pub fn new(  @f4ae3bd802:crates/ryo/crates/core/src/application/file_analysis/service.rs:101
-/// Fn `visit_file` at main service.rs:117: the precursor on main.
+/// Visits one file in core: the per-file body `scan` takes over.
 pub(crate) fn visit_file(  @f4ae3bd802:crates/ryo/crates/core/src/application/file_analysis/service.rs:117
 ```
 
@@ -134,18 +134,18 @@ trait, 5 methods) is counted with the store, not here.
 ExecutionUseCaseImpl`, one each:
 
 ```rust
-/// The statement at main service.rs:17: the precursor on main.
+/// Main's implementation of the per-request port.
 impl ProgramRequestExecutionPort for RequestExecution {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/request_execution/service.rs:17
-/// Fn `run_file` at main service.rs:43: the precursor on main.
+/// Main's per-file run body, which `scan` restores.
 fn run_file(  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/request_execution/service.rs:43
 ```
 
 **Who calls it.** Product: one call site, core's evaluation step, reached per job from core's streaming:
 
 ```rust
-/// The statement at main service.rs:112: the precursor on main.
+/// Core calls the per-file run for each visited file.
 let ran = visit.setting.services.run_file(  @f4ae3bd802:crates/ryo/crates/core/src/application/file_analysis/evaluation/service.rs:112
-/// The statement at main service.rs:181: the precursor on main.
+/// Core's streaming loop visits each file of a job.
 .visit_file(worker, course.visit, course.files, job);  @f4ae3bd802:crates/ryo/crates/core/src/application/file_analysis/streaming/service.rs:181
 ```
 
@@ -201,15 +201,15 @@ looping over
 files inside:
 
 ```rust
-/// Fn `visit` at build 139 check_session.rs:864: build 139's code this crate takes over.
+/// Build 139's 790-line, 17-parameter driver: its set-up becomes `open`, its file body `scan`.
 pub fn visit<L: FileSource>(  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:864
-/// Struct `ReaderState` at build 139 check_session.rs:844: build 139's code this crate takes over.
+/// A shard's reader state on build 139; becomes the per-worker `ScanScratch`.
 pub struct ReaderState {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:844
-/// Struct `HeldFile` at build 139 check_session.rs:851: build 139's code this crate takes over.
+/// A held file on build 139; part of the scratch now.
 pub struct HeldFile {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:851
-/// Struct `Clock` at build 139 check_session.rs:146: build 139's code this crate takes over.
+/// Build 139's per-file counters and timings (27 fields); its counts become `ScanCounters`, its timings the kit's.
 pub struct Clock {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:146
-/// Struct `Source` at build 139 check_session.rs:180: build 139's code this crate takes over.
+/// One source file to visit on build 139; becomes `ScanFile`, the selection lint's.
 pub struct Source {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:180
 ```
 
@@ -222,36 +222,36 @@ What one `visit` does, by line range (read at the tip):
   `merged.add`; then one shared plan and one evaluator for the shard:
 
 ```rust
-/// The statement at build 139 check_session.rs:907: build 139's code this crate takes over.
+/// Build 139 merges the shard's screens at set-up; `open` calls `prepare_screens` per worker.
 let (scope, screen, positions) = state.screens.merged(parser, programs, program_of, &needed, cut_of);  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:907
-/// The statement at build 139 check_session.rs:966: build 139's code this crate takes over.
+/// Build 139 binds clause words into the run dictionary; the screen's preparation does it in the worker's dictionary.
 let requirements = Rc::new(BoundRequirements::bind(&clauses, &mut prerequisite_clauses, |word| run.sym(word)));  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:966
-/// The statement at build 139 check_session.rs:979: build 139's code this crate takes over.
+/// Build 139 binds each program per shard; `open` calls `Bind::bind` once per worker per language (M8).
 let mut b = bind(&mut registry, program, parser, &mut run, tables,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:979
-/// The statement at build 139 check_session.rs:989: build 139's code this crate takes over.
+/// Build 139 finishes the shard's merged reader plan; `open` merges it once per worker.
 let (plan, supplied) = merged.finish();  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:989
-/// The statement at build 139 check_session.rs:990: build 139's code this crate takes over.
+/// Build 139 makes the executor over that plan; the operators' run takes its place.
 let mut exec = Exec::new(&plan);  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:990
-/// Fn `bind` at build 139 check_session.rs:601: build 139's code this crate takes over.
+/// Build 139's binding of one program to a reader and its host tables; domain/programs' `Bind::bind` now.
 pub fn bind<'p, L: FileSource>(  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:601
-/// Struct `Bound` at build 139 check_session.rs:579: build 139's code this crate takes over.
+/// One bound program on build 139 (19 public fields); `BoundPrograms` now.
 pub struct Bound<'p> {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:579
-/// Struct `Bindings` at build 139 check_session.rs:550: build 139's code this crate takes over.
+/// All bindings of a shard; `BoundPrograms` per worker now.
 pub struct Bindings<'p> { index: Vec<usize>, entries: Vec<Result<Bound<'p>>> }  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:550
-/// Struct `ReaderPlan` at build 139 shared.rs:10: build 139's code this crate takes over.
+/// The shared reader plan of a shard; plan's and programs' now.
 pub struct ReaderPlan {  @2a207464c:crates/ryo/crates/executor/src/check_session/shared.rs:10
-/// Fn `finish` at build 139 shared.rs:75: build 139's code this crate takes over.
+/// Finishes that plan with its supplied tables; done once per worker at `open`.
 pub fn finish(mut self) -> (Rc<Plan>, rustc_hash::FxHashMap<String, Rc<Table>>) {  @2a207464c:crates/ryo/crates/executor/src/check_session/shared.rs:75
 ```
 
 - per path group (`:996-1006`): reads the bytes itself, with `std::fs::read`, one read per inode and content:
 
 ```rust
-/// Fn `versions` at build 139 check_session.rs:726: build 139's code this crate takes over.
+/// Reads file versions from disk inside the engine; outbound/corpus does it now.
 pub fn versions<'s>(  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:726
-/// Struct `Version` at build 139 check_session.rs:707: build 139's code this crate takes over.
+/// One read file version on build 139; the corpus's `FileVersion` now.
 pub struct Version<'s> {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:707
-/// Struct `ReadFailed` at build 139 check_session.rs:718: build 139's code this crate takes over.
+/// Why a read failed, missing told from unreadable; the corpus's `CorpusError` now.
 pub struct ReadFailed {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:718
 ```
 
@@ -262,13 +262,13 @@ pub struct ReadFailed {  @2a207464c:crates/ryo/crates/executor/src/check_session
   only there:
 
 ```rust
-/// The statement at build 139 check_session.rs:1095: build 139's code this crate takes over.
+/// The callback the language calls once per file with the lent file; `scan` runs inside it.
 let mut consume = |loan: Option<(l::NumberedFile<'_>, &mut l::Symbols)>| {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1095
-/// The statement at build 139 check_session.rs:1618: build 139's code this crate takes over.
+/// Opens the language's numbered reader on its first file; `scan` keeps doing so.
 let reader = numbered_reader.get_or_insert_with(|| supplier.open());  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1618
-/// The statement at build 139 check_session.rs:1621: build 139's code this crate takes over.
+/// Asks the language to lend one file: one provider call per file (row 24).
 reader.visit(  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1621
-/// The statement at build 139 check_session.rs:1628: build 139's code this crate takes over.
+/// Checks the language lent a file version once; `ScanError::NotDelivered` covers the other case.
 assert!(!called, "a file version was supplied twice");  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1628
 ```
 
@@ -280,79 +280,79 @@ assert!(!called, "a file version was supplied twice");  @2a207464c:crates/ryo/cr
   cross-file `World` or a file-only evaluation:
 
 ```rust
-/// The statement at build 139 check_session.rs:1175: build 139's code this crate takes over.
+/// The contents pass before the fill; the screening pass calls screen's `contents`.
 && contents.excludes(b.test, &b.requirements, |out| {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1175
-/// The statement at build 139 check_session.rs:1223: build 139's code this crate takes over.
+/// Fills the relations the rules read, on first use; through `FileBuffers::write_filled` now.
 let filled = packet.fill_numbered(supplier, &missing, fact_words.as_deref_mut().expect("file word dictionary"));  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1223
-/// The statement at build 139 check_session.rs:1286: build 139's code this crate takes over.
+/// The checks pass after the fill; the screening pass calls screen's `checks`.
 screen.exclude(&positions, &mut active, &mut bound, &mut run, tree, provider.projects_words.then_some(provider.text.as_slice()), &distinct, &held.literals, patterns, &mut held.proof_atoms,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1286
-/// The statement at build 139 check_session.rs:1544: build 139's code this crate takes over.
+/// Makes a file version's columns once; one frame per file version (row 22).
 let version = version.get_or_init(|| {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1544
-/// The statement at build 139 check_session.rs:1547: build 139's code this crate takes over.
+/// Builds the step frame every rule of the file shares.
 let make_frame = || finish::session::frame(  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1547
-/// The statement at build 139 check_session.rs:1563: build 139's code this crate takes over.
+/// Sends a cut rule's crossing rows to the cross-file world; `CrossFileSink::rows` now, packed here.
 let value = shared.as_mut().expect("project output was bound").contribute(b, &mut exec, current, &mut run, id.0, &mut facts_view, cut,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1563
-/// The statement at build 139 check_session.rs:1590: build 139's code this crate takes over.
+/// Runs one rule's emitted root over the frame; `Run::run` per emitted root now.
 let value = finish::session::pair(&mut exec, current, &mut run, &mut facts_view, b.plan, binding, &b.slots, &local_coverage);  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1590
-/// The statement at build 139 check_session.rs:1526: build 139's code this crate takes over.
+/// Records that a file gives a crossing no rows; `CrossFileSink::none` now.
 world.insert_empty(slot, &source.path, b, &mut run, cut);  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1526
-/// Fn `frame` at build 139 session.rs:398: build 139's code this crate takes over.
+/// Builds the frame of one file for every rule.
 pub fn frame<'a, 't>(  @2a207464c:crates/ryo/crates/executor/src/finish/session.rs:398
-/// Fn `pair` at build 139 session.rs:412: build 139's code this crate takes over.
+/// Evaluates one rule on one file.
 pub fn pair(  @2a207464c:crates/ryo/crates/executor/src/finish/session.rs:412
-/// Fn `covered_empty` at build 139 session.rs:447: build 139's code this crate takes over.
+/// Answers a covered rule empty without running it.
 pub fn covered_empty(  @2a207464c:crates/ryo/crates/executor/src/finish/session.rs:447
-/// Fn `reachable_partials` at build 139 session.rs:457: build 139's code this crate takes over.
+/// Collects the partial reads that reach a rule's answer; they travel in `PartialRead`.
 pub fn reachable_partials(  @2a207464c:crates/ryo/crates/executor/src/finish/session.rs:457
-/// Fn `publish_locations` at build 139 session.rs:546: build 139's code this crate takes over.
+/// Writes a certified answer's rows; the publish of `Answered`, kept here.
 pub fn publish_locations(  @2a207464c:crates/ryo/crates/executor/src/finish/session.rs:546
 ```
 
 - answers go into slots, per (request, file) pair, located with the lent tree:
 
 ```rust
-/// Fn `set` at build 139 report_slots.rs:67: build 139's code this crate takes over.
+/// Puts an answer into lint's slot; the slots are lint's now.
 pub fn set(&mut self, slot: usize, answer: Answer) {  @2a207464c:crates/ryo/crates/executor/src/check_session/report_slots.rs:67
-/// Fn `locate` at build 139 answer.rs:199: build 139's code this crate takes over.
+/// Places a finding on a line and column while the tree is lent; `ryo_tree::Locate` now.
 pub fn locate(&mut self, path: &str, tree: Option<&crate::languages::NodeTable>, bytes: &[u8], coordinates: &mut crate::languages::contract::FindingCoordinates) -> Result<(), crate::check_session::refusal::Refusal> {  @2a207464c:crates/ryo/crates/executor/src/finish/answer.rs:199
-/// Struct `Reported` at build 139 report.rs:6: build 139's code this crate takes over.
+/// Build 139's per-rule report with its rows; `RuleAnswer` now.
 pub struct Reported {  @2a207464c:crates/ryo/crates/executor/src/finish/answer/report.rs:6
-/// Struct `Row` at build 139 answer.rs:101: build 139's code this crate takes over.
+/// One packed answer row with its shared layout, words and place; the store's `AnswerRows` holds these (M1).
 pub struct Row {  @2a207464c:crates/ryo/crates/executor/src/finish/answer.rs:101
-/// Struct `Words` at build 139 answer.rs:18: build 139's code this crate takes over.
+/// The shared answer dictionary behind a lock; the store's answer rows and symbols' kept dictionary replace it.
 pub struct Words {  @2a207464c:crates/ryo/crates/executor/src/finish/answer.rs:18
 ```
 
 - failures, per slot, as one enum that mixes load-time and run-time causes:
 
 ```rust
-/// Enum `Refusal` at build 139 refusal.rs:7: build 139's code this crate takes over.
+/// Build 139's refusal enum; split into load-time `RuleRefusal` (programs) and `FileRefusal` here.
 pub enum Refusal {  @2a207464c:crates/ryo/crates/executor/src/check_session/refusal.rs:7
-/// Enum `ProviderFault` at build 139 refusal.rs:77: build 139's code this crate takes over.
+/// A provider breaking its contract; moved unchanged as `ProviderFault`.
 pub enum ProviderFault {  @2a207464c:crates/ryo/crates/executor/src/check_session/refusal.rs:77
-/// The statement at build 139 check_session.rs:1607: build 139's code this crate takes over.
+/// A first-use fill that did not complete; `FileRefusal::IncompleteFill` now.
 answers.set(slot, Err("a relation filled on first use was not a complete answer".into()));  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1607
-/// The statement at build 139 check_session.rs:1642: build 139's code this crate takes over.
+/// The language did not deliver exactly one file; `ScanError::NotDelivered` now.
 || "provider did not deliver exactly one numbered file".to_owned(), |e| e.to_string());  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1642
 ```
 
 - fill on first use: the file's lazy fact reader is the executor's own `Provider` implementation:
 
 ```rust
-/// Struct `Lazy` at build 139 packet.rs:35: build 139's code this crate takes over.
+/// The per-file lazy fill; behind `FileInputs` now.
 pub struct Lazy<'a, 'd> {  @2a207464c:crates/ryo/crates/executor/src/reader_run/packet.rs:35
-/// Struct `Packet` at build 139 packet.rs:153: build 139's code this crate takes over.
+/// The file's fact packet; execute's private per-file fill.
 pub struct Packet {  @2a207464c:crates/ryo/crates/executor/src/reader_run/packet.rs:153
-/// The statement at build 139 packet.rs:471: build 139's code this crate takes over.
+/// The provider the steps read facts through; this crate's private `PlanInputs` now.
 impl finish::Provider for View<'_, '_, '_> {  @2a207464c:crates/ryo/crates/executor/src/reader_run/packet.rs:471
 ```
 
 - I/O inside the engine, besides `versions`: the executable bit is a `std::fs::metadata` per file:
 
 ```rust
-/// Fn `executable` at build 139 host_columns.rs:14: build 139's code this crate takes over.
+/// Stats a file's permission inside the engine; the corpus's `FileVersion` carries it now.
 pub fn executable(path: &Path) -> std::io::Result<bool> {  @2a207464c:crates/ryo/crates/executor/src/host_columns.rs:14
-/// The statement at build 139 host_columns.rs:28: build 139's code this crate takes over.
+/// Builds a file's full path from the run's paths; `ScanInputs.paths` serves it now.
 let path = format!("{}/{}", run.root_dir, run.paths[file]);  @2a207464c:crates/ryo/crates/executor/src/host_columns.rs:28
 ```
 
@@ -361,29 +361,29 @@ let path = format!("{}/{}", run.root_dir, run.paths[file]);  @2a207464c:crates/r
 `visit` (twice in `dispatch`: inline for one shard, through `jobs::run` for many):
 
 ```rust
-/// Fn `execute_round` at build 139 entry.rs:37: build 139's code this crate takes over.
+/// The SDK's entry that runs a lint epoch; lint's now.
 pub(crate) fn execute_round(  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:37
-/// The statement at build 139 entry.rs:392: build 139's code this crate takes over.
+/// The SDK runs an epoch with the store; lint composes the scan now.
 self.batch.epoch_with_store(&self.languages, &mut self.state, Some(store));  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:392
-/// Fn `epoch_with_store` at build 139 batch.rs:475: build 139's code this crate takes over.
+/// The batch runs one epoch; lint's.
 pub fn epoch_with_store<L: session::source::Source>(  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:475
-/// Fn `read_pending` at build 139 batch.rs:561: build 139's code this crate takes over.
+/// Reads the pending file versions; lint and corpus now.
 pub fn read_pending<L: session::source::Source>(  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:561
-/// The statement at build 139 batch.rs:604: build 139's code this crate takes over.
+/// The batch spreads the shards over workers; lint and the scheduler now.
 session::worker::dispatch(  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:604
-/// Fn `dispatch` at build 139 worker.rs:55: build 139's code this crate takes over.
+/// Spreads shards over workers (21 parameters); sharding is lint's, the run the scheduler's.
 pub fn dispatch<L: FileSource>(  @2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:55
-/// The statement at build 139 worker.rs:85: build 139's code this crate takes over.
+/// A shard calls the driver; each worker calls `open`, `scan` and `close` now.
 visit(  @2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:85
-/// The statement at build 139 worker.rs:149: build 139's code this crate takes over.
+/// The other shard path calls the driver too.
 visit(  @2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:149
-/// The statement at build 139 worker.rs:193: build 139's code this crate takes over.
+/// Runs the shards on the job pool; the scheduler's `SchedulerPort::run` now.
 let (results, children) = jobs::run(&shards, |shard| {  @2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:193
-/// The statement at build 139 worker.rs:194: build 139's code this crate takes over.
+/// Splits the pool budget over workers; the store's constructor now.
 let _budget = finish::PoolBudget::for_workers(shards.len());  @2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:194
-/// The statement at build 139 worker.rs:236: build 139's code this crate takes over.
+/// Hands the shards' cross-file rows to the world; project's `receive` now.
 world.receive(transfers, sources);  @2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:236
-/// Fn `run` at build 139 jobs.rs:5: build 139's code this crate takes over.
+/// Build 139's job runner; the scheduler's now.
 pub fn run<I, T, F>(jobs: I, work: F) -> (Vec<T>, f64)  @2a207464c:crates/ryo/crates/executor/src/check_session/jobs.rs:5
 ```
 
@@ -392,7 +392,7 @@ line's
 replay), sdk 1 (`session/entry.rs`). The SDK also reads the shard's counters to emit the event the benchmarks read:
 
 ```rust
-/// The statement at build 139 entry.rs:405: build 139's code this crate takes over.
+/// The SDK emits the node counters event; lint emits it from `ScanCounters` now.
 tracing::event!(name: "run", target: "ryo::node_counters", tracing::Level::INFO, runs = runs, nodes = nodes);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:405
 ```
 
@@ -467,15 +467,15 @@ handed in. Checked against the code:
   screen and the run handed in. 133's names are real:
 
 ```rust
-/// Trait `ScanUseCase` at build 133 interface.rs:24: the evidence the drafted contract is checked against.
+/// Build 133's scan use case: the name and bounds this crate keeps.
 pub trait ScanUseCase: Send + Sync {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/scan/interface.rs:24
-/// Fn `scan` at build 133 interface.rs:32: the evidence the drafted contract is checked against.
+/// Build 133's per-file scan call, the shape `scan` restores.
 fn scan(  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/scan/interface.rs:32
-/// Trait `FoundRows` at build 133 types.rs:30: the evidence the drafted contract is checked against.
+/// Build 133's per-row callback; replaced by one `FileAnswers` per file.
 pub trait FoundRows {  @f0219b3b3:crates/ryo/crates/engine/src/domain/findings/types.rs:30
-/// Struct `ScanScratch` at build 133 types.rs:41: the evidence the drafted contract is checked against.
+/// Build 133's scan scratch; the name `ScanScratch` is kept, made by `open`.
 pub struct ScanScratch(pub(crate) ScratchEngine);  @f0219b3b3:crates/ryo/crates/engine/src/domain/scratch/types.rs:41
-/// Fn `state_for` at build 133 interface.rs:56: the evidence the drafted contract is checked against.
+/// Builds a worker's scratch from shared programs; the ancestor of `open`.
 fn state_for(&self, programs: &Programs) -> ScanScratch;  @f0219b3b3:crates/ryo/crates/execution_runtime/src/outbound/engine/interface.rs:56
 ```
 
@@ -486,19 +486,19 @@ fn state_for(&self, programs: &Programs) -> ScanScratch;  @f0219b3b3:crates/ryo/
   `NumberedFile` that lives only for that callback:
 
 ```rust
-/// Struct `FileFacts` at build 139 types.rs:35: the evidence the drafted contract is checked against.
+/// The language's per-file facts; not what the engine is handed on build 139, so `scan` does the lend itself.
 pub struct FileFacts<'f> {  @2a207464c:crates/ryo/crates/language/src/domain/facts/types.rs:35
-/// The module's doc line at build 139 numbered.rs:1: the evidence the drafted contract is checked against.
+/// The adapter turning every language's walk into the numbered visit the engine consumes.
 //! The one adapter from a language's walk to the numbered visit the one-path driver consumes: every language that implements  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/walk/numbered.rs:1
-/// Trait `FileFacts` at build 139 fact_view.rs:172: the evidence the drafted contract is checked against.
+/// The executor's own trait of the same name, a different thing from the language's facts.
 pub trait FileFacts {  @2a207464c:crates/ryo/crates/executor/src/finish/fact_view.rs:172
-/// Struct `NumberedFile` at build 139 named.rs:53: the evidence the drafted contract is checked against.
+/// The lent file the language hands the engine per file; lives only for the callback.
 pub struct NumberedFile<'a> {  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/parse/named.rs:53
-/// Trait `NumberedVisit` at build 139 named.rs:139: the evidence the drafted contract is checked against.
+/// A language's numbered visit, opened once per worker.
 pub trait NumberedVisit: Send + Sync {  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/parse/named.rs:139
-/// Fn `open` at build 139 named.rs:151: the evidence the drafted contract is checked against.
+/// Opens the language's numbered reader.
 fn open(&self) -> Box<dyn NumberedReader + '_>;  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/parse/named.rs:151
-/// Fn `visit` at build 139 named.rs:161: the evidence the drafted contract is checked against.
+/// Lends one file to the callback; `scan` calls it once per file.
 fn visit(&mut self, request: super::types::ParseRequest<'_>,  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/parse/named.rs:161
 ```
 
@@ -586,9 +586,9 @@ pub trait ScanWorkers {
   (one scan serves every request listing the file; `PlanInputs::hosted` reads that request's host tables):
 
 ```rust
-/// Field `every_row` at build 139 query.rs:44: the build 139 code this part of the contract replaces.
+/// Whether a rule keeps every emitted row; `EnabledRule.rows: RowKeeping` now.
 pub every_row: bool,  @2a207464c:crates/ryo/crates/executor/src/check_session/query.rs:44
-/// The statement at build 139 session.rs:534: the build 139 code this part of the contract replaces.
+/// Keeps every row or one per key; the row keeping `scan` applies.
 if table.n == 1 || every_row { rows.push(row); } else { keep_finding(&mut seen, row); }  @2a207464c:crates/ryo/crates/executor/src/finish/session.rs:534
 ```
 
@@ -601,11 +601,11 @@ if table.n == 1 || every_row { rows.push(row); } else { keep_finding(&mut seen, 
   rule whose input is `InputSource::Project` (build 139's `has_layout` and `bound.layout` test):
 
 ```rust
-/// The statement at build 139 check_session.rs:1392: the build 139 code this part of the contract replaces.
+/// Build 139 reads project-layout tables only for a rule that has a layout; `ProjectTables` is asked only then.
 if has_layout {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1392
-/// Fn `takes_environment` at build 139 source.rs:66: the build 139 code this part of the contract replaces.
+/// Decides whether a file's language reads the repository; `observe` is handed always and called only then.
 pub fn takes_environment<L: Source>(languages: &[L], reader: Option<&str>, path: &str) -> bool {  @2a207464c:crates/ryo/crates/executor/src/check_session/source.rs:66
-/// Field `repository` at build 139 entry.rs:691: the build 139 code this part of the contract replaces.
+/// Every request is given a repository authority, so `observe` is never missing.
 repository: Some(authority.clone()),  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:691
 ```
 
@@ -625,7 +625,7 @@ repository: Some(authority.clone()),  @2a207464c:crates/ryo/crates/sdk/src/resou
   reading through column cursors, never `cell` per cell (the table spike's lesson, spike.md F8/F9):
 
 ```rust
-/// Field `place` at build 139 answer.rs:104: the build 139 code this part of the contract replaces.
+/// A finding's line and column on the answer row; two place columns of the located table now.
 pub place: (u32, u32),  @2a207464c:crates/ryo/crates/executor/src/finish/answer.rs:104
 ```
 
@@ -639,7 +639,7 @@ pub place: (u32, u32),  @2a207464c:crates/ryo/crates/executor/src/finish/answer.
   them.
 
 ```rust
-/// The statement at build 139 check_session.rs:676: the build 139 code this part of the contract replaces.
+/// Identifies equal crossings so each is carried once per file; keyed by `CrossingOutput` now.
 let outputs = registry.identify(&projections, cut);  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:676
 ```
 
@@ -660,9 +660,9 @@ let outputs = registry.identify(&projections, cut);  @2a207464c:crates/ryo/crate
   (`project.rs:196`, `:159`), which `visit` reaches directly (`:1392-1428`); project implements it (decision 3).
 
 ```rust
-/// Fn `slice` at build 139 project.rs:159: the build 139 code this part of the contract replaces.
+/// Cuts a project's tables down to one file; `ProjectTables::file_tables` now (project implements it).
 pub fn slice(&self, run: &mut finish::Run, aliases: &[(l::Relation, String)], path: &str, file: l::FileId, read: Option<&FileRead>) -> Vec<(String, Rc<Table>)> {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:159
-/// Fn `read_file` at build 139 project.rs:196: the build 139 code this part of the contract replaces.
+/// Reads a file's project notes into the layout; part of `file_tables` now.
 pub fn read_file<L: super::FileSource>(  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:196
 ```
 
@@ -678,7 +678,7 @@ pub fn read_file<L: super::FileSource>(  @2a207464c:crates/ryo/crates/executor/s
   `Relation.relation` is a `RelationName`: the refused relation is a named (declared) one, keyed by its schema's name:
 
 ```rust
-/// Variant `Err` at build 139 check_session.rs:1354: the build 139 code this part of the contract replaces.
+/// Records a named relation's error by its schema name; `FileRefusal::Relation` keyed by `RelationName`.
 Err(error) => { named_errors.insert(schema.name, error.into()); }  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1354
 ```
 
@@ -687,11 +687,11 @@ Err(error) => { named_errors.insert(schema.name, error.into()); }  @2a207464c:cr
   `ScanError` variants were one rule's faults; they are `FileRefusal` here.
 
 ```rust
-/// Enum `ScanError` at build 133 errors.rs:22: the build 139 code this part of the contract replaces.
+/// Build 133's scan error, whose variants were one rule's faults; `FileRefusal` here.
 pub enum ScanError {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/scan/errors.rs:22
-/// Struct `PartialCause` at build 139 types.rs:8: the build 139 code this part of the contract replaces.
+/// The reason text of a partial read; moved unchanged.
 pub struct PartialCause(pub Box<str>);  @2a207464c:crates/ryo/crates/values/src/domain/stored_facts/types.rs:8
-/// Struct `ReadInPart` at build 139 types.rs:44: the build 139 code this part of the contract replaces.
+/// A relation read in part; becomes `PartialRead`.
 pub struct ReadInPart {  @2a207464c:crates/ryo/crates/values/src/domain/stored_facts/types.rs:44
 ```
 
@@ -706,7 +706,7 @@ pub struct ReadInPart {  @2a207464c:crates/ryo/crates/values/src/domain/stored_f
   0 there; ryo-profile and the metered images carry real readings. No `bench-hooks` feature, no `cpu-time` dependency.
 
 ```rust
-/// Struct `ScanCounters` at build 133 types.rs:172: the build 139 code this part of the contract replaces.
+/// Build 133's per-file counters; `ScanCounters` keeps the name.
 pub struct ScanCounters {  @f0219b3b3:crates/ryo/crates/engine/src/domain/findings/types.rs:172
 ```
 
@@ -718,9 +718,9 @@ environment
 operators sheet removes:
 
 ```rust
-/// Struct `ScanUseCaseImpl` at build 133 use_case.rs:35: the build 139 code this part of the contract replaces.
+/// Build 133's scan implementation; replaced by `ScanUseCaseImpl<E: ScanEnv>`.
 pub struct ScanUseCaseImpl {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/scan/use_case.rs:35
-/// Fn `new` at build 133 use_case.rs:61: the build 139 code this part of the contract replaces.
+/// Took a pattern port as a `dyn`; the operators sheet removes it and the collaborators are generic.
 pub fn new(matcher: Arc<dyn PatternSemantics + Send + Sync>) -> Self {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/scan/use_case.rs:61
 ```
 
@@ -1001,9 +1001,9 @@ and 51 (corpus, plus execute's content grouping for row 50).
 Where build 139 takes the two counts the event carries, per file, in a product build:
 
 ```rust
-/// The statement at build 139 check_session.rs:1651: where build 139 takes the counts the gate reads.
+/// Counts operator step runs per file; `ScanCounters::step_runs` carries it to lint's event.
 clocks.node_runs += exec.stats.total_runs;  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1651
-/// The statement at build 139 check_session.rs:1652: where build 139 takes the counts the gate reads.
+/// Counts nodes made per file; `ScanCounters::nodes_made` carries it.
 clocks.nodes_made += exec.made.iter().filter(|made| **made).count() as u64;  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1652
 ```
 

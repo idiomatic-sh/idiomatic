@@ -409,9 +409,6 @@ fn read(&self) -> Result<Kept, CacheError>;  @new
 fn keep(&self, kept: &Kept) -> Result<(), CacheError>;  @new
 ```
 
-- `keeps` is main's call with the type renamed (`StoreKeeping` -> `CacheKeeping`: `store` is outbound/store's word).
-  Lint asks it first and, on `Discards`, computes no key and reads nothing: a run without a cache pays nothing for one
-  (perf row 10's lesson, section 7).
 - `read` is main's `stored()` as a value instead of a second trait object (`Arc<dyn ReadStore>`), and K's `load`. An
   empty store, another build's, or a damaged one (bad checksum or magic) reads as an empty `Kept`, as K and the tip do
   (tip test `a_damaged_store_answers_as_if_there_were_none`); `Unreadable` is kept for a directory that exists and
@@ -430,9 +427,9 @@ std::fs::File::open(directory)?.sync_all()  @ba657e79b:crates/ryo/crates/sdk/src
   K reads the file a second time to compare; the draft's `Kept` holds the checksum it was read with (private), so the
   adapter compares without a second read.
 
-- `impl<C: CachePort + ?Sized> CachePort for Box<C>` forwards the three calls. `discard()` and `file(..)` return
-  two opaque types; lint is generic over `Ca: CachePort` (lint api.txt:39) and the SDK picks the adapter at run time
-  from `Cache`, so it needs one type: `Box<dyn CachePort>`. The port is object safe (three `&self` calls, no generics).
+- `impl<C: CachePort + ?Sized> CachePort for Box<C>` forwards both calls. `discard()` and `file(..)` return two opaque
+  types, and an edge that picks the store at run time needs one: `Box<dyn CachePort>`. The port is object safe (two
+  `&self` calls, no generics).
 
 ### 5b. The snapshot
 
