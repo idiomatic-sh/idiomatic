@@ -287,7 +287,7 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
    | toml | 8 | 5 | 5 | conformance (11), routes, domain 4, syntax adapter, project |
    | Tastemaker | 0 | 0 | 2 | `tastemaker: idiomatic.ryo/language (one way in)`, `tastemaker: language-dependencies` |
 
-   New, by name:
+   The new tests, by name:
 
    | Test | Proves | carried / restated / new |
    |---|---|---|
@@ -299,7 +299,7 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
    | `<lang>_enters_every_point` (tests/points.rs, `RecordingInstruments::new()`), all nine | points (N42) | new |
    | `python_walk_answers_uses_project` (walk/use_case_test.rs) | python uses the project (perf row 4) | new |
 
-   Restated, by name:
+   The restated tests, by name:
 
    | Language | Tests |
    |---|---|
@@ -333,13 +333,13 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
       all nine: each tree element written inside the syntax adapter: none: per-element
       all nine: one `Fillers::<relation>` row written: none: per-row
       all nine: recognising a path (`recognizes`): none: per-element
-      python: one file's note decoded: none: per-element
-      rust: one project job: none: per-element
+      python crate: one file's note decoded: none: per-element
+      rust crate: one project job: none: per-element
    SWAPPABLE PARTS: all nine: the parser library (syntax port), built in `linked` and held in `WalkPorts` (one `dyn`
       call per file);
-      python: module context, manifest readers, notes codec, through `ProjectContract::new(adapters, notes,
+      python crate: module context, manifest readers, notes codec, through `ProjectContract::new(adapters, notes,
          module_context)` inside `linked`;
-      rust: the job scheduler, through `ProjectContract::new(.., scheduler: Arc<dyn JobSchedulingPort>)` inside `linked`
+      rust crate: the job scheduler, through `ProjectContract::new(.., scheduler: Arc<dyn JobSchedulingPort>)` inside `linked`
          (scheduler decision 16.5)
    OWNS: P34 rows in and out (the elements written at the walk points), P36 growth (the provider benches)
    BENCH: benchmarks/provider/bench.rs (`[[bench]] name = "provider"`, divan, harness = false) through the public

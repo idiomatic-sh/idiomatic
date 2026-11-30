@@ -260,8 +260,8 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
    OUTCOMES: `instruments.outcome(point, OutcomeName)`, each a constant in types.rs: at `scheduler.run`,
       `scheduler.on_owner` and `scheduler.spread`: `ran`, `no_workers`, `unavailable`
    NOT MEASURED AT A POINT: per element, measured out of process by crate:
-      spread: one answer put in its slot in job order: none: per-element
-      run: the atomic fetch of the next job number: none: per-element
+      `spread`: one answer put in its slot in job order: none: per-element
+      `run`: the atomic fetch of the next job number: none: per-element
    SWAPPABLE PARTS: the pool and its adapter (rayon, rayon over a given pool, sequential): the edge picks a factory
       (`rayon_over` takes the pool itself) and hands `Arc<dyn SchedulerPort>` to the use case and lint
    OWNS: P11 thread utilisation: `worker_cpu` is `InstrumentsRunCountersAdapter`' reading at `scheduler.job` (measuring

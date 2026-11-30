@@ -62,19 +62,53 @@ None.
 The types that already leave room for semantic work:
 
 ```rust
-// the phase a plan step runs in (domain/operators)
+/// The phase a plan step runs in (domain/operators); a phase before the per-file one would be one more variant.
 pub enum ryo_operators::run::types::RunPhase<'a> {
+    /// Inside one file's scan; carries the open file's File cell so per-file tests are decided once.
     File(ryo_table::CellWord),
+    /// After the last file, over the subjects admitted to the cross-file phase.
     AfterLastFile(ryo_operators::AdmittedSubjects<'a>),
 }
-// how a rule is cut across the phases (domain/plan)
-pub enum ryo_plan::partition::types::RuleCut { FileLocal, ProjectOnly, Split(ryo_plan::Cut) }
-// what the engine reads a relation from; Filled = the language fills it (domain/relations)
-pub enum ryo_relations::catalog::types::TreeReading { Nodes, Edges, Places, TokenLinks, Filled }
-pub enum ryo_relations::catalog::types::RowScope { File, Project }
-// a host cell's kind (domain/relations)
-pub enum ryo_relations::description::types::HostKind { File, Number, Text }
-// a language's notes for a file, sent even when no rule runs on it (application/execute)
+/// How a rule is cut across the phases (domain/plan); decided once at load.
+pub enum ryo_plan::partition::types::RuleCut {
+    /// Every step runs per file; the rule never enters the cross-file phase.
+    FileLocal,
+    /// Every base is project-held, hosted or a file fact: the whole rule runs once in the project phase.
+    ProjectOnly,
+    /// The rule runs in two phases; the cut says which steps are per file and what crosses.
+    Split(ryo_plan::Cut),
+}
+/// What the engine reads a relation from when it reads the tree itself (domain/relations).
+pub enum ryo_relations::catalog::types::TreeReading {
+    /// The tree's nodes with their kinds.
+    Nodes,
+    /// The tree's parent-child edges.
+    Edges,
+    /// Each element's place in the file, computed from the tree.
+    Places,
+    /// Each token's link to its source token, when the file has tokens.
+    TokenLinks,
+    /// Not read from the tree: the language fills it, so a type checker can stand behind it.
+    Filled,
+}
+/// Whose rows a relation holds (domain/relations); project-scope rows carry whole-program facts.
+pub enum ryo_relations::catalog::types::RowScope {
+    /// Rows of one file.
+    File,
+    /// Rows of the whole project.
+    Project,
+}
+/// The kind of a host-supplied cell (domain/relations); a node or span kind would be one more variant.
+pub enum ryo_relations::description::types::HostKind {
+    /// A file of the run.
+    File,
+    /// A number.
+    Number,
+    /// A text.
+    Text,
+}
+/// Receives a language's notes for a file, even when no rule runs on it (application/execute), so a notes-only pass is
+/// a scan with no enabled rules.
 pub fn ryo_execute::CrossFileSink::notes(&mut self, ryo_relations::FileId, ryo_language::Bytes);
 ```
 

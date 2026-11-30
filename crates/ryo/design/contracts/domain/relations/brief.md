@@ -172,8 +172,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
 2. MOVE THE CODE (moves.tsv, 467 rows)
    Counts by kind: 197 path-only + 180 signature + 39 rewritten (23 of them new files with no source) + 3 restored-main
    plus 48 left-behind = 467. By concept: catalog 339, form 7, description 15, terms 21, cells 21, row_writer 8, crate
-      root and
-   tests 8, left behind 48.
+   root and tests 8, left behind 48.
 
    `catalog/collections/relations/` (the 78 items: 312 rows, plus `interface.rs`)
 
@@ -324,10 +323,9 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | values/hosted/types.rs:29-38, :68-71 (2) | `HostRelation`, `HostRow`: defined anew by inbound/lint/api.txt:70-71 |
    | values/hosted/types.rs:73-75, :77-79 (2) | `HostIdentity`, `HostIdentityText`: the kept cache's `KeyWriter` |
 
-   Also leaving with them: to table `Offset, Position, Half, Count, Span, CellKind, NameText`; to tree `Extent,
-      KindBits,
-   Flags, FieldId, PropertyId, NodeColumn, ChildOrdinal, TOKEN, NO_FIELD, IMPLIED, KIND_LIMIT`; to language `Bytes,
-   NameNote, kinds!`; gone: `Bits (CellWord), Words, FactColumn, ColumnsView`, the old fixtures.rs.
+   Also leaving with them: to table `Offset, Position, Half, Count, Span, CellKind, NameText`; to tree
+   `Extent, KindBits, Flags, FieldId, PropertyId, NodeColumn, ChildOrdinal, TOKEN, NO_FIELD, IMPLIED, KIND_LIMIT`; to
+   language `Bytes, NameNote, kinds!`; gone: `Bits (CellWord), Words, FactColumn, ColumnsView`, the old fixtures.rs.
 
 3. MATCH THE INTERFACE (api.txt, 400 lines)
 
@@ -338,12 +336,10 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | FACTORIES | 24 | `CatalogService`, `DescriptionService`, `TermsService`, `CellsService`, each with its trait impl, Clone, Copy, Default and root re-export |
 
    Must NOT be public (pub(crate); the 52 `SURFACE private` lines): the 20 name constants `BOOLEAN` .. `UNPARSED` and
-      their
-   re-exports, `DIAGNOSTIC_BASE`, `CROSS_FILE`, `CROSS_PLACE` and their re-exports, the five collection macros
+   their re-exports, `DIAGNOSTIC_BASE`, `CROSS_FILE`, `CROSS_PLACE` and their re-exports, the five collection macros
    (`baseline_relations!`, `kept_relations!`, `optional_relations!`, `relation_names!`, `relation_row!`), the 78
-      declaration
-   macros; the whole crate-private concept `form/`. Dropped (not built): `Description::summary`, `Holds`, each item's
-   `summary()`. Test support behind `fixtures` (`cases.rs`, `row_writer::fixtures`) is not counted as surface.
+   declaration macros; the whole crate-private concept `form/`. Dropped (not built): `Description::summary`, `Holds`,
+   each item's `summary()`. Test support behind `fixtures` (`cases.rs`, `row_writer::fixtures`) is not counted as surface.
    Every lookup is total; no public call answers `Option` (`RelationLookup`, `ColumnLookup`, `KindColumn`,
    `RelationPromise`, `SymbolMeaning`; extent and size ride in `FactForm`). No public free function: each is a method.
 

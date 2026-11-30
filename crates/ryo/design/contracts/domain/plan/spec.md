@@ -65,16 +65,17 @@ symbols is imported because operators' `Compare::holds` takes `ryo_symbols::Text
 
 ```rust
 // ryo_plan::lower::interface (src/lower/interface.rs)
-/// Lowers a load's packs into plans, merges a worker's rule plans, judges one query; in: packs, plans, a checked query; out: Plan, a merged program, JudgedQuery.
+/// The one plan interface: lower a load's packs, merge a worker's rule plans, judge one query.
+/// Why one trait: `lower` and `judge` must run the same typed checks on the one lowering (REQ-PLAN-4).
 pub trait Lower: Send + Sync {
-    /// Once per load: every pack in, each lowered alone, one plan per rule out;
-    /// typed checks, passes, kind check and cut inside.
+    /// Lowers every pack of one load, each alone, into one plan per rule, with typed checks, passes, kind check and cut.
+    /// In: the load's packs, hosted relations, declared shapes and kinds. Out: `Plan`; a refused rule is in `unplanned`.
     fn lower(&self, request: LowerRequest<'_>) -> Plan;
-    /// Once per worker, at execute's `open`: merge the given rules' plans into one program,
-    /// equal steps one node, and hand `then` the program and each rule step's node.
-    fn logical<T>(&self, plan: &Plan, rules: &[RuleOrdinal],
-                  then: impl FnOnce(&LogicalProgram<'_>, &StepNodes) -> T) -> T;
-    /// Once per query: its steps and headings, or why it cannot be planned.
+    /// Merges the given rules' plans into one program (equal steps with equal scope one node), once per worker at `open`.
+    /// In: the plan and the worker's rules. Out: whatever `then` returns, given the program and each rule step's node.
+    fn logical<T>(&self, plan: &Plan, rules: &[RuleOrdinal], then: impl FnOnce(&LogicalProgram<'_>, &StepNodes) -> T) -> T;
+    /// Lowers one checked query with placeholder parameters and checks its kinds when kinds are given.
+    /// In: the checked query and the kind vocabularies. Out: its steps and headings, or the `PlanError` that refuses it.
     fn judge(&self, query: &CheckedQuery, kinds: &KindVocabularies) -> Result<JudgedQuery, PlanError>;
 }
 ```
@@ -89,143 +90,393 @@ A typed refusal is always `CheckError::Located { origin, error: Type | Invalid }
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-// No port: the crate needs none. Its two injected seams are its own interfaces:
-/// Marks one pack's expanded steps in place (semijoins, counts, axes with pushdown); in: the steps; out: nothing, the steps are marked.
-pub trait Passes: Send + Sync {            // src/passes/interface.rs; crossed per pack per load
-    /// Marks the steps in place, as build 139's mark_through does; in: one pack's steps; out: nothing.
+// No port: the crate needs none. Its two injected seams are its own interfaces.
+/// The marking passes (semijoins, counts, axes with pushdown), swappable so an edge or a test can replace them.
+/// Crossed once per pack per load.
+pub trait Passes: Send + Sync {
+    /// Marks one pack's expanded steps in place, as build 139's `mark_through` does. In: the steps. Out: nothing.
     fn mark(&self, steps: &mut Steps);
 }
-/// Cuts one rule's plan into per-file and cross-file steps; in: the pack's steps and the rule; out: the rule's cut and slice.
-pub trait Partition: Send + Sync {         // src/partition/interface.rs; crossed per rule per load
-    /// Computes one rule's cut and slice; in: the expanded steps and the rule's ordinal; out: PartitionedRule.
+/// The cut, swappable so an edge or a test can replace it. Crossed once per rule per load.
+pub trait Partition: Send + Sync {
+    /// Decides one rule's cut and file slice from its own steps. In: the pack's steps, the rule. Out: `PartitionedRule`.
     fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule;
 }
-/// The expanded, typed steps of one pack; private fields, public only so the two seams can name it.
-pub struct Steps { /* private: the expanded, typed steps of one pack */ }
-/// One rule's RuleCut and RuleSlice as the cut answers them; private fields.
-pub struct PartitionedRule { /* private: one rule's RuleCut and RuleSlice */ }
+/// The expanded, typed steps of one pack. Fields private; public only so the two seams can name it.
+pub struct Steps { /* private */ }
+/// One rule's `RuleCut` and `RuleSlice` as the cut answers them. Fields private, read by `lower`.
+pub struct PartitionedRule { /* private */ }
 ```
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
-/// The environment LowerService is built over: its six collaborators' types.
+/// The environment `LowerService` is built over (form B): the types of its six collaborators.
 pub trait LowerEnv: Send + Sync {
-    /// Operators' comparisons, used by the kind check.
+    /// Operators' comparisons, asked by the kind check (prefix, suffix, glob, regex).
     type Compare: ryo_operators::Compare + Send + Sync;
-    /// Relations' catalog: a relation's scope, kinds and shape.
+    /// Relations' catalog: a relation's scope, kinds and shape, read by typing and the cut.
     type Catalog: ryo_relations::Catalog + Send + Sync;
-    /// Operators' catalog: the output shape of a call from its inputs' shapes, read by typing and the cut.
+    /// Operators' catalog: a call's output shape from its inputs' shapes, so the cut needs no run.
     type Operators: ryo_operators::OperatorCatalog + Send + Sync;
-    /// The marking passes, swappable; build 139's are PassesService.
+    /// The marking passes; build 139's are `PassesService`.
     type Passes: Passes;
-    /// The cut, swappable; build 139's is PartitionService.
+    /// The cut; build 139's is `PartitionService`.
     type Partition: Partition;
-    /// The measuring adapter; InstrumentsOff in the product and gate images.
+    /// The measuring adapter; `InstrumentsOff` in the product and gate images.
     type Instruments: ryo_measure::instruments::interface::Instruments;
 }
 impl<E: LowerEnv> LowerService<E> {
-    /// Builds the service from its six collaborators; in: compare, catalog, operators, passes, partition, the kit; out: the service.
-    pub fn new(compare: E::Compare, catalog: E::Catalog, operators: E::Operators,
-               passes: E::Passes, partition: E::Partition, instruments: E::Instruments) -> Self;
+    /// Builds the plan service once, at an edge. In: the six collaborators. Out: the service; never fails.
+    pub fn new(compare: E::Compare, catalog: E::Catalog, operators: E::Operators, passes: E::Passes, partition: E::Partition, instruments: E::Instruments) -> Self;
 }
 impl<E: LowerEnv> Lower for LowerService<E> {}
-impl<I: Instruments> PassesService<I> { pub fn new(instruments: I) -> Self; }       // build 139's passes
-impl<I: Instruments> PartitionService<I> { pub fn new(instruments: I) -> Self; }    // build 139's cut
+impl<I: Instruments> PassesService<I> {
+    /// Builds build 139's marking passes. In: the kit. Out: the passes, handed to `LowerService::new` as `E::Passes`.
+    pub fn new(instruments: I) -> Self;
+}
+impl<I: Instruments> PartitionService<I> {
+    /// Builds build 139's cut. In: the kit. Out: the cut, handed to `LowerService::new` as `E::Partition`.
+    pub fn new(instruments: I) -> Self;
+}
 ```
 
 ### 5.4 Key types
 
 ```rust
 // src/lower/types.rs: what goes in
-/// What one load hands lower: every pack, the hosted relations, the declared bases' shapes, the kind vocabularies.
-pub struct LowerRequest<'a> { pub packs: &'a [PackPrograms], pub hosted: &'a [HostedRelation],
-                              pub declared: &'a [DeclaredShape], pub kinds: &'a KindVocabularies }
-/// One pack: its rules, their parsed fragments and the caller's context.
-pub struct PackPrograms { pub rules: Vec<PackRule>, pub fragments: ParsedModules, pub context: RuleContext }
-/// One rule of a pack: its id, its root source, its checked program and its role.
-pub struct PackRule { pub rule: RuleId, pub source: QuerySourceId, pub program: RuleProgram, pub role: RuleRole }
-/// Emits: reported; Observed: lowered for another rule, never reported, left out of the marks.
-pub enum RuleRole { Emits, Observed }
-/// The caller's values for a pack: parameters per rule, context tables, observations.
-pub struct RuleContext { pub parameters: BTreeMap<RuleId, BTreeMap<ParameterName, PlanConstant>>,
-                         pub tables: Vec<ContextTable>, pub observations: Vec<ContextObservation> }
-/// A caller table: its relation, its column names and its entries.
-pub struct ContextTable { pub relation: RelationName, pub columns: Vec<ColumnName>, pub entries: Vec<ContextEntry> }
+/// What one load hands `lower`.
+pub struct LowerRequest<'a> {
+    /// Every pack of the load; each is lowered alone.
+    pub packs: &'a [PackPrograms],
+    /// The caller's hosted relations; the cut reads which hold file cells.
+    pub hosted: &'a [HostedRelation],
+    /// The shape of every relation a linked language declares; typing and the cut read it.
+    pub declared: &'a [DeclaredShape],
+    /// The linked languages' kinds, for the kind check.
+    pub kinds: &'a KindVocabularies,
+}
+/// One pack: the rules lowered together and what they share.
+pub struct PackPrograms {
+    /// The pack's rules, in ordinal order.
+    pub rules: Vec<PackRule>,
+    /// The parsed fragments the rules import.
+    pub fragments: ParsedModules,
+    /// The caller's values for the pack.
+    pub context: RuleContext,
+}
+/// One rule of a pack.
+pub struct PackRule {
+    /// The rule's id, key of its parameters.
+    pub rule: RuleId,
+    /// The rule's root source, the frame a typed refusal on the lint path is placed in.
+    pub source: QuerySourceId,
+    /// The checked program ryoql made.
+    pub program: RuleProgram,
+    /// Whether the rule is reported or only observed.
+    pub role: RuleRole,
+}
+/// Whether a rule is reported.
+pub enum RuleRole {
+    /// Reported; its emit counts in the marks.
+    Emits,
+    /// Lowered only because another rule observes it; never reported, left out of the marks.
+    Observed,
+}
+/// The caller's values for a pack.
+pub struct RuleContext {
+    /// Each rule's parameter values, by rule and parameter name.
+    pub parameters: BTreeMap<RuleId, BTreeMap<ParameterName, PlanConstant>>,
+    /// The caller tables the rules read.
+    pub tables: Vec<ContextTable>,
+    /// The observations the rules read.
+    pub observations: Vec<ContextObservation>,
+}
+/// A caller table, load-time data.
+pub struct ContextTable {
+    /// The relation it fills.
+    pub relation: RelationName,
+    /// Its column names, in order.
+    pub columns: Vec<ColumnName>,
+    /// Its entries.
+    pub entries: Vec<ContextEntry>,
+}
 /// One entry of a context table: its values in column order.
-pub struct ContextEntry(pub Vec<ContextValue>);
+pub struct ContextEntry(
+    /// The values.
+    pub Vec<ContextValue>,
+);
 /// One value of a context entry, as text.
-pub struct ContextValue(pub Box<str>);
-/// An observation a rule reads: its name, its columns and the rules producing it.
-pub struct ContextObservation { pub name: ObservationName, pub columns: Vec<ColumnName>,
-                                pub producers: Vec<ObservationProducer> }
-/// One producer of an observation: the producing rule and its output name.
-pub struct ObservationProducer { pub rule: RuleOrdinal, pub output: ObservationName }
+pub struct ContextValue(
+    /// The text.
+    pub Box<str>,
+);
+/// An observation a rule reads.
+pub struct ContextObservation {
+    /// Its name.
+    pub name: ObservationName,
+    /// Its columns, in order; typing reads them as a bound input's columns.
+    pub columns: Vec<ColumnName>,
+    /// The rules producing it.
+    pub producers: Vec<ObservationProducer>,
+}
+/// One producer of an observation.
+pub struct ObservationProducer {
+    /// The producing rule, by ordinal.
+    pub rule: RuleOrdinal,
+    /// The output it produces.
+    pub output: ObservationName,
+}
 /// The shape of a relation a linked language declares.
-pub struct DeclaredShape { pub name: RelationName, pub shape: Shape }
+pub struct DeclaredShape {
+    /// The relation.
+    pub name: RelationName,
+    /// Its columns and kinds.
+    pub shape: Shape,
+}
 
 // what comes out
-/// What lower answers: the relation names by input number, one PlannedRule per planned rule, one UnplannedRule per refused rule.
-pub struct Plan { pub relations: Vec<RelationName>, pub rules: Vec<PlannedRule>, pub unplanned: Vec<UnplannedRule> }
-/// One rule's own plan: its steps numbered from 0, its emit, its cut and its file slice.
-pub struct PlannedRule { pub rule: RuleOrdinal, pub steps: Vec<OperatorCall>, pub emit: RuleEmit,
-                         pub cut: RuleCut, pub slice: RuleSlice }
-/// Whether the rule writes an emit; a caller refuses Unwritten with PlanError::MissingEmit.
-pub enum RuleEmit { Unwritten, Written(PlanEmit) }
-/// The rule's findings step, its subject and its key columns.
-pub struct PlanEmit { pub step: StepNumber, pub subject: EmitSubject, pub key: Vec<ColumnName> }
-/// A rule lower could not plan and the typed reason.
-pub struct UnplannedRule { pub rule: RuleOrdinal, pub reason: PlanError }
-/// What judge answers: the step count of the plan that runs and the emit step's headings.
-pub struct JudgedQuery { pub steps: StepCount, pub headings: Vec<ColumnName> }
-/// The map from (rule, step) to the merged program's node, handed to logical's continuation.
+/// What `lower` answers for one load.
+pub struct Plan {
+    /// The name of each relation input: input n reads `relations[n]`.
+    pub relations: Vec<RelationName>,
+    /// One plan per planned rule.
+    pub rules: Vec<PlannedRule>,
+    /// Every rule that could not be planned, with its reason.
+    pub unplanned: Vec<UnplannedRule>,
+}
+/// One rule's own plan, decided before the first file.
+pub struct PlannedRule {
+    /// The rule, by ordinal across the load's packs.
+    pub rule: RuleOrdinal,
+    /// Its steps, numbered from 0: the steps its emit reaches, or the whole pack's plan for a pack of one.
+    pub steps: Vec<OperatorCall>,
+    /// Its findings step.
+    pub emit: RuleEmit,
+    /// Where it runs and what crosses.
+    pub cut: RuleCut,
+    /// Whether its held relations are read as each file's own rows.
+    pub slice: RuleSlice,
+}
+/// Whether a rule writes an emit.
+pub enum RuleEmit {
+    /// No emit; the caller refuses the rule with `PlanError::MissingEmit`.
+    Unwritten,
+    /// The emit it writes.
+    Written(PlanEmit),
+}
+/// A rule's findings step.
+pub struct PlanEmit {
+    /// The step that emits.
+    pub step: StepNumber,
+    /// The subject it names.
+    pub subject: EmitSubject,
+    /// Its key columns.
+    pub key: Vec<ColumnName>,
+}
+/// A rule `lower` could not plan.
+pub struct UnplannedRule {
+    /// The rule, by ordinal.
+    pub rule: RuleOrdinal,
+    /// Why; its text equals build 139's.
+    pub reason: PlanError,
+}
+/// What `judge` answers for one query.
+pub struct JudgedQuery {
+    /// The step count of the plan that runs.
+    pub steps: StepCount,
+    /// The emit step's typed columns, in order.
+    pub headings: Vec<ColumnName>,
+}
+/// The map from (rule, step) to the merged program's node; fields private.
 pub struct StepNodes { /* private */ }
-impl StepNodes { pub fn node(&self, rule: RuleOrdinal, step: StepNumber) -> PlanNodeId; }
+impl StepNodes {
+    /// Answers the node a rule's step became in the merged program. In: the rule and its step. Out: the node.
+    pub fn node(&self, rule: RuleOrdinal, step: StepNumber) -> PlanNodeId;
+}
 
 // src/partition/types.rs: each rule's cut, decided at load
-/// Where a rule runs: only within each file, only in the cross-file phase, or split with what crosses.
-pub enum RuleCut { FileLocal, ProjectOnly, Split(Cut) }
-/// A split rule's cut: each step's scope, what crosses (sorted by step), the emit's scope.
-pub struct Cut { pub steps: Vec<StepScope>, pub crossing: Vec<Crossing>, pub emit: StepScope }
-/// One relation a cross-file reader reads: its step, columns, key filters, node bound and subject scope.
-pub struct Crossing { pub step: StepNumber, pub columns: ColumnSet, pub keys: Vec<CrossingKey>,
-                      pub bound: CrossingBound, pub subject: SubjectScope }
-/// Which rows of a crossing can be needed: all, keyed by a column, reachable nodes, or below an ancestor domain.
-pub enum CrossingBound { All, KeyedBy { column: ColumnNumber, nodes: NodeDemand },
-                         Reachable(NodeDemand), BelowAncestorDomain(StepNumber) }
-/// The nodes a crossing can need, built from columns and tree extents.
-pub enum NodeDemand { Column { step: StepNumber, column: ColumnNumber, keys: Vec<CrossingKey> },
-                      Children(Box<NodeDemand>, NodeExtent), Below(Box<NodeDemand>, NodeExtent),
-                      Above(Box<NodeDemand>, NodeExtent), Union(Vec<NodeDemand>) }
-/// One literal equality a crossing row must satisfy: its column and key bytes.
-pub struct CrossingKey { pub column: ColumnNumber, pub text: KeyBytes }
-/// A crossing key's bytes, interned at load by programs.
-pub struct KeyBytes(pub Box<[u8]>);
+/// Where a rule runs.
+pub enum RuleCut {
+    /// Only within each file; the rule never enters the cross-file phase.
+    FileLocal,
+    /// Only in the cross-file phase: every base is project-held, hosted or the file relation.
+    ProjectOnly,
+    /// Within each file and again across files, with what crosses.
+    Split(Cut),
+}
+/// A split rule's cut.
+pub struct Cut {
+    /// Each step's scope, indexed by step number.
+    pub steps: Vec<StepScope>,
+    /// What crosses between files, sorted by step (a lookup is a binary search).
+    pub crossing: Vec<Crossing>,
+    /// The emit's scope.
+    pub emit: StepScope,
+}
+/// One relation a cross-file reader reads.
+pub struct Crossing {
+    /// The step whose output crosses.
+    pub step: StepNumber,
+    /// The columns cross-file readers read.
+    pub columns: ColumnSet,
+    /// The literal equalities one of which a crossing row must satisfy.
+    pub keys: Vec<CrossingKey>,
+    /// Which rows can be needed.
+    pub bound: CrossingBound,
+    /// The file-subject column, read by operators' `PreparedProgram::subject_scope`.
+    pub subject: SubjectScope,
+}
+/// Which rows of a crossing can be needed; at most one bound holds per input.
+pub enum CrossingBound {
+    /// No bound proved: every row crosses.
+    All,
+    /// Rows keyed by a column, within the nodes it can need.
+    KeyedBy {
+        /// The input column carrying the key.
+        column: ColumnNumber,
+        /// The nodes it can need.
+        nodes: NodeDemand,
+    },
+    /// Rows at nodes reachable from the demand.
+    Reachable(NodeDemand),
+    /// Rows below an ancestor axis's domain step.
+    BelowAncestorDomain(StepNumber),
+}
+/// The nodes a crossing can need, numbered by plan steps.
+pub enum NodeDemand {
+    /// The nodes a step's column holds, narrowed by key tests.
+    Column {
+        /// The step.
+        step: StepNumber,
+        /// Its column.
+        column: ColumnNumber,
+        /// The literal tests on it.
+        keys: Vec<CrossingKey>,
+    },
+    /// The children of the demanded nodes, within an extent.
+    Children(Box<NodeDemand>, NodeExtent),
+    /// The nodes below the demanded nodes, within an extent.
+    Below(Box<NodeDemand>, NodeExtent),
+    /// The nodes above the demanded nodes, within an extent.
+    Above(Box<NodeDemand>, NodeExtent),
+    /// Any of several demands.
+    Union(Vec<NodeDemand>),
+}
+/// One literal equality a crossing row must satisfy.
+pub struct CrossingKey {
+    /// The column tested.
+    pub column: ColumnNumber,
+    /// The key's bytes.
+    pub text: KeyBytes,
+}
+/// A crossing key's bytes; programs interns them once at load.
+pub struct KeyBytes(
+    /// The bytes.
+    pub Box<[u8]>,
+);
 /// Whether a rule's held relations can be read as each file's own rows.
-pub enum RuleSlice { Sliced(FileSlice), Unsliced }
+pub enum RuleSlice {
+    /// They can, with the slice.
+    Sliced(FileSlice),
+    /// They cannot.
+    Unsliced,
+}
 /// The relations read as each file's own rows and the steps that are then per file.
-pub struct FileSlice { pub relations: Vec<Relation>, pub steps: Vec<StepScope> }
+pub struct FileSlice {
+    /// The project-held relations read per file.
+    pub relations: Vec<Relation>,
+    /// Each step's scope under the slice.
+    pub steps: Vec<StepScope>,
+}
 
-// src/lower/errors.rs and the rule id
-/// Why a rule or query cannot be planned; each message equals build 139's.
-pub enum PlanError { MissingEmit, UnknownKind(UnknownKind), Unplanned(PlanLoweringError), Refused(CheckError) }
-/// A kind word no linked language names, and the languages asked.
-pub struct UnknownKind { pub word: KindWord, pub languages: Vec<LanguageName> }   // Display: "kind `{word}` names no kind of {languages}"
-/// Why the lowering refused a rule; carried in PlanError::Unplanned.
-pub enum PlanLoweringError { NotGiven(WrittenText), OperatorArgument { operator: WrittenText, argument: WrittenText },
-                             RelationArgument(WrittenText), UnknownFragment(WrittenText), UnknownParameter(WrittenText),
-                             UnknownStep(WrittenText), UnnamedColumn, Unread(WrittenText) }
+// src/lower/errors.rs, the rule id and the points
+/// Why a rule or a query cannot be planned; each message equals build 139's.
+pub enum PlanError {
+    /// The rule writes no emit ("missing query emit").
+    MissingEmit,
+    /// A kind word no linked language names.
+    UnknownKind(UnknownKind),
+    /// The lowering refused the rule ("unplanned query {reason}").
+    Unplanned(PlanLoweringError),
+    /// A typed check refused it, as ryoql's located `CheckError`.
+    Refused(CheckError),
+}
+/// A kind word no linked language names. Display: "kind `{word}` names no kind of {languages}".
+pub struct UnknownKind {
+    /// The word.
+    pub word: KindWord,
+    /// The languages asked.
+    pub languages: Vec<LanguageName>,
+}
+/// Why the lowering refused a rule; texts verbatim.
+pub enum PlanLoweringError {
+    /// A parameter no caller gives.
+    NotGiven(WrittenText),
+    /// An operator argument the operator does not take.
+    OperatorArgument {
+        /// The operator.
+        operator: WrittenText,
+        /// The argument.
+        argument: WrittenText,
+    },
+    /// A relation argument that names no relation.
+    RelationArgument(WrittenText),
+    /// A fragment no module gives.
+    UnknownFragment(WrittenText),
+    /// A parameter the rule does not declare.
+    UnknownParameter(WrittenText),
+    /// A step name no step has.
+    UnknownStep(WrittenText),
+    /// A column with no name.
+    UnnamedColumn,
+    /// A rule whose text did not read ("query not read: {0}").
+    Unread(WrittenText),
+}
 /// Text as the rule wrote it, quoted in a refusal.
-pub struct WrittenText(pub Box<str>);
+pub struct WrittenText(
+    /// The text.
+    pub Box<str>,
+);
 /// The subject an emit names.
-pub struct EmitSubject(pub Box<str>);
-/// A rule's id: made from non-blank WrittenText, shown through Display.
-pub struct RuleId { /* private */ }          // TryFrom<WrittenText, Error = RuleIdSchemaError>, Display, Clone, Ord
-/// Why a rule id was refused: Blank ("a rule id is not blank").
-pub enum RuleIdSchemaError { Blank }         // "a rule id is not blank"
-/// The crate's measuring points, each a stable point name.
-pub enum PlanPoint { Lower, LowerPack, Expansion, Typing, PassUses, PassSemijoins, PassCounts, PassAxes,
-                     Partition, KindCheck, Logical, Judge }   // From<PlanPoint> for PointName
+pub struct EmitSubject(
+    /// The subject's text.
+    pub Box<str>,
+);
+/// A rule's id: made by `TryFrom<WrittenText>` (refusing blank text), shown through `Display`; fields private.
+pub struct RuleId { /* private */ }
+/// Why a rule id was refused.
+pub enum RuleIdSchemaError {
+    /// The text was blank ("a rule id is not blank").
+    Blank,
+}
+/// The crate's measuring points; `From<PlanPoint> for PointName` gives each its stable name.
+pub enum PlanPoint {
+    /// `plan.lower`: one load.
+    Lower,
+    /// `plan.lower.pack`: one pack lowered alone.
+    LowerPack,
+    /// `plan.expansion`: numbered, hash-consed steps.
+    Expansion,
+    /// `plan.typing`: each step's typed columns.
+    Typing,
+    /// `plan.passes.uses`: who reads which column, before the passes.
+    PassUses,
+    /// `plan.passes.semijoins`.
+    PassSemijoins,
+    /// `plan.passes.counts`.
+    PassCounts,
+    /// `plan.passes.axes`.
+    PassAxes,
+    /// `plan.partition`: one rule's cut.
+    Partition,
+    /// `plan.kind_check`: each rule's first unknown kind word.
+    KindCheck,
+    /// `plan.logical`: one worker's merge.
+    Logical,
+    /// `plan.judge`: one query.
+    Judge,
+}
 ```
 
 Types named from other crates, never redefined here: operators' `OperatorCall`, `StepNumber`, `StepScope`, `ColumnSet`,

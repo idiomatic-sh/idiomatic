@@ -53,69 +53,117 @@ contract, which was measured on its own.
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
+/// The texts and file-level facts a parser recorded on the tree. `TreeRead`'s supertrait, so a caller bounded by
+/// `TreeRead` keeps every read; split out so no file passes the 400-line budget.
 pub trait TreeText {
+    /// The decoded text of a token: `Decoded` when the parser gave one, `AsWritten` when the source bytes are the text.
     fn decoded_of(&self, at: Position) -> TokenText<'_>;
+    /// A recorded property of a node: `Recorded` with its text, `Unrecorded` when the node has none.
     fn property_of(&self, at: Position, property: PropertyId) -> PropertyText<'_>;
+    /// Every diagnostic the parser recorded, in order; read by the language's syntax error rows.
     fn diagnostics(&self) -> impl Iterator<Item = Diagnostic<'_>> + '_;
+    /// Every embedded segment (a region parsed as a tree inside its host node), in order.
     fn embedded_segments(&self) -> impl Iterator<Item = EmbeddedSpan> + '_;
+    /// Whether the parser accepted the file; execute reads it for every file.
     fn acceptance_of(&self) -> SyntaxAcceptance;
+    /// How many syntax errors the parser recorded.
     fn syntax_error_count(&self) -> Count;
 }
 
+/// Reading one file's tree, per element and always static. Operators (through `PlanInputs::Tree`), the screen,
+/// execute and a language's fillers read the tree only through this.
 pub trait TreeRead: TreeText {
+    /// The element's kind.
     fn kind_of(&self, at: Position) -> KindBits;
+    /// The element's parent.
     fn parent_of(&self, at: Position) -> Position;
+    /// The element's byte span in the file.
     fn span_of(&self, at: Position) -> ByteSpan;
+    /// The field the element fills in its parent, or `NO_FIELD`.
     fn field_of(&self, at: Position) -> FieldCode;
+    /// The element's place among its parent's children; operators read `NodeColumn::Ordinal` through it.
     fn ordinal_of(&self, at: Position) -> ChildOrdinal;
+    /// Node or token, in place of a bool.
     fn form_of(&self, at: Position) -> ElementForm;
+    /// Whether the element is a node the grammar implies with no text.
     fn implied_of(&self, at: Position) -> Implied;
+    /// The last position inside the element's subtree.
     fn subtree_end_of(&self, at: Position) -> Position;
+    /// The element's children, nodes and tokens merged in source order.
     fn children_of(&self, at: Position) -> &[Position];
+    /// Every element of one kind, in pre-order.
     fn ids_of_kind(&self, kind: KindBits) -> &[Position];
+    /// Every element filling one field, in pre-order.
     fn ids_of_field(&self, field: FieldCode) -> &[Position];
+    /// The elements that start at an offset, from the start probe built once per file version.
     fn starting_at(&self, at: Offset) -> &[Position];
+    /// The elements that end at an offset, from the end probe built once per file version.
     fn ending_at(&self, at: Offset) -> &[Position];
+    /// The set of kinds the tree holds; a screen skips a file whose kinds a rule cannot match.
     fn kinds_present(&self) -> &KindsPresent;
+    /// How many nodes the tree holds.
     fn node_count(&self) -> Count;
+    /// How many elements (nodes and tokens) the tree holds.
     fn element_count(&self) -> Count;
+    /// The last position of the file's own tree, before any embedded segment.
     fn own_end(&self) -> Position;
 }
 
+/// Writing one file's tree in one pass, per element parsed. A language's walk is generic over its writer, so a test
+/// hands a recorder and production hands `FileTreeWriter`.
 pub trait TreeWrite {
+    /// Opens a node at a byte offset; its id is the next node id in pre-order.
     fn enter_node(&mut self, kind: KindBits, field: FieldCode, start: Offset);
+    /// Opens a node the grammar implies, with no text of its own.
     fn enter_implied_node(&mut self, kind: KindBits, field: FieldCode);
+    /// Opens a node whose start is not yet known; its span comes from its children.
     fn enter_unlocated_node(&mut self, kind: KindBits, field: FieldCode);
+    /// Closes the open node at a byte offset.
     fn leave_node(&mut self, end: Offset);
+    /// Writes a token whose text is its source bytes.
     fn token(&mut self, kind: KindBits, field: FieldCode, start: Offset, end: Offset);
+    /// Writes a token with the decoded text the parser's library gave it (an escaped string).
     fn decoded_token(&mut self, kind: KindBits, field: FieldCode, start: Offset, end: Offset, text: NameText<'_>);
+    /// Records a property on the open node.
     fn node_property(&mut self, property: PropertyId, text: NameText<'_>);
+    /// Records a property formatted in place, with no intermediate string.
     fn node_property_fmt(&mut self, property: PropertyId, text: std::fmt::Arguments<'_>) -> std::fmt::Result;
+    /// Records a diagnostic over a byte span.
     fn diagnose(&mut self, start: Offset, end: Offset, message: NameText<'_>);
+    /// Records a diagnostic with its phase, impact and code.
     fn diagnose_with_metadata(&mut self, start: Offset, end: Offset, message: NameText<'_>, metadata: DiagnosticMetadata);
+    /// Records whether the parser accepted the file.
     fn set_syntax_acceptance(&mut self, acceptance: SyntaxAcceptance);
+    /// Starts an embedded segment under a host node; answers its root.
     fn embed(&mut self, host: Position, text: EmbeddedText<'_>) -> EmbeddedRoot;
 }
 
+/// Placing a byte offset as a line and a character column. Execute and project each hold one; the line starts
+/// are filled on a file's first call and kept until `next_file`.
 pub trait Locate {
+    /// The line and character column of an offset in the file's bytes, or `Missing` past the end.
     fn place_of(&mut self, bytes: PlaceBytes<'_>, at: Offset) -> Place;
+    /// Clears the line starts for the next file and keeps the allocation.
     fn next_file(&mut self);
 }
 
-// The values: the one production implementation of the tree traits.
 impl FileTree {
-    pub fn default() -> FileTree;                                       // once per worker
-    pub fn writer(&mut self, kinds: Count) -> FileTreeWriter<'_>;       // once per file
+    /// An empty tree, made once per worker and reused for every file.
+    pub fn default() -> FileTree;
+    /// Clears the tree and opens its writer for one file, sized for `kinds` kinds.
+    pub fn writer(&mut self, kinds: Count) -> FileTreeWriter<'_>;
+    /// As `writer`, numbering a structured column per enclosing kind set.
     pub fn structured_writer(&mut self, kinds: Count, sets: &[KindSet]) -> FileTreeWriter<'_>;
-    pub fn kind_codes(&self) -> &[KindBits];                            // the kind column, for a language's walk
+    /// The kind column as typed words; the one raw column, for a language's walk.
+    pub fn kind_codes(&self) -> &[KindBits];
 }
+
 impl FileTreeWriter<'_> {
+    /// Ends the pass and lends the finished tree.
     pub fn finished(&mut self) -> &FileTree;
+    /// Sets each written element's field from a classifier that reads the tree written so far.
     pub fn classify_written_fields(&mut self, field: impl Fn(&FileTree, Position) -> FieldCode);
 }
-impl TreeRead for FileTree {}
-impl TreeText for FileTree {}
-impl TreeWrite for FileTreeWriter<'_> {}
 ```
 
 ### 5.2 Ports (what the crate needs or implements)
@@ -125,11 +173,11 @@ None. The tree uses no other crate's contract and implements none.
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
-pub struct LocateService<I> { /* line starts, the kit */ }
 impl<I: Instruments> LocateService<I> {
+    /// Builds the one implementation of `Locate` from the measuring kit (`InstrumentsOff` in default builds), which it
+    /// enters at `tree.locate.next_file` and `tree.locate.line_starts`. Composed by the edges for execute and project.
     pub fn new(instruments: I) -> Self;
 }
-impl<I: Instruments> Locate for LocateService<I> {}
 ```
 
 `FileTree` and `FileTreeWriter` are values made by `FileTree::default` and `writer`; they need no factory.
@@ -137,38 +185,108 @@ impl<I: Instruments> Locate for LocateService<I> {}
 ### 5.4 Key types
 
 ```rust
-pub enum ElementForm { Node, Token }
-pub enum TokenText<'a> { Decoded(NameText<'a>), AsWritten }
-pub enum PropertyText<'a> { Recorded(NameText<'a>), Unrecorded }
-pub enum Implied { No, Yes }
-pub enum SyntaxAcceptance { Accepted, Rejected, Undetermined }
+/// Whether an element is a node or a token, in place of `is_token -> bool`.
+pub enum ElementForm {
+    /// A node of the grammar.
+    Node,
+    /// Written text of the source.
+    Token,
+}
+
+/// A token's text.
+pub enum TokenText<'a> {
+    /// The text the parser's library decoded (an escaped string).
+    Decoded(NameText<'a>),
+    /// The token's text is its source bytes at `span_of`.
+    AsWritten,
+}
+
+/// A node's property.
+pub enum PropertyText<'a> {
+    /// The recorded text.
+    Recorded(NameText<'a>),
+    /// The node has no such property.
+    Unrecorded,
+}
+
+/// Whether the parser accepted the file.
+pub enum SyntaxAcceptance {
+    /// Parsed with no fatal error.
+    Accepted,
+    /// The parser refused the file.
+    Rejected,
+    /// The parser did not say.
+    Undetermined,
+}
+
+/// The catalog's ten tree columns; operators and relations name them from here.
 pub enum NodeColumn { Id, Kind, Parent, Field, Ordinal, Start, End, Span, File, Text }
-pub enum Place { At { line: Line, column: LineColumn }, Missing }
-pub enum TreePoint { NextFile, LineStarts }
-impl From<TreePoint> for PointName {}
 
+/// Where an offset falls in a file.
+pub enum Place {
+    /// Inside the bytes: a line from one and a character column.
+    At { line: Line, column: LineColumn },
+    /// Past the end of the bytes.
+    Missing,
+}
+
+/// The crate's measuring points, mapped into `PointName` (`tree.locate.next_file`, `tree.locate.line_starts`).
+pub enum TreePoint {
+    /// Once per file, around `next_file`.
+    NextFile,
+    /// Once per file, the line-start fill on the first `place_of`.
+    LineStarts,
+}
+
+/// An element's kind, the language's numbering. `#[repr(transparent)]` so the kind column is handed out as is.
 pub struct KindBits(pub u16);
+/// The field an element fills in its parent.
 pub struct FieldCode(pub u16);
+/// A property a parser records on a node.
 pub struct PropertyId(pub u16);
+/// An element's place among its parent's children.
 pub struct ChildOrdinal(pub u32);
+/// A set of kinds as four words of bits.
 pub struct KindSet(pub [u64; 4]);
+/// A line number, from one.
 pub struct Line(pub u32);
+/// A character column, from one; CRLF and multibyte counted.
 pub struct LineColumn(pub u32);
+/// A file's bytes, lent to `place_of`.
 pub struct PlaceBytes<'a>(pub &'a [u8]);
-pub struct Diagnostic<'a> { pub start: Offset, pub end: Offset, pub message: NameText<'a>, pub metadata: DiagnosticMetadata }
-pub struct DiagnosticMetadata { pub phase: DiagnosticPhase, pub impact: TreeImpact, pub code: DiagnosticCode }
-pub struct EmbeddedSpan { pub host: Position, pub root: Position, pub end: Position }
-pub struct EmbeddedText<'a> { pub text: NameText<'a>, pub mapping: EmbeddedMapping }
 
+/// One recorded diagnostic, read by `diagnostics`.
+pub struct Diagnostic<'a> {
+    /// Where the span starts.
+    pub start: Offset,
+    /// Where the span ends.
+    pub end: Offset,
+    /// The parser's message.
+    pub message: NameText<'a>,
+    /// Phase, impact and code.
+    pub metadata: DiagnosticMetadata,
+}
+
+/// One embedded segment: its host node, its root and its last position.
+pub struct EmbeddedSpan {
+    /// The node that holds the segment.
+    pub host: Position,
+    /// The segment's root element.
+    pub root: Position,
+    /// The segment's last element.
+    pub end: Position,
+}
+
+/// The largest kind number a language may use (1024).
 pub const KIND_LIMIT: Count;
+/// The field of an element that fills none.
 pub const NO_FIELD: FieldCode;
-pub const TOKEN: Flags;
-pub const IMPLIED: Flags;
 ```
 
-The full listing, with `ElementOrigin`, `EmbeddedMapping`, `EmbeddedSource`, `Expanded`, `ExpansionId`, `Extent`,
-`Flags`, `DiagnosticCode`, `DiagnosticPhase`, `TreeImpact`, `KindsPresent` and the root re-exports, is `api.txt`.
-`ElementSets` (one cache line of an element's neighbours) is carried private.
+The full listing, with `ElementOrigin`, `EmbeddedMapping`, `EmbeddedSource`, `EmbeddedText`, `Expanded`, `ExpansionId`,
+`Extent`, `Flags`, `TOKEN`, `IMPLIED`, `DiagnosticCode`, `DiagnosticMetadata`, `DiagnosticPhase`, `TreeImpact`,
+`KindsPresent` and the root re-exports, is `api.txt`. `ElementSets` (one cache line of an element's neighbours) is
+carried private.
 
 ## 6. Requirements
 

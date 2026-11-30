@@ -327,8 +327,7 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
 
    Mechanisms not to change (mechanisms.md): M26 (findings only, KEEP), M28 (unchanged rerun replays every rule's last
    answers, the cross-file ones too, RELOCATE), M29 (build identity made once at the edge, RELOCATE), M30 (no hash in a
-      corpus
-   read: only a keeping run's `KeyWriter` hashes every listed file's bytes, as K).
+   corpus read: only a keeping run's `KeyWriter` hashes every listed file's bytes, as K).
    How each Success perf criterion is measured (all Integrator):
 
    | Criterion | Command (item 9) | Workload |

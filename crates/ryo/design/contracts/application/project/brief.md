@@ -134,7 +134,7 @@ Decisions already made (spec.md section 10; build as written):
      src/inbound/use_cases/receive.rs             interface.rs  use_case.rs  use_case_test.rs
      src/inbound/use_cases/cross_file.rs          interface.rs  use_case.rs (the driver only: CrossFileUseCaseImpl<E>, CrossFileEnv)
      src/inbound/use_cases/cross_file/types.rs    CrossFileRun, CrossFileRequest, RequestFile, RequestProject, CrossFileAnswer,
-                                                  CrossFilePartial, PartialPlace, CrossFileAnswers, RequestUnread, RequestNumber, BudgetCheck
+                                                  and CrossFilePartial, PartialPlace, CrossFileAnswers, RequestUnread, RequestNumber, BudgetCheck
      src/inbound/use_cases/cross_file/errors.rs   CrossFileError
      src/inbound/use_cases/cross_file/use_case_test.rs  + use_case_test/<group>.rs and use_case_test/<group>/test.rs per group of item 5
      src/inbound/use_cases/cross_file/acceptance.feature  acceptance.rs
@@ -260,8 +260,7 @@ Decisions already made (spec.md section 10; build as written):
    HostTables`,
    `&(dyn FileProject + Sync)`, and `P: ?Sized` for the project tables (generic, statically dispatched in lint).
    b) Never built or reached for here: a store (made only from the injected factory, per job with its `WorkerShare`), a
-   store
-   type by name, a scheduler or a thread or rayon (the scheduler comes in through `SpreadService`), a memory reading
+   store type by name, a scheduler or a thread or rayon (the scheduler comes in through `SpreadService`), a memory reading
    (the budget
    comes in), a clock, a cache, the disk or an `Environment` (`std::fs`), another crate's service, a global, static or
    singleton,
@@ -278,7 +277,7 @@ Decisions already made (spec.md section 10; build as written):
    | build 139's `thread_cpu()` around the cross-file run (batch.rs:675, :758, :776) | dropped: the edge times `cross_file`; the jobs' CPU is `InstrumentsRunCountersAdapter`' reading at `cross_file.spread.job` |
    | the stored-frontier restore (`restore_frontier`, `SharedWords`) | gone: nothing carried crosses the cache (decision 11.3) |
 
-   Data, not switches (kept): `ProjectReach { PerFile, WholeProject }`, `RequestProject::{Read, NotRead}`,
+   Kept as data, not switches: `ProjectReach { PerFile, WholeProject }`, `RequestProject::{Read, NotRead}`,
    `RequestFile::{Read,
    Unread}` (computed from data). Swappable parts taken instead: `CrossFileSpread` (cohort rule and jobs) and
    `RuleBudget`.

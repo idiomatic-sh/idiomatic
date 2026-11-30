@@ -54,21 +54,29 @@ reads, and so that the lint path can parse rules without ever running the checks
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
-// parse/interface.rs: the lint path's front end, handed to programs' load.
+/// The lint path's front end: reads module catalogs and rule texts into written programs, without running the checks.
+/// Lives in parse/interface.rs; programs' load holds it, so lint never reaches the front checks.
 pub trait Parse: Send + Sync {
-    /// Once per module catalog per load: one module that does not read refuses the whole catalog.
+    /// Reads every module of one catalog. Takes the user's catalog; returns the parsed modules, or `UnreadFragment` when
+    /// one module does not read, which refuses the whole catalog. Called once per catalog per load.
     fn modules(&self, catalog: &QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment>;
-    /// Once per load: every rule's text, answered in the order given.
+    /// Reads every rule text of a load. Takes the texts in order; returns one `RuleProgram` per text in the same order,
+    /// `Unread` for a text that does not read or is missing. Never fails as a whole. Called once per load.
     fn rules(&self, rules: &[&RuleText]) -> Vec<RuleProgram>;
 }
 
-// check/interface.rs: the front checks; validate and `query run` call it.
+/// The front checks: read, link and check one query and hand on everything read, so plan never parses it again.
+/// Lives in check/interface.rs; validate and the SDK's `query run` hold it.
 pub trait Check: Send + Sync {
-    /// Once per request: read, link and check the query (its modules too); hand on everything read.
+    /// Reads, links and checks a query and its modules. Takes the query text, the host's relations and the
+    /// observation inputs; returns the checked query, or `CheckError` (syntax, unknown relation, type, invalid
+    /// declaration, observation inputs) placed in the text. Called once per request.
     fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError>;
-    /// The same, with the modules already parsed once per catalog: reads only the root.
+    /// The same as `check`, with the modules already parsed once per catalog: reads only the root. Exists so a caller
+    /// that parsed the catalog does not parse it again; answers what `check` answers for the same bundle.
     fn check_parsed(&self, request: QueryRequest, modules: &ParsedModules) -> Result<CheckedQuery, CheckError>;
-    /// At most once per request: where the query compares `kind` with a word.
+    /// Finds where the query compares `kind` with `word`, for an "unknown kind" refusal. Returns `Located` when exactly
+    /// one such comparison exists in a module, else `Unlocated`. Never fails. Called at most once per request.
     fn locate(&self, query: &CheckedQuery, word: QueryView<'_>) -> Attribution;
 }
 ```
@@ -76,12 +84,16 @@ pub trait Check: Send + Sync {
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-// syntax/interface.rs: RyoQL text to a written program. ParseService and CheckService need it;
-// SyntaxService is its adapter, syntax/fixtures.rs the other (syntax/fixtures/contract.rs holds the cases every implementer runs).
+/// RyoQL text to a written program: the grammar. ParseService and CheckService need it; SyntaxService (the winnow
+/// parsers) is its adapter and syntax/fixtures.rs the other; syntax/fixtures/contract.rs holds the cases both run.
 pub trait Syntax: Send + Sync {
+    /// Reads one query text into a written program, or `SyntaxError` with its place. Called once per text.
     fn read(&self, text: QueryView<'_>) -> Result<WrittenProgram, SyntaxError>;
+    /// Reads a query's root and every module it carries into one bundle, or the first `SyntaxError`.
     fn read_bundle(&self, query: &RyoQlQuery) -> Result<ParsedQueryBundle, SyntaxError>;
+    /// Reads one module text, named by its id, into a fragment program, or `SyntaxError`. Called once per module.
     fn read_fragment(&self, id: &QuerySourceId, text: QueryView<'_>) -> Result<FragmentProgram, SyntaxError>;
+    /// Reads only a query's root, for `check_parsed`, whose modules are already parsed; or `SyntaxError`.
     fn read_root(&self, query: &RyoQlQuery) -> Result<WrittenProgram, SyntaxError>;
 }
 ```
@@ -89,23 +101,42 @@ pub trait Syntax: Send + Sync {
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
+/// The winnow parsers behind `Syntax`. Generic over its environment so the operator catalog is fixed at compile time.
 pub struct SyntaxService<E>;
-impl<E: SyntaxEnv> SyntaxService<E> { pub fn new(operators: E::Operators, instruments: E::Instruments) -> Self; }
+impl<E: SyntaxEnv> SyntaxService<E> {
+    /// Builds the parser from `operators` (operator words are read through the catalog, never copied) and
+    /// `instruments`, the measuring kit (`InstrumentsOff` in default builds). Called once by the edge.
+    pub fn new(operators: E::Operators, instruments: E::Instruments) -> Self;
+}
+/// What `SyntaxService` is built from; the edge names one marker type that implements it.
 pub trait SyntaxEnv: Send + Sync {
+    /// The operator catalog the parser reads words through (operators' `OperatorCatalogService`).
     type Operators: ryo_operators::OperatorCatalog + Send + Sync;
+    /// The measuring kit.
     type Instruments: ryo_measure::instruments::interface::Instruments;
 }
 
+/// The lint path's parse over a `Syntax`; holds only this crate's parser, so no environment trait.
 pub struct ParseService<S, I>;
-impl<S: Syntax, I: Instruments> ParseService<S, I> { pub fn new(syntax: S, instruments: I) -> Self; }
+impl<S: Syntax, I: Instruments> ParseService<S, I> {
+    /// Builds the parse from `syntax` (the parser it calls per text) and `instruments`. Called once by the edge.
+    pub fn new(syntax: S, instruments: I) -> Self;
+}
 
+/// The front checks over a `Syntax` and the relation catalog.
 pub struct CheckService<E>;
 impl<E: CheckEnv> CheckService<E> {
+    /// Builds the checks from `syntax`, `catalog` (relations' catalog, which names every relation and column a
+    /// query may read) and `instruments`. Called once by the edge.
     pub fn new(syntax: E::Syntax, catalog: E::Catalog, instruments: E::Instruments) -> Self;
 }
+/// What `CheckService` is built from; the edge names one marker type that implements it.
 pub trait CheckEnv: Send + Sync {
+    /// The parser the checks read with.
     type Syntax: Syntax;
+    /// The relation catalog the checks resolve relations and columns against.
     type Catalog: ryo_relations::Catalog + Send + Sync;
+    /// The measuring kit.
     type Instruments: ryo_measure::instruments::interface::Instruments;
 }
 ```
@@ -113,40 +144,190 @@ pub trait CheckEnv: Send + Sync {
 ### 5.4 Key types
 
 ```rust
-// What goes in.
-pub struct QueryRequest { pub text: RyoQlQuery, pub hosted: Vec<HostedRelation>, pub observations: Vec<BoundObservationInput> }
-pub enum RuleText { Written(QueryText), Missing }
-// What comes out.
-pub struct CheckedQuery { pub source: QuerySourceId, pub root: WrittenProgram, pub modules: ParsedModules,
-                          pub linked: WrittenProgram, pub parameters: Vec<PlanParameter>, /* observations, hosted, reads, operators */ }
-pub struct PlanParameter { pub name: ryo_operators::ParameterName, pub kind: ParameterType }
-pub enum RuleProgram { Parsed(SharedProgram), Unread(UnreadQuery) }   // SharedProgram: one parse, shared
-pub struct UnreadFragment { pub id: QuerySourceId, pub error: SyntaxError }   // Display: "module {id}: {error}"
-pub enum Attribution { Located(QueryOrigin), Unlocated }
-pub enum DeclaredType { Known(ParameterType), Unknown(TypeName) }
-pub enum ParameterType { Flag, Number, Text, Numbers, Texts, TextSets, Tables }
-// Refusals.
-pub enum CheckError {
-    Syntax { span: QuerySpan, message: RefusalMessage },
-    UnknownRelation { name: RelationName, span: QuerySpan },
-    Type { span: QuerySpan, message: RefusalMessage },
-    Invalid { span: QuerySpan, message: RefusalMessage },
-    Located { origin: QueryOrigin, error: Box<CheckError> },
-    ObservationInputs { message: RefusalMessage },
+/// What `check` takes: one query and the inputs the request declares.
+pub struct QueryRequest {
+    /// The query, its root and modules (a value the user made).
+    pub text: RyoQlQuery,
+    /// The relations the host declares for this request (relations' type).
+    pub hosted: Vec<HostedRelation>,
+    /// The observation inputs bound to the query's `observe` names.
+    pub observations: Vec<BoundObservationInput>,
 }
-pub enum SyntaxError { Located { origin: QueryOrigin, message: RefusalMessage }, Unreadable { span: QuerySpan, message: RefusalMessage } }
-pub struct RefusedQuery { pub kind: RefusedKind, pub message: RefusalMessage, pub span: ryo_table::ByteSpan, pub origin: Attribution }
-impl From<CheckError> for RefusedQuery;   // plan's typed refusals come back as a CheckError and print the same way
-// Values a user makes, each in its own value.rs with its checked construction.
-pub struct RyoQlQuery;          // TryFrom<QueryText>, with_modules(root, id, &catalog), modules(), root(), Display
-pub struct QueryModuleCatalog;  // try_new(sources) -> Result<Self, QueryBundleError>, content() -> CatalogContent, Eq
-pub struct ParsedModules;       // fragments() -> &BTreeMap<QuerySourceId, FragmentProgram>
-pub struct QuerySourceId;       // From<QueryView>, Display
-pub struct QueryTrace;          // sites() -> &[QueryTraceSite]
-// The written program, every field listed (api.txt): WrittenProgram, FragmentProgram, LetStep, Expression, Select,
-// Condition, Filter, Call, Argument, ... with QuerySpan { start: ByteOffset, end: ByteOffset } on each.
-// Plan reads its fields directly, e.g. `WrittenProgram.emit_origin`, `FragmentProgram.parameters`, `SignatureColumn.kind`.
+
+/// One rule's text, or the fact that a rule has none; never an empty string standing for "none".
+pub enum RuleText {
+    /// The rule's RyoQL text.
+    Written(QueryText),
+    /// The rule has no text; `rules` answers `Unread` for it without calling the parser.
+    Missing,
+}
+
+/// What `check` hands on, so plan lowers and judges without parsing again (fields listed in api.txt).
+pub struct CheckedQuery {
+    /// The root's id: the frame plan places a typed refusal in.
+    pub source: QuerySourceId,
+    /// The root as written.
+    pub root: WrittenProgram,
+    /// The modules it imports, parsed once.
+    pub modules: ParsedModules,
+    /// The root with its modules linked in.
+    pub linked: WrittenProgram,
+    /// Each declared parameter with the kind the checks resolved; plan makes a placeholder from each.
+    pub parameters: Vec<PlanParameter>,
+    // observations, hosted, reads, operators: as listed in api.txt.
+}
+
+/// One declared parameter as plan reads it.
+pub struct PlanParameter {
+    /// The parameter's name (operators' one definition).
+    pub name: ryo_operators::ParameterName,
+    /// The parameter's kind, resolved at parse.
+    pub kind: ParameterType,
+}
+
+/// One rule's parse result, answered in the order the rules were given.
+pub enum RuleProgram {
+    /// The rule read; one parse, shared behind a private field, so every worker can read it.
+    Parsed(SharedProgram),
+    /// The rule did not read, or had no text; the reason a person reads.
+    Unread(UnreadQuery),
+}
+
+/// A module that does not read; it refuses every rule of its catalog. Prints "module {id}: {error}", as today.
+pub struct UnreadFragment {
+    /// Which module did not read.
+    pub id: QuerySourceId,
+    /// Why, with its place in the module.
+    pub error: SyntaxError,
+}
+
+/// Where a refusal sits in the text; two cases instead of an `Option`.
+pub enum Attribution {
+    /// The refusal points at this place.
+    Located(QueryOrigin),
+    /// No single place to point at; the refusal covers the whole query.
+    Unlocated,
+}
+
+/// A declared parameter's type as written: known, or a name the checks refuse.
+pub enum DeclaredType {
+    /// A type the language has.
+    Known(ParameterType),
+    /// A type it does not have; `check` refuses it with "no parameter type `{name}`".
+    Unknown(TypeName),
+}
+
+/// The seven kinds a parameter can have.
+pub enum ParameterType {
+    /// A true or false switch.
+    Flag,
+    /// One number.
+    Number,
+    /// One text.
+    Text,
+    /// A list of numbers.
+    Numbers,
+    /// A list of texts.
+    Texts,
+    /// A list of text sets.
+    TextSets,
+    /// A list of tables.
+    Tables,
+}
+
+/// Why a query is refused, placed in the text; the bytes a person reads are kept from today.
+pub enum CheckError {
+    /// The text does not read.
+    Syntax {
+        /// Where the text stops reading.
+        span: QuerySpan,
+        /// What the reader could not read.
+        message: RefusalMessage,
+    },
+    /// The query reads a relation the catalog does not hold.
+    UnknownRelation {
+        /// The relation's name.
+        name: RelationName,
+        /// Where the query names it.
+        span: QuerySpan,
+    },
+    /// Two sides of a test or a column have kinds that do not fit.
+    Type {
+        /// Where.
+        span: QuerySpan,
+        /// What does not fit.
+        message: RefusalMessage,
+    },
+    /// A declaration is invalid (an unknown parameter type among them).
+    Invalid {
+        /// Where.
+        span: QuerySpan,
+        /// What is invalid.
+        message: RefusalMessage,
+    },
+    /// An error raised inside an imported module, with the module's origin.
+    Located {
+        /// The module place it came from.
+        origin: QueryOrigin,
+        /// The error itself.
+        error: Box<CheckError>,
+    },
+    /// The observation inputs do not fit the query's `observe` names.
+    ObservationInputs {
+        /// What does not fit.
+        message: RefusalMessage,
+    },
+}
+
+/// Why a text does not read, with its place.
+pub enum SyntaxError {
+    /// The reader stopped at a known place in a module or the root.
+    Located {
+        /// The place.
+        origin: QueryOrigin,
+        /// What it could not read.
+        message: RefusalMessage,
+    },
+    /// The reader stopped at a span of the text it was given.
+    Unreadable {
+        /// The span.
+        span: QuerySpan,
+        /// What it could not read.
+        message: RefusalMessage,
+    },
+}
+
+/// The refusal validate and `query run` print; plan's typed refusals become one through `From<CheckError>`.
+pub struct RefusedQuery {
+    /// Which kind of refusal.
+    pub kind: RefusedKind,
+    /// The text a person reads.
+    pub message: RefusalMessage,
+    /// The byte span it covers.
+    pub span: ryo_table::ByteSpan,
+    /// Where it sits.
+    pub origin: Attribution,
+}
+/// Turns a check error into the printed refusal, byte for byte, so plan's refusals print the same way.
+impl From<CheckError> for RefusedQuery;
+
+/// A query the user made: its root text and module catalog. Made with `TryFrom<QueryText>` or `with_modules`;
+/// read with `modules()` and `root()`. Prints its text.
+pub struct RyoQlQuery;
+/// Prints the query's text.
 impl Display for RyoQlQuery;
+/// The modules a query or a pack may import. Made with `try_new`; `content()` says whether it is empty (the benchmark
+/// tool asks it); compared with `Eq`, so lint groups rules by catalog.
+pub struct QueryModuleCatalog;
+/// The modules of a catalog, each parsed once; `fragments()` lends them by id for plan's expansion.
+pub struct ParsedModules;
+/// A module's or the root's id; made from a `QueryView`, printed with `Display`.
+pub struct QuerySourceId;
+/// The chain of imports a place came through; `sites()` lends it.
+pub struct QueryTrace;
+// The written program: every field is listed in api.txt (WrittenProgram, FragmentProgram, LetStep, Expression,
+// Select, Condition, Filter, Call, Argument, ...), with QuerySpan { start: ByteOffset, end: ByteOffset } on each.
+// Plan reads its fields directly, e.g. `WrittenProgram.emit_origin`, `FragmentProgram.parameters`, `SignatureColumn.kind`.
 ```
 
 ## 6. Requirements

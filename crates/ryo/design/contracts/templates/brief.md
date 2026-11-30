@@ -5,6 +5,7 @@
      Rules:
      - The builder decides nothing: no "choose", "TBD", "builder decides", "to be decided", or "either ... or".
      - Processes are numbered lists; enumerations are tables; every done-when line is a command with its expected result.
+     - File lists are written as `tree` prints them, every entry with a `# what and why` comment (vale enforces it).
      - Keep every heading below, in this order. Item numbers in section 3 and the labels in 3.6 are read by
        checks/check-workorders.py and checks/profiling.py.
      - No history, change tags or dates. Bead ids go in the header lines and section 0.
@@ -47,10 +48,17 @@ CRATE: crates/ryo/crates/<layer>/idiomatic-sh-ryo-<name>  (library ryo_<name>)
 1. CREATE THE CRATE
    `Cargo.toml` (exact dependencies and versions; features: only the test-only `fixtures` if listed) and the `src` tree:
 
-   ```
-   src/
-   ├── lib.rs
-   └── <concept>/{interface.rs, service.rs, types.rs}
+   ```text
+   idiomatic-sh-ryo-<name>/
+   ├── Cargo.toml                      # the crate's manifest: exact dependencies, why each is needed
+   ├── benches/                        # benchmarks only; never built into the product
+   │   └── performance.rs              # the crate's bench: every measured method at N and 4N
+   └── src/                            # the crate's code, laid out by concept
+       ├── lib.rs                      # re-exports the public items listed in api.txt
+       └── <concept>/                  # one concept: why it is its own folder
+           ├── interface.rs            # the trait the concept offers or needs
+           ├── service.rs              # its one implementation, built through `new`
+           └── types.rs                # the named types its signatures use
    ```
 
 2. MOVE THE CODE (moves.tsv, N rows)
@@ -106,6 +114,6 @@ CRATE: crates/ryo/crates/<layer>/idiomatic-sh-ryo-<name>  (library ryo_<name>)
 | Rule |
 |---|
 | add anything that is not on the sheet; remove no contract |
-| use `Option` in a public signature, a bare primitive, or any exemption (`#[allow]`, `#[expect]`, allowlist) |
+| use `Option` in a public signature, a bare primitive, or any suppression (`#[allow]`, `#[expect]`, allowlist) |
 | read a clock, an environment variable or a cargo feature to change behaviour |
 | touch another crate, the workspace manifest or lock, `main`, CI, or the contracts |

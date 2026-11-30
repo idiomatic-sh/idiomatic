@@ -4,10 +4,8 @@ A new crate: every line of api.txt is new. Package `idiomatic-sh-ryo-profile`, l
 `crates/ryo/crates/outbound/idiomatic-sh-ryo-profile`, published.
 
 Owner, on the run-counters clock (profiling.md O8, O9): "we noop them when we dont want to measure ... we're just not
-paying
-the price to run the tooling"; "they can turn it on if they want sure but the default must not be that". On the layout:
-"the
-"feature flags" should be different adapters passed in"; "yes you've amde it too comoplex simplify it".
+paying the price to run the tooling"; "they can turn it on if they want sure but the default must not be that". On the
+layout: "the "feature flags" should be different adapters passed in"; "yes you've amde it too comoplex simplify it".
 
 ## 1. Owns
 
@@ -18,12 +16,10 @@ observer runner (build 139's out-of-process runner stays the collector's library
 O10).
 
 It does not own when the tools run: the product and every gate image compose `ryo_measure::InstrumentsOff` and never
-link
-this crate (profiling.md O9). A caller opts in: an SDK user depends on this crate and passes `factory::on()` (or one
-tool's
-factory) to `ryo::linter::Linter::instrumented`; the command line package's second binary `ryo-profile` depends on it
-(its
-`main` passes `factory::on()`, or the one factory `--tool <name>` names); the `*_metered` images' mains use it.
+link this crate (profiling.md O9). A caller opts in: an SDK user depends on this crate and passes `factory::on()` (or
+one tool's factory) to `ryo::linter::Linter::instrumented`; the command line package's second binary `ryo-profile`
+depends on it (its `main` passes `factory::on()`, or the one factory `--tool <name>` names); the `*_metered` images'
+mains use it.
 
 The design:
 
@@ -32,30 +28,25 @@ The design:
   ryo_measure::Instruments` with one method, `lines() -> MeterLines`; `types.rs` `MeterLines`, `MeterLine` (moved from
   ryo_measure); `factory.rs`, one function per adapter, named for its directory; `adapters/<dir>/adapter.rs` +
   `adapter_test.rs` for each of the nine real tools: `clock/InstrumentsClockAdapter`,
-  `allocations/InstrumentsAllocationsAdapter`,
-  `counts/InstrumentsCountsAdapter`, `trace/InstrumentsTraceAdapter`, `instructions/InstrumentsInstructionsAdapter`,
-  `samples/InstrumentsSamplesAdapter`, `heap_snapshot/InstrumentsHeapSnapshotAdapter`,
-  `hardware/InstrumentsHardwareAdapter`,
+  `allocations/InstrumentsAllocationsAdapter`, `counts/InstrumentsCountsAdapter`, `trace/InstrumentsTraceAdapter`,
+  `instructions/InstrumentsInstructionsAdapter`, `samples/InstrumentsSamplesAdapter`,
+  `heap_snapshot/InstrumentsHeapSnapshotAdapter`, `hardware/InstrumentsHardwareAdapter`,
   `run_counters/InstrumentsRunCountersAdapter`, and the tenth, `on/InstrumentsOnAdapter` (every tool at once), each
   `pub(crate)`, built by `factory::<dir>()` and held by the edge as `impl InstrumentsPort`; `fixtures/` under `fixtures`
   (`contract.rs`, `fake.rs` `InstrumentsFake`, `fake_test.rs`).
 - Each tool's measuring code is written once, in the port's crate-private module `tools`
   (`src/outbound/instruments/tools/<tool>/service.rs`: a `pub(crate) struct <Tool>Readings`, the tool's per-thread
-  state,
-  and `pub(crate) fn enter`, `leave`, `lines` over it, `outcome` for counts). Each of the nine single-tool adapters is a
-  thin
-  wrapper holding its one tool state and calling its tool module; `InstrumentsOnAdapter` holds the nine tool states and
-  calls all nine modules. No adapter holds another (`adapter-owns-no-adapter`); the outside crates are named only in the
-  tool modules. No application layer and no type with nine type parameters (PATTERN.md rule 3).
+  state, and `pub(crate) fn enter`, `leave`, `lines` over it, `outcome` for counts). Each of the nine single-tool
+  adapters is a thin wrapper holding its one tool state and calling its tool module; `InstrumentsOnAdapter` holds the
+  nine tool states and calls all nine modules. No adapter holds another (`adapter-owns-no-adapter`); the outside crates
+  are named only in the tool modules. No application layer and no type with nine type parameters (PATTERN.md rule 3).
 - Every adapter implements `Instruments` with `Start = Unmeasured` (per-thread state in a cell the instance owns, never
-  a
-  `static` or `thread_local!`: `stateless-adapters`) and `InstrumentsPort::lines` (the edge prints it).
+  a `static` or `thread_local!`: `stateless-adapters`) and `InstrumentsPort::lines` (the edge prints it).
 - What is measured is decided by the adapter an edge passes to `new`: no cargo feature, no runtime tool list (no
   `metered()`, `MeteredKit`, `RYO_INSTRUMENTS`, per-tool factory functions or tool traits).
 - The `ryo` binary, the SDK, every engine crate and every gate image never name this crate (G5 per binary; G6: the `ryo`
   binary links no ryo_profile code). idiomatic-sh-ryo-profile is a normal dependency of the command line package, used
-  only
-  by `ryo-profile`.
+  only by `ryo-profile`.
 - `InstrumentsRunCountersAdapter` owns the printing of build 139's clock keys (`prep read_parse first second project
   assembly admission bound_proofs worker_cpu`), read as thread CPU between enter and leave at the owners' points, one
   `CHECK_SESSION clocks` line.
@@ -68,39 +59,32 @@ None of it. Main's `profile_tools` library is the out-of-process runner (heaptra
 
 None of it as a crate. Build 139 reads `cpu_time::ThreadTime` itself in the executor (`thread_cpu`, executor
 bench_support.rs:3) for `ScanClocks` (M18) and `jobs::run`'s off-thread CPU (M33); `InstrumentsRunCountersAdapter` is
-that
-read behind the one trait.
+that read behind the one trait.
 
 ## 4. What changed between them
 
 Nothing: new crate. Its tool code was drafted in `tools/profile_tools` (benchmarks, unpublished) and the run-counters
-clock
-in outbound/scheduler; both move here (moves.tsv). Placed by the tree rules (profiling.md O10): `tools/` is unpublished
-(PLAN.md Appendix A section 1); an edge never imports an edge (check-graph.py), so the command line could not depend on
-it
-under `edges/`; an outbound crate imports only domain, every edge may import it, and an outside clock or profiler client
-is
-named only beneath a port (`client-at-adapter`).
+clock in outbound/scheduler; both move here (moves.tsv). Placed by the tree rules (profiling.md O10): `tools/` is
+unpublished (PLAN.md Appendix A section 1); an edge never imports an edge (check-graph.py), so the command line could
+not depend on it under `edges/`; an outbound crate imports only domain, every edge may import it, and an outside clock
+or profiler client is named only beneath a port (`client-at-adapter`).
 
 ## 5. The drafted public interface        (explains every line of api.txt; all new)
 
 - PORTS: `InstrumentsPort` (supertrait `ryo_measure::Instruments`, one method `lines`), `MeterLines` and `MeterLine`
-  (the
-  port's types.rs; derive `Clone`, `Debug`, `PartialEq`, `Eq`: plain-port-types).
+  (the port's types.rs; derive `Clone`, `Debug`, `PartialEq`, `Eq`: plain-port-types).
 - FACTORIES: ten `factory::<dir>() -> impl InstrumentsPort` (factory-name; the adapters stay `pub(crate)`, as the
   scheduler's, so no adapter impl is a public line), `factory::on()` among them; the port's fake `InstrumentsFake` under
   `fixtures` (derives `Clone`, `Debug`, `Default`; its two impls).
 - The private contract `fixtures::contract::{CASES, check}` (`#[cfg(test)]`, as the scheduler's) runs measure's
   `tool_contract` and parses `lines()` as METER rows; each `adapter_test.rs` and `fake_test.rs` calls `check`.
 - Every `Start` is `Unmeasured`: an adapter keeps its per-point state per thread inside itself (a per-thread stack
-  pushed at
-  `enter`, popped at `leave`), so the start value carries nothing and no adapter type leaks into the engine crates'
-  signatures.
+  pushed at `enter`, popped at `leave`), so the start value carries nothing and no adapter type leaks into the engine
+  crates' signatures.
 - `factory::on()` reads nothing; it runs every tool (api.txt).
 - `InstrumentsRunCountersAdapter` reads the calling thread's CPU (`cpu_time::ThreadTime`, as build 139's `thread_cpu`)
   between enter and leave at the owners' points (execute's `ScanClocks`, project's `workers_cpu`, scheduler's
-  `child_cpu`,
-  lint's phases) and prints them under build 139's key names.
+  `child_cpu`, lint's phases) and prints them under build 139's key names.
 
 ### 5t. Tastemaker (tm-entries.md section 10)
 
@@ -149,20 +133,16 @@ src/outbound/instruments/fixtures/fake_test.rs
 
 `instruments-composed-at-edge`: this crate is the one place a real tool type is defined; no engine crate, the SDK and no
 default build of the command line or of an image names it (G5). `no-local-timing`: this crate is outside the rule's
-scope,
-stated in the rule's description: it is the one crate whose purpose is to read clocks, as `no-cell-copies` scopes out
-the
-table and the store; the entry's `include` globs name the engine crates and so leave this crate out (tm-entries.md 10b).
-`every-tool-has-off` holds in `ryo_measure` (one Off, `InstrumentsOff`, for the one trait).
+scope, stated in the rule's description: it is the one crate whose purpose is to read clocks, as `no-cell-copies` scopes
+out the table and the store; the entry's `include` globs name the engine crates and so leave this crate out
+(tm-entries.md 10b). `every-tool-has-off` holds in `ryo_measure` (one Off, `InstrumentsOff`, for the one trait).
 
 ## 6. Proof it brings
 
 Each adapter and the fake pass the port's contract `fixtures::contract::check` (measure's `tool_contract`: enter and
-leave
-balanced over nested and threaded points; and `lines()` parse as METER rows); `InstrumentsRunCountersAdapter`'s reading
-grows on a spinning thread; `InstrumentsOnAdapter` passes the contract over the real tools and writes each tool's rows
-in
-tool order (tests.tsv, 12 rows).
+leave balanced over nested and threaded points; and `lines()` parse as METER rows); `InstrumentsRunCountersAdapter`'s
+reading grows on a spinning thread; `InstrumentsOnAdapter` passes the contract over the real tools and writes each
+tool's rows in tool order (tests.tsv, 12 rows).
 
 ## 7. Perf gains it carries
 
@@ -171,12 +151,10 @@ None. It is never linked into a default build, so it costs the product nothing (
 ## 8. Benchmarks that cover it
 
 None of its own: it measures; the `*_metered` images and `benchmark-collector profile` exercise it. The cost of each
-real
-tool at a point is not judged (it changes only the measuring images; profiling.md section 9).
+real tool at a point is not judged (it changes only the measuring images; profiling.md section 9).
 
 Profiling: composes nothing and takes no kit; it is the kit's real tools. No point (a point inside a tool would measure
-the
-measuring).
+the measuring).
 
 ## 9. Checks
 IMPORTS: measure (the one trait `Instruments` its ten adapters implement, the nine tools' and `InstrumentsOnAdapter`,
@@ -185,27 +163,20 @@ CROSSED: per point (each adapter's `enter`/`leave`, in a measuring composition o
 
 - **Directions.** outbound imports domain: measure only. Inside the crate: one layer, outbound; the adapters import the
   port's `tools` modules, no adapter imports another adapter. Outside crates: `cpu-time`, `tracing`,
-  `tikv-jemalloc-ctl`,
-  the Callgrind client requests and perf_event_open, each named only in its tool module (`tools/<tool>/service.rs`).
-  Imported by: the command line package (its `ryo-profile` binary only), the `*_metered` lint images, and any SDK user
-  who
-  opts in. Never by an engine crate or the SDK.
+  `tikv-jemalloc-ctl`, the Callgrind client requests and perf_event_open, each named only in its tool module
+  (`tools/<tool>/service.rs`). Imported by: the command line package (its `ryo-profile` binary only), the `*_metered`
+  lint images, and any SDK user who opts in. Never by an engine crate or the SDK.
 
 ## 10. Decisions for the owner              (each: why; what we get; my pick)
 
 1. The crate's place: **`crates/ryo/crates/outbound/idiomatic-sh-ryo-profile`**, by the tree rules (section 4). Recorded
-   as
-   the owner's direction (profiling.md O10: "they can turn it on if they want sure but the default must not be that");
-   the
-   folder is my reading of the tree rules.
+   as the owner's direction (profiling.md O10: "they can turn it on if they want sure but the default must not be
+   that"); the folder is my reading of the tree rules.
 2. Tools chosen by the adapter passed in (ten adapters, `InstrumentsOnAdapter` among them), no feature and no runtime
-   list.
-   **Adapters**. Decided by the owner: "the "feature flags" should be different adapters passed in"; "yes you've amde it
-   too
-   comoplex simplify it".
+   list. **Adapters**. Decided by the owner: "the "feature flags" should be different adapters passed in"; "yes you've
+   amde it too comoplex simplify it".
 3. Every tool at once without an application service: the tenth adapter `InstrumentsOnAdapter` (`factory::on()`) calls
-   the
-   same crate-private `tools::<tool>::service` functions the nine single-tool adapters call. No type with nine type
+   the same crate-private `tools::<tool>::service` functions the nine single-tool adapters call. No type with nine type
    parameters, so PATTERN.md rule 3 ("more than three collaborators") holds with no exception. Settled by the owner:
    "simplify it"; "No, no exception".
 
@@ -216,5 +187,4 @@ CROSSED: per point (each adapter's `enter`/`leave`, in a measuring composition o
   only, and `tools/samples/service.rs` opens perf's control FIFO); open for the tm-steward.
 - The real cost of each tool at a point (no timed runs).
 - Whether `tikv-jemalloc-ctl` and the Callgrind client requests publish cleanly for every target the command line ships
-  to;
-  the `ryo-profile` binary is off by default, so a default install never builds them.
+  to; the `ryo-profile` binary is off by default, so a default install never builds them.

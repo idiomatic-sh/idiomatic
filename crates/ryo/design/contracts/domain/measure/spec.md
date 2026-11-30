@@ -55,11 +55,18 @@ layer because every crate imports it and it imports nothing, not even an outside
 
 ```rust
 // ryo_measure::instruments::interface
-// Handed to every measuring service's `new` as a type parameter, never as `dyn`.
+/// The measuring contract every service that does measurable work takes through its `new`, as a type parameter and
+/// never as `dyn`; the edge picks the adapter (`InstrumentsOff` in the product), so measuring costs nothing when off.
 pub trait Instruments: Clone + Send + Sync {
-    type Start;                                                             // what `enter` hands `leave`
+    /// What `enter` hands back to `leave`: a real tool's start reading, or the zero-sized `Unmeasured` for the Off.
+    type Start;
+    /// Starts measuring the named point; called once each time a service reaches that point. Returns the start to
+    /// pass to `leave`. Never fails.
     fn enter(&self, point: PointName) -> Self::Start;
+    /// Stops measuring the point `start` came from and records the rows it read and made (zero when it makes none).
+    /// Never fails.
     fn leave(&self, start: Self::Start, rows_in: RowsIn, rows_out: RowsOut);
+    /// Counts one answer at a point (a refusal, a found or missing record), so reports show how often each happened.
     fn outcome(&self, point: PointName, outcome: OutcomeName);
 }
 ```
@@ -73,29 +80,48 @@ None. `Instruments` is the one contract; `ryo_profile`'s ten adapters (`Instrume
 
 ```rust
 // ryo_measure::instruments::service
-pub struct InstrumentsOff;                                // derives Clone, Copy, Debug, Default
+/// The one Off: zero-sized, every method an empty `#[inline]` fn, so it vanishes after monomorphisation. The default
+/// every composition passes (the product, every gate image, `Linter::new`, the `ryo` binary). Derives Clone, Copy,
+/// Debug, Default.
+pub struct InstrumentsOff;
 impl InstrumentsOff {
+    /// Builds the Off; `const`, so a static can hold it. Takes nothing, never fails.
     pub const fn new() -> Self;
 }
 impl Instruments for InstrumentsOff { type Start = Unmeasured; /* every method an empty #[inline] fn */ }
 
 // ryo_measure::allocations::counting_allocator::value
+/// The one counting global allocator (std only): wraps an inner allocator and counts the calling thread's allocation
+/// calls and bytes, so allocation tests and the metered images read one definition.
 pub struct CountingAllocator<A> { /* .. */ }
 impl<A> CountingAllocator<A> {
-    pub const fn new(inner: A) -> Self where A: Copy;      // for a #[global_allocator] static over std::alloc::System
-    pub fn counts(&self) -> AllocationCounts;              // the calling thread's calls and bytes so far
+    /// Wraps `inner` (`std::alloc::System`); `const`, for a `#[global_allocator]` static. Never fails.
+    pub const fn new(inner: A) -> Self where A: Copy;
+    /// The calling thread's allocation calls and bytes so far; `dealloc` leaves them unchanged.
+    pub fn counts(&self) -> AllocationCounts;
 }
-unsafe impl<A: GlobalAlloc> GlobalAlloc for CountingAllocator<A> { /* forwards alloc and dealloc to A */ }
+/// The crate's only `unsafe`: the language requires `GlobalAlloc` to be an unsafe trait; alloc and dealloc are
+/// forwarded to `A`.
+unsafe impl<A: GlobalAlloc> GlobalAlloc for CountingAllocator<A> { /* .. */ }
 
 // ryo_measure::fixtures (feature "fixtures", test-only)
+/// The test double: an `Instruments` that records every enter, leave (with rows) and outcome in call order behind a
+/// shared handle (`Arc<Mutex<..>>`), so a crate's test can prove it enters every point.
 pub struct RecordingInstruments { /* an Arc<Mutex<..>> handle */ }
 impl RecordingInstruments {
+    /// Builds an empty recorder. Never fails.
     pub fn new() -> Self;
+    /// Every event recorded so far, in call order, across all clones of the handle.
     pub fn events(&self) -> RecordedEvents;
+    /// How many times `point` was entered.
     pub fn enters(&self, point: PointName) -> EnterCount;
 }
 impl Instruments for RecordingInstruments { type Start = PointName; /* .. */ }
+/// Panics unless every listed point was entered at least once and every enter was left, nested in order; the check
+/// each crate's `<crate>_enters_every_point` test runs.
 pub fn reports_every_point(events: &RecordedEvents, points: &[PointName]);
+/// The cases every adapter runs: enter and leave balanced over nested and threaded points, no panic, `outcome`
+/// accepted at any point. Panics on a breach.
 pub fn tool_contract<K: Instruments>(instruments: K);
 ```
 
@@ -103,24 +129,43 @@ pub fn tool_contract<K: Instruments>(instruments: K);
 
 ```rust
 // ryo_measure::instruments::types; each derives Clone, Copy, Debug, PartialEq, Eq (PointName also Hash)
-pub struct PointName(pub &'static str);   // `<crate>.<concept>.<phase>`
-pub struct RowsIn(pub u64);               // rows a point consumed; RowsIn(0) where it reads none
-pub struct RowsOut(pub u64);              // rows a point made
-pub struct OutcomeName(pub &'static str); // a counted answer
-pub struct Unmeasured;                    // the Off's zero-sized start
+/// The stable dotted name of a point, `<crate>.<concept>.<phase>`; a `&'static str` so a point costs no allocation.
+pub struct PointName(pub &'static str);
+/// Rows a point consumed; `RowsIn(0)` where it reads none, a count, never a missing value.
+pub struct RowsIn(pub u64);
+/// Rows a point made; `RowsOut(0)` where it makes none.
+pub struct RowsOut(pub u64);
+/// A counted answer at a point ("refused", "found", "missing").
+pub struct OutcomeName(pub &'static str);
+/// The Off's zero-sized start, so `enter`/`leave` on the Off carry nothing.
+pub struct Unmeasured;
 
 // ryo_measure::allocations::types; each derives Clone, Copy, Debug, PartialEq, Eq
-pub struct AllocationCounts { pub calls: AllocationCalls, pub bytes: AllocationBytes }
+/// What `CountingAllocator::counts` answers for the calling thread.
+pub struct AllocationCounts {
+    /// Allocation calls so far.
+    pub calls: AllocationCalls,
+    /// Bytes allocated so far.
+    pub bytes: AllocationBytes,
+}
+/// A number of allocation calls.
 pub struct AllocationCalls(pub u64);
+/// A number of allocated bytes.
 pub struct AllocationBytes(pub u64);
 
 // ryo_measure::fixtures::recording_instruments::types
+/// Everything a `RecordingInstruments` saw, in call order.
 pub struct RecordedEvents(pub Vec<RecordedEvent>);
+/// One recorded call.
 pub enum RecordedEvent {
+    /// `enter` was called at this point.
     Entered(PointName),
+    /// `leave` was called for this point with these rows.
     Left(PointName, RowsIn, RowsOut),
+    /// `outcome` was called at this point with this answer.
     Answered(PointName, OutcomeName),
 }
+/// How many times a point was entered.
 pub struct EnterCount(pub u64);
 ```
 

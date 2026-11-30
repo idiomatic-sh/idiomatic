@@ -253,7 +253,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
          (`locate/place_of`, `locate/next_file`), each at N and 4N elements printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE: none (no per-step point)
    MAY IMPORT: table (idiomatic-sh-ryo-table), measure (idiomatic-sh-ryo-measure, `LocateService<I>`'s kit); outside memchr;
-         dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator), divan
+         and for tests idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator), divan
    DONE WHEN:
    cargo bench -p idiomatic-sh-ryo-tree --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
    benchmark-collector profile crate:ryo_tree --by-crate --observers all --out /tmp/ryo_tree-profile   exits 0 and writes /tmp/ryo_tree-profile/by-crate.json

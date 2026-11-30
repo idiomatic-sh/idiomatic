@@ -720,7 +720,7 @@ images (gate-nocopy.md).
          prints nothing
    INTEGRATOR (bead .26, when the crate joins; not yours: real dependencies, tm, images; gate-nocopy.md):
       cargo test -p idiomatic-sh-ryo-operators --features fixtures
-         passes: every tests.tsv row whose destination is in the crate passes, by name (246 rows: 54 carried, 166
+         passes, every tests.tsv row whose destination is in the crate passes, by name (246 rows: 54 carried, 166
          restated, 25 new, 1 dropped; the end-to-end row runs at the gate); none ignored; the 8 compile_fail doctests
          fail to compile
       cargo test -p idiomatic-sh-ryo-operators --test allocation --features fixtures    passes

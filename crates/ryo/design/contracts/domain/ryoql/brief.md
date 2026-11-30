@@ -255,9 +255,8 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    | Measuring | `ryoql_enters_every_point` (44, tests/points.rs, over `RecordingInstruments::new()`) | new |
 
    Also write: a test that `check` and `check_parsed` answer equal `CheckedQuery`s for one bundle (decision 6.4).
-   The older lowering's 20 tests / 85 rows are domain/plan's (restated against `judge`). No allocation or crossing
-      test: no
-   call is per file, row or cell and no table type crosses (sheet 9).
+   The older lowering's 20 tests / 85 rows are domain/plan's (restated against `judge`). There is no allocation or
+   crossing test, because no call is per file, row or cell and no table type crosses (sheet 9).
 
 6. PROFILE
    TAKES INSTRUMENTS: `SyntaxService::new`, `ParseService::new`, `CheckService::new`: each `I:

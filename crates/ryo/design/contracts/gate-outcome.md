@@ -393,8 +393,8 @@ bytes:
   dagster/cpu1 0.75%, dagster/cpu10 0.83%. No timing floor is 0.00% now.
 - **The widest judged cells:** pandas/warm_wall 28.35%, pandas/warm_cpu 28.32%, hono/edit_wall 25.57%, ripgrep/edit_wall
   25.49%, fastapi/warm_wall 21.43%, fastapi/warm_cpu 21.34%.
-- **Stores:** check 0 B, clap 0 B, dagster 119,097 B, django 21,172 B, fastapi 328 B, hono 0 B, pandas 257 B, ripgrep 0
-  B, vite 0 B.
+- **Stores:** check 0 B, clap 0 B, dagster 119,097 B, django 21,172 B, fastapi 328 B, hono 0 B, pandas 257 B,
+  ripgrep 0 B, vite 0 B.
 - **Against floors set by the largest pass spread.** Every floor is the same or narrower (the gap was already one of the
   three
   spreads): clap cpu1 30.69% -> 2.34%, fastapi wall10 23.60% -> 1.41%, hono edit wall 36.99% -> 5.26%. A tighter floor

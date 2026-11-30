@@ -80,44 +80,84 @@ impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase for Pr
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
-// all nine: ryo_css, ryo_go, ryo_html, ryo_json, ryo_markdown, ryo_python, ryo_rust, ryo_toml, ryo_typescript
+// in each of the nine: ryo_css, ryo_go, ryo_html, ryo_json, ryo_markdown, ryo_python, ryo_rust, ryo_toml, ryo_typescript
+
+/// Links the language: builds its walk (wrapped once in NumberedWalk by link!) and its project reader, with its own
+/// parser, manifest readers and notes codec inside, and hands the measuring kit on. Takes the kit (InstrumentsOff in
+/// default builds); returns the connection the lint crate's language list holds. Called once per run, at start-up.
 pub fn linked<I: ryo_language::Instruments>(instruments: I) -> ryo_language::LanguageConnection;
-// python only: the Ruff benchmark picks the Python version it parses
+
+/// Python only: links Python parsing the version a caller picks (a benchmark sets its target version this way).
+/// Takes the parser settings and the kit; returns the same connection as linked, which is this with the defaults.
 pub fn linked_with_settings<I: ryo_language::Instruments>(
-    settings: ryo_python::settings::parser_settings::value::PythonParserSettings, instruments: I,
+    settings: ryo_python::settings::parser_settings::value::PythonParserSettings,
+    instruments: I,
 ) -> ryo_language::LanguageConnection;
 
-// behind the `fixtures` feature, all nine
+/// Test support behind the `fixtures` feature, the same in all nine.
 pub mod fixtures {
+    /// The hand-written rows the language must produce, one set per relation; read by the conformance test.
     pub fn expected() -> ryo_language::contract::Fixtures;
+    /// The language's walk on its own, its type fixed at build time, for the growth harness, the contract cases
+    /// and the provider bench. Takes the kit; returns the walk use case.
     pub fn walk<I: ryo_language::Instruments>(instruments: I)
         -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase;
 }
-// python, behind `fixtures`
-pub fn fixtures::walk_with_settings<I: ryo_language::Instruments>(PythonParserSettings, I)
+
+/// Python, behind `fixtures`: the walk with chosen parser settings, for fixtures that declare a target version.
+pub fn walk_with_settings<I: ryo_language::Instruments>(settings: PythonParserSettings, instruments: I)
     -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase;
-pub fn fixtures::contracts::{pep621, pip, pipenv, poetry, uv}<I: ryo_language::Instruments>(I)
-    -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase;   // five functions
-// rust, behind `fixtures`
-pub fn fixtures::contracts::project<I: ryo_language::Instruments>(I)
+
+/// Python, behind `fixtures`, in `fixtures::contracts`: one manifest reader on its own (five functions, `pep621`,
+/// `pip`, `pipenv`, `poetry`, `uv`, each this shape), for the project contract cases.
+pub fn pep621<I: ryo_language::Instruments>(instruments: I)
+    -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase;
+
+/// Rust, behind `fixtures`, in `fixtures::contracts`: the project reader on its own, for the project contract cases.
+pub fn project<I: ryo_language::Instruments>(instruments: I)
     -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase;
 ```
 
 ### 5.4 Key types
 
 ```rust
-// python only
-pub mod settings {
-    pub mod types {
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub enum PythonTargetVersion { Py37, Py38, Py39, Py310, Py311, Py312, Py313, Py314, Py315, #[default] Latest }
-    }
-    pub mod parser_settings { pub mod value {
-        pub struct PythonParserSettings { /* private field */ }
-        impl PythonParserSettings { pub fn new(version: super::super::types::PythonTargetVersion) -> Self; }
-    } }
+// python only, in ryo_python::settings
+
+/// The Python version the parser reads, handed to linked_with_settings; Latest is the default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PythonTargetVersion {
+    /// Python 3.7.
+    Py37,
+    /// Python 3.8.
+    Py38,
+    /// Python 3.9.
+    Py39,
+    /// Python 3.10.
+    Py310,
+    /// Python 3.11.
+    Py311,
+    /// Python 3.12.
+    Py312,
+    /// Python 3.13.
+    Py313,
+    /// Python 3.14.
+    Py314,
+    /// Python 3.15.
+    Py315,
+    /// The newest version the parser knows; what linked uses.
+    #[default]
+    Latest,
 }
-// 53 public lines in all: python 19, rust 6, the other seven 4 each; every other item is private (api.txt, NO LONGER PUBLIC)
+
+/// The parser's settings (in settings::parser_settings::value): the target version, held privately.
+pub struct PythonParserSettings { /* private field */ }
+
+impl PythonParserSettings {
+    /// Builds the settings for one target version. Takes the version; returns the settings.
+    pub fn new(version: PythonTargetVersion) -> Self;
+}
+
+// 53 public lines in all: python 19, rust 6, the other seven 4 each; every other item is private (api.txt)
 ```
 
 ## 6. Requirements

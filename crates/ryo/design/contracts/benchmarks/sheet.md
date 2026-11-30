@@ -39,7 +39,7 @@ are removed then. No work order of this rebuild edits the Tastemaker product; be
 2a207464c (build 139), so the product and its check bench build on build 139's Ryo until that move, a later step after the
 gate. The `tm` image of the gate is this work order's replay image: `crates/tastemaker/benchmarks/project/live` rebuilt to
 link only the new SDK and the nine languages, replaying Tastemaker's captured calls as SDK `lint` calls (decision 1); it links
-no Tastemaker product code, so the image's own `tm check` is not run in this build (gate-outcome.md, the Tastemaker row). owner "huh? tm needs to be on old ryo no?" The command line's
+no Tastemaker product code, so the image's own `tm check` is not run in this build (gate-outcome.md, the Tastemaker row). (owner: "huh? tm needs to be on old ryo no?"). The command line's
 `benches/performance/{operator,relation}` (list and describe) go with the commands (edges/cli moves.tsv).
 
 ## 2. On main (f4ae3bd802)
@@ -347,8 +347,8 @@ micro benches); a name used only inside the harness is not listed. "rename" mean
 | `ryo_python::{linked, linked_with_settings, settings::{PythonParserSettings::new, PythonTargetVersion::{Py310, Py315}}}` [the Ruff bench (`composition/commands.rs:87, :187, :295`, `measure.rs:295`, `targets.rs:9`) names `ryo_python::settings::parser_settings::value::PythonParserSettings` and `ryo_python::settings::types::PythonTargetVersion`, the D2 paths], `ryo_rust::linked`, `ryo_typescript::linked`, the nine `linked` | all | same, returning `LanguageConnection` | languages |
 | `ryo::languages::{ParseRequest, Symbols, SourcePath, FileId, ByteSlice, NoteRequest, FieldRequest, all}`, `parse_engine` | go provider bench | `ryo_language` walk (`linked.walk`, `WalkRequest`), port | language, languages |
 | `ryo::languages::{NodeTable, FilledColumns, Wanted, FactAnswer, CellWord, Count, ...}`, `ryo_python::walk`, `fixtures::{grown, walking}` | python `fillers` (unregistered) | `FileTree`, `TableFill`, `Demand`, `fixtures::walk`, port | language, languages, store (G11) |
-| `ryo_core::outbound::scheduler::{rayon, rayon_over, sequential, SchedulerPort, JobCount, JobNumber, WorkerCount}` | core `scheduler` bench | same names in `ryo_scheduler`, the factories taking the kit: `rayon(WorkerCount, I)`, `rayon_over(P, I)`, `sequential(I)`; the bench passes `ryo_measure::InstrumentsOff::new` G1: the factories take the kit since | scheduler | owner "simplify it"
-| `ryo_core::outbound::corpus::{factory::ignore, CorpusPort, SkippedDirectories}`, `ryo_values::files::{CorpusFile, CorpusInput, CorpusListing, FileBytes}` | core `corpus` bench | `ryo_corpus`; `ignore(root, beside, skipped, I)`, `memory(files, inventory, I)` (the bench passes `ryo_measure::InstrumentsOff::new`) G1: was `ignore(root, beside, skipped)`: the factories take the kit since, `inventory(listing)`, `FileVersion.bytes: FileBytes`, adapt [was `ignore(root, files, skipped)`, `bytes: Arc<[u8]>`; the corpus brief's strace line is now the price.py strace command over fastapi, hono and ripgrep; the `tm` image runs the pinned old SDK] | corpus | owner "simplify it"
+| `ryo_core::outbound::scheduler::{rayon, rayon_over, sequential, SchedulerPort, JobCount, JobNumber, WorkerCount}` | core `scheduler` bench | same names in `ryo_scheduler`, the factories taking the kit: `rayon(WorkerCount, I)`, `rayon_over(P, I)`, `sequential(I)`; the bench passes `ryo_measure::InstrumentsOff::new` | scheduler |
+| `ryo_core::outbound::corpus::{factory::ignore, CorpusPort, SkippedDirectories}`, `ryo_values::files::{CorpusFile, CorpusInput, CorpusListing, FileBytes}` | core `corpus` bench | `ryo_corpus`; `ignore(root, beside, skipped, I)`, `memory(files, inventory, I)` (the bench passes `ryo_measure::InstrumentsOff::new`), `inventory(listing)`, `FileVersion.bytes: FileBytes`, adapt; the corpus brief's strace line is the price.py strace command over fastapi, hono and ripgrep; the `tm` image runs the pinned old SDK | corpus |
 | `ryo_cli::{edge::Edge, resources::edge_at, output::Format::Quiet, outcome::Outcome::Success, six command::run}` | cli `commands` bench | **not carried**: removed on main by the owner (cli spec 0.13.0) | cli (decision of record) |
 | `ryo_executor::{request_input, check_session::{replay, linked::Linked}}`, `Language::{parse_engine, walk_engine, project}` | linter benches, `tm` image | `serde_json`; decision 1 | none needed |
 | `ryo_values` three constants | harness | the harness's literals (decision 3) | none needed |
@@ -433,16 +433,15 @@ files whose place changes:
 ## 6. Proof it brings
 Carried as they are: the harness's 292 tests and 256 scenarios, `benchmark_contracts`' 32 and 26, the linter benches'
 9 + 4 + 4 tests and their 13,186 + 1,015 + 2,687 cases, the 294 frozen Tastemaker cases, `image_sources`.
-Restated (ADV; the first draft said none): no benchmark test names an engine type once part 5 (d) is done, but the
+Restated: no benchmark test names an engine type once part 5 (d) is done, but the
 harness's tests, `benchmark_contracts`, the three linter benches' tests and the images are edited for the SDK's renames
 of part 5 (e) (`FilePath` 319 lines in 108 files, `ProducerSelection` 34, `CellKind` 40, `ColumnName` 16,
 `HostedRelation`/`HostedColumn` 12, `LanguageConnection` 4, `ValidateRequest.text` 2): mechanical, the assertions
 unchanged; the Ruff bench's `authored_queries_test` names the observation input's fields, which ryoql's listing now writes out
-(`BoundObservationInput`, ; part 5 (e)).
-I3, A1 Received from Ryo (section 5L): the validate oracle's two tests (restated: the pack paths at the languages' new home, `ValidateRequest.text`); the 18 Tastemaker-rule scenarios (carried); the four replay tests that read a Tastemaker rule (`a_rule_whose_include_matches_no_file_..`, the two `workspace-completeness` tests, `no_language_names_..`: restated over the SDK's types, assertions unchanged). The three replay tests with an inline query stay the command line's (Needs edges/cli). New: the image's `exit_process` ending (row 57).
+(`BoundObservationInput`; part 5 (e)).
+Received from Ryo (section 5L): the validate oracle's two tests (restated: the pack paths at the languages' new home, `ValidateRequest.text`); the 18 Tastemaker-rule scenarios (carried); the four replay tests that read a Tastemaker rule (`a_rule_whose_include_matches_no_file_..`, the two `workspace-completeness` tests, `no_language_names_..`: restated over the SDK's types, assertions unchanged). The three replay tests with an inline query stay the command line's (Needs edges/cli). New: the image's `exit_process` ending (row 57).
 The three named failures (the harness's `measure_corpus` and the two Ruff `succeeds` below) are **not** carried as
-known. My first draft carried them "compared by name" (PLAN.md section 9); the review (B9) rules that out (the owner's
-rule: no record-as-known; fix the code): each is fixed before the build, or the owner rules on it (decision 6):
+known (the owner's rule: no record-as-known; fix the code): each is fixed before the build, or the owner rules on it (decision 6):
 ```
 fn succeeds {  @2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/engine_test.rs:223
 fn succeeds {  @2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/schemas_test.rs:143
@@ -530,8 +529,7 @@ This is the inventory sheet; every other sheet's part 8 points here. Where a she
   re-taken once, as one recorded change.
 
 ## 9. Checks
-IMPORTS: sdk, python, typescript, rust, measure, profile (measure: the `*_metered` images install its `CountingAllocator` ; profile: the `*_metered` images' real kit, behind lint_images' feature `metered` ; the linter benches and the images; the `tm` image also the other six languages and Tastemaker; A1, D5: tools/benchmark's moved Ryo tests also the other six languages, as dev-dependencies); `tools/` sits outside the tree's directions; a language's provider benches also language (its own contract), and the micro-benches their own crate
-D5: + measure, as brief item 3's PROFILING tag already allows
+IMPORTS: sdk, python, typescript, rust, measure, profile (measure: the `*_metered` images install its `CountingAllocator`; profile: the `*_metered` images' real kit, each its own `[[bin]]`, no feature; the linter benches and the images; the `tm` image also the other six languages and Tastemaker; tools/benchmark's moved Ryo tests also the other six languages, as dev-dependencies); `tools/` sits outside the tree's directions; a language's provider benches also language (its own contract), and the micro-benches their own crate
 CROSSED: per request
 - No layout word: no benchmark names a table, a column or a row type after part 5 (d).
 - How often: a benchmark crosses into Ryo once per `lint` call (per request); the images once per process.

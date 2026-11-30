@@ -204,8 +204,8 @@ by passing one of these adapters).
 
    The adapter is then handed by the edge to every service's `new` as `I: Instruments`, generic, never `dyn`.
 
-   Never built or reached for inside the crate: a store, a scheduler, another Ryo crate's service, any engine crate, the
-   SDK, a global switch or a static configuration. It never reads an environment variable or a tool list. Per-thread
+   Never built or reached for inside the crate: a store, a scheduler, another Ryo crate's service, any engine crate,
+   the SDK, a global switch or a static configuration. It never reads an environment variable or a tool list. Per-thread
       tables
    live inside each adapter instance, as a field (no `static`, no `thread_local!`, no process-global registry other than
       the
@@ -405,7 +405,7 @@ N28-N29 (2), N30-N34 (5), N35-N36 (2), N38-N39 (2), N40-N47 (8), N50-N51 (2).
          build-notes.md lists it by name as STUB-GAP
       cargo metadata --format-version 1 --no-deps --manifest-path
          crates/ryo/crates/outbound/idiomatic-sh-ryo-profile/Cargo.toml | python3 -c 'import json,sys;
-         print([p["features"] for p in json.load(sys.stdin)["packages"] if p["name"]=="idiomatic-sh-ryo-profile"][0])'
+         print([p["features"] for p in json.load(sys.stdin).get("packages") if p["name"]=="idiomatic-sh-ryo-profile"][0])'
          prints {'fixtures': []} (the test-only feature, nothing else)
    INTEGRATOR (bead .26 runs these when the crate joins; not yours):
       cargo test -p idiomatic-sh-ryo-profile   passes: the 12 rows of tests.tsv, none ignored

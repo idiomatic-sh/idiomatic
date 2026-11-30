@@ -57,58 +57,126 @@ code at build 139 is `crates/ryo/cli`: 3,319 lines of Rust plus 2,272 lines of u
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
-// ryo_cli::resources: the edge's entries, called once per run by each binary's `main` and by the contract tests
+// ryo_cli::resources: the edge's entries, called once per run by each binary's `main` and by the contract tests.
+
+/// The module that holds the command tree and the run entry; the only public module, because the binaries and the
+/// generated contract tests reach these two items by path.
 pub mod resources;
+
+/// Builds the whole `ryo` command tree (`query run`, `query validate`, the global flags). Takes nothing; returns the
+/// clap tree. Called once per run, and by the command-line and command-tree contract tests, which compare it with
+/// `surface.txt`. Never fails.
 pub fn command() -> clap::Command;
-pub fn run<I: ryo_measure::instruments::interface::Instruments>(
-    here: ryo_language::RootPath,
-    machine: ryo_scheduler::WorkerCount,
-    instruments: I,
-) -> std::process::ExitCode;
+
+/// Runs one command line: parses the arguments, composes the one use case the command calls, calls it once, prints its
+/// answer in the chosen format. Takes the directory it was started in, the machine's worker count and the measuring
+/// adapter the binary picked; returns the process exit code (0 success, 1 failure, 2 error), never panics on bad input.
+pub fn run<I: ryo_measure::instruments::interface::Instruments>(here: ryo_language::RootPath, machine: ryo_scheduler::WorkerCount, instruments: I) -> std::process::ExitCode;
 ```
 
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-// none: the command line declares no port.
-// It implements, privately: ryo_lint::RefusalPort (CliRefusal, over its ValidateUseCaseImpl) and the environment
-// traits SyntaxEnv, CheckEnv, LowerEnv, LoadEnv, BindEnv, ScanEnv, CrossFileEnv, LintEnv (one Cli* marker type each).
+// None: the command line declares no port. It implements, privately: ryo_lint::RefusalPort (CliRefusal, over its
+// ValidateUseCaseImpl) and the environment traits SyntaxEnv, CheckEnv, LowerEnv, LoadEnv, BindEnv, ScanEnv,
+// CrossFileEnv, LintEnv (one Cli* marker type each).
 ```
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
-// No adapter factory. Test support only, public behind the test-only `fixtures` feature
-// (the replay suite is a separate test target that a pub(crate) item cannot reach):
-pub fn linked() -> ryo_language::Languages;                         // ryo_cli::linked: the one language list
-pub fn store_directory() -> ryo_cache::CacheDirectory;              // ryo_cli::resources::store_directory
+// No adapter factory. Test support only, public behind the test-only `fixtures` feature, because the replay suite is
+// a separate test target that a pub(crate) item cannot reach.
+
+/// `ryo_cli::linked`: the one list of the languages this build links. Takes nothing; returns the nine connections
+/// as `Languages`. Called by the replay suite in place of a second list of its own.
+pub fn linked() -> ryo_language::Languages;
+
+/// `ryo_cli::resources::store_directory`: the directory beneath a project's root where `ryo` keeps its store
+/// (`.ryo_cache`). Takes nothing; returns it from the one private constant, so the replay suite opens the same place.
+pub fn store_directory() -> ryo_cache::CacheDirectory;
 ```
 
 ### 5.4 Key types
 
 ```rust
-// all private (pub(crate)); written by the idiomatic.arch/cli 0.14.0 templates
+// All private (pub(crate)); written by the idiomatic.arch/cli 0.14.0 templates.
+
+/// What every command takes about where and how it runs; built once per run by `edge_at`.
 pub(crate) struct Edge {
+    /// The directory the command line names as its root.
     pub start: ryo_language::RootPath,
+    /// The directory the process was started in.
     pub here: ryo_language::RootPath,
+    /// Where the store lives beneath the root.
     pub store: ryo_cache::CacheDirectory,
+    /// Directories the walk never enters: the linked languages' and the store's.
     pub skipped: ryo_corpus::SkippedDirectories,
+    /// The output format the line chose.
     pub format: Format,
+    /// The machine's worker count, the ceiling for the pool.
     pub machine: ryo_scheduler::WorkerCount,
 }
-pub(crate) enum Outcome { Success, Failure, Error }        // Outcome::code(self) -> ExitStatus; From<Outcome> for ExitCode
-pub(crate) struct ExitStatus(pub u8);                      // 0, 1, 2
-pub(crate) enum Next { Fix(RemedyText), Run(RemedyText), Report }
-pub(crate) trait Remedy { fn next(&self) -> Next; }        // for ryo_lint::LintError, ryo_validate::ValidateError,
-                                                           // tracing::subscriber::SetGlobalDefaultError
-pub(crate) enum ProgressLine<L> { Drawn(L), Silent }
-pub(crate) enum DryRun { Planned, Performed }
-pub(crate) trait Render: Send + Sync {
-    fn answer(&self, answer: &dyn std::fmt::Display) -> std::io::Result<()>;
-    fn writer(&self) -> Box<dyn std::io::Write + Send>;
-    fn progress_shown(&self) -> ProgressShown;             // ProgressShown { Drawn, Silent }
+
+/// How a command ended; it decides the exit code.
+pub(crate) enum Outcome {
+    /// The command did what was asked (exit 0).
+    Success,
+    /// The command ran and found a problem, such as a refused query (exit 1).
+    Failure,
+    /// The command could not run (exit 2).
+    Error,
 }
-pub(crate) fn render(format: Format) -> Box<dyn Render>;   // the one place the format flag is matched
+
+/// The process exit status an outcome ends with (0, 1 or 2); a named type, no bare integer.
+pub(crate) struct ExitStatus(pub u8);
+
+/// The next step an error prints after its message.
+pub(crate) enum Next {
+    /// What to fix, in the user's input.
+    Fix(RemedyText),
+    /// The command to run next.
+    Run(RemedyText),
+    /// A bug in `ryo`: where to report it.
+    Report,
+}
+
+/// Gives each error its next step; implemented for `ryo_lint::LintError`, `ryo_validate::ValidateError` and
+/// `tracing::subscriber::SetGlobalDefaultError`, so no error reaches the user without one.
+pub(crate) trait Remedy {
+    /// Answers the error's next step; never fails.
+    fn next(&self) -> Next;
+}
+
+/// The progress line's two cases, named in place of an `Option`.
+pub(crate) enum ProgressLine<L> {
+    /// Stderr is a terminal and `--quiet` was not asked: the layer that draws the line.
+    Drawn(L),
+    /// Stderr is a file or a pipe, or `--quiet` was asked: nothing is installed.
+    Silent,
+}
+
+/// What `--dry-run` asks, named in place of a bare bool.
+pub(crate) enum DryRun {
+    /// Print what would be written; write nothing.
+    Planned,
+    /// Write it.
+    Performed,
+}
+
+/// How a command prints; one adapter per format (terminal, JSON, Markdown, quiet), picked once at composition so no
+/// other code matches on the format.
+pub(crate) trait Render: Send + Sync {
+    /// Prints one answer; fails only when the output cannot be written.
+    fn answer(&self, answer: &dyn std::fmt::Display) -> std::io::Result<()>;
+    /// The stream a command writes into (the pager and styles for the terminal).
+    fn writer(&self) -> Box<dyn std::io::Write + Send>;
+    /// Whether the progress line is drawn (`ProgressShown::Silent` for the quiet render).
+    fn progress_shown(&self) -> ProgressShown;
+}
+
+/// Picks the one render for the parsed `--format`; the one place the format flag is matched.
+pub(crate) fn render(format: Format) -> Box<dyn Render>;
 ```
 
 ## 6. Requirements

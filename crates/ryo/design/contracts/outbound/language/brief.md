@@ -121,7 +121,7 @@ Decisions already made (spec.md section 10; build as written):
      src/cases.rs                                 the case harness, #[cfg(test)]
      src/inbound.rs  src/inbound/use_cases.rs     pub mod walk; pub mod project;
      src/inbound/use_cases/walk.rs  walk/interface.rs (WalkUseCase)  walk/types.rs (Fillers, FillItem, KeyedFillItem, FileVisit,
-                                    IdentifierTest, WalkRequest, ..)  walk/errors.rs (WalkError)  walk/constants.rs
+                                    and IdentifierTest, WalkRequest, ..)  walk/errors.rs (WalkError)  walk/constants.rs
                                     walk/service.rs (fills! and the fill macros)  walk/use_case.rs  walk/use_case_test.rs
                                     walk/acceptance.feature  walk/acceptance.rs  walk/fixtures.rs  walk/fixtures/contract.rs
                                     walk/fixtures/kit.rs  walk/fixtures/kit/** (collect, conformance, expected, frozen, reading, routes, ..)
@@ -136,7 +136,7 @@ Decisions already made (spec.md section 10; build as written):
      src/domain.rs                                the concept mod lines
      src/domain/connection.rs  connection/interface.rs (Connection)  connection/service.rs (+ link!, catalog_names,
                                     language_crate_version!)  connection/service_test.rs  connection/types.rs (WalkEngine, ProjectEngine,
-                                    NumberedReader, FactSource, FileProject, NumberedFile, FileFacts, LanguageBuild)
+                                    and NumberedReader, FactSource, FileProject, NumberedFile, FileFacts, LanguageBuild)
                                     connection/fixtures.rs  connection/fixtures/growth.rs  connection/fixtures/contract.rs (the kit)
      src/domain/connection/language_connection.rs  language_connection/value.rs  value_test.rs   LanguageConnection
      src/domain/connection/numbered_walk.rs  numbered_walk/value.rs  value_test.rs                  NumberedWalk<W, I>

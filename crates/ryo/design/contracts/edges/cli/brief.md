@@ -245,7 +245,7 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
 6. PROFILE
    MAY IMPORT: measure, lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators,
       screen, execute, project, relations, table, tree, profile (the ryo-profile binary only), the nine languages;
-      dev: idiomatic-sh-ryo-sdk, idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments,
+      and as dev-dependencies idiomatic-sh-ryo-sdk, idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments,
       CountingAllocator)
    TAKES INSTRUMENTS: none: it composes the adapter: `ryo`'s main passes `ryo_measure::InstrumentsOff::new()` (the
       product and gate images), a clone to every service's `new`; `ryo-profile`'s main passes

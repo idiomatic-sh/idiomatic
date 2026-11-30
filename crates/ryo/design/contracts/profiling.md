@@ -163,18 +163,13 @@ usage: profiling.py static [FOLDER ...]         (default: every crate folder of 
   9. (N12) lint-path briefs (lint, sdk, cli) carry the `PRICE_BY_CRATE=1` command.
   10. domain/measure: api.txt names no other `ryo_` library and its sheet's IMPORTS line is `none`.
 - `outputs` reads `by-crate.json` and prints `MISSING <measure> <lib>` for every per-crate measure (P6, P12-P16,
-  P20-P22,
-  P29, P30, P39, P40, and through the crate's own profile P1, P2, P18, P19, P26-P28) whose kind lacks the lib or holds
-  no
-  number (P17 may hold `unsupported`); for a metered run (`meter.txt`), `MISSING METER <lib> <tool>` for each of the
-  eight
-  tools that has no row for any point of the lib, and `MISSING KEY <point> <tool> <key>` for a clock row without `calls
-  cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns`, an allocations row without `allocs alloc_bytes`, a
-  counts row without `calls rows_in rows_out`; `NONZERO P29 <lib>` / `NONZERO P30 <lib>` for a domain or application
-  crate
-  with I/O calls. With `--crate` it checks that lib only. Exit 0 when nothing is printed, 1 otherwise, 2 when the input
-  is
-  missing or unreadable.
+  P20-P22, P29, P30, P39, P40, and through the crate's own profile P1, P2, P18, P19, P26-P28) whose kind lacks the lib
+  or holds no number (P17 may hold `unsupported`); for a metered run (`meter.txt`), `MISSING METER <lib> <tool>` for
+  each of the eight tools that has no row for any point of the lib, and `MISSING KEY <point> <tool> <key>` for a clock
+  row without `calls cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns`, an allocations row without
+  `allocs alloc_bytes`, a counts row without `calls rows_in rows_out`; `NONZERO P29 <lib>` / `NONZERO P30 <lib>` for a
+  domain or application crate with I/O calls. With `--crate` it checks that lib only. Exit 0 when nothing is printed,
+  1 otherwise, 2 when the input is missing or unreadable.
 - Self-check (`plant`): a `by-crate.json` with one crate removed from one kind prints one MISSING line; a brief without
   its
   PROFILE item prints N55; a service `new` without the instruments prints N48; a `LintRound` line prints N57.

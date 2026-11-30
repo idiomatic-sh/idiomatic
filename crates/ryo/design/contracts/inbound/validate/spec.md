@@ -52,8 +52,13 @@ own: it composes RyoQL's check and the plan's judgement, so it can never disagre
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
-// ryo_validate::inbound::use_cases::validate::interface
+/// The verdict on one RyoQL query, offered to the SDK's `query::validate`, the command line's
+/// `query validate` and the SDK's wording of a refused lint rule. At
+/// `ryo_validate::inbound::use_cases::validate::interface`.
 pub trait ValidateUseCase: Send + Sync {
+    /// Checks one query, asks the linked languages for their kinds once, and judges the plan.
+    /// Takes the query text, its observations and the host's relations; returns what the query reads,
+    /// uses and how many steps its plan runs, or the refusal with why and where. Called once per query.
     fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError>;
 }
 ```
@@ -61,56 +66,110 @@ pub trait ValidateUseCase: Send + Sync {
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-// declared here, their one user; each has one adapter in this crate
+/// What validate needs from RyoQL: the typed checks and the place of a word. Declared here, its one user;
+/// implemented by the private `CheckRyoqlAdapter`, which passes `ryo_ryoql::Check::check` and
+/// `ryo_ryoql::Check::locate` through.
 pub trait CheckPort: Send + Sync {
+    /// Parses and checks the query; returns the checked query (what it reads and uses) or the check's
+    /// refusal. Called once per query.
     fn check(&self, request: ryo_ryoql::QueryRequest) -> Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>;
+    /// Finds where the query compares `word` with `kind`: `Located` when in exactly one place in a module,
+    /// `Unlocated` otherwise. Called at most once per query, only for an unknown kind.
     fn locate(&self, checked: &ryo_ryoql::CheckedQuery, word: ryo_ryoql::QueryView<'_>) -> ryo_ryoql::Attribution;
 }
+/// What validate needs from the plan: lowering, the kind check and the step count. Declared here, its one
+/// user; implemented by the private `JudgePlanAdapter` over `ryo_plan::Lower::judge` (generic, because
+/// `Lower` is not object safe).
 pub trait JudgePort: Send + Sync {
+    /// Lowers the checked query and checks its kinds against `kinds` (empty when no language is linked);
+    /// returns the steps and headings of the plan that runs, or the plan's refusal. Called once per query.
     fn judge(&self, checked: &ryo_ryoql::CheckedQuery, kinds: &ryo_relations::KindVocabularies)
         -> Result<ryo_plan::JudgedQuery, ryo_plan::PlanError>;
 }
-// used as it is: ryo_language::LanguagePort (asked kind_vocabularies() once per call)
+// Used as it is: ryo_language::LanguagePort, asked kind_vocabularies() once per call.
 ```
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
+/// Everything validate is built with, handed in once by the edge.
 pub struct ValidatePorts<I: Instruments> {
+    /// The typed checks and `locate`, crossed once per query (form C).
     pub check: Arc<dyn CheckPort>,
+    /// The plan's judgement, crossed once per query (form C).
     pub judge: Arc<dyn JudgePort>,
+    /// The linked languages, asked for their kinds once per query.
     pub language: Arc<dyn ryo_language::LanguagePort>,
+    /// The measuring kit; `InstrumentsOff` in the product.
     pub instruments: I,
 }
 impl<I: Instruments> ValidateUseCaseImpl<I> {
+    /// Builds the use case from its ports; it holds nothing else, so there is nothing to tear down.
+    /// Called once by the edge that composes validate.
     pub fn new(ports: ValidatePorts<I>) -> Self;
 }
-// ryo_validate::outbound::{check, judge}::factory
-pub fn ryoql<C: ryo_ryoql::Check + 'static>(check: C) -> impl CheckPort;   // private CheckRyoqlAdapter: ryo_ryoql::Check::check, ryo_ryoql::Check::locate passed through
-pub fn plan<L: ryo_plan::Lower + 'static>(lower: L) -> impl JudgePort;     // private JudgePlanAdapter; generic: Lower is not object safe
+/// Wraps RyoQL's check service as the check port; the edge calls it once.
+pub fn ryoql<C: ryo_ryoql::Check + 'static>(check: C) -> impl CheckPort;
+/// Wraps the plan's lower service as the judge port; the edge calls it once.
+pub fn plan<L: ryo_plan::Lower + 'static>(lower: L) -> impl JudgePort;
 ```
 
 ### 5.4 Key types
 
 ```rust
+/// One query to validate, as the caller writes it.
 pub struct ValidateRequest {
+    /// The bound observations the query reads; empty when it reads none.
     pub observations: Vec<ryo_ryoql::BoundObservationInput>,
+    /// The query text: its root and modules.
     pub text: ryo_ryoql::RyoQlQuery,
+    /// The host's relations the query may read.
     pub hosted: Vec<ryo_relations::HostedRelation>,
 }
+/// What a valid query uses, for the caller to show.
 pub struct ValidateReport {
+    /// The relations the query reads, each once, in first use order.
     pub relations: Vec<ryo_relations::RelationName>,
+    /// The operators the query writes, each once, in first use order.
     pub operators: Vec<ryo_operators::OperatorName>,
+    /// The step count of the plan that runs (`JudgedQuery.steps`).
     pub steps: ryo_operators::StepCount,
 }
+/// Why a query is not valid; each refusal has its own variant. Implements `Error`, `Debug` and `Display`.
 pub enum ValidateError {
-    Refused { error: ryo_ryoql::RefusedQuery },                                       // the text or its types are wrong
-    Uncompilable { error: ryo_ryoql::RefusedQuery },                                  // valid text the plan cannot run
-    UnknownKind { reason: ryo_ryoql::RefusalMessage, origin: ryo_ryoql::Attribution }, // a kind no linked language has
+    /// The text or its types are wrong: a check refusal, or the plan's typed checks (`PlanError::Refused`).
+    Refused {
+        /// The refusal with its kind, message, span and origin.
+        error: ryo_ryoql::RefusedQuery,
+    },
+    /// The text is valid but the plan cannot run it (`PlanError::Unplanned`, `MissingEmit`); its span is the
+    /// whole root text.
+    Uncompilable {
+        /// The refusal, made by RyoQL's `From<CheckError>` over the whole root text.
+        error: ryo_ryoql::RefusedQuery,
+    },
+    /// The query compares a kind no linked language has.
+    UnknownKind {
+        /// The plan's message for the unknown kind.
+        reason: ryo_ryoql::RefusalMessage,
+        /// Where the word is compared: `Located` or `Unlocated`.
+        origin: ryo_ryoql::Attribution,
+    },
 }
-// impl std::error::Error, Debug, Display for ValidateError
-// impl<I> Debug for ValidateUseCaseImpl<I>: hand-written, no bound (finish_non_exhaustive)
-pub enum ValidatePoint { Validate, Kinds, Check, Judge, Locate }  // Clone, Copy, Debug, PartialEq, Eq; From<ValidatePoint> for PointName
+/// The crate's measuring points, each with its stable name; `From<ValidatePoint> for PointName`.
+pub enum ValidatePoint {
+    /// `validate.validate`: the whole call.
+    Validate,
+    /// `validate.validate.kinds`: the language port's kinds.
+    Kinds,
+    /// `validate.validate.check`: the check port.
+    Check,
+    /// `validate.validate.judge`: the judge port.
+    Judge,
+    /// `validate.validate.locate`: locating an unknown kind.
+    Locate,
+}
+// impl<I> Debug for ValidateUseCaseImpl<I>: hand-written, no bound (finish_non_exhaustive).
 ```
 
 ## 6. Requirements

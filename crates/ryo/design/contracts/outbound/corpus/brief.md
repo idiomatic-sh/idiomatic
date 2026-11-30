@@ -128,8 +128,8 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
    src/outbound/corpus.rs
    src/outbound/corpus/interface.rs                  CorpusPort
    src/outbound/corpus/types.rs                      CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, ExecutablePermission,
-                                                     FileIdentity, DeviceNumber, InodeNumber, FileOrigin, FileSize, FileVersion, InputReadFailure,
-                                                     Nanoseconds, PathStat, SkippedDirectories, Stamp, StampedEntry, CorpusPoint + From<CorpusPoint> for PointName
+                                                   + FileIdentity, DeviceNumber, InodeNumber, FileOrigin, FileSize, FileVersion, InputReadFailure,
+                                                   + Nanoseconds, PathStat, SkippedDirectories, Stamp, StampedEntry, CorpusPoint + From<CorpusPoint> for PointName
    src/outbound/corpus/types/file_bytes.rs           + file_bytes/value.rs, file_bytes/value_test.rs (FileBytes)
    src/outbound/corpus/errors.rs                     CorpusError
    src/outbound/corpus/factory.rs                    ignore, memory
@@ -281,9 +281,9 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
       `unreadable`, `unstable`, `too_large`; at `corpus.stat`: `found`, `missing`; at `corpus.observe_entry`: `file`,
       `directory`, `nothing`
    NOT MEASURED AT A POINT: per element, measured out of process by crate:
-      inventory: one walked entry's metadata: none: per-element
-      inventory: a listed path observed (`observed`): none: per-element
-      read: the stability check (`agree`): none: per-element
+      the inventory: one walked entry's metadata: none: per-element
+      the inventory: a listed path observed (`observed`): none: per-element
+      the read: the stability check (`agree`): none: per-element
       `FileBytes::bytes` (the bytes lent): none: per-element
    SWAPPABLE PARTS: the corpus itself (disk or given): the edge picks `ignore` or `memory`; callers hold `Box<dyn
       CorpusPort>`;
@@ -323,8 +323,9 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
    | row 4: a project environment only for files whose language uses the project | `observe_entry` memoised per path, asked only by a `FileProject` lookup | `observe_entry(SourcePath<'_>) -> ObservedEntryState` |
    | row 10: keys only when the cache keeps | no content hash in a read (decision 15.3) | `Stamp`, one type; no key in `FileVersion` |
 
-   Mechanisms not to change (mechanisms.md): M30 (a read computes no content hash, RELOCATE); M32 (one path-glob
-   implementation: lint's, so none here). The `read` path keeps build 139's one read per file version inside the worker.
+   Mechanisms not to change (mechanisms.md): M30 (a read computes no content hash, RELOCATE); M32 (lint holds the one
+      path-glob
+   implementation, so none here). The `read` path keeps build 139's one read per file version inside the worker.
 
    How each Success perf criterion is measured (all Integrator):
 
