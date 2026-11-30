@@ -1,29 +1,23 @@
 # idiomatic-sh-ryo-scheduler  library ryo_scheduler
 #
-# The drafted public interface of outbound/scheduler: running a set of numbered jobs on workers. One public item per line,
-# in the form of the SDK's listing, sorted within each group; each line ends with two spaces and one tag.
-# Quotes with @rev:path:line for every [main], [perf] and [changed] line are in sheet.md, section 5.
-# Names no table type, so no line here is UNPROVEN on the table spike's account.
-# STATUS: drafted (28 Nov 2026); not agreed by the owner. Revised after review.md (28 Nov); MOVE 29 Nov (mechanisms.md M19, M33):
-# `on_owner` is kept as build 139 has it, and `spread` answers the jobs' off-thread CPU; re-reviewed 29 Nov (review.md).
-# Decisions that change this listing: sheet section 10, decisions 1 (on_owner kept, M19), 2 (spread), 3 (pool sizing), 4 (dyn jobs),
-# 7 (the SDK holds `Arc<dyn SchedulerPort>`, no blanket impl).
-# Adversarial review (28 Nov): the SDK could not name the opaque scheduler it holds, so a blanket `Arc<P>` impl is
-# added (decision 7); `run` and `spread` docs now say thread-bound state is made and dropped inside one job and fix
-# `spread`'s active worker count (adversarial-review.md). Lines changed by it end in (adv).
+# The public interface of outbound/scheduler: running a set of numbered jobs on workers. One public item per line, in
+# the form of the SDK's listing, sorted within each group. Machine tags: `[derives: ..]` (written as `#[derive(..)]`).
+# Quotes with @rev:path:line for the lines carried from main or the perf branch are in sheet.md, section 5.
+# Names no table type. Decisions behind this listing: spec.md section 10 (1 on_owner kept, 2 spread, 3 pool sizing,
+# 4 boxed jobs, 7 the SDK holds `Arc<dyn SchedulerPort>`, no blanket impl).
 #
-# Public items (REVIEW 29 Nov): 2 use cases with their 4 types, the port and its 5 types, 2 use-case factories, 3 adapter factories, plus the fakes behind `fixtures`; every derive and trait impl the built crate has is listed as an impl line (A7). Variants and fields are listed under their type and not counted as items.
-# REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.156, review.md): `spread` and `workers_to_start` are use cases (A2, C1, C3, C6, D3: a free function over an injected port is neither a use case, a port nor an adapter factory); the scheduler and the worker counts go in at `new`. `on_owner` has no default body (no-default-trait-methods): every adapter and fake answers it. Lines tagged `[changed: REVIEW 29 Nov: ..]`.
-# under their type and not counted as items.
-# TM 28 Nov (bead .104): the three factories at `ryo_scheduler::outbound::scheduler::factory::*`, each named for its adapter directory (`rayon`, `rayon_over`, `sequential`: factory-name, factory-calls); no `impl SchedulerPort for Arc<P>` (no-sync-in-public-api); `Unavailable.reason` is `SchedulerFailure`; the fakes at the port's fixtures path, typed (owner: no exemption for fixtures). Files: sheet section 5t.
-
-# ---- the port: what an edge builds and every caller is handed ----
-# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
-# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
-# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
-# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
-# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
-# under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
+# Public items: 2 use cases with their types, the point type, the port and its 5 types, 2 use-case factories, 3 adapter
+# factories, plus the fakes behind `fixtures`. Variants and fields are listed under their type and not counted as items.
+# `spread` and `workers_to_start` are use cases: the scheduler and the worker counts go in at `new`. `on_owner` has no
+# default body (no-default-trait-methods): every adapter and fake answers it. The three factories sit at
+# `ryo_scheduler::outbound::scheduler::factory::*`, each named for its adapter directory; no `impl SchedulerPort for
+# Arc<P>` (no-sync-in-public-api); `Unavailable.reason` is `SchedulerFailure`; the fakes at the port's fixtures path.
+# Files: sheet section 5t.
+#
+# Sections (owner: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract the crate
+# offers; PORTS is the contract it declares because lint, project and the SDK use it, with everything an implementer
+# must build; FACTORIES is not a contract: the wiring an edge calls. NO LONGER PUBLIC lists what is not public, with
+# the reason after `  -- `.
 
 # USE CASES
 pub trait ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase: core::marker::Send + core::marker::Sync
@@ -33,7 +27,7 @@ pub trait ryo_scheduler::inbound::use_cases::workers_to_start::interface::Worker
 pub fn ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase::workers_to_start(&self, ryo_scheduler::WorkersAsked) -> ryo_scheduler::WorkerCount
 pub struct ryo_scheduler::WorkersAsked(pub usize)  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]
 
-# PROFILING 29 Nov (profiling-beads): the crate's point type and the parts it injects
+# The crate's measuring points
 pub enum ryo_scheduler::SchedulerPoint  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub ryo_scheduler::SchedulerPoint::Spread
 pub ryo_scheduler::SchedulerPoint::Run
@@ -77,52 +71,50 @@ pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::FailingSchedulerF
 impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::FailingSchedulerFake
 
 # NO LONGER PUBLIC
-pub enum ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome  -- removed: FLAGS 29 Nov (F12: two fakes)
-pub enum ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome::Fails  -- removed: FLAGS 29 Nov (F12: two fakes)
-pub enum ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome::Runs  -- removed: FLAGS 29 Nov (F12: two fakes)
-pub ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake::outcome: ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome  -- removed: FLAGS 29 Nov (F12: two fakes)
-pub struct ryo_scheduler::ChildCpu(pub f64)  -- removed: SIMPLER 29 Nov (owner: "simplify it"): the trait has only `enter`, `leave`, `outcome`, so no engine crate reads a clock; build 139's printed clock keys are `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`' readings at the owners' points, printed by that adapter under the same names
-# [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8]: the scheduler holds no real tool. The five lines below (PROFILING 29 Nov, O8) leave the crate:
-# `InstrumentsRunCountersAdapter` and its factory move to `ryo_profile` (outbound/profile: `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`, [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
-# `ryo_profile::outbound::instruments::factory::run_counters()`) [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]; `GateKit` is withdrawn (the product and every gate image
-# compose `InstrumentsOff`); `cpu-time` leaves this crate's manifest. `spread`'s `child_cpu` still reads the kit's RunCounters slot. [changed: SIMPLER 29 Nov: owner "simplify it"]
-#   pub struct ryo_scheduler::outbound::run_clock::adapters::thread_cpu::adapter::ThreadCpuClock  -- changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8
-#   impl ryo_measure::run_counters::interface::RunCounters for ryo_scheduler::outbound::run_clock::adapters::thread_cpu::adapter::ThreadCpuClock  -- changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8
-#   pub type ryo_scheduler::outbound::run_clock::adapters::thread_cpu::adapter::ThreadCpuClock::Start = ryo_measure::instruments::types::Unmeasured  -- changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8
-#   pub fn ryo_scheduler::outbound::run_clock::factory::thread_cpu() -> ryo_scheduler::outbound::run_clock::adapters::thread_cpu::adapter::ThreadCpuClock  -- changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8
-#   pub type ryo_scheduler::GateKit = ryo_measure::instruments::kit::value::Kit<ryo_measure::clock::service::ClockOff, ryo_measure::allocations::service::AllocationsOff, ryo_measure::counts::service::CountsOff, ryo_measure::trace::service::TraceOff, ryo_measure::instructions::service::InstructionsOff, ryo_measure::samples::service::SamplesOff, ryo_measure::heap::service::HeapOff, ryo_measure::hardware::service::HardwareOff, ryo_scheduler::outbound::run_clock::adapters::thread_cpu::adapter::ThreadCpuClock>  -- changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8
-pub fn ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase::spread<J: core::marker::Send, T: core::marker::Send>(&self, alloc::vec::Vec<J>, impl core::ops::function::Fn(J) -> T + core::marker::Sync) -> core::result::Result<ryo_scheduler::Spread<T>, ryo_scheduler::SchedulerError>  -- RECHECK 29 Nov: the same signature is public again (USE CASES, `spread` answers `Spread<T>`); this line stays as the record of the PROFILING 29 Nov replacement, withdrawn: PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/16); was tagged
-pub fn ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl::new(std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount) -> Self  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/16); was tagged
-pub fn ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl::new(ryo_scheduler::WorkerCount) -> Self  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/16); was tagged
-pub fn ryo_scheduler::outbound::scheduler::factory::rayon(ryo_scheduler::WorkerCount) -> impl ryo_scheduler::SchedulerPort  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/16); was tagged
-pub fn ryo_scheduler::outbound::scheduler::factory::rayon_over<P: core::convert::AsRef<rayon_core::thread_pool::ThreadPool> + core::marker::Send + core::marker::Sync + 'static>(P) -> impl ryo_scheduler::SchedulerPort  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/16); was tagged
-pub fn ryo_scheduler::outbound::scheduler::factory::sequential() -> impl ryo_scheduler::SchedulerPort  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/16); was tagged
-# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
-# Before 28 Nov (surface): items that left the public interface earlier.
-# TM 28 Nov (bead .104): moved out of the public listing
-pub fn ryo_scheduler::spread<J: core::marker::Send, T: core::marker::Send>(&(impl ryo_scheduler::SchedulerPort + ?core::marker::Sized), ryo_scheduler::WorkerCount, alloc::vec::Vec<J>, impl core::ops::function::Fn(J) -> T + core::marker::Sync) -> core::result::Result<ryo_scheduler::Spread<T>, ryo_scheduler::SchedulerError>  -- REVIEW 29 Nov: A2, C1, C3: now `SpreadUseCase::spread` on `SpreadUseCaseImpl::new(scheduler, workers)` (USE CASES)
-pub fn ryo_scheduler::workers_to_start(ryo_scheduler::WorkersAsked, ryo_scheduler::WorkerCount) -> ryo_scheduler::WorkerCount  -- REVIEW 29 Nov: A2, A6: now `WorkersToStartUseCase::workers_to_start` on `WorkersToStartUseCaseImpl::new(machine)` (USE CASES)
-impl<P: ryo_scheduler::SchedulerPort + ?core::marker::Sized> ryo_scheduler::SchedulerPort for alloc::sync::Arc<P>  -- TM 28 Nov no-sync-in-public-api: dropped: a holder calls through `Arc<dyn SchedulerPort>` by deref
+pub enum ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome  -- not written: two fakes, `SchedulerFake` and `FailingSchedulerFake` (flag F12)
+pub enum ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome::Fails  -- not written: two fakes (F12)
+pub enum ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome::Runs  -- not written: two fakes (F12)
+pub ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake::outcome: ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome  -- not written: two fakes (F12)
+pub struct ryo_scheduler::ChildCpu(pub f64)  -- not written: `Instruments` has only `enter`, `leave`, `outcome`, so no engine crate reads a clock; build 139's printed clock keys (`worker_cpu`) are `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`'s readings at this crate's points, printed under the same names
+# The scheduler holds no real tool: `InstrumentsRunCountersAdapter` and its factory are `ryo_profile`'s (outbound/profile:
+# `ryo_profile::outbound::instruments::factory::run_counters()`); there is no `GateKit` (the product and every gate image
+# compose `InstrumentsOff`); `cpu-time` is not in this crate's manifest. None of these is written here:
+#   pub struct ryo_scheduler::outbound::run_clock::adapters::thread_cpu::adapter::ThreadCpuClock
+#   impl ryo_measure::run_counters::interface::RunCounters for ryo_scheduler::outbound::run_clock::adapters::thread_cpu::adapter::ThreadCpuClock
+#   pub type ryo_scheduler::outbound::run_clock::adapters::thread_cpu::adapter::ThreadCpuClock::Start = ryo_measure::instruments::types::Unmeasured
+#   pub fn ryo_scheduler::outbound::run_clock::factory::thread_cpu() -> ryo_scheduler::outbound::run_clock::adapters::thread_cpu::adapter::ThreadCpuClock
+#   pub type ryo_scheduler::GateKit
+# Signatures without the measuring adapter: each is public above in the form that takes `I: Instruments`.
+pub fn ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase::spread<J: core::marker::Send, T: core::marker::Send>(&self, alloc::vec::Vec<J>, impl core::ops::function::Fn(J) -> T + core::marker::Sync) -> core::result::Result<ryo_scheduler::Spread<T>, ryo_scheduler::SchedulerError>  -- the same signature is public under USE CASES
+pub fn ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl::new(std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount) -> Self  -- public with the measuring adapter
+pub fn ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl::new(ryo_scheduler::WorkerCount) -> Self  -- public with the measuring adapter
+pub fn ryo_scheduler::outbound::scheduler::factory::rayon(ryo_scheduler::WorkerCount) -> impl ryo_scheduler::SchedulerPort  -- public with the measuring adapter
+pub fn ryo_scheduler::outbound::scheduler::factory::rayon_over<P: core::convert::AsRef<rayon_core::thread_pool::ThreadPool> + core::marker::Send + core::marker::Sync + 'static>(P) -> impl ryo_scheduler::SchedulerPort  -- public with the measuring adapter
+pub fn ryo_scheduler::outbound::scheduler::factory::sequential() -> impl ryo_scheduler::SchedulerPort  -- public with the measuring adapter
+# Free functions and impls that are not public:
+pub fn ryo_scheduler::spread<J: core::marker::Send, T: core::marker::Send>(&(impl ryo_scheduler::SchedulerPort + ?core::marker::Sized), ryo_scheduler::WorkerCount, alloc::vec::Vec<J>, impl core::ops::function::Fn(J) -> T + core::marker::Sync) -> core::result::Result<ryo_scheduler::Spread<T>, ryo_scheduler::SchedulerError>  -- `SpreadUseCase::spread` on `SpreadUseCaseImpl::new(scheduler, workers, I)` (USE CASES)
+pub fn ryo_scheduler::workers_to_start(ryo_scheduler::WorkersAsked, ryo_scheduler::WorkerCount) -> ryo_scheduler::WorkerCount  -- `WorkersToStartUseCase::workers_to_start` on `WorkersToStartUseCaseImpl::new(machine, I)` (USE CASES)
+impl<P: ryo_scheduler::SchedulerPort + ?core::marker::Sized> ryo_scheduler::SchedulerPort for alloc::sync::Arc<P>  -- no-sync-in-public-api: a holder calls through `Arc<dyn SchedulerPort>` by deref
 # (1) Moved: the module paths of core's port. Every item keeps its name; only the path changes.
 #   ryo_core::outbound::scheduler::interface::SchedulerPort  -> ryo_scheduler::SchedulerPort
 #   ryo_core::outbound::scheduler::types::{JobCount, JobNumber, WorkerCount}  -> ryo_scheduler::{..}
 #   ryo_core::outbound::scheduler::errors::SchedulerError  -> ryo_scheduler::SchedulerError
-#   ryo_core::outbound::scheduler::factory::{rayon, rayon_over}  -> ryo_scheduler::{rayon, rayon_over}  (main also `sequential`)
-#   ryo_core::outbound::scheduler::fixtures::fake::{SchedulerFake, CountingSchedulerFake}  -> ryo_scheduler::fixtures::fake::{..}
+#   ryo_core::outbound::scheduler::factory::{rayon, rayon_over}  -> ryo_scheduler::outbound::scheduler::factory::{..}  (main also `sequential`)
+#   ryo_core::outbound::scheduler::fixtures::fake::{SchedulerFake, CountingSchedulerFake}  -> ryo_scheduler::outbound::scheduler::fixtures::fake::{..}
 #   ryo_core::outbound::scheduler::fixtures::contract::{CASES, check}  -> crate-private (#[cfg(test)]): only the crate's own
-#     adapter tests call them on both sides; the contract gains four rows (sheet section 6)
-# (2) Goes: the proof of concept's own job runner, which reaches rayon without the port (the owner-thread method stays, M19).
-pub fn ryo_core::outbound::scheduler::interface::SchedulerPort::on_owner(&self, &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError>  -- MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M19): kept, now `ryo_scheduler::SchedulerPort::on_owner` above
-#   pub fn ryo_executor::check_session::jobs::run<I, T, F>(I, F) -> (Vec<T>, f64)  -- replaced by `ryo_scheduler::spread`
+#     adapter tests call them on both sides; the contract gains rows (sheet section 6)
+# (2) The owner-thread method stays (M19); the proof of concept's own job runner, which reaches rayon without the port, goes.
+pub fn ryo_core::outbound::scheduler::interface::SchedulerPort::on_owner(&self, &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError>  -- kept as `ryo_scheduler::SchedulerPort::on_owner` above (M19), without a default body
+#   pub fn ryo_executor::check_session::jobs::run<I, T, F>(I, F) -> (Vec<T>, f64)  -- replaced by `SpreadUseCase::spread`
 # (3) Moved and folded from `values` (the crate dissolves):
 #   ryo_values::domain::runs::types::WorkersAsked  -> ryo_scheduler::WorkersAsked
-#   ryo_values::domain::runs::service::workers_to_start  -> ryo_scheduler::workers_to_start
+#   ryo_values::domain::runs::service::workers_to_start  -> WorkersToStartUseCase::workers_to_start
 #   ryo_values::domain::runs::types::MachineWorkers  -> ryo_scheduler::WorkerCount
 #   ryo_values::domain::runs::types::StartedWorkers  -> ryo_scheduler::WorkerCount
 # (4) Stay private, as on both sides: the adapters `SchedulerRayonAdapter`, `SchedulerSequentialAdapter` (pub(crate)),
 #   the rayon adapter's `Pool` and `built`.
-# NOT THIS SHEET'S (named so nothing is lost; see sheet section 10, decision 5):
+# NOT THIS SHEET'S (named so nothing is lost; see spec.md section 10, decision 5):
 #   pub trait benchmark::outbound::scheduler::interface::SchedulerPort (`run_all`, a thread per task)  -- benchmarks sheet
 #   pub(crate) trait ryo_rust::outbound::job_scheduling::interface::JobSchedulingPort  -- languages sheet
 #   impl From<Arc<rayon::ThreadPool>> for ryo::linter::WorkerPool (rayon in the SDK's public listing)  -- edges/sdk sheet
-#   pub trait tastemaker core::outbound::scheduler::interface::SchedulerPort (`run(&mut dyn FnMut())`, one job)  -- another product (adv)
+#   pub trait tastemaker core::outbound::scheduler::interface::SchedulerPort (`run(&mut dyn FnMut())`, one job)  -- another product

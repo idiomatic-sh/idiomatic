@@ -212,7 +212,6 @@ Why: "the point is to not box us out of it".
 
 Why: "every single crate needs to have profiling for every type of profiling set on it"; "a line item for each".
 
-
 Each line says how its measure is obtained (profiling.md; PATTERN.md section 9). `Instruments` is the trait every measurable service takes; `InstrumentsOff` turns every tool off; a real tool is a `ryo_profile` adapter. The ways a measure is obtained:
 **point** (the injected `Instruments` at the crate's own typed points, read from the METER rows of the metered run or of the crate's bench
 run with a real adapter), **out of process** (`benchmark-collector profile <target> --by-crate`, no code), **bench** (the crate's

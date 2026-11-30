@@ -67,6 +67,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
    - `[[bench]] name = "performance"`, `harness = false`.
 
    Source tree (every file named by its primitive; sheet 5t Files):
+
    ```
    Cargo.toml  LICENSE
    src/lib.rs                    pub mod inbound; pub mod outbound; mod domain; flat re-exports (api.txt)
@@ -94,6 +95,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
    tests/allocation.rs tests/bdd.rs tests/points.rs tests/measurement.rs tests/fixtures/operators/<30 operators>/{expected.rs,input.ryoql}
    benches/performance.rs benches/performance/lint/bench.rs
    ```
+
    Module files `<dir>.rs` hold only `mod` lines.
 
 2. MOVE THE CODE (moves.tsv, 270 rows)
@@ -126,8 +128,8 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
    | Tastemaker rules (3) | 2a207464c crates/ryo/tastemaker/rules/{derived-view-acquisition, program-implementation-boundary, runtime-authority}/** -> same | path-only | none |
    | benches (2) | new -> benches/performance.rs, benches/performance/lint/bench.rs | new | divan main; `lint/lint` and `rows/rows` over the fake language through `new` with `InstrumentsOff::new()` |
 
-
    LEFT BEHIND (56 rows; take nothing from them):
+
    | Source | Why |
    |---|---|
    | new: the 10 `src/outbound/screens` rows (screens.rs, interface, factory, adapters, adapter, adapter_test, fixtures, fake, contract) | not built: `ScreensPort` is gone (RECONCILE 29 Nov, M14); execute prepares the screens per worker at `open` |
@@ -181,6 +183,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
 
    c) No config flags. No cargo feature but the test-only `fixtures`; no environment read; no mode or boolean argument that
    picks an algorithm; no cfg switch. Build 139's flags in this code and what replaced them (flags-audit.md):
+
    | Flag at build 139 | Replaced by |
    |---|---|
    | F1 `bench-hooks` feature, `print_measurement()`, `static MEASURED` | `SessionReportPort` + `RoundTally`; adapters `off()`, `check_session_line()` (writes `UNANSWERED`, `ADMISSION_EPOCH`, `TM_ROUND_COUNTS`, `CHECK_SESSION live`, build 139's keys and order) |
@@ -193,7 +196,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
 
    d) Measuring
 
-   4. PROFILE (item 4 d)
+   1. PROFILE (item 4 d)
       MAY IMPORT: table, tree, symbols, relations, operators, ryoql, plan, programs, screen, execute, project, language, corpus, cache, scheduler, measure; dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
       TAKES INSTRUMENTS: `LintUseCaseImpl::new`, `RowsUseCaseImpl::new`, each through `E::Instruments: ryo_measure::instruments::interface::Instruments` (generic, never dyn); the edge hands a clone of its adapter, `ryo_measure::InstrumentsOff` in the product and every gate image
       POINTS: `lint.lint` (`Lint`); `lint.rows` (`Rows`); `lint.rows.memory` (`Memory`); `lint.lint.admit` (`Admit`); `lint.lint.admit_chunk` (`AdmitChunk`); `lint.lint.globs` (`Globs`); `lint.lint.kept` (`Kept`); `lint.lint.load` (`Load`); `lint.lint.route` (`Route`); `lint.lint.job` (`Job`); `lint.lint.read` (`Read`) (per step); `lint.lint.host_tables` (`HostTables`); `lint.lint.cross_file` (`CrossFile`); `lint.lint.keep` (`Keep`); `lint.lint.decode` (`Decode`); `lint.lint.decode_chunk` (`DecodeChunk`)
@@ -256,7 +259,6 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
    | bench (N36) | benches/performance/lint/bench.rs (1) | lint/lint, rows/rows |
    | SDK lint tests (with edges/sdk) | sdk tests/lint.rs 5, lint_cache.rs 7, lint_host.rs 3, lint_parse.rs 2, lint_provider.rs 7, lint_refusals.rs 8, lint_unadvertised.rs 2, lint_unread.rs 8 | 42 tests (tests.tsv rows) |
 
-
 6. HOLD THE PERFORMANCE
 
    | Perf gain it carries (perf row, what it is) | Where it lives in this crate | What in the interface it depends on |
@@ -279,6 +281,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
    whole-call memo stays dropped), M28 (full-hit replay), M44 (lint's report types re-exported by the SDK), M48 (two admissions).
 
    How each perf criterion of the Success table is measured:
+
    | Criterion | Command and workload | Who |
    |---|---|---|
    | G1 crate and total | `PRICE_COMPARE_TAG=<tag> python3 $EVIDENCE/build/one-engine/scripts/price-line-run.py <rev> $IMAGES cg fastapi dagster hono ripgrep root`, then the `PRICE_BY_CRATE=1` loop of item 4 d | Integrator |
@@ -301,7 +304,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
    | price line by crate | G1 for `ryo_lint` | the `PRICE_BY_CRATE=1` loop of item 4 d | CRATE ryo_lint within +0.2%, no BREACH | Integrator |
    | lint images `vec`, `vec_ts`, `vec_rust` | `CHECK_SESSION live` keys and the `ryo::node_counters` event still produced (G2 of the checklist) | process-contract smoke tests of benchmarks (`cargo test --manifest-path crates/ryo/benchmarks/lint_images/Cargo.toml`) | passes | Integrator (with .25) |
 
-7. TASTEMAKER ENTRIES
+1. TASTEMAKER ENTRIES
 
    - `crate-lint` (idiomatic.arch/crate, include `crates/inbound/idiomatic-sh-ryo-lint`).
    - `nu-hex-lint` (idiomatic.arch/nu-hex 0.4.0, `plugins = ["path_globs"]`).
@@ -313,7 +316,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
    - `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` (section 10c).
    - Workspace rules that read it: `no-cell-copies`, `static-domain-interfaces`, `env-beside-struct` (`LintEnv` in use_case.rs), `test-only-features` (`idiomatic-sh-ryo-lint/fixtures`), `one-place-spreads-jobs`, `use-case-ports` 0.2.0.
 
-8. CHECKLIST: verify every line before you say done
+2. CHECKLIST: verify every line before you say done
 
    | # | Check | This crate's pass condition and how to verify it | Who |
    |---|---|---|---|
@@ -435,7 +438,7 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
 
    115 lines: 110 applicable, 5 n/a (N4, N10, N24, N30, N37).
 
-9. DONE WHEN:
+3. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-lint --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-lint -sss > /tmp/ryo_lint.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_lint /tmp/ryo_lint.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
@@ -458,16 +461,17 @@ pieces of the executor; it moves behind core's old `LintUseCase` trait, mechanis
       for p in fastapi dagster hono ripgrep; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo_lint line within +0.2% for each and no BREACH line
       for p in fastapi dagster hono ripgrep root; do python3 $EVIDENCE/build/one-engine/scripts/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"; done   prints MALLOC lines within +0.5% and no BREACH line
 
-10. DO NOT
-   - Add a public item or a file not on the sheet (session_report, kept_run, budget are on api.txt); build `src/outbound/screens`.
-   - Keep a whole-call memo; remove the thread-local session (M19) or one of the two admissions (M48).
-   - Call validate or the store crate; import describe, a language or an edge.
-   - Take a store or factory as a method argument; build a store, scheduler, clock, cache or adapter inside the crate.
-   - Put `dyn` on a per-file or per-cell collaborator.
-   - Add a cargo feature other than `fixtures`, an environment read, a mode argument or a cfg switch.
-   - Remove a contract; skip, ignore or record as known a failing test.
-   - Edit any other crate, a workspace manifest or lock, Tastemaker code, CI or a contracts page (fixes go in build-notes.md).
-   - `rm` with a glob; touch `main`.
+4. DO NOT
+
+- Add a public item or a file not on the sheet (session_report, kept_run, budget are on api.txt); build `src/outbound/screens`.
+- Keep a whole-call memo; remove the thread-local session (M19) or one of the two admissions (M48).
+- Call validate or the store crate; import describe, a language or an edge.
+- Take a store or factory as a method argument; build a store, scheduler, clock, cache or adapter inside the crate.
+- Put `dyn` on a per-file or per-cell collaborator.
+- Add a cargo feature other than `fixtures`, an environment read, a mode argument or a cfg switch.
+- Remove a contract; skip, ignore or record as known a failing test.
+- Edit any other crate, a workspace manifest or lock, Tastemaker code, CI or a contracts page (fixes go in build-notes.md).
+- `rm` with a glob; touch `main`.
 
 Decisions in force (sheet.md section 10, accepted 29 Nov; DECISIONS.md 17.1, 17.2, 17.4, 17.5): 1 one definition per
 request word, in its owner (`RuleId` in plan gains the SDK's non-blank check); 2 `rows` is its own use case, memory given at

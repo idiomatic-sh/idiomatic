@@ -14,8 +14,8 @@ trait, `Instruments` (`enter`, `leave`, `outcome`), its four newtypes, and one O
 does nothing and compiles away. Every service in every other crate that does measurable work takes `I: Instruments` through
 its `new` and calls it at its own named points. Each real tool is another adapter of the same trait in `ryo_profile`
 (outbound/profile), passed in by an edge that opts in; the product and every gate image pass `InstrumentsOff`, so they pay
-for no tool. The crate also holds the one std-only counting allocator and, behind the test-only `fixtures` feature, the test
-double `RecordingInstruments` and the contract checks. It is its own crate at the bottom of the domain layer because every
+for no tool. The crate also holds the one std-only counting allocator and, behind the test-only `fixtures` feature,
+the test double `RecordingInstruments` and the contract checks. It is its own crate at the bottom of the domain layer because every
 crate imports it and it imports nothing, not even an outside crate.
 
 ## 2. Scope
@@ -236,8 +236,8 @@ Feature: purity
 |---|---|---|
 | none | the crate defines the trait and its Off; it has no service that does measured work | no |
 
-Places with deliberately no point: the whole crate (it holds the contract of measuring, so it has no points of its own). It
-is measured by its own bench and out of process by crate like every other crate.
+Places with deliberately no point: the whole crate (it holds the contract of measuring, so it has no points of its
+own). It is measured by its own bench and out of process by crate like every other crate.
 
 ## 10. Decisions
 

@@ -87,6 +87,7 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
    | `[[bench]]` | `name = "performance"`, `harness = false` |
 
    The `src` tree:
+
    ```
    Cargo.toml
    benches/performance.rs
@@ -121,6 +122,7 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
    src/inbound/use_cases/workers_to_start/use_case.rs      WorkersToStartUseCaseImpl
    src/inbound/use_cases/workers_to_start/use_case_test.rs
    ```
+
    `lib.rs`: `pub mod inbound; pub mod outbound; #[cfg(test)] mod cases;` and the flat `pub use` of SchedulerPort,
    JobCount, JobNumber, WorkerCount, SchedulerFailure, SchedulerError, Spread, WorkersAsked (use cases, their Impls,
    factories and fakes stay at their module paths). `scheduler.rs`: adapters `pub(crate)`, fixtures behind
@@ -435,7 +437,7 @@ the line's measure (Integrator). Lines marked n/a: profiling.md section 3 gives 
 
 ## 5. Done when
 
-9. DONE WHEN:
+1. DONE WHEN:
    BUILDER (in your worktree, against the stubs; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-scheduler --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-scheduler --features fixtures -sss > /tmp/ryo_scheduler.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_scheduler /tmp/ryo_scheduler.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
@@ -466,7 +468,7 @@ the line's measure (Integrator). Lines marked n/a: profiling.md section 3 gives 
 
 ## 7. Do not
 
-10. DO NOT:
+ 1. DO NOT:
 
 | Rule |
 |---|

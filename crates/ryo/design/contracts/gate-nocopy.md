@@ -158,6 +158,7 @@ Every line is measured paired, build 139 beside the build under test, as below.
    | Floor | The +0.2% bar applies to a crate (or group) of at least 1% of build 139's total on that bench. A smaller one (rayon_core, crossbeam_*, thin_vec, ...) is listed `below floor` and judged only inside the total; two passes of build 139 move such crates by up to 11% (thread scheduling). |
    | `std` | Judged only inside the total: it is not our crate, and two passes of build 139 move it ±1.9% (build 139's `Environment::physical` keeps a path map whose comparisons depend on run order). |
    | `(left behind)`, `(unplaced by the work orders)` | Judged only inside the total. The new tree has no left-behind code, so the work that replaces it shows in the new crates that do it. |
+
 4. **Total.** The `totals` line of both traces, against the same +0.2% bar. The table spike's noise between two counts of
    one binary was 0.053% (spike-c.md), well inside it.
 

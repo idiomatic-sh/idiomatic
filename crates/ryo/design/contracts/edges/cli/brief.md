@@ -78,6 +78,7 @@ TypeScript and Rust were first measured by nf139:
    - `[[bench]] name = "performance"`, `harness = false`. `build.rs` writes `src/languages.rs`.
 
    Source tree (sheet 5t Files, per the `cli` and `command` specs):
+
    ```
    Cargo.toml  build.rs  LICENSE  README.md
    src/main.rs                      cli-main: the jemalloc #[global_allocator]; passes InstrumentsOff::new() to resources::run
@@ -117,6 +118,7 @@ TypeScript and Rust were first measured by nf139:
    (Per-group kind totals sum to the tsv's; check with `awk -F'\t' 'NR>2{print $5}' C/edges/cli/moves.tsv | sort | uniq -c`.)
 
    LEFT BEHIND (110 rows):
+
    | Source | Why |
    |---|---|
    | src/resources/{operator,relation}.rs and ** (26 rows) | dropped: "crate? delete both." |
@@ -158,6 +160,7 @@ TypeScript and Rust were first measured by nf139:
 
    c) No config flags: no cargo feature but `fixtures`, no environment read for behaviour, no mode argument matched in
    many places, no cfg switch. Build 139's flags here and what replaced them (flags-audit.md):
+
    | Flag at build 139 | Replaced by |
    |---|---|
    | F8 `static QUIET: AtomicBool` (progress.rs:16, set by output.rs:256) | `layer<S>(Format)` and `planned(Format, ..)` take the choice; `Silent` for quiet or a non-terminal stderr |
@@ -170,7 +173,7 @@ TypeScript and Rust were first measured by nf139:
 
    d) Measuring
 
-   4. PROFILE (item 4 d)
+   1. PROFILE (item 4 d)
       MAY IMPORT: lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators, screen, execute, project, relations, table, tree, measure, profile (the ryo-profile binary only), the nine languages; dev: idiomatic-sh-ryo-sdk, idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
       TAKES INSTRUMENTS: none: it composes the adapter: `ryo`'s main passes `ryo_measure::InstrumentsOff::new()` (the product and gate images), a clone to every service's `new`; `ryo-profile`'s main passes `ryo_profile::outbound::instruments::factory::on()` or the one adapter `--tool <name>` names
       POINTS: none (no point of its own); its two commands are measured at the SDK's and the engine crates' points in the `*_metered` images and in `ryo-profile`, and out of process by crate
@@ -183,7 +186,7 @@ TypeScript and Rust were first measured by nf139:
       DO NOT: time, count or trace anything outside the injected adapter; name ryo_profile outside the `ryo-profile` binary; add a profiling feature; build a real tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
       DONE WHEN: (INTEGRATOR: bead .26 runs these once benchmarks (.25) has joined; repeated in item 9)
          cargo bench -p idiomatic-sh-ryo --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-         cargo metadata --format-version 1 --no-deps --manifest-path crates/ryo/crates/edges/idiomatic-sh-ryo/Cargo.toml | python3 -c 'import json,sys; p=[x for x in json.load(sys.stdin)["packages"] if x["name"]=="idiomatic-sh-ryo"][0]; print("profile" in p["features"], sorted(t["name"] for t in p["targets"] if "bin" in t["kind"]))'   prints False ['ryo', 'ryo-profile'] (no profiling feature; two binaries)
+         cargo metadata --format-version 1 --no-deps --manifest-path crates/ryo/crates/edges/idiomatic-sh-ryo/Cargo.toml | python3 -c 'import json,sys; p=[x for x in json.load[sys.stdin]("packages") if x["name"]=="idiomatic-sh-ryo"][0]; print("profile" in p["features"], sorted(t["name"] for t in p["targets"] if "bin" in t["kind"]))'   prints False ['ryo', 'ryo-profile'] (no profiling feature; two binaries)
          cargo build -p idiomatic-sh-ryo --release --bins && nm --defined-only target/release/ryo | grep -cE 'ryo_profile|idiomatic_sh_ryo_profile|InstrumentsOnAdapter|InstrumentsClockAdapter|InstrumentsRunCountersAdapter|RecordingInstruments'   prints 0 (G5, G6), and the same over target/release/ryo-profile prints 1 or more
          benchmark-collector profile crate:ryo_cli --by-crate --observers all --out /tmp/ryo_cli-profile   exits 0 and writes /tmp/ryo_cli-profile/by-crate.json
          python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static edges/cli && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_cli-profile --crate ryo_cli   prints nothing
@@ -224,6 +227,7 @@ TypeScript and Rust were first measured by nf139:
    language list (decision 21.4), the binary picks the allocator.
 
    How each perf criterion of the Success table is measured:
+
    | Criterion | Command and workload | Who |
    |---|---|---|
    | G1 crate and total | `PRICE_COMPARE_TAG=<tag> python3 $EVIDENCE/build/one-engine/scripts/price-line-run.py <rev> <images> cg fastapi dagster hono ripgrep root`, then the `PRICE_BY_CRATE=1` loop | Integrator |
@@ -243,7 +247,7 @@ TypeScript and Rust were first measured by nf139:
    | linter parity benches | n/a: no linter bench calls this crate (sheet 8) | n/a | n/a | n/a |
    | allocation tests | n/a: nothing per file | n/a | n/a | n/a |
 
-7. TASTEMAKER ENTRIES
+1. TASTEMAKER ENTRIES
 
    - `crate-cli` (idiomatic.arch/crate, package idiomatic-sh-ryo, library ryo_cli, binary ryo, distribution shipped).
    - `idiomatic.arch/cli@0.14.0` on `crates/edges/idiomatic-sh-ryo` (probe "`query run` of a comment query over one `smoke.rs`", languages "linked"; its templates write `ProgressLine`, `ExitStatus`, `DryRun`, `RemedyText` and the `pub(crate)` items, and no `cli-timings` template; locked by Ryo's tastemaker.lock alone; decision 21.9).
@@ -253,7 +257,7 @@ TypeScript and Rust were first measured by nf139:
    - `instruments-composed-at-edge` holds it: only the `ryo-profile` binary names `ryo_profile`.
    - `no-local-timing` holds it (`crates/edges/idiomatic-sh-ryo/src/**/*.rs`, both binaries): no clock read, no `tracing` span of its own.
 
-8. CHECKLIST: verify every line before you say done
+2. CHECKLIST: verify every line before you say done
 
    | # | Check | This crate's pass condition and how to verify it | Who |
    |---|---|---|---|
@@ -376,7 +380,7 @@ TypeScript and Rust were first measured by nf139:
    115 lines: 88 applicable, 27 n/a (A3, D3, N3, N5, N7, N8, N9, N10, N22, N23, N24, N30, N31, N32, N33, N34, N37, N40-N47,
    N50, N55).
 
-9. DONE WHEN:
+3. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo --features fixtures -sss > /tmp/ryo_cli.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_cli /tmp/ryo_cli.api   prints nothing and exits 0
@@ -392,24 +396,25 @@ TypeScript and Rust were first measured by nf139:
       cargo tree -p idiomatic-sh-ryo -e normal --depth 1 --prefix none | grep -c idiomatic-sh-ryo-sdk   prints 0
       (cd crates/ryo && ../../target/release/tm check)   exits 0 with no finding under crates/ryo/crates/edges/idiomatic-sh-ryo (edges-apart, cli, command, allowlist)
       cargo bench -p idiomatic-sh-ryo --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-      cargo metadata --format-version 1 --no-deps --manifest-path crates/ryo/crates/edges/idiomatic-sh-ryo/Cargo.toml | python3 -c 'import json,sys; p=[x for x in json.load(sys.stdin)["packages"] if x["name"]=="idiomatic-sh-ryo"][0]; print("profile" in p["features"], sorted(t["name"] for t in p["targets"] if "bin" in t["kind"]))'   prints False ['ryo', 'ryo-profile']
+      cargo metadata --format-version 1 --no-deps --manifest-path crates/ryo/crates/edges/idiomatic-sh-ryo/Cargo.toml | python3 -c 'import json,sys; p=[x for x in json.load[sys.stdin]("packages") if x["name"]=="idiomatic-sh-ryo"][0]; print("profile" in p["features"], sorted(t["name"] for t in p["targets"] if "bin" in t["kind"]))'   prints False ['ryo', 'ryo-profile']
       cargo build -p idiomatic-sh-ryo --release --bins && nm --defined-only target/release/ryo | grep -cE 'ryo_profile|idiomatic_sh_ryo_profile|InstrumentsOnAdapter|InstrumentsClockAdapter|InstrumentsRunCountersAdapter|RecordingInstruments|Crossings|CountingStore|CountingAllocator'   prints 0 (G4, G5, G6), and the profile half of the pattern over target/release/ryo-profile prints 1 or more
       benchmark-collector profile crate:ryo_cli --by-crate --observers all --out /tmp/ryo_cli-profile   exits 0 and writes /tmp/ryo_cli-profile/by-crate.json
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_cli-profile --crate ryo_cli   prints nothing
       for p in fastapi dagster hono ripgrep; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo_cli line within +0.2% for each and no BREACH line
       for p in fastapi dagster hono ripgrep; do python3 $EVIDENCE/build/one-engine/scripts/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"; done   prints MALLOC lines within +0.5% and no BREACH line
 
-10. DO NOT
-   - Depend on the SDK outside `[dev-dependencies]`.
-   - Shape `query run`'s table here (lint's `rows` answers it); keep a second language list.
-   - Make an item public beyond api.txt; build `operator` or `relation`.
-   - Restore the never-run `commands` bench (benches/performance/**); item 1's `performance` bench replaces it.
-   - Add a cargo feature other than `fixtures` (no `profile`, no `phase-diagnostic`, no language features), an environment read, a `static` switch or a cfg switch.
-   - Name `ryo_profile` outside `src/bin/ryo_profile/entry.rs`.
-   - Add `--timings` or any timing view, read a clock or open a `tracing` span in the crate: timing a run is `ryo-profile`'s adapter.
-   - Write the workspace `Cargo.toml`, `Cargo.lock`, `release-plz.toml`, `tastemaker.toml` or `tastemaker.lock` (beads .26 and .1).
-   - Remove a contract; skip, ignore or record as known a failing test.
-   - Edit any other crate, Tastemaker code, CI or a contracts page (fixes go in build-notes.md); `rm` with a glob; touch `main`.
+4. DO NOT
+
+- Depend on the SDK outside `[dev-dependencies]`.
+- Shape `query run`'s table here (lint's `rows` answers it); keep a second language list.
+- Make an item public beyond api.txt; build `operator` or `relation`.
+- Restore the never-run `commands` bench (benches/performance/**); item 1's `performance` bench replaces it.
+- Add a cargo feature other than `fixtures` (no `profile`, no `phase-diagnostic`, no language features), an environment read, a `static` switch or a cfg switch.
+- Name `ryo_profile` outside `src/bin/ryo_profile/entry.rs`.
+- Add `--timings` or any timing view, read a clock or open a `tracing` span in the crate: timing a run is `ryo-profile`'s adapter.
+- Write the workspace `Cargo.toml`, `Cargo.lock`, `release-plz.toml`, `tastemaker.toml` or `tastemaker.lock` (beads .26 and .1).
+- Remove a contract; skip, ignore or record as known a failing test.
+- Edit any other crate, Tastemaker code, CI or a contracts page (fixes go in build-notes.md); `rm` with a glob; touch `main`.
 
 Decisions in force (DECISIONS.md, accepted 29 Nov): 21.1 the command line composes `query run` itself, as the released
 version did; 21.3 keep the surface the cli spec writes, as api.txt lists it, no new `idiomatic.arch/cli` version beyond

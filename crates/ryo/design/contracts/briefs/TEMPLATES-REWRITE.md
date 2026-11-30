@@ -57,3 +57,18 @@ blank lines around lists and fences, a language on every fence, consistent table
 `asymptote check --root . --groups docs,contracts`. Your crates must add no failure: vale (`checks/prose.py`), markdownlint,
 templates (`checks/templates.py --strict`) and every contract check. `markdownlint-cli2 --fix <file>` fixes the mechanical
 rules; fix the rest by hand.
+
+## ITEM NUMBERS (fixed)
+MD029 (ordered-list numbering) is off: `6. PROFILE`, `9. DONE WHEN:` and `10. DO NOT:` are fixed labels, written plainly as
+in templates/brief.md (restored). `markdownlint-cli2 --fix` no longer renumbers them; if a brief was renumbered by an earlier
+--fix, restore 9. and 10.
+
+## LONG LINES (decided)
+MD013 (120 characters) applies to briefs too: no exemption. Wrap long PROFILE label lines and DONE WHEN commands onto
+continuation lines indented deeper than the line they continue; check-workorders.py and profiling.py already join those.
+A shell command wraps with a trailing ` \` where it must stay one command when copied.
+
+## NEVER RUN --fix GLOBALLY
+A global `markdownlint-cli2 --fix` renumbered every brief and turned BUILD.md's tsv rows' tabs into spaces. Run `--fix` only
+on the files in your own scope, by name (`markdownlint-cli2 --fix <folder>/<crate>/spec.md`). Tab-separated rows live in
+```tsv fences (MD010 ignores them).

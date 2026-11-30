@@ -1,4 +1,5 @@
 # Adversarial review: languages/* (bead ryo-fmx3.1.13.23.4.72, 28 Nov)
+
 Reviewer: fresh, wrote nothing here. Read: COMMON.md, this sheet.md and api.txt in full, review.md, perf-gains.tsv,
 table/spike.md, and the listings this one names (outbound/language api.txt and its adversarial review, store api.txt,
 table api.txt, symbols api.txt, relations `Rows`, operators `Demand`, inbound/lint and edges/sdk `Languages`). Code at TIP
@@ -9,6 +10,7 @@ every `node_table::` call and `dyn Rows<` in `languages/*`, python `fixtures/wal
 `check_session/{linked,source}.rs`. Checks before: quotes 1,594/0, types 578/0, graph 21/0.
 
 ## Blocking
+
 **A1. The tree calls the nine make have no line, so "same calls, moved type" (sheet 5c, row 33) is false.** Of the 32
 `node_table::` functions the nine call at the tip, 14 are on neither `FileTree`/`FileTreeWriter` (store api.txt:88-112)
 nor `TreeRead`/`TreeWrite` (table api.txt:57-73): `syntax_error_count` (10 calls; the `completeness` answer of seven
@@ -56,6 +58,7 @@ nine import (`Expected` 68, `expected_rows` 41, `file`/`span`/`node`/`name`/`num
 ConfiguredFixture, Fixtures}` and a module line. Fix: section 6 marks the rows; Needs other sheets.
 
 ## Not blocking (applied)
+
 - N1. Stale: the SDK sheet is written (`ryo::linter::Languages = ryo_language::Languages`, sdk api.txt:93) and lint takes
   `languages: ryo_language::Languages` (lint api.txt:39), not `Vec<LanguageConnection>`. Section 5 and 8 corrected; the
   three linter benchmarks compile unchanged against that tuple struct.
@@ -78,6 +81,7 @@ ConfiguredFixture, Fixtures}` and a module line. Fix: section 6 marks the rows; 
   with decision 2.
 
 ## Performance (every live row touching languages/*, traced through the drafted interface)
+
 | Row | Path | Crossings | Verdict |
 |---|---|---|---|
 | 3 | plan `Demand` -> `FactSource::fill` -> `Fillers::<relation>` -> `FillItem::fill(.., &Demand, ..)` | per relation per file | survives (language ADV added `&Demand` to `FillItem::fill`); the body tests the demand once per fill, never per row; the collector hands undemanded columns empty |
@@ -94,6 +98,7 @@ Nothing in the drafted languages surface is built per cell; the per-cell paths (
 on concrete types, and must stay so (spike: `dyn` on `cell`/`at` would cost +0.28% fastapi, +0.67% dagster).
 
 ## Needs other sheets (not edited here)
+
 - outbound/store: `FileTree`/`FileTreeWriter` list A1's 14 calls as inherent, concrete methods (and `KindsPresent` if
   `kinds_present` stays public), and declare `FileTree: Send + Sync` (A2).
 - outbound/language (under review now: listed, not edited): re-export `ryo_symbols::FrozenDictionary`,
@@ -106,6 +111,7 @@ on concrete types, and must stay so (spike: `dyn` on `cell`/`at` would cost +0.2
 - ledger.tsv: the sheet column of the rows section 11 names (unchanged from the revision).
 
 ## Checks after the fixes
+
 check-quotes 1,609 quotes, 0 failures (15 new quotes in sheet.md, each matched against `git show`); check-types 578
 types, 0 defined twice, none named and defined nowhere; check-graph 21 sheets, 0 failures. The outbound/language sheet
 was not edited.

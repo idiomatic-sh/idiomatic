@@ -46,11 +46,13 @@ CRATE: crates/ryo/crates/<layer>/idiomatic-sh-ryo-<name>  (library ryo_<name>)
 
 1. CREATE THE CRATE
    `Cargo.toml` (exact dependencies and versions; features: only the test-only `fixtures` if listed) and the `src` tree:
+
    ```
    src/
    ├── lib.rs
    └── <concept>/{interface.rs, service.rs, types.rs}
    ```
+
 2. MOVE THE CODE (moves.tsv, N rows)
 
    | Source (rev:path:lines) | Destination | Change | What changes |

@@ -1,46 +1,106 @@
-# Build languages (nine crates)
+# Build languages
 
 BEAD: ryo-fmx3.1.13.23.5.20            WORKTREE: /workspaces/ryo-build/languages
-CRATE: crates/ryo/crates/languages/idiomatic-sh-ryo-<lang>      (package idiomatic-sh-ryo-<lang>, library ryo_<lang>), for <lang> in
-       python, typescript, rust, go, html, css, markdown, json, toml: nine crates, one landing, the same landing as outbound/language
+BRANCH: claude/ryo-tree-languages            PR BASE: claude/ryo-tree-corpus
+CRATE: crates/ryo/crates/languages/idiomatic-sh-ryo-<lang>  (library ryo_<lang>), for <lang> in python, typescript,
+   rust, go, html, css, markdown, json, toml: nine crates, one landing, the same landing as outbound/language
 
-C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts. E = /workspaces/ryo-poc-evidence/next. TREE = a checkout of
-HEAD. IMAGES = the images build/ports/images.sh builds from HEAD. TAG = the integrator's price-line-run.py tag (gate-nocopy.md
-G1 step 1).
+## 0. Beads
 
-## What you are building
+| Bead | What it tracks | State |
+|---|---|---|
+| ryo-fmx3.1.13.23.5.20 | this build (the BEAD line above) | open |
+| ryo-fmx3.1.13.23.4.171.22 | the spec this build follows (spec.md section 0) | open |
+| none yet | any follow-up found while building (one per item in build-notes.md) | none |
+
+## 1. Inputs
 
 One crate per language. Each recognises its files, parses them with its parser library, writes the tree, fills the
 catalog's facts, and reads its manifests. Each implements outbound/language's two use cases, `WalkUseCase` and
 `ProjectUseCase`, privately and once: build 139's third copy, `ParseContract`, is dropped. An edge (the command line,
 Tastemaker, a benchmark, the lint images) reaches a language only through `linked(I)` (python also
 `linked_with_settings(PythonParserSettings, I)`), which hands back a `ryo_language::LanguageConnection` and passes the
-measuring adapter `I: ryo_language::Instruments` on to `link!`. A language depends on `ryo_language` alone (never the SDK)
+measuring adapter `I: ryo_language::Instruments` on to `link!`. A language depends on `ryo_language` alone (never the
+   SDK)
 and composes its own parser, manifest readers and notes codec inside `linked`. What each language fills does not change:
 the same facts and rows as build 139.
 
-## Success: the crates pass when every row holds
+Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts. E =
+   /workspaces/ryo-poc-evidence/next.
+TREE = a checkout of HEAD. IMAGES = the images build/ports/images.sh builds from HEAD. TAG = the integrator's
+price-line-run.py tag (gate-nocopy.md G1 step 1). Revisions: tip = 2a207464c (build 139), main = f4ae3bd802, B133 =
+   f0219b3b3.
 
-Bar rule for every cell below (gate-outcome.md "The rule"; BUILD.md Success): `median(new) <= median(build 139) x (1 + NF)`,
-build 139 re-measured in the same quiet window, medians of three passes, NF from nf139; never a flat "+0.5%".
+| File | What it gives you |
+|---|---|
+| spec.md | what the crates are: contract, requirements, behaviour, decisions |
+| api.txt | the exact public interface: 53 public lines, all FACTORIES (python 19, rust 6, the other seven 4 each) |
+| moves.tsv | every file to move, from where, and how it changes (1,217 rows, all 10,761 tip files under crates/ryo/languages) |
+| tests.tsv | every test that must pass (385 rows) |
+| sheet.md | the evidence: 5 the drafted interface, 5t files and Tastemaker, 5v call sites of the author library's named answers and the kit call sites, 5w enum variants, 5L the move of `indent-region` and `mention`, 5r notes for other crates, 7 perf, 8 benchmarks, 9 checks, Profiling |
+| outbound/language/api.txt | the words a language writes |
+| ../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 
-| Criterion | Measure | Pass | Checked by | When |
+Your dependencies are the generated stubs (BUILD.md step 3):
+
+1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
+2. `STUB_LOCK=<scratch>/Cargo.lock python3 $C/checks/stub-workspace.py $C <out>`
+3. Make each crate its own workspace root (empty `[workspace]`), `idiomatic-sh-ryo-language` an absolute path into
+   `<out>`, build 139's lock beside it, resolved offline. Stubs have no `fixtures` feature.
+
+| Dependency kind | Crates |
+|---|---|
+| Ryo crates imported (1) | `idiomatic-sh-ryo-language` only, every word through its re-exports; the kit is `ryo_language::Instruments`; `RecordingInstruments`, `CountingAllocator`, `reports_every_point` come through `ryo_language`'s `fixtures` |
+| Dev | no dev-dependency on measure and none on ryo_table: a test fills a relation into the kit through `ryo_language::contract::Collect::fill(relation)` (a `&mut dyn TableFill`) and reads it back through `Collect::read` with `ryo_language`'s re-exports `TableRead`, `ColumnRead`, `RowNumber`, `ColumnNumber` (python's `indent_region` and rust's `mention` service tests, python's `walked_rows` and its fillers bench) |
+| Outside crates | each language's parser libraries at build 139's versions (its Cargo.toml at 2a207464c and build 139's lock), below; no SDK in any of them |
+
+| Language | Outside crates |
+|---|---|
+| python | num-bigint, strum, serde, serde_json, toml, pyproject-toml, pep508_rs, thiserror, postcard, ruff_python_parser, ruff_python_ast, ruff_text_size, unicode-properties |
+| typescript | serde, postcard, serde_json, globset, thiserror, jsonc-parser, yaml_serde, strum, oxc_{allocator, ast, ast_visit, syntax, parser, span, semantic, cfg, regular_expression} |
+| rust | thiserror, toml, serde, globset, rayon (its JobSchedulingPort, on the caller's pool), strum, cargo-platform, postcard, ra_ap_syntax, ra_ap_parser, unicode-ident, rustc-literal-escaper |
+| go | postcard, serde, strum, thiserror, tree-sitter, tree-sitter-go |
+| html | strum, swc_html_parser, swc_html_ast, swc_common, serde_json, swc_atoms |
+| css | strum, cssparser |
+| markdown | strum, pulldown-cmark |
+| json | strum, jsonc-parser, serde_json |
+| toml | strum, toml_parser, toml |
+
+Decisions in force (spec.md section 10; DECISIONS.md 22.1 to 22.5):
+
+| # | Decision |
+|---|---|
+| 1 | all nine on the one contract, `ParseContract` dropped, in the same landing as outbound/language |
+| 2 | `walk()` off the product surface; `fixtures::walk()` in every language |
+| 3 | the allocation test and the provider bench restored in all nine, plus python's and typescript's workloads |
+| 4 | `ryo_language` re-exports the words a language writes, so the nine import it alone |
+| 5 | the 96 comment-only files are deleted |
+
+## 2. Success criteria
+
+Bar rule for every bar cell (gate-outcome.md "The rule"; BUILD.md Success): `median(new) <= median(build 139) x (1 +
+   NF)`,
+build 139 re-measured in the same quiet window, medians of three passes, NF the noise floor measured on build 139; never
+   a
+flat "+0.5%".
+
+| ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
-| Compiles clean | `cargo check --all-targets --all-features` with `-D warnings`, each of the nine | no FAIL line, no warning | Builder | item 9 BUILDER |
-| Public interface | `cargo public-api --features fixtures` per crate against api.txt | `listing-diff.py ryo_<lang>` prints nothing for all nine (53 public lines together) | Builder | item 9 BUILDER |
-| Tests | tests.tsv, 385 rows | each language's rows pass, none ignored; the 2 Tastemaker rows pass at `tm check` | Builder (stub-free), Integrator | item 9 |
-| Checklist | REVIEW-CHECKLIST.md A1-N59 | every applicable line PASS (item 8) | Builder, Integrator | item 8 |
-| Same findings and parity | landing-gate.sh step 1 | findings identical to build 139 on the 12 workloads; Ruff 412/413 and 411/413 on dagster, Oxlint 2,644/2,687, Clippy 1,015/1,015, Tastemaker 294/294 (the parity suites: Ruff 12,770 cases, Oxlint 2,644, Clippy 1,015, unchanged) | Integrator | item 9 |
-| Frozen routes | each language's `tests/routes` | the frozen tables unchanged: no column or row a language fills changes | Builder | item 9 BUILDER |
-| G1 instructions, each language crate | Callgrind exclusive Ir of `ryo_<lang>` (gate-nocopy.md:13) | every CRATE ryo_<lang> line of at least 1% of the total within +0.2% of build 139 (a smaller crate is judged inside the total) on fastapi, dagster, hono, ripgrep, root | Integrator | item 9 |
-| G1 instructions, program total | total Ir | +0.2% or less on the same five | Integrator, gate | item 9 |
-| G3 allocator calls | Callgrind malloc calls (gate-nocopy.md:15) | one MALLOC line per project, delta +0.5% or less | Integrator | item 9 |
-| G4, G5 symbols | `nm` over `tm`, `vec`, `vec_ts`, `vec_rust` and the release `ryo` | 0 `profile_tools`, `RecordingInstruments`, `Crossings`, `CountingStore`, `CountingAllocator` symbols, five times | Integrator | item 9 |
-| Bar cells: Ruff (dagster, Django, pandas, fastapi), Oxlint (hono, vite), Clippy (ripgrep, clap): CPU one worker, peak one worker, ten-worker wall | gate-window.py, table below | each cell `<= b139 x (1 + NF)` | gate | gate |
-| Django instructions (perf row 39) | Callgrind total on Django | at build 139's or better (text now goes into the worker's dictionary) | gate | gate |
-| Landing-gate lines (per-file points) | the points each language enters (item 4 d) | +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff; typescript also on hono, rust also on ripgrep; go, html, css, markdown, json, toml: their provider bench at N and 4N no worse than build 139's | Integrator | item 9 |
-| Expected improvements | gate-outcome.md | none of their own. Perf row 3's +12% fastapi and +16 to +27% dagster stay open (ryo-fmx3.1.16.13, not a work-order item), so the Python CPU cells cannot reach the c63 figures (R60 0.86 / 4.63 / 6.14 / 9.65) | - | - |
-| The LEAK move (`indent-region` to python, `mention` to rust) | held by the cells, parity and G1 rows above | no cell of its own (leaks.md item 1) | Integrator | item 9 |
+| S1 | compiles clean, each of the nine | no FAIL line, no warning | the `RUSTFLAGS=-Dwarnings cargo check` loop of section 5 | Builder |
+| S2 | public interface | `listing-diff.py ryo_<lang>` prints nothing for all nine (53 public lines together) | the `cargo public-api --features fixtures` loop of section 5 | Builder |
+| S3 | tests | tests.tsv, 385 rows: each language's rows pass, none ignored; the 2 Tastemaker rows pass at `tm check` | `cargo test -p idiomatic-sh-ryo-$L --features fixtures` | Builder (stub-free), Integrator |
+| S4 | checklist | every applicable line of REVIEW-CHECKLIST.md A1-N59 PASS | section 4 | Builder, Integrator |
+| S5 | same findings and parity | findings identical to build 139 on the 12 workloads; Ruff 412/413 and 411/413 on dagster, Oxlint 2,644/2,687, Clippy 1,015/1,015, Tastemaker 294/294 (parity suites: Ruff 12,770 cases, Oxlint 2,644, Clippy 1,015, unchanged) | landing-gate.sh step 1 | Integrator |
+| S6 | frozen routes | each language's `tests/routes` tables unchanged: no column or row a language fills changes | `cargo test -p idiomatic-sh-ryo-$L --features fixtures` | Builder |
+| S7 | G1 instructions, each language crate | every CRATE ryo_<lang> line of at least 1% of the total within +0.2% of build 139 (a smaller crate is judged inside the total) on fastapi, dagster, hono, ripgrep, root (Callgrind exclusive Ir, gate-nocopy.md:13) | the `price-root-split.py` loop of section 5 | Integrator |
+| S8 | G1 program total | +0.2% or less on the same five | the same run | Integrator, gate |
+| S9 | G3 allocator calls | one MALLOC line per project, delta +0.5% or less (gate-nocopy.md:15) | the `price-malloc-calls.py` loop of section 5 | Integrator |
+| S10 | G4, G5 symbols | 0 `profile_tools`, `RecordingInstruments`, `Crossings`, `CountingStore`, `CountingAllocator` symbols in `tm`, `vec`, `vec_ts`, `vec_rust` and the release `ryo` | the `nm` loop of section 5 | Integrator |
+| S11 | bar cells: Ruff (dagster, Django, pandas, fastapi), Oxlint (hono, vite), Clippy (ripgrep, clap): CPU one worker, peak one worker, ten-worker wall | each cell `<= b139 x (1 + NF)` (table below) | gate-window.py, gate-compare.py | gate |
+| S12 | Django instructions (perf row 39) | Callgrind total on Django at build 139's or better (text now goes into the worker's dictionary) | the price line on Django | gate |
+| S13 | landing-gate lines (per-file points) | +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff; typescript also on hono, rust also on ripgrep; go, html, css, markdown, json, toml: their provider bench at N and 4N no worse than build 139's | section 3 item 6 | Integrator |
+| S14 | expected improvements | none of their own. Perf row 3's +12% fastapi and +16 to +27% dagster stay open (ryo-fmx3.1.16.13, not a work-order item), so the Python CPU cells cannot reach the c63 figures (R60 0.86 / 4.63 / 6.14 / 9.65) | n/a | n/a |
+| S15 | the move of `indent-region` to python and `mention` to rust | held by the cells, parity and G1 rows above; no cell of its own (leaks.md item 1) | S5, S7 | Integrator |
 
 Bar cells (gate-outcome.md:171-222; build 139 = nf139 median; NF = noise floor):
 
@@ -54,42 +114,15 @@ Bar cells (gate-outcome.md:171-222; build 139 = nf139 median; NF = noise floor):
 | vite (typescript) | 1.327 CPU-s / 0.49% | 97.6 MiB / 0.00% | 328.7 ms / 10.55% |
 | ripgrep (rust) | 0.394 CPU-s / 1.64% | 95.5 MiB / 0.00% | 117.7 ms / 8.84% |
 | clap (rust) | 0.462 CPU-s / 2.34% | 67.9 MiB / 0.00% | 129.2 ms / 16.36% |
+
 go, html, css, markdown, json and toml have no bar cell: their files run only in their provider benches.
 
-## Before you start
-
-- Read: api.txt (the interface you must produce, 53 public lines: python 19, rust 6, the other seven 4 each); sheet.md
-  sections 5 (the drafted interface), 5t (files and Tastemaker), 5v (call sites of the author library's named answers,
-  the kit call sites), 5w (enum variants), 5L (the LEAK move), 5r (review notes), 7 (perf), 8 (benchmarks), 9 (checks),
-  PROFILING; outbound/language's api.txt for the words you write; BUILD.md step 3.
-- Your dependencies are the generated stubs (BUILD.md step 3):
-  `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`, then
-  `STUB_LOCK=<scratch>/Cargo.lock python3 $C/checks/stub-workspace.py $C <out>`. Each crate is its own workspace root (empty
-  `[workspace]`), `idiomatic-sh-ryo-language` as an absolute path into `<out>`, build 139's lock beside it, resolved offline.
-- Ryo crates imported: `idiomatic-sh-ryo-language` only, every word through its re-exports (the kit is
-  `ryo_language::Instruments`; `RecordingInstruments`, `CountingAllocator`, `reports_every_point` come through
-  `ryo_language`'s `fixtures`). No dev-dependency on measure, and none on ryo_table: a test fills a relation into the kit
-  through `ryo_language::contract::Collect::fill(relation)` (a `&mut dyn TableFill`) and reads it back through
-  `Collect::read` with `ryo_language`'s re-exports `TableRead`, `ColumnRead`, `RowNumber`, `ColumnNumber` (python's
-  `indent_region` and rust's `mention` service tests, python's `walked_rows` and its fillers bench). Outside crates: each language's parser libraries at build
-  139's versions (its Cargo.toml at 2a207464c and build 139's lock):
-  | Language | Outside crates |
-  |---|---|
-  | python | num-bigint, strum, serde, serde_json, toml, pyproject-toml, pep508_rs, thiserror, postcard, ruff_python_parser, ruff_python_ast, ruff_text_size, unicode-properties |
-  | typescript | serde, postcard, serde_json, globset, thiserror, jsonc-parser, yaml_serde, strum, oxc_{allocator, ast, ast_visit, syntax, parser, span, semantic, cfg, regular_expression} |
-  | rust | thiserror, toml, serde, globset, rayon (its JobSchedulingPort, on the caller's pool), strum, cargo-platform, postcard, ra_ap_syntax, ra_ap_parser, unicode-ident, rustc-literal-escaper |
-  | go | postcard, serde, strum, thiserror, tree-sitter, tree-sitter-go |
-  | html | strum, swc_html_parser, swc_html_ast, swc_common, serde_json, swc_atoms |
-  | css | strum, cssparser |
-  | markdown | strum, pulldown-cmark |
-  | json | strum, jsonc-parser, serde_json |
-  | toml | strum, toml_parser, toml |
-  No SDK in any of them.
+## 3. Steps
 
 1. CREATE THE CRATES
    Cargo.toml, each of the nine (its moves.tsv row, rewritten):
    - `[package] name = "idiomatic-sh-ryo-<lang>"`, `[lib] name = "ryo_<lang>"`.
-   - `[dependencies]` idiomatic-sh-ryo-language and the outside crates above; python drops its unused optional
+   - `[dependencies]` idiomatic-sh-ryo-language and the outside crates of section 1; python drops its unused optional
      `ryo_relations` (Cargo.toml:35, :60 at 2a207464c).
    - `[dev-dependencies]` idiomatic-sh-ryo-language with `features = ["fixtures"]` (stubs have no `fixtures` feature, so
      leave it off against the stubs; bead .26 adds it), the crate itself with `fixtures`.
@@ -97,8 +130,9 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
    - `[[test]] name = "allocation"` restored; `[[bench]] name = "provider"`, `harness = false` (python and typescript
      build their performance workloads in the same target).
    - Each crate's `tastemaker.toml`: `contracts = ["ryo_language::*"]`.
-   The src tree, the same shape in all nine (every destination is in moves.tsv, one row per file):
-   ```
+   The tree, the same shape in all nine (every destination is in moves.tsv, one row per file):
+
+   ```text
    Cargo.toml, tastemaker.toml
    benchmarks/provider/bench.rs
    tests/allocation.rs, tests/growth.rs (the eight without python's harness), tests/points.rs, tests/numbered.rs,
@@ -120,12 +154,15 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
    src/settings.rs, settings/types.rs, settings/parser_settings.rs, settings/parser_settings/value.rs   (python only)
    src/fixtures.rs, src/fixtures/*.rs              behind `fixtures`
    ```
-   Every `<dir>.rs` beside its directory holds only `mod` lines, given on its moves.tsv row. No file named by its concept
+
+   Every `<dir>.rs` beside its directory holds only `mod` lines, given on its moves.tsv row. No file named by its
+      concept
    (R1) and none over 400 lines (R2), item 2.
 
 2. MOVE THE CODE (moves.tsv, 1,217 rows, covering all 10,761 tip files under crates/ryo/languages)
+
    Counts: 623 path-only, 288 signature, 124 rewritten, 19 restored-main, 15 restored-133, 148 left-behind = 1,217.
-   Revisions: tip = 2a207464c (build 139), main = f4ae3bd802, B133 = f0219b3b3.
+
    | Language | Rows | path-only | signature | rewritten | restored-main | restored-133 | left-behind |
    |---|---|---|---|---|---|---|---|
    | python | 405 | 171 | 89 | 44 | 2 | 7 | 92 |
@@ -141,62 +178,84 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
 
    The base move: `2a207464c crates/ryo/languages/<lang>/** -> crates/ryo/crates/languages/idiomatic-sh-ryo-<lang>/**`,
    path-only, except:
-   | What | Kind | What changes |
-   |---|---|---|
-   | Cargo.toml | rewritten | `ryo_language` alone among Ryo crates (item 1) |
-   | src/lib.rs | signature | `linked<I>(I) -> ryo_language::LanguageConnection` through `ryo_language::link!(name, walk: .., project: ..)` (no parse argument; the walk built once); `walk()`, `walk_with_settings()` leave the product surface |
-   | tastemaker.toml | signature | `contracts = ["ryo_language::*"]` |
-   | src/inbound/contracts/** -> src/inbound/use_cases/** (contract.rs -> use_case.rs): walk/contract.rs, walk/fillers.rs, project/contract.rs | signature | the use cases by their full paths |
-   | src/inbound/contracts/parse/contract.rs, parse.rs, python's parse/constants.rs | left-behind | `ParseContract` only wraps the walk (decision 22.1) |
-   | python src/inbound/contracts/parse/readers/** -> src/inbound/use_cases/walk/readers/** | path-only | the fills under the wrong word |
-   | every file that writes `&mut dyn Rows`, names NodeTable/NodeTableBuilder/node_table::, FileWords/facts::text/facts::fixed, an Option answer of the author library, or ParseUseCase/parse_engine | signature | the reason on its row (generic `Rows`, the tree's writer, the worker's `Dictionary`, the named answers of sheet 5v) |
-   | src/fixtures/contracts.rs (go, rust, python); python walking.rs, configuration.rs | signature | `fixtures::walk()` replaces `fixtures::contracts::parse()` |
-   | 96 comment-only files (python 61, typescript 17, rust 9, toml 7, go 1, json 1) | left-behind | decision 22.5; rust's 4 parse fixtures are inputs and stay (tests/fixtures/manifests/patched/{app,y}/src/lib.rs, tests/fixtures/suite/valid/{0000_empty,0024_const_item}.rs) |
-   | 27 module files that declared only husks | left-behind | nothing left to declare |
-   | main tests/allocation.rs (all nine), benchmarks/provider/bench.rs (eight; go's is re-pointed), typescript performance/{embedded, manifest_reading} | restored-main | restated on the walk (decision 22.3); python's tip fillers and manifest_reading benches built again |
-   | B133 syntax adapter tests whose subject still exists: python 7, typescript 2, rust 2 (with its 18 inline scenarios), go 1, toml 3 | restored-133 | restated on the walk's tree; 4 whose subject is gone are left behind |
-   | the LEAK move: python's `indent-region`, rust's `mention` (`named_declarations`, `Fillers::named`, the fill, its test, the frozen keys) | rewritten / path-only from outbound/language's paths | the two relations become the language's own, filled through its named relation, the same rows; `named` written in all nine |
-   Two rules apply to every row:
-   - R1: a file named by its concept, `P/N.rs`, moves to `P/N/service.rs` (a reader's to `walk/readers/N/composition.rs`, a
-     syntax adapter's traversal to `adapters/<library>/writer/service.rs`) and a new module file `P/N.rs` holds only `mod`
-     lines (given on its row). The moved text is unchanged except: each `super::` gains one `super::` per added level; each
+
+   | Source | Destination | Change | What changes |
+   |---|---|---|---|
+   | Cargo.toml | same | rewritten | `ryo_language` alone among Ryo crates (item 1) |
+   | src/lib.rs | same | signature | `linked<I>(I) -> ryo_language::LanguageConnection` through `ryo_language::link!(name, walk: .., project: ..)` (no parse argument; the walk built once); `walk()`, `walk_with_settings()` leave the product surface |
+   | tastemaker.toml | same | signature | `contracts = ["ryo_language::*"]` |
+   | src/inbound/contracts/** (walk/contract.rs, walk/fillers.rs, project/contract.rs) | src/inbound/use_cases/** (contract.rs -> use_case.rs) | signature | the use cases by their full paths |
+   | python src/inbound/contracts/parse/readers/** | src/inbound/use_cases/walk/readers/** | path-only | the fills under the wrong word |
+   | every file that writes `&mut dyn Rows`, names NodeTable/NodeTableBuilder/node_table::, FileWords/facts::text/facts::fixed, an Option answer of the author library, or ParseUseCase/parse_engine | as its row | signature | the reason on its row (generic `Rows`, the tree's writer, the worker's `Dictionary`, the named answers of sheet 5v) |
+   | src/fixtures/contracts.rs (go, rust, python); python walking.rs, configuration.rs | as its row | signature | `fixtures::walk()` replaces `fixtures::contracts::parse()` |
+   | main tests/allocation.rs (all nine), benchmarks/provider/bench.rs (eight; go's is re-pointed), typescript performance/{embedded, manifest_reading} | as its row | restored-main | restated on the walk (decision 22.3); python's tip fillers and manifest_reading benches built again |
+   | B133 syntax adapter tests whose subject still exists: python 7, typescript 2, rust 2 (with its 18 inline scenarios), go 1, toml 3 | as its row | restored-133 | restated on the walk's tree |
+   | python's `indent-region`, rust's `mention` (`named_declarations`, `Fillers::named`, the fill, its test, the frozen keys) | python `src/domain/indent_region/`, rust `src/domain/mention/` | rewritten / path-only from outbound/language's paths | the two relations become the language's own, filled through its named relation, the same rows; `named` written in all nine |
+
+   Left behind:
+
+   | File or range | Why |
+   |---|---|
+   | src/inbound/contracts/parse/contract.rs, parse.rs, python's parse/constants.rs | `ParseContract` only wraps the walk (decision 22.1) |
+   | 96 comment-only files (python 61, typescript 17, rust 9, toml 7, go 1, json 1) | decision 22.5; rust's 4 parse fixtures are inputs and stay (tests/fixtures/manifests/patched/{app,y}/src/lib.rs, tests/fixtures/suite/valid/{0000_empty,0024_const_item}.rs) |
+   | 27 module files that declared only husks | nothing left to declare |
+   | 4 B133 adapter tests whose subject is gone | no subject |
+   | the old-reader item tests whose code is gone | conformance holds the relations |
+
+   148 rows in all, each with its reason on its row. Two rules apply to every row:
+   - R1: a file named by its concept, `P/N.rs`, moves to `P/N/service.rs` (a reader's to
+     `walk/readers/N/composition.rs`, a
+     syntax adapter's traversal to `adapters/<library>/writer/service.rs`) and a new module file `P/N.rs` holds only
+        `mod`
+     lines (given on its row). The moved text is unchanged except: each `super::` gains one `super::` per added level;
+        each
      `pub(super)` item becomes `pub(in crate::<P as a module path>)`; every caller's `P::N::Item` becomes
      `P::N::service::Item` (or `..::composition::Item`). A module file that held code (python `settings.rs`,
      `walk/named.rs`, typescript `fields/numbered.rs`) moves its code the same way; each row says where.
-   - R2: a file over the 400-line rule (six files) is split by the line ranges on its two rows; each part keeps the `use`
-     lines its items name; an item one part names in the other becomes `pub(in crate::<the concept's module path>)` where
+   - R2: a file over the 400-line rule (six files) is split by the line ranges on its two rows; each part keeps the
+     `use`
+     lines its items name; an item one part names in the other becomes `pub(in crate::<the concept's module path>)`
+        where
      it was private (struct fields included); every caller's path follows the item.
-   LEFT BEHIND (148 rows): `ParseContract` and its module files; the 96 comment-only files; the 27 husk module files; the 4
-   B133 adapter tests whose subject is gone; the old-reader item tests whose code is gone; each with its reason on its row.
 
-3. MATCH THE PUBLIC INTERFACE (api.txt, 53 public lines, all FACTORIES; USE CASES none, PORTS none)
+3. MATCH THE INTERFACE (api.txt, 53 public lines, all FACTORIES; USE CASES none, PORTS none)
+
    | Crate | Lines | Public items |
    |---|---|---|
    | each of the nine | 4 (python and rust more) | `linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection`; behind `fixtures`: `mod fixtures`, `fixtures::expected() -> ryo_language::contract::Fixtures`, `fixtures::walk<I>(I) -> impl ..walk::interface::WalkUseCase` |
    | python | 19 | the four above; `linked_with_settings<I>(PythonParserSettings, I)`; `mod settings`, `settings::parser_settings`, `settings::parser_settings::value`, `PythonParserSettings`, `PythonParserSettings::new(PythonTargetVersion)`, `settings::types`, `enum PythonTargetVersion` (Py37 .. Py315, Latest); `fixtures::walk_with_settings<I>(PythonParserSettings, I)`; `mod fixtures::contracts` and `pep621`, `pip`, `pipenv`, `poetry`, `uv`, each `<I>(I) -> impl ..project::interface::ProjectUseCase` |
    | rust | 6 | the four above; `mod fixtures::contracts`, `fixtures::contracts::project<I>(I) -> impl ..ProjectUseCase` |
+
    Each language implements `WalkUseCase` and `ProjectUseCase` by their full paths, privately, with no default bodies to
    inherit; it implements `IdentifierTest`, `FillItem`, `KeyedFillItem`, `ManifestItem`, `declared::Manifest` and
-   `ExpectedRow` privately and calls the author library's services (`Builders`, `Decoded`, .., `Connection`) as api.txt's
-   comment lines list. NOT public: `walk()`, `walk_with_settings()` on the product surface; `PythonParserSettings::target_version`;
-   `Case`, `cases`, `grown_source`, `run`, `select`, `walk_words`, `walked`, `walked_keys`, `walked_rows`, `walked_structured`;
-   every line under NO LONGER PUBLIC (198 lines, each with its reason).
+   `ExpectedRow` privately and calls the author library's services (`Builders`, `Decoded`, .., `Connection`) as
+      api.txt's
+   comment lines list. Not public: `walk()`, `walk_with_settings()` on the product surface;
+      `PythonParserSettings::target_version`;
+   `Case`, `cases`, `grown_source`, `run`, `select`, `walk_words`, `walked`, `walked_keys`, `walked_rows`,
+      `walked_structured`;
+   every line under NO LONGER PUBLIC, each with its reason.
 
-4. DEPENDENCY INJECTION AND NO FLAGS
-   a) Constructors:
-   | Constructor / factory | What it is handed | Who calls it |
+4. WIRE ITS DEPENDENCIES
+
+   | Constructor | Takes | Composed by |
    |---|---|---|
    | `ryo_<lang>::linked<I: ryo_language::Instruments>(I)` (all nine) | the measuring adapter, passed to `link!`; inside, the language composes its `SyntaxPort` (its parser library, held in `WalkPorts`, one `dyn` call per file) | edges/sdk, edges/cli (all nine), the lint images, the linter benches, Tastemaker |
    | `ryo_python::linked_with_settings<I>(PythonParserSettings, I)` | the parser setting (the Ruff bench's Python version) and the adapter | the Ruff benchmark |
    | python, inside `linked` | `ProjectContract::new(adapters, notes, module_context)`: manifest readers, notes codec, module context | itself |
    | rust, inside `linked` | `ProjectContract::new(.., scheduler: Arc<dyn JobSchedulingPort>)`: its job scheduler on the caller's pool | itself |
    | `fixtures::walk<I>(I)`, python `walk_with_settings`, python `contracts::*<I>(I)`, rust `contracts::project<I>(I)` | the adapter (behind `fixtures`) | tests and provider benches |
-   `I` is generic, never `dyn`. No row-at-a-time indirect call: the 45 hand-written `&mut dyn Rows` lines become generic.
-   b) Never built or reached for inside a language: the SDK, the linter or the query engine; any Ryo crate but
-      `ryo_language`; a store, dictionary or tree other than the ones `ryo_language` lends per file; a clock, allocator
-      counter, tracing span or measuring adapter; a global or static.
-   c) No config flags. The only feature is the test-only `fixtures` (flags-audit F15 adds the nine to `test-only-features`).
-      No environment read, no mode or boolean argument that picks an algorithm, no `cfg` switch beyond `test` and `fixtures`.
+
+   `I` is generic, never `dyn`. No row-at-a-time indirect call: the 45 hand-written `&mut dyn Rows` lines become
+      generic.
+
+   Never built or reached for inside a language: the SDK, the linter or the query engine; any Ryo crate but
+   `ryo_language`; a store, dictionary or tree other than the ones `ryo_language` lends per file; a clock, allocator
+   counter, tracing span or measuring adapter; a global or static.
+
+   No flags. The only feature is the test-only `fixtures` (flags-audit F15 adds the nine to `test-only-features`). No
+   environment read, no mode or boolean argument that picks an algorithm, no `cfg` switch beyond `test` and `fixtures`.
+
    | Build 139 flag or switch | What replaces it |
    |---|---|
    | F11: `RYO_ROUTES_RECORD`, `RYO_ROUTES_CORPUS`, `RYO_ROUTES_CORPUS_NAME` read by the conformance kit's `routes_frozen` | `routes_frozen` verifies only; `ryo_language::contract::record_routes` and `routes_corpus_frozen` are called by the `tools/routes_record` binary (outbound/language's kit) |
@@ -204,47 +263,17 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
    | `ParseContract`, a second walk beside the walk | one walk, one project reader |
    | `walk()` on the product surface | `fixtures::walk()` behind `fixtures` |
    | python's `uses_project` answered `true` by the parse copy, `false` by the walk | the walk answers `true` (perf row 4) |
-   Kept as data, not switches: `PythonParserSettings` and `PythonTargetVersion` (the language's configuration handed to its
-   constructor, flags-audit section 6).
-   d) Measuring: the block below. Default compositions pass `InstrumentsOff`.
-   4. PROFILE (item 4 d)
-      TAKES INSTRUMENTS: `ryo_css::linked`, `ryo_go::linked`, `ryo_html::linked`, `ryo_json::linked`, `ryo_markdown::linked`,
-         `ryo_python::linked`, `ryo_rust::linked`, `ryo_toml::linked`, `ryo_typescript::linked`, each `I: ryo_language::Instruments`
-         (generic, never dyn); the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
-      POINTS: none of its own type (no `<Crate>Point`): each language enters `ryo_language::LanguagePoint` variants inside its
-         own walk and project reader (profiling-beads/17-languages.md:103-109); every other point is placed by ryo_language:
-         python `language.walk.syntax`, `language.walk.model` (per file), `language.project.manifest`, `language.project.context` (per run);
-         typescript `language.walk.recognize`, `language.walk.syntax` (per file);
-         rust `language.walk.syntax`, `language.walk.tree` (per file), `language.project.spread` (per run);
-         go `language.walk.syntax`, `language.walk.tree` (per file);
-         html, css, markdown, json, toml `language.walk.syntax` (per file)
-      NOT MEASURED AT A POINT: per element or row, measured out of process by crate:
-         all nine: each tree element written inside the syntax adapter: none: per-element
-         all nine: one `Fillers::<relation>` row written: none: per-row
-         all nine: recognising a path (`recognizes`): none: per-element
-         python: one file's note decoded: none: per-element
-         rust: one project job: none: per-element
-      SWAPPABLE PARTS: all nine: the parser library (syntax port), built in `linked` and held in `WalkPorts` (one `dyn` call per file);
-         python: module context, manifest readers, notes codec, through `ProjectContract::new(adapters, notes, module_context)` inside `linked`;
-         rust: the job scheduler, through `ProjectContract::new(.., scheduler: Arc<dyn JobSchedulingPort>)` inside `linked` (scheduler decision 16.5)
-      OWNS: P34 rows in and out (the elements written at the walk points), P36 growth (the provider benches)
-      BENCH: benchmarks/provider/bench.rs (`[[bench]] name = "provider"`, divan, harness = false) through the public `linked` and
-         `fixtures` with `InstrumentsOff::new()`: `provider` (all nine): walk, fill per relation, project; python `fillers`
-         registered; each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
-      LANDING GATE:
-         python `language.walk.syntax`, `language.walk.model` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
-         typescript `language.walk.recognize`, `language.walk.syntax` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff (no typescript there: also on hono, `vec_ts`).
-         rust `language.walk.syntax`, `language.walk.tree` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff (no rust there: also on ripgrep, `vec_rust`).
-         go, html, css, markdown, json, toml `language.walk.syntax`, go `language.walk.tree` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff (their own files run only in their provider benches: the bench at N and 4N no worse than build 139's).
-      MAY IMPORT: language (ryo_language) only; the kit is `ryo_language::Instruments`, and `RecordingInstruments`, `CountingAllocator` are its re-exports
-      DONE WHEN: (INTEGRATOR, bead .26, once benchmarks (.25) has joined; repeated in item 9)
-      for L in css go html json markdown python rust toml typescript; do cargo bench -p idiomatic-sh-ryo-$L --bench provider -- --sample-count 3 || echo "FAIL $L"; done   prints the three growth measures for each bench and no FAIL line
-      for L in css go html json markdown python rust toml typescript; do benchmark-collector profile crate:ryo_$L --by-crate --observers all --out /tmp/ryo_$L-profile || echo "FAIL $L"; done   writes /tmp/ryo_<L>-profile/by-crate.json for each of the nine and prints no FAIL line
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static languages && for L in css go html json markdown python rust toml typescript; do python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_$L-profile --crate ryo_$L; done   prints nothing
+
+   Kept as data, not switches: `PythonParserSettings` and `PythonTargetVersion` (the language's configuration handed to
+      its
+   constructor, flags-audit section 6). Measuring: item 6. Default compositions pass `InstrumentsOff`.
 
 5. WRITE THE TESTS (tests.tsv, 385 rows: 269 carried, 65 restated, 51 new)
-   Every real `#[test]` at the tip is carried (the sheet's 500 counted 208 `#[test]` lines in rust's source fixtures, text
-   the rust language reads, not tests). Per language carried / restated / new:
+
+   Every real `#[test]` at the tip is carried (the sheet's 500 counted 208 `#[test]` lines in rust's source fixtures,
+      text
+   the rust language reads, not tests).
+
    | Language | Carried | Restated | New | What the carried rows are |
    |---|---|---|---|---|
    | python | 74 | 25 | 6 | conformance (53 fixtures), routes, domain 40, manifests 7, manifest readers (pep621, pip, pipenv, poetry, uv), notes, module context, brace/format grammars, configuration, Ruff and ryoql-fragment case suites |
@@ -257,17 +286,21 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
    | json | 9 | 6 | 5 | conformance (11), routes, domain 4, syntax adapter 2, project |
    | toml | 8 | 5 | 5 | conformance (11), routes, domain 4, syntax adapter, project |
    | Tastemaker | 0 | 0 | 2 | `tastemaker: idiomatic.ryo/language (one way in)`, `tastemaker: language-dependencies` |
+
    New, by name:
-   | Proves | Tests (per language file) |
-   |---|---|
-   | the walk contract | `walk_contract_cases` (walk/fixtures/contract.rs), all nine |
-   | the project contract | `project_contract_cases` (project/fixtures/contract.rs): python, typescript, rust, go |
-   | no per-row crossing (N23) | `a_fill_crosses_once_per_column_and_never_per_row` (tests/allocation.rs), all nine |
-   | steady-state fill (N22) | `a_second_files_fill_allocates_no_column` (tests/allocation.rs, N and 4N files), all nine |
-   | growth | `growth_harness_holds` (tests/growth.rs): the eight that lack python's harness |
-   | points (N42) | `<lang>_enters_every_point` (tests/points.rs, `RecordingInstruments::new()`), all nine |
-   | python uses the project (perf row 4) | `python_walk_answers_uses_project` (walk/use_case_test.rs) |
+
+   | Test | Proves | carried / restated / new |
+   |---|---|---|
+   | `walk_contract_cases` (walk/fixtures/contract.rs), all nine | the walk contract | new |
+   | `project_contract_cases` (project/fixtures/contract.rs): python, typescript, rust, go | the project contract | new |
+   | `a_fill_crosses_once_per_column_and_never_per_row` (tests/allocation.rs), all nine | no per-row crossing (N23) | new |
+   | `a_second_files_fill_allocates_no_column` (tests/allocation.rs, N and 4N files), all nine | steady-state fill (N22) | new |
+   | `growth_harness_holds` (tests/growth.rs): the eight that lack python's harness | growth | new |
+   | `<lang>_enters_every_point` (tests/points.rs, `RecordingInstruments::new()`), all nine | points (N42) | new |
+   | `python_walk_answers_uses_project` (walk/use_case_test.rs) | python uses the project (perf row 4) | new |
+
    Restated, by name:
+
    | Language | Tests |
    |---|---|
    | all nine | `allocation (allocations_of_linked)` (tests/allocation.rs, restored from main); the numbered visit (tests/numbered.rs: `main`, python `a_python_file_is_lent_numbered`, toml `a_toml_file_is_lent_numbered`) |
@@ -275,11 +308,71 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
    | html, json, markdown, toml, go, typescript, rust, python | the B133 syntax adapter `succeeds` rows (swc_html_parser, jsonc_parser, pulldown_cmark walk_test, toml_parser adapter_test and walk_test, tree_sitter_go, oxc_parser, ra_ap_syntax, ruff_python_parser and its annotation, declaration, future (+ `uninitialized_locals_have_no_outer_use`), lexical, options, scopes services); rust, toml, typescript `fake_test` `succeeds` |
    | python | `indent_region: region columns preserve identities and byte coordinates`; key_facts, shape_facts, model names `succeeds`; manifests analyzed_source, project_namespace_membership `succeeds`, `each_import_of_a_module_of_the_repository_is_a_row_to_its_file`; `a_file_read_alone_has_the_rows_it_has_in_the_whole_request`; `the_python_files_are_examined_when_a_relation_of_the_links_is_asked_for`; walk `succeeds`, `refuses`, and the groups `absent`, `fixed`, `growth`, `keys` (`use_case_test/<group>/test.rs`) |
    | rust | `mention: a_row_is_5_numbers_in_column_order` |
+
    The `indent_region` and `mention` cases fill through `Collect::fill` and compare each cell read back through
    `Collect::read` (`TableRead::cell`) with the rows of the relation's `expected.rs`; no cell array held.
 
-6. HOLD THE PERFORMANCE
-   | Perf gain it carries | Where it lives | What in the interface it depends on |
+6. PROFILE
+   TAKES INSTRUMENTS: `ryo_css::linked`, `ryo_go::linked`, `ryo_html::linked`, `ryo_json::linked`,
+      `ryo_markdown::linked`,
+      `ryo_python::linked`, `ryo_rust::linked`, `ryo_toml::linked`, `ryo_typescript::linked`, each `I:
+         ryo_language::Instruments`
+      (generic, never dyn); the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate
+         images)
+   POINTS: none of its own type (no `<Crate>Point`): each language enters `ryo_language::LanguagePoint` variants inside
+      its
+      own walk and project reader (profiling-beads/17-languages.md:103-109); every other point is placed by
+         ryo_language:
+      python `language.walk.syntax`, `language.walk.model` (per file), `language.project.manifest`,
+         `language.project.context` (per run);
+      typescript `language.walk.recognize`, `language.walk.syntax` (per file);
+      rust `language.walk.syntax`, `language.walk.tree` (per file), `language.project.spread` (per run);
+      go `language.walk.syntax`, `language.walk.tree` (per file);
+      html, css, markdown, json, toml `language.walk.syntax` (per file)
+   NOT MEASURED AT A POINT: per element or row, measured out of process by crate:
+      all nine: each tree element written inside the syntax adapter: none: per-element
+      all nine: one `Fillers::<relation>` row written: none: per-row
+      all nine: recognising a path (`recognizes`): none: per-element
+      python: one file's note decoded: none: per-element
+      rust: one project job: none: per-element
+   SWAPPABLE PARTS: all nine: the parser library (syntax port), built in `linked` and held in `WalkPorts` (one `dyn`
+      call per file);
+      python: module context, manifest readers, notes codec, through `ProjectContract::new(adapters, notes,
+         module_context)` inside `linked`;
+      rust: the job scheduler, through `ProjectContract::new(.., scheduler: Arc<dyn JobSchedulingPort>)` inside `linked`
+         (scheduler decision 16.5)
+   OWNS: P34 rows in and out (the elements written at the walk points), P36 growth (the provider benches)
+   BENCH: benchmarks/provider/bench.rs (`[[bench]] name = "provider"`, divan, harness = false) through the public
+      `linked` and
+      `fixtures` with `InstrumentsOff::new()`: `provider` (all nine): walk, fill per relation, project; python `fillers`
+      registered; each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE:
+      python `language.walk.syntax`, `language.walk.model` (per file): +0.2% instructions or less against build 139 on
+         fastapi and dagster, with InstrumentsOff.
+      typescript `language.walk.recognize`, `language.walk.syntax` (per file): +0.2% instructions or less against build
+         139 on fastapi and dagster, with InstrumentsOff (no typescript there: also on hono, `vec_ts`).
+      rust `language.walk.syntax`, `language.walk.tree` (per file): +0.2% instructions or less against build 139 on
+         fastapi and dagster, with InstrumentsOff (no rust there: also on ripgrep, `vec_rust`).
+      go, html, css, markdown, json, toml `language.walk.syntax`, go `language.walk.tree` (per file): +0.2% instructions
+         or less against build 139 on fastapi and dagster, with InstrumentsOff (their own files run only in their
+         provider benches: the bench at N and 4N no worse than build 139's).
+   MAY IMPORT: language (ryo_language) only; the kit is `ryo_language::Instruments`, and `RecordingInstruments`,
+      `CountingAllocator` are its re-exports
+   DONE WHEN: (INTEGRATOR, bead .26, once benchmarks (.25) has joined; repeated in item 9)
+      for L in css go html json markdown python rust toml typescript; do cargo bench -p idiomatic-sh-ryo-$L --bench
+         provider -- --sample-count 3 || echo "FAIL $L"; done   prints the three growth measures for each bench and no
+         FAIL line
+      for L in css go html json markdown python rust toml typescript; do benchmark-collector profile crate:ryo_$L
+         --by-crate --observers all --out /tmp/ryo_$L-profile || echo "FAIL $L"; done   writes
+         /tmp/ryo_<L>-profile/by-crate.json for each of the nine and prints no FAIL line
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static languages && for
+         L in css go html json markdown python rust toml typescript; do python3
+         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_$L-profile
+         --crate ryo_$L; done   prints nothing
+
+7. HOLD THE PERFORMANCE
+
+   | Perf gain | Where | Depends on |
    |---|---|---|
    | row 3: python fills read `Demand` (the I001 cost; open ryo-fmx3.1.16.13) | python's fills | `FactSource::fill(.., &Demand, ..)`, `FillItem::fill(.., &Demand, ..)` (outbound/language); tested once per fill, never per row |
    | row 4: the project environment only for a language that uses it | python's walk answers `uses_project` `true` | the walk's metadata |
@@ -290,11 +383,15 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
    | row 33: child ids placed by parent; one-pass walker | python `adapters/ruff_python_parser/writer/service.rs` through `FileTreeWriter`'s inherent calls (`set_syntax_acceptance`, `diagnose_with_metadata`, `embed`), never `dyn` | the tree's writer |
    | row 39: native reads as columns; texts to symbol ids (one `Dictionary`) | fills write whole columns into the worker's dictionary | Django instructions at build 139's or better |
    | row 45: 21 rules as per-candidate checks | rule text in python/benchmarks/linters/ruff/rules/ | untouched |
-   Mechanisms not to change (mechanisms.md): M10 (the language facts a load needs), M13 (a language's words and the run's,
+
+   Mechanisms not to change (mechanisms.md): M10 (the language facts a load needs), M13 (a language's words and the
+      run's,
    REVERT), M42 (the per-file walk, RELOCATE), M43 (the tree's home, RELOCATE). Columns and rows stay as at the tip; the
    frozen routes prove it.
+
    How each Success perf criterion is measured (all Integrator):
-   | Criterion | Command (item 9) | Workload |
+
+   | Criterion | Command (section 5) | Workload |
    |---|---|---|
    | findings and parity | `bash $E/build/ports/landing/landing-gate.sh HEAD $TREE $IMAGES` (step 1) | 12 workloads, Ruff, Oxlint, Clippy, Tastemaker |
    | G1 per language crate | the `price-root-split.py` loop with `PRICE_BY_CRATE=1` | fastapi dagster hono ripgrep root |
@@ -303,190 +400,235 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
    | CPU, peak, ten-worker wall | the gate's gate-window.py and gate-compare.py (gate-outcome.md:71-78) | the eight benches |
    | growth, landing gate for the six without a bench workload | `cargo bench ... --bench provider -- --sample-count 3` | each provider bench at N and 4N |
 
-6b. THE BENCHMARKS THAT PROVE IT
-   | Benchmark | What it proves for these crates | Command | Pass | Builder or Integrator |
-   |---|---|---|---|---|
-   | each language's provider bench (`benchmarks/provider/bench.rs`, restored in eight, go's re-pointed; python `fillers`, `manifest_reading`; typescript `embedded`, `manifest_reading`) | parse, walk, fill, project cost per language; linear growth | `for L in ..; do cargo bench -p idiomatic-sh-ryo-$L --bench provider --no-run; done`, then `-- --sample-count 3` | builds; prints the three growth measures per bench, no FAIL line | Builder compiles (`cargo check --all-targets`), Integrator runs |
-   | Ruff (python/benchmarks/linters/ruff), Oxlint (typescript/..), Clippy (rust/..) parity | every rule gives the same answers: what each language fills is unchanged | landing-gate.sh step 1; `python3 $E/build/one-engine/scripts/three-scores.py` | Ruff 412/413 and 411/413 on dagster, Oxlint 2,644/2,687, Clippy 1,015/1,015, Tastemaker 294/294 | Integrator, gate |
-   | 12-workload findings (short-check.sh) | findings identical to build 139 | landing-gate.sh step 1; `bash $E/build/ports/short-check.sh HEAD --images $IMAGES` | exits 0, every step PASS | Integrator per layer, gate |
-   | bar-table window (gate-window.py over the lint images) | CPU, peak, ten-worker wall of the Ruff, Oxlint, Clippy benches | `bash -c "$W python3 -IB $E/build/tm-int/scripts/gate-window.py gate<rev> b139=$R new=<images>@<rev>"`, then `python3 -IB $E/build/tm-int/scripts/gate-compare.py gate<rev>` | exit 0: no cell FAILs | gate |
-   | price-line instructions by crate | G1 per language crate, the landing-gate lines | the `price-root-split.py` loop of item 9 | no BREACH line | Integrator |
-   | price-malloc-calls | G3 | the `price-malloc-calls.py` loop of item 9 | no BREACH line | Integrator |
-   | allocation tests | per-column crossing, steady-state fill, `allocations_of_linked` | `for L in ..; do cargo test -p idiomatic-sh-ryo-$L --test allocation; done` | no FAIL line | Integrator |
-   | conformance and frozen routes | the rows each language produces equal the hand-written fixtures and the frozen tables | `cargo test -p idiomatic-sh-ryo-$L --features fixtures` | passes | Builder (stub-free), Integrator |
-   | Tastemaker replay image (`tm --tm-batch`) | the Tastemaker workload links all nine through the new SDK | the gate window | at build 139 within its floor (floor measured first) | gate |
+   The benchmarks that prove it:
 
-7. TASTEMAKER ENTRIES
-   - `idiomatic.ryo/language@0.5.0` per crate (`crates/languages/idiomatic-sh-ryo-{lang}`): its walk and project use cases.
-   - `crate-<lang>` and `nu-hex-<lang>` for each of the nine (tm-entries.md, the languages block).
-   - `internal-package-allowlist` over `crates/languages/*/Cargo.toml`: `allowed-packages = ["idiomatic-sh-ryo-language"]` (V89).
-   - `idiomatic.ryo/provider-imports` allowing `ryo_language::*` (V90).
-   - `collection-members` with `ryo_language::FillItem` (relations, links) and `ManifestItem` (manifests) (V91).
-   - `item-contract`, `item-fixtures`, `absence-cites-the-standard` (re-pointed to `crates/languages/`).
-   - Each crate's own `tastemaker.toml`: `no-library-types-at-boundary` with `contracts = ["ryo_language::*"]`;
-     `source-import-allowlist` and `client-at-adapter` unchanged.
-   - `language-depends-on-ryo-only` 0.3.0; `test-only-features` gains the nine `fixtures` (F15); `no-language-names` re-pointed.
-
-8. CHECKLIST: verify every line before you say done
-   "outputs" = the `profiling.py outputs` loop of item 9 prints nothing for the line's measure, all nine libs (Integrator).
-   Lines marked n/a: profiling.md section 3 gives `n` for the nine (L9).
-   | # | Check | How you verify it for these crates | Who |
+   | Benchmark | Proves | Command | Who |
    |---|---|---|---|
-   | A1 | api.txt has USE CASES, PORTS, FACTORIES, NO LONGER PUBLIC | USE CASES none, PORTS none, FACTORIES, NO LONGER PUBLIC | Builder |
-   | A2 | use cases are traits named like their directory; nothing else public but reachable types | no use case of its own; implements outbound/language's two privately | Builder |
-   | A3 | each port declared by the crate that uses it | needs no port | Builder |
-   | A4 | everything an implementer needs is public | the stubs build the fixtures and benches | Builder |
-   | A5 | everything else private, reasons listed | api.txt NO LONGER PUBLIC | Builder |
-   | A6 | one factory per adapter, only edges call them | `linked` per crate; python's `linked_with_settings` builds the same connection with the Ruff bench's setting | Integrator |
-   | A7 | public API equals api.txt line for line | the `cargo public-api` + `listing-diff.py ryo_$L` loop prints nothing | Builder |
-   | B1 | no public `Option` | `python3 $C/checks/check-plain.py` prints nothing for languages | Builder |
-   | B2 | no bare primitives in public signatures | check-plain.py; fixtures named (sheet 5v kit call sites) | Builder |
-   | B3 | one definition per concept | `python3 $C/checks/check-types.py` | Builder |
-   | B4 | every enum lists variants, every struct fields | compiles against api.txt; sheet 5w | Builder |
-   | B5 | no layout word in a signature | only `LanguageConnection` and python's settings | Builder |
-   | C1 | long-lived dependencies through `new` | the adapter through `linked`; each language composes its own adapters there | Builder |
-   | C2 | no store type in a method | `python3 $C/checks/check-di.py` prints nothing | Builder |
-   | C3 | methods take only what they act on | factories only | Builder |
-   | C4 | injected types generic; env trait past three deps | `I` generic | Builder |
-   | C5 | `dyn` only once per call or file | one `dyn` per file (syntax port); none per row once `Rows` is generic | Builder |
-   | C6 | only edges name concrete implementations | `linked` called by edges, benchmarks and Tastemaker only | Integrator (`tm check`) |
-   | C7 | a fixture implements each port in a few lines; a fake drives a test | the syntax fakes (`fake_test`), the walk and project contracts | Builder |
-   | D1 | spec matches namespace | Ryo `language` spec 0.5.0 per crate | Integrator (`tm check`) |
-   | D2 | every file a concept dir plus primitive name | `python3 $C/checks/check-files.py $C` prints nothing; R1 | Builder |
-   | D3 | behaviour one trait in interface.rs, impl in service.rs, no I/O in domain | domain concepts as `<concept>/service.rs`; I/O in adapters | Builder |
-   | D4 | no file over the length rule, no catch-all names | R2 splits the six files over 400 lines | Integrator (`tm check`) |
-   | D5 | imports only what directions allow | `python3 $C/checks/check-graph.py`; IMPORTS `language` = MAY IMPORT | Builder |
-   | E1 | no open tm-violations row | V89, V90, V91, V92 FIXED | Builder |
-   | E2 | crate and spec entries exist at the new path | item 7 entries; `tm check` | Integrator |
-   | E3 | rules hard-coding old paths have new versions | `no-language-names`, the language spec 0.5.0, `language-depends-on-ryo-only` 0.3.0 | Builder |
-   | E4 | new rules relied on are drafted | tm-entries.md languages block and section 10 | Builder |
-   | F1 | every live gain names a listing item | item 6 table (rows 3, 4, 5, 12, 24, 31, 33, 39, 44, 45) | Builder |
-   | F2 | hot data stays in the store | columns cross whole | Builder |
-   | F3 | allocation tests where hot data is touched | allocation, steady fill, per-column crossing in all nine | Integrator |
-   | F4 | PERF names cells, bar rule, G1, improvements | Success tables ("none of their own") | Builder |
-   | G1 | benchmarks reaching the crates still build | the `cargo bench ... --bench provider --no-run` loop; the Ruff bench's settings paths (sheet 5r item 1) | Integrator |
-   | G2 | stderr keys and events the gate reads still produced | none are the languages' (sheet 8 G2 line) | Integrator |
-   | H1 | "Owns" is one thing | one language per crate | Builder |
-   | H2 | each lever changeable inside one crate | row 3's fix, rows 31, 33, 44's python halves, row 45 | Builder |
-   | I1 | no open choice; DONE WHEN lines are commands | `python3 $C/checks/check-workorders.py $C` prints nothing for languages | Builder |
-   | I2 | moves.tsv covers every file | `python3 $C/checks/coverage.py` 0 failures (all 10,761 tip files) | Builder |
-   | I3 | tests.tsv carries every old test or says why | item 5 | Builder |
-   | I4 | DONE WHEN commands run as written, results stated | item 9; `$C`, `$E`, `$TREE`, `$IMAGES`, `$TAG` defined at the top | Builder |
-   | I5 | contracts compile together | stub workspace `cargo check` 0 errors 0 warnings | Builder |
-   | J1 | quoted signatures match the code | `python3 $C/checks/check-quotes.py` | Builder |
-   | J2 | no trait without a fate | `python3 $C/checks/check-ledger.py` | Builder |
-   | J3 | summary matches listing | summary.md against api.txt | Builder |
-   | K1 | dataflow.dot nodes match listing | each language's `linked` and fixtures factories | Builder |
-   | K2 | dataflow.py passes | `python3 $C/checks/dataflow.py` 0 failures | Builder |
-   | K3 | composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace with `-D warnings` | Builder |
-   | L1 | no language concept outside languages/ | `python3 $C/checks/leaks.py` 0 leaks (a language crate may name its language) | Builder |
-   | L2 | no linter or benchmark rule concept | leaks.py; `indent-region`, `mention` moved whole into python and rust | Builder |
-   | L3 | engine names no hard-coded relation or word | the LEAK grep of item 9 | Integrator |
-   | L4 | benchmark packs only under `languages/*/benchmarks/` | leaks.py, check-graph.py | Builder |
-   | M1 | a semantic family can be added without changing the contract | a new fact is a catalog relation and a fill item | Builder |
-   | M2 | no relation assumed filled by the parser | fills may use any library (typescript's `oxc_semantic`) | Builder |
-   | M3 | repository-wide answers reach rules | the project readers answer repository-wide | Builder |
-   | M4 | a whole-program phase could be added first | `resolve` runs before the files | Builder |
-   | M5 | nothing semantic folded or dropped | python's name resolution stays its fill | Builder |
-   | N1 | wall time P1 | outputs `P1-wall`; ten-worker wall cells | Integrator |
-   | N2 | CPU time P2 | outputs `P2-cpu`; CPU cells | Integrator |
-   | N3 | phase clocks P3 | n/a: produces no phase clock | - |
-   | N4 | start-up P4 | n/a: start-up is sdk, cli, images | - |
-   | N5 | warm and one edit P5 | n/a: owns none | - |
-   | N6 | CPU samples P6 | outputs `P6-samples`, the nine libs | Integrator |
-   | N7 | off-CPU P7 | outputs: `off_cpu_ns` at the walk points | Integrator |
-   | N8 | call time P8 | outputs: clock rows | Integrator |
-   | N9 | latency P9 | outputs: p50/p90/p99/max | Integrator |
-   | N10 | thread utilisation P11 | n/a: runs no workers of its own | - |
-   | N11 | start-up by crate P12 | outputs `P12-startup-ir` (zero-file run profile) | Integrator |
-   | N12 | instructions P13, G1, `PRICE_BY_CRATE=1` command | the price-root-split.py loop of item 9 | Integrator |
-   | N13 | inclusive instructions P14 | outputs `P14-inclusive` | Integrator |
-   | N14 | cache misses P15 | outputs `P15-cache-misses` | Integrator |
-   | N15 | branch misses P16 | outputs `P16-branch-misses` | Integrator |
-   | N16 | hardware counters P17 | outputs (`unsupported` on this host) | Integrator |
-   | N17 | peak RSS P18 | outputs `P18-peak-rss` | Integrator |
-   | N18 | peak heap P19 | outputs `P19-peak-heap`; peak cells | Integrator |
-   | N19 | heap at peak P20 | outputs `P20-heap-at-peak` | Integrator |
-   | N20 | allocator calls P21, G3 | outputs `P21-alloc-calls`; price-malloc-calls.py loop | Integrator |
-   | N21 | allocated bytes P22 | outputs `P22-alloc-bytes` | Integrator |
-   | N22 | allocations independent of N | `a_second_files_fill_allocates_no_column` (N and 4N files), all nine | Integrator |
-   | N23 | cell crossings P24 | `a_fill_crosses_once_per_column_and_never_per_row`, all nine | Integrator |
-   | N24 | retained bytes P25 | n/a: execute's | - |
-   | N25 | page faults P26 | outputs | Integrator |
-   | N26 | context switches P27 | outputs | Integrator |
-   | N27 | CPU migrations P28 | outputs | Integrator |
-   | N28 | syscalls by crate P29 | outputs `P29-syscalls` | Integrator |
-   | N29 | file bytes P30 | outputs `P30-io-bytes` (manifest reads) | Integrator |
-   | N30 | kept-store size P31 | n/a: the cache's | - |
-   | N31 | session counters P32 | n/a: feeds none | - |
-   | N32 | node counters P33 | n/a: counts no node runs | - |
-   | N33 | rows in and out P34 | outputs: elements written at the walk points (OWNS) | Integrator |
-   | N34 | outcomes P35 | the walk's and fill's answers are counted by ryo_language for all nine | Integrator |
-   | N35 | growth P36 | provider benches print the three growth measures at N and 4N | Integrator |
-   | N36 | micro-bench P37 | `provider` per crate: walk, fill per relation, project; python `fillers` | Builder (compiles), Integrator |
-   | N37 | per-rule compile times P38 | n/a: compiles no rules | - |
-   | N38 | binary size by crate P39 | outputs `P39-binary-bytes` | Integrator |
-   | N39 | compile time by crate P40 | outputs `P40-compile-s` | Integrator |
-   | N40 | tool: clock | outputs: clock rows at the walk points; none with `InstrumentsOff` | Integrator |
-   | N41 | tool: allocations | outputs: allocations rows | Integrator |
-   | N42 | tool: counts; `<lang>_enters_every_point` | tests/points.rs passes, all nine | Integrator |
-   | N43 | tool: trace | outputs: spans | Integrator |
-   | N44 | tool: instructions | outputs | Integrator |
-   | N45 | tool: samples | outputs: point markers | Integrator |
-   | N46 | tool: heap | outputs: heap rows | Integrator |
-   | N47 | tool: hardware | outputs (or `unsupported`) | Integrator |
-   | N48 | run counters read through the adapter only | n/a: reads none | - |
-   | N49 | every crossed constructor takes `I: Instruments` | every `linked` takes `I: ryo_language::Instruments` | Builder |
-   | N50 | typed points | no point type of its own; the `LanguagePoint` variants it enters named on the POINTS line | Builder |
-   | N51 | no point in a per-element loop | NOT MEASURED AT A POINT lines | Builder |
-   | N52 | every part worth swapping is injected | SWAPPABLE PARTS lines | Builder |
-   | N53 | no engine crate names a real tool or times itself | no ryo_profile in any Cargo.toml; the `cargo tree` loop of item 9 | Integrator |
-   | N54 | zero cost off: product and gate pass `InstrumentsOff` | the `nm` loop (G4, G5) of item 9 | Integrator |
-   | N55 | per-step points have landing-gate lines | LANDING GATE lines, each per-file point | Builder |
-   | N56 | PROFILE item complete | `python3 $C/checks/profiling.py static languages` prints nothing | Builder |
-   | N57 | IMPORTS names measure (a language: `language`) | sheet IMPORTS `language` = MAY IMPORT | Builder |
-   | N58 | no withdrawn profiling design | profiling.py static | Builder |
-   | N59 | each crate in every per-crate measure's output | outputs prints no `MISSING` line for any of the nine | Integrator |
+   | each language's provider bench (`benchmarks/provider/bench.rs`, restored in eight, go's re-pointed; python `fillers`, `manifest_reading`; typescript `embedded`, `manifest_reading`) | parse, walk, fill, project cost per language; linear growth; builds and prints the three growth measures per bench, no FAIL line | `for L in ..; do cargo bench -p idiomatic-sh-ryo-$L --bench provider --no-run; done`, then `-- --sample-count 3` | Builder compiles (`cargo check --all-targets`), Integrator runs |
+   | Ruff (python/benchmarks/linters/ruff), Oxlint (typescript/..), Clippy (rust/..) parity | every rule gives the same answers (what each language fills is unchanged): Ruff 412/413 and 411/413 on dagster, Oxlint 2,644/2,687, Clippy 1,015/1,015, Tastemaker 294/294 | landing-gate.sh step 1; `python3 $E/build/one-engine/scripts/three-scores.py` | Integrator, gate |
+   | 12-workload findings (short-check.sh) | findings identical to build 139; exits 0, every step PASS | landing-gate.sh step 1; `bash $E/build/ports/short-check.sh HEAD --images $IMAGES` | Integrator per layer, gate |
+   | bar-table window (gate-window.py over the lint images) | CPU, peak, ten-worker wall of the Ruff, Oxlint, Clippy benches; exit 0, no cell FAILs | `bash -c "$W python3 -IB $E/build/tm-int/scripts/gate-window.py gate<rev> b139=$R new=<images>@<rev>"`, then `python3 -IB $E/build/tm-int/scripts/gate-compare.py gate<rev>` | gate |
+   | price-line instructions by crate | G1 per language crate, the landing-gate lines; no BREACH line | the `price-root-split.py` loop of section 5 | Integrator |
+   | price-malloc-calls | G3; no BREACH line | the `price-malloc-calls.py` loop of section 5 | Integrator |
+   | allocation tests | per-column crossing, steady-state fill, `allocations_of_linked`; no FAIL line | `for L in ..; do cargo test -p idiomatic-sh-ryo-$L --test allocation; done` | Integrator |
+   | conformance and frozen routes | the rows each language produces equal the hand-written fixtures and the frozen tables | `cargo test -p idiomatic-sh-ryo-$L --features fixtures` | Builder (stub-free), Integrator |
+   | Tastemaker replay image (`tm --tm-batch`) | the Tastemaker workload links all nine through the new SDK, at build 139 within its floor (floor measured first) | the gate window | gate |
+
+8. TASTEMAKER
+
+   | Entry | What it holds |
+   |---|---|
+   | `idiomatic.ryo/language@0.5.0` per crate (`crates/languages/idiomatic-sh-ryo-{lang}`) | its walk and project use cases |
+   | `crate-<lang>`, `nu-hex-<lang>` for each of the nine | tm-entries.md, the languages block |
+   | `internal-package-allowlist` over `crates/languages/*/Cargo.toml` | `allowed-packages = ["idiomatic-sh-ryo-language"]` (V89) |
+   | `idiomatic.ryo/provider-imports` | allows `ryo_language::*` (V90) |
+   | `collection-members` | `ryo_language::FillItem` (relations, links) and `ManifestItem` (manifests) (V91) |
+   | `item-contract`, `item-fixtures`, `absence-cites-the-standard` | re-pointed to `crates/languages/` |
+   | each crate's own `tastemaker.toml` | `no-library-types-at-boundary` with `contracts = ["ryo_language::*"]`; `source-import-allowlist` and `client-at-adapter` unchanged |
+   | `language-depends-on-ryo-only` 0.3.0; `test-only-features`; `no-language-names` | the allowlist names the language crate; `test-only-features` gains the nine `fixtures` (F15); `no-language-names` re-pointed |
+
+## 4. Checklist
+
+"outputs" = the `profiling.py outputs` loop of section 5 prints nothing for the line's measure, all nine libs
+   (Integrator).
+Lines marked n/a: profiling.md section 3 gives `n` for the nine (L9).
+
+| Line | Check | Pass condition and how to verify | Who |
+|---|---|---|---|
+| A1 | api.txt has USE CASES, PORTS, FACTORIES, NO LONGER PUBLIC | USE CASES none, PORTS none, FACTORIES, NO LONGER PUBLIC | Builder |
+| A2 | use cases are traits named like their directory; nothing else public but reachable types | no use case of its own; implements outbound/language's two privately | Builder |
+| A3 | each port declared by the crate that uses it | needs no port | Builder |
+| A4 | everything an implementer needs is public | the stubs build the fixtures and benches | Builder |
+| A5 | everything else private, reasons listed | api.txt NO LONGER PUBLIC | Builder |
+| A6 | one factory per adapter, only edges call them | `linked` per crate; python's `linked_with_settings` builds the same connection with the Ruff bench's setting | Integrator |
+| A7 | public API equals api.txt line for line | the `cargo public-api` + `listing-diff.py ryo_$L` loop prints nothing | Builder |
+| B1 | no public `Option` | `python3 $C/checks/check-plain.py` prints nothing for languages | Builder |
+| B2 | no bare primitives in public signatures | check-plain.py; fixtures named (sheet 5v kit call sites) | Builder |
+| B3 | one definition per concept | `python3 $C/checks/check-types.py` | Builder |
+| B4 | every enum lists variants, every struct fields | compiles against api.txt; sheet 5w | Builder |
+| B5 | no layout word in a signature | only `LanguageConnection` and python's settings | Builder |
+| C1 | long-lived dependencies through `new` | the adapter through `linked`; each language composes its own adapters there | Builder |
+| C2 | no store type in a method | `python3 $C/checks/check-di.py` prints nothing | Builder |
+| C3 | methods take only what they act on | factories only | Builder |
+| C4 | injected types generic; env trait past three deps | `I` generic | Builder |
+| C5 | `dyn` only once per call or file | one `dyn` per file (syntax port); none per row once `Rows` is generic | Builder |
+| C6 | only edges name concrete implementations | `linked` called by edges, benchmarks and Tastemaker only | Integrator (`tm check`) |
+| C7 | a fixture implements each port in a few lines; a fake drives a test | the syntax fakes (`fake_test`), the walk and project contracts | Builder |
+| D1 | spec matches namespace | Ryo `language` spec 0.5.0 per crate | Integrator (`tm check`) |
+| D2 | every file a concept dir plus primitive name | `python3 $C/checks/check-files.py $C` prints nothing; R1 | Builder |
+| D3 | behaviour one trait in interface.rs, impl in service.rs, no I/O in domain | domain concepts as `<concept>/service.rs`; I/O in adapters | Builder |
+| D4 | no file over the length rule, no catch-all names | R2 splits the six files over 400 lines | Integrator (`tm check`) |
+| D5 | imports only what directions allow | `python3 $C/checks/check-graph.py`; IMPORTS `language` = MAY IMPORT | Builder |
+| E1 | no open tm-violations row | V89, V90, V91, V92 FIXED | Builder |
+| E2 | crate and spec entries exist at the new path | item 7 entries; `tm check` | Integrator |
+| E3 | rules hard-coding old paths have new versions | `no-language-names`, the language spec 0.5.0, `language-depends-on-ryo-only` 0.3.0 | Builder |
+| E4 | new rules relied on are drafted | tm-entries.md languages block and section 10 | Builder |
+| F1 | every live gain names a listing item | item 6 table (rows 3, 4, 5, 12, 24, 31, 33, 39, 44, 45) | Builder |
+| F2 | hot data stays in the store | columns cross whole | Builder |
+| F3 | allocation tests where hot data is touched | allocation, steady fill, per-column crossing in all nine | Integrator |
+| F4 | PERF names cells, bar rule, G1, improvements | Success tables ("none of their own") | Builder |
+| G1 | benchmarks reaching the crates still build | the `cargo bench ... --bench provider --no-run` loop; the Ruff bench's settings paths (sheet 5r item 1) | Integrator |
+| G2 | stderr keys and events the gate reads still produced | none are the languages' (sheet 8 G2 line) | Integrator |
+| H1 | "Owns" is one thing | one language per crate | Builder |
+| H2 | each lever changeable inside one crate | row 3's fix, rows 31, 33, 44's python halves, row 45 | Builder |
+| I1 | no open choice; DONE WHEN lines are commands | `python3 $C/checks/check-workorders.py $C` prints nothing for languages | Builder |
+| I2 | moves.tsv covers every file | `python3 $C/checks/coverage.py` 0 failures (all 10,761 tip files) | Builder |
+| I3 | tests.tsv carries every old test or says why | item 5 | Builder |
+| I4 | DONE WHEN commands run as written, results stated | item 9; `$C`, `$E`, `$TREE`, `$IMAGES`, `$TAG` defined at the top | Builder |
+| I5 | contracts compile together | stub workspace `cargo check` 0 errors 0 warnings | Builder |
+| J1 | quoted signatures match the code | `python3 $C/checks/check-quotes.py` | Builder |
+| J2 | no trait without a fate | `python3 $C/checks/check-ledger.py` | Builder |
+| J3 | spec matches listing | spec.md section 5 against api.txt | Builder |
+| K1 | dataflow.dot nodes match listing | each language's `linked` and fixtures factories | Builder |
+| K2 | dataflow.py passes | `python3 $C/checks/dataflow.py` 0 failures | Builder |
+| K3 | composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace with `-D warnings` | Builder |
+| L1 | no language concept outside languages/ | `python3 $C/checks/leaks.py` 0 leaks (a language crate may name its language) | Builder |
+| L2 | no linter or benchmark rule concept | leaks.py; `indent-region`, `mention` moved whole into python and rust | Builder |
+| L3 | engine names no hard-coded relation or word | the LEAK grep of item 9 | Integrator |
+| L4 | benchmark packs only under `languages/*/benchmarks/` | leaks.py, check-graph.py | Builder |
+| M1 | a semantic family can be added without changing the contract | a new fact is a catalog relation and a fill item | Builder |
+| M2 | no relation assumed filled by the parser | fills may use any library (typescript's `oxc_semantic`) | Builder |
+| M3 | repository-wide answers reach rules | the project readers answer repository-wide | Builder |
+| M4 | a whole-program phase could be added first | `resolve` runs before the files | Builder |
+| M5 | nothing semantic folded or dropped | python's name resolution stays its fill | Builder |
+| N1 | wall time P1 | outputs `P1-wall`; ten-worker wall cells | Integrator |
+| N2 | CPU time P2 | outputs `P2-cpu`; CPU cells | Integrator |
+| N3 | phase clocks P3 | n/a: produces no phase clock | - |
+| N4 | start-up P4 | n/a: start-up is sdk, cli, images | - |
+| N5 | warm and one edit P5 | n/a: owns none | - |
+| N6 | CPU samples P6 | outputs `P6-samples`, the nine libs | Integrator |
+| N7 | off-CPU P7 | outputs: `off_cpu_ns` at the walk points | Integrator |
+| N8 | call time P8 | outputs: clock rows | Integrator |
+| N9 | latency P9 | outputs: p50/p90/p99/max | Integrator |
+| N10 | thread utilisation P11 | n/a: runs no workers of its own | - |
+| N11 | start-up by crate P12 | outputs `P12-startup-ir` (zero-file run profile) | Integrator |
+| N12 | instructions P13, G1, `PRICE_BY_CRATE=1` command | the price-root-split.py loop of item 9 | Integrator |
+| N13 | inclusive instructions P14 | outputs `P14-inclusive` | Integrator |
+| N14 | cache misses P15 | outputs `P15-cache-misses` | Integrator |
+| N15 | branch misses P16 | outputs `P16-branch-misses` | Integrator |
+| N16 | hardware counters P17 | outputs (`unsupported` on this host) | Integrator |
+| N17 | peak RSS P18 | outputs `P18-peak-rss` | Integrator |
+| N18 | peak heap P19 | outputs `P19-peak-heap`; peak cells | Integrator |
+| N19 | heap at peak P20 | outputs `P20-heap-at-peak` | Integrator |
+| N20 | allocator calls P21, G3 | outputs `P21-alloc-calls`; price-malloc-calls.py loop | Integrator |
+| N21 | allocated bytes P22 | outputs `P22-alloc-bytes` | Integrator |
+| N22 | allocations independent of N | `a_second_files_fill_allocates_no_column` (N and 4N files), all nine | Integrator |
+| N23 | cell crossings P24 | `a_fill_crosses_once_per_column_and_never_per_row`, all nine | Integrator |
+| N24 | retained bytes P25 | n/a: execute's | - |
+| N25 | page faults P26 | outputs | Integrator |
+| N26 | context switches P27 | outputs | Integrator |
+| N27 | CPU migrations P28 | outputs | Integrator |
+| N28 | syscalls by crate P29 | outputs `P29-syscalls` | Integrator |
+| N29 | file bytes P30 | outputs `P30-io-bytes` (manifest reads) | Integrator |
+| N30 | kept-store size P31 | n/a: the cache's | - |
+| N31 | session counters P32 | n/a: feeds none | - |
+| N32 | node counters P33 | n/a: counts no node runs | - |
+| N33 | rows in and out P34 | outputs: elements written at the walk points (OWNS) | Integrator |
+| N34 | outcomes P35 | the walk's and fill's answers are counted by ryo_language for all nine | Integrator |
+| N35 | growth P36 | provider benches print the three growth measures at N and 4N | Integrator |
+| N36 | micro-bench P37 | `provider` per crate: walk, fill per relation, project; python `fillers` | Builder (compiles), Integrator |
+| N37 | per-rule compile times P38 | n/a: compiles no rules | - |
+| N38 | binary size by crate P39 | outputs `P39-binary-bytes` | Integrator |
+| N39 | compile time by crate P40 | outputs `P40-compile-s` | Integrator |
+| N40 | tool: clock | outputs: clock rows at the walk points; none with `InstrumentsOff` | Integrator |
+| N41 | tool: allocations | outputs: allocations rows | Integrator |
+| N42 | tool: counts; `<lang>_enters_every_point` | tests/points.rs passes, all nine | Integrator |
+| N43 | tool: trace | outputs: spans | Integrator |
+| N44 | tool: instructions | outputs | Integrator |
+| N45 | tool: samples | outputs: point markers | Integrator |
+| N46 | tool: heap | outputs: heap rows | Integrator |
+| N47 | tool: hardware | outputs (or `unsupported`) | Integrator |
+| N48 | run counters read through the adapter only | n/a: reads none | - |
+| N49 | every crossed constructor takes `I: Instruments` | every `linked` takes `I: ryo_language::Instruments` | Builder |
+| N50 | typed points | no point type of its own; the `LanguagePoint` variants it enters named on the POINTS line | Builder |
+| N51 | no point in a per-element loop | NOT MEASURED AT A POINT lines | Builder |
+| N52 | every part worth swapping is injected | SWAPPABLE PARTS lines | Builder |
+| N53 | no engine crate names a real tool or times itself | no ryo_profile in any Cargo.toml; the `cargo tree` loop of item 9 | Integrator |
+| N54 | zero cost off: product and gate pass `InstrumentsOff` | the `nm` loop (G4, G5) of item 9 | Integrator |
+| N55 | per-step points have landing-gate lines | LANDING GATE lines, each per-file point | Builder |
+| N56 | PROFILE item complete | `python3 $C/checks/profiling.py static languages` prints nothing | Builder |
+| N57 | IMPORTS names measure (a language: `language`) | sheet IMPORTS `language` = MAY IMPORT | Builder |
+| N58 | no withdrawn profiling design | profiling.py static | Builder |
+| N59 | each crate in every per-crate measure's output | outputs prints no `MISSING` line for any of the nine | Integrator |
+
+## 5. Done when
 
 9. DONE WHEN:
    BUILDER (in your worktree, against the stubs; these and only these finish the bead):
-      for L in css go html json markdown python rust toml typescript; do RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-$L --all-targets --all-features --offline || echo "FAIL $L"; done   prints no FAIL line and no warning
-      for L in css go html json markdown python rust toml typescript; do cargo test -p idiomatic-sh-ryo-$L --features fixtures --no-fail-fast; done   every test that reaches no stub body passes, none ignored; each that panics at a stub's `todo!()` is listed by name as STUB-GAP in build-notes.md
-      for L in css go html json markdown python rust toml typescript; do cargo public-api -p idiomatic-sh-ryo-$L --features fixtures -sss > /tmp/ryo_$L.api && python3 $C/checks/listing-diff.py ryo_$L /tmp/ryo_$L.api; done   prints nothing (rustdoc JSON of the crate may stand in for the text)
-      git grep -n -E 'ryo::languages|ryo::(fills|reads|link)!|ParseContract|NodeTableBuilder|FileWords|dyn (languages::)?Rows' -- crates/ryo/crates/languages   prints nothing
+      for L in css go html json markdown python rust toml typescript; do RUSTFLAGS=-Dwarnings cargo check -p
+         idiomatic-sh-ryo-$L --all-targets --all-features --offline || echo "FAIL $L"; done   prints no FAIL line and no
+         warning
+      for L in css go html json markdown python rust toml typescript; do cargo test -p idiomatic-sh-ryo-$L --features
+         fixtures --no-fail-fast; done   every test that reaches no stub body passes, none ignored; each that panics at
+         a stub's `todo!()` is listed by name as STUB-GAP in build-notes.md
+      for L in css go html json markdown python rust toml typescript; do cargo public-api -p idiomatic-sh-ryo-$L
+         --features fixtures -sss > /tmp/ryo_$L.api && python3 $C/checks/listing-diff.py ryo_$L /tmp/ryo_$L.api; done
+         prints nothing (rustdoc JSON of the crate may stand in for the text)
+      git grep -n -E 'ryo::languages|ryo::(fills|reads|link)!|ParseContract|NodeTableBuilder|FileWords|dyn
+         (languages::)?Rows' -- crates/ryo/crates/languages   prints nothing
       git grep -n -E 'pub fn walk(_with_settings)?\(' -- 'crates/ryo/crates/languages/*/src/lib.rs'   prints nothing
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static languages   prints nothing
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static languages
+         prints nothing
    INTEGRATOR (bead .26 runs these when the crates join; not yours):
-      for L in css go html json markdown python rust toml typescript; do cargo test -p idiomatic-sh-ryo-$L --features fixtures || echo "FAIL $L"; done   prints no FAIL line: that language's rows of tests.tsv pass, none ignored
-      for L in css go html json markdown python rust toml typescript; do cargo test -p idiomatic-sh-ryo-$L --test allocation || echo "FAIL $L"; done   prints no FAIL line (the test runs alone in its process)
-      for L in css go html json markdown python rust toml typescript; do cargo bench -p idiomatic-sh-ryo-$L --bench provider --no-run || echo "FAIL $L"; done   prints no FAIL line (python and typescript build their performance workloads in the same target)
-      for L in css go html json markdown python rust toml typescript; do cargo tree -p idiomatic-sh-ryo-$L --edges normal --depth 1 --prefix none | grep '^idiomatic-sh-ryo' | sort -u; done   prints, for each L, `idiomatic-sh-ryo-$L` and `idiomatic-sh-ryo-language` only
-      git grep -n -E 'IndentRegion|\bMention\b' -- crates/ryo/crates/domain crates/ryo/crates/outbound/idiomatic-sh-ryo-language/src   prints nothing (the two relations are python's and rust's own)
-      bash $E/build/ports/landing/landing-gate.sh HEAD $TREE $IMAGES   prints "step 1 exit 0" .. "step 5 exit 0" and exits 0 (step 1: findings identical to build 139, Ruff 412/413 and 411/413 on dagster, Oxlint 2,644/2,687, Clippy 1,015/1,015, Tastemaker 294/294)
-      (cd crates/ryo && ../../target/release/tm check)   exits 0 with no finding under crates/languages/ (the entries of item 7)
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $E/build/one-engine/scripts/price-root-split.py $TAG || echo "BREACH $p"; done   prints no BREACH line and every CRATE ryo_<language> line of at least 1% within +0.2% of build 139 (G1)
-      for p in fastapi dagster hono ripgrep root; do python3 $E/build/one-engine/scripts/price-malloc-calls.py $TAG $p || echo "BREACH $p"; done   prints one MALLOC line per project with delta at most +0.5% and no BREACH line (G3)
-      for i in tm vec vec_ts vec_rust ryo; do nm --defined-only "$IMAGES/$i" | grep -cE 'profile_tools|RecordingInstruments|Crossings|CountingStore|CountingAllocator'; done   prints 0 five times (G4, G5)
-      for L in css go html json markdown python rust toml typescript; do cargo bench -p idiomatic-sh-ryo-$L --bench provider -- --sample-count 3 || echo "FAIL $L"; done   prints the three growth measures for each bench and no FAIL line
-      for L in css go html json markdown python rust toml typescript; do benchmark-collector profile crate:ryo_$L --by-crate --observers all --out /tmp/ryo_$L-profile || echo "FAIL $L"; done   writes /tmp/ryo_<L>-profile/by-crate.json for each of the nine and prints no FAIL line
-      for L in css go html json markdown python rust toml typescript; do python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_$L-profile --crate ryo_$L; done   prints nothing
+      for L in css go html json markdown python rust toml typescript; do cargo test -p idiomatic-sh-ryo-$L --features
+         fixtures || echo "FAIL $L"; done   prints no FAIL line: that language's rows of tests.tsv pass, none ignored
+      for L in css go html json markdown python rust toml typescript; do cargo test -p idiomatic-sh-ryo-$L --test
+         allocation || echo "FAIL $L"; done   prints no FAIL line (the test runs alone in its process)
+      for L in css go html json markdown python rust toml typescript; do cargo bench -p idiomatic-sh-ryo-$L --bench
+         provider --no-run || echo "FAIL $L"; done   prints no FAIL line (python and typescript build their performance
+         workloads in the same target)
+      for L in css go html json markdown python rust toml typescript; do cargo tree -p idiomatic-sh-ryo-$L --edges
+         normal --depth 1 --prefix none | grep '^idiomatic-sh-ryo' | sort -u; done   prints, for each L,
+         `idiomatic-sh-ryo-$L` and `idiomatic-sh-ryo-language` only
+      git grep -n -E 'IndentRegion|\bMention\b' -- crates/ryo/crates/domain
+         crates/ryo/crates/outbound/idiomatic-sh-ryo-language/src   prints nothing (the two relations are python's and
+         rust's own)
+      bash $E/build/ports/landing/landing-gate.sh HEAD $TREE $IMAGES   prints "step 1 exit 0" .. "step 5 exit 0" and
+         exits 0 (step 1: findings identical to build 139, Ruff 412/413 and 411/413 on dagster, Oxlint 2,644/2,687,
+         Clippy 1,015/1,015, Tastemaker 294/294)
+      (cd crates/ryo && ../../target/release/tm check)   exits 0 with no finding under crates/languages/ (the entries of
+         item 7)
+      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3
+         $E/build/one-engine/scripts/price-root-split.py $TAG || echo "BREACH $p"; done   prints no BREACH line and
+         every CRATE ryo_<language> line of at least 1% within +0.2% of build 139 (G1)
+      for p in fastapi dagster hono ripgrep root; do python3 $E/build/one-engine/scripts/price-malloc-calls.py $TAG $p
+         || echo "BREACH $p"; done   prints one MALLOC line per project with delta at most +0.5% and no BREACH line (G3)
+      for i in tm vec vec_ts vec_rust ryo; do nm --defined-only "$IMAGES/$i" | grep -cE
+         'profile_tools|RecordingInstruments|Crossings|CountingStore|CountingAllocator'; done   prints 0 five times (G4,
+         G5)
+      for L in css go html json markdown python rust toml typescript; do cargo bench -p idiomatic-sh-ryo-$L --bench
+         provider -- --sample-count 3 || echo "FAIL $L"; done   prints the three growth measures for each bench and no
+         FAIL line
+      for L in css go html json markdown python rust toml typescript; do benchmark-collector profile crate:ryo_$L
+         --by-crate --observers all --out /tmp/ryo_$L-profile || echo "FAIL $L"; done   writes
+         /tmp/ryo_<L>-profile/by-crate.json for each of the nine and prints no FAIL line
+      for L in css go html json markdown python rust toml typescript; do python3
+         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_$L-profile
+         --crate ryo_$L; done   prints nothing
 
-10. DO NOT
-   - Keep `ParseContract` or a second walk.
-   - Name the SDK or any Ryo crate but `ryo_language`.
-   - Leave a `&mut dyn Rows` in a fill path.
-   - Keep `walk()` on the product surface.
-   - Carry a comment-only file or a module file of husks.
-   - Leave a file named by its concept or over 400 lines (R1, R2).
-   - Change what any language fills: columns and rows stay as at the tip; the frozen routes prove it.
-   - Restore an old-reader item test whose code is gone.
-   - Read an environment variable to switch the routes kit (F11) or add a per-language cargo feature (F17).
-   - Time, count or trace anything outside the injected adapter; import `ryo_profile`; build an adapter or a tool inside a crate.
-   - Put a point inside a per-cell, per-row, per-element or per-token loop.
-   - Touch any file outside the nine crate folders, the files moves.tsv names, and build-notes.md (BUILD.md step 3).
-   - Edit a contracts page: write a wrong instruction's fix in build-notes.md and carry on.
+## 6. If the work order is wrong
 
-Decisions this page carries (DECISIONS.md, accepted 29 Nov): 22.1 all nine on the one contract, `ParseContract` dropped,
-same landing as outbound/language; 22.2 `walk()` off the product surface, `fixtures::walk()` in every language; 22.3 restore
-the allocation test and the provider bench in all nine, plus python's and typescript's workloads; 22.4 `ryo_language`
-re-exports the words a language writes, so the nine import it alone; 22.5 delete the 96 comment-only files.
+1. Stop on that item only.
+2. Write the exact fix (file, line, replacement text) in `build-notes.md` beside this brief.
+3. Carry on with the rest. The PM folds the fix into the contracts; never edit them yourself.
+
+## 7. Do not
+
+10. DO NOT:
+
+| Rule |
+|---|
+| keep `ParseContract` or a second walk |
+| name the SDK or any Ryo crate but `ryo_language` |
+| leave a `&mut dyn Rows` in a fill path |
+| keep `walk()` on the product surface |
+| carry a comment-only file or a module file of husks |
+| leave a file named by its concept or over 400 lines (R1, R2) |
+| change what any language fills: columns and rows stay as at the tip; the frozen routes prove it |
+| restore an old-reader item test whose code is gone |
+| read an environment variable to switch the routes kit (F11) or add a per-language cargo feature (F17) |
+| use `Option` in a public signature, a bare primitive, or any allowance (`#[allow]`, `#[expect]`, allowlist) |
+| time, count or trace anything outside the injected adapter; import `ryo_profile`; build an adapter or a tool inside a crate |
+| put a point inside a per-cell, per-row, per-element or per-token loop |
+| touch any file outside the nine crate folders, the files moves.tsv names, and build-notes.md (BUILD.md step 3) |
+| edit a contracts page: write a wrong instruction's fix in build-notes.md and carry on |

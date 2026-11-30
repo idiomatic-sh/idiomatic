@@ -11,7 +11,11 @@
     // HTML comments carry template instructions.
     "MD033": false,
     // Tables use the compact `|---|` separator row.
-    "MD060": false
+    "MD060": false,
+    // Work-order item numbers (6. PROFILE, 9. DONE WHEN:, 10. DO NOT:) are fixed labels read by the checks, not a running list.
+    "MD029": false,
+    // BUILD.md carries moves.tsv rows (tab-separated, read by checks/coverage.py) in ```tsv blocks.
+    "MD010": { "ignore_code_languages": ["tsv"] }
   },
   "globs": ["templates/*.md", "*/*/spec.md", "*/*/brief.md", "languages/*.md", "benchmarks/brief.md", "benchmarks/spec.md",
             "BUILD.md", "START.md", "PATTERN.md", "REVIEW-CHECKLIST.md", "profiling.md", "flags-audit.md", "gate-outcome.md",

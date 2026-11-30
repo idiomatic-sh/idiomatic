@@ -61,6 +61,7 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
 
 1. CREATE THE CRATE
    Cargo.toml (moves.tsv row 1):
+
    ```
    [dependencies]       ryo_table, ryo_symbols, ryo_relations, ryo_operators, ryo_ryoql, ryo_plan, ryo_measure
                         (package idiomatic-sh-ryo-{table,symbols,relations,operators,ryoql,plan,measure}); no outside crate
@@ -68,7 +69,9 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
    [[bench]] performance, path benches/performance.rs, harness = false
    [features]           none (no `fixtures`: no contract concept; callers take the real services)
    ```
+
    The src tree (sheet 5t "Files"; every `<dir>.rs` holds `mod` lines only):
+
    ```
    src/
    ├── lib.rs                     `mod load; mod bind;` and the flat pub use of the listed items
@@ -87,12 +90,14 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
        └── bound_programs.rs, bound_programs/{value.rs, value_test.rs}   BoundPrograms (private fields, compile_fail doctest)
    tests/points.rs; benches/performance.rs
    ```
+
    No errors.rs, constants.rs, collections/, fixtures/ or acceptance files. No OnceLock, Mutex, Rc or RefCell in the crate.
 
 2. MOVE THE CODE (moves.tsv, 63 rows)
    Counts: 28 rewritten (13 of them new files, source `-`), 12 restored-133, 5 restored-main, 18 left-behind = 63.
    B133 = f0219b3b3:crates/ryo/crates/engine/src, X = 2a207464c:crates/ryo/crates/executor/src,
    M = f4ae3bd802:crates/ryo/crates/execution.
+
    | Destination | Rows | Source -> destination | Kind | What changes |
    |---|---|---|---|---|
    | Cargo.toml, lib.rs, module files | 6 | new (Cargo.toml, lib.rs, load.rs, load/programs.rs, bind.rs, bind/bound_programs.rs) | 6 new | deps as item 1; lib.rs `mod load; mod bind;` and the flat pub use |
@@ -108,6 +113,7 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
    (Rows: 6 + 5 + 1 + 6 + 9 + 6 + 1 + 9 + 1 + 1 = 45 moved, 18 left behind = 63.)
 
    LEFT BEHIND (18 rows):
+
    | What | Rows | Why |
    |---|---|---|
    | B133 load/errors.rs (LoadError) | 1 | load is infallible: every failure is one rule's (refused) or one rule's on one language |
@@ -122,6 +128,7 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
 
 3. MATCH THE PUBLIC INTERFACE (api.txt, 110 lines)
    110 non-comment lines before `# NO LONGER PUBLIC`: 94 USE CASES, 0 PORTS, 16 FACTORIES (101 `pub` and 9 `impl` lines).
+
    | Group | Items |
    |---|---|
    | Use cases | `Load` (load), `Bind` (bind), each `Send + Sync` |
@@ -133,6 +140,7 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
    MUST NOT be public (NO LONGER PUBLIC gives each reason): LoadError, the load fixtures, `Programs`/`BoundPrograms` constructors
    (pub(crate)), the tip's `check_session::{Program, Schedule, bind, Bound}`, `from_typed`, `prepare_rules`, `prepared_rule`.
    How the services run (sheet 5r):
+
    - Load, in order, once per call: each catalog parsed once (`Parse::modules`); packs formed as `Schedule::prepare_many` groups
      queries (a catalog's rules with no observation, two or more, one pack; every other rule its own pack; an observing rule's
      pack also holds each producer as an `Observed` rule with the producer's text, parsed again); one `Lower::lower` over the
@@ -145,6 +153,7 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
 
 4. DEPENDENCY INJECTION AND NO FLAGS
    a) Constructors:
+
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
    | `LoadService::<E>::new(E::Parse, E::Lower, E::Instruments)` where `E: LoadEnv` | ryoql's `Parse` (`ryo_ryoql::Parse`); plan's `Lower` (`ryo_plan::Lower`); the adapter (`ryo_measure::instruments::interface::Instruments`) | edges/sdk and edges/cli compositions; handed to inbound/lint |
@@ -160,7 +169,8 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
    load. flags-audit.md has no row for this crate. Swappable parts instead: the parser and the lowering at load, the lowering
    and the prepare at bind.
    d) Measuring: 6 points through the injected adapter; none per token. Default compositions pass `ryo_measure::InstrumentsOff`.
-   4. PROFILE (item 4 d)
+
+   1. PROFILE (item 4 d)
    TAKES INSTRUMENTS: `LoadService::new`, `BindService::new`: each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
    POINTS: `programs.load` (`Load`, Load::load); `programs.load.parse` (`LoadParse`, around the injected Parse); `programs.load.lower` (`LoadLower`, around the injected Lower; plan's points nest inside); `programs.load.assemble` (`LoadAssemble`, assembling Programs); `programs.bind` (`Bind`, Bind::bind); `programs.bind.rule` (`BindRule`, one rule bound)
    NOT MEASURED AT A POINT: each place below is per token or has no work of its own; measured out of process by crate
@@ -179,6 +189,7 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
 5. WRITE THE TESTS (tests.tsv, 49 rows)
    (Row numbers below count the data rows of tests.tsv from 1, after the column header.)
    5 carried, 27 restated, 17 new = 49.
+
    | What it proves | Tests (tests.tsv row) | Kind |
    |---|---|---|
    | Kind refusals, through load | `a_parameter_nothing_is_bound_to_is_refused_by_name` (20), `a_word_for_a_kind_no_language_has_is_refused_with_the_languages_looked..` (21), `a_word_that_names_a_kind_is_not_refused` (22), `a_pattern_is_checked_against_the_kinds_and_not_as_a_kind` (23), `a_query_that_writes_no_kind_asks_no_language` (24) | carried |
@@ -195,6 +206,7 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
    and language (bind).
 
 6. HOLD THE PERFORMANCE
+
    | Perf gain it carries (perf-gains.tsv row) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | 1: each catalog group lowered in one call; the cut once (start-up 341.3 -> 317.9 ms) | load/service.rs | `Load::load` takes every pack; `Programs::cut(rule)`, never per source or file |
@@ -218,6 +230,7 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
    | Crate bench and profile | `cargo bench`, `benchmark-collector profile`, `profiling.py` | `load/rules`, `bind/rules` at N = 64 and 4N = 256 generated rules |
 
 6b. THE BENCHMARKS THAT PROVE IT
+
    | Benchmark | What it proves for this crate | Command | Pass | Builder or Integrator |
    |---|---|---|---|---|
    | The crate's own `benches/performance.rs` (divan) | `load/rules`, `bind/rules` grow linearly; Asymptote `performance/programs` lock entries | `cargo bench -p idiomatic-sh-ryo-programs --bench performance -- --sample-count 3` | exits 0, prints ns-per-element, ns-per-element-4n, growth-percent per bench | Integrator |
@@ -231,7 +244,7 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
    | Allocator calls | G3 | the price-malloc-calls loop of item 9 | within +0.5% | Integrator |
    | Allocation / crossing tests | none: no cells; crossed once per call or per worker | - | - | - |
 
-7. TASTEMAKER ENTRIES (tm-entries.md)
+1. TASTEMAKER ENTRIES (tm-entries.md)
    - `crate-programs` (spec idiomatic.arch/crate, at crates/domain/idiomatic-sh-ryo-programs)
    - `domain-programs` (spec idiomatic.arch/domain; contracts = [], item-trait = [])
    - `internal-package-allowlist` for this Cargo.toml: table, symbols, relations, operators, ryoql, plan, measure
@@ -243,7 +256,8 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
    - `entry-traits-witnessed` (line 71, re-pointed to lint; no other old-path rule names programs)
    - `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing`
 
-8. CHECKLIST: verify every line before you say done
+2. CHECKLIST: verify every line before you say done
+
    | # | Check | How you verify it for this crate | Builder or Integrator |
    |---|---|---|---|
    | A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt:44, :146, :149, :177 | Builder |
@@ -362,7 +376,7 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
    | N58 | no withdrawn design on the listing | `profiling.py static` (no ledger, no `Timed<T>`) | Builder |
    | N59 | the crate appears in every per-crate measure | `profiling.py outputs /tmp/ryo_programs-profile --crate ryo_programs` prints no MISSING | Integrator |
 
-9. DONE WHEN:
+3. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-programs --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-programs -sss > /tmp/ryo_programs.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_programs /tmp/ryo_programs.api   prints nothing
@@ -383,21 +397,22 @@ M10 language facts asked at `open` (decision 5); M11 an observing rule's produce
       benchmark-collector profile crate:ryo_programs --by-crate --observers all --out /tmp/ryo_programs-profile   exits 0 and writes /tmp/ryo_programs-profile/by-crate.json
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_programs-profile --crate ryo_programs   prints nothing
 
-10. DO NOT
-   - add a public item that is not in api.txt
-   - cache plans across calls
-   - bind at load or once for every worker (M8: per worker and language, at execute's open, through `Bind::bind`)
-   - merge plans anywhere but `Lower::logical` inside `Bind::bind` (M9)
-   - lower every pack into one plan, or lower a catalog's rules together when one has an observation (M9)
-   - name an observing rule's producers without their text (M11)
-   - give load or bind an error type
-   - keep the dictionary past one `bind` call
-   - import language or executor
-   - hold Parse, Lower, Prepare or the measuring adapter as `dyn`
-   - time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool inside the crate
-   - put a point inside a per-cell, per-row, per-element or per-token loop
-   - touch anything outside your crate folder, the files moves.tsv names, and build-notes.md; edit a contracts page
-   - When an item here is wrong: stop on that item only, write the exact fix (file, line, replacement) in C/domain/programs/build-notes.md, carry on
+4. DO NOT
+
+- add a public item that is not in api.txt
+- cache plans across calls
+- bind at load or once for every worker (M8: per worker and language, at execute's open, through `Bind::bind`)
+- merge plans anywhere but `Lower::logical` inside `Bind::bind` (M9)
+- lower every pack into one plan, or lower a catalog's rules together when one has an observation (M9)
+- name an observing rule's producers without their text (M11)
+- give load or bind an error type
+- keep the dictionary past one `bind` call
+- import language or executor
+- hold Parse, Lower, Prepare or the measuring adapter as `dyn`
+- time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool inside the crate
+- put a point inside a per-cell, per-row, per-element or per-token loop
+- touch anything outside your crate folder, the files moves.tsv names, and build-notes.md; edit a contracts page
+- When an item here is wrong: stop on that item only, write the exact fix (file, line, replacement) in C/domain/programs/build-notes.md, carry on
 
 Settled decisions this page applies (DECISIONS.md, accepted 29 Nov): 8.1 one load per lint call, lint may keep `Programs` for an
 equal next call, no plan cache in programs; 8.2 reads and the reader plan bound per worker and language at execute's open by

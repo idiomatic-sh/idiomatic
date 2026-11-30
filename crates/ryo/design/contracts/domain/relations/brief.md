@@ -84,6 +84,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
      No other feature.
    - `[[test]] name = "allocations"` (path `tests/allocations.rs`); `[[bench]] name = "performance"`, `harness = false`.
    The src tree to create (sheet.md 5t; each directory's module file `<dir>.rs` beside it holds `mod` lines only):
+
    ```
    crates/ryo/crates/domain/idiomatic-sh-ryo-relations/
    ├── Cargo.toml, README.md, LICENSE
@@ -118,6 +119,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
        ├── row_writer.rs                      mod lines; #[cfg(feature = "fixtures")] pub mod fixtures;
        └── row_writer/{interface.rs, types.rs, constants.rs, fixtures.rs, fixtures/contract.rs}   RowWriter, Rows<Row>
    ```
+
    The 78 items (`<module>`): analyzed_source annotates annotation_evaluation assigns attribute_path binding_event
    binding_read binding_resolution binding_shadow binding_use brace_format_field brace_format_parse bytes_literal
    call_argument comment compiler_feature constant_key decorates defines directive embedded_expression entry
@@ -133,10 +135,11 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
 
 2. MOVE THE CODE (moves.tsv, 467 rows)
    Counts by kind: 197 path-only + 180 signature + 39 rewritten (23 of them new files with no source) + 3 restored-main
-   + 48 left-behind = 467. By concept: catalog 339, form 7, description 15, terms 21, cells 21, row_writer 8, crate root and
+   - 48 left-behind = 467. By concept: catalog 339, form 7, description 15, terms 21, cells 21, row_writer 8, crate root and
    tests 8, left behind 48.
 
    `catalog/collections/relations/` (the 78 items: 312 rows, plus `interface.rs`)
+
    | Source (2a207464c) | Destination (under src/catalog/collections/relations/) | Kind (rows) | What changes |
    |---|---|---|---|
    | relations/relations/collections/relations/<module>.rs | <module>.rs | path-only (78) | the item's module file |
@@ -146,6 +149,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | .../collections/relations/interface.rs | interface.rs | signature | `RelationsItem` (sealed): `Words: AsRef<[CellWord]>`, `columns() -> &'static [Column]`, `NODE_COLUMNS: &'static [TreeColumn<Self::Column>]`, `FORM` carries extent/size (`EXTENT`, `SIZE` removed), kinds from ryo_table |
 
    `catalog/` (27 more rows)
+
    | Source | Destination (under src/) | Kind | What changes |
    |---|---|---|---|
    | (new) | catalog.rs, catalog/collections.rs | rewritten (2) | mod lines; `pub mod relations;` |
@@ -171,6 +175,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | relations/relations/constants.rs:118-175 | catalog/constants.rs | rewritten | `BOOLEAN` .. `IMPORT` as `NameRef<'static>`; private; doc wording without one-ecosystem names |
 
    `form/` (crate-private, 7 rows)
+
    | Source | Destination (under src/) | Kind | What changes |
    |---|---|---|---|
    | (new) | form.rs | rewritten | `pub(crate) mod interface; pub(crate) mod service;` |
@@ -182,6 +187,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | relations/catalog/types.rs:62-185 | form/service.rs | signature | `relation_row!` (private; so are the 78 declaration macros it generates): words through `CellsService::to_bits` into `[CellWord; N]`; columns a static slice; `NODE_COLUMNS` as `TreeColumn`; `FORM` carries extent and size (`EXTENT`, `SIZE` consts removed) |
 
    `description/` (15 rows)
+
    | Source | Destination (under src/) | Kind | What changes |
    |---|---|---|---|
    | (new) | description.rs, description/interface.rs | rewritten (2) | mod lines; `pub trait Description`, 9 methods (`summary` dropped) |
@@ -200,6 +206,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | 2a207464c:sdk/src/domain/host/types.rs:13-21 | description/types.rs | path-only | `HostRelationName` and its Display; the SDK names ryo_relations' |
 
    `terms/` (21 rows)
+
    | Source | Destination (under src/) | Kind | What changes |
    |---|---|---|---|
    | (new) | terms.rs, terms/interface.rs | rewritten (2) | mod lines; `pub trait Terms`, 8 methods |
@@ -217,6 +224,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | relations/terms/constants.rs; relations/answers/constants.rs | terms/constants.rs | path-only (2) | private term constants (`NameText` from ryo_table); the reason names, private |
 
    `cells/` (21 rows)
+
    | Source | Destination (under src/) | Kind | What changes |
    |---|---|---|---|
    | (new) | cells.rs, cells/interface.rs | rewritten (2) | mod lines; `pub trait Cells`, 7 methods |
@@ -234,6 +242,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | relations/relations/constants.rs:180-184 | cells/constants.rs | signature | `NO_SPAN: ryo_table::ByteSpan` |
 
    `row_writer/` (the contract, 8 rows)
+
    | Source | Destination (under src/) | Kind | What changes |
    |---|---|---|---|
    | (new) | row_writer.rs | rewritten | mod lines; `#[cfg(feature = "fixtures")] pub mod fixtures;` |
@@ -245,6 +254,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | (new) | row_writer/fixtures/contract.rs | rewritten | the cases every RowWriter runs (outbound/language's filler writer among them) |
 
    Crate root and tests (8 rows)
+
    | Source | Destination | Kind | What changes |
    |---|---|---|---|
    | (new) | src/lib.rs | rewritten | concept mod lines; flat pub use; 78 `pub use ... ::<module>::item as <module>` |
@@ -256,6 +266,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | (new) | tests/allocations.rs | rewritten | `ryo_measure::allocations::counting_allocator::value::CountingAllocator` as `#[global_allocator]`, one test alone: `columns_answer_a_static_slice` |
 
    LEFT BEHIND (48 rows; none of it is written here)
+
    | Source (2a207464c) | Where it goes and why |
    |---|---|
    | relations/relations/types.rs:26,30-39, :56 | `Offset`, `Position` and one more layout word to domain/table |
@@ -276,10 +287,11 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | values/hosted/types.rs:29-38, :68-71 (2) | `HostRelation`, `HostRow`: defined anew by inbound/lint/api.txt:70-71 |
    | values/hosted/types.rs:73-75, :77-79 (2) | `HostIdentity`, `HostIdentityText`: the kept cache's `KeyWriter` |
    Also leaving with them: to table `Offset, Position, Half, Count, Span, CellKind, NameText`; to tree `Extent, KindBits,
-   Flags, FieldId, PropertyId, NodeColumn, ChildOrdinal, TOKEN, NO_FIELD, IMPLIED, KIND_LIMIT`; to language `Bytes,
-   NameNote, kinds!`; gone: `Bits (CellWord), Words, FactColumn, ColumnsView`, the old fixtures.rs.
+   Flags, FieldId, PropertyId, NodeColumn, ChildOrdinal, TOKEN, NO_FIELD, IMPLIED, KIND_LIMIT`; to language`Bytes,
+   NameNote, kinds!`; gone:`Bits (CellWord), Words, FactColumn, ColumnsView`, the old fixtures.rs.
 
 3. MATCH THE PUBLIC INTERFACE (api.txt, 400 lines)
+
    | Section | Lines | What |
    |---|---|---|
    | USE CASES | 343 | traits `Catalog` (19 methods), `Description` (9), `Terms` (8), `Cells` (7); the types they reach (`Relation`, `Column`, `FactForm`, the lookups, the typed cells, the vocabularies, the shared names, `HostedRelation` and `HostedColumn` with `impl Clone`); `each_relation!`; the 78 item modules re-exported as `<module>`; flat root re-exports |
@@ -293,6 +305,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    Every lookup is total; no public call answers `Option` (`RelationLookup`, `ColumnLookup`, `KindColumn`,
    `RelationPromise`, `SymbolMeaning`; extent and size ride in `FactForm`). No public free function: each is a method.
    Decisions this build follows:
+
    - DECISIONS.md 4.1 (sheet decision 1): the 12 layout words and `NameText` move down; `Symbol`, `NO_SYMBOL`, `TextHash`,
      `Rows`, `RowWriter` stay.
    - DECISIONS.md 4.2 (sheet decision 2): form, extent, size, keys stay here; `is_key` derived from the form, never `KEYS`.
@@ -302,6 +315,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
 
 4. DEPENDENCY INJECTION AND NO FLAGS
    a) Constructors and factories
+
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
    | `CatalogService::default()` | nothing (field-less unit, Clone + Copy) | the edges compose it; callers hold `R: Catalog` |
@@ -320,7 +334,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
       section 3, F15). Swappable parts: none (every call answers one catalog element).
    d) Measuring: no point in this crate; the callers place the points (`declared_terms` and `words_of` are named at their
       callers' points: profiling-beads/10-execute.md, 12-language.md). Default compositions pass `InstrumentsOff`.
-   4. PROFILE (item 4 d; profiling.md, PATTERN.md section 9, locked spec profiling-beads/4-relations.md)
+
+   1. PROFILE (item 4 d; profiling.md, PATTERN.md section 9, locked spec profiling-beads/4-relations.md)
       TAKES INSTRUMENTS: none: **takes no `I: Instruments`.** The catalog is pure data and compile-time code: every method
          answers one element of the closed catalog (a relation, a column, a cell kind, a term, a cell) with one `match`
          arm, a shift or a static slice, so the call is a few instructions that inline into the caller (no point on a
@@ -361,6 +376,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
 
 5. WRITE THE TESTS (tests.tsv, 123 rows)
    Counts: 32 carried + 84 restated + 7 new = 123.
+
    | What it proves | Tests (file under src/ unless stated) | Fate |
    |---|---|---|
    | Each item's row writes and reads back cell by cell | 79 item case rows in `catalog/collections/relations/<module>/item_test.rs`, written through `TableWrite::row` on ryo_table's fixture `CountingStore` and compared through `TableRead::cell` | restated (79) |
@@ -380,6 +396,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
 
 6. HOLD THE PERFORMANCE
    No perf gain's code lives here; the catalog holds the declarations these rows depend on (sheet.md section 7):
+
    | Perf gain it carries (perf row, what it is) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | 3 (live regression, open ryo-fmx3.1.16.13): python relations made general | each relation's columns, the general relations | `columns`, `Column`; the fix (fill only the read columns) is the language's and plan's, not restored here |
@@ -406,6 +423,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | Growth per method | `cargo bench -p idiomatic-sh-ryo-relations --bench performance -- --sample-count 3` | Integrator |
 
 6b. THE BENCHMARKS THAT PROVE IT
+
    | Benchmark | What it proves for this crate | Command | Pass | Builder or Integrator |
    |---|---|---|---|---|
    | The crate's `benches/performance.rs` (divan, every method of the four services at N and 4N, Asymptote lock `performance/relations`) | each lookup stays a constant-time match and grows no worse | `cargo bench -p idiomatic-sh-ryo-relations --bench performance -- --sample-count 3` | exits 0, three growth measures per bench; the lock holds | Builder compiles it; Integrator runs it |
@@ -419,7 +437,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    No benchmark names the catalog itself; the lint images, the Tastemaker check and the `benchmark` crate name no
    `ryo_relations` item.
 
-7. TASTEMAKER ENTRIES
+1. TASTEMAKER ENTRIES
    - `crate-relations` (`idiomatic.arch/crate`, package idiomatic-sh-ryo-relations, library ryo_relations; tm-entries.md:49)
    - `domain-relations` (`idiomatic.arch/domain@0.1.0`, `contracts = ["row_writer"]`; names the crate-private `form/`; tm-entries.md:50); it replaces `nu-hex-relations`
    - `internal-package-allowlist` for relations' Cargo.toml, `allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-measure"]` (tm-entries.md:51)
@@ -429,7 +447,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    - `test-only-features` lists `idiomatic-sh-ryo-relations/fixtures` (tm-entries.md:391)
    - profiling rules `instruments-composed-at-edge`, `no-local-timing`; `service-takes-instruments` holds with nothing to check (tm-entries.md:679)
 
-8. CHECKLIST: verify every line before you say done
+2. CHECKLIST: verify every line before you say done
+
    | # | Check (shortened) | How you verify it for this crate | Who |
    |---|---|---|---|
    | A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | `grep -n '^# \(USE CASES\|PORTS\|FACTORIES\|NO LONGER PUBLIC\)' $SHEETS/domain/relations/api.txt` shows the four in order | Builder |
@@ -548,7 +567,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | N58 | no withdrawn profiling design | `profiling.py static` silent | Builder |
    | N59 | the crate appears in every per-crate measure | `profiling.py outputs` prints no `MISSING <measure> ryo_relations` | Integrator |
 
-9. DONE WHEN:
+3. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-relations --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-relations -sss > /tmp/ryo_relations.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_relations /tmp/ryo_relations.api   prints nothing
@@ -570,17 +589,18 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
       benchmark-collector profile crate:ryo_relations --by-crate --observers all --out /tmp/ryo_relations-profile   exits 0 and writes /tmp/ryo_relations-profile/by-crate.json
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_relations-profile --crate ryo_relations   prints nothing
 
-10. DO NOT
-   - Add a public item not on api.txt.
-   - Read `KEYS` in `is_key`.
-   - Answer `Option` from any public call.
-   - Make a catalog call `dyn`.
-   - Let any function allocate per call on a row path.
-   - Drop a `[perf]` declaration (`FORM`, `NODE_COLUMNS`, `KEYS`, `key_columns`, `declared_terms`) for having no caller.
-   - Keep a public free function (every one is a method).
-   - Build `Description::summary`, `Holds` or an item's `summary()` (describe is dropped).
-   - Carry the two one-language relation items of moves.tsv rows 244-247 and 280-283 (they belong to their languages).
-   - Remove a contract.
-   - Time, count or trace anything; import `ryo_measure` in `[dependencies]` or `ryo_profile` anywhere; build a kit or a tool.
-   - Put a point inside a per-cell, per-row, per-element or per-token loop.
-   - Touch any file outside this crate's folder and the files moves.tsv names.
+4. DO NOT
+
+- Add a public item not on api.txt.
+- Read `KEYS` in `is_key`.
+- Answer `Option` from any public call.
+- Make a catalog call `dyn`.
+- Let any function allocate per call on a row path.
+- Drop a `[perf]` declaration (`FORM`, `NODE_COLUMNS`, `KEYS`, `key_columns`, `declared_terms`) for having no caller.
+- Keep a public free function (every one is a method).
+- Build `Description::summary`, `Holds` or an item's `summary()` (describe is dropped).
+- Carry the two one-language relation items of moves.tsv rows 244-247 and 280-283 (they belong to their languages).
+- Remove a contract.
+- Time, count or trace anything; import `ryo_measure` in `[dependencies]` or `ryo_profile` anywhere; build a kit or a tool.
+- Put a point inside a per-cell, per-row, per-element or per-token loop.
+- Touch any file outside this crate's folder and the files moves.tsv names.

@@ -39,6 +39,7 @@ The build moves build 139's mechanisms behind the contract and never redesigns t
 made as build 139 copies for the screen.
 
 Your dependencies are the generated stubs (BUILD.md step 3):
+
 1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
 2. `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`
 3. Make the crate its own workspace root (an empty `[workspace]` table), each Ryo dependency an absolute path into `<out>`,
@@ -76,7 +77,8 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    language (exactly these 8) and measure (idiomatic-sh-ryo-measure, the injected adapter); outside crates at build 139's
    versions: regex =1.13.1, smallvec =1.16.3, rustc-hash =2.1.3, bumpalo =3.20.3. Never execute, project, matching (the
    compiled glob comes from operators' `PreparedProgram::call`) or execution_domain.
-   ```
+
+   ```toml
    [dependencies]       ryo_table, ryo_tree, ryo_symbols, ryo_relations, ryo_operators, ryo_plan, ryo_programs, ryo_language, ryo_measure
                         (package idiomatic-sh-ryo-<name>); regex, smallvec, rustc-hash, bumpalo
    [dev-dependencies]   idiomatic-sh-ryo-table with features ["fixtures"]; idiomatic-sh-ryo-measure with features ["fixtures"]
@@ -86,8 +88,11 @@ Your dependencies are the generated stubs (BUILD.md step 3):
                         contract cases execute runs; tests/parity.rs and tests/crossings.rs use it)
    [lints] workspace = true
    ```
-   No `pair-diagnostics` feature. The src tree (sheet 5t "Files" and 5x; nu-hex 0.4.0; every `<dir>.rs` holds `mod` lines only):
-   ```
+
+   No `pair-diagnostics` feature. The src tree (sheet 5t "Files" and 5x; nu-hex 0.4.0; every `<dir>.rs` holds `mod`
+   lines only):
+
+   ```text
    src/
    ├── lib.rs                     pub mod inbound; pub mod domain; the flat re-exports of the types (no use case)
    ├── inbound.rs, inbound/use_cases.rs
@@ -120,6 +125,7 @@ Your dependencies are the generated stubs (BUILD.md step 3):
        (`Price`, `Clauses`, `WitnessRun` are public ports; the other eleven are `pub(crate)`)
    tests/{parity.rs, allocations.rs, crossings.rs, points.rs}; benches/performance.rs
    ```
+
    Rules for the tree:
    1. No error type and no errors.rs: neither use case can fail.
    2. Every file within 400 lines (file-length).
@@ -411,7 +417,7 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 | N50 | `ScreenPoint` and its From (private); no `PointName(` outside types.rs | api.txt NO LONGER PUBLIC; `git grep -n 'PointName(' -- src` only in types.rs | Builder |
 | N51 | no point in a per-element or per-token loop | NOT MEASURED AT A POINT lines of item 6 | Builder |
 | N52 | swappable parts injected | `Price`, `Clauses`, `WitnessRun` through `new` | Builder |
-| N53 | only edges pick the tools | the DONE WHEN grep for `pair-diagnostics|VEC_|..|Meter` prints nothing; `profiling.py static` | Builder |
+| N53 | only edges pick the tools | the DONE WHEN grep for `pair-diagnostics`, `VEC_` .. `Meter` prints nothing; `profiling.py static` | Builder |
 | N54 | zero cost off | gate images compose `InstrumentsOff`; G1, G4 and G5 at the gate | Integrator |
 | N55 | per-step points have a landing gate | LANDING GATE lines of item 6; `profiling.py static` | Builder (static), Integrator (run) |
 | N56 | brief has its PROFILE item | item 6; `profiling.py static application/screen` prints nothing | Builder |
@@ -471,6 +477,7 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 | touch anything outside your crate folder, the files moves.tsv names, and build-notes.md; touch another crate, the workspace manifest or lock, `main`, CI, or the contracts |
 
 Decisions this page applies (spec.md section 10; DECISIONS.md 9.1 to 9.7):
+
 1. The operator's part of screening is read from operators' `Gate`/`StepSummary` and each node's `call`/`inputs`; the
    language-aware part is here.
 2. `Answered` rows equal evaluated rows (the case table, row 10).

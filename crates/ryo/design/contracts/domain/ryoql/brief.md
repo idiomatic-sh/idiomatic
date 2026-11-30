@@ -1,74 +1,88 @@
-# Build domain/ryoql
+# Build ryoql
 
 BEAD: ryo-fmx3.1.13.23.5.9            WORKTREE: /workspaces/ryo-build/ryoql
-CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-ryoql      (package idiomatic-sh-ryo-ryoql, library ryo_ryoql)
+BRANCH: claude/ryo-tree-ryoql            PR BASE: claude/ryo-tree-operators
+CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-ryoql  (library ryo_ryoql)
 
-C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence repository). Your sheet: C/domain/ryoql/
-{sheet.md, api.txt, moves.tsv, tests.tsv, summary.md}, and C/design-ryoql-lowering.md.
-
-## What you are building
+C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence repository).
 
 ryoql reads RyoQL, the language rules are written in. It turns query text into a checked program, or into a refusal a
 person can read, placed in the text. It runs the front checks: syntax, names, links, declarations, parameter types.
 It does not lower to a plan and does not run the checks that need an input's columns; `plan` does both.
 Its callers: programs' load calls `Parse` (the lint path); validate and the SDK's `query run` call `Check`.
-Each service is handed its collaborators and the measuring adapter `I: Instruments` through `new`: `SyntaxService` gets
-operators' catalog, `CheckService` a `Syntax` and relations' catalog, `ParseService` a `Syntax`.
 
-## Success: the crate passes when every row holds
+## 0. Beads
 
-| Criterion | Measure | Pass | Checked by | When |
+| Bead | What it tracks | State |
+|---|---|---|
+| ryo-fmx3.1.13.23.5.9 | this build (the BEAD line above) | open |
+| ryo-fmx3.1.13.23.4.171.10 | the spec this build follows (spec.md section 0) | open |
+| none yet | any follow-up found while building (one per item in build-notes.md) | none |
+
+## 1. Inputs
+
+| File | What it gives you |
+|---|---|
+| C/domain/ryoql/spec.md | what the crate is: contract, requirements, behaviour |
+| C/domain/ryoql/api.txt | the exact public interface your built crate must equal: 210 lines above `# NO LONGER PUBLIC` (189 USE CASES, 5 PORTS, 16 FACTORIES) |
+| C/domain/ryoql/moves.tsv | every file or range to move, from where, and how it changes (268 rows) |
+| C/domain/ryoql/tests.tsv | every test that must pass (44 rows) |
+| C/domain/ryoql/sheet.md | the evidence: sections 5p (domain pattern), 5a (`Check`), 5b (`Parse`), 5h (review additions), 5t (Files, and the drafted rule `lint-path-never-checks`), 7 (perf gains), 8 (benchmarks), 9 (checks), Profiling, Reconciled with other crates |
+| C/design-ryoql-lowering.md | the one lowering: what ryoql keeps and what goes to plan |
+| C/BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+
+Your dependencies are the generated stubs (BUILD.md step 3):
+
+1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
+2. `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`
+3. Make your crate its own workspace root (an empty `[workspace]` table), each Ryo dependency an absolute path into
+   `<out>`, build 139's lock beside it, resolved offline. Stubs have no `fixtures` feature: leave it off stub
+   dev-dependencies.
+
+## 2. Success criteria
+
+| ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
-| Compiles clean | `RUSTFLAGS=-Dwarnings cargo check .. --all-targets --all-features` | exits 0, no warning | Builder | item 9 BUILDER |
-| Public interface equals api.txt | `cargo public-api` + `checks/listing-diff.py ryo_ryoql` | prints nothing (210 listing lines) | Builder | item 9 BUILDER |
-| Every tests.tsv test passes | `cargo test -p idiomatic-sh-ryo-ryoql --features fixtures` | the 42 live rows of tests.tsv whose destination is this crate pass by name, none ignored | Builder (stub run), Integrator (full run) | item 9 |
-| Checklist A-N | item 8 | every line PASS or n/a with its reason | Builder and Integrator | before done |
-| Findings identical to build 139 | the span oracle regenerated (`classify.py`); the 12 workloads of `short-check.sh` | `same` for every row but the 707 + 20 named rows (item 9); 12 of 12 workloads equal | Integrator | at join |
-| Front answers unchanged | validate's 10 front rows; the oracle's 30,543 front answers | byte-identical (tests.tsv rows 33, 34) | Integrator | at join |
-| G1 instructions, this crate | `PRICE_BY_CRATE=1 price-root-split.py`, `CRATE ryo_ryoql` line | no more than +0.2% against build 139 on fastapi, dagster, hono, ripgrep, root (judged alone when at least 1% of build 139's total; else inside the total) (gate-nocopy.md:13, :70-73) | Integrator | at join |
-| G1 instructions, program total | the same run, `TOTAL` line | no more than +0.2% against build 139 on the same five workloads (gate-nocopy.md:13, :77-78) | Integrator | at join |
-| G3 allocator calls | `price-malloc-calls.py` | no workload more than build 139's count +0.5% (gate-nocopy.md:15, :88-96) | Integrator | at join |
-| G2 peak memory | `window-nine.sh` cold | no workload worse than build 139 beyond its noise floor (gate-nocopy.md:14) | Integrator (gate .27) | at the gate |
-| G4 holds | `nm` over tm, vec, vec_ts, vec_rust | 0 `Crossings`, `CountingStore`, `CountingAllocator` symbols (gate-nocopy.md:16) | Integrator (gate .27) | at the gate |
-| Start-up cell: Python (dagster) | zero-file start-up, `window-nine.sh .. startup` | median(new) <= build 139's 299.1 ms x (1 + 2.21%) (gate-outcome.md:176, rule :41) | Integrator | at join |
-| Start-up cell: Python (Django) | same | <= 298.0 ms x (1 + 2.69%) (gate-outcome.md:183) | Integrator | at join |
-| Start-up cell: Python (pandas) | same | <= 297.8 ms x (1 + 3.07%) (gate-outcome.md:190) | Integrator | at join |
-| Start-up cell: Python (fastapi) | same | <= 298.5 ms x (1 + 6.51%) (gate-outcome.md:197) | Integrator | at join |
-| Start-up cell: TypeScript (hono, vite) | same | hono <= 27.4 ms x (1 + 3.20%); vite <= 27.4 ms x (1 + 1.43%) (gate-outcome.md:204, :211) | Integrator | at join |
-| Start-up cell: Rust (ripgrep, clap) | same | ripgrep <= 21.7 ms x (1 + 1.65%); clap <= 21.7 ms x (1 + 1.26%) (gate-outcome.md:218, :225) | Integrator | at join |
-| Bar-cell rule, every cell | gate-outcome.md:41-53 | no cell worse than build 139 beyond that cell's measured noise floor: build 139 re-measured in the same window, medians of three passes, NF from nf139 (never "+0.5%") | Integrator | at join and gate |
-| Per-step landing gate | none: this crate has no per-step point | n/a | - | - |
-| Expected improvement | each module parsed once per load (perf row 8), part of the Python start-up cells | held at build 139 in this build: one admission (M48) and one lowering (M9) are later perf iterations (gate-outcome.md:440-447, :477); nothing else of its own | Integrator | at join |
-| Crate bench | `cargo bench .. --bench performance` | prints `ns-per-element`, `ns-per-element-4n`, `growth-percent` for `parse`, `check`, `syntax` | Integrator | after .25 joins |
-| Crate profile | `benchmark-collector profile crate:ryo_ryoql --by-crate` + `profiling.py outputs` | by-crate.json written; no `MISSING` line | Integrator | after .25 joins |
+| S1 | compiles clean | exits 0, no warning | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-ryoql --all-targets --all-features --offline` | Builder |
+| S2 | public interface equals api.txt | prints nothing (210 listing lines) | `cargo public-api` + `checks/listing-diff.py ryo_ryoql` | Builder |
+| S3 | every tests.tsv test passes | the 42 live rows of tests.tsv whose destination is this crate pass by name, none ignored | `cargo test -p idiomatic-sh-ryo-ryoql --features fixtures` | Builder (stub run), Integrator (full run) |
+| S4 | checklist A to N | every line PASS or n/a with its reason | section 4 | Builder, Integrator |
+| S5 | findings identical to build 139 | `same` for every oracle row but the 707 + 20 named rows (section 5); 12 of 12 workloads equal | the span oracle regenerated (`classify.py`); `short-check.sh` | Integrator, at join |
+| S6 | front answers unchanged | validate's 10 front rows and the oracle's 30,543 front answers byte-identical (tests.tsv rows 33, 34) | the oracle line of section 5 | Integrator, at join |
+| S7 | G1 instructions, this crate | no more than +0.2% against build 139 on fastapi, dagster, hono, ripgrep, root (judged alone when at least 1% of build 139's total; else inside the total) (gate-nocopy.md:13, :70-73) | `PRICE_BY_CRATE=1 price-root-split.py`, `CRATE ryo_ryoql` line | Integrator, at join |
+| S8 | G1 instructions, program total | no more than +0.2% against build 139 on the same five workloads (gate-nocopy.md:13, :77-78) | the same run, `TOTAL` line | Integrator, at join |
+| S9 | G3 allocator calls | no workload more than build 139's count +0.5% (gate-nocopy.md:15, :88-96) | `price-malloc-calls.py` | Integrator, at join |
+| S10 | G2 peak memory | no workload worse than build 139 beyond its noise floor (gate-nocopy.md:14) | `window-nine.sh` cold | Integrator (gate .27) |
+| S11 | G4 holds | 0 `Crossings`, `CountingStore`, `CountingAllocator` symbols (gate-nocopy.md:16) | `nm` over tm, vec, vec_ts, vec_rust | Integrator (gate .27) |
+| S12 | start-up: dagster, Django, pandas, fastapi | median(new) at most 299.1 ms x (1 + 2.21%), 298.0 ms x (1 + 2.69%), 297.8 ms x (1 + 3.07%), 298.5 ms x (1 + 6.51%) (gate-outcome.md:176, :183, :190, :197; rule :41) | zero-file start-up, `window-nine.sh .. startup` | Integrator, at join |
+| S13 | start-up: hono, vite | at most 27.4 ms x (1 + 3.20%) and 27.4 ms x (1 + 1.43%) (gate-outcome.md:204, :211) | the same | Integrator, at join |
+| S14 | start-up: ripgrep, clap | at most 21.7 ms x (1 + 1.65%) and 21.7 ms x (1 + 1.26%) (gate-outcome.md:218, :225) | the same | Integrator, at join |
+| S15 | bar-cell rule, every cell | no cell worse than build 139 beyond that cell's measured noise floor: build 139 re-measured in the same window, medians of three passes, the floor from nf139, never "+0.5%" (gate-outcome.md:41-53) | the start-up window and the gate | Integrator, at join and gate |
+| S16 | per-step landing gate | n/a: this crate has no per-step point | none | none |
+| S17 | expected improvement | each module parsed once per load (perf row 8), part of the start-up cells: held at build 139 in this build, because one admission (M48) and one lowering (M9) are later perf iterations (gate-outcome.md:440-447, :477) | the start-up cells | Integrator, at join |
+| S18 | crate bench | prints `ns-per-element`, `ns-per-element-4n`, `growth-percent` for `parse`, `check`, `syntax` | the bench line of step 6 | Integrator, after .25 joins |
+| S19 | crate profile | by-crate.json written; no `MISSING` line | `benchmark-collector profile crate:ryo_ryoql --by-crate` + `profiling.py outputs` | Integrator, after .25 joins |
 
-## Before you start
-
-- Read: api.txt (210 public lines above `# NO LONGER PUBLIC`: 189 USE CASES, 5 PORTS, 16 FACTORIES); sheet.md sections 5p
-  (domain pattern), 5a (`Check`), 5b (`Parse`), 5h (review additions), 5t (Files, and the drafted rule `lint-path-never-checks`),
-  7 (perf gains), 8 (benchmarks), 9 (checks), PROFILING 29 Nov, RECONCILE 29 Nov; C/design-ryoql-lowering.md; C/BUILD.md step 3.
-- Your dependencies are the generated stubs (BUILD.md step 3):
-  `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`, then
-  `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`. Your crate is its own workspace root (an empty
-  `[workspace]` table), each Ryo dependency an absolute path into `<out>`, build 139's lock beside it, resolved offline.
-  Stubs have no `fixtures` feature: leave it off stub dev-dependencies.
-- MAY IMPORT: Ryo crates idiomatic-sh-ryo-table, idiomatic-sh-ryo-relations, idiomatic-sh-ryo-operators, idiomatic-sh-ryo-measure
-  (the injected adapter). Outside crates at build 139's versions: winnow =0.7.15, thiserror =2.0.20, hashbrown =0.17.1.
-  Not ryo_language (RenderContext goes with rendering), not matching (names_kind is operators' Compare), not values, not plan.
+## 3. Steps
 
 1. CREATE THE CRATE
    Cargo.toml (moves.tsv rows 1 and 29; description "RyoQL text to a checked program or a located refusal"):
-   ```
+
+   ```text
    [dependencies]       ryo_table, ryo_relations, ryo_operators, ryo_measure (package idiomatic-sh-ryo-{table,relations,operators,measure});
-                        winnow, thiserror, hashbrown (workspace versions above)
+                        winnow =0.7.15, thiserror =2.0.20, hashbrown =0.17.1 (build 139's versions)
    [dev-dependencies]   idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator);
                         cucumber =0.23.0, tokio =1.53.1 (macros, rt), cargo_metadata =0.23.1 (tests/bdd.rs); divan =0.1.21 (bench)
    [[test]] bdd, harness = false        [[bench]] performance, path benches/performance.rs, harness = false
    [features]           fixtures = []   (test-only: the fixture Syntax, Parse and Check and their contracts; dev-only for callers)
    ```
-   No other feature. No regex-automata, regex-syntax, ryo_language, ryo_matching, ryo_values (they leave with the older lowering).
+
+   No other feature. No regex-automata, regex-syntax, ryo_language, ryo_matching, ryo_values (they leave with the older
+   lowering): not ryo_language (RenderContext goes with rendering), not matching (names_kind is operators' Compare), not
+   values, not plan.
    The src tree (sheet 5t "Files"; every `<dir>.rs` holds `mod` lines only):
-   ```
+
+   ```text
    src/
    ├── lib.rs                     the three concept mod lines and the flat `pub use` of every listed item
    ├── cases.rs                   the case-table runner (cfg test)
@@ -123,18 +137,20 @@ operators' catalog, `CheckService` a `Syntax` and relations' catalog, `ParseServ
    tests/bdd.rs (declares `#[path = "check/acceptance.rs"] mod check;`), tests/check/{acceptance.rs, acceptance.feature},
    tests/points.rs; benches/performance.rs; README.md; LICENSE
    ```
+
    No file over the length rule; no catch-all names.
 
 2. MOVE THE CODE (moves.tsv, 268 rows)
    Counts: 92 rewritten (30 of them new files, source `-`), 20 signature, 19 path-only, 137 left-behind = 268.
    All sources at 2a207464c. Q = crates/ryo/crates/query_language, V = crates/ryo/crates/values/src/domain,
-   S = crates/ryo/crates/sdk/src, X = crates/ryo/crates/executor/src. Move with `git mv`; remove left-behind files from their source.
+   S = crates/ryo/crates/sdk/src, X = crates/ryo/crates/executor/src. Move with `git mv`; remove left-behind files
+      from their source.
 
    | Destination | Rows | Source -> destination | Kind | What changes |
    |---|---|---|---|---|
-   | Cargo.toml, lib.rs, every `<dir>.rs` | 5 | new + Q/Cargo.toml, Q/src/lib.rs | rewritten (3 new) | deps as item 1; lib.rs: three concept mod lines, flat `pub use`; `pub mod domain` closes; module files hold mod lines only |
+   | Cargo.toml, lib.rs, every `<dir>.rs` | 5 | new + Q/Cargo.toml, Q/src/lib.rs | rewritten (3 new) | deps as step 1; lib.rs: three concept mod lines, flat `pub use`; `pub mod domain` closes; module files hold mod lines only |
    | README.md, LICENSE, benches/, cases.rs | 4 | Q/README.md, Q/LICENSE, Q/benches/performance.rs, Q/src/cases.rs:1-144 | 1 rewritten, 3 path-only | README says what ryoql owns (syntax, parse, front checks); the bench starts as the empty divan main; cases.rs is the cfg(test) runner |
-   | syntax/ | 38 | Q/src/outbound/syntax/{interface, errors, fixtures, fixtures/contract, fixtures/fake, fixtures/fake_test}.rs; adapters/winnow/{adapter.rs:1-177, adapter_test, constants}.rs; Q/src/domain/syntax/{types, service_test}.rs; V/program/{errors, service, service_test}.rs; V/query_tokens/types.rs:26-100, :222-230; V/query_bindings/types.rs:59-74; V/plan_parts/types.rs:6-7; V/plan_orders/types.rs; S/domain/query/{types.rs, errors.rs}; S/resources/query/validate/schemas.rs:31-128; new value tests | 29 rewritten (7 new), 5 signature, 4 path-only | `SyntaxPort` -> `Syntax` (read, read_bundle, read_fragment, read_root); the winnow parsers become `SyntaxService<E: SyntaxEnv>` (operators' catalog through E; `operator_name`/`operator_named` go for `OperatorCatalog::word/find`); `grammar()` and its contract case dropped; ProgramError -> QueryBundleError; QueryBundle -> RyoQlQuery (fields private, `TryFrom<QueryText>`, `with_modules`, `modules()`, Display; `AsRef<str>` goes); QueryModuleSource, QueryModuleCatalog (`try_new`, `content()`, Eq), QuerySourceId (Arc behind a private field, From<QueryView>, Display), QueryTrace (Arc behind a private field, `sites()`); the SDK's copies of ByteOffset, QuerySpan, QueryOrigin, QueryTraceSite fold into one definition; OrderBound private; adapter_test L719 module path becomes the neutral `pack/s..` path (leaks.md item 23) |
+   | syntax/ | 38 | Q/src/outbound/syntax/{interface, errors, fixtures, fixtures/contract, fixtures/fake, fixtures/fake_test}.rs; adapters/winnow/{adapter.rs:1-177, adapter_test, constants}.rs; Q/src/domain/syntax/{types, service_test}.rs; V/program/{errors, service, service_test}.rs; V/query_tokens/types.rs:26-100, :222-230; V/query_bindings/types.rs:59-74; V/plan_parts/types.rs:6-7; V/plan_orders/types.rs; S/domain/query/{types.rs, errors.rs}; S/resources/query/validate/schemas.rs:31-128; new value tests | 29 rewritten (7 new), 5 signature, 4 path-only | `SyntaxPort` -> `Syntax` (read, read_bundle, read_fragment, read_root); the winnow parsers become `SyntaxService<E: SyntaxEnv>` (operators' catalog through E; `operator_name`/`operator_named` go for `OperatorCatalog::word/find`); `grammar()` and its contract case dropped; ProgramError -> QueryBundleError; QueryBundle -> RyoQlQuery (fields private, `TryFrom<QueryText>`, `with_modules`, `modules()`, Display; `AsRef<str>` goes); QueryModuleSource, QueryModuleCatalog (`try_new`, `content()`, Eq), QuerySourceId (Arc behind a private field, From<QueryView>, Display), QueryTrace (Arc behind a private field, `sites()`); the SDK's copies of ByteOffset, QuerySpan, QueryOrigin, QueryTraceSite fold into one definition; OrderBound private; adapter_test L719 module path becomes the neutral `pack/s..` path (leaks.md step 23) |
    | parse/ | 11 | X/lower.rs:26-53, X/check_session/query.rs:83-97, Q/src/domain/plan_lowering/types.rs:137-161, V/program/types.rs:131-134; new interface, tests, fixtures, SharedProgram | 9 rewritten (7 new), 2 signature | the rule loop becomes `ParseService::rules` (order kept, an unread rule is `RuleProgram::Unread`; the dead fragment loop and its println go); `parse_modules` becomes `ParseService::modules` (one unreadable module fails the catalog with `UnreadFragment`, "module {id}: {error}"); RuleProgram/UnreadQuery move here; ParsedModules is an Arc map behind a private field with `fragments()` |
    | check/ | 18 | Q/src/inbound/use_cases/typecheck/{interface.rs:1-9, :25-31; errors.rs:1-59; service.rs:1-31, :89-113; use_case.rs:1-51, :61-119, :130-133, :175-178; use_case_test.rs}; Q/src/domain/kind_check/location.rs; V/program/types.rs:201-241; V/query_bindings/types.rs:50-58; V/query_requests/types.rs; V/observations/types.rs:10-26, :56-66; S/domain/observation/types.rs:1-21; new check/types.rs | 10 rewritten (1 new), 8 signature | TypecheckUseCase -> `Check` (check, check_parsed, locate); TypecheckUseCaseImpl -> `CheckService<E: CheckEnv>`, no Arc<dyn>; TypecheckError -> CheckError (main's variants; messages `RefusalMessage`; no Catalog variant); `refused()` -> `impl From<CheckError> for RefusedQuery`, same bytes; `located` -> `Check::locate` answering `Attribution`; the 10 refusal rows restated |
    | the eight front concepts | 34 | Q/src/domain/{binding, checking, expanding, linking, observation_inputs, remapping, rooting, validation}/* | 26 rewritten (8 new interface.rs), 8 path-only (the service_test.rs files) | each module's code moved verbatim into its concept's service.rs behind a new `pub(crate)` trait; tests carried |
@@ -146,6 +162,7 @@ operators' catalog, `CheckService` a `Syntax` and relations' catalog, `ParseServ
    | new check/syntax types | (in the rows above) | check/types.rs, syntax/types.rs | new | `DeclaredType { Known(ParameterType), Unknown(TypeName) }` (design-ryoql-lowering.md section 2) |
 
    LEFT BEHIND (137 rows):
+
    | What | Rows | Why |
    |---|---|---|
    | The older lowering: every file of Q/src/domain/{assembling, calling, combining, comparing, idioms, iterating, joining, lowering, planning, refusing, rendering, reshaping, resolving, rewriting, selecting, spanning, substituting, traversing} | 62 | design-ryoql-lowering.md: one lowering, plan's. Their moved texts are domain/plan's rows (lowering/errors.rs 8-277, typecheck service.rs 32-88, assembling 170-280 and constants, planning's scope_of, comparing::constants::article) |
@@ -159,11 +176,15 @@ operators' catalog, `CheckService` a `Syntax` and relations' catalog, `ParseServ
    | Q/src/outbound/syntax/factory.rs, fixtures/winnow.rs | 2 | `SyntaxService::new` replaces the factory (V67, no factory in a domain crate) |
    | X/lower.rs:21-24 (`PackTexts`) | 1 | rules handed as `&[&RuleText]`, the catalog as `&QueryModuleCatalog` (sheet 5b) |
    | V/query_bindings/types.rs:1-49 (ParameterBinding, BindingTable, BindingCell, RuleBindings) | 1 | no reader in the new crates |
-   Not here either: the rest of plan_lowering/** and kind_check/service.rs are domain/plan's rows; typecheck/keeper.rs and
+
+   Not here either: the rest of plan_lowering/** and kind_check/service.rs are domain/plan's rows; typecheck/keeper.rs
+      and
    use_case.rs:134-174 go to domain/plan and inbound/validate.
 
-3. MATCH THE PUBLIC INTERFACE (api.txt, 210 lines)
-   210 non-comment lines before `# NO LONGER PUBLIC`: 189 USE CASES, 5 PORTS, 16 FACTORIES (196 `pub` and 14 `impl` lines).
+3. MATCH THE INTERFACE (api.txt, 210 lines)
+   210 non-comment lines before `# NO LONGER PUBLIC`: 189 USE CASES, 5 PORTS, 16 FACTORIES (196 `pub` and 14 `impl`
+      lines).
+
    | Group | Items |
    |---|---|
    | Use cases | `Parse` (modules, rules), `Check` (check, check_parsed, locate), each `Send + Sync` with its `fixtures/contract.rs` |
@@ -172,52 +193,51 @@ operators' catalog, `CheckService` a `Syntax` and relations' catalog, `ParseServ
    | Points | `RyoqlPoint` (12 variants, parse/types.rs) and `impl From<RyoqlPoint> for ryo_measure::instruments::types::PointName` |
    | Port | `Syntax` (read, read_bundle, read_fragment, read_root) |
    | Factories (not a contract) | `SyntaxService<E>` + `new(E::Operators, E::Instruments)`, `SyntaxEnv { Operators, Instruments }`; `ParseService<S, I>` + `new(S, I)`; `CheckService<E>` + `new(E::Syntax, E::Catalog, E::Instruments)`, `CheckEnv { Syntax, Catalog, Instruments }` |
-   Every moved vocabulary item (program, query_syntax, query_tokens) is public exactly as listed, with its fields and variants.
+
+   Every moved vocabulary item (program, query_syntax, query_tokens) is public exactly as listed, with its fields and
+      variants.
    Derives are written once as `[derives: ..]` lines and are not compared.
    MUST NOT be public (NO LONGER PUBLIC gives each reason): CatalogSource and `QueryModuleCatalog::sources()` (read by
    ParseService alone); `QuerySourceId::text`; BareWord, QuerySpelling; `identity` and CatalogIdentity (dropped); the
-   GRAMMAR rows; `Alias` (now `ryo_operators::SourceAlias`); `FragmentText`; every describe item; the old `*UseCase`/`*Port`
-   names, `winnow()`, CatalogPort and its adapter, Relations, CatalogError, CheckError::Catalog, Checked; the eight front
+   GRAMMAR rows; `Alias` (now `ryo_operators::SourceAlias`); `FragmentText`; every describe item; the old
+      `*UseCase`/`*Port`
+   names, `winnow()`, CatalogPort and its adapter, Relations, CatalogError, CheckError::Catalog, Checked; the eight
+      front
    concepts and the parser's parts (crate-private); fixtures (behind `fixtures`, not public API).
 
-4. DEPENDENCY INJECTION AND NO FLAGS
+4. WIRE ITS DEPENDENCIES
    a) Constructors:
+
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
    | `SyntaxService::<E>::new(E::Operators, E::Instruments)` where `E: SyntaxEnv` | operators' catalog (`ryo_operators::OperatorCatalog + Send + Sync`); the adapter (`ryo_measure::instruments::interface::Instruments`) | edges/sdk and edges/cli compositions (validate's too) |
    | `ParseService::new(S, I)`, `impl<S: Syntax, I: Instruments> Parse` | a `Syntax` (SyntaxService); the adapter | the same edges, handed to programs' load |
    | `CheckService::<E>::new(E::Syntax, E::Catalog, E::Instruments)` where `E: CheckEnv` | a `Syntax`; relations' catalog (`ryo_relations::Catalog + Send + Sync`); the adapter | the same edges, handed to inbound/validate and the SDK's `query run` |
-   All generic, no `dyn`, no `Arc<dyn>`: callers hold each interface as a type parameter. `SyntaxEnv` and `CheckEnv` sit in
+
+   All generic, no `dyn`, no `Arc<dyn>`: callers hold each interface as a type parameter. `SyntaxEnv` and `CheckEnv`
+      sit in
    their concept's service.rs (form B); `ParseService<S, I>` has no bound on the struct (form A).
-   b) The crate must NEVER build or reach for: a factory (it calls none); a `Syntax`, operator catalog or relation catalog of
-   its own (`catalog::language()` is gone); another crate's service; a store, scheduler or cache; a clock, allocator counter
-   or tracing span; a measuring kit or tool; a global, static or singleton. Each comes through `new` (PATTERN.md section 7;
-   `checks/check-di.py`, no exemption). Only the eight front concepts' private services are built inside CheckService.
-   c) NO CONFIG FLAGS: no cargo feature but the test-only `fixtures`; no environment read; no mode or boolean argument that
+   b) The crate must NEVER build or reach for: a factory (it calls none); a `Syntax`, operator catalog or relation
+      catalog of
+   its own (`catalog::language()` is gone); another crate's service; a store, scheduler or cache; a clock, allocator
+      counter
+   or tracing span; a measuring kit or tool; a global, static or singleton. Each comes through `new` (PATTERN.md
+      section 7;
+   `checks/check-di.py`, with no way around it). Only the eight front concepts' private services are built inside
+      CheckService.
+   c) NO CONFIG FLAGS: no cargo feature but the test-only `fixtures`; no environment read; no mode or boolean argument
+      that
    picks an algorithm; no cfg switch (cfg(test) only). Build 139 had no flag in this code: no `env::var`, no feature but
-   `fixtures` in query_language, X/lower.rs or X/check_session/query.rs. flags-audit.md: F15 only (this crate's `fixtures`
+   `fixtures` in query_language, X/lower.rs or X/check_session/query.rs. flags-audit.md: F15 only (this crate's
+      `fixtures`
    is listed in `test-only-features`, tm-entries.md:391). Swappable part instead: the parser, behind `Syntax`.
    d) Measuring: the services enter 12 points through the injected adapter; nothing inside a per-token loop. Default
    compositions (the product, every gate image) pass `ryo_measure::InstrumentsOff`.
-   4. PROFILE (item 4 d)
-   TAKES INSTRUMENTS: `SyntaxService::new`, `ParseService::new`, `CheckService::new`: each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
-   POINTS: `ryoql.parse.modules` (`ParseModules`, in ParseService::modules); `ryoql.parse.rules` (`ParseRules`, in ParseService::rules); `ryoql.syntax.read` (`SyntaxRead`); `ryoql.syntax.fragment` (`SyntaxFragment`); `ryoql.syntax.bundle` (`SyntaxBundle`); `ryoql.syntax.root` (`SyntaxRoot`) (the four in SyntaxService); `ryoql.check` (`Check`); `ryoql.check.parsed` (`CheckParsed`); `ryoql.check.link` (`CheckLink`); `ryoql.check.inputs` (`CheckInputs`); `ryoql.check.validate` (`CheckValidate`); `ryoql.check.locate` (`Locate`) (in CheckService)
-   NOT MEASURED AT A POINT: each place below is per token; measured out of process by crate
-      Grammar productions (lines, steps, expressions): none: per-token
-      Operator word lookup while parsing (`OperatorCatalog::find`): none: per-token
-   SWAPPABLE PARTS: The parser (the winnow adapter behind `Syntax`) -> `ryo_ryoql::syntax::interface::Syntax` (api.txt:258)
-   OWNS: P38 (shared with plan, programs)
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()` and its `fixtures`: `parse`, `check`, `syntax` over the crate's fixture queries, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
-   LANDING GATE: none (no per-step point)
-   MAY IMPORT gains: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
-   DONE WHEN: (Integrator, after benchmarks (.25) joins; the same three lines are in item 9 INTEGRATOR)
-      cargo bench -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_ryoql --by-crate --observers all --out /tmp/ryo_ryoql-profile   exits 0 and writes /tmp/ryo_ryoql-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/ryoql && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_ryoql-profile --crate ryo_ryoql   prints nothing
 
 5. WRITE THE TESTS (tests.tsv, 44 rows)
    (Row numbers below count the data rows of tests.tsv from 1, after the column header.)
    10 carried, 6 restated, 26 new, 2 dropped with describe (rows 13, 14: write neither) = 44.
+
    | What it proves | Tests (tests.tsv row) | Kind |
    |---|---|---|
    | The front checks unchanged | binding (1), checking (2), expanding (3), linking (4), observation_inputs (5), remapping (6), rooting (7), validation (8), each `service_test::*` in its own concept | carried |
@@ -232,11 +252,46 @@ operators' catalog, `CheckService` a `Syntax` and relations' catalog, `ParseServ
    | Old answers byte-identical | validate_contract front rows (33, 10 rows); oracle-span front answers regenerated, 30,543 unchanged (34); end to end: row 45's 22 per-candidate rule texts and Ruff/Oxlint/Clippy parity (35) | new |
    | Tastemaker | `lint-path-never-checks` (37); `domain-dependencies` (38) | new |
    | Measuring | `ryoql_enters_every_point` (44, tests/points.rs, over `RecordingInstruments::new()`) | new |
+
    Also write: a test that `check` and `check_parsed` answer equal `CheckedQuery`s for one bundle (decision 6.4).
-   The older lowering's 20 tests / 85 rows are domain/plan's (restated against `judge`). No allocation or crossing test: no
+   The older lowering's 20 tests / 85 rows are domain/plan's (restated against `judge`). No allocation or crossing
+      test: no
    call is per file, row or cell and no table type crosses (sheet 9).
 
-6. HOLD THE PERFORMANCE
+6. PROFILE
+   TAKES INSTRUMENTS: `SyntaxService::new`, `ParseService::new`, `CheckService::new`: each `I:
+      ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment;
+      the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
+   POINTS: `ryoql.parse.modules` (`ParseModules`, in ParseService::modules); `ryoql.parse.rules` (`ParseRules`, in
+      ParseService::rules); `ryoql.syntax.read` (`SyntaxRead`); `ryoql.syntax.fragment` (`SyntaxFragment`);
+      `ryoql.syntax.bundle` (`SyntaxBundle`); `ryoql.syntax.root` (`SyntaxRoot`) (the four in SyntaxService);
+      `ryoql.check` (`Check`); `ryoql.check.parsed` (`CheckParsed`); `ryoql.check.link` (`CheckLink`);
+      `ryoql.check.inputs` (`CheckInputs`); `ryoql.check.validate` (`CheckValidate`); `ryoql.check.locate` (`Locate`)
+      (in CheckService)
+   NOT MEASURED AT A POINT: each place below is per token; measured out of process by crate
+      Grammar productions (lines, steps, expressions): none: per-token
+      Operator word lookup while parsing (`OperatorCatalog::find`): none: per-token
+   SWAPPABLE PARTS: The parser (the winnow adapter behind `Syntax`) -> `ryo_ryoql::syntax::interface::Syntax`
+      (api.txt:258)
+   OWNS: P38 (shared with plan, programs)
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with
+      `InstrumentsOff::new()` and its `fixtures`: `parse`, `check`, `syntax` over the crate's fixture queries, each at
+      N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE: none (no per-step point)
+   MAY IMPORT: Ryo crates idiomatic-sh-ryo-table, idiomatic-sh-ryo-relations, idiomatic-sh-ryo-operators,
+      idiomatic-sh-ryo-measure (the injected adapter); dev: idiomatic-sh-ryo-measure with features ["fixtures"]
+      (RecordingInstruments, CountingAllocator)
+   DONE WHEN: (Integrator, after benchmarks (.25) joins; the same three lines are in section 5 INTEGRATOR)
+      cargo bench -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3   exits 0 and prints the three
+         growth measures for each bench
+      benchmark-collector profile crate:ryo_ryoql --by-crate --observers all --out /tmp/ryo_ryoql-profile   exits 0
+         and writes /tmp/ryo_ryoql-profile/by-crate.json
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/ryoql
+         && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs
+         /tmp/ryo_ryoql-profile --crate ryo_ryoql   prints nothing
+
+7. HOLD THE PERFORMANCE
+
    | Perf gain it carries (perf-gains.tsv row) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | 40: Rust lowering replaces the Python chain (pack preparation 8.0-8.8 -> 0.093-0.095 CPU-s); parse in process into typed programs, no text plan | syntax/service.rs and the parser concepts | `Syntax::read`, `WrittenProgram` |
@@ -245,12 +300,16 @@ operators' catalog, `CheckService` a `Syntax` and relations' catalog, `ParseServ
    | 45: 21 rules and one fragment rewritten as per-candidate checks (19.93 -> 15.00 CPU-s) | the grammar and the front checks, unchanged | `Syntax`, `Check`; the 22 texts pass `check` with the same answer |
    | 13 (parked): parse outputs shared by workers | parse/shared_program, parse/parsed_modules, syntax/query_source_id | `SharedProgram`, `ParsedModules`, `QuerySourceId` are Send + Sync (Arc behind private fields; no Rc, RefCell, Cell) |
    | (not in the TSV) bdd9c5fc54: fragments read once each per pack | parse/service.rs | `read_fragment`, `ParsedModules` an Arc map |
+
    Row 10 is not this crate's: lint keys per rule text and drops the whole-call memo (lint sheet row 10, decision 3).
-   Mechanisms it must not change (mechanisms.md): M9 (plans split per query at load, merged per worker, as build 139; one
-   lowering is a later perf iteration); M11 (producers carried with their text and parsed again, as today; `check_parsed`
+   Mechanisms it must not change (mechanisms.md): M9 (plans split per query at load, merged per worker, as build 139;
+      one
+   lowering is a later perf iteration); M11 (producers carried with their text and parsed again, as today;
+      `check_parsed`
    stays a listed call with no caller in this build); M48 (two admissions, as build 139; not this crate's code, but the
    start-up cells are held at build 139 because of it).
-   How each perf criterion is measured (all Integrator, item 9):
+   How each perf criterion is measured (all Integrator, section 5):
+
    | Criterion | Command | Workload |
    |---|---|---|
    | G1 crate and total | `PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 .../price-root-split.py <tag>` | fastapi, dagster, hono, ripgrep, root; `price-root-split.py`'s "lower" bucket is split into ryo_ryoql and ryo_plan (sheet 8) |
@@ -258,185 +317,244 @@ operators' catalog, `CheckService` a `Syntax` and relations' catalog, `ParseServ
    | Start-up cells | `images.sh` + `window-nine.sh .. startup` + `window-table.py` | zero-file Python, TypeScript, Rust, build 139 in the same window |
    | Crate bench and profile | `cargo bench`, `benchmark-collector profile`, `profiling.py` | the crate's fixture queries at N and 4N |
 
-6b. THE BENCHMARKS THAT PROVE IT
+   The benchmarks that prove it:
+
    | Benchmark | What it proves for this crate | Command | Pass | Builder or Integrator |
    |---|---|---|---|---|
    | The crate's own `benches/performance.rs` (divan) | `parse`, `check`, `syntax` grow linearly; Asymptote `performance/ryoql` lock entries | `cargo bench -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3` | exits 0, prints ns-per-element, ns-per-element-4n, growth-percent per bench | Integrator |
-   | Linter parity (Ruff 12,770 of 13,167, Oxlint 2,644 of 2,687, Clippy 1,015 of 1,015) | the parse and the front checks keep every rule's answer (row 45's 22 texts included) | `ONE_PATH_IMAGES=/workspaces/idiomatic-target/ryoql-landing-images TIP_TREE=$(git rev-parse --show-toplevel) TIP_PYTHON_PACK=$(git rev-parse --show-toplevel)/crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/three-scores.py gate$(git rev-parse --short=9 HEAD)` (benchmarks/brief.md item 7) | prints `SCORES ruff 12770 of 13167 \| oxlint 2644 of 2687 \| clippy 1015 of 1015` | Integrator (runs once benchmarks joins) |
-   | Per-rule compile and case times (P38, `bench-verify`) | rule compile still measured: `compile-ms`, `max-case-ms`, `total-ms` (Asymptote 1,742, 1,745, 1,744 entries) through `verify_cases` (benchmarks/sheet.md:518-520) | the benchmarks crate's `benchmark-collector bench` line (benchmarks/brief.md item 7) | each exits 0 with build 139's PASS, FAIL, DEFERRED counts | Integrator |
+   | Linter parity (Ruff 12,770 of 13,167, Oxlint 2,644 of 2,687, Clippy 1,015 of 1,015) | the parse and the front checks keep every rule's answer (row 45's 22 texts included) | `ONE_PATH_IMAGES=/workspaces/idiomatic-target/ryoql-landing-images TIP_TREE=$(git rev-parse --show-toplevel) TIP_PYTHON_PACK=$(git rev-parse --show-toplevel)/crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/three-scores.py gate$(git rev-parse --short=9 HEAD)` (benchmarks/brief.md step 8) | prints `SCORES ruff 12770 of 13167 \| oxlint 2644 of 2687 \| clippy 1015 of 1015` | Integrator (runs once benchmarks joins) |
+   | Per-rule compile and case times (P38, `bench-verify`) | rule compile still measured: `compile-ms`, `max-case-ms`, `total-ms` (Asymptote 1,742, 1,745, 1,744 entries) through `verify_cases` (benchmarks/sheet.md:518-520) | the benchmarks crate's `benchmark-collector bench` line (benchmarks/brief.md step 8) | each exits 0 with build 139's PASS, FAIL, DEFERRED counts | Integrator |
    | 12-workload findings check | findings identical to build 139 | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)` | every step PASS, exit 0 | Integrator (from the first layer that builds an image, BUILD.md step 4) |
-   | Span oracle and validate contract | the front's 30,543 answers and 10 front rows unchanged | the oracle command of item 9 | `same` but the named rows | Integrator |
-   | Start-up window (window-nine startup) | Python, TypeScript, Rust zero-file start-up cells | the images.sh + window-nine.sh line of item 9 | each cell at build 139 or better beyond nf139's floor | Integrator |
-   | Price line by crate | G1: ryo_ryoql and the total | the PRICE_BY_CRATE loop of item 9 | within +0.2%, no BREACH | Integrator |
-   | Allocator calls | G3 | the price-malloc-calls loop of item 9 | within +0.5% | Integrator |
+   | Span oracle and validate contract | the front's 30,543 answers and 10 front rows unchanged | the oracle command of section 5 | `same` but the named rows | Integrator |
+   | Start-up window (window-nine startup) | Python, TypeScript, Rust zero-file start-up cells | the images.sh + window-nine.sh line of section 5 | each cell at build 139 or better beyond nf139's floor | Integrator |
+   | Price line by crate | G1: ryo_ryoql and the total | the PRICE_BY_CRATE loop of section 5 | within +0.2%, no BREACH | Integrator |
+   | Allocator calls | G3 | the price-malloc-calls loop of section 5 | within +0.5% | Integrator |
    | Allocation / crossing tests | none: no per-file, per-row or per-cell call (sheet 9) | - | - | - |
+
    The lint images and Tastemaker reach this crate only through the SDK; no ryoql name is reached, so they cannot break.
 
-7. TASTEMAKER ENTRIES (tm-entries.md)
-   - `crate-ryoql` (spec idiomatic.arch/crate, at crates/domain/idiomatic-sh-ryo-ryoql)
-   - `domain-ryoql` (spec idiomatic.arch/domain: concepts syntax/, parse/, check/)
-   - `internal-package-allowlist` for this Cargo.toml: table, relations, operators, measure
-   - `grammar-lists-every-parser` (line 73): parsers = src/syntax/service.rs, src/program_text/service.rs, src/program_line/service.rs, src/conditions/service.rs; grammar = src/syntax/constants.rs
-   - `relation-columns-by-name` (line 74 includes ryoql)
-   - `static-domain-interfaces` (no `dyn Syntax`, `dyn Check`, ...)
-   - `env-beside-struct` (SyntaxEnv, CheckEnv in service.rs)
-   - `no-cell-copies`
-   - `crate-layers` (ryoql above operators, below plan)
-   - `lint-path-never-checks` (lint, programs and application never name `Check`/`check`/`check_parsed`)
-   - `test-only-features` (this crate's `fixtures`)
-   - `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing`
-   - The Asymptote lock entries keyed `crates/query_language/**` are re-keyed to the new path (sheet 8).
+8. TASTEMAKER
 
-8. CHECKLIST: verify every line before you say done
-   | # | Check | How you verify it for this crate | Builder or Integrator |
-   |---|---|---|---|
-   | A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt:61, :257, :267, :287 | Builder |
-   | A2 | one trait per concept, its methods each with contract cases | `Parse` (2 methods) and `Check` (3) with parse/ and check/ fixtures/contract.rs | Builder |
-   | A3 | each port declared by the crate that uses it | `Syntax` here, used by ParseService and CheckService (api.txt:258-265) | Builder |
-   | A4 | an implementer has everything public | syntax/fixtures.rs implements `Syntax` and builds | Builder |
-   | A5 | everything else private, with a reason | NO LONGER PUBLIC items are `pub(crate)` or gone (item 3) | Builder |
-   | A6 | one factory per adapter; only edges call factories | one `new` per service (api.txt:269, 272, 275); no factory function | Builder |
-   | A7 | built API equals api.txt | `cargo public-api` + `listing-diff.py ryo_ryoql` prints nothing | Builder |
-   | B1 | no public Option | `python3 C/checks/check-plain.py C` prints nothing for ryoql | Builder |
-   | B2 | no bare primitives | the same script | Builder |
-   | B3 | one definition per concept | `python3 C/checks/check-types.py C`; the SDK's copies folded in | Builder |
-   | B4 | every enum lists variants, every struct fields | built listing equals api.txt | Builder |
-   | B5 | no layout word in a signature | no rows, columns, slots in api.txt | Builder |
-   | C1 | long-lived deps injected once through `new` | item 4 a) | Builder |
-   | C2 | no store in a method | `python3 C/checks/check-di.py C` | Builder |
-   | C3 | methods take only what they act on | `modules(&QueryModuleCatalog)`, `rules(&[&RuleText])`, `check(QueryRequest)` | Builder |
-   | C4 | injected types generic; one env trait where needed | SyntaxEnv, CheckEnv (form B); ParseService<S, I> (form A) | Builder |
-   | C5 | no `dyn` on a domain trait | `git grep -n 'dyn ' -- src` prints nothing; `static-domain-interfaces` | Builder |
-   | C6 | only edges name concrete implementations | the crate names no adapter of another crate | Builder |
-   | C7 | fixtures implement each interface; a test drives the crate through fakes | `check_through_fixtures`, `parse_through_fixture` pass | Builder |
-   | D1 | spec matches namespace | `domain-ryoql` = idiomatic.arch/domain | Integrator (tm check) |
-   | D2 | files are concept dir + primitive | `python3 C/checks/check-files.py C`; your tree equals item 1 | Builder |
-   | D3 | behaviour is one trait in interface.rs, impl in service.rs, no I/O | each concept dir of item 1 | Builder |
-   | D4 | no file over the length rule; no catch-all names | `wc -l src/**/*.rs`; Tastemaker | Integrator (tm check) |
-   | D5 | imports only allowed; IMPORTS = MAY IMPORT | `cargo tree` line of item 9; `python3 C/checks/check-graph.py C` | Integrator |
-   | E1 | no open tm-violations row | V8, V21, V37, V38, V67, V68, V74, V82 FIXED | Builder |
-   | E2 | crate-ryoql and its spec entry at the new path | tm-entries.md:67-68 | Builder |
-   | E3 | rules with old paths re-pointed | grammar-lists-every-parser (73), relation-columns-by-name (74) | Integrator (tm check) |
-   | E4 | new rules drafted | lint-path-never-checks (tm-entries.md:616), static-domain-interfaces, env-beside-struct, test-only-features | Builder |
-   | F1 | every live gain names a listing item | item 6 table | Builder |
-   | F2 | hot data stays in the store | n/a: the crate holds no cell data | - |
-   | F3 | allocation and crossing tests where hot data is touched | n/a: no call per file, row or cell (sheet 9) | - |
-   | F4 | gate cells, bar-cell rule, G1, improvements stated | Success table and item 6 | Builder |
-   | G1 | every benchmark reaching this crate still builds and measures the same | item 6b; benchmarks/sheet.md section 5 (e) and 8 | Integrator |
-   | G2 | stderr keys and tracing events still produced | n/a: the crate prints no key and emits no event (sheet 8) | - |
-   | H1 | Owns is one thing | "reading RyoQL" (sheet.md:10) | Builder |
-   | H2 | each lever changeable inside the crate | L6 (the winnow adapter, ONE-CRATE, levers.md:51) | Builder |
-   | I1 | no open choice; DONE WHEN lines are commands | `python3 C/checks/check-workorders.py C` | Builder |
-   | I2 | moves.tsv covers every file | `coverage.py`; 268 rows accounted for in item 2 | Builder |
-   | I3 | tests.tsv carries every old test or says why | item 5 (44 rows) | Builder |
-   | I4 | every DONE WHEN command runs as written | item 9: paths, flags, values; result after each | Builder |
-   | I5 | contracts compile together | the stub workspace builds 0 errors 0 warnings | Builder |
-   | J1 | quoted signatures match the code | `check-quotes.py` | Builder |
-   | J2 | no trait without a fate | `check-ledger.py` | Builder |
-   | J3 | summary matches the listing | summary.md FACTORIES with the adapter and `ParseService<S, I>` | Builder |
-   | K1 | dataflow.dot nodes and edges match | Check, CheckEnv, CheckService(::new), Parse, ParseService(::new), Syntax, SyntaxEnv, SyntaxService(::new) | Builder |
-   | K2 | dataflow.py passes | `python3 C/checks/dataflow.py` | Builder |
-   | K3 | composition probe type-checks | stub workspace with the probe, 0/0 | Builder |
-   | L1 | no language concept | `leaks.py`; adapter_test L719 path neutral | Builder |
-   | L2 | no linter or benchmark rule concept | `leaks.py` | Builder |
-   | L3 | relations and words come from a language | relations through `CheckEnv::Catalog` | Builder |
-   | L4 | no benchmark pack read | `leaks.py`, `check-graph.py` | Builder |
-   | M1 | new semantic families need no contract change | relations come from `ryo_relations::Catalog` | Builder |
-   | M2 | nothing assumes a parser-filled relation | the front checks read the catalog | Builder |
-   | M3 | repository-wide answers can reach rules | crossed per request, no per-file assumption | Builder |
-   | M4 | a whole-program phase could be added | no phase order in the contract | Builder |
-   | M5 | nothing semantic folded or dropped | the written program keeps every field (api.txt:61-240) | Builder |
-   | N1 | wall time | crate profile `P1-wall` (item 4 d DONE WHEN) | Integrator |
-   | N2 | CPU time | crate profile `P2-cpu` | Integrator |
-   | N3 | phase clocks | n/a: OWNS P38 only; produces no phase clock | - |
-   | N4 | start-up keys | n/a: the crate does not own start-up (sdk, cli, images do) | - |
-   | N5 | warm and one edit | n/a: not owned here | - |
-   | N6 | CPU samples | `P6-samples` lists ryo_ryoql | Integrator |
-   | N7 | off-CPU per point | clock rows carry `off_cpu_ns` | Integrator |
-   | N8 | call time per point | clock rows carry `calls cpu_ns self_cpu_ns wall_ns` | Integrator |
-   | N9 | latency distribution | clock rows carry `p50_ns p90_ns p99_ns max_ns` | Integrator |
-   | N10 | thread utilisation | n/a: runs no workers | - |
-   | N11 | start-up by crate | `P12-startup-ir` lists ryo_ryoql | Integrator |
-   | N12 | instructions, G1 +0.2%, PRICE_BY_CRATE command | the PRICE_BY_CRATE loop of item 9 | Integrator |
-   | N13 | inclusive instructions and calls | `P14-inclusive`; counts rows carry `calls` | Integrator |
-   | N14 | cache misses | `P15-cache-misses` | Integrator |
-   | N15 | branch mispredictions | `P16-branch-misses` | Integrator |
-   | N16 | hardware counters | cycles and IPC, or `unsupported` | Integrator |
-   | N17 | peak RSS | `P18-peak-rss` | Integrator |
-   | N18 | peak heap | `P19-peak-heap` | Integrator |
-   | N19 | heap at peak by crate | `P20-heap-at-peak` | Integrator |
-   | N20 | allocator calls, G3 | `P21-alloc-calls`; allocations rows carry `allocs`; the malloc loop of item 9 | Integrator |
-   | N21 | allocated bytes | `P22-alloc-bytes`; rows carry `alloc_bytes` | Integrator |
-   | N22 | allocations independent of N | n/a: not on the per-file path (sheet 9) | - |
-   | N23 | cell crossings | n/a: touches no cell | - |
-   | N24 | retained bytes | n/a: keeps nothing past the run | - |
-   | N25 | page faults | the crate's profile reports minor and major faults | Integrator |
-   | N26 | context switches | the crate's profile reports them | Integrator |
-   | N27 | CPU migrations | the crate's profile reports them | Integrator |
-   | N28 | system calls by crate | `P29-syscalls`: 0 (domain) | Integrator |
-   | N29 | file bytes by crate | `P30-io-bytes`: 0 (no I/O) | Integrator |
-   | N30 | kept-store size | n/a: keeps no records | - |
-   | N31 | session counters | n/a: feeds no CHECK_SESSION key | - |
-   | N32 | node counters | n/a: counts no node runs | - |
-   | N33 | rows in and out | `ryoql.parse.*` counts rows carry texts in and out (`rows_in`, `rows_out`) | Integrator |
-   | N34 | outcomes | an unread rule shows as rows_in > rows_out at `ryoql.parse.rules`; a refusal leaves its `ryoql.check*` point | Integrator |
-   | N35 | growth at N and 4N | BENCH line of item 4 d; `profiling.py static` | Integrator |
-   | N36 | micro-bench of every use case through public `new` with `InstrumentsOff::new()` | `parse`, `check`, `syntax` benches | Integrator |
-   | N37 | per-rule compile and case times | `compile-ms`, `max-case-ms`, `total-ms` still run (item 6b) | Integrator |
-   | N38 | binary size by crate | `P39-binary-bytes` | Integrator |
-   | N39 | compile time by crate | `P40-compile-s` | Integrator |
-   | N40 | tool: clock | clock row per point in the metered run; none with InstrumentsOff | Integrator |
-   | N41 | tool: allocations | allocations row per point | Integrator |
-   | N42 | tool: counts | counts row per point; `ryoql_enters_every_point` passes | Builder (test), Integrator (run) |
-   | N43 | tool: trace | a trace span per point | Integrator |
-   | N44 | tool: instructions | Callgrind trace at the points holds only them | Integrator |
-   | N45 | tool: samples | point markers in the perf run | Integrator |
-   | N46 | tool: heap | heap row per point | Integrator |
-   | N47 | tool: hardware | hardware row or `unsupported` | Integrator |
-   | N48 | run counters only through the adapter | n/a: the crate reads no run counter | - |
-   | N49 | every service `new` takes the adapter, generic | api.txt:269, 272, 275, 284-285; `profiling.py static domain/ryoql` | Builder |
-   | N50 | `RyoqlPoint` and its From on the listing; no `PointName(` outside types.rs | api.txt:242-255; `git grep -n 'PointName(' -- src` only in parse/types.rs | Builder |
-   | N51 | no point in a per-token loop | NOT MEASURED AT A POINT lines of item 4 d | Builder |
-   | N52 | swappable parts injected | `Syntax` (profiling-beads/6-ryoql.md row 1) | Builder |
-   | N53 | only edges pick the tools | no `ryo_profile`, real tool, clock or span in src; `profiling.py static` | Builder |
-   | N54 | zero cost off | gate images compose `InstrumentsOff`; G1 and G5 at the gate | Integrator |
-   | N55 | per-step points have a landing gate | n/a: no per-step point | - |
-   | N56 | brief has its PROFILE item | item 4 d; `profiling.py static domain/ryoql` prints nothing | Builder |
-   | N57 | IMPORTS and MAY IMPORT name measure | sheet.md section 9 IMPORTS; "Before you start" MAY IMPORT | Builder |
-   | N58 | no withdrawn design on the listing | `profiling.py static` | Builder |
-   | N59 | the crate appears in every per-crate measure | `profiling.py outputs /tmp/ryo_ryoql-profile --crate ryo_ryoql` prints no MISSING | Integrator |
+   | Entry | What it holds |
+   |---|---|
+   | `crate-ryoql` | spec idiomatic.arch/crate, at crates/domain/idiomatic-sh-ryo-ryoql |
+   | `domain-ryoql` | spec idiomatic.arch/domain: concepts syntax/, parse/, check/ |
+   | `internal-package-allowlist` | for this Cargo.toml: table, relations, operators, measure |
+   | `grammar-lists-every-parser` | (line 73): parsers = src/syntax/service.rs, src/program_text/service.rs, src/program_line/service.rs, src/conditions/service.rs; grammar = src/syntax/constants.rs |
+   | `relation-columns-by-name` | line 74 includes ryoql |
+   | `static-domain-interfaces` | no `dyn Syntax`, `dyn Check`, ... |
+   | `env-beside-struct` | SyntaxEnv, CheckEnv in service.rs |
+   | `no-cell-copies` | this crate is listed |
+   | `crate-layers` | ryoql above operators, below plan |
+   | `lint-path-never-checks` | lint, programs and application never name `Check`/`check`/`check_parsed` |
+   | `test-only-features` | this crate's `fixtures` |
+   | `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` | every service takes the kit; edges compose it; no local timing |
+   | Asymptote lock entries | the entries keyed `crates/query_language/**` re-keyed to the new path (sheet 8) |
+
+## 4. Checklist
+
+| Line | This crate's pass condition | How to verify | Who |
+|---|---|---|---|
+| A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt:61, :257, :267, :287 | Builder |
+| A2 | one trait per concept, its methods each with contract cases | `Parse` (2 methods) and `Check` (3) with parse/ and check/ fixtures/contract.rs | Builder |
+| A3 | each port declared by the crate that uses it | `Syntax` here, used by ParseService and CheckService (api.txt:258-265) | Builder |
+| A4 | an implementer has everything public | syntax/fixtures.rs implements `Syntax` and builds | Builder |
+| A5 | everything else private, with a reason | NO LONGER PUBLIC items are `pub(crate)` or gone (step 3) | Builder |
+| A6 | one factory per adapter; only edges call factories | one `new` per service (api.txt:269, 272, 275); no factory function | Builder |
+| A7 | built API equals api.txt | `cargo public-api` + `listing-diff.py ryo_ryoql` prints nothing | Builder |
+| B1 | no public Option | `python3 C/checks/check-plain.py C` prints nothing for ryoql | Builder |
+| B2 | no bare primitives | the same script | Builder |
+| B3 | one definition per concept | `python3 C/checks/check-types.py C`; the SDK's copies folded in | Builder |
+| B4 | every enum lists variants, every struct fields | built listing equals api.txt | Builder |
+| B5 | no layout word in a signature | no rows, columns, slots in api.txt | Builder |
+| C1 | long-lived deps injected once through `new` | step 4 | Builder |
+| C2 | no store in a method | `python3 C/checks/check-di.py C` | Builder |
+| C3 | methods take only what they act on | `modules(&QueryModuleCatalog)`, `rules(&[&RuleText])`, `check(QueryRequest)` | Builder |
+| C4 | injected types generic; one env trait where needed | SyntaxEnv, CheckEnv (form B); ParseService<S, I> (form A) | Builder |
+| C5 | no `dyn` on a domain trait | `git grep -n 'dyn ' -- src` prints nothing; `static-domain-interfaces` | Builder |
+| C6 | only edges name concrete implementations | the crate names no adapter of another crate | Builder |
+| C7 | fixtures implement each interface; a test drives the crate through fakes | `check_through_fixtures`, `parse_through_fixture` pass | Builder |
+| D1 | spec matches namespace | `domain-ryoql` = idiomatic.arch/domain | Integrator (tm check) |
+| D2 | files are concept dir + primitive | `python3 C/checks/check-files.py C`; your tree equals step 1 | Builder |
+| D3 | behaviour is one trait in interface.rs, impl in service.rs, no I/O | each concept dir of step 1 | Builder |
+| D4 | no file over the length rule; no catch-all names | `wc -l src/**/*.rs`; Tastemaker | Integrator (tm check) |
+| D5 | imports only allowed; IMPORTS = MAY IMPORT | `cargo tree` line of section 5; `python3 C/checks/check-graph.py C` | Integrator |
+| E1 | no open tm-violations row | V8, V21, V37, V38, V67, V68, V74, V82 FIXED | Builder |
+| E2 | crate-ryoql and its spec entry at the new path | tm-entries.md:67-68 | Builder |
+| E3 | rules with old paths re-pointed | grammar-lists-every-parser (73), relation-columns-by-name (74) | Integrator (tm check) |
+| E4 | new rules drafted | lint-path-never-checks (tm-entries.md:616), static-domain-interfaces, env-beside-struct, test-only-features | Builder |
+| F1 | every live gain names a listing item | step 7 table | Builder |
+| F2 | hot data stays in the store | n/a: the crate holds no cell data | - |
+| F3 | allocation and crossing tests where hot data is touched | n/a: no call per file, row or cell (sheet 9) | - |
+| F4 | gate cells, bar-cell rule, G1, improvements stated | section 2 and step 7 | Builder |
+| G1 | every benchmark reaching this crate still builds and measures the same | step 7; benchmarks/sheet.md section 5 (e) and 8 | Integrator |
+| G2 | stderr keys and tracing events still produced | n/a: the crate prints no key and emits no event (sheet 8) | - |
+| H1 | Owns is one thing | "reading RyoQL" (sheet.md:10) | Builder |
+| H2 | each lever changeable inside the crate | L6 (the winnow adapter, ONE-CRATE, levers.md:51) | Builder |
+| I1 | no open choice; DONE WHEN lines are commands | `python3 C/checks/check-workorders.py C` | Builder |
+| I2 | moves.tsv covers every file | `coverage.py`; 268 rows accounted for in step 2 | Builder |
+| I3 | tests.tsv carries every old test or says why | step 5 (44 rows) | Builder |
+| I4 | every DONE WHEN command runs as written | section 5: paths, flags, values; result after each | Builder |
+| I5 | contracts compile together | the stub workspace builds 0 errors 0 warnings | Builder |
+| J1 | quoted signatures match the code | `check-quotes.py` | Builder |
+| J2 | no trait without a fate | `check-ledger.py` | Builder |
+| J3 | summary matches the listing | summary.md FACTORIES with the adapter and `ParseService<S, I>` | Builder |
+| K1 | dataflow.dot nodes and edges match | Check, CheckEnv, CheckService(::new), Parse, ParseService(::new), Syntax, SyntaxEnv, SyntaxService(::new) | Builder |
+| K2 | dataflow.py passes | `python3 C/checks/dataflow.py` | Builder |
+| K3 | composition probe type-checks | stub workspace with the probe, 0/0 | Builder |
+| L1 | no language concept | `leaks.py`; adapter_test L719 path neutral | Builder |
+| L2 | no linter or benchmark rule concept | `leaks.py` | Builder |
+| L3 | relations and words come from a language | relations through `CheckEnv::Catalog` | Builder |
+| L4 | no benchmark pack read | `leaks.py`, `check-graph.py` | Builder |
+| M1 | new semantic families need no contract change | relations come from `ryo_relations::Catalog` | Builder |
+| M2 | nothing assumes a parser-filled relation | the front checks read the catalog | Builder |
+| M3 | repository-wide answers can reach rules | crossed per request, no per-file assumption | Builder |
+| M4 | a whole-program phase could be added | no phase order in the contract | Builder |
+| M5 | nothing semantic folded or dropped | the written program keeps every field (api.txt:61-240) | Builder |
+| N1 | wall time | crate profile `P1-wall` (step 6 DONE WHEN) | Integrator |
+| N2 | CPU time | crate profile `P2-cpu` | Integrator |
+| N3 | phase clocks | n/a: OWNS P38 only; produces no phase clock | - |
+| N4 | start-up keys | n/a: the crate does not own start-up (sdk, cli, images do) | - |
+| N5 | warm and one edit | n/a: not owned here | - |
+| N6 | CPU samples | `P6-samples` lists ryo_ryoql | Integrator |
+| N7 | off-CPU per point | clock rows carry `off_cpu_ns` | Integrator |
+| N8 | call time per point | clock rows carry `calls cpu_ns self_cpu_ns wall_ns` | Integrator |
+| N9 | latency distribution | clock rows carry `p50_ns p90_ns p99_ns max_ns` | Integrator |
+| N10 | thread utilisation | n/a: runs no workers | - |
+| N11 | start-up by crate | `P12-startup-ir` lists ryo_ryoql | Integrator |
+| N12 | instructions, G1 +0.2%, PRICE_BY_CRATE command | the PRICE_BY_CRATE loop of section 5 | Integrator |
+| N13 | inclusive instructions and calls | `P14-inclusive`; counts rows carry `calls` | Integrator |
+| N14 | cache misses | `P15-cache-misses` | Integrator |
+| N15 | branch mispredictions | `P16-branch-misses` | Integrator |
+| N16 | hardware counters | cycles and IPC, or `unsupported` | Integrator |
+| N17 | peak RSS | `P18-peak-rss` | Integrator |
+| N18 | peak heap | `P19-peak-heap` | Integrator |
+| N19 | heap at peak by crate | `P20-heap-at-peak` | Integrator |
+| N20 | allocator calls, G3 | `P21-alloc-calls`; allocations rows carry `allocs`; the malloc loop of section 5 | Integrator |
+| N21 | allocated bytes | `P22-alloc-bytes`; rows carry `alloc_bytes` | Integrator |
+| N22 | allocations independent of N | n/a: not on the per-file path (sheet 9) | - |
+| N23 | cell crossings | n/a: touches no cell | - |
+| N24 | retained bytes | n/a: keeps nothing past the run | - |
+| N25 | page faults | the crate's profile reports minor and major faults | Integrator |
+| N26 | context switches | the crate's profile reports them | Integrator |
+| N27 | CPU migrations | the crate's profile reports them | Integrator |
+| N28 | system calls by crate | `P29-syscalls`: 0 (domain) | Integrator |
+| N29 | file bytes by crate | `P30-io-bytes`: 0 (no I/O) | Integrator |
+| N30 | kept-store size | n/a: keeps no records | - |
+| N31 | session counters | n/a: feeds no CHECK_SESSION key | - |
+| N32 | node counters | n/a: counts no node runs | - |
+| N33 | rows in and out | `ryoql.parse.*` counts rows carry texts in and out (`rows_in`, `rows_out`) | Integrator |
+| N34 | outcomes | an unread rule shows as rows_in > rows_out at `ryoql.parse.rules`; a refusal leaves its `ryoql.check*` point | Integrator |
+| N35 | growth at N and 4N | BENCH line of step 6; `profiling.py static` | Integrator |
+| N36 | micro-bench of every use case through public `new` with `InstrumentsOff::new()` | `parse`, `check`, `syntax` benches | Integrator |
+| N37 | per-rule compile and case times | `compile-ms`, `max-case-ms`, `total-ms` still run (step 7) | Integrator |
+| N38 | binary size by crate | `P39-binary-bytes` | Integrator |
+| N39 | compile time by crate | `P40-compile-s` | Integrator |
+| N40 | tool: clock | clock row per point in the metered run; none with InstrumentsOff | Integrator |
+| N41 | tool: allocations | allocations row per point | Integrator |
+| N42 | tool: counts | counts row per point; `ryoql_enters_every_point` passes | Builder (test), Integrator (run) |
+| N43 | tool: trace | a trace span per point | Integrator |
+| N44 | tool: instructions | Callgrind trace at the points holds only them | Integrator |
+| N45 | tool: samples | point markers in the perf run | Integrator |
+| N46 | tool: heap | heap row per point | Integrator |
+| N47 | tool: hardware | hardware row or `unsupported` | Integrator |
+| N48 | run counters only through the adapter | n/a: the crate reads no run counter | - |
+| N49 | every service `new` takes the adapter, generic | api.txt:269, 272, 275, 284-285; `profiling.py static domain/ryoql` | Builder |
+| N50 | `RyoqlPoint` and its From on the listing; no `PointName(` outside types.rs | api.txt:242-255; `git grep -n 'PointName(' -- src` only in parse/types.rs | Builder |
+| N51 | no point in a per-token loop | NOT MEASURED AT A POINT lines of step 6 | Builder |
+| N52 | swappable parts injected | `Syntax` (profiling-beads/6-ryoql.md row 1) | Builder |
+| N53 | only edges pick the tools | no `ryo_profile`, real tool, clock or span in src; `profiling.py static` | Builder |
+| N54 | zero cost off | gate images compose `InstrumentsOff`; G1 and G5 at the gate | Integrator |
+| N55 | per-step points have a landing gate | n/a: no per-step point | - |
+| N56 | brief has its PROFILE item | step 6; `profiling.py static domain/ryoql` prints nothing | Builder |
+| N57 | IMPORTS and MAY IMPORT name measure | sheet.md section 9 IMPORTS; step 6 MAY IMPORT | Builder |
+| N58 | no withdrawn design on the listing | `profiling.py static` | Builder |
+| N59 | the crate appears in every per-crate measure | `profiling.py outputs /tmp/ryo_ryoql-profile --crate ryo_ryoql` prints no MISSING | Integrator |
+
+## 5. Done when
 
 9. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-ryoql --all-targets --all-features --offline   exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-ryoql -sss > /tmp/ryo_ryoql.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_ryoql /tmp/ryo_ryoql.api   prints nothing (rustdoc JSON of the crate may stand in for the text; listing-diff.py normalises paths, whitespace and notations)
-      cargo test -p idiomatic-sh-ryo-ryoql --features fixtures --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/ryoql   prints nothing
-   INTEGRATOR (bead .26 runs these in its per-layer check once this crate joins; not yours: they need real dependencies, the tree-built tm or images, domain/operators/trial.md:885):
-      cargo test -p idiomatic-sh-ryo-ryoql --features fixtures   the rows of tests.tsv whose destination is in this crate pass, by name; none ignored
-      cargo tree -p idiomatic-sh-ryo-ryoql --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u   prints exactly measure, operators, relations, ryoql, table
-      git grep -n -E 'lower_with_observations|LoweringError|Checked::|Deferred|lowering_builder|keeper::|CatalogPort|winnow\(\)' -- crates/ryo   prints nothing
+      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-ryoql --all-targets --all-features --offline   exits 0 with
+         no warning
+      cargo public-api -p idiomatic-sh-ryo-ryoql -sss > /tmp/ryo_ryoql.api && python3
+         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_ryoql
+         /tmp/ryo_ryoql.api   prints nothing (rustdoc JSON of the crate may stand in for the text; listing-diff.py
+         normalises paths, whitespace and notations)
+      cargo test -p idiomatic-sh-ryo-ryoql --features fixtures --no-fail-fast   every test that reaches no generated
+         stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub
+         workspace), and build-notes.md lists it by name as STUB-GAP
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/ryoql
+         prints nothing
+   INTEGRATOR (bead .26 runs these in its per-layer check once this crate joins; not yours: they need real
+      dependencies, the tree-built tm or images, domain/operators/trial.md:885):
+      cargo test -p idiomatic-sh-ryo-ryoql --features fixtures   the rows of tests.tsv whose destination is in this
+         crate pass, by name; none ignored
+      cargo tree -p idiomatic-sh-ryo-ryoql --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u
+         prints exactly measure, operators, relations, ryoql, table
+      git grep -n -E
+         'lower_with_observations|LoweringError|Checked::|Deferred|lowering_builder|keeper::|CatalogPort|winnow\(\)'
+         -- crates/ryo   prints nothing
       git grep -n -E 'ryo_values::domain::(plans|written_rows|lineage|plan_orders)' -- crates/ryo   prints nothing
-      cd /tmp && rm -rf ryo_plan_oracle && mkdir ryo_plan_oracle && cd - && cp /workspaces/ryo-poc-evidence/next/build/ports/stage2/validate-oracle/oracle-span.tsv /tmp/ryo_plan_oracle/oracle-old.tsv && sed 's/ryo_sdk::/ryo::/g' /workspaces/ryo-poc-evidence/next/build/ports/stage2/validate-oracle/zz_validate_oracle.rs > crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs && ORACLE_OUT=/tmp/ryo_plan_oracle/oracle-new.tsv cargo test -p idiomatic-sh-ryo-sdk --test zz_validate_oracle dump; rm crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs; cd /tmp/ryo_plan_oracle && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/validate-oracle/classify.py   prints `same` for every row but at most 707 `(a) computed -> keeper/other refusal` (decision A's 694 mutant + 13 plan rows) and the 20 `unplanned query` rows of validate decision 2 (design-ryoql-lowering.md section 3); the harness file is removed (the same command as plan's brief: both regenerate one oracle)
-      tm check crates/ryo   passes the item 7 entries with no new violation
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo_ryoql line and the total within +0.2% of build 139 for each project and no BREACH line (gate-nocopy.md G1)
-      for p in fastapi dagster hono ripgrep root; do python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"; done   prints MALLOC no more than +0.5% on each and no BREACH line (gate-nocopy.md G3)
-      bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD) /workspaces/idiomatic-target/ryoql-landing-images && bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh gate-ryoql "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/ryoql-landing-images@$(git rev-parse HEAD)" startup && python3 /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-table.py gate-ryoql-new   prints Python, TypeScript and Rust zero-file start-up at build 139 (gate-ryoql-b139, same window, medians of three) or better beyond nf139's noise floor (gate-outcome.md)
-      bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)   prints PASS for every step and exits 0 (the twelve workloads equal build 139's)
-      cargo bench -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_ryoql --by-crate --observers all --out /tmp/ryo_ryoql-profile   exits 0 and writes /tmp/ryo_ryoql-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_ryoql-profile --crate ryo_ryoql   prints nothing
+      cd /tmp && rm -rf ryo_plan_oracle && mkdir ryo_plan_oracle && cd - && cp
+         /workspaces/ryo-poc-evidence/next/build/ports/stage2/validate-oracle/oracle-span.tsv
+         /tmp/ryo_plan_oracle/oracle-old.tsv && sed 's/ryo_sdk::/ryo::/g'
+         /workspaces/ryo-poc-evidence/next/build/ports/stage2/validate-oracle/zz_validate_oracle.rs >
+         crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs &&
+         ORACLE_OUT=/tmp/ryo_plan_oracle/oracle-new.tsv cargo test -p idiomatic-sh-ryo-sdk --test zz_validate_oracle
+         dump; rm crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs; cd /tmp/ryo_plan_oracle &&
+         python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/validate-oracle/classify.py   prints `same` for
+         every row but at most 707 `(a) computed -> keeper/other refusal` (decision A's 694 mutant + 13 plan rows) and
+         the 20 `unplanned query` rows of validate decision 2 (design-ryoql-lowering.md section 3); the harness file
+         is removed (the same command as plan's brief: both regenerate one oracle)
+      tm check crates/ryo   passes the step 8 entries with no new violation
+      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3
+         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9
+         HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo_ryoql line and the total within +0.2% of build 139 for
+         each project and no BREACH line (gate-nocopy.md G1)
+      for p in fastapi dagster hono ripgrep root; do python3
+         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py "$(git rev-parse --short=9
+         HEAD)" $p || echo "BREACH $p"; done   prints MALLOC no more than +0.5% on each and no BREACH line
+         (gate-nocopy.md G3)
+      bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD)
+         /workspaces/idiomatic-target/ryoql-landing-images && bash
+         /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash
+         /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh gate-ryoql
+         "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/ryoql-landing-images@$(git
+         rev-parse HEAD)" startup && python3 /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-table.py
+         gate-ryoql-new   prints Python, TypeScript and Rust zero-file start-up at build 139 (gate-ryoql-b139, same
+         window, medians of three) or better beyond nf139's noise floor (gate-outcome.md)
+      bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)   prints PASS for every
+         step and exits 0 (the twelve workloads equal build 139's)
+      cargo bench -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3   exits 0 and prints the three
+         growth measures for each bench
+      benchmark-collector profile crate:ryo_ryoql --by-crate --observers all --out /tmp/ryo_ryoql-profile   exits 0
+         and writes /tmp/ryo_ryoql-profile/by-crate.json
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs
+         /tmp/ryo_ryoql-profile --crate ryo_ryoql   prints nothing
 
-10. DO NOT
-   - keep or re-add any part of the older lowering
-   - add a public item that is not in api.txt
-   - parse in a domain crate other than through `Syntax`
-   - call a factory
-   - import plan, language, matching or values
-   - hold `Syntax` or `Catalog` as `dyn`
-   - change a refusal's text
-   - give `QueryRequest` a `modules` field: `check(QueryRequest)` parses the query's modules itself, `check_parsed(QueryRequest, &ParsedModules)` reads only the root (`Syntax::read_root`), as main's compile did (compile/use_case.rs:43, :55)
-   - time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool inside the crate
-   - put a point inside a per-cell, per-row, per-element or per-token loop
-   - touch anything outside your crate folder, the files moves.tsv names, and build-notes.md; edit a contracts page
-   - When an item here is wrong: stop on that item only, write the exact fix (file, line, replacement) in C/domain/ryoql/build-notes.md, carry on
+## 6. If the work order is wrong
+
+1. Stop on that item only.
+2. Write the exact fix (file, line, replacement text) in `C/domain/ryoql/build-notes.md` beside this brief.
+3. Carry on with the rest. The PM folds the fix into the contracts; never edit them yourself.
+
+## 7. Do not
+
+10. DO NOT:
+
+| Rule |
+|---|
+| keep or re-add any part of the older lowering |
+| add a public item that is not in api.txt; remove no contract |
+| parse in a domain crate other than through `Syntax` |
+| call a factory |
+| import plan, language, matching or values |
+| hold `Syntax` or `Catalog` as `dyn` |
+| change a refusal's text |
+| give `QueryRequest` a `modules` field: `check(QueryRequest)` parses the query's modules itself, `check_parsed(QueryRequest, &ParsedModules)` reads only the root (`Syntax::read_root`), as main's compile did (compile/use_case.rs:43, :55) |
+| use `Option` in a public signature, a bare primitive, `#[allow]`, `#[expect]` or a skip list |
+| read a clock, an environment variable or a cargo feature to change behaviour |
+| time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool inside the crate |
+| put a point inside a per-cell, per-row, per-element or per-token loop |
+| touch anything outside your crate folder, the files moves.tsv names, and build-notes.md; touch another crate, the workspace manifest or lock, `main`, CI, or the contracts |

@@ -65,6 +65,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    No `[[test]]` table (both test files are ordinary targets). `[[bench]] name = "performance", harness = false`.
    As its own workspace root in your worktree: an empty `[workspace]` table, build 139's lock beside it.
    The tree to create (sheet.md 5t; every file under 400 lines, no ignore):
+
    ```
    idiomatic-sh-ryo-tree/
    ├── Cargo.toml
@@ -427,7 +428,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 
 ## 5. Done when
 
-9. DONE WHEN:
+1. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-tree --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-tree -sss > /tmp/ryo_tree.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_tree /tmp/ryo_tree.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
@@ -458,7 +459,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 
 ## 7. Do not
 
-10. DO NOT:
+ 1. DO NOT:
 
 | Rule |
 |---|

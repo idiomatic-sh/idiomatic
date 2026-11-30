@@ -4,7 +4,6 @@ SIMPLER and ADAPTERS 29 Nov (owner, 29 Nov: "yes you've amde it too comoplex sim
 
 NO-TIMINGS-FLAG 30 Nov [changed: NO-TIMINGS-FLAG 30 Nov: owner "i dont want flags. i want different adapters"] (owner, 30 Nov: "i dont want flags. i want different adapters", on the default `ryo` binary keeping a `--timings` option, F10's `TimingsView`, that read `std::time::Instant` and installed `tracing` spans): the `ryo` binary has no `--timings`; it passes `InstrumentsOff` and prints no timings. Timing a run is the `ryo-profile` binary alone: it passes the adapter chosen once at its edge (`factory::on()`, or the one `--tool <name>` names) and its output prints that adapter's `lines()` (METER rows, section 1.4), with no clock read of its own. Build 139's views map to adapters (`tree` to `--tool clock`, `chrome` to `--tool trace`, `phases` to `--tool run_counters`); nothing of them is kept in the command line (flags-audit.md F10). `no-local-timing` (tm-entries.md 10b) holds the command line again, both binaries; only `idiomatic-sh-ryo-profile` is outside it.
 
-
 STATUS: drafted 29 Nov 2026, bead ryo-fmx3.1.13.23.4.166; applied to every crate 29 Nov (beads .1 to .23). Redesigned the same day after the owner's words below (the
 morning's design, attributes on traits generating decorators and a `Meter` port chosen only at the edges, is withdrawn;
 its lines are replaced, marked `[changed: PROFILING 29 Nov: ..]`). Section 7 is DECIDED. Applied to the shared pages:
@@ -13,6 +12,7 @@ gate-nocopy.md G5, `checks/profiling.py`, check-graph.py's domain order. Each cr
 swappable parts, its constructors) come from the locked specs in `profiling-beads/` (beads .1 to .23), not from here.
 
 Owner, 29 Nov (verbatim):
+
 - "every single crate needs to have profiling for every type of profiling set on it"
 - "enumerate over the different things we can measure and ensure each of them are supported."
 - "it must be a first class thing"
@@ -50,7 +50,6 @@ files); the evidence scripts (`price-line-run.py`, `price-root-split.py` `PRICE_
 ## 1. The design: one injected kit of tools, a no-op in the product  [changed: PROFILING 29 Nov: the owner's "B" and the kit, replacing the attribute and decorator design]
 
 SIMPLER and ADAPTERS 29 Nov (owner, 29 Nov: "yes you've amde it too comoplex simplify it"; then: "the "feature flags" should be different adapters passed in"): the kit of nine slots is gone. `ryo_measure` holds one trait, `Instruments` (`enter`, `leave`, `outcome`), its newtypes and one Off, `InstrumentsOff`, which every default composition passes (the product, every gate image, `Linter::new`, the `ryo` binary). Every real tool is one adapter of the same trait in `ryo_profile` (`InstrumentsClockAdapter`, `InstrumentsAllocationsAdapter`, `InstrumentsCountsAdapter`, `InstrumentsTraceAdapter`, `InstrumentsInstructionsAdapter`, `InstrumentsSamplesAdapter`, `InstrumentsHeapSnapshotAdapter`, `InstrumentsHardwareAdapter`, `InstrumentsRunCountersAdapter`, and `InstrumentsOnAdapter` for every tool): what is measured is decided by the adapter an edge passes to `new`. No cargo feature and no runtime tool list anywhere; the command line package ships two binaries, `ryo` (passes `InstrumentsOff`, links no ryo_profile code) and `ryo-profile` (passes `InstrumentsOnAdapter` or the one adapter `--tool <name>` names); the `*_metered` images pass an adapter in their `main`. Build 139's printed clock keys are `InstrumentsRunCountersAdapter`' readings at the owners' points (no engine crate reads a clock; execute's `ScanClocks`, scheduler's `ChildCpu`, project's `workers_cpu` are removed). G5 is checked per binary (0 tool symbols in `ryo`, `tm`, `vec`, `vec_ts`, `vec_rust`); G6 is "the `ryo` binary links no ryo_profile code"; `every-tool-has-off` is retired (one Off for the one trait). Text below that speaks of slots, a kit or a `profile` feature is the record. [changed: SIMPLER 29 Nov: owner "simplify it"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"] [changed: ON-ADAPTER 29 Nov: owner "simplify it": was `InstrumentsOnService`, an application service over nine adapters]
-
 
 ### 1.1 The rule (PATTERN.md section 9, "Every service is measurable, and every part worth swapping is injected")
 
@@ -304,6 +303,7 @@ bm (tools/benchmarks). L9 `x/y`: python, typescript, rust first, then the other 
 | P40 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 |
 
 Notes on the matrix:
+
 - `n` in P7-P9 and P35 for symbols: every interface is crossed per token (`Intern`, `Lookup`; its CROSSED line is "per cell"),
   so no point goes inside it (rule 3 of section 1.1) [changed: PROFILING 29 Nov: was "rule 2 forbids a span"]; its time is
   P6 and P13 by crate, at native speed. Off-CPU (P7) is zero for it by PATTERN.md (no I/O, no lock in a domain crate).
@@ -378,6 +378,7 @@ It holds one line per measure of section 2 (P10 gone), one line per tool of the 
    benchmark-collector profile crate:<lib> --by-crate --observers all --out /tmp/<lib>-profile   exits 0 and writes /tmp/<lib>-profile/by-crate.json
    python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static <folder> && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/<lib>-profile --crate <lib>   prints nothing
 ```
+
 Lint-path crates (P13 `T`) also carry, where missing (lint, sdk, cli): `for p in fastapi dagster hono ripgrep; do
 PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py
 "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a CRATE <lib> line within +0.2% for each and no
@@ -434,6 +435,7 @@ usage: profiling.py static [FOLDER ...]         (default: every crate folder of 
        profiling.py outputs DIR [--crate LIB]   (DIR holds by-crate.json and, for a metered run, meter.txt with METER rows)
        profiling.py plant                       (the self-check: plants each failure class in memory; exit 1 unless each is reported)
 ```
+
 - Crates: the folders of check-graph.py's tree (`domain/*`, `application/*`, `outbound/*`, `inbound/*`, `edges/*`,
   `languages`) plus `benchmarks`, less a folder whose sheet.md starts `DROPPED` (inbound/describe). Engine crates: every
   one but `domain/measure` (it defines the kit), `edges/sdk`, `edges/cli` (they compose it), `outbound/profile` (the real tools)

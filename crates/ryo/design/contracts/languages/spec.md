@@ -12,9 +12,11 @@
 `languages` is nine crates, one per language: python, typescript, rust, go, html, css, markdown, json and toml (package
 `idiomatic-sh-ryo-<lang>`, library `ryo_<lang>`). Each owns the facts of its one language: how its files are recognised,
 parsed by its parser library, walked into the tree, filled into the catalog's relations, and how its manifests are read.
-Each implements outbound/language's two use cases, `WalkUseCase` and `ProjectUseCase`, once and privately; an edge reaches
+Each implements outbound/language's two use cases, `WalkUseCase` and `ProjectUseCase`, once and privately; an edge
+   reaches
 a language only through `linked(I)`. They are separate crates so that each language is one thing with its own parser
-dependencies, and so that a language change (a fill, a walker, a rule pack in its benchmark folder) lands inside one crate
+dependencies, and so that a language change (a fill, a walker, a rule pack in its benchmark folder) lands inside one
+   crate
 alone. A language depends on `ryo_language` alone and never names the SDK, the linter or the query engine.
 
 ## 2. Scope
@@ -262,7 +264,8 @@ The point names are `ryo_language`'s; no language has a point type of its own. E
 point is placed once by `ryo_language` for all nine.
 
 Places with deliberately no point: each tree element written inside the syntax adapter (per element); one
-`Fillers::<relation>` row (per row); recognising a path (per element); python, one file's note decoded (per element); rust,
+`Fillers::<relation>` row (per row); recognising a path (per element); python, one file's note decoded (per element);
+   rust,
 one project job (per element). These are measured out of process by crate.
 
 ## 10. Decisions

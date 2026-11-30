@@ -73,6 +73,7 @@ What you build: The run's text dictionary: every distinct text (a name, a string
    - `[[test]] name = "allocations"` (path `tests/allocations.rs`); `[[bench]] name = "performance"`, `harness = false`.
    - Features: none.
    The src tree to create (sheet.md 5t):
+
    ```
    crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/
    ├── Cargo.toml
@@ -102,15 +103,17 @@ What you build: The run's text dictionary: every distinct text (a name, a string
                ├── value.rs          # pub struct Dictionary: base, clear, freeze, seeded, share
                └── value_test.rs     # clear voids own ids; freeze and share/seeded keep reserved words; Send assertion
    ```
+
    No `constants.rs` (the width is `u32` in the newtypes), no `errors.rs` (no failure), no `fixtures.rs` (a caller's
    fixture is the real value: `FrozenDictionary::default().layer()` and a few interns). The layout (`hashbrown::HashTable`,
    the byte buffer) is private to the two `value.rs` files.
 
 2. MOVE THE CODE (moves.tsv, 39 rows)
    Counts by kind: 3 path-only + 8 signature + 23 rewritten (15 of them new files with no source; 2 land in the store's file)
-   + 2 from-branch + 3 left-behind = 39.
+   - 2 from-branch + 3 left-behind = 39.
 
    `lookup/` (reading)
+
    | Source (rev:path:lines) | Destination (under src/) | Kind | What changes |
    |---|---|---|---|
    | 2a207464c:language/src/domain/facts/types.rs:176-202 | lookup/frozen_dictionary/value.rs | signature | `BaseWords(Arc<BaseSet>)` renamed `FrozenDictionary` (Send + Sync, Clone shares, Default empty); `BaseSet` private |
@@ -128,6 +131,7 @@ What you build: The run's text dictionary: every distinct text (a name, a string
    | (new) | lookup/frozen_dictionary/value_test.rs | rewritten | `same`: Shared for clones, Separate for equal freezes; Send + Sync assertion |
 
    `intern/` (adding)
+
    | Source (rev:path:lines) | Destination (under src/) | Kind | What changes |
    |---|---|---|---|
    | 2a207464c:language/src/domain/facts/types.rs:204-232 | intern/dictionary/value.rs | signature | `FileWords` renamed `Dictionary` (a frozen base plus additions, Send); `WordsEngine` private |
@@ -146,6 +150,7 @@ What you build: The run's text dictionary: every distinct text (a name, a string
    | (new) | intern/dictionary/value_test.rs | rewritten | clear voids own ids; freeze keeps reserved words reserved; Send assertion |
 
    Crate root and outside src
+
    | Source | Destination | Kind | What changes |
    |---|---|---|---|
    | (new) | src/lib.rs | rewritten | `mod lookup; mod intern;` and the flat `pub use` of api.txt's nine root names |
@@ -155,12 +160,14 @@ What you build: The run's text dictionary: every distinct text (a name, a string
    | (new) | tests/allocations.rs | rewritten | the allocation binary: `ryo_measure::allocations::counting_allocator::value::CountingAllocator` as `#[global_allocator]`, one test alone in its process: `intern_allocations_independent_of_n` |
 
    Rows whose destination is another crate's file (the store's builder writes them; you write nothing for them)
+
    | Source | Destination | Kind | What changes |
    |---|---|---|---|
    | 2a207464c:executor/src/finish/answer.rs:16-22 | outbound/store `src/domain/tables/answer_rows/value.rs` | rewritten | `answer::Words` moves into the store's `AnswerRows` (M2) |
    | 2a207464c:executor/src/finish/answer.rs:268-291 | outbound/store `src/domain/tables/answer_rows/value.rs` | rewritten | `Words::symbol`, `Words::path` move with `Words` |
 
    LEFT BEHIND (3 rows; none of it is written here)
+
    | Source | Where it goes and why |
    |---|---|
    | 2a207464c:executor/src/finish.rs:299-354 | `Run`'s dictionary fields `texts`, `ids` become `Dictionary`'s private layout; `lower_symbols` to domain/operators; `kind_sym`, `field_sym`, `link_sym`, `base_word_sym` (the translation cache, kept by the crate that translates a lent column, M13), `public_word_ids`, `empty`, `absent_word`, `unresolved_words` to application/execute; `paths` to the crate that numbers files; `answer_words` to the store's `AnswerRows` (M2) |
@@ -170,6 +177,7 @@ What you build: The run's text dictionary: every distinct text (a name, a string
 
 3. MATCH THE PUBLIC INTERFACE (api.txt, 39 lines)
    All 39 are USE CASES; PORTS 0; FACTORIES 0; NO LONGER PUBLIC: none (nothing in the crate is `pub(crate)` from the listing).
+
    | Group | Items |
    |---|---|
    | Concept traits (2 traits, 5 methods) | `Lookup { count, find, text }`, `Intern: Lookup { intern, reserve }` |
@@ -178,6 +186,7 @@ What you build: The run's text dictionary: every distinct text (a name, a string
    | Types (5 types, 4 variants) | `TextId(pub u32)`, `TextBytes<'a>(pub &'a [u8])`, `TextCount(pub u32)`, `TextLookup::{Found(TextId), Missing}`, `BodyMatch::{Shared, Separate}` |
    | Root re-exports (9) | `Dictionary`, `Intern`, `FrozenDictionary`, `Lookup`, `BodyMatch`, `TextBytes`, `TextCount`, `TextId`, `TextLookup` |
    Behaviour the listing does not show:
+
    - `seeded(words)` builds an own dictionary holding every word of `words` in order under the same number, each reserved
      word reserved (the tip's `install`); its base is the empty `FrozenDictionary`.
    - `share(&self)` copies every word of `self` in order, each marked interned or reserved, into a new `FrozenDictionary`
@@ -199,6 +208,7 @@ What you build: The run's text dictionary: every distinct text (a name, a string
 
 4. WIRE ITS DEPENDENCIES (no flags)
    a) Constructors and factories
+
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
    | none (FACTORIES: none) | - | - |
@@ -213,10 +223,12 @@ What you build: The run's text dictionary: every distinct text (a name, a string
       per worker), already swappable because callers take `&impl Lookup` / `&mut impl Intern` and both shapes are on the
       listing (`seeded` and `layer`), so the caller picks one (levers.md L8: one crate, no line changes).
    d) Measuring: no point in this crate; the callers place the points. Default compositions pass `InstrumentsOff`.
+
 5. WRITE THE TESTS (tests.tsv, 18 rows)
    Counts: 0 carried, 6 restated, 12 new = 18. (One new row, `absent_symbol_matches_the_empty_literal_and_keeps_its_identity`,
    restates executor `pair_checks.rs`'s test, which application/screen accounts for.) The four fixed-word rows of the
    language's `facts/service_test.rs` stay in outbound/language with `fixed`.
+
    | What it proves | Tests (file under src/ unless stated) |
    |---|---|
    | Numbering: one text one id, base ids kept | `a_base_text_keeps_its_base_code`, `a_file_text_is_coded_after_the_base_words_once`, `word_zero_is_the_empty_text`, `the_base_texts_follow_the_fixed_names` (intern/service_test.rs, restated) |
@@ -260,6 +272,7 @@ What you build: The run's text dictionary: every distinct text (a name, a string
          python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/symbols && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_symbols-profile --crate ryo_symbols   prints nothing
 
 7. HOLD THE PERFORMANCE
+
    | Perf gain it carries (perf row, what it is) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | 21 (live): a literal glob's answer reused per interned text; 57.226 -> 36.237 CPU-s | `TextId` dense from zero, one text one id within the worker's seeded dictionary, never cleared: what operators' answer pages index (`id / 512`) | `TextId`, `Intern::intern`, `Dictionary::seeded` |
@@ -425,7 +438,7 @@ What you build: The run's text dictionary: every distinct text (a name, a string
 
 ## 5. Done when
 
-9. DONE WHEN:
+1. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-symbols --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-symbols -sss > /tmp/ryo_symbols.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_symbols /tmp/ryo_symbols.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
@@ -454,7 +467,7 @@ What you build: The run's text dictionary: every distinct text (a name, a string
 
 ## 7. Do not
 
-10. DO NOT:
+ 1. DO NOT:
 
 | Rule |
 |---|

@@ -63,6 +63,7 @@ a tool would measure the measuring.
    gates the port's fake (`#[cfg(any(test, feature = "fixtures"))]`) and selects no tool.
    As its own workspace root in your worktree: an empty `[workspace]` table, build 139's lock beside it.
    The tree to create:
+
    ```
    idiomatic-sh-ryo-profile/
    ├── Cargo.toml
@@ -94,6 +95,7 @@ a tool would measure the measuring.
                ├── fixtures.rs         pub mod fake; #[cfg(test)] mod contract; #[cfg(test)] mod fake_test;
                └── fixtures/           contract.rs, fake.rs, fake_test.rs
    ```
+
    Each `adapters/<dir>.rs` holds only `pub(crate) mod adapter;` and `#[cfg(test)] mod adapter_test;`.
 
 2. MOVE THE CODE (moves.tsv, 53 rows)
@@ -173,7 +175,7 @@ a tool would measure the measuring.
    d) Measuring: this crate is the real adapters; it takes no instruments and has no points. The item below is the form
       checks/profiling.py reads.
 
-   4. PROFILE (item 4 d)
+   1. PROFILE (item 4 d)
    TAKES INSTRUMENTS: none: this crate is the real adapters; it has no service that does measured work.
    POINTS: none.
    NOT MEASURED AT A POINT: none: a point inside a tool would measure the measuring.
@@ -230,7 +232,7 @@ a tool would measure the measuring.
    | G5/G6 symbol check | absent from every default binary | item 9 `nm` line | prints 0 | Integrator |
    | price-line, allocation tests, bar windows, parity benches, short-check.sh | n/a: absent from every gate image (G5) | - | - | - |
 
-7. TASTEMAKER ENTRIES
+1. TASTEMAKER ENTRIES
    - `crate-profile` (`idiomatic.arch/crate`, distribution crates-io, tm-entries.md:608)
    - `idiomatic.arch/internal-package-allowlist` with `allowed-packages = ["idiomatic-sh-ryo-measure"]` (tm-entries.md:600)
    - `nu-hex-profile` (the `nu-hex` 0.4.0 entry, tm-entries.md 10d): the port `instruments` with its ten adapters, its `tools`
@@ -242,7 +244,7 @@ a tool would measure the measuring.
      `include` globs name the engine crates only, and this is the one crate whose purpose is to read clocks (tm-entries.md 10b)
    - `test-only-features`: `idiomatic-sh-ryo-profile/fixtures` is listed (tm-entries.md 6a)
 
-8. CHECKLIST: verify every line before you say done
+2. CHECKLIST: verify every line before you say done
    C = the contracts folder. "Script" lines are run from C.
 
    | # | Check | How you verify it for this crate | Who |
@@ -335,12 +337,12 @@ a tool would measure the measuring.
    Grouped rows count each line: N1-N2 (2), N4-N5 (2), N7-N9 (3), N11-N15 (5), N17-N21 (5), N22-N24 (3), N25-N27 (3),
    N28-N29 (2), N30-N34 (5), N35-N36 (2), N38-N39 (2), N40-N47 (8), N50-N51 (2).
 
-9. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
+3. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-profile --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-profile --features fixtures -sss > /tmp/ryo_profile.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_profile /tmp/ryo_profile.api /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/outbound/profile/api.txt   prints nothing
       cargo test -p idiomatic-sh-ryo-profile --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-      cargo metadata --format-version 1 --no-deps --manifest-path crates/ryo/crates/outbound/idiomatic-sh-ryo-profile/Cargo.toml | python3 -c 'import json,sys; print([p["features"] for p in json.load(sys.stdin)["packages"] if p["name"]=="idiomatic-sh-ryo-profile"][0])'   prints {'fixtures': []} (the test-only feature, nothing else)
+      cargo metadata --format-version 1 --no-deps --manifest-path crates/ryo/crates/outbound/idiomatic-sh-ryo-profile/Cargo.toml | python3 -c 'import json,sys; print([p["features"] for p in json.load[sys.stdin]("packages") if p["name"]=="idiomatic-sh-ryo-profile"][0])'   prints {'fixtures': []} (the test-only feature, nothing else)
    INTEGRATOR (bead .26 runs these when the crate joins; not yours):
       cargo test -p idiomatic-sh-ryo-profile   passes: the 12 rows of tests.tsv, none ignored
       cargo tree -p idiomatic-sh-ryo-profile --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo-' | grep -qx 1   exits 0 (measure is the one Ryo dependency)
@@ -348,15 +350,16 @@ a tool would measure the measuring.
       tm check crates/ryo   passes crate-profile, nu-hex-profile (once the three spec changes of tm-entries.md 10d are released), instruments-composed-at-edge, no-local-timing and test-only-features with no new violation
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/profile   prints nothing
 
-10. DO NOT
-   - Depend on any Ryo crate but measure.
-   - Add a cargo feature other than the test-only `fixtures`, an environment read or a runtime tool list.
-   - Add a point, make an adapter public, let one adapter hold another, add an `application/` layer, or write a tool's
+4. DO NOT
+
+- Depend on any Ryo crate but measure.
+- Add a cargo feature other than the test-only `fixtures`, an environment read or a runtime tool list.
+- Add a point, make an adapter public, let one adapter hold another, add an `application/` layer, or write a tool's
      measuring code twice (it lives once, in `tools/<tool>/service.rs`).
-   - Let an engine crate, the SDK or the `ryo` binary depend on this crate.
-   - Publish an adapter without its `contract::check` test, or keep per-thread state in a `static` or a `thread_local!`.
-   - Put the out-of-process observer runner here (it stays in tools/profile_tools).
-   - Touch any file outside this crate's folder and its build-notes.md; never edit a contracts page (write fixes in build-notes.md).
+- Let an engine crate, the SDK or the `ryo` binary depend on this crate.
+- Publish an adapter without its `contract::check` test, or keep per-thread state in a `static` or a `thread_local!`.
+- Put the out-of-process observer runner here (it stays in tools/profile_tools).
+- Touch any file outside this crate's folder and its build-notes.md; never edit a contracts page (write fixes in build-notes.md).
 
 Decided (profiling.md O9, O10; the one-trait design): the product and every gate image pass `InstrumentsOff` and never link this
 crate; a caller who wants measuring opts in by passing one of these adapters.

@@ -1,12 +1,11 @@
 # Build application/project
 
 BEAD: ryo-fmx3.1.13.23.5.14            WORKTREE: /workspaces/ryo-build/project
-CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-cross_file      (package idiomatic-sh-ryo-cross_file, library ryo_cross_file)
+BRANCH: claude/ryo-tree-project            PR BASE: claude/ryo-tree-execute
+CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-cross_file  (package idiomatic-sh-ryo-cross_file, library ryo_cross_file)
 The contract folder stays application/project; the crate is named `cross_file` (DECISIONS.md 11.1). Write no `ryo_project` name.
 
-## What you are building
-
-cross_file owns the cross-file phase of a lint call: the rules that look across files. It reads each project's own facts
+**What you are building.** cross_file owns the cross-file phase of a lint call: the rules that look across files. It reads each project's own facts
 (manifests, layout) once per project, holds what each file hands over until its last reader, and runs the cross-file rules
 once, after the last file, for every request of the call. Today this is spread through build 139's executor (`frontier.rs`,
 `project.rs`, `finish/population.rs`, `finish/session.rs`, `replay/readers.rs`, `closed_workers.rs` and the 223-line
@@ -15,42 +14,82 @@ once, after the last file, for every request of the call. Today this is spread t
 the language port, the store factory, tree's locate, the injected spread (which holds the scheduler), the rule budget and
 the `I: Instruments` adapter.
 
-## Success: the crate passes when every row holds
+## 0. Beads
 
-| Criterion | Measure | Pass | Checked by | When |
-|---|---|---|---|---|
-| Compiles clean | `cargo check --all-targets --all-features`, clippy | 0 errors, 0 warnings | Builder (item 9) | in the worktree, against the stubs |
-| Public interface equals api.txt | `cargo public-api -sss` through `checks/listing-diff.py` | prints nothing (69 public lines) | Builder (item 9) | in the worktree |
-| Every tests.tsv test passes | `cargo test`; the MISSING loop over tests.tsv | every test that reaches no stub passes, none ignored, the 8 compile_fail doctests included; stub failures listed as STUB-GAP; no MISSING line | Builder; Integrator for the full run | worktree; bead .26 |
-| Checklist A-N | item 8 | every line PASS or `n/a` with its reason | Builder and Integrator per row | before done |
-| Findings identical to build 139 | the twelve workloads, `short-check.sh` | identical findings on all twelve | Integrator, gate | after the layer joins |
-| Instructions in this crate (G1) | Callgrind exclusive Ir of `ryo_cross_file::`, `price-root-split.py` with `PRICE_BY_CRATE=1` | no more than +0.2% against build 139 on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | Integrator | after G1 step 1 traced HEAD |
-| Program total instructions (G1) | the same traces, total Ir | no more than +0.2% on the same five workloads (gate-nocopy.md:13) | Integrator, gate | as above |
-| Allocator calls (G3) | `price-malloc-calls.py` | no workload more than build 139's count +0.5% (gate-nocopy.md:15) | Integrator, gate | as above |
-| Peak memory (G2) | heap high water, nine benches of `window-nine.sh` | at build 139 or better beyond noise, median of three passes (gate-nocopy.md:14) | gate | quiet window |
-| Test-only symbols (G4) | `nm` over tm, vec, vec_ts, vec_rust | 0 symbols matching `Crossings`, `CountingStore`, `CountingAllocator` (gate-nocopy.md:16) | Integrator, gate | images built |
-| Bar cell dagster total CPU, one worker (row 7) | window-nine | `median(new) <= median(b139) x (1 + NF)`; b139 18.167 CPU-s, NF 0.75% (gate-outcome.md:171); row 7's 22.12 CPU-s was the figure when it landed | gate | quiet window |
-| Bar cell dagster peak, one worker (row 7) | heap observer high water | as above; b139 419.3 MiB, NF 0.00% (gate-outcome.md:173); row 7's 477.0 MiB was the figure when it landed | gate | quiet window |
-| Bar cell Django peak, one worker (row 23) | heap observer high water | as above; b139 386.1 MiB, NF 0.00% (gate-outcome.md:180) | gate | quiet window |
-| Bar cells Django warm rerun and one edit (decision 11.6) | `window-warm.py` | no worse than build 139 in the same window beyond NF; nf139 85.8 ms NF 6.67% (gate-outcome.md:181), 2,313.2 ms NF 6.05% (:182); build 139's own earlier figures 68.8 ms and 2,469 ms CPU (stub-compile.md section 4) | Integrator | quiet window |
-| Per-step seams' landing gate | Callgrind with `InstrumentsOff` | `cross_file.receive`, `cross_file.population.file_tables`, `cross_file.evaluate.memo_hit`, `cross_file.evaluate.memo_miss`, the per-rule-per-request points, `cross_file.spread.job` and the injected `CrossFileSpread::spread` seam: each +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff | Integrator | with G1 |
-| Expected improvements | none of its own: the one-edit and store cells K improves (Django 2,469 -> 475 ms, pandas 389 ms, fastapi 301 ms; row 53) are outbound/cache's and inbound/lint's | this crate must not widen them | gate | quiet window |
-| Bar-cell rule | every cell | no cell worse than build 139 beyond that cell's measured noise floor, build 139 re-measured in the same window, medians of three passes, NF from nf139; an expected improvement that does not show is OWED (gate-outcome.md "The rule") | gate | quiet window |
-| `project=` key kept (G2 of the checklist, N31) | `CHECK_SESSION` | `project=` keeps its name and meaning: the edge times `cross_file` and adds the cross-file jobs' CPU, `InstrumentsRunCountersAdapter`' readings at `cross_file.spread.job` (build 139's `c.project + c.project_workers_cpu`) | Integrator | after lint and sdk join |
+| Bead | What it tracks | State |
+|---|---|---|
+| ryo-fmx3.1.13.23.5.14 | this build (the BEAD line above) | open |
+| ryo-fmx3.1.13.23.4.171.15 | the spec this build follows (spec.md section 0) | open |
+| ryo-fmx3.1.13.23.5.26 | the layer-by-layer integration that runs the INTEGRATOR lines of item 9 | open |
+| none yet | a follow-up found while building (one per item in build-notes.md) | none |
 
-## Before you start
+## 1. Inputs
 
-- Read: `api.txt` (69 public lines: 41 USE CASES, 4 PORTS, 24 FACTORIES); `sheet.md` sections 5b-5d (each line, what it needs
-  from other sheets, inside the crate), 5j (injection), 5t (files and each concept's line budget), 5u (domain pattern), 6n
-  (hot data stays in the store), 7 (perf gains), 9 (checks), 10 decision 11 (the population's cells in the store),
-  "RECONCILE 29 Nov", "FIXES 29 Nov", "PROFILING 29 Nov"; `BUILD.md` step 3; `mechanisms.md` M3, M4, M5, M12, M17;
-  `profiling-beads/11-project.md`; `flags-audit.md` F6.
+| File | What it gives you |
+|---|---|
+| spec.md | what the crate is: contract, requirements, behaviour, decisions |
+| api.txt | the exact public interface (69 public lines: 41 USE CASES, 4 PORTS, 24 FACTORIES) your built crate must equal |
+| moves.tsv | every file or range to move, from where, and how it changes (94 rows) |
+| tests.tsv | every test that must pass (94 rows) |
+| sheet.md | the evidence: sections 5b-5d (each line, what it needs from other sheets, inside the crate), 5j (injection), 5t (files and each concept's line budget), 5u (domain pattern), 6n (hot data stays in the store), 7 (perf gains), 9 (checks), 10 decision 11, and the sections "Reconciled with the other crates' needs", "`RequestProject::Read` crossed per file, so generic" and "Profiling" |
+| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| ../../mechanisms.md | M3, M4, M5, M12, M17: the mechanisms this crate carries unchanged |
+| ../../profiling-beads/11-project.md | the locked profiling spec of this crate |
+| ../../flags-audit.md | F6: the budget flag this crate replaces |
+
 - Your dependencies are the generated stubs (BUILD.md step 3:
   `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`, the lock from `2a207464c:crates/ryo/Cargo.lock`).
   Stubs have no `fixtures` feature: leave it off the stub dev-dependencies.
   Ryo crates you import (12): idiomatic-sh-ryo-table, -tree (`Locate` only), -symbols, -relations, -operators, -plan (only where
   `Programs` hands plan types), -programs, -execute, -language, -scheduler, -corpus (`FileVersion` only), -measure.
   Outside crates: rustc-hash =2.1.3 (build 139's workspace version). Dev: divan (bench).
+
+Decisions already made (spec.md section 10; build as written):
+
+- 11.1: the crate is `cross_file` (package idiomatic-sh-ryo-cross_file, library ryo_cross_file); write no `ryo_project` name.
+- 11.3: no carried row crosses the cache; on a full scope hit the phase is not entered.
+- 11.4: `Environment` and `Authority` move to outbound/corpus; only `&(dyn FileProject + Sync)` here.
+- 11.5: the budget guard is restored (now injected as `RuleBudget`, F6); an over-budget rule answers
+  `RuleAnswer::Refused(FileRefusal::OverBudget)` and a withheld input `FileRefusal::InputWithheld { file }`.
+- 11.7: same-layer imports when acyclic: this crate imports application/execute.
+- 11.8: `cross_file` locates its rows from `RequestFile::Read` bytes through `ryo_tree::LocateService::place_of` per row,
+  `next_file` between files; write no locate code here.
+- 11.11: the project population's cells live in the store. Build `src/domain/population/service.rs` so the read opens a store
+  from the injected factory, the language fills it through `RowWriter`, and each relation is packed once per file
+  (`Tables::pack`, one `S::Packed` block per (relation, file), as build 139's `Part.rows` keys rows by file); build
+  `project_population/value.rs` holding those blocks (`ProjectPopulation<'a, K>`, Send + Sync), its `file_tables` writing each
+  wanted relation into the lent `fills[n]` by reading the file's block in place through its cursor (build 139's `slice`), into
+  the store's own spare (`TableFill::take`/`column`). No `HashMap<String, Vec<u64>>` and no owned cell list in any type. Lint
+  lends the population per file of every job that reads it as `RequestProject::Read(&population)`, statically dispatched
+  (`RequestProject<'r, P>`, `CrossFileRequest<'r, P>`, `CrossFileRun<'r, P>`, `cross_file<P: ProjectTables + ?Sized>`).
+- Picks: lint holds `ProjectPopulationUseCase` directly (pick 4); closed workers seeded by `Dictionary::share` +
+  `Dictionary::seeded`; population.rs 374-673 and `bind_tables` are claimed by outbound/store and inbound/lint; test groups are
+  `<x>_test/<group>/test.rs`.
+
+## 2. Success criteria
+
+| ID | Criterion | Measure | Pass | Checked by | When |
+|---|---|---|---|---|---|
+| S1 | Compiles clean | `cargo check --all-targets --all-features`, clippy | 0 errors, 0 warnings | Builder (item 9) | in the worktree, against the stubs |
+| S2 | Public interface equals api.txt | `cargo public-api -sss` through `checks/listing-diff.py` | prints nothing (69 public lines) | Builder (item 9) | in the worktree |
+| S3 | Every tests.tsv test passes | `cargo test`; the MISSING loop over tests.tsv | every test that reaches no stub passes, none ignored, the 8 compile_fail doctests included; stub failures listed as STUB-GAP; no MISSING line | Builder; Integrator for the full run | worktree; bead .26 |
+| S4 | Checklist A-N | section 4 | every line PASS or `n/a` with its reason | Builder and Integrator per row | before done |
+| S5 | Findings identical to build 139 | the twelve workloads, `short-check.sh` | identical findings on all twelve | Integrator, gate | after the layer joins |
+| S6 | Instructions in this crate (G1) | Callgrind exclusive Ir of `ryo_cross_file::`, `price-root-split.py` with `PRICE_BY_CRATE=1` | no more than +0.2% against build 139 on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | Integrator | after G1 step 1 traced HEAD |
+| S7 | Program total instructions (G1) | the same traces, total Ir | no more than +0.2% on the same five workloads (gate-nocopy.md:13) | Integrator, gate | as above |
+| S8 | Allocator calls (G3) | `price-malloc-calls.py` | no workload more than build 139's count +0.5% (gate-nocopy.md:15) | Integrator, gate | as above |
+| S9 | Peak memory (G2) | heap high water, nine benches of `window-nine.sh` | at build 139 or better beyond noise, median of three passes (gate-nocopy.md:14) | gate | quiet window |
+| S10 | Test-only symbols (G4) | `nm` over tm, vec, vec_ts, vec_rust | 0 symbols matching `Crossings`, `CountingStore`, `CountingAllocator` (gate-nocopy.md:16) | Integrator, gate | images built |
+| S11 | Bar cell dagster total CPU, one worker (row 7) | window-nine | `median(new) <= median(b139) x (1 + NF)`; b139 18.167 CPU-s, NF 0.75% (gate-outcome.md:171); row 7's 22.12 CPU-s was the figure when it landed | gate | quiet window |
+| S12 | Bar cell dagster peak, one worker (row 7) | heap observer high water | as above; b139 419.3 MiB, NF 0.00% (gate-outcome.md:173); row 7's 477.0 MiB was the figure when it landed | gate | quiet window |
+| S13 | Bar cell Django peak, one worker (row 23) | heap observer high water | as above; b139 386.1 MiB, NF 0.00% (gate-outcome.md:180) | gate | quiet window |
+| S14 | Bar cells Django warm rerun and one edit (decision 11.6) | `window-warm.py` | no worse than build 139 in the same window beyond NF; nf139 85.8 ms NF 6.67% (gate-outcome.md:181), 2,313.2 ms NF 6.05% (:182); build 139's own earlier figures 68.8 ms and 2,469 ms CPU (stub-compile.md section 4) | Integrator | quiet window |
+| S15 | Per-step seams' landing gate | Callgrind with `InstrumentsOff` | `cross_file.receive`, `cross_file.population.file_tables`, `cross_file.evaluate.memo_hit`, `cross_file.evaluate.memo_miss`, the per-rule-per-request points, `cross_file.spread.job` and the injected `CrossFileSpread::spread` seam: each +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff | Integrator | with G1 |
+| S16 | Expected improvements | none of its own: the one-edit and store cells K improves (Django 2,469 -> 475 ms, pandas 389 ms, fastapi 301 ms; row 53) are outbound/cache's and inbound/lint's | this crate must not widen them | gate | quiet window |
+| S17 | Bar-cell rule | every cell | no cell worse than build 139 beyond that cell's measured noise floor, build 139 re-measured in the same window, medians of three passes, NF from nf139; an expected improvement that does not show is OWED (gate-outcome.md "The rule") | gate | quiet window |
+| S18 | `project=` key kept (G2 of the checklist, N31) | `CHECK_SESSION` | `project=` keeps its name and meaning: the edge times `cross_file` and adds the cross-file jobs' CPU, `InstrumentsRunCountersAdapter`' readings at `cross_file.spread.job` (build 139's `c.project + c.project_workers_cpu`) | Integrator | after lint and sdk join |
+
+## 3. Steps
 
 1. CREATE THE CRATE
    Cargo.toml:
@@ -64,36 +103,38 @@ the `I: Instruments` adapter.
       [[bench]] name = "performance", harness = false
       Nothing else: no store, cache, screen, rayon, serde.
    The src tree (sheet 5t; every file named by its primitive; each file within 400 lines):
-```
-idiomatic-sh-ryo-cross_file/
-  Cargo.toml
-  benches/performance.rs
-  tests/allocations.rs  tests/crossings.rs  tests/points.rs
-  src/lib.rs                                   pub mod inbound; pub mod domain; flat pub use of the types and errors
-  src/inbound.rs                               pub mod use_cases;
-  src/inbound/use_cases.rs                     pub mod project_population; pub mod receive; pub mod cross_file;
-  src/inbound/use_cases/project_population.rs  interface.rs  use_case.rs  types.rs (ProjectInputs)  use_case_test.rs
-  src/inbound/use_cases/receive.rs             interface.rs  use_case.rs  use_case_test.rs
-  src/inbound/use_cases/cross_file.rs          interface.rs  use_case.rs (the driver only: CrossFileUseCaseImpl<E>, CrossFileEnv)
-  src/inbound/use_cases/cross_file/types.rs    CrossFileRun, CrossFileRequest, RequestFile, RequestProject, CrossFileAnswer,
-                                               CrossFilePartial, PartialPlace, CrossFileAnswers, RequestUnread, RequestNumber, BudgetCheck
-  src/inbound/use_cases/cross_file/errors.rs   CrossFileError
-  src/inbound/use_cases/cross_file/use_case_test.rs  + use_case_test/<group>.rs and use_case_test/<group>/test.rs per group of item 5
-  src/inbound/use_cases/cross_file/acceptance.feature  acceptance.rs
-  src/inbound/use_cases/cross_file/fixtures.rs  fixtures/contract.rs
-  src/domain.rs                                pub mod population; carry; joined; last_reader; repeats; evaluate; spread; budget;
-  src/domain/population.rs  population/interface.rs  population/service.rs  population/service_test.rs  population/types.rs (ProjectReach)
-  src/domain/population/project_population.rs  project_population/value.rs  project_population/value_test.rs   ProjectPopulation<'a, K>
-  src/domain/carry.rs  carry/interface.rs  carry/service.rs  carry/service_test.rs  carry/types.rs (FileHandover, Handovers)
-  src/domain/carry/handover.rs  handover/value.rs  handover/value_test.rs                                       Handover
-  src/domain/joined.rs  joined/interface.rs  joined/service.rs  joined/service_test.rs
-  src/domain/last_reader.rs  last_reader/interface.rs  last_reader/service.rs  last_reader/service_test.rs
-  src/domain/repeats.rs  repeats/interface.rs  repeats/service.rs  repeats/service_test.rs
-  src/domain/evaluate.rs  evaluate/interface.rs  evaluate/service.rs  evaluate/service_test.rs
-  src/domain/spread.rs  spread/interface.rs (CrossFileSpread, pub)  spread/service.rs (SpreadService)  spread/service_test.rs
-  src/domain/spread/fixtures/contract.rs
-  src/domain/budget.rs  budget/interface.rs (RuleBudget)  budget/service.rs (UnboundedBudget)  budget/service_test.rs
-```
+
+   ```text
+   idiomatic-sh-ryo-cross_file/
+     Cargo.toml
+     benches/performance.rs
+     tests/allocations.rs  tests/crossings.rs  tests/points.rs
+     src/lib.rs                                   pub mod inbound; pub mod domain; flat pub use of the types and errors
+     src/inbound.rs                               pub mod use_cases;
+     src/inbound/use_cases.rs                     pub mod project_population; pub mod receive; pub mod cross_file;
+     src/inbound/use_cases/project_population.rs  interface.rs  use_case.rs  types.rs (ProjectInputs)  use_case_test.rs
+     src/inbound/use_cases/receive.rs             interface.rs  use_case.rs  use_case_test.rs
+     src/inbound/use_cases/cross_file.rs          interface.rs  use_case.rs (the driver only: CrossFileUseCaseImpl<E>, CrossFileEnv)
+     src/inbound/use_cases/cross_file/types.rs    CrossFileRun, CrossFileRequest, RequestFile, RequestProject, CrossFileAnswer,
+                                                  CrossFilePartial, PartialPlace, CrossFileAnswers, RequestUnread, RequestNumber, BudgetCheck
+     src/inbound/use_cases/cross_file/errors.rs   CrossFileError
+     src/inbound/use_cases/cross_file/use_case_test.rs  + use_case_test/<group>.rs and use_case_test/<group>/test.rs per group of item 5
+     src/inbound/use_cases/cross_file/acceptance.feature  acceptance.rs
+     src/inbound/use_cases/cross_file/fixtures.rs  fixtures/contract.rs
+     src/domain.rs                                pub mod population; carry; joined; last_reader; repeats; evaluate; spread; budget;
+     src/domain/population.rs  population/interface.rs  population/service.rs  population/service_test.rs  population/types.rs (ProjectReach)
+     src/domain/population/project_population.rs  project_population/value.rs  project_population/value_test.rs   ProjectPopulation<'a, K>
+     src/domain/carry.rs  carry/interface.rs  carry/service.rs  carry/service_test.rs  carry/types.rs (FileHandover, Handovers)
+     src/domain/carry/handover.rs  handover/value.rs  handover/value_test.rs                                       Handover
+     src/domain/joined.rs  joined/interface.rs  joined/service.rs  joined/service_test.rs
+     src/domain/last_reader.rs  last_reader/interface.rs  last_reader/service.rs  last_reader/service_test.rs
+     src/domain/repeats.rs  repeats/interface.rs  repeats/service.rs  repeats/service_test.rs
+     src/domain/evaluate.rs  evaluate/interface.rs  evaluate/service.rs  evaluate/service_test.rs
+     src/domain/spread.rs  spread/interface.rs (CrossFileSpread, pub)  spread/service.rs (SpreadService)  spread/service_test.rs
+     src/domain/spread/fixtures/contract.rs
+     src/domain/budget.rs  budget/interface.rs (RuleBudget)  budget/service.rs (UnboundedBudget)  budget/service_test.rs
+   ```
+
    Each crate-private concept: `<c>.rs` (mod lines), `interface.rs` (one `pub(crate)` trait), `service.rs` (`<C>Service`, stateless).
    `CrossFileSpread` and `RuleBudget` are public (a PORT and a FACTORIES trait); `CrossFilePoint` lives in cross_file/types.rs as `pub(crate)`.
 2. MOVE THE CODE (moves.tsv, 94 rows)
@@ -138,6 +179,7 @@ idiomatic-sh-ryo-cross_file/
    | crates/ryo/crates/outbound/idiomatic-sh-ryo-store/src/domain/tables/{population,carried_block}/value.rs | X/finish/population.rs:374-571, 572-673 (2 rows, rewritten) | moved by outbound/store, not by you |
 
    LEFT BEHIND (12 rows; leave each in place for its owner):
+
    | Source | Goes to |
    |---|---|
    | E/.../project/fixtures.rs | gone: built over 133's `FrontierSource` and `FoundRows` |
@@ -152,26 +194,30 @@ idiomatic-sh-ryo-cross_file/
    | M core/src/application/cross_file/service.rs | replaced by `CrossFileUseCaseImpl::new`; publication is inbound/lint's |
    | X/check_session/hosted.rs:8-55 | `Snapshot`: the whole-session replay is dropped |
    | X/check_session/hosted.rs:56-134 | `bind_tables`: moved by inbound/lint |
+
    Also left (named in the sheet, other crates' code): project.rs:283-341, 583-648 (`Authority`, `Environment`, std::fs) to
    outbound/corpus (decision 11.4); frontier.rs:266-273 (restore) nowhere (decision 11.3); finish/subject_scope.rs, partition.rs,
    session/demand.rs to domain/plan at load and operators' `SubjectScope`; jobs.rs to outbound/scheduler; replay/batch.rs:280-350 to
    inbound/lint (population per (root, authority, inventory)); main's facts port, project_phase, observation_stage and core
    `CrossFile` replaced by the three use cases.
 
-3. MATCH THE PUBLIC INTERFACE (api.txt, 69 lines)
+3. MATCH THE INTERFACE (api.txt, 69 lines)
    The built crate's generated listing must equal the three sections of api.txt with the tags removed.
+
    | Group | Lines | Items |
    |---|---|---|
    | USE CASES | 41 | `ProjectPopulationUseCase<S>::project_population`, `ReceiveUseCase<S>::receive`, `CrossFileUseCase { Store, cross_file<P: ProjectTables + ?Sized> }`; `Handover::{new, file}`, `Handover`, `Handovers`, `FileHandover` and its `ryo_execute::CrossFileSink` impl; `CrossFileRequest<'r, P>` (`project`, `rules`, `files`, `hosted`), `CrossFileRun<'r, P>`, `RequestFile::{Read, Unread}`, `RequestProject::{Read, NotRead}`; `ProjectInputs`, `ProjectPopulation<'a, K>` with `per_file` and its `ryo_execute::ProjectTables` impl; `CrossFileAnswer`, `CrossFilePartial`, `PartialPlace::{Repository, File}`, `RequestNumber`, `ProjectReach::{PerFile, WholeProject}`, `BudgetCheck::{Fits, Exceeds}`, `CrossFileAnswers` (`rules`, `words`, `unread`), `RequestUnread`; `CrossFileError::WorkersFailed` |
    | PORTS | 4 | `CrossFileSpread<S>::spread`, `CrossFileJobs`, `JobAnswers` |
    | FACTORIES (not a contract) | 24 | `CrossFileUseCaseImpl<E>` with `new(Arc<dyn LanguagePort>, E::Stores, E::Locate, E::Spread, E::Budget, E::Instruments)`, its impl and `Store`; `CrossFileEnv` with `Stores`, `Locate`, `Instruments`, `Spread`, `Budget`; `ProjectPopulationUseCaseImpl<F, I>` with `new(Arc<dyn LanguagePort>, F, I)` and its impl; `ReceiveUseCaseImpl<I>` with `new(I)` and its impl; `SpreadService<I>` with `new(Arc<dyn SchedulerPort>, I)` and its `CrossFileSpread` impl; `RuleBudget::check`, `UnboundedBudget` with `new` and its impl |
+
    Must NOT be public (NO LONGER PUBLIC): `CrossFilePoint` (27 variants) and its `From<CrossFilePoint> for PointName` stay
    `pub(crate)`; the earlier `new`s (with the scheduler, without the adapter), `ReceiveUseCaseImpl` without `I`,
    `CrossFileEnv::Profile`, `CrossFileRun.budget`, and every main and executor item listed there stay gone. The seven unit
    services are crate-private.
 
-4. DEPENDENCY INJECTION AND NO FLAGS
+4. WIRE ITS DEPENDENCIES
    a) Constructors
+
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
    | `CrossFileUseCaseImpl::<E: CrossFileEnv>::new(Arc<dyn LanguagePort>, E::Stores, E::Locate, E::Spread, E::Budget, E::Instruments)` | the language port (`ryo_language::LanguagePort`, crossed once per project), the store factory (`ryo_table::StoreFactory`), tree's locate (`ryo_tree::Locate`), the spread (`CrossFileSpread<Store>`), the rule budget (`RuleBudget`), the adapter `I: ryo_measure::Instruments` | the edges (`ryo_cli::resources::run`, `ryo::linter::Linter::new`, `ryo::query::run`), handed to inbound/lint |
@@ -179,6 +225,7 @@ idiomatic-sh-ryo-cross_file/
    | `ReceiveUseCaseImpl::<I>::new(I)` | the adapter | the same edges |
    | `SpreadService::<I>::new(Arc<dyn SchedulerPort>, I)` | the scheduler port (`ryo_scheduler::SchedulerPort`, crossed once per job batch), the adapter | the same edges, as `E::Spread` |
    | `UnboundedBudget::new()` | nothing: always `Fits` | the lint edge; the rows edge passes lint's `ResidentMemoryBudget` instead |
+
    Form B for the use case (one `CrossFileEnv`, five collaborators); form A for the population (three). Every collaborator is
    generic; `dyn` only on `Arc<dyn LanguagePort>`, `Arc<dyn SchedulerPort>` (once per project or job batch), `&dyn HostTables`,
    `&(dyn FileProject + Sync)`, and `P: ?Sized` for the project tables (generic, statically dispatched in lint).
@@ -188,46 +235,16 @@ idiomatic-sh-ryo-cross_file/
    an `Instruments` adapter or a real tool. No method takes a store or a factory (PATTERN.md section 7; `check-di.py`, no exemptions).
    c) No config flags. No cargo feature but the test-only `fixtures`; no environment read; no mode or boolean argument that
    picks an algorithm; no `cfg` switch.
+
    | Build 139 flag in this code | Replaced by |
    |---|---|
    | F6: `CrossFileRun.budget: &dyn Fn(RuleOrdinal) -> BudgetCheck` (behaviour passed as request data) | the injected `CrossFileEnv::Budget: RuleBudget` (`UnboundedBudget` here; `ResidentMemoryBudget` in lint) |
    | the operators' `Profile` ledger (`enter`/`leave` project.rs:423-569, batch.rs:676-810, `flush` closed_workers.rs:308) | dropped; the adapter's points replace it |
    | build 139's `thread_cpu()` around the cross-file run (batch.rs:675, :758, :776) | dropped: the edge times `cross_file`; the jobs' CPU is `InstrumentsRunCountersAdapter`' reading at `cross_file.spread.job` |
    | the stored-frontier restore (`restore_frontier`, `SharedWords`) | gone: nothing carried crosses the cache (decision 11.3) |
+
    Data, not switches (kept): `ProjectReach { PerFile, WholeProject }`, `RequestProject::{Read, NotRead}`, `RequestFile::{Read,
    Unread}` (computed from data). Swappable parts taken instead: `CrossFileSpread` (cohort rule and jobs) and `RuleBudget`.
-   d) Measuring. Default compositions pass `InstrumentsOff`. The block below is read by `checks/profiling.py`.
-   4. PROFILE (4 d: measuring; read by checks/profiling.py; locked spec profiling-beads/11-project.md)
-   `Instruments` has `enter`, `leave`, `outcome` only, so this crate reads no thread CPU: build 139's clock keys it fed are
-   `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`' readings at this crate's points, printed by that adapter under build 139's names.
-   TAKES INSTRUMENTS: `CrossFileUseCaseImpl::new`, `ProjectPopulationUseCaseImpl::new`, `ReceiveUseCaseImpl::new`, `SpreadService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
-   POINTS: `cross_file.project_population` (`ProjectPopulation`); `cross_file.population.files` (`PopulationFiles`); `cross_file.population.entries` (`PopulationEntries`); `cross_file.population.observe` (`PopulationObserve`); `cross_file.population.numbers` (`PopulationNumbers`); `cross_file.population.provider` (`PopulationProvider`); `cross_file.population.file_tables` (`PopulationFileTables`) (per step); `cross_file.receive` (`Receive`) (per step); `cross_file.cross_file` (`CrossFile`); `cross_file.carry.join` (`CarryJoin`); `cross_file.last_reader.count` (`LastReaderCount`); `cross_file.joined.inputs` (`JoinedInputs`); `cross_file.repeats.prior` (`RepeatsPrior`) (per step); `cross_file.joined.number` (`JoinedNumber`); `cross_file.evaluate.program` (`EvaluateProgram`); `cross_file.evaluate.bind_hosted` (`EvaluateBindHosted`); `cross_file.evaluate.setup` (`EvaluateSetup`); `cross_file.evaluate.memo_hit` (`EvaluateMemoHit`) (per step); `cross_file.evaluate.memo_miss` (`EvaluateMemoMiss`) (per step); `cross_file.evaluate.frame` (`EvaluateFrame`); `cross_file.evaluate.publish` (`EvaluatePublish`); `cross_file.locate` (`Locate`) (per step); `cross_file.last_reader.release` (`LastReaderRelease`) (per step); `cross_file.spread` (`Spread`); `cross_file.spread.job` (`SpreadJob`) (per step); `cross_file.share` (`Share`); `cross_file.locate.next_file` (`LocateNextFile`)
-   WHO ENTERS WHICH: `ProjectPopulationUseCaseImpl` enters `cross_file.project_population` and `cross_file.population.*`;
-      `ReceiveUseCaseImpl` enters `cross_file.receive`; `SpreadService` enters `cross_file.spread` and `cross_file.spread.job`;
-      `CrossFileUseCaseImpl` enters the rest, around its calls into the private services. The last two points are the
-      per-call calls of symbols and tree their locked specs assign to the caller.
-   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token; measured out of process by crate
-      relations split by notes (`Description::needs_notes`): none: per-element
-      provider cells decoded into the population: none: per-cell
-      one row located: none: per-row
-      keyed reads of joined blocks (`TableRead::matching`): none: per-row
-      the six unit services (`PopulationService`, `CarryService`, `JoinedService`, `LastReaderService`, `RepeatsService`, `EvaluateService`): take no adapter; measured at the use cases' points around them
-   OUTCOMES: each answer is its own point: `cross_file.evaluate.memo_hit` and `cross_file.evaluate.memo_miss`; `cross_file.repeats.prior` counts 1 on a hit and 0 on a miss
-   SWAPPABLE PARTS: spreading the call's work on workers (cohort rule, jobs) -> `cross_file.spread`; trait `CrossFileSpread` (domain/spread/interface.rs; the locked spec's `Spread`, named `CrossFileSpread` on the listing); the per-rule budget -> trait `RuleBudget` (domain/budget/interface.rs)
-   OWNS: P3 (`project`: the cross-file jobs' CPU, `InstrumentsRunCountersAdapter`' reading at `cross_file.spread.job`; the edge adds its own timing of `cross_file`), P32 (`visit_projects`: one per file whose project tables `ProjectTables::file_tables` lends, counted by execute's scan in `ScanCounters.visit_projects`, as build 139's visit counts it, check_session.rs:1405)
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()` and its `fixtures`: `project_population/project_population`, `receive/receive`, `cross_file/cross_file`, `spread/spread`, over the fake language, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
-   LANDING GATE:
-      `cross_file.receive` and `cross_file.population.file_tables` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
-      `cross_file.evaluate.memo_hit` and `cross_file.evaluate.memo_miss` (per plan node, the per-step class): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
-      The per-rule-per-request points (`cross_file.joined.*`, `cross_file.repeats.prior`, `cross_file.evaluate.*`, `cross_file.locate`, `cross_file.last_reader.release`) and `cross_file.spread.job`: +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
-      The injected `CrossFileSpread::spread` seam (per call, generic, never `dyn`): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
-   MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus, measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
-   DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop; hand the adapter to a crate-private service
-   DONE WHEN: (the Integrator runs these, after benchmarks (.25) has joined; they are also item 9's INTEGRATOR lines 7-9)
-   cargo bench -p idiomatic-sh-ryo-cross_file --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-   benchmark-collector profile crate:ryo_cross_file --by-crate --observers all --out /tmp/ryo_cross_file-profile   exits 0 and writes /tmp/ryo_cross_file-profile/by-crate.json
-   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static application/project && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file   prints nothing
-
 5. WRITE THE TESTS (tests.tsv, 94 rows)
    Counts: 75 restated, 5 carried, 14 new = 94.
    Restated: main's project-phase boundary suite by group, through `cross_file` (its 11 cutting, rewrites and lineage tests go
@@ -301,7 +318,7 @@ idiomatic-sh-ryo-cross_file/
    src/domain/joined/service_test.rs (restated, 1): a withheld carried input is refused, never empty (as `FileRefusal::In...
       `frontiers::succeeds`
    src/domain/last_reader/service_test.rs (restated, 2): held once
-      `project_pass::handovers::succeeds`, `project_pass::reads::succeeds`
+      `project_pass::handovers::succeeds`,`project_pass::reads::succeeds`
    src/domain/population/service_test.rs (restated, 1): the project's relations are read from the language's project answer
       `project_source::succeeds`
    src/inbound/use_cases/receive/use_case_test.rs (restated, 2): a manifest file reaches the hand-over through `CrossFile...
@@ -325,7 +342,7 @@ idiomatic-sh-ryo-cross_file/
       `a_shared_frontier_lives_until_its_last_closed_reader`
    src/domain/population/project_population/value_test.rs (carried, 3): a file's slice through `ProjectTables::file_table...
       `a_relation_read_in_the_visit_gives_each_file_the_rows_the_project_phase_gives_it`,
-      `a_language_that_does_not_answer_one_file_alone_keeps_its_relation_on_the_closed_path`, `project_tables_contract`
+      `a_language_that_does_not_answer_one_file_alone_keeps_its_relation_on_the_closed_path`,`project_tables_contract`
    src/inbound/use_cases/cross_file/use_case_test.rs (restated, 1): the cross-file use case's case table
       `succeeds`
    src/inbound/use_cases/cross_file/acceptance.feature (restated, 2): 133's cross-file acceptance, over `receive` then `c...
@@ -347,21 +364,53 @@ idiomatic-sh-ryo-cross_file/
    src/domain/carry/service_test.rs (carried, 1): `FileHandover` passes execute's `CrossFileSink` contract cases (the por...
       `cross_file_sink_contract`
    src/inbound/use_cases/cross_file/use_case_test/cross_file/test.rs (new, 2): over two requests of three files each, wit...
-      `cross_file_rules_run_once_per_run`, `nothing_is_carried_between_runs`
+      `cross_file_rules_run_once_per_run`,`nothing_is_carried_between_runs`
    checks (every gate) (new, 1): the built listing equals api.txt: cross_file answers execute's RuleAnswer per rule plus...
       `listing: one answer type`
    src/inbound/use_cases/cross_file/use_case_test/lineage/test.rs (restated, 1): through `cross_file`: a step each file h...
       `lineage::succeeds`
-   tests/points.rs (new, 1): the crate's services over `RecordingInstruments` (`RecordingInstruments::new()`) run the cra...
+   tests/points.rs (new, 1): the crate's services over `RecordingInstruments`(`RecordingInstruments::new()`) run the cra...
       `project_enters_every_point`
    src/domain/spread/service_test.rs (new, 1): `SpreadService` over the scheduler's fixture runs `src/domain/spread/fixtu...
       `spread_service_passes_the_cross_file_spread_contract`
    src/inbound/use_cases/cross_file/use_case_test.rs (new, 1): a recording `CrossFileSpread` fixture swapped in through a...
       `cross_file_calls_the_injected_spread_once_per_call`
 
+6. PROFILE (locked spec profiling-beads/11-project.md; read by checks/profiling.py)
+   Default compositions pass `InstrumentsOff`.
+   `Instruments` has `enter`, `leave`, `outcome` only, so this crate reads no thread CPU: build 139's clock keys it fed are
+   `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`' readings at this crate's points, printed by that adapter under build 139's names.
+   TAKES INSTRUMENTS: `CrossFileUseCaseImpl::new`, `ProjectPopulationUseCaseImpl::new`, `ReceiveUseCaseImpl::new`, `SpreadService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
+   POINTS: `cross_file.project_population` (`ProjectPopulation`); `cross_file.population.files` (`PopulationFiles`); `cross_file.population.entries` (`PopulationEntries`); `cross_file.population.observe` (`PopulationObserve`); `cross_file.population.numbers` (`PopulationNumbers`); `cross_file.population.provider` (`PopulationProvider`); `cross_file.population.file_tables` (`PopulationFileTables`) (per step); `cross_file.receive` (`Receive`) (per step); `cross_file.cross_file` (`CrossFile`); `cross_file.carry.join` (`CarryJoin`); `cross_file.last_reader.count` (`LastReaderCount`); `cross_file.joined.inputs` (`JoinedInputs`); `cross_file.repeats.prior` (`RepeatsPrior`) (per step); `cross_file.joined.number` (`JoinedNumber`); `cross_file.evaluate.program` (`EvaluateProgram`); `cross_file.evaluate.bind_hosted` (`EvaluateBindHosted`); `cross_file.evaluate.setup` (`EvaluateSetup`); `cross_file.evaluate.memo_hit` (`EvaluateMemoHit`) (per step); `cross_file.evaluate.memo_miss` (`EvaluateMemoMiss`) (per step); `cross_file.evaluate.frame` (`EvaluateFrame`); `cross_file.evaluate.publish` (`EvaluatePublish`); `cross_file.locate` (`Locate`) (per step); `cross_file.last_reader.release` (`LastReaderRelease`) (per step); `cross_file.spread` (`Spread`); `cross_file.spread.job` (`SpreadJob`) (per step); `cross_file.share` (`Share`); `cross_file.locate.next_file` (`LocateNextFile`)
+   WHO ENTERS WHICH: `ProjectPopulationUseCaseImpl` enters `cross_file.project_population` and `cross_file.population.*`;
+      `ReceiveUseCaseImpl` enters `cross_file.receive`; `SpreadService` enters `cross_file.spread` and `cross_file.spread.job`;
+      `CrossFileUseCaseImpl` enters the rest, around its calls into the private services. The last two points are the
+      per-call calls of symbols and tree their locked specs assign to the caller.
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token; measured out of process by crate
+      relations split by notes (`Description::needs_notes`): none: per-element
+      provider cells decoded into the population: none: per-cell
+      one row located: none: per-row
+      keyed reads of joined blocks (`TableRead::matching`): none: per-row
+      the six unit services (`PopulationService`, `CarryService`, `JoinedService`, `LastReaderService`, `RepeatsService`, `EvaluateService`): take no adapter; measured at the use cases' points around them
+   OUTCOMES: each answer is its own point: `cross_file.evaluate.memo_hit` and `cross_file.evaluate.memo_miss`; `cross_file.repeats.prior` counts 1 on a hit and 0 on a miss
+   SWAPPABLE PARTS: spreading the call's work on workers (cohort rule, jobs) -> `cross_file.spread`; trait `CrossFileSpread` (domain/spread/interface.rs; the locked spec's `Spread`, named `CrossFileSpread` on the listing); the per-rule budget -> trait `RuleBudget` (domain/budget/interface.rs)
+   OWNS: P3 (`project`: the cross-file jobs' CPU, `InstrumentsRunCountersAdapter`' reading at `cross_file.spread.job`; the edge adds its own timing of `cross_file`), P32 (`visit_projects`: one per file whose project tables `ProjectTables::file_tables` lends, counted by execute's scan in `ScanCounters.visit_projects`, as build 139's visit counts it, check_session.rs:1405)
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()` and its `fixtures`: `project_population/project_population`, `receive/receive`, `cross_file/cross_file`, `spread/spread`, over the fake language, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE:
+      `cross_file.receive` and `cross_file.population.file_tables` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
+      `cross_file.evaluate.memo_hit` and `cross_file.evaluate.memo_miss` (per plan node, the per-step class): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
+      The per-rule-per-request points (`cross_file.joined.*`, `cross_file.repeats.prior`, `cross_file.evaluate.*`, `cross_file.locate`, `cross_file.last_reader.release`) and `cross_file.spread.job`: +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
+      The injected `CrossFileSpread::spread` seam (per call, generic, never `dyn`): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
+   MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus, measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
+   DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop; hand the adapter to a crate-private service
+   DONE WHEN: (the Integrator runs these, after benchmarks (.25) has joined; they are also item 9's INTEGRATOR lines 7-9)
+   cargo bench -p idiomatic-sh-ryo-cross_file --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_cross_file --by-crate --observers all --out /tmp/ryo_cross_file-profile   exits 0 and writes /tmp/ryo_cross_file-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static application/project && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file   prints nothing
 
-6. HOLD THE PERFORMANCE
+7. HOLD THE PERFORMANCE
    Rows 4, 7, 23 (perf-gains.tsv; sheet.md section 7), and 18, 1, 13, 2, 14, 53 touched.
+
    | Perf gain it carries (perf row, what it is) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | 4 project environment only for files whose language uses the project (without it +25% CPU, +70 MiB) | never builds an environment; project relations read once per request only for relations a loaded rule reads | `ProjectInputs.observe: &(dyn FileProject + Sync)`; the language's `uses_project` at link |
@@ -371,6 +420,7 @@ idiomatic-sh-ryo-cross_file/
    | 1 the cut computed once when rules load | read from `Programs`, never recomputed here | `CrossFileRun.programs` |
    | 13 frozen and shared, not copied per worker (parked) | `Handover::new` layers over `Programs::symbols()`, no `SharedWords::install` | `Handover::new(&Programs)` |
    | 2, 53, 14 nothing carried crosses the cache; on a full scope hit the phase is not entered | no call writes or restores carried rows (decision 11.3) | nothing in this interface |
+
    Rules: carried tables packed once at `receive`, lent once per job, released after the last reader in any request inside the
    run; one population per project per call; equal hand-overs held once; cross-file jobs through `SchedulerPort::run` only for a
    large cohort; no carried row in the cache.
@@ -378,6 +428,7 @@ idiomatic-sh-ryo-cross_file/
    `lend`: the join re-numbers each block once (`Tables::renumber`, build 139's `World::receive`); M5 cross-file kernels read the
    store's `Population` in place; M12 `Handover::new` seeds its dictionary; M17 `Reuse` is carried through `FileBuffers::seed`.
    How each perf criterion of the Success table is measured:
+
    | Criterion | Command and workload | Who |
    |---|---|---|
    | G1 per crate and total | the `PRICE_BY_CRATE=1` loop of item 9 over fastapi, dagster, hono, ripgrep, root, after gate-nocopy.md G1 step 1 traced HEAD | Integrator |
@@ -388,7 +439,8 @@ idiomatic-sh-ryo-cross_file/
    | Landing-gate lines | the G1 traces with `InstrumentsOff`, fastapi and dagster | Integrator |
    | Allocation and crossing tests | `cargo test -p idiomatic-sh-ryo-cross_file --test allocations --test crossings` | Integrator |
 
-6b. THE BENCHMARKS THAT PROVE IT
+   The benchmarks that prove it:
+
    | Benchmark | What it proves for this crate | Command | Pass | Builder or Integrator |
    |---|---|---|---|---|
    | benches/performance.rs (divan): `project_population/project_population`, `receive/receive`, `cross_file/cross_file`, `spread/spread` | each public method alone is no slower and grows no worse than linearly; held by the `performance/cross_file` Asymptote lock | `cargo bench -p idiomatic-sh-ryo-cross_file --bench performance -- --sample-count 3` | exits 0, prints ns-per-element, ns-per-element-4n, growth-percent for each bench | Builder compiles it (`--all-targets`); Integrator runs it |
@@ -403,135 +455,142 @@ idiomatic-sh-ryo-cross_file/
    | the `project=` phase clock (benchmark `profile_evidence.rs:253`, Tastemaker `measure.py`) | the "project" column keeps its meaning | printed by the edge from `cross_file`'s timing and `InstrumentsRunCountersAdapter` | name and meaning unchanged | Integrator |
    | Tastemaker `benchmarks/project/live/capture.rs`, `store_matrix.py` | the capture calls the SDK; the store matrix's closed-contribution row changes meaning under decision 11.3 | run by the gate | unchanged through the SDK | gate |
 
-7. TASTEMAKER ENTRIES (tm-entries.md)
-   - `crate-cross_file` (section 2): the crate at crates/application/idiomatic-sh-ryo-cross_file.
-   - `nu-hex-cross_file` (section 2): nu-hex 0.4.0 with concept 0.2.1 (`domain/population`, `domain/carry`).
-   - `internal-package-allowlist` of cross_file's Cargo.toml (section 2), with `idiomatic-sh-ryo-measure`.
-   - `static-domain-interfaces` (5c).
-   - `no-cell-copies` (6a: no `subjects.0.to_vec()`), `test-only-features` (6a).
-   - `crate-layers` (execute < cross_file).
-   - `use-case-ports` 0.2.0 (`Arc<dyn LanguagePort>`; the scheduler held by `SpreadService`; the collaborators one `CrossFileEnv`, form B) and `no-public-options` 0.3.0 (section 4).
-   - `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` (section 10b).
+8. TASTEMAKER (tm-entries.md)
 
-8. CHECKLIST: verify every line before you say done
-   C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
-   | # | Check | How you verify it for this crate | Builder or Integrator |
-   |---|---|---|---|
-   | A1 | api.txt has exactly USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt:52 USE CASES, :95 PORTS, :102 FACTORIES, :161 NO LONGER PUBLIC | Builder |
-   | A2 | each use case one trait named like its directory; nothing else public but reachable types | api.txt:52-94: the three use-case traits and the types they reach; `CrossFileSpread` sits under PORTS | Builder |
-   | A3 | each port declared by the crate that uses it | api.txt:95-101: `CrossFileSpread` declared here and used here | Builder |
-   | A4 | everything an implementer needs for a port is public | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
-   | A5 | everything else private, with a reason under NO LONGER PUBLIC | api.txt:161-: `CrossFilePoint` and the withdrawn lines, each with its reason; build `CrossFilePoint` `pub(crate)` | Builder |
-   | A6 | one factory per adapter; only edges call factories | one `new` per impl (item 4 a); you call none; only edges compose them | Builder |
-   | A7 | built public API equals api.txt line for line | item 9 BUILDER: `cargo public-api ... -sss` through `checks/listing-diff.py ryo_cross_file` prints nothing | Builder |
-   | B1 | no `Option` public anywhere | `python3 C/checks/check-plain.py C` prints nothing for application/project | Builder |
-   | B2 | no bare primitives in public signatures or fields | `python3 C/checks/check-plain.py C` prints nothing for application/project | Builder |
-   | B3 | one definition per concept; every type in exactly one listing | `python3 C/checks/check-types.py C` prints nothing for application/project | Builder |
-   | B4 | every enum lists its variants, every struct its fields | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
-   | B5 | no layout word in a signature | api.txt:15-16; no rows, columns, `Vec<u64>` or slots in a signature | Builder |
-   | C1 | long-lived dependencies injected once, through `new` | every collaborator through `new` (item 4 a) | Builder |
-   | C2 | no use-case or port method takes or returns the worker's store | `python3 C/checks/check-di.py C` prints nothing for application/project | Builder |
-   | C3 | methods take only what they act on, plus lent dictionary and writers | `receive` takes the file's hand-over and the scratch shared, nothing else | Builder |
-   | C4 | injected types generic; more than three dependencies means one environment trait | `CrossFileEnv` form B (five collaborators); the population impl form A with three | Builder |
-   | C5 | `dyn` only where crossed once per call or file, never on a domain trait | `Arc<dyn LanguagePort>`, `Arc<dyn SchedulerPort>` crossed once per project or job batch; no `dyn` on a domain trait | Builder |
-   | C6 | only edges name concrete implementations | item 9 INTEGRATOR `tm check` exits 0 (Tastemaker `factory-calls`) | Integrator |
-   | C7 | a fixture can implement each use case and port in a few lines; a test drives the crate through fakes | tests `cross_file_calls_the_injected_spread_once_per_call`, `spread_service_passes_the_cross_file_spread_contract`, `project_tables_contract`, `cross_file_sink_contract`, `cross_file_contract` pass | Builder |
-   | D1 | the crate's spec matches its namespace | nu-hex 0.4.0 (application): tm-entries.md `crate-cross_file`, `nu-hex-cross_file` | Builder |
-   | D2 | every destination path is a concept directory plus a primitive file name | `python3 C/checks/check-files.py C` prints nothing for application/project | Builder |
-   | D3 | each concept's behaviour one trait in interface.rs, implemented in service.rs | each concept dir of item 1 has one trait in interface.rs implemented in its service.rs; no I/O | Builder |
-   | D4 | no file over the length rule; no catch-all names | each file within 400 lines (sheet 5t's budgets); item 9 INTEGRATOR `tm check` exits 0 | Integrator |
-   | D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | `python3 C/checks/check-graph.py C` prints nothing for application/project | Builder |
-   | E1 | no open row in tm-violations.md for the crate | tm-violations.md V2, V16, V32, V43, V78 FIXED | Builder |
-   | E2 | `crate-<name>` and its spec entry exist in tm-entries.md at the new path | tm-entries.md `crate-cross_file`, `nu-hex-cross_file`, and the allowlist with `idiomatic-sh-ryo-measure` | Builder |
-   | E3 | any rule hard-coding an old path has its new version | tm-entries.md lists the project-to-cross_file renames | Builder |
-   | E4 | every new rule the crate relies on is drafted | the rules of item 7 are drafted in tm-entries.md 5c, 6a, 10b | Builder |
-   | F1 | every live gain names an item on the listing that keeps it | each row of item 6 names the listing item that keeps it | Builder |
-   | F2 | hot data stays in the store: readers borrow, cursors Copy, no owned cell lists | packed blocks only; the item 9 git grep prints nothing; tests `cross_file_allocates_nothing_per_cell`, `cross_file_crossings_equal_the_cells_read` pass | Integrator |
-   | F3 | allocation and crossing tests listed where the crate touches hot data | tests.tsv rows tests/allocations.rs (3) and tests/crossings.rs (1) exist and pass | Integrator |
-   | F4 | the work order names the gate cells, the bar-cell rule, G1 +0.2%, and every expected improvement | the Success table: the cells, the bar-cell rule, G1 +0.2%, "none of its own" with K assigned to cache and lint | Builder |
-   | G1 | every benchmark that reaches the crate still builds and measures the same thing | the images and the Tastemaker check reach it through the SDK; `benches/performance.rs` builds (`--all-targets`) | Builder |
-   | G2 | stderr keys and tracing events the gate reads are still produced | `project=` keeps its name and meaning (the edge's timing of `cross_file` plus the jobs' CPU at `cross_file.spread.job`) | Integrator |
-   | H1 | "Owns" is one thing, without "and" | api.txt:7: one thing | Builder |
-   | H2 | each perf lever could be changed inside this crate alone | levers L10, L11 behind `CrossFileSpread`; L33, L13 the store's; L35 inside | Builder |
-   | I1 | no open choice; every DONE WHEN line starts with a command | `python3 C/checks/check-workorders.py C` prints nothing for application/project | Builder |
-   | I2 | moves.tsv covers every file of the concept, paths and ranges real | `python3 C/checks/coverage.py C` prints nothing for application/project | Builder |
-   | I3 | tests.tsv carries every old test or says why; contract tests for each port | tests.tsv 93 rows carried or restated with reasons; contract cases for the port (item 5) | Builder |
-   | I4 | every DONE WHEN command runs as written, its result stated | run each item 9 line as written; each prints its stated result | Builder |
-   | I5 | the contracts still compile together | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
-   | J1 | every quoted signature matches the code at its revision | `python3 C/checks/check-quotes.py C` prints nothing for application/project | Builder |
-   | J2 | the ledger has no trait without a fate | `python3 C/checks/check-ledger.py C` prints nothing for application/project | Builder |
-   | J3 | the one-page summary matches the listing | summary.md shows PORTS `CrossFileSpread`, the six-argument `new` and the imports as api.txt does | Builder |
-   | K1 | the crate's nodes and edges in dataflow.dot match its listing | dataflow.dot: the nodes, `implements`/`calls` edges, and `builds` edges for each `new` including `SpreadService::new` | Builder |
-   | K2 | checks/dataflow.py passes | `python3 C/checks/dataflow.py C` prints nothing for application/project | Builder |
-   | K3 | the composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace, `-D warnings`: 0 errors 0 warnings | Integrator |
-   | L1 | no language concept outside languages/ | `python3 C/checks/leaks.py C` prints nothing for application/project | Builder |
-   | L2 | no linter or benchmark rule concept | `python3 C/checks/leaks.py C` prints nothing for application/project | Builder |
-   | L3 | every relation, kind and word is declared by a language | `python3 C/checks/leaks.py C` prints nothing for application/project | Builder |
-   | L4 | benchmark packs live only under tools/ and languages/*/benchmarks/ | `python3 C/checks/leaks.py C` prints nothing for application/project | Builder |
-   | M1 | a new family of semantic relations needs no contract change | project relations come from the language contract and the catalog (`Description::needs_notes`) | Builder |
-   | M2 | nothing assumes a relation is filled by the parser | a project relation may come from any language source (`ProjectInputs`); nothing assumes a parser | Builder |
-   | M3 | repository-wide answers can reach the rules | this crate is the repository-wide phase: `cross_file` over every request | Builder |
-   | M4 | a whole-program phase before the per-file one could be added | `project_population` runs before the first file | Builder |
-   | M5 | nothing semantic is folded or dropped | unread files are reported per request (`RequestUnread`); partial reads travel (`CrossFilePartial`) | Builder |
-   | N1 | wall time P1 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N2 | CPU time P2 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N3 | phase clocks P3 under build 139's names | OWNS P3 `project`: printed under build 139's name from `InstrumentsRunCountersAdapter` at `cross_file.spread.job` plus the edge's timing; check `CHECK_SESSION` of a `*_metered` image | Integrator |
-   | N4 | start-up P4 | n/a: no start-up (P4 `n`) | - |
-   | N5 | warm and one edit P5 | n/a: no warm or edit figure of its own (P5 `n`) | - |
-   | N6 | CPU samples P6 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N7 | off-CPU P7 at every point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N8 | call time P8 at every point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N9 | latency distribution P9 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N10 | thread utilisation P11 | n/a: the scheduler runs the workers (P11 `n`) | - |
-   | N11 | start-up by crate P12 | n/a: no start-up work (P12 `n`) | - |
-   | N12 | instructions P13; +0.2% G1; `PRICE_BY_CRATE=1` in the brief | item 9 INTEGRATOR: the `PRICE_BY_CRATE=1` loop prints `CRATE ryo_cross_file` within +0.2% per workload, no BREACH | Integrator |
-   | N13 | inclusive instructions and calls P14 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N14 | simulated cache misses P15 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N15 | branch mispredictions P16 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N16 | hardware counters P17 (or `unsupported`) | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N17 | peak RSS P18 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N18 | peak heap P19; G2 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N19 | heap at peak by crate P20 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N20 | allocator calls P21; G3 +0.5% | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N21 | allocated bytes P22 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N22 | allocations independent of N P23: an allocation test | tests.tsv `cross_file_allocates_nothing_per_cell`, `project_tables_allocate_nothing_per_cell`: equal at N = 1,000 and N = 100,000 | Integrator |
-   | N23 | cell crossings P24: a crossing test | tests.tsv `cross_file_crossings_equal_the_cells_read`: `owned_cell == 0` | Integrator |
-   | N24 | retained bytes P25 as a DONE WHEN line | n/a: keeps no answers past the run (P25 `n`) | - |
-   | N25 | page faults P26 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N26 | context switches P27 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N27 | CPU migrations P28 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N28 | system calls by crate P29 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N29 | file bytes by crate P30 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N30 | kept-store size P31 | n/a: keeps no records (P31 `n`) | - |
-   | N31 | session counters P32 keep build 139's names | `project=` (G2 above); `visit_projects` counted by execute's scan per `ProjectTables::file_tables` read | Integrator |
-   | N32 | node counters P33 | n/a: counts no node runs (P33 `n`) | - |
-   | N33 | rows in and out P34 at row-making points | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N34 | outcomes P35 counted at a point | each answer its own point: `cross_file.evaluate.memo_hit`/`memo_miss`; `cross_file.repeats.prior` 1 on a hit, 0 on a miss | Integrator |
-   | N35 | growth P36: N and 4N | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
-   | N36 | micro-bench P37 over every public method | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
-   | N37 | per-rule compile and case times P38 | n/a: compiles no rules | - |
-   | N38 | binary size by crate P39 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N39 | compile time by crate P40 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N40 | tool: clock rows per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N41 | tool: allocations rows per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N42 | tool: counts; tests.tsv has `<crate>_enters_every_point` | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
-   | N43 | tool: trace span per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N44 | tool: instructions at the points | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N45 | tool: samples markers | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N46 | tool: heap row per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N47 | tool: hardware row per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
-   | N48 | run counters read only through the adapter; 0 under `InstrumentsOff` | the item 9 BUILDER grep for `thread_cpu(`, `cpu_time`, `Instant::now` prints nothing; clock keys print 0 under `InstrumentsOff` | Builder |
-   | N49 | every crossed constructor takes `I: Instruments`, generic | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
-   | N50 | typed points: `<Crate>Point` and its `From` | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
-   | N51 | no point inside a per-cell/row/element/token loop | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
-   | N52 | every part worth swapping injected through `new` | SWAPPABLE PARTS `CrossFileSpread` = profiling-beads/11-project.md's `Spread`, and `RuleBudget`, both injected through `CrossFileEnv` | Builder |
-   | N53 | only edges pick the tools; no clock, counter or span in the crate | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
-   | N54 | zero cost off: G1, G4, G5 | item 9 INTEGRATOR: the `PRICE_BY_CRATE=1` loop prints `CRATE ryo_cross_file` within +0.2% per workload, no BREACH | Integrator |
-   | N55 | each per-step point has its landing-gate line | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
-   | N56 | the PROFILE block with its labels and DONE WHEN | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
-   | N57 | IMPORTS and MAY IMPORT name `measure` | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
-   | N58 | no withdrawn profiling design on the listing | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
-   | N59 | the crate appears in every per-crate measure | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+   | Entry | What it holds |
+   |---|---|
+   | `crate-cross_file` | (section 2): the crate at crates/application/idiomatic-sh-ryo-cross_file. |
+   | `nu-hex-cross_file` | (section 2): nu-hex 0.4.0 with concept 0.2.1 (`domain/population`, `domain/carry`). |
+   | `internal-package-allowlist` | of cross_file's Cargo.toml (section 2), with `idiomatic-sh-ryo-measure`. |
+   | `static-domain-interfaces` | (5c). |
+   | `no-cell-copies` | (6a: no `subjects.0.to_vec()`), `test-only-features` (6a). |
+   | `crate-layers` | (execute < cross_file). |
+   | `use-case-ports` | 0.2.0 (`Arc<dyn LanguagePort>`; the scheduler held by `SpreadService`; the collaborators one `CrossFileEnv`, form B) and `no-public-options` 0.3.0 (section 4). |
+   | `service-takes-instruments` | , `instruments-composed-at-edge`, `no-local-timing` (section 10b). |
+
+## 4. Checklist
+
+C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
+
+| # | Check | How you verify it for this crate | Builder or Integrator |
+|---|---|---|---|
+| A1 | api.txt has exactly USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt:52 USE CASES, :95 PORTS, :102 FACTORIES, :161 NO LONGER PUBLIC | Builder |
+| A2 | each use case one trait named like its directory; nothing else public but reachable types | api.txt:52-94: the three use-case traits and the types they reach; `CrossFileSpread` sits under PORTS | Builder |
+| A3 | each port declared by the crate that uses it | api.txt:95-101: `CrossFileSpread` declared here and used here | Builder |
+| A4 | everything an implementer needs for a port is public | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
+| A5 | everything else private, with a reason under NO LONGER PUBLIC | api.txt:161-: `CrossFilePoint` and the withdrawn lines, each with its reason; build `CrossFilePoint` `pub(crate)` | Builder |
+| A6 | one factory per adapter; only edges call factories | one `new` per impl (item 4); you call none; only edges compose them | Builder |
+| A7 | built public API equals api.txt line for line | item 9 BUILDER: `cargo public-api ... -sss` through `checks/listing-diff.py ryo_cross_file` prints nothing | Builder |
+| B1 | no `Option` public anywhere | `python3 C/checks/check-plain.py C` prints nothing for application/project | Builder |
+| B2 | no bare primitives in public signatures or fields | `python3 C/checks/check-plain.py C` prints nothing for application/project | Builder |
+| B3 | one definition per concept; every type in exactly one listing | `python3 C/checks/check-types.py C` prints nothing for application/project | Builder |
+| B4 | every enum lists its variants, every struct its fields | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
+| B5 | no layout word in a signature | api.txt:15-16; no rows, columns, `Vec<u64>` or slots in a signature | Builder |
+| C1 | long-lived dependencies injected once, through `new` | every collaborator through `new` (item 4) | Builder |
+| C2 | no use-case or port method takes or returns the worker's store | `python3 C/checks/check-di.py C` prints nothing for application/project | Builder |
+| C3 | methods take only what they act on, plus lent dictionary and writers | `receive` takes the file's hand-over and the scratch shared, nothing else | Builder |
+| C4 | injected types generic; more than three dependencies means one environment trait | `CrossFileEnv` form B (five collaborators); the population impl form A with three | Builder |
+| C5 | `dyn` only where crossed once per call or file, never on a domain trait | `Arc<dyn LanguagePort>`, `Arc<dyn SchedulerPort>` crossed once per project or job batch; no `dyn` on a domain trait | Builder |
+| C6 | only edges name concrete implementations | item 9 INTEGRATOR `tm check` exits 0 (Tastemaker `factory-calls`) | Integrator |
+| C7 | a fixture can implement each use case and port in a few lines; a test drives the crate through fakes | tests `cross_file_calls_the_injected_spread_once_per_call`, `spread_service_passes_the_cross_file_spread_contract`, `project_tables_contract`, `cross_file_sink_contract`, `cross_file_contract` pass | Builder |
+| D1 | the crate's spec matches its namespace | nu-hex 0.4.0 (application): tm-entries.md `crate-cross_file`, `nu-hex-cross_file` | Builder |
+| D2 | every destination path is a concept directory plus a primitive file name | `python3 C/checks/check-files.py C` prints nothing for application/project | Builder |
+| D3 | each concept's behaviour one trait in interface.rs, implemented in service.rs | each concept dir of item 1 has one trait in interface.rs implemented in its service.rs; no I/O | Builder |
+| D4 | no file over the length rule; no catch-all names | each file within 400 lines (sheet 5t's budgets); item 9 INTEGRATOR `tm check` exits 0 | Integrator |
+| D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | `python3 C/checks/check-graph.py C` prints nothing for application/project | Builder |
+| E1 | no open row in tm-violations.md for the crate | tm-violations.md V2, V16, V32, V43, V78 FIXED | Builder |
+| E2 | `crate-<name>` and its spec entry exist in tm-entries.md at the new path | tm-entries.md `crate-cross_file`, `nu-hex-cross_file`, and the allowlist with `idiomatic-sh-ryo-measure` | Builder |
+| E3 | any rule hard-coding an old path has its new version | tm-entries.md lists the project-to-cross_file renames | Builder |
+| E4 | every new rule the crate relies on is drafted | the rules of item 8 are drafted in tm-entries.md 5c, 6a, 10b | Builder |
+| F1 | every live gain names an item on the listing that keeps it | each row of item 7 names the listing item that keeps it | Builder |
+| F2 | hot data stays in the store: readers borrow, cursors Copy, no owned cell lists | packed blocks only; the item 9 git grep prints nothing; tests `cross_file_allocates_nothing_per_cell`, `cross_file_crossings_equal_the_cells_read` pass | Integrator |
+| F3 | allocation and crossing tests listed where the crate touches hot data | tests.tsv rows tests/allocations.rs (3) and tests/crossings.rs (1) exist and pass | Integrator |
+| F4 | the work order names the gate cells, the bar-cell rule, G1 +0.2%, and every expected improvement | the Success table: the cells, the bar-cell rule, G1 +0.2%, "none of its own" with K assigned to cache and lint | Builder |
+| G1 | every benchmark that reaches the crate still builds and measures the same thing | the images and the Tastemaker check reach it through the SDK; `benches/performance.rs` builds (`--all-targets`) | Builder |
+| G2 | stderr keys and tracing events the gate reads are still produced | `project=` keeps its name and meaning (the edge's timing of `cross_file` plus the jobs' CPU at `cross_file.spread.job`) | Integrator |
+| H1 | "Owns" is one thing, without "and" | api.txt:7: one thing | Builder |
+| H2 | each perf lever could be changed inside this crate alone | levers L10, L11 behind `CrossFileSpread`; L33, L13 the store's; L35 inside | Builder |
+| I1 | no open choice; every DONE WHEN line starts with a command | `python3 C/checks/check-workorders.py C` prints nothing for application/project | Builder |
+| I2 | moves.tsv covers every file of the concept, paths and ranges real | `python3 C/checks/coverage.py C` prints nothing for application/project | Builder |
+| I3 | tests.tsv carries every old test or says why; contract tests for each port | tests.tsv 93 rows carried or restated with reasons; contract cases for the port (item 5) | Builder |
+| I4 | every DONE WHEN command runs as written, its result stated | run each item 9 line as written; each prints its stated result | Builder |
+| I5 | the contracts still compile together | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
+| J1 | every quoted signature matches the code at its revision | `python3 C/checks/check-quotes.py C` prints nothing for application/project | Builder |
+| J2 | the ledger has no trait without a fate | `python3 C/checks/check-ledger.py C` prints nothing for application/project | Builder |
+| J3 | the spec matches the listing | spec.md section 5 shows PORTS `CrossFileSpread`, the six-argument `new` and the imports as api.txt does | Builder |
+| K1 | the crate's nodes and edges in dataflow.dot match its listing | dataflow.dot: the nodes, `implements`/`calls` edges, and `builds` edges for each `new` including `SpreadService::new` | Builder |
+| K2 | checks/dataflow.py passes | `python3 C/checks/dataflow.py C` prints nothing for application/project | Builder |
+| K3 | the composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace, `-D warnings`: 0 errors 0 warnings | Integrator |
+| L1 | no language concept outside languages/ | `python3 C/checks/leaks.py C` prints nothing for application/project | Builder |
+| L2 | no linter or benchmark rule concept | `python3 C/checks/leaks.py C` prints nothing for application/project | Builder |
+| L3 | every relation, kind and word is declared by a language | `python3 C/checks/leaks.py C` prints nothing for application/project | Builder |
+| L4 | benchmark packs live only under tools/ and languages/*/benchmarks/ | `python3 C/checks/leaks.py C` prints nothing for application/project | Builder |
+| M1 | a new family of semantic relations needs no contract change | project relations come from the language contract and the catalog (`Description::needs_notes`) | Builder |
+| M2 | nothing assumes a relation is filled by the parser | a project relation may come from any language source (`ProjectInputs`); nothing assumes a parser | Builder |
+| M3 | repository-wide answers can reach the rules | this crate is the repository-wide phase: `cross_file` over every request | Builder |
+| M4 | a whole-program phase before the per-file one could be added | `project_population` runs before the first file | Builder |
+| M5 | nothing semantic is folded or dropped | unread files are reported per request (`RequestUnread`); partial reads travel (`CrossFilePartial`) | Builder |
+| N1 | wall time P1 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N2 | CPU time P2 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N3 | phase clocks P3 under build 139's names | OWNS P3 `project`: printed under build 139's name from `InstrumentsRunCountersAdapter` at `cross_file.spread.job` plus the edge's timing; check `CHECK_SESSION` of a `*_metered` image | Integrator |
+| N4 | start-up P4 | n/a: no start-up (P4 `n`) | - |
+| N5 | warm and one edit P5 | n/a: no warm or edit figure of its own (P5 `n`) | - |
+| N6 | CPU samples P6 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N7 | off-CPU P7 at every point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N8 | call time P8 at every point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N9 | latency distribution P9 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N10 | thread utilisation P11 | n/a: the scheduler runs the workers (P11 `n`) | - |
+| N11 | start-up by crate P12 | n/a: no start-up work (P12 `n`) | - |
+| N12 | instructions P13; +0.2% G1; `PRICE_BY_CRATE=1` in the brief | item 9 INTEGRATOR: the `PRICE_BY_CRATE=1` loop prints `CRATE ryo_cross_file` within +0.2% per workload, no BREACH | Integrator |
+| N13 | inclusive instructions and calls P14 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N14 | simulated cache misses P15 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N15 | branch mispredictions P16 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N16 | hardware counters P17 (or `unsupported`) | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N17 | peak RSS P18 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N18 | peak heap P19; G2 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N19 | heap at peak by crate P20 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N20 | allocator calls P21; G3 +0.5% | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N21 | allocated bytes P22 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N22 | allocations independent of N P23: an allocation test | tests.tsv `cross_file_allocates_nothing_per_cell`, `project_tables_allocate_nothing_per_cell`: equal at N = 1,000 and N = 100,000 | Integrator |
+| N23 | cell crossings P24: a crossing test | tests.tsv `cross_file_crossings_equal_the_cells_read`: `owned_cell == 0` | Integrator |
+| N24 | retained bytes P25 as a DONE WHEN line | n/a: keeps no answers past the run (P25 `n`) | - |
+| N25 | page faults P26 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N26 | context switches P27 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N27 | CPU migrations P28 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N28 | system calls by crate P29 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N29 | file bytes by crate P30 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N30 | kept-store size P31 | n/a: keeps no records (P31 `n`) | - |
+| N31 | session counters P32 keep build 139's names | `project=` (G2 above); `visit_projects` counted by execute's scan per `ProjectTables::file_tables` read | Integrator |
+| N32 | node counters P33 | n/a: counts no node runs (P33 `n`) | - |
+| N33 | rows in and out P34 at row-making points | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N34 | outcomes P35 counted at a point | each answer its own point: `cross_file.evaluate.memo_hit`/`memo_miss`; `cross_file.repeats.prior` 1 on a hit, 0 on a miss | Integrator |
+| N35 | growth P36: N and 4N | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
+| N36 | micro-bench P37 over every public method | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
+| N37 | per-rule compile and case times P38 | n/a: compiles no rules | - |
+| N38 | binary size by crate P39 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N39 | compile time by crate P40 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N40 | tool: clock rows per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N41 | tool: allocations rows per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N42 | tool: counts; tests.tsv has `<crate>_enters_every_point` | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
+| N43 | tool: trace span per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N44 | tool: instructions at the points | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N45 | tool: samples markers | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N46 | tool: heap row per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N47 | tool: hardware row per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+| N48 | run counters read only through the adapter; 0 under `InstrumentsOff` | the item 9 BUILDER grep for `thread_cpu(`, `cpu_time`, `Instant::now` prints nothing; clock keys print 0 under `InstrumentsOff` | Builder |
+| N49 | every crossed constructor takes `I: Instruments`, generic | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
+| N50 | typed points: `<Crate>Point` and its `From` | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
+| N51 | no point inside a per-cell/row/element/token loop | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
+| N52 | every part worth swapping injected through `new` | SWAPPABLE PARTS `CrossFileSpread` = profiling-beads/11-project.md's `Spread`, and `RuleBudget`, both injected through `CrossFileEnv` | Builder |
+| N53 | only edges pick the tools; no clock, counter or span in the crate | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
+| N54 | zero cost off: G1, G4, G5 | item 9 INTEGRATOR: the `PRICE_BY_CRATE=1` loop prints `CRATE ryo_cross_file` within +0.2% per workload, no BREACH | Integrator |
+| N55 | each per-step point has its landing-gate line | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
+| N56 | the PROFILE block with its labels and DONE WHEN | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
+| N57 | IMPORTS and MAY IMPORT name `measure` | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
+| N58 | no withdrawn profiling design on the listing | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
+| N59 | the crate appears in every per-crate measure | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file` prints no MISSING line for it | Integrator |
+
+## 5. Done when
 
 9. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
@@ -555,38 +614,31 @@ idiomatic-sh-ryo-cross_file/
       benchmark-collector profile crate:ryo_cross_file --by-crate --observers all --out /tmp/ryo_cross_file-profile   exits 0 and writes /tmp/ryo_cross_file-profile/by-crate.json
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static application/project && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file   prints nothing
 
-10. DO NOT
-   - add a public item or change a line of api.txt;
-   - read the disk or build an `Environment`;
-   - keep or restore a carried row through the cache;
-   - spread jobs with rayon (only through the injected `CrossFileSpread`);
-   - copy a carried cell outside the store (pack and renumber only, M3, M4);
-   - drop `Reuse` (M17: carried);
-   - decide what a file carries (execute's) or compute the cut (plan's);
-   - remove a contract;
-   - put a crate-private concept's code in another concept's file (sheet 5t holds each file's sources and its line budget);
-   - hand the adapter to a crate-private service;
-   - time, count or trace anything outside the injected adapter, import ryo_profile, or build an adapter or a tool here;
-   - put a point inside a per-cell, per-row, per-element or per-token loop;
-   - take the budget as request data (F6: it is `CrossFileEnv::Budget`), or add a cargo feature other than the test-only `fixtures`, an environment read or a mode argument.
+## 6. If the work order is wrong
 
-DECIDED (DECISIONS.md, accepted 29 Nov; build as written):
-- 11.1: the crate is `cross_file` (package idiomatic-sh-ryo-cross_file, library ryo_cross_file); write no `ryo_project` name.
-- 11.3: no carried row crosses the cache; on a full scope hit the phase is not entered.
-- 11.4: `Environment` and `Authority` move to outbound/corpus; only `&(dyn FileProject + Sync)` here.
-- 11.5: the budget guard is restored (now injected as `RuleBudget`, F6); an over-budget rule answers
-  `RuleAnswer::Refused(FileRefusal::OverBudget)` and a withheld input `FileRefusal::InputWithheld { file }`.
-- 11.7: same-layer imports when acyclic: this crate imports application/execute.
-- 11.8: `cross_file` locates its rows from `RequestFile::Read` bytes through `ryo_tree::LocateService::place_of` per row,
-  `next_file` between files; write no locate code here.
-- 11.11: the project population's cells live in the store. Build `src/domain/population/service.rs` so the read opens a store
-  from the injected factory, the language fills it through `RowWriter`, and each relation is packed once per file
-  (`Tables::pack`, one `S::Packed` block per (relation, file), as build 139's `Part.rows` keys rows by file); build
-  `project_population/value.rs` holding those blocks (`ProjectPopulation<'a, K>`, Send + Sync), its `file_tables` writing each
-  wanted relation into the lent `fills[n]` by reading the file's block in place through its cursor (build 139's `slice`), into
-  the store's own spare (`TableFill::take`/`column`). No `HashMap<String, Vec<u64>>` and no owned cell list in any type. Lint
-  lends the population per file of every job that reads it as `RequestProject::Read(&population)`, statically dispatched
-  (`RequestProject<'r, P>`, `CrossFileRequest<'r, P>`, `CrossFileRun<'r, P>`, `cross_file<P: ProjectTables + ?Sized>`).
-- Picks: lint holds `ProjectPopulationUseCase` directly (pick 4); closed workers seeded by `Dictionary::share` +
-  `Dictionary::seeded`; population.rs 374-673 and `bind_tables` are claimed by outbound/store and inbound/lint; test groups are
-  `<x>_test/<group>/test.rs`.
+1. Stop on that item only.
+2. Write the exact fix (file, line, replacement text) in `build-notes.md` beside this brief.
+3. Carry on with the rest. The PM folds the fix into the contracts; never edit them yourself.
+
+## 7. Do not
+
+10. DO NOT:
+
+| Rule |
+|---|
+| add a public item or change a line of api.txt |
+| read the disk or build an `Environment` |
+| keep or restore a carried row through the cache |
+| spread jobs with rayon (only through the injected `CrossFileSpread`) |
+| copy a carried cell outside the store (pack and renumber only, M3, M4) |
+| drop `Reuse` (M17: carried) |
+| decide what a file carries (execute's) or compute the cut (plan's) |
+| remove a contract |
+| put a crate-private concept's code in another concept's file (sheet 5t holds each file's sources and its line budget) |
+| hand the adapter to a crate-private service |
+| time, count or trace anything outside the injected adapter, import ryo_profile, or build an adapter or a tool here |
+| put a point inside a per-cell, per-row, per-element or per-token loop |
+| take the budget as request data (F6: it is `CrossFileEnv::Budget`), or add a cargo feature other than the test-only `fixtures`, an environment read or a mode argument |
+| use `Option` in a public signature, a bare primitive, or any lint waiver (`#[allow]`, `#[expect]`, an allow list) |
+| read a clock, an environment variable or a cargo feature to change behaviour |
+| touch another crate, the workspace manifest or lock, `main`, CI, or the contracts |

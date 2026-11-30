@@ -7,6 +7,7 @@ page to each crate's `api.txt`, sheet section 5 (5t "Files") and summary. The pa
 crates (table, tree, symbols, relations, operators, ryoql, plan, programs); there is no ninth.
 
 Every type on the listings is kept. Renames happen only where a rule forces one:
+
 - `*UseCase` and `*Port` names leave every domain crate: domain code may not name a `*UseCase` (import-directions,
   V28), a `*Port` is an outbound port with an adapter in its own crate (extension-point-ports, V55), and a domain
   interface is named the UpperCamelCase of its concept directory with no kind suffix (kind-suffix 0.2.0, kind `concept`).
@@ -92,6 +93,7 @@ pub struct Shape { columns: Vec<ShapeColumn> }
 impl From<Vec<ShapeColumn>> for Shape { .. }
 impl Shape { pub fn columns(&self) -> &[ShapeColumn]; pub fn column_number(&self, name: NameText<'_>) -> Result<ColumnNumber, TableError>; }
 ```
+
 **Why `Tables`.** Callers: operators' kernels and `FileBuffers`, execute, project, lint (the store implements it). Crossed
 once per step (`prepare`) and once per table (`write`, `distinct`, `pack`, `lend`, `release`); per cell only through the
 `Copy` handles, statically (spike C: -0.07% fastapi, -0.29% dagster). Fixture: the contract's reference store over
@@ -170,6 +172,7 @@ pub trait TreeWrite {
     fn set_syntax_acceptance(&mut self, acceptance: SyntaxAcceptance);
 }
 ```
+
 **Why `TreeRead`.** Callers: operators' kernels through `PlanInputs::Tree` (parent, children, kind, span, ids of a kind),
 execute (acceptance, implied, own end, starting/ending at), screen (kinds present, embedded segments), the languages'
 fillers (diagnostics, error count, decoded text, properties). Crossed per set for every slice answer; the per-element
@@ -187,6 +190,7 @@ their `value.rs` (V84); the trait-method lines on both are the impls in `service
 ## 3. domain/symbols (two concepts)
 
 The tree is PATTERN.md section 3's example.
+
 ```rust
 pub trait Lookup {
     fn count(&self) -> TextCount;
@@ -199,6 +203,7 @@ pub trait Intern: Lookup {
 }
 // values, unchanged: FrozenDictionary { layer, same } (lookup/frozen_dictionary/), Dictionary { base, clear, freeze } (intern/dictionary/)
 ```
+
 **Why `Lookup`.** Callers: screen (find a literal), operators' kernels (a cell's text, find), lint (the findings' texts
 from the frozen answer dictionary), the languages (text). Crossed per probe, statically (`&impl Lookup`). Fixture:
 `FrozenDictionary::default().layer()` and two interns. Second backend, the owner's example: frozen (`FrozenDictionary`,
@@ -299,6 +304,7 @@ pub trait Rows<Row> {                                 // handle, unchanged
 // pub trait RowWriter: Rows<..Row> for every row type of the catalog {}   (expanded by each_relation!, unchanged)
 // pub trait RelationsItem: sealed::Sealed + 'static { .. }                 (collection item, unchanged)
 ```
+
 **Why `Catalog`.** Callers: ryoql (names to variants, columns, kinds), plan (form, scope, keys, extent, coverage, host
 kinds), programs (number, form), validate. Crossed once per relation per load, or per file per bound relation; each method
 is a `match` on a unit `CatalogService` and inlines (no allocation, as adv P1 made it). Fixture: a two-relation catalog of
@@ -415,6 +421,7 @@ pub trait Compare {
     fn bind(&self, function: Function, literal: TextBytes<'_>) -> Result<BoundComparison, OperatorFault>;
 }
 ```
+
 **Why `Prepare`.** Caller: programs' load, once per load over the whole logical program (rows 21, 22, 25, 30, 32, 41, 42,
 43 are all bound here). Fixture: a two-node `LogicalProgram` built with `node` and `emit`, and a real `Dictionary`. Second
 backend: a preparation that binds no literal caches, for the reference run below, giving the same `PreparedProgram`.
@@ -505,6 +512,7 @@ pub trait Describe {
     fn describe(&self) -> Result<DescribeReport, DescribeError>;
 }
 ```
+
 **Why `Syntax`.** Callers: `ParseService`, `CheckService`, `DescribeService` (and through them programs, validate, the
 SDK). Crossed once per text (rule, fragment, query), never per token. Fixture: a Syntax answering one canned
 `WrittenProgram`, so Check's tests need no grammar. Second backend: a hand-written recursive-descent parser (or an
@@ -586,6 +594,7 @@ pub(crate) trait Partition {    // each rule's cut and slice, one pass over the 
     fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule;   // { cut: RuleCut, slice: RuleSlice }
 }
 ```
+
 **Why `Lower`.** Callers: programs (`lower` once per load over every pack, `logical` once), inbound/validate and the SDK's
 `query run` (`judge` once per query). Crossed per load or per query. Fixture: a Lower whose `lower` answers a fixed `Plan`
 for programs' tests, or the real service over the fixture catalog of section 4. Second backend: a lowering that keeps
@@ -634,6 +643,7 @@ pub trait Load: Send + Sync {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules;
 }
 ```
+
 **Why `Load`.** Callers: inbound/lint (once per lint call, every request in one `LoadRequest`, row 6) and the SDK. Crossed
 once per call. Fixture: `LoadService` over the real Parse, Lower and Prepare with one rule's text (pure, milliseconds), or a
 three-line wrapper that refuses a named rule to test lint's refusal path. Second backend: a load that hands back the
@@ -689,6 +699,7 @@ Listing changes: `LoadUseCase` -> `Load` (V20); `LoadUseCaseImpl<P, L, O>` -> `L
 eight (V27, V30, V66) are applied by that crate's own phase B from this table.
 
 ## 10. Counts
+
 Interfaces (public, excluding handles and collection item traits): table 1, tree 2, symbols 2, relations 5 (one a
 contract), operators 4, ryoql 4, plan 1 (and 5 crate-private), programs 1: **20**. Handles: 8 (`TableRead`, `ColumnRead`,
 `TableWrite`, `TableFill`, `Rows`, `Term`, `PlanInputs`, `Resources`). Item traits: `RelationsItem` (public),

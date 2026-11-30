@@ -104,6 +104,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    - `[[test]]` targets `allocation` (tests/allocation.rs), `bdd` (tests/bdd.rs, `harness = false`), `points`
      (tests/points.rs); `[[bench]] name = "performance"`, `harness = false`.
    The src tree to create (sheet.md 5t; every `<dir>.rs` module file holds `mod` lines only):
+
    ```
    crates/ryo/crates/domain/idiomatic-sh-ryo-operators/
    ├── Cargo.toml, README.md (what operators owns; the six concepts), LICENSE
@@ -147,6 +148,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
            ├── bound_comparison.rs, bound_comparison/{value.rs, value_test.rs}
            └── collections.rs, collections/functions.rs, collections/functions/{interface.rs, <fn>.rs, <fn>/{item.rs, item_test.rs}}
    ```
+
    The 34 operators (`<op>`): antijoin as_of axis base capture closure cycles difference extend fits_rendered follow
    group_count group_digest group_max group_min group_ordinal intersection order ordered_dfs ordered_match prefixes project
    rank render_syntax replace rows select source_matches span_between span_bounds subtree_class union words worklist.
@@ -162,6 +164,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    The operator items: `src/operator_catalog/collections/operators/` (303 rows: 244 rewritten, 58 restored-main, 1 path-only)
    Each item gets its `Exec::schema` arm as `shape` and its `Exec::step` arm as its kernel (one row per operator per arm of
    X/finish.rs), its kernel file from F/, and main's domain module and tests where main had the operator.
+
    | Item | Rows (kinds) | Sources |
    |---|---|---|
    | interface.rs | 12 rewritten | main:ops/domain/physical_plan/collections/kernels/interface.rs and derived's interface, payload, prepared and dispatch: `OperatorsItem` (crate-private) and its doctests |
@@ -186,6 +189,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    application/screen.
 
    `src/operator_catalog/` (27 rows besides the items)
+
    | Source | Destination | Kind | What changes |
    |---|---|---|---|
    | 2a207464c:execution/src/inbound/use_cases/metadata/interface.rs | interface.rs | rewritten | `OperatorCatalog` (`operators`, `shape`, `find`, `name`, `word`); `describe` dropped |
@@ -197,6 +201,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    | (new) | shared_rows/value.rs, value_test.rs; shared_items/value.rs | rewritten (3) | `SharedRows` (the tip's `Arc<RowsArguments>` behind a private field), `SharedItems` |
 
    `src/prepare/` (36 rows) and `src/prepare/collections/rewrites/` (14 rows, all restored-main)
+
    | Source | Destination | Kind | What changes |
    |---|---|---|---|
    | main:ops/inbound/use_cases/plan.rs | prepare.rs | rewritten | mod lines |
@@ -216,6 +221,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    | main physical_plan/collections/rewrites.rs, interface.rs and the four rewrites (module file, item.rs, item_test.rs each) | collections/rewrites/ | restored-main (14) | `RewritesItem` (crate-private), DECISIONS.md 5.7 |
 
    `src/run/` (133 rows: 82 restored-main, 50 rewritten, 1 signature)
+
    | Source | Destination | Kind | What changes |
    |---|---|---|---|
    | main:ops/inbound/use_cases/run.rs | run.rs | rewritten | mod lines |
@@ -231,6 +237,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    | main ops run use_case_test/<group>.rs and <group>/test.rs (axis, axis_layout, closure, cross_kind, fed, fed/counters, graphs, graphs/worklist, graphs/worklist/cycles, held_rows, held_rows/engine_uses, held_rows/retained, kinds, ordered_match, relational, render, shared_index, shared_index/rows_index, streaming and its five, text_map, tree_rows) | service_test/<group>.rs, service_test/<group>/test.rs | restored-main (52) | the case tables, restated generic over `S: Tables` |
 
    `src/compare/` (51 rows) and `src/compare/collections/functions/` (20 rows)
+
    | Source | Destination | Kind | What changes |
    |---|---|---|---|
    | (new) | interface.rs, shared_expression/value.rs | rewritten (2) | `Compare::bind(Function, TextBytes)`: binding a text maker (pascal, camel, snake, kebab, lower, concat) answers `OperatorFault::WrongTest`; only the eight tests bind; `SharedExpression` |
@@ -247,6 +254,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    | (new) | integer_successor/item_test.rs, matches/item_test.rs | rewritten (2) | new case tables |
 
    `src/kernels/` (12 rows) and `src/stops/` (5 rows)
+
    | Source | Destination | Kind | What changes |
    |---|---|---|---|
    | X/finish.rs:2041-2046 (`Exec::step` head) | kernels/service.rs | rewritten | `KernelsService<I>`: the text switch replaced by the generated match over `OperatorCall`; `with(OperatorName, X)` swaps one operator |
@@ -255,6 +263,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    | (new) | stops/interface.rs, types.rs, service_test.rs | rewritten (3) | `Stops<S> { stopped }`, `StopAnswer { Proceed, Empty }` |
 
    Crate root, module files, benches and tests (17 rows)
+
    | Source | Destination | Kind | What changes |
    |---|---|---|---|
    | (new); main lib.rs | src/lib.rs | rewritten (2) | the six concepts' mod lines; flat pub use |
@@ -268,6 +277,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    | main plan and run acceptance.feature | tests/features/{prepare, run}.feature | restored-main (2) | 2 plan scenarios as they are; 2 run scenarios restated over a test store |
 
    LEFT BEHIND (258 rows; none of it is written here)
+
    | Source | Rows | Why |
    |---|---|---|
    | main derived crate shell (manifest, module files, markers) | 38 | derived is folded into closure, cycles, ordered_dfs, ordered_match (DECISIONS.md 5.4) |
@@ -292,12 +302,14 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    | F/select_kernel.rs:444-446 (`VEC_OLD_SELECT`), F/frame.rs:1-23 (text `Op`), F/plan_load.rs:96-213 (`visit_slots`), :214-274 (`PNode` op/args), :275-558 (`parameters`), F/plan_args.rs, F/empty_why.rs (`VEC_EMPTY_WHY`) | 7 | text dispatch and switches go; typed arguments replace them |
 
 3. MATCH THE PUBLIC INTERFACE (api.txt, 396 lines)
+
    | Section | Lines | What |
    |---|---|---|
    | USE CASES | 320 | traits `Prepare`, `Run<S>`, `OperatorCatalog`, `Compare`, `KernelPrepare`, `Kernels<S>`, `Stops<S>`; `LogicalProgram`, `PreparedProgram` (its reads), `FileBuffers<S>`, `BoundComparison`, `SharedRows`, `SharedItems`, `SharedExpression`; `OperatorCall` and every argument struct with the tip's fields; the screening summary and expression types; `OperatorsPoint` and its `From` for `PointName`; `RegexReason` |
    | PORTS | 45 | `PlanInputs<S>` (with `Tree: TreeRead`), `Resources`, and the types an implementer builds (`FactRows`, `HeldRows`, `RunPhase`, `AdmittedSubjects`, `Demand`, `ColumnSet`, the render types, the input numbers and places) |
    | FACTORIES | 31 | `PrepareService<K, C, I>`, `RunService<K, T, I>`, `OperatorCatalogService<I>`, `CompareService<I>`, `KernelsService<I>` (with `with`), `Swapped<K, X>` (with `with`), `StopsService<I>`, their trait impls and their `Clone` impls |
    Behaviour the listing does not show (the trial's findings, applied to api.txt, moves.tsv, tests.tsv and the sheet):
+
    - Derives are written once per type as `[derives: ..]` tags; derive them, do not write the impls by hand (listing-diff
      skips derive-generated impls; the services' `Clone` lines are derived).
    - `OperatorName` has 35 variants (one per `OperatorCall` variant, `Base` included, plus `Join`).
@@ -327,6 +339,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 
 4. DEPENDENCY INJECTION AND NO FLAGS
    a) Constructors and factories
+
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
    | `PrepareService::new(K, C, I)` | `K: KernelPrepare` (the kernel set), `C: Compare + Sync` (the comparisons), `I: Instruments` | the edges (`Linter::new`, `query::run`, `resources::run`); programs and execute hold `Prepare` |
@@ -352,7 +365,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
       (`Kernels<S>`, swap one with `with`), the early stop (`Stops<S>`), the binding of functions and patterns (`Compare`).
    d) Measuring: twelve points (below), each `OperatorsPoint` in run/types.rs with its stable name; no point inside a
       per-cell, per-row, per-element or per-token loop. Default compositions pass `InstrumentsOff`.
-   4. PROFILE (item 4 d; profiling.md, PATTERN.md section 9, locked spec profiling-beads/5-operators.md)
+
+   1. PROFILE (item 4 d; profiling.md, PATTERN.md section 9, locked spec profiling-beads/5-operators.md)
       TAKES INSTRUMENTS: `PrepareService::new`, `RunService::new`, `OperatorCatalogService::new`, `CompareService::new`, `KernelsService::new`, `StopsService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit (`ryo_measure::InstrumentsOff` in the product and gate images)
       POINTS: `operators.prepare` (`Prepare`); `operators.prepare.<word>` (`PrepareStep`); `operators.compare.bind.<function>` (`Bind`); `operators.catalog.shape` (`Shape`); `operators.run` (`Run`) (per step); `operators.stop` (`Stop`) (per step); `operators.fill` (`Fill`) (per step); `operators.kernel.<word>` (`Kernel`) (per step); `operators.kernel.antijoin.probe` (`Probe`) (per step); `operators.kernel.select.band` (`Band`) (per step); `operators.kernel.closure.adjacency` (`Adjacency`) (per step); `operators.render` (`Render`) (per step)
       WHERE EACH SITS: `operators.prepare` around one `prepare` call (in: logical nodes; out: prepared nodes);
@@ -392,6 +406,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 5. WRITE THE TESTS (tests.tsv, 246 rows)
    Counts: 54 carried + 166 restated + 25 new + 1 dropped = 246. Tests whose source is left behind are not carried; moves.tsv
    gives each file's reason. Test groups follow the one rule `<x>_test/<group>/test.rs`.
+
    | What it proves | Tests (destination under src/ unless stated) | Fate |
    |---|---|---|
    | Each operator's kernel and shape | the item tests in `operator_catalog/collections/operators/<op>/item_test.rs`: main's domain-module rows (`domain::<op>::service_test::succeeds`, ...), main's kernel item rows (`..::kernels::<kernel>::item_test::succeeds`), the case tables (`<op>::succeeds`, `<op>::refuses`), build 139's scenarios for as_of, follow, group_max, group_ordinal; `domain::cycles::types::*` in cycles/item.rs | 31 carried, 76 restated |
@@ -418,6 +433,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    Preps hold item columns once as `ColumnNumber`, copy no column name, and a kernel that never writes holds no `Prepared`;
    the step's schema is the table's shared `Shape` (a clone is a reference count). No `TableRead::cell` in a row loop or
    comparator, one reader per input per kernel run, one `Tables::prepare` per node per worker.
+
    | Perf gain it carries (perf row, what it is) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | 16 (live): scalar test pushed into the scan | select item | `SelectArguments` keeps a condition per source; `prepare` binds it |
@@ -451,6 +467,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    | Growth per method | `cargo bench -p idiomatic-sh-ryo-operators --bench performance -- --sample-count 3` | Integrator |
 
 6b. THE BENCHMARKS THAT PROVE IT
+
    | Benchmark | What it proves for this crate | Command | Pass | Builder or Integrator |
    |---|---|---|---|---|
    | The crate's `benches/performance.rs` (divan: main's `kernels`, `graphs`, plus `prepare/*`, `run/*`, one per kernel, at N and 4N; Asymptote lock `performance/operators`) | each kernel and call grows no worse than linearly | `cargo bench -p idiomatic-sh-ryo-operators --bench performance --no-run`, then `-- --sample-count 3` | builds; exits 0 with three growth measures per bench; the lock holds | Builder compiles it; Integrator runs it |
@@ -464,7 +481,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    The lint images (`vec`, `vec_ts`, `vec_rust`) and the `tm` check reach the crate through the SDK only; the per-operator
    CPU split that STEP-COSTS read is now the `operators.kernel.<word>` rows of a metered run.
 
-7. TASTEMAKER ENTRIES
+1. TASTEMAKER ENTRIES
    - `crate-operators` (`idiomatic.arch/crate`, package idiomatic-sh-ryo-operators, library ryo_operators; tm-entries.md:58)
    - `domain-operators` (`idiomatic.arch/domain@0.1.0`; tm-entries.md:59)
    - `internal-package-allowlist` for operators' Cargo.toml, `allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-measure"]` (tm-entries.md:60)
@@ -474,7 +491,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    - `crate-layers` (operators above relations, below ryoql; line 35)
    - profiling rules `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` (tm-entries.md:679-681)
 
-8. CHECKLIST: verify every line before you say done
+2. CHECKLIST: verify every line before you say done
+
    | # | Check (shortened) | How you verify it for this crate | Who |
    |---|---|---|---|
    | A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | `grep -n '^# \(USE CASES\|PORTS\|FACTORIES\|NO LONGER PUBLIC\)' $SHEETS/domain/operators/api.txt` shows :57, :403, :454, :518 | Builder |
@@ -593,7 +611,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    | N58 | no withdrawn profiling design | no `Profile` ledger on the listing; `profiling.py static` silent | Builder |
    | N59 | the crate appears in every per-crate measure | `profiling.py outputs` prints no `MISSING <measure> ryo_operators` | Integrator |
 
-9. DONE WHEN:
+3. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-operators --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-operators -sss > /tmp/ryo_operators.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_operators /tmp/ryo_operators.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
@@ -619,20 +637,21 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
       benchmark-collector profile crate:ryo_operators --by-crate --observers all --out /tmp/ryo_operators-profile   exits 0 and writes /tmp/ryo_operators-profile/by-crate.json
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_operators-profile --crate ryo_operators   prints nothing
 
-10. DO NOT
-   - Add a public item that is not in api.txt.
-   - Remove a contract (`Prepare`, `Run`, `OperatorCatalog`, `Compare`, `PlanInputs`, `Resources`, `Kernels`, `Stops`).
-   - Add a second path or an environment switch; carry any `VEC_*` switch or `sw!`.
-   - Add a cargo feature other than `fixtures` (no `profile` feature).
-   - Dispatch on an operator's name as text.
-   - Hold a reader, a store or a dictionary layer as a `dyn`; make any domain trait `dyn`.
-   - Copy cells out of the store: no owned cell list in a type, no `column_into`, no exception (not even the keyed
+4. DO NOT
+
+- Add a public item that is not in api.txt.
+- Remove a contract (`Prepare`, `Run`, `OperatorCatalog`, `Compare`, `PlanInputs`, `Resources`, `Kernels`, `Stops`).
+- Add a second path or an environment switch; carry any `VEC_*` switch or `sw!`.
+- Add a cargo feature other than `fixtures` (no `profile` feature).
+- Dispatch on an operator's name as text.
+- Hold a reader, a store or a dictionary layer as a `dyn`; make any domain trait `dyn`.
+- Copy cells out of the store: no owned cell list in a type, no `column_into`, no exception (not even the keyed
      antijoin's probe keys).
-   - Import relations, ryoql, plan, language or matching; depend on `globset` or `regex-automata` directly.
-   - Build the kernels, the comparisons, the stops or a store inside `PrepareService` or `RunService`.
-   - Time, count or trace anything outside the injected kit; import `ryo_profile`; build a kit or a tool; keep a step
+- Import relations, ryoql, plan, language or matching; depend on `globset` or `regex-automata` directly.
+- Build the kernels, the comparisons, the stops or a store inside `PrepareService` or `RunService`.
+- Time, count or trace anything outside the injected kit; import `ryo_profile`; build a kit or a tool; keep a step
      ledger.
-   - Put a point inside a per-cell, per-row, per-element or per-token loop.
-   - Write the derived impls by hand where api.txt tags `[derives: ..]`.
-   - Carry `#[cfg(any())]` or `#[allow(dead_code)]` from a stub-gap step into the real build.
-   - Touch any file outside this crate's folder and the files moves.tsv names.
+- Put a point inside a per-cell, per-row, per-element or per-token loop.
+- Write the derived impls by hand where api.txt tags `[derives: ..]`.
+- Carry `#[cfg(any())]` or `#[allow(dead_code)]` from a stub-gap step into the real build.
+- Touch any file outside this crate's folder and the files moves.tsv names.

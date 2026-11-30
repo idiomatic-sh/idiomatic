@@ -84,6 +84,7 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
      CountingAllocator).
    - `[[bench]] name = "performance"`, `harness = false`. No `[features]` table.
    src tree:
+
    ```
    Cargo.toml
    benches/performance.rs
@@ -125,6 +126,7 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
    src/domain/records/record_reader.rs      + record_reader/value.rs, record_reader/value_test.rs  (RecordReader)
    src/domain/records/record_writer.rs      + record_writer/value.rs, record_writer/value_test.rs  (RecordWriter)
    ```
+
    `lib.rs`: `pub mod outbound; pub mod domain; #[cfg(test)] mod cases;` and the flat `pub use` of every PORTS type not under
    `outbound::cache::interface` (moves.tsv row 4). No `src/inbound/`.
 
@@ -163,6 +165,7 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
    | bench | - -> benches/performance.rs | rewritten | the divan main with the cache module |
 
    LEFT BEHIND (51 rows; each stays out of this crate):
+
    | Source | Why |
    |---|---|
    | main lint_store/interface.rs:1-25,40-94 (`ReadStore`, `OldRowBatch`) | old engine's kept tables and words; no table or word is kept (decisions 14.1, 14.4) |
@@ -199,6 +202,7 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
 
 4. DEPENDENCY INJECTION AND NO FLAGS
    a) Constructors:
+
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
    | `factory::file<I: Instruments>(CacheLocation, I)` | the directory and the build identity the edge made; the measuring adapter | edges/sdk (`ryo::linter::cache::at(path)`, through lint's kept-run `cached(..)`), edges/cli replay, the lint images |
@@ -218,7 +222,8 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
    | F1: `bench-hooks` counter `files_evaluated` | stays with the SDK's hooks (session-report adapter), not here |
    Swappable part taken instead: the store itself (file, memory, discard), picked by the edge.
    d) Measuring: the block below. Default compositions pass `InstrumentsOff`.
-   4. PROFILE (item 4 d)
+
+   1. PROFILE (item 4 d)
       TAKES INSTRUMENTS: `factory::discard`, `factory::file`, `factory::memory`, each `I: ryo_measure::instruments::interface::Instruments`
          (generic, never dyn); the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
       POINTS: `cache.read` (`Read`); `cache.read.io` (`ReadIo`); `cache.read.decode` (`ReadDecode`); `cache.keep` (`Keep`);
@@ -247,6 +252,7 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
 
 5. WRITE THE TESTS (tests.tsv, 57 rows: 8 carried, 8 restated, 30 new, 11 dropped)
    In this crate: 28 rows. Held by other crates' work orders (must pass before this crate is done): 18. Dropped: 11.
+
    | Group | Tests (file) |
    |---|---|
    | Contract case table (fixtures/contract.rs), run over file, memory, discard, the fake and `Box<dyn CachePort>` over each | carried: `a_store_nothing_was_kept_in_is_empty`, `what_was_kept_is_what_is_read`, `the_last_keep_stands`, `a_run_keeps_against_the_store_it_read_whatever_another_run_kept_after`; restated: `restored_rows_preserve_nulls_negative_one_and_multiplicity`; new: `a_damaged_store_answers_as_if_there_were_none`, `another_builds_store_reads_empty`, `a_keep_beyond_the_limit_drops_the_least_recent_scope`, `discard_reads_empty_after_a_keep`, `a_keep_is_atomic`, `keeping_the_snapshot_just_read_writes_nothing`, `a_boxed_use_case_passes_the_contract`, `a_scope_lookup_finds_or_misses` |
@@ -263,6 +269,7 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
    | Dropped with the whole-session store (11; decisions 14.1, 14.4, 7) | `mapped_replay_copies_untouched_rows_into_a_changed_file_record`, `contextual_proofs_recheck_absence_and_reject_unknown_entries`, `answers_replay_after_publish_with_each_requests_inputs`, `interleaved_requests_keep_their_own_effective_inputs`, `prior_leaf_proves_only_one_physical_change_in_the_same_scope`, `both_timestamps_must_precede_the_snapshot_tick`, observations `succeeds`, `refuses`, validated_frontiers `succeeds`, `refuses`, stores `succeeds` |
 
 6. HOLD THE PERFORMANCE
+
    | Perf gain it carries | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | row 2: the store holds findings only (no plan, table or frontier block crosses) | `KeptRecord` bytes; `file/schemas.rs` | no public signature names a rule, file, finding, plan or table type |
@@ -282,6 +289,7 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
    | growth | cargo bench ... --sample-count 3 | the crate's bench at N and 4N |
 
 6b. THE BENCHMARKS THAT PROVE IT
+
    | Benchmark | What it proves for this crate | Command | Pass | Builder or Integrator |
    |---|---|---|---|---|
    | `benches/performance.rs` (divan) | read, keep, unchanged keep over each store, linear growth; Asymptote `performance/cache` lock | `cargo bench -p idiomatic-sh-ryo-cache --bench performance --no-run`; then `-- --sample-count 3` | builds; prints ns-per-element, ns-per-element-4n, growth-percent per bench | Builder compiles (BUILDER `cargo check --all-targets`), Integrator runs |
@@ -295,7 +303,7 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
    | Tastemaker `store_matrix.py`, `tm --tm-batch-retained` | no gate; meaning changes (no carried rows kept) | - | - | not run in this build |
    | Ruff, Oxlint, Clippy parity suites | do not reach this crate (they compose no cache) | - | - | - |
 
-7. TASTEMAKER ENTRIES
+1. TASTEMAKER ENTRIES
    - `crate-cache` (tm-entries.md outbound/cache): package idiomatic-sh-ryo-cache, library ryo_cache, at crates/outbound/idiomatic-sh-ryo-cache.
    - `nu-hex-cache`: nu-hex 0.4.0 layers inside the crate.
    - `internal-package-allowlist` for the crate's Cargo.toml: `allowed-packages = ["idiomatic-sh-ryo-measure"]`.
@@ -303,9 +311,10 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
    - Shared profiling and pattern rules that reach it: `service-takes-instruments`, `instruments-composed-at-edge`,
      `no-local-timing`, `factory-calls`, `static-domain-interfaces`, `test-only-features`, `no-cell-copies`.
 
-8. CHECKLIST: verify every line before you say done
+2. CHECKLIST: verify every line before you say done
    "outputs" = `python3 $C/checks/profiling.py outputs /tmp/ryo_cache-profile --crate ryo_cache` prints nothing for the line's
    measure (Integrator). Lines marked n/a: profiling.md section 3 gives `n` for cache.
+
    | # | Check | How you verify it for this crate | Who |
    |---|---|---|---|
    | A1 | api.txt has USE CASES, PORTS, FACTORIES, NO LONGER PUBLIC | api.txt sections; `listing-diff.py` | Builder |
@@ -424,7 +433,7 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
    | N58 | no withdrawn profiling design | profiling.py static | Builder |
    | N59 | crate in every per-crate measure's output | outputs prints no `MISSING` line | Integrator |
 
-9. DONE WHEN:
+3. DONE WHEN:
    BUILDER (in your worktree, against the stubs; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-cache --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-cache -sss > /tmp/ryo_cache.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_cache /tmp/ryo_cache.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
@@ -449,22 +458,23 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
       benchmark-collector profile crate:ryo_cache --by-crate --observers all --out /tmp/ryo_cache-profile   exits 0 and writes /tmp/ryo_cache-profile/by-crate.json
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_cache-profile --crate ryo_cache   prints nothing
 
-10. DO NOT
-   - Keep a table, column, plan, frontier block or cross-file contribution (decision 14.5).
-   - Add a second store or a bench-hooks session mode (decision 14.1).
-   - Type a record: records are bytes; what they say is lint's (decision 14.4).
-   - Hash inside a corpus read (M30): only a keeping run's `KeyWriter` hashes, every listed file's bytes into its key, as K.
-   - Keep a stamp shortcut (sheet.md section 11; M26).
-   - Build `keeps`, `CacheKeeping` or a `cache.keeps` point (F4).
-   - Walk the tree into a scope key.
-   - Make the build identity inside the crate (decision 14.2: the edge, build id else blake3 of the executable).
-   - Write on an unchanged keep.
-   - Import a Ryo crate other than measure.
-   - Add a public item or an `Option`.
-   - Time, count or trace anything outside the injected adapter; import `ryo_profile`; build an adapter or a tool inside the crate.
-   - Put a point inside a per-cell, per-row, per-element or per-token loop.
-   - Touch any file outside this crate's folder, the files moves.tsv names, and build-notes.md (BUILD.md step 3).
-   - Edit a contracts page: write a wrong instruction's fix in build-notes.md and carry on (BUILD.md "When a work order is wrong").
+4. DO NOT
+
+- Keep a table, column, plan, frontier block or cross-file contribution (decision 14.5).
+- Add a second store or a bench-hooks session mode (decision 14.1).
+- Type a record: records are bytes; what they say is lint's (decision 14.4).
+- Hash inside a corpus read (M30): only a keeping run's `KeyWriter` hashes, every listed file's bytes into its key, as K.
+- Keep a stamp shortcut (sheet.md section 11; M26).
+- Build `keeps`, `CacheKeeping` or a `cache.keeps` point (F4).
+- Walk the tree into a scope key.
+- Make the build identity inside the crate (decision 14.2: the edge, build id else blake3 of the executable).
+- Write on an unchanged keep.
+- Import a Ryo crate other than measure.
+- Add a public item or an `Option`.
+- Time, count or trace anything outside the injected adapter; import `ryo_profile`; build an adapter or a tool inside the crate.
+- Put a point inside a per-cell, per-row, per-element or per-token loop.
+- Touch any file outside this crate's folder, the files moves.tsv names, and build-notes.md (BUILD.md step 3).
+- Edit a contracts page: write a wrong instruction's fix in build-notes.md and carry on (BUILD.md "When a work order is wrong").
 
 Decisions this page carries (DECISIONS.md, accepted 29 Nov): 14.1 drop the whole-session store; 14.2 the edge makes the
 build identity once (build id, else blake3 of the executable); 14.3 a full scope hit replays the cross-file rules, with the

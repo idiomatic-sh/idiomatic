@@ -238,6 +238,7 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
    `tools/benchmark_contracts/`, `crates/ryo/crates/executor/benches/lint_image/` -> `crates/ryo/benchmarks/lint_images/`,
    `crates/ryo/languages/<lang>/benchmarks/` -> `crates/ryo/crates/languages/idiomatic-sh-ryo-<lang>/benchmarks/`. Files
    whose place changes:
+
    ```
    tools/Cargo.toml  tools/Cargo.lock
    tools/profile_tools/src/lib.rs                     mod heap; mod report; mod attribute; pub use report::service::{compare, report, run_table};
@@ -260,7 +261,7 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
 
    | Destination | Rows | Kinds | What changes |
    |---|---|---|---|
-   | tools/benchmark/src | 880 | path-only 739, signature 104, new 11, restored-main 26 | 2a207464c crates/ryo/crates/benchmark/** -> tools/benchmark/**; signature where a file names a renamed SDK type or `ryo_values` (sheet 5e); the nine concept-named files become `<name>/service.rs` beside a module file holding only its `mod service;` (callers' paths gain `::service`); f4ae3bd802 `ProfileUseCase`, `ProfileToolsPort` and the `linux` adapter restored as main had them (decision 23.4); new `profile_by_crate`, `build_profile` |
+   | tools/benchmark/src | 880 | path-only 739, signature 104, new 11, restored-main 26 | 2a207464c crates/ryo/crates/benchmark/**-> tools/benchmark/**; signature where a file names a renamed SDK type or `ryo_values` (sheet 5e); the nine concept-named files become `<name>/service.rs` beside a module file holding only its `mod service;` (callers' paths gain `::service`); f4ae3bd802 `ProfileUseCase`, `ProfileToolsPort` and the `linux` adapter restored as main had them (decision 23.4); new `profile_by_crate`, `build_profile` |
    | tools/benchmark/tests | 69 | path-only 62, signature 4, rewritten 1, new 2 | the harness's tests; `validate_contract.rs` (rewritten: from 2a207464c crates/ryo/crates/sdk/tests/, `ValidateError` is validate's `Refused { error }`, the generator proves the 29 refusal rows equal in kind, message, span, origin, plus the plan-refusal and typed-check rows); the replay tests that read Tastemaker rules (cli `tests/fixtures/replay/{rules,rule_fixtures,scenarios}.rs`, `replay-rules/**`, governing.rs 1-34, manifests.rs 1-5, 12-32, 56-107, base.rs 5-6, 16-77, 172-300, tools.rs 11-32) over the SDK's types and the nine languages' `linked()`; new `tests/replay/main.rs`, `tests/fixtures/replay/base.rs` |
    | tools/benchmark (Cargo.toml, README.md, benches 5, docs 2) | 9 | signature 1, path-only 8 | manifest of item 1 (tools/install.py:102 re-pointed) |
    | tools/benchmark_contracts | 116 | path-only 105, signature 11 | renames only; manifest depends on the SDK only |
@@ -276,6 +277,7 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
    | crates/ryo/tastemaker/{rules 2, specs 4} | 6 | path-only | none |
 
    LEFT BEHIND (13 rows):
+
    | Source | Why |
    |---|---|
    | crates/ryo/crates/engine/benches/lint_image/Cargo.lock | a stray lock; the lint images keep their own |
@@ -291,6 +293,7 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
 3. MATCH THE PUBLIC INTERFACE (no api.txt)
 
    What a benchmark may name in Ryo (sheet 5 (a)-(c)); internal Ryo names reached: build 139 8, draft 0:
+
    | Group | What |
    |---|---|
    | the SDK | `Linter::new(languages, pool, cache)`, `Linter::instrumented(languages, pool, cache, instruments, report)` (the `*_metered` images and the replay image only), `Linter::lint`, the request and report types, `Languages`, `WorkerPool::over`, `From<Workers>`, `cache::{off, at}`, `report::{off, check_session_line}`, `query::validate`, `RyoQlQuery`, the catalog types, `ryo::linter::{LanguageConnection, SourcePath, PrimaryFileRole}` (pick 10) |
@@ -317,6 +320,7 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
    tool, a real tool in a plain image's `main` or in the `ryo` binary, a non-Off adapter in a gate image.
 
    c) No config flags. Build 139's flags here and what replaced them (flags-audit.md):
+
    | Flag at build 139 | Replaced by |
    |---|---|
    | F1 the lint images' `bench-hooks` feature and `sdk::print_measurement()` | the `report::check_session_line()` adapter; its `write(&mut stderr)` where build 139 called `print_measurement()` |
@@ -330,7 +334,7 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
 
    d) Measuring
 
-   4. PROFILE (item 4 d)
+   1. PROFILE (item 4 d)
       MAY IMPORT: tools/benchmark: idiomatic-sh-benchmark-contracts, idiomatic-sh-ryo-sdk, idiomatic-sh-profile-tools; dev: the nine languages (the moved Ryo tests only). tools/benchmark_contracts: idiomatic-sh-ryo-sdk. tools/profile_tools: idiomatic-sh-ryo-measure. lint_images: idiomatic-sh-ryo-sdk, python, typescript, rust, idiomatic-sh-ryo-measure, idiomatic-sh-ryo-profile. The linter benches: the SDK, their language, benchmark, benchmark_contracts. Never ryo_executor or any engine crate
       TAKES INSTRUMENTS: none of its own services (a tool); the plain images and the replay image compose `InstrumentsOff` through the SDK; the `*_metered` images pass `ryo_profile::outbound::instruments::factory::on()` through `Linter::instrumented` in their `main`
       POINTS: none (no point of its own; see TAKES INSTRUMENTS)
@@ -353,7 +357,7 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
          benchmark-collector build-profile --out /tmp/build-profile   exits 0 and writes P39-binary-bytes and P40-compile-s for every crate
          cargo test --manifest-path tools/Cargo.toml -p idiomatic-sh-profile-tools   passes instruction_totals_keep_the_completed_build, by_crate_lists_every_crate and metered_images_build_and_print_meter_rows
          /workspaces/idiomatic-target/metered-images/vec_metered PACK REQUEST /tmp/vec-phases.jsonl 2>&1 >/dev/null | grep '^CHECK_SESSION clocks' | grep -E ' prep=[0-9.]*[1-9]'   prints one line (build 139's clock keys with readings), and the same run of the plain `vec` prints its `CHECK_SESSION live` line and no `CHECK_SESSION clocks` line
-         for p in $(cargo metadata --manifest-path crates/ryo/Cargo.toml --format-version 1 --no-deps | python3 -c 'import json,sys; print(" ".join(q["name"] for q in json.load(sys.stdin)["packages"] if "/crates/edges/" not in q["manifest_path"] and "/benchmarks/" not in q["manifest_path"]))'); do cargo tree --manifest-path crates/ryo/Cargo.toml -p $p -e normal,dev | grep -c idiomatic-sh-profile-tools; done | sort -u   prints 0 (instruments-composed-at-edge)
+         for p in $(cargo metadata --manifest-path crates/ryo/Cargo.toml --format-version 1 --no-deps | python3 -c 'import json,sys; print(" ".join(q["name"] for q in json.load[sys.stdin]("packages") if "/crates/edges/" not in q["manifest_path"] and "/benchmarks/" not in q["manifest_path"]))'); do cargo tree --manifest-path crates/ryo/Cargo.toml -p $p -e normal,dev | grep -c idiomatic-sh-profile-tools; done | sort -u   prints 0 (instruments-composed-at-edge)
 
 5. WRITE THE TESTS (tests.tsv, 441 rows)
 
@@ -386,6 +390,7 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
    no more often; the replay's digest is computed after the timed run; M45 (the Tastemaker image replays through the SDK).
 
    How each perf criterion of the Success table is measured:
+
    | Criterion | Command and workload | Who |
    |---|---|---|
    | nf139 (done 29 Nov) | `source $E/build/ports/gate-paths.sh; R=$REFERENCE_IMAGES@$REFERENCE_REVISION; W="bash $E/build/ports/wait-timing-window.sh gate && flock /workspaces/.tm-full.lock flock /workspaces/.quiet.lock taskset -c $PRICE_CPUS"; bash -c "$W python3 -IB $E/build/tm-int/scripts/gate-window.py nf139 b139=$R self=$R"` | done |
@@ -414,7 +419,7 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
    | the Tastemaker check bench | release against candidate on the 294 cases | `bench.py measure ..` (Tastemaker's) | unchanged | Tastemaker |
    | allocation tests | n/a here: lint's `tests/allocation.rs` covers the path | n/a | n/a | n/a |
 
-7. TASTEMAKER ENTRIES
+1. TASTEMAKER ENTRIES
 
    In the repository's top-level tastemaker.toml:
    - `crate-benchmark`, the `benchmark-collector` spec, `nu-hex-benchmark` (`domain-libraries = []`), `crate-benchmark-contracts`, `nu-hex-benchmark-contracts` (`domain-libraries = []`), `benchmark-doc-page`.
@@ -424,7 +429,7 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
    - `idiomatic.ryo/benchmark-linter@0.2.6` (0.2.5 plus main's `composition-profile` entry) for the restored `composition/profile.rs`, written before the build.
    - `crate-layers`, `provider-imports` stay; `instruments-composed-at-edge` holds the plain images.
 
-8. CHECKLIST: verify every line before you say done
+2. CHECKLIST: verify every line before you say done
 
    | # | Check | This work order's pass condition and how to verify it | Who |
    |---|---|---|---|
@@ -547,7 +552,7 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
    115 lines: 88 applicable, 27 n/a (A1-A5, A7, B1, B2, B4, C1, C3, C4, C5, D3, I5, K1, K3, N10, N22, N23, N24, N33, N34,
    N49, N50, N55, N57).
 
-9. DONE WHEN:
+3. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check --manifest-path tools/Cargo.toml --workspace --all-targets --all-features --offline   exits 0 with no warning (the tools' SDK dependency is the SDK's stub)
       (cd /workspaces/ryo-reference-images/2a207464c && sha256sum -c SHA256SUMS)   prints OK for tm, vec, vec_ts and vec_rust
@@ -579,15 +584,16 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
       bash -c "/workspaces/idiomatic-target/metered-images/vec_metered PACK REQUEST /tmp/vec-phases.jsonl 2>&1 >/dev/null | grep '^CHECK_SESSION clocks' | grep -E ' prep=[0-9.]*[1-9]'"   prints one line, and the same run of the plain `vec` prints its `CHECK_SESSION live` line and no `CHECK_SESSION clocks` line
       for p in $(cargo metadata --manifest-path crates/ryo/Cargo.toml --format-version 1 --no-deps | python3 -c 'import json,sys; print(" ".join(q["name"] for q in json.load(sys.stdin)["packages"] if "/crates/edges/" not in q["manifest_path"] and "/benchmarks/" not in q["manifest_path"]))'); do cargo tree --manifest-path crates/ryo/Cargo.toml -p $p -e normal,dev | grep -c idiomatic-sh-profile-tools; done | sort -u   prints 0 (instruments-composed-at-edge)
 
-10. DO NOT
-   - Name an engine crate from any benchmark.
-   - Change what a benchmark measures, a process contract's name or meaning, or a `CHECK_SESSION` key.
-   - Re-pin a receipt silently (decision 23.1: re-taken once, as one recorded change, only if the byte form cannot match).
-   - Judge a bar cell on a `*_metered` image; pass a real adapter in a plain image or the `ryo` binary.
-   - Add a cargo feature that selects a tool or an allocator (`heap-profile`, `metered`, `bench-hooks` are gone).
-   - Record a failing test as known or skip it; edit a frozen spec version; drop a harness contract.
-   - Write Tastemaker product code (the replay image's package is this work order's; the product stays pinned).
-   - Edit any Ryo crate, CI or a contracts page (fixes go in build-notes.md); `rm` with a glob; touch `main`.
+4. DO NOT
+
+- Name an engine crate from any benchmark.
+- Change what a benchmark measures, a process contract's name or meaning, or a `CHECK_SESSION` key.
+- Re-pin a receipt silently (decision 23.1: re-taken once, as one recorded change, only if the byte form cannot match).
+- Judge a bar cell on a `*_metered` image; pass a real adapter in a plain image or the `ryo` binary.
+- Add a cargo feature that selects a tool or an allocator (`heap-profile`, `metered`, `bench-hooks` are gone).
+- Record a failing test as known or skip it; edit a frozen spec version; drop a harness contract.
+- Write Tastemaker product code (the replay image's package is this work order's; the product stays pinned).
+- Edit any Ryo crate, CI or a contracts page (fixes go in build-notes.md); `rm` with a glob; touch `main`.
 
 Decisions in force (DECISIONS.md, accepted 29 Nov): 23.1 the replay image replays each capture as SDK `lint` calls, keeping
 the `--tm-batch` flags and output, byte-equal probe on build 139 first, receipts rebuilt from the SDK's findings or re-taken

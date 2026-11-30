@@ -67,6 +67,7 @@ and the `I: Instruments` adapter.
       [[test]] name = "bdd", harness = false; [[bench]] name = "performance", harness = false
       No outbound crate (no store), no SDK.
    The src tree (sheet 5t; every file named by its primitive):
+
 ```
 idiomatic-sh-ryo-language/
   Cargo.toml  LICENSE  README.md
@@ -103,6 +104,7 @@ idiomatic-sh-ryo-language/
   private modules as at build 139: src/domain/{completion,diagnostics,flow_table,kind_index,reasons,words}.rs and their files
                                  (kind_index/service.rs gains `kinds!`, about 215 lines)
 ```
+
    Each author-library concept: `interface.rs` named for its directory (`Builders`, `Decoded`, `ElementReads`, ..) whose
    methods are build 139's public functions, same names, `&self` first, on a unit `<Dir>Service` made by `Default`.
 2. MOVE THE CODE (moves.tsv, 182 rows)
@@ -133,7 +135,7 @@ idiomatic-sh-ryo-language/
    | outbound.rs, outbound/language.rs, interface.rs, types.rs, errors.rs | one new; K files signature | `LanguagePort` moved from core: `walks()` becomes `connections()`, no default body, no `impl for Arc<L>`; `ProjectAnswer`, `ProjectToRead`, `ManifestReading`, `UnknownReasons`, `LinkedNames`; `LanguageError` reasons are `ToolMessage` |
    | outbound/language/factory.rs, adapters.rs, adapters/linked.rs, linked/adapter.rs, constants.rs, adapter_test.rs | K factory.rs, adapter.rs rewritten; adapters.rs, use_case.rs signature; constants.rs path-only; one new | `factory::linked(Languages) -> impl LanguagePort`; `LanguageLinkedAdapter` pub(crate); `UNAVAILABLE_CAPABILITY` as a `Why`; the port's contract over `linked` |
    | outbound/language/fixtures.rs, fixtures/fake.rs, fixtures/contract.rs | K fixtures.rs, fake.rs signature; one new | the fake with `connections()`; the port's contract cases, run by the linked adapter and the fake |
-   | domain/<14 author concepts> | L/src/domain/<module>/** rewritten (13), builders/** path-only + builders/service.rs rewritten; module files signature | free functions become `impl <Concept> for <Concept>Service` methods, same names, `&self` first; `elements` -> `element_reads`, `expansions` -> `expansion_marks`, `symbols` -> `symbol_table` (renamed directories) |
+   | domain/<14 author concepts> | L/src/domain/<module>/**rewritten (13), builders/** path-only + builders/service.rs rewritten; module files signature | free functions become `impl <Concept> for <Concept>Service` methods, same names, `&self` first; `elements` -> `element_reads`, `expansions` -> `expansion_marks`, `symbols` -> `symbol_table` (renamed directories) |
    | domain/fixed_names/** | types.rs:1-37, errors.rs path-only; module file, types.rs:38-57, service_test.rs signature; service.rs rewritten | `CheckedNames<'n>` built by `TryFrom<&[NameText]>` (was the free `checked`) |
    | domain/kind_index/** | L kind_index/** path-only; relations' kinds/service.rs rewritten, service_test.rs signature | `kinds!` beside `index_kinds`; its 4 case rows |
    | domain/{completion,diagnostics,flow_table,reasons,words}/** | path-only (diagnostics.rs signature) | private modules as at build 139 |
@@ -141,6 +143,7 @@ idiomatic-sh-ryo-language/
    | crates/ryo/docs/language-contract.md; crates/ryo/tastemaker/specs/contract/** | rewritten; path-only | the doc re-pointed to ryo_language; the Tastemaker package stays as it is |
 
    LEFT BEHIND (26 rows):
+
    | Source | Why |
    |---|---|
    | L parse.rs, parse/interface.rs, parse/types.rs, parse/use_case.rs, parse/errors.rs | `ParseUseCase` replaced by `WalkUseCase` (decision 12.1); one contract, one error |
@@ -154,8 +157,9 @@ idiomatic-sh-ryo-language/
    | L/src/domain/semantics/**, node_table/** | replaced by the batch render on `FactSource`; `NodeTable` is domain/tree's (12.2) |
    | M's 7 ui cases of the old reader contract | they hold the old reader contract |
 
-3. MATCH THE PUBLIC INTERFACE (api.txt, 875 lines)
+1. MATCH THE PUBLIC INTERFACE (api.txt, 875 lines)
    The built crate's generated listing (`--features fixtures`) must equal it.
+
    | Group | Lines | Items |
    |---|---|---|
    | USE CASES | 605 | `WalkUseCase` and `ProjectUseCase` by their full paths and every type they reach; `Fillers`, `FillItem`, `KeyedFillItem`, `FactSource`, `NumberedReader`, `WalkEngine`, `ProjectEngine`; the author library (14 interfaces and services, made by `Default`); the macros; the 78 re-exports (decision 12.8) |
@@ -169,8 +173,9 @@ idiomatic-sh-ryo-language/
    `impl<P: ProjectUseCase> ProjectEngine for P` (every project engine is a `LinkedProject` holding the adapter);
    `ParseUseCase` and its twins; `LanguagePort::{relations, supports}` and their answer types (dropped with describe).
 
-4. DEPENDENCY INJECTION AND NO FLAGS
+2. DEPENDENCY INJECTION AND NO FLAGS
    a) Constructors
+
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
    | `outbound::language::factory::linked(Languages, I)` | the linked languages (`Languages`), the adapter `I: ryo_measure::Instruments` | the edges (sdk, cli); one adapter, one factory |
@@ -194,7 +199,8 @@ idiomatic-sh-ryo-language/
    Swappable parts taken instead: whole languages, through `WalkEngine` and `ProjectEngine` in `LanguageConnection::new` and
    `Languages` in `factory::linked`.
    d) Measuring. Default compositions pass `InstrumentsOff`. The block below is read by `checks/profiling.py`.
-   4. PROFILE (4 d: measuring; read by checks/profiling.py; locked spec profiling-beads/12-language.md)
+
+   1. PROFILE (4 d: measuring; read by checks/profiling.py; locked spec profiling-beads/12-language.md)
    TAKES INSTRUMENTS: `factory::linked`, `NumberedWalk::new`, `LinkedProject::new` (api.txt FACTORIES; `link!` hands the adapter to the last two)   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
    POINTS: `language.vocabulary` (`Vocabulary`); `language.open` (`Open`); `language.walk` (`Walk`) (per step); `language.walk.syntax` (`WalkSyntax`); `language.walk.tree` (`WalkTree`); `language.walk.model` (`WalkModel`); `language.walk.recognize` (`WalkRecognize`); `language.consume` (`Consume`) (per step); `language.token_words` (`TokenWords`) (per step); `language.notes` (`Notes`) (per step); `language.fill.<relation>` (`Fill`) (per step); `language.named` (`Named`) (per step); `language.render` (`Render`) (per step); `language.projection.<relation>` (`Projection`) (per step); `language.project` (`Project`); `language.project_entries` (`ProjectEntries`); `language.project.resolve` (`ProjectResolve`); `language.project.file_rows` (`ProjectFileRows`) (per step); `language.project.file_entries` (`ProjectFileEntries`) (per step); `language.project.context` (`ProjectContext`); `language.project.manifest` (`ProjectManifest`); `language.project.spread` (`ProjectSpread`); `language.open.layer` (`OpenLayer`); `language.walk.clear` (`WalkClear`); `language.vocabulary.freeze` (`VocabularyFreeze`); `language.vocabulary.declared_terms` (`VocabularyDeclaredTerms`); `language.vocabulary.words_of` (`VocabularyWordsOf`); `language.walk.writer` (`WalkWriter`); `language.walk.finished` (`WalkFinished`)
    OUTCOMES: each answer counted at its point through `Instruments::outcome` (domain/measure api.txt:45): `language.walk` walked / `WalkError::Library` / `WalkError::Unsupported` (api.txt:372-374); `language.fill.<relation>` `Fill::Written` / `Fill::Absent` (api.txt:170-172)
@@ -220,7 +226,7 @@ idiomatic-sh-ryo-language/
    benchmark-collector profile crate:ryo_language --by-crate --observers all --out /tmp/ryo_language-profile   exits 0 and writes /tmp/ryo_language-profile/by-crate.json
    python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/language && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_language-profile --crate ryo_language   prints nothing
 
-5. WRITE THE TESTS (tests.tsv, 95 rows)
+3. WRITE THE TESTS (tests.tsv, 95 rows)
    Counts: 56 restated, 27 carried, 12 new = 95.
    What they cover: the walk use case (3 tests, 12 rows) and project (2); 11 scenarios (walk 8, parse's 2 restated on the walk,
    project 1); the contract's domain service files and the author library's; 8 compiler cases (3 carried, 4 restored from
@@ -371,12 +377,12 @@ idiomatic-sh-ryo-language/
       `succeeds (3 case rows)`
    src/domain/shapes/service_test.rs (restated, 1): the expression-shape index: build 133's case rows of a service build...
       `succeeds (14 case rows)`
-   tests/points.rs (new, 1): the crate's services over `RecordingInstruments` (`RecordingInstruments::new()`) run the cra...
+   tests/points.rs (new, 1): the crate's services over `RecordingInstruments`(`RecordingInstruments::new()`) run the cra...
       `language_enters_every_point`
 
-
-6. HOLD THE PERFORMANCE
+4. HOLD THE PERFORMANCE
    Rows 3, 4, 5, 12, 24, 31, 33, 39, 44, 45 (perf-gains.tsv; sheet.md section 7; rows 3, 31, 33, 45 name languages/python too).
+
    | Perf gain it carries (perf row, what it is) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | 3 general relations; `Demand` reaches every fill body | connection/service `filled`: an undemanded column handed empty; each `FillItem::fill` may leave an undemanded field at its default | `FactSource::fill(.., &Demand, ..)`, `FillItem::fill(.., &Demand)` |
@@ -404,6 +410,7 @@ idiomatic-sh-ryo-language/
    | allocation | `cargo test -p idiomatic-sh-ryo-language --test allocation`, alone in its process | Integrator |
 
 6b. THE BENCHMARKS THAT PROVE IT
+
    | Benchmark | What it proves for this crate | Command | Pass | Builder or Integrator |
    |---|---|---|---|---|
    | benches/performance.rs (divan): `walk/visit`, `fill/<relation>`, `render`, `project/resolve`, `project/file_rows`, `port/{project, project_entries, reads_manifest, kind_vocabularies}` | each public use case and port method alone is no slower and grows no worse than linearly; held by the `performance/language` Asymptote lock | `cargo bench -p idiomatic-sh-ryo-language --bench performance -- --sample-count 3` | exits 0, prints ns-per-element, ns-per-element-4n, growth-percent | Builder compiles it; Integrator runs it |
@@ -418,7 +425,7 @@ idiomatic-sh-ryo-language/
    | bar-table windows | the cells of the Success table | the `window-nine.sh` and `window-warm.py` lines of item 9 | every cell at build 139 or better beyond its noise floor | Integrator |
    The gate reads no stderr key or tracing event of this crate (build 139's language code writes none).
 
-7. TASTEMAKER ENTRIES (tm-entries.md)
+1. TASTEMAKER ENTRIES (tm-entries.md)
    - `crate-language` (section 2): the crate at crates/outbound/idiomatic-sh-ryo-language.
    - `nu-hex-language` (section 2): nu-hex 0.4.0 for outbound.
    - `internal-package-allowlist` (section 2): allowed-packages = table, tree, symbols, relations, operators, measure.
@@ -428,8 +435,9 @@ idiomatic-sh-ryo-language/
    - the allocation-test template at tests/allocation.rs.
    - `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` (section 10b).
 
-8. CHECKLIST: verify every line before you say done
+2. CHECKLIST: verify every line before you say done
    C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
+
    | # | Check | How you verify it for this crate | Builder or Integrator |
    |---|---|---|---|
    | A1 | api.txt has exactly USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt:40 USE CASES, :672 PORTS, :841 FACTORIES, :941 NO LONGER PUBLIC | Builder |
@@ -548,7 +556,7 @@ idiomatic-sh-ryo-language/
    | N58 | no withdrawn profiling design on the listing | `python3 C/checks/profiling.py static outbound/language` prints nothing | Builder |
    | N59 | the crate appears in every per-crate measure | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_language-profile --crate ryo_language` prints no MISSING line for it | Integrator |
 
-9. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
+3. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-language --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-language --features fixtures -sss > /tmp/ryo_language.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_language /tmp/ryo_language.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
@@ -574,21 +582,23 @@ idiomatic-sh-ryo-language/
       benchmark-collector profile crate:ryo_language --by-crate --observers all --out /tmp/ryo_language-profile   exits 0 and writes /tmp/ryo_language-profile/by-crate.json
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/language && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_language-profile --crate ryo_language   prints nothing
 
-10. DO NOT
-   - keep `ParseUseCase` or any of its twins beside the walk;
-   - give the language a tree or a column buffer of its own, or a dictionary beyond the reader's per-file words over its base (M13);
-   - put a `dyn` call per row or per node on the per-file path;
-   - add a default trait body;
-   - re-export through the SDK;
-   - import the store;
-   - add a public item or an `Option`;
-   - add a free `pub fn`;
-   - drop a designed member without the successor api.txt names;
-   - read an environment variable in the kit (F11), or add a cargo feature other than `fixtures`;
-   - time, count or trace anything outside the injected adapter, import ryo_profile, or build an adapter or a tool here;
-   - put a point inside a per-cell, per-row, per-element or per-token loop.
+4. DO NOT
+
+- keep `ParseUseCase` or any of its twins beside the walk;
+- give the language a tree or a column buffer of its own, or a dictionary beyond the reader's per-file words over its base (M13);
+- put a `dyn` call per row or per node on the per-file path;
+- add a default trait body;
+- re-export through the SDK;
+- import the store;
+- add a public item or an `Option`;
+- add a free `pub fn`;
+- drop a designed member without the successor api.txt names;
+- read an environment variable in the kit (F11), or add a cargo feature other than `fixtures`;
+- time, count or trace anything outside the injected adapter, import ryo_profile, or build an adapter or a tool here;
+- put a point inside a per-cell, per-row, per-element or per-token loop.
 
 DECIDED (DECISIONS.md, accepted 29 Nov; build as written):
+
 - 12.1: one per-file contract: the walk; `ParseUseCase` goes. 12.2: the tree is domain/tree's (`NodeTable` goes).
 - 12.3: keys are stated once, by the catalog item (`fills!` key clauses checked; `fail_key_clause_on_an_undeclared_column`).
 - 12.4, 12.5 made: `file_rows(.., &mut dyn RowWriter)` kept on the project path. 12.6 no longer asked.

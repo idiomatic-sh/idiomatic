@@ -64,6 +64,7 @@ catalog's queries, or one rule with its producers, M11) is lowered alone and spl
 
 1. CREATE THE CRATE
    Cargo.toml (moves.tsv row 1):
+
    ```
    [dependencies]       ryo_table, ryo_symbols, ryo_relations, ryo_operators, ryo_ryoql, ryo_measure
                         (package idiomatic-sh-ryo-{table,symbols,relations,operators,ryoql,measure}); rustc-hash, hashbrown, thiserror
@@ -71,7 +72,9 @@ catalog's queries, or one rule with its producers, M11) is lowered alone and spl
    [[bench]] performance, path benches/performance.rs, harness = false
    [features]           fixtures = []   (test-only: src/fixtures.rs, a Lower answering a fixed Plan, for programs' tests)
    ```
+
    No other feature. The src tree (sheet 5t "Files"; every `<dir>.rs` holds `mod` lines only):
+
    ```
    src/
    ├── lib.rs                     concept mod lines and the flat pub use of the listing
@@ -106,12 +109,14 @@ catalog's queries, or one rule with its producers, M11) is lowered alone and spl
    └── partition/partitioned_rule.rs, partition/partitioned_rule/{value.rs, value_test.rs}   PartitionedRule (private fields)
    tests/points.rs; benches/performance.rs
    ```
+
    No nu-hex folder; no `dyn`; every interface without default bodies.
 
 2. MOVE THE CODE (moves.tsv, 147 rows)
    Counts: 90 rewritten (21 of them new, source `-`), 4 signature, 9 path-only, 3 restored-main, 41 left-behind = 147.
    Sources at 2a207464c unless named. L = crates/ryo/crates/query_language/src/domain/plan_lowering,
    Q = crates/ryo/crates/query_language/src, V = crates/ryo/crates/values/src/domain, X = crates/ryo/crates/executor/src.
+
    | Destination | Rows | Source -> destination | Kind | What changes |
    |---|---|---|---|---|
    | Cargo.toml, lib.rs, module files, fixtures.rs | 4 | new | 4 new | deps as item 1; lib.rs concept mod lines (lower, passes, partition public; expansion, typing, kind_check crate-private but for named values) |
@@ -125,6 +130,7 @@ catalog's queries, or one rule with its producers, M11) is lowered alone and spl
    (Rows: 4 + 29 + 19 + 20 + 11 + 6 + 15 + 2 = 106 moved, 41 left behind = 147.)
 
    LEFT BEHIND (41 rows):
+
    | What | Rows | Why |
    |---|---|---|
    | L's module files (plan_lowering.rs, axes.rs, context.rs, counts.rs, expansion.rs, filters.rs, given.rs, joins.rs, numbering.rs, operators.rs, readers.rs, semijoins.rs) | 12 | the new tree's module files are written new |
@@ -138,6 +144,7 @@ catalog's queries, or one rule with its producers, M11) is lowered alone and spl
 
 3. MATCH THE PUBLIC INTERFACE (api.txt, 152 lines)
    152 non-comment lines before `# NO LONGER PUBLIC`: 135 USE CASES, 0 PORTS, 17 FACTORIES (139 `pub` and 13 `impl` lines).
+
    | Group | Items |
    |---|---|
    | Use case | `Lower` (lower, logical, judge), `Send + Sync` |
@@ -147,6 +154,7 @@ catalog's queries, or one rule with its producers, M11) is lowered alone and spl
    | Ports | none |
    | Factories (not a contract) | `LowerService<E>` + `new(E::Compare, E::Catalog, E::Operators, E::Passes, E::Partition, E::Instruments)`, `LowerEnv` with its six members; `PassesService<I>` + `new(I)`; `PartitionService<I>` + `new(I)` |
    How the service runs (build 139's mechanism, moved):
+
    - `Lower::lower`, for each pack of the request alone: expansion, typing, passes (with `Observed` rules' emits left out of the
      marks, as the retain at lower.rs:218); then it splits each emitting rule's plan (a pack of several emitting rules: the steps
      its emit reaches, renumbered from 0 in step order through SharedSteps, lower.rs:175-204; a pack of one: the whole plan,
@@ -165,6 +173,7 @@ catalog's queries, or one rule with its producers, M11) is lowered alone and spl
 
 4. DEPENDENCY INJECTION AND NO FLAGS
    a) Constructors:
+
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
    | `LowerService::<E>::new(E::Compare, E::Catalog, E::Operators, E::Passes, E::Partition, E::Instruments)` where `E: LowerEnv` | operators' comparisons (`ryo_operators::Compare + Send + Sync`); relations' catalog (`ryo_relations::Catalog + Send + Sync`); operators' catalog (`ryo_operators::OperatorCatalog + Send + Sync`); the passes (`ryo_plan::passes::interface::Passes`); the cut (`ryo_plan::partition::interface::Partition`); the adapter (`ryo_measure::instruments::interface::Instruments`) | edges/cli (`resources::run`), edges/sdk (`Linter::new`, `query::run`) compositions; handed to programs and validate |
@@ -183,7 +192,8 @@ catalog's queries, or one rule with its producers, M11) is lowered alone and spl
    query_parts/finish_plan, is the constant "/" in lower/constants.rs. Swappable parts instead: the passes and the cut.
    d) Measuring: 12 points through the injected adapter; none inside a per-element loop. Default compositions pass
    `ryo_measure::InstrumentsOff`.
-   4. PROFILE (item 4 d)
+
+   1. PROFILE (item 4 d)
    TAKES INSTRUMENTS: `LowerService::new`, `PassesService::new`, `PartitionService::new`: each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
    POINTS: `plan.lower` (`Lower`, Lower::lower); `plan.lower.pack` (`LowerPack`, one pack lowered alone); `plan.expansion` (`Expansion`); `plan.typing` (`Typing`); `plan.passes.uses` (`PassUses`, in PassesService before the passes); `plan.passes.semijoins` (`PassSemijoins`); `plan.passes.counts` (`PassCounts`); `plan.passes.axes` (`PassAxes`); `plan.partition` (`Partition`, in PartitionService, one rule's cut); `plan.kind_check` (`KindCheck`); `plan.logical` (`Logical`, Lower::logical); `plan.judge` (`Judge`, Lower::judge)
    NOT MEASURED AT A POINT: each place below is per element; measured out of process by crate
@@ -204,6 +214,7 @@ catalog's queries, or one rule with its producers, M11) is lowered alone and spl
 5. WRITE THE TESTS (tests.tsv, 98 rows)
    (Row numbers below count the data rows of tests.tsv from 1, after the column header.)
    4 carried, 37 restated, 57 new = 98.
+
    | What it proves | Tests (tests.tsv row) | Kind |
    |---|---|---|
    | The passes mark as today | axes (1), counts (2), semijoins (3), joins 4 rows (4) | carried |
@@ -225,6 +236,7 @@ catalog's queries, or one rule with its producers, M11) is lowered alone and spl
    named are load-time data (sheet 9).
 
 6. HOLD THE PERFORMANCE
+
    | Perf gain it carries (perf-gains.tsv row) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | 1: one front end; partition indexes closed readers once (start-up 341.3 -> 317.9 ms) | partition/service.rs, per rule over its own plan, inside lower | `Lower::lower` takes every pack in one call; `PlannedRule.steps`; `Partition::cut` |
@@ -250,6 +262,7 @@ catalog's queries, or one rule with its producers, M11) is lowered alone and spl
    | Crate bench and profile | `cargo bench`, `benchmark-collector profile`, `profiling.py` | the crate's fixtures at N and 4N |
 
 6b. THE BENCHMARKS THAT PROVE IT
+
    | Benchmark | What it proves for this crate | Command | Pass | Builder or Integrator |
    |---|---|---|---|---|
    | The crate's own `benches/performance.rs` (divan) | `lower/*`, `passes/*`, `partition/*` grow linearly; Asymptote `performance/plan` lock entries | `cargo bench -p idiomatic-sh-ryo-plan --bench performance -- --sample-count 3` | exits 0, prints ns-per-element, ns-per-element-4n, growth-percent per bench | Integrator |
@@ -263,7 +276,7 @@ catalog's queries, or one rule with its producers, M11) is lowered alone and spl
    | Allocation / crossing tests | none: no per-file, per-row or per-cell call (sheet 9) | - | - | - |
    No benchmark names a plan item (sheet 8); the lint images measure it end to end (lowering is 95 to 98 ms of Python start-up).
 
-7. TASTEMAKER ENTRIES (tm-entries.md)
+1. TASTEMAKER ENTRIES (tm-entries.md)
    - `crate-plan` (spec idiomatic.arch/crate, at crates/domain/idiomatic-sh-ryo-plan)
    - `domain-plan` (spec idiomatic.arch/domain)
    - `internal-package-allowlist` for this Cargo.toml: table, symbols, relations, operators, ryoql, measure
@@ -276,7 +289,8 @@ catalog's queries, or one rule with its producers, M11) is lowered alone and spl
    - `test-only-features` (this crate's `fixtures`)
    - `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing`
 
-8. CHECKLIST: verify every line before you say done
+2. CHECKLIST: verify every line before you say done
+
    | # | Check | How you verify it for this crate | Builder or Integrator |
    |---|---|---|---|
    | A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt:44, :183, :186, :207 | Builder |
@@ -395,7 +409,7 @@ catalog's queries, or one rule with its producers, M11) is lowered alone and spl
    | N58 | no withdrawn design on the listing | `profiling.py static` | Builder |
    | N59 | the crate appears in every per-crate measure | `profiling.py outputs /tmp/ryo_plan-profile --crate ryo_plan` prints no MISSING | Integrator |
 
-9. DONE WHEN:
+3. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-plan --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-plan -sss > /tmp/ryo_plan.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_plan /tmp/ryo_plan.api   prints nothing (rustdoc JSON of the crate may stand in for the text; listing-diff.py normalises paths, whitespace and notations)
@@ -416,19 +430,20 @@ catalog's queries, or one rule with its producers, M11) is lowered alone and spl
       benchmark-collector profile crate:ryo_plan --by-crate --observers all --out /tmp/ryo_plan-profile   exits 0 and writes /tmp/ryo_plan-profile/by-crate.json
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_plan-profile --crate ryo_plan   prints nothing
 
-10. DO NOT
-   - add a public item that is not in api.txt
-   - keep a second lowering or a judge-only path
-   - share steps across packs in `lower`, or merge split plans anywhere but `logical` (M9)
-   - build a PassesService or PartitionService inside LowerService
-   - compute the cut from a run (exec.schema) instead of `OperatorCatalog::shape`; add a per-call read to operators for the cut
-   - change a refusal text
-   - import language, matching, values or executor
-   - hold Compare, Catalog, OperatorCatalog, Passes or Partition as `dyn`
-   - time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool inside the crate
-   - put a point inside a per-cell, per-row, per-element or per-token loop
-   - touch anything outside your crate folder, the files moves.tsv names, and build-notes.md; edit a contracts page
-   - When an item here is wrong: stop on that item only, write the exact fix (file, line, replacement) in C/domain/plan/build-notes.md, carry on
+4. DO NOT
+
+- add a public item that is not in api.txt
+- keep a second lowering or a judge-only path
+- share steps across packs in `lower`, or merge split plans anywhere but `logical` (M9)
+- build a PassesService or PartitionService inside LowerService
+- compute the cut from a run (exec.schema) instead of `OperatorCatalog::shape`; add a per-call read to operators for the cut
+- change a refusal text
+- import language, matching, values or executor
+- hold Compare, Catalog, OperatorCatalog, Passes or Partition as `dyn`
+- time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool inside the crate
+- put a point inside a per-cell, per-row, per-element or per-token loop
+- touch anything outside your crate folder, the files moves.tsv names, and build-notes.md; edit a contracts page
+- When an item here is wrong: stop on that item only, write the exact fix (file, line, replacement) in C/domain/plan/build-notes.md, carry on
 
 Settled decisions this page applies (DECISIONS.md, accepted 29 Nov): 7.1 the cut is the plan's (`PlannedRule.cut`, with
 operators' `OperatorCatalog::shape`; the partition/ and demand.rs rows); 7.3 plan answers steps, headings or the refusal

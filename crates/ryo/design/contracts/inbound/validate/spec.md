@@ -10,10 +10,12 @@
 ## 1. Purpose
 
 `inbound/validate` (package `idiomatic-sh-ryo-validate`, library `ryo_validate`) owns the verdict on one RyoQL query. It
-takes one query and answers either a `ValidateReport` (the relations read, the operators used, the steps of the plan that
+takes one query and answers either a `ValidateReport` (the relations read, the operators used, the steps of the plan
+   that
 runs) or a `ValidateError` (why the query is not valid against Ryo's relations, the host's relations or the linked
 languages' kinds). It is its own crate because two edges (the SDK's `query::validate` and the command line's
-`query validate`) and the SDK's wording of a refused lint rule all need the same verdict, and because it holds no rule of
+`query validate`) and the SDK's wording of a refused lint rule all need the same verdict, and because it holds no rule
+   of
 its own: it composes RyoQL's check and the plan's judgement, so it can never disagree with what the engine runs.
 
 ## 2. Scope
@@ -221,7 +223,8 @@ Feature: validate one query
 | `validate.validate.judge` (`Judge`) | `JudgePort::judge` | out: steps |
 | `validate.validate.locate` (`Locate`) | `CheckPort::locate`, on an unknown kind only | no |
 
-Places with deliberately no point: tokens and grammar inside the check (per token; ryoql measures its own). Every point is
+Places with deliberately no point: tokens and grammar inside the check (per token; ryoql measures its own). Every point
+   is
 crossed once per query, so there is no per-step landing-gate line.
 
 ## 10. Decisions

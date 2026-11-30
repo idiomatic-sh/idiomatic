@@ -63,6 +63,7 @@ What you build: The table contract: the logical words every crate uses to read a
    `[[bench]] name = "performance", harness = false`. As its own workspace root in your worktree: an empty `[workspace]`
    table, build 139's lock beside it.
    The tree to create (sheet.md 5t):
+
    ```
    idiomatic-sh-ryo-table/
    ├── Cargo.toml
@@ -264,7 +265,6 @@ What you build: The table contract: the logical words every crate uses to read a
 
    The benchmarks that prove it:
 
-
    | Benchmark | What it proves for this crate | Command | Pass | Who |
    |---|---|---|---|---|
    | `benches/performance.rs` (divan; Asymptote `performance/table`) | `Shape` and `WordMap` cost per column or word, flat from N to 4N | `cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3` | exits 0, three growth measures per bench | Integrator |
@@ -408,7 +408,7 @@ What you build: The table contract: the logical words every crate uses to read a
 
 ## 5. Done when
 
-9. DONE WHEN:
+1. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-table --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-table -sss > /tmp/ryo_table.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_table /tmp/ryo_table.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
@@ -438,7 +438,7 @@ What you build: The table contract: the logical words every crate uses to read a
 
 ## 7. Do not
 
-10. DO NOT:
+ 1. DO NOT:
 
 | Rule |
 |---|

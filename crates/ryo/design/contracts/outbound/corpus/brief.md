@@ -76,6 +76,7 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
    - `[features] fixtures = []` (test-only: the contract and `CorpusFake`).
    - `[[bench]] name = "performance"`, `harness = false`.
    src tree:
+
    ```
    Cargo.toml
    benches/performance.rs
@@ -110,6 +111,7 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
    src/outbound/corpus/adapters/memory/adapter_test.rs
    src/outbound/corpus/adapters/memory/constants.rs
    ```
+
    `lib.rs`: `pub mod outbound; #[cfg(test)] mod cases;` and the flat `pub use` of every type, error and value api.txt names
    at `ryo_corpus::<Item>`. `corpus.rs`: `pub mod interface; pub(crate) mod adapters; pub mod errors; pub mod factory; pub mod
    types; #[cfg(any(test, feature = "fixtures"))] pub mod fixtures;`. No `src/inbound/`, no `path_globs`.
@@ -148,6 +150,7 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
    | bench | - -> benches/performance.rs | rewritten | the divan main with the corpus module |
 
    LEFT BEHIND (22 rows):
+
    | Source | Why |
    |---|---|
    | main VALUES/types.rs:96-148 | PlatformPath, NativeSeparator (private to the ignore adapter); FileNumber, SourceView, Glob, MatchCandidate, Hits, GlobsMatcher, Matching leave this concept |
@@ -177,6 +180,7 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
 
 4. DEPENDENCY INJECTION AND NO FLAGS
    a) Constructors:
+
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
    | `factory::ignore<I: Instruments>(RootPath, Vec<CorpusFile>, SkippedDirectories, I)` | the root, files given beside the disk, skipped directories, the measuring adapter | edges/sdk and edges/cli (boxed into lint's `disk_corpus`), the probe; once per root per call |
@@ -198,7 +202,8 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
    | F7: the whole-call memo conditioned on `Corpus::Given` | lint's (latent), nothing here |
    Swappable part taken instead: the corpus itself (disk or given), picked by the edge.
    d) Measuring: the block below. Default compositions pass `InstrumentsOff`.
-   4. PROFILE (item 4 d)
+
+   1. PROFILE (item 4 d)
       TAKES INSTRUMENTS: `factory::ignore`, `factory::memory`, each `I: ryo_measure::instruments::interface::Instruments` (generic,
          never dyn); the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
       POINTS: `corpus.inventory` (`Inventory`); `corpus.inventory.walk` (`InventoryWalk`); `corpus.read` (`Read`) (per step);
@@ -230,6 +235,7 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
 5. WRITE THE TESTS (tests.tsv, 30 rows: 6 carried, 10 restated, 14 new)
    In this crate: 27 test rows and the bench. Held elsewhere: the SDK's `walk_test` `succeeds` (inbound/lint carries it) and
    the Tastemaker rule `io-at-boundary`.
+
    | Group | Tests (file) |
    |---|---|
    | Contract (fixtures/contract.rs), run over ignore, memory and the fake | restated: `every_file_listed_reads_back_with_the_size_listed`, `every_file_listed_stats_as_it_is_listed`, `every_file_listed_is_observed_as_a_file`, `a_file_that_is_not_listed_is_refused`; carried: `a_path_where_no_file_is_stats_as_none`; new: `a_given_path_is_observed_without_the_disk`, `a_given_file_is_handed_out_shared`, `no_stamp_is_made_up` |
@@ -244,6 +250,7 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
    | Held elsewhere | new `succeeds` (edges/sdk lint/walk_test.rs, accounted by inbound/lint); new `tastemaker: io-at-boundary` (no file system outside `**/adapters/**`) |
 
 6. HOLD THE PERFORMANCE
+
    | Perf gain it carries | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | row 50: file versions shared by inode; bytes shared, not copied | one corpus value per root per call; `FileBytes` (`Arc<[u8]>`); `Stamp.origin`'s `FileIdentity` | `FileVersion.bytes: FileBytes`, `FileOrigin::Disk { identity }`; the content half is execute's |
@@ -263,6 +270,7 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
    | growth | `cargo bench ... --sample-count 3` | the crate's bench at N and 4N |
 
 6b. THE BENCHMARKS THAT PROVE IT
+
    | Benchmark | What it proves for this crate | Command | Pass | Builder or Integrator |
    |---|---|---|---|---|
    | `benches/performance.rs` (divan) | every port call over both adapters, linear growth; Asymptote `performance/corpus` lock | `cargo bench -p idiomatic-sh-ryo-corpus --bench performance --no-run`; then `-- --sample-count 3` | builds; prints the three growth measures per bench | Builder compiles (`cargo check --all-targets`), Integrator runs |
@@ -276,7 +284,7 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
    | Tastemaker replay image (`tm --tm-batch`) | one-worker CPU through the new SDK | the gate window | at build 139 within its floor (floor measured first) | gate |
    | `benchmark-collector`, `benchmark_contracts`, retention matrix | do not reach this crate (their "corpus" is a benchmark project) | - | - | - |
 
-7. TASTEMAKER ENTRIES
+1. TASTEMAKER ENTRIES
    - `crate-corpus`: package idiomatic-sh-ryo-corpus, library ryo_corpus, at crates/outbound/idiomatic-sh-ryo-corpus.
    - `nu-hex-corpus`: nu-hex 0.4.0 layers inside the crate.
    - `internal-package-allowlist` for the crate's Cargo.toml: `allowed-packages = ["idiomatic-sh-ryo-language", "idiomatic-sh-ryo-measure"]`.
@@ -285,9 +293,10 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
    - Shared rules that reach it: `stateless-adapters`, `test-only-features` (its `fixtures`), `service-takes-instruments`,
      `instruments-composed-at-edge`, `no-local-timing`, `factory-calls`, `file-length`.
 
-8. CHECKLIST: verify every line before you say done
+2. CHECKLIST: verify every line before you say done
    "outputs" = `python3 $C/checks/profiling.py outputs /tmp/ryo_corpus-profile --crate ryo_corpus` prints nothing for the line's
    measure (Integrator). Lines marked n/a: profiling.md section 3 gives `n` for corpus.
+
    | # | Check | How you verify it for this crate | Who |
    |---|---|---|---|
    | A1 | api.txt has USE CASES, PORTS, FACTORIES, NO LONGER PUBLIC | api.txt sections; `listing-diff.py` | Builder |
@@ -406,7 +415,7 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
    | N58 | no withdrawn profiling design | profiling.py static | Builder |
    | N59 | crate in every per-crate measure's output | outputs prints no `MISSING` line | Integrator |
 
-9. DONE WHEN:
+3. DONE WHEN:
    BUILDER (in your worktree, against the stubs; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-corpus --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-corpus --features fixtures -sss > /tmp/ryo_corpus.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_corpus /tmp/ryo_corpus.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
@@ -427,20 +436,21 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
       benchmark-collector profile crate:ryo_corpus --by-crate --observers all --out /tmp/ryo_corpus-profile   exits 0 and writes /tmp/ryo_corpus-profile/by-crate.json
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_corpus-profile --crate ryo_corpus   prints nothing
 
-10. DO NOT
-   - Stat a listed path in `inventory`.
-   - Make a second `fstat` per read.
-   - Hash bytes or add a content key (decision 15.3).
-   - Walk with rayon.
-   - Keep `PlatformPath`, `NativeSeparator`, `with_separator` or `separator` public.
-   - Expose an adapter type.
-   - Put the `FileProject` bridge here (language may not import corpus).
-   - Keep the selection memo or any path glob here (lint's).
-   - Add a public item or an `Option`.
-   - Time, count or trace anything outside the injected adapter; import `ryo_profile`; build an adapter or a tool inside the crate.
-   - Put a point inside a per-cell, per-row, per-element or per-token loop.
-   - Touch any file outside this crate's folder, the files moves.tsv names, and build-notes.md (BUILD.md step 3).
-   - Edit a contracts page: write a wrong instruction's fix in build-notes.md and carry on.
+4. DO NOT
+
+- Stat a listed path in `inventory`.
+- Make a second `fstat` per read.
+- Hash bytes or add a content key (decision 15.3).
+- Walk with rayon.
+- Keep `PlatformPath`, `NativeSeparator`, `with_separator` or `separator` public.
+- Expose an adapter type.
+- Put the `FileProject` bridge here (language may not import corpus).
+- Keep the selection memo or any path glob here (lint's).
+- Add a public item or an `Option`.
+- Time, count or trace anything outside the injected adapter; import `ryo_profile`; build an adapter or a tool inside the crate.
+- Put a point inside a per-cell, per-row, per-element or per-token loop.
+- Touch any file outside this crate's folder, the files moves.tsv names, and build-notes.md (BUILD.md step 3).
+- Edit a contracts page: write a wrong instruction's fix in build-notes.md and carry on.
 
 Decisions this page carries (DECISIONS.md, accepted 29 Nov): 15.1 corpus imports language (same-layer imports allowed when
 acyclic); 15.2 one path-glob implementation, the SDK's, with select (now lint's); 15.3 no content key in FileVersion, the

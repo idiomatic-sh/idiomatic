@@ -104,17 +104,21 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
    4. Land the rewritten `crates/ryo/tastemaker.toml` (tm-entries.md sections 1-3, 9, 10) and re-resolve its lock, so every
       builder's branch has its crate's Tastemaker entries. No crate builder edits either file. Their two rows, in
       moves.tsv form (`checks/coverage.py` reads them here):
+
+      ```tsv
+      2a207464c	crates/ryo/tastemaker.toml		crates/ryo/tastemaker.toml	rewritten	the product's Tastemaker entries, rewritten to tm-entries.md (every crate's lines, the re-points of its section 3)
+      2a207464c	crates/ryo/tastemaker.lock		crates/ryo/tastemaker.lock	rewritten	re-resolved by tm for the new definition versions (tm-entries.md section 4)
       ```
-2a207464c	crates/ryo/tastemaker.toml		crates/ryo/tastemaker.toml	rewritten	the product's Tastemaker entries, rewritten to tm-entries.md (every crate's lines, the re-points of its section 3)
-2a207464c	crates/ryo/tastemaker.lock		crates/ryo/tastemaker.lock	rewritten	re-resolved by tm for the new definition versions (tm-entries.md section 4)
-      ```
+
    5. Enforce the contract docs' prose in CI:
       1. Add Vale to the repository's tools: `"vale": {"package": "vale", "version": "3.28.1.0"}` in `TOOLS` of
          `tools/install.py`.
-      2. Copy `C/.vale.ini` and `C/.vale/styles/Ryo/` into `crates/ryo/design/contracts/` (they travel with the contracts
-         folder).
-      3. Add an Asymptote tool to the lint group of `crates/ryo/asymptote.toml` that runs
-         `python3 design/contracts/checks/prose.py`.
+      2. Add markdownlint: `"markdownlint-cli2": "0.24.1"` in `NODE_TOOLS` of `tools/install.py`.
+      3. Copy `C/.vale.ini` and `C/.vale/styles/Ryo/` into `crates/ryo/design/contracts/` (they travel with the contracts
+         folder, as does its own `asymptote.toml`).
+      4. Add an Asymptote tool to the lint group of `crates/ryo/asymptote.toml` that runs
+         `asymptote check --root design/contracts --groups docs,contracts`, so CI runs Vale, markdownlint, the template
+         check and the contract checks.
 2. FIX BUILD 139'S FAILING TESTS (ryo-fmx3.1.13.23.5.2; brief `builds/2-prep-tests.txt`)
 
    | Test | Where |
@@ -127,14 +131,17 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
    fails once the new tree replaces `crates/ryo`. It copies build 139's tree instead: `git archive 2a207464c crates/ryo`,
    unpacked after `copy_locks` so build 139's lock wins.
 3. BUILD EVERY CRATE (beads .3 to .25 and .28; 24 builders, five at a time)
+
    1. A builder has its crate's `brief.md`, `moves.tsv`, `tests.tsv` and `api.txt`, and nothing else; `sheet.md` explains them.
    2. It works in worktree `/workspaces/ryo-build/<crate>`, on branch `claude/ryo-tree-<crate>` cut from `claude/ryo-tree`
       after steps 1 and 2.
    3. Every other crate is a stub generated from its agreed `api.txt` (as the operators trial did, trial.md:880-881):
+
       ```
       git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock
       STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>   # 32 packages
       ```
+
    4. The builder's crate is its own workspace root (an empty `[workspace]` table), with each Ryo dependency as an absolute
       path into `<out>`, outside crates at build 139's versions, and build 139's lock beside it, resolved offline. Stubs
       have no `fixtures` feature, so that feature stays off stub dev-dependencies. Bead .26 rewrites the manifest when the
@@ -162,7 +169,7 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
    7. When a builder's imports are already integrated, it may rebase onto the PR stack and run its tests against the real
       crates instead of the stubs; that only adds tests it can run, it changes nothing it must pass.
    8. A builder is done when the BUILDER half of its brief's DONE WHEN passes (section 5).
-4. INTEGRATE, LAYER BY LAYER (ryo-fmx3.1.13.23.5.26; brief `builds/26-integrate.txt`)
+   4. INTEGRATE, LAYER BY LAYER (ryo-fmx3.1.13.23.5.26; brief `builds/26-integrate.txt`)
    1. Bring the crate branches into `claude/ryo-tree-integration` (cut from `claude/ryo-tree`) in wave order, by layer:
       domain; outbound and languages; application; inbound; edges; benchmarks. Nobody merges the crate PRs one by one.
    2. For each crate that comes in: swap its stub for the real crate; rewrite its manifest to the tree's form (no
@@ -171,11 +178,13 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
       re-resolve `crates/ryo/Cargo.lock` offline; run its INTEGRATOR half.
    3. The workspace's own three files are this bead's alone (no crate builder edits them); in moves.tsv form
       (`checks/coverage.py` reads them here):
+
+      ```tsv
+      2a207464c	crates/ryo/Cargo.toml		crates/ryo/Cargo.toml	rewritten	the product's workspace: members the new crates' folders under crates/<layer>/ (PLAN section 4) and `crates/languages/*/benchmarks/linters/*`, the three linter-bench packages (members at build 139, 2a207464c:crates/ryo/Cargo.toml:2; benchmarks brief 7 tests them through this workspace); the old members (core, executor, execution, execution_domain, query_language, matching, values, sdk, language, relations, cli, languages/*) go; [workspace.dependencies] as at build 139
+      2a207464c	crates/ryo/Cargo.lock		crates/ryo/Cargo.lock	rewritten	regenerated offline for the new members
+      2a207464c	crates/ryo/release-plz.toml		crates/ryo/release-plz.toml	rewritten	its crate list becomes the new packages
       ```
-2a207464c	crates/ryo/Cargo.toml		crates/ryo/Cargo.toml	rewritten	the product's workspace: members the new crates' folders under crates/<layer>/ (PLAN section 4) and `crates/languages/*/benchmarks/linters/*`, the three linter-bench packages (members at build 139, 2a207464c:crates/ryo/Cargo.toml:2; benchmarks brief 7 tests them through this workspace); the old members (core, executor, execution, execution_domain, query_language, matching, values, sdk, language, relations, cli, languages/*) go; [workspace.dependencies] as at build 139
-2a207464c	crates/ryo/Cargo.lock		crates/ryo/Cargo.lock	rewritten	regenerated offline for the new members
-2a207464c	crates/ryo/release-plz.toml		crates/ryo/release-plz.toml	rewritten	its crate list becomes the new packages
-      ```
+
    4. When the domain layer is in, delete build 139's old crates and their workspace members:
       `crates/ryo/crates/{core, execution, execution_domain, executor, matching, query_language, values}` and the stray
       `crates/ryo/crates/engine`. `describe` is never built. The other old folders leave through their builders' `git mv`.
@@ -184,6 +193,7 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
    6. After each layer, the layer checks of section 5 pass before the next layer comes in.
    7. Keep the PR stack (section "Pull requests" below).
 5. GATE (ryo-fmx3.1.13.23.5.27; brief `builds/27-gate.txt`)
+
    1. Measure on `claude/ryo-tree-integration`; change nothing. [gate-outcome.md](gate-outcome.md) exactly: findings
       identical on all 12 workloads; Ruff, Oxlint and Clippy parity unchanged; every bar-table cell no worse than build 139
       beyond its measured noise floor (one worker on CPU 4, ten workers on CPUs 0-9, peak judged on the heap observer);
@@ -326,7 +336,7 @@ still passes.
 
 ## 5. Done when
 
-9. DONE WHEN:
+1. DONE WHEN:
    BUILDER (each crate, in its worktree, against the stubs; enforced by `checks/check-workorders.py`):
       the BUILDER half of the crate's brief: `cargo check -D warnings --all-targets`, `cargo public-api` plus
       `listing-diff.py`, clippy, source checks on its own folder, and every test that touches no stub (the rest listed as
@@ -335,7 +345,7 @@ still passes.
       `git log --oneline 2a207464c..claude/ryo-tree`   lists main's 5 commits
       `cargo tree --manifest-path crates/tastemaker/Cargo.toml -i idiomatic-sh-ryo-sdk`   shows the git source at `2a207464c`
       `tm` builds from the tree (the `tm` every later `tm check` uses)   the copied assets validate: 220 versions hold
-      `python3 crates/ryo/design/contracts/checks/prose.py`   prints nothing; the Asymptote lint group runs it
+      `asymptote check --root crates/ryo/design/contracts --groups docs,contracts`   passes; the Asymptote lint group of `crates/ryo/asymptote.toml` runs it
    PREP (step 2):
       the four tests of step 2, run by name   all pass
       `grep -n 'join("crates/ryo")' crates/tastemaker/cli/tests/replay/scaffold.rs`   prints nothing
@@ -360,7 +370,7 @@ still passes.
 
 ## 7. Do not
 
-10. DO NOT:
+ 1. DO NOT:
 
 | Rule |
 |---|
