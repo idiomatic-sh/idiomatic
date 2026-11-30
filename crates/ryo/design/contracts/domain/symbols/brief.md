@@ -1,69 +1,67 @@
 # Build domain/symbols
 
 BEAD: ryo-fmx3.1.13.23.5.6            WORKTREE: /workspaces/ryo-build/symbols
+BRANCH: claude/ryo-tree-symbols            PR BASE: the branch of the crate PR below this one in the stack (BUILD.md "Pull requests"); cut from `claude/ryo-tree`
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols      (package idiomatic-sh-ryo-symbols, library ryo_symbols)
+
+## 0. Beads
+
+| Bead | What it tracks | State |
+|---|---|---|
+| ryo-fmx3.1.13.23.5.6 | this build (the BEAD line above) | open |
+| ryo-fmx3.1.13.23.4.171.7 | the spec this build follows (spec.md section 0) | open |
+| none yet | a follow-up found while building (one per item in build-notes.md) | - |
+
+## 1. Inputs
 
 Names used on this page: `$SHEETS` = `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts` (the contracts folder),
 `$E` = `/workspaces/ryo-poc-evidence/next` (the evidence repository), `$TAG` = the integrator's `price-line-run.py` tag
 (gate-nocopy.md G1). Paths in moves.tsv are in `/workspaces/idiomatic-public-benchmark` at the named revision; read them with
 `git -C /workspaces/idiomatic-public-benchmark show "REV:PATH"`.
 
-## What you are building
+What you build: The run's text dictionary: every distinct text (a name, a string) gets one dense number (`TextId`), and a number gives its text back, so rules compare numbers instead of strings. It is two concepts, `Lookup` (read: `count`, `find`, `text`) and `Intern` (add: `intern`, `reserve`), implemented on two values: `FrozenDictionary` (read-only, Send + Sync, `Clone` shares) and `Dictionary` (a frozen base plus its own texts). Build 139 keeps two kinds of dictionary and both are made of these values: a worker's run dictionary, seeded with the declared words (`Dictionary::seeded`), and a file's words, a `Dictionary` layered over its language's `FrozenDictionary` (`FrozenDictionary::layer`), cleared per file. Callers are every language, operators' `prepare`, programs' `bind`, the screen, execute, cross_file and the store; each takes `&impl Lookup` or `&mut impl Intern`, lent per call. The crate has no service and no `new`: nothing is injected, and it takes no measuring kit.
 
-The run's text dictionary: every distinct text (a name, a string) gets one dense number (`TextId`), and a number gives its
-text back, so rules compare numbers instead of strings. It is two concepts, `Lookup` (read: `count`, `find`, `text`) and
-`Intern` (add: `intern`, `reserve`), implemented on two values: `FrozenDictionary` (read-only, Send + Sync, `Clone` shares)
-and `Dictionary` (a frozen base plus its own texts). Build 139 keeps two kinds of dictionary and both are made of these
-values: a worker's run dictionary, seeded with the declared words (`Dictionary::seeded`), and a file's words, a `Dictionary`
-layered over its language's `FrozenDictionary` (`FrozenDictionary::layer`), cleared per file. Callers are every language,
-operators' `prepare`, programs' `bind`, the screen, execute, cross_file and the store; each takes `&impl Lookup` or
-`&mut impl Intern`, lent per call. The crate has no service and no `new`: nothing is injected, and it takes no measuring kit.
+| File | What it gives you |
+|---|---|
+| spec.md | what the crate is: contract, requirements, behaviour, decisions |
+| api.txt | the exact public interface your built crate must equal |
+| moves.tsv | every file or range to move, from where, and how it changes |
+| tests.tsv | every test that must pass |
+| sheet.md | the evidence: build 139 and main quotes, the Files list (section 5t) |
+| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 
-## Success: the crate passes when every row holds
-
-| Criterion | Measure | Pass | Checked by | When |
-|---|---|---|---|---|
-| Compiles clean | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`, clippy `-D warnings` | exit 0, no warning | Builder (item 9) | against stubs |
-| Public interface equals api.txt | `cargo public-api -sss` through `checks/listing-diff.py ryo_symbols` | prints nothing (39 public lines) | Builder (item 9) | against stubs |
-| Every tests.tsv test passes | the 18 rows of tests.tsv, nextest and doc tests | all pass, none ignored; against stubs a stub `todo!()` failure is listed STUB-GAP | Builder; Integrator for the full run | stubs; at join |
-| Checklist A to N all PASS | item 8 below | every applicable line PASS | Builder and Integrator per row | before done; at join |
-| Findings identical to build 139 | the 12 workloads and the identity step of `short-check.sh` | identical (BUILD.md:56) | Integrator after the domain layer joins, gate | per layer |
-| Instructions in ryo_symbols (G1) | Callgrind exclusive Ir by crate on fastapi, dagster, hono, ripgrep, root, median of 3 passes | no more than +0.2% against build 139 when the crate is at least 1% of build 139's total on that bench; a smaller crate is judged inside the total (gate-nocopy.md:13, :68) | Integrator (`PRICE_BY_CRATE=1`, item 9) | at join, gate |
-| Program total instructions (G1) | the `totals` line of both traces, same five workloads | no more than +0.2% (gate-nocopy.md:13, step 4) | Integrator, gate | gate |
-| Allocator calls (G3) | Callgrind calls into the allocator, same five workloads | no more than build 139 +0.5% per workload (gate-nocopy.md:15, :94) | Integrator (`price-malloc-calls.py`), gate | gate |
-| Bar cells: one-worker CPU, ten-worker wall, peak heap at one and ten workers on the eight benches and the Tastemaker replay | gate-window.py, three passes per arm in one quiet window | `median(new) <= median(b139) x (1 + NF)` per cell (gate-outcome.md:40-41); values and floors in the table below | gate (bead .27) | gate |
-| Per-step landing gate | none: the crate has no per-step point | n/a | - | - |
-| Expected improvements | none of its own in this build: row 13 (the frozen prepared set shared by every worker: ten-worker wall targets 0.276 / 0.842 / 1.090 / 1.668 s on fastapi / Django / pandas / dagster, fastapi prep 1.637 -> 0.351 CPU-s) is a later perf iteration (mechanisms.md M8, M12; gate-outcome.md:469); the ten-worker wall cells hold the bar and nothing is OWED here | held at build 139 beyond NF | gate | gate |
-
-A miss on any performance row is a perf bead on this crate.
-
-Bar cells this crate answers for (gate-outcome.md table :171-226 for the build 139 values, "Noise floors measured" :279-345 for
-NF; build 139 is re-measured in the gate's window, these figures are for orientation):
-
-| Bench | CPU, one worker (cpu1) | NF | Wall, ten workers (wall10) | NF | Heap, one worker (heap1) | NF | Heap, ten workers (heap10) | NF |
-|---|---|---|---|---|---|---|---|---|
-| fastapi | 1.990 CPU-s | 1.67% | 807.1 ms | 3.95% | 240.0 MiB | 0.00% | 704.8 MiB | 0.52% |
-| Django | 8.195 CPU-s | 1.30% | 1,898.9 ms | 1.90% | 386.1 MiB | 0.00% | 1,411.6 MiB | 1.18% |
-| pandas | 10.260 CPU-s | 1.85% | 2,141.9 ms | 2.58% | 361.3 MiB | 0.00% | 1,337.6 MiB | 0.07% |
-| dagster | 18.167 CPU-s | 0.75% | 4,385.3 ms | 1.15% | 419.3 MiB | 0.00% | 1,492.5 MiB | 0.19% |
-| hono | 0.749 CPU-s | 1.55% | 189.6 ms | 5.32% | 94.2 MiB | 0.00% | 305.9 MiB | 1.98% |
-| vite | 1.327 CPU-s | 0.49% | 328.7 ms | 10.55% | 97.6 MiB | 0.00% | 330.8 MiB | 1.24% |
-| ripgrep | 0.394 CPU-s | 1.64% | 117.7 ms | 8.84% | 95.5 MiB | 0.00% | 285.4 MiB | 1.50% |
-| clap | 0.462 CPU-s | 2.34% | 129.2 ms | 16.36% | 67.9 MiB | 0.00% | 249.5 MiB | 0.20% |
-| Tastemaker replay (`tm --tm-batch`) | floor only | measured before the gate (gate-outcome.md:124-126) | floor only | same | floor only | same | floor only | same |
-
-Rule for every cell: no cell worse than build 139 beyond that cell's measured noise floor; build 139 re-measured in the same
-window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay cell without its floor gives no verdict.
-
-## Before you start
-
-- Read: api.txt (the interface you must produce: 39 public lines, all under USE CASES; PORTS and FACTORIES are empty).
-- Read in sheet.md: section 5 (the drafted interface), 5t (Tastemaker and the Files tree), 6 (proof), 7 (perf gains),
-  8 (benchmarks), 9 (checks), 10 (decisions), PROFILING 29 Nov.
-- Read BUILD.md step 3 (how the stubs are made and what you may touch).
 - Your dependencies are the generated stubs (BUILD.md step 3). Ryo crates imported: none. Outside crates: `hashbrown`
   =0.17.1, `rustc-hash` =2.1.3 (build 139's workspace pins). Dev only: `idiomatic-sh-ryo-measure` (stub, no feature),
   `divan` =0.1.21.
+
+## 2. Success criteria
+
+| ID | Criterion | Pass | Command | Who |
+|---|---|---|---|---|
+| S1 | Compiles clean | exit 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`, clippy `-D warnings` | Builder (item 9) (against stubs) |
+| S2 | Public interface equals api.txt | prints nothing (39 public lines) | `cargo public-api -sss` through `checks/listing-diff.py ryo_symbols` | Builder (item 9) (against stubs) |
+| S3 | Every tests.tsv test passes | all pass, none ignored; against stubs a stub `todo!()` failure is listed STUB-GAP | the 18 rows of tests.tsv, nextest and doc tests | Builder; Integrator for the full run (stubs; at join) |
+| S4 | Checklist A to N all PASS | every applicable line PASS | section 4 | Builder and Integrator per row (before done; at join) |
+| S5 | Findings identical to build 139 | identical (BUILD.md:56) | the 12 workloads and the identity step of `short-check.sh` | Integrator after the domain layer joins, gate (per layer) |
+| S6 | Instructions in ryo_symbols (G1) | no more than +0.2% against build 139 when the crate is at least 1% of build 139's total on that bench; a smaller crate is judged inside the total (gate-nocopy.md:13, :68) | Callgrind exclusive Ir by crate on fastapi, dagster, hono, ripgrep, root, median of 3 passes | Integrator (`PRICE_BY_CRATE=1`, item 9) (at join, gate) |
+| S7 | Program total instructions (G1) | no more than +0.2% (gate-nocopy.md:13, step 4) | the `totals` line of both traces, same five workloads | Integrator, gate (gate) |
+| S8 | Allocator calls (G3) | no more than build 139 +0.5% per workload (gate-nocopy.md:15, :94) | Callgrind calls into the allocator, same five workloads | Integrator (`price-malloc-calls.py`), gate (gate) |
+| S9 | Bar cells: one-worker CPU, ten-worker wall, peak heap at one and ten workers on the eight benches and the Tastemaker replay | `median(new) <= median(b139) x (1 + NF)` per cell (gate-outcome.md:40-41); values and floors in the table below | gate-window.py, three passes per arm in one quiet window | gate (bead .27) (gate) |
+| S10 | Per-step landing gate | n/a | none: the crate has no per-step point | - |
+| S11 | Expected improvements | held at build 139 beyond NF | none of its own in this build: row 13 (the frozen prepared set shared by every worker: ten-worker wall targets 0.276 / 0.842 / 1.090 / 1.668 s on fastapi / Django / pandas / dagster, fastapi prep 1.637 -> 0.351 CPU-s) is a later perf iteration (mechanisms.md M8, M12; gate-outcome.md:469); the ten-worker wall cells hold the bar and nothing is OWED here | gate (gate) |
+| S12 | Bench | NF | CPU, one worker (cpu1) | Wall, ten workers (wall10) (NF) |
+| S13 | --- | --- | --- | --- (---) |
+| S14 | fastapi | 1.67% | 1.990 CPU-s | 807.1 ms (3.95%) |
+| S15 | Django | 1.30% | 8.195 CPU-s | 1,898.9 ms (1.90%) |
+| S16 | pandas | 1.85% | 10.260 CPU-s | 2,141.9 ms (2.58%) |
+| S17 | dagster | 0.75% | 18.167 CPU-s | 4,385.3 ms (1.15%) |
+| S18 | hono | 1.55% | 0.749 CPU-s | 189.6 ms (5.32%) |
+| S19 | vite | 0.49% | 1.327 CPU-s | 328.7 ms (10.55%) |
+| S20 | ripgrep | 1.64% | 0.394 CPU-s | 117.7 ms (8.84%) |
+| S21 | clap | 2.34% | 0.462 CPU-s | 129.2 ms (16.36%) |
+| S22 | Tastemaker replay (`tm --tm-batch`) | measured before the gate (gate-outcome.md:124-126) | floor only | floor only (same) |
+
+## 3. Steps
 
 1. CREATE THE CRATE
    Cargo.toml (moves.tsv row for `Cargo.toml`):
@@ -80,7 +78,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    ├── Cargo.toml
    ├── README.md                     # the sheet's Owns sentence
    ├── LICENSE                       # copied from 2a207464c:crates/ryo/crates/language/LICENSE
-   ├── benches/performance.rs        # divan, harness = false (item 6b)
+   ├── benches/performance.rs        # divan, harness = false (item 7)
    ├── tests/allocations.rs          # CountingAllocator as #[global_allocator]; one test alone in its process
    └── src/
        ├── lib.rs                    # mod lookup; mod intern; the flat pub use of the nine root names
@@ -199,7 +197,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    Must NOT be public: the layout (`BaseSet`, `WordsEngine`, `WordSet`, `InternedText`, the byte buffer, the hash table);
    any item not on api.txt (`mint`, `lowered`, `hash`, `TextHash`).
 
-4. DEPENDENCY INJECTION AND NO FLAGS
+4. WIRE ITS DEPENDENCIES (no flags)
    a) Constructors and factories
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
@@ -215,36 +213,6 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
       per worker), already swappable because callers take `&impl Lookup` / `&mut impl Intern` and both shapes are on the
       listing (`seeded` and `layer`), so the caller picks one (levers.md L8: one crate, no line changes).
    d) Measuring: no point in this crate; the callers place the points. Default compositions pass `InstrumentsOff`.
-   4. PROFILE (item 4 d; profiling.md, PATTERN.md section 9, locked spec profiling-beads/3-symbols.md)
-      TAKES INSTRUMENTS: none: **takes no `I: Instruments`.** `Intern` and `Lookup` are crossed per token (`intern`, `find`,
-         `text`, `count`): no point. The value calls that do real work once per worker, file or phase (`seeded`, `share`,
-         `freeze`, `clear`, `layer`) are made by services that hold the kit, and a point at that call site measures that span:
-         `execute.open.seeded`, `language.open.layer`, `execute.scan.clear`, `language.walk.clear`, `cross_file.share`,
-         `execute.share.freeze`, `language.vocabulary.freeze` (profiling-beads/10-execute.md, 11-project.md, 12-language.md).
-         A kit in `Dictionary` would put a type parameter on the one value every language, operators' `prepare`, programs'
-         `bind` and the screen are lent per call. Below the callers' points `ryo_symbols` is measured out of process by crate
-         (Callgrind `CRATE ryo_symbols`, allocator calls).
-      POINTS: none (no point of its own; see TAKES INSTRUMENTS)
-      NOT MEASURED AT A POINT: each place below is per cell or per token; measured out of process by crate
-         `Intern::intern` (`Run::sym`, the language's `intern`): none: per-token
-         `Intern::reserve` (the absent word, each unresolved name): none: per-token
-         `Lookup::find` (the one probe, never adds): none: per-token
-         `Lookup::text` (a number's text back): none: per-cell
-         `Lookup::count`: none: per-token
-      SWAPPABLE PARTS: the dictionary's layout (a per-file arena, a frozen base with a layer per worker): already swappable,
-         callers take `&impl Lookup` / `&mut impl Intern` and both shapes are on the listing (`seeded` and `layer`)
-      OWNS: none
-      BENCH: benches/performance.rs (divan, harness = false) through the public values (`FrozenDictionary::default`,
-         `Dictionary::seeded`, `FrozenDictionary::layer`): one bench per method of `Intern` (`intern`, `reserve`) and `Lookup`
-         (`count`, `find`, `text`) and per value call (`layer`, `same`, `base`, `clear`, `freeze`, `seeded`, `share`), over N
-         and 4N words, each printing ns-per-element, ns-per-element-4n, growth-percent
-      LANDING GATE: none (no per-step point)
-      MAY IMPORT gains: nothing in [dependencies]; dev only: idiomatic-sh-ryo-measure (CountingAllocator, no feature)
-      DONE WHEN: (run by the integrator once benchmarks (.25) has joined; listed again in item 9's INTEGRATOR half)
-         cargo bench -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-         benchmark-collector profile crate:ryo_symbols --by-crate --observers all --out /tmp/ryo_symbols-profile   exits 0 and writes /tmp/ryo_symbols-profile/by-crate.json
-         python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/symbols && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_symbols-profile --crate ryo_symbols   prints nothing
-
 5. WRITE THE TESTS (tests.tsv, 18 rows)
    Counts: 0 carried, 6 restated, 12 new = 18. (One new row, `absent_symbol_matches_the_empty_literal_and_keeps_its_identity`,
    restates executor `pair_checks.rs`'s test, which application/screen accounts for.) The four fixed-word rows of the
@@ -261,7 +229,37 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | Thread safety and private layout | `frozen_is_send_and_sync_dictionary_is_send` (value_test.rs, compile-time), `the_layout_cannot_be_reached` (compile_fail doctest in lookup/frozen_dictionary/value.rs) |
    | Allocations independent of N | `intern_allocations_independent_of_n` (tests/allocations.rs, alone in its process under `CountingAllocator`: the second file allocates the same blocks as the first at N and 4N words; `find`, `text`, `count` allocate nothing) |
 
-6. HOLD THE PERFORMANCE
+6. PROFILE
+   TAKES INSTRUMENTS: none: **takes no `I: Instruments`.** `Intern` and `Lookup` are crossed per token (`intern`, `find`,
+         `text`, `count`): no point. The value calls that do real work once per worker, file or phase (`seeded`, `share`,
+         `freeze`, `clear`, `layer`) are made by services that hold the kit, and a point at that call site measures that span:
+         `execute.open.seeded`, `language.open.layer`, `execute.scan.clear`, `language.walk.clear`, `cross_file.share`,
+         `execute.share.freeze`, `language.vocabulary.freeze` (profiling-beads/10-execute.md, 11-project.md, 12-language.md).
+         A kit in `Dictionary` would put a type parameter on the one value every language, operators' `prepare`, programs'
+         `bind` and the screen are lent per call. Below the callers' points `ryo_symbols` is measured out of process by crate
+         (Callgrind `CRATE ryo_symbols`, allocator calls).
+   POINTS: none (no point of its own; see TAKES INSTRUMENTS)
+   NOT MEASURED AT A POINT: each place below is per cell or per token; measured out of process by crate
+         `Intern::intern` (`Run::sym`, the language's `intern`): none: per-token
+         `Intern::reserve` (the absent word, each unresolved name): none: per-token
+         `Lookup::find` (the one probe, never adds): none: per-token
+         `Lookup::text` (a number's text back): none: per-cell
+         `Lookup::count`: none: per-token
+   SWAPPABLE PARTS: the dictionary's layout (a per-file arena, a frozen base with a layer per worker): already swappable,
+         callers take `&impl Lookup` / `&mut impl Intern` and both shapes are on the listing (`seeded` and `layer`)
+   OWNS: none
+   BENCH: benches/performance.rs (divan, harness = false) through the public values (`FrozenDictionary::default`,
+         `Dictionary::seeded`, `FrozenDictionary::layer`): one bench per method of `Intern` (`intern`, `reserve`) and `Lookup`
+         (`count`, `find`, `text`) and per value call (`layer`, `same`, `base`, `clear`, `freeze`, `seeded`, `share`), over N
+         and 4N words, each printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE: none (no per-step point)
+   MAY IMPORT: nothing in [dependencies]; dev only: idiomatic-sh-ryo-measure (CountingAllocator, no feature)
+   DONE WHEN: (run by the integrator once benchmarks (.25) has joined; listed again in item 9's INTEGRATOR half)
+         cargo bench -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+         benchmark-collector profile crate:ryo_symbols --by-crate --observers all --out /tmp/ryo_symbols-profile   exits 0 and writes /tmp/ryo_symbols-profile/by-crate.json
+         python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/symbols && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_symbols-profile --crate ryo_symbols   prints nothing
+
+7. HOLD THE PERFORMANCE
    | Perf gain it carries (perf row, what it is) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | 21 (live): a literal glob's answer reused per interned text; 57.226 -> 36.237 CPU-s | `TextId` dense from zero, one text one id within the worker's seeded dictionary, never cleared: what operators' answer pages index (`id / 512`) | `TextId`, `Intern::intern`, `Dictionary::seeded` |
@@ -282,7 +280,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | Allocations independent of N | `cargo nextest run -p idiomatic-sh-ryo-symbols --test allocations` | Integrator |
    | Growth per method | `cargo bench -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3` | Integrator |
 
-6b. THE BENCHMARKS THAT PROVE IT
+   The benchmarks that prove it:
+
    | Benchmark | What it proves for this crate | Command | Pass | Builder or Integrator |
    |---|---|---|---|---|
    | The crate's `benches/performance.rs` (divan, every method at N and 4N, Asymptote lock `performance/symbols`) | each call is no slower and grows no worse than linearly | `cargo bench -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3` | exits 0, prints ns-per-element, ns-per-element-4n, growth-percent per bench; the lock holds | Builder compiles it (`cargo check --all-targets`); Integrator runs it |
@@ -294,15 +293,19 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | Allocation test | a file's words allocate per buffer growth, not per word | `cargo nextest run -p idiomatic-sh-ryo-symbols` (tests/allocations.rs) | `intern_allocations_independent_of_n` passes | Integrator |
    The lint images (`vec`, `vec_ts`, `vec_rust`, `tm`) exercise the crate end to end; no benchmark names the run dictionary.
 
-7. TASTEMAKER ENTRIES
-   - `crate-symbols` (`idiomatic.arch/crate`, package idiomatic-sh-ryo-symbols, library ryo_symbols; tm-entries.md:41)
-   - `domain-symbols` (`idiomatic.arch/domain@0.1.0`, `contracts = []`, `item-trait = []`; tm-entries.md:42)
-   - `internal-package-allowlist` for symbols' Cargo.toml, `allowed-packages = ["idiomatic-sh-ryo-measure"]` (the dev-dependency; tm-entries.md:43)
-   - workspace rules `static-domain-interfaces`, `no-cell-copies`
-   - profiling rules `instruments-composed-at-edge`, `no-local-timing`; `service-takes-instruments` holds with nothing to check (tm-entries.md:679)
+8. TASTEMAKER
 
-8. CHECKLIST: verify every line before you say done
-   | # | Check (shortened) | How you verify it for this crate | Who |
+   | Entry | What it holds |
+   |---|---|
+   | `crate-symbols` | the crate entry, package idiomatic-sh-ryo-symbols, library ryo_symbols (`idiomatic.arch/crate`, tm-entries.md:41) |
+   | `domain-symbols` | the domain spec placement, `contracts = []`, `item-trait = []` (`idiomatic.arch/domain@0.1.0`, tm-entries.md:42) |
+   | `internal-package-allowlist` | for symbols' Cargo.toml, `allowed-packages = ["idiomatic-sh-ryo-measure"]` (the dev-dependency; tm-entries.md:43) |
+   | `static-domain-interfaces`, `no-cell-copies` | workspace rules that hold this crate |
+   | `instruments-composed-at-edge`, `no-local-timing`, `service-takes-instruments` | profiling rules; `service-takes-instruments` holds with nothing to check (tm-entries.md:679) |
+
+## 4. Checklist
+
+   | Line | This crate's pass condition | How to verify | Who |
    |---|---|---|---|
    | A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | `grep -n '^# \(USE CASES\|PORTS\|FACTORIES\|NO LONGER PUBLIC\)' $SHEETS/domain/symbols/api.txt` shows the four in order | Builder |
    | A2 | one trait per concept, named for its directory | `Lookup` in src/lookup/interface.rs, `Intern` in src/intern/interface.rs | Builder |
@@ -336,7 +339,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | F2 | hot data stays in the store; no per-cell crossing or `dyn` | `FrozenDictionary` Clone shares; concrete values inline; nothing owned crosses | Builder |
    | F3 | allocation and crossing tests where the crate touches hot data | `intern_allocations_independent_of_n` (tests.tsv last row) | Builder writes, Integrator runs |
    | F4 | PERF names the gate cells, the bar-cell rule, G1 +0.2%, every improvement | Success table and bar-cell table above | Builder (read) |
-   | G1 | every benchmark reaching this crate still builds and measures the same | item 6b: the Python fillers bench calls `Dictionary::clear` | Integrator |
+   | G1 | every benchmark reaching this crate still builds and measures the same | item 7: the Python fillers bench calls `Dictionary::clear` | Integrator |
    | G2 | stderr keys and tracing events the gate reads still produced | n/a: OWNS none; the crate produces no stderr key or event | - |
    | H1 | "Owns" is one thing | sheet.md:17 "The text dictionary: one dense number per distinct text, read both ways." | Builder (read) |
    | H2 | each perf lever changeable inside this crate alone | the layout is private to the two value.rs files (sheet.md section 7, Aim 3) | Builder |
@@ -410,7 +413,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | N48 | run counters only through the kit | n/a: reads no run counter (OWNS none) | - |
    | N49 | every crossed constructor takes the kit | n/a: no service and no constructor of one (api.txt:91-92) | - |
    | N50 | typed points enum | n/a: POINTS none, so no `SymbolsPoint`; no `PointName(` in src | - |
-   | N51 | no point in a per-cell, per-row, per-element or per-token loop | NOT MEASURED AT A POINT lines in item 4; `grep -rn 'ryo_measure' src` prints nothing | Builder |
+   | N51 | no point in a per-cell, per-row, per-element or per-token loop | NOT MEASURED AT A POINT lines in item 6; `grep -rn 'ryo_measure' src` prints nothing | Builder |
    | N52 | every part worth swapping injected | SWAPPABLE PARTS equals profiling-beads/3-symbols.md:27 | Builder (read) |
    | N53 | only edges pick the tools | `grep -rn 'ryo_profile\|profile_tools' .` in the crate prints nothing | Builder |
    | N54 | zero cost off | the crate composes nothing; G1, G4, G5 on the images | Integrator, gate |
@@ -419,6 +422,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | N57 | a crate taking the kit names `measure` in IMPORTS and MAY IMPORT | n/a: takes no kit; measure is a dev-dependency only | - |
    | N58 | no withdrawn profiling design | `profiling.py static` silent | Builder |
    | N59 | the crate appears in every per-crate measure | `profiling.py outputs` prints no `MISSING <measure> ryo_symbols` | Integrator |
+
+## 5. Done when
 
 9. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
@@ -441,14 +446,25 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
       benchmark-collector profile crate:ryo_symbols --by-crate --observers all --out /tmp/ryo_symbols-profile   exits 0 and writes /tmp/ryo_symbols-profile/by-crate.json
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_symbols-profile --crate ryo_symbols   prints nothing
 
-10. DO NOT
-   - Add `mint`, `lowered`, `hash`, `TextHash` or any item not on api.txt.
-   - Seal `Lookup` or `Intern`; give either a default body or a `dyn` use.
-   - Answer `Option` anywhere.
-   - Return the empty text for a foreign id.
-   - Give a worker's run dictionary a frozen base under it (M12: `seeded` copies, its base is empty).
-   - Make one `Dictionary` both a file's words and the run's.
-   - Remove a contract.
-   - Time, count or trace anything; import `ryo_measure` in `[dependencies]` or `ryo_profile` anywhere; build a kit or a tool.
-   - Put a point inside a per-cell, per-row, per-element or per-token loop.
-   - Touch any file outside this crate's folder and the files moves.tsv names; write the store's `answer_rows` rows.
+## 6. If the work order is wrong
+
+1. Stop on that item only.
+2. Write the exact fix (file, line, replacement text) in `build-notes.md` beside this brief.
+3. Carry on with the rest. The PM folds the fix into the contracts; never edit them yourself.
+
+## 7. Do not
+
+10. DO NOT:
+
+| Rule |
+|---|
+| Add `mint`, `lowered`, `hash`, `TextHash` or any item not on api.txt. |
+| Seal `Lookup` or `Intern`; give either a default body or a `dyn` use. |
+| Answer `Option` anywhere. |
+| Return the empty text for a foreign id. |
+| Give a worker's run dictionary a frozen base under it (M12: `seeded` copies, its base is empty). |
+| Make one `Dictionary` both a file's words and the run's. |
+| Remove a contract. |
+| Time, count or trace anything; import `ryo_measure` in `[dependencies]` or `ryo_profile` anywhere; build a kit or a tool. |
+| Put a point inside a per-cell, per-row, per-element or per-token loop. |
+| Touch any file outside this crate's folder and the files moves.tsv names; write the store's `answer_rows` rows. |

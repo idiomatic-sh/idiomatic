@@ -1,51 +1,62 @@
 # Build domain/tree
 
 BEAD: ryo-fmx3.1.13.23.5.5            WORKTREE: /workspaces/ryo-build/tree
+BRANCH: claude/ryo-tree-tree            PR BASE: the branch of the crate PR below this one in the stack (BUILD.md "Pull requests"); cut from `claude/ryo-tree`
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree      (package idiomatic-sh-ryo-tree, library ryo_tree)
+
+## 0. Beads
+
+| Bead | What it tracks | State |
+|---|---|---|
+| ryo-fmx3.1.13.23.5.5 | this build (the BEAD line above) | open |
+| ryo-fmx3.1.13.23.4.171.6 | the spec this build follows (spec.md section 0) | open |
+| none yet | a follow-up found while building (one per item in build-notes.md) | - |
+
+## 1. Inputs
 
 C = `$SHEETS` = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts. Your files: C/domain/tree/{api.txt, moves.tsv,
 tests.tsv, sheet.md}. Paths in moves.tsv are in /workspaces/idiomatic-public-benchmark at the named revision, read with
 `git -C /workspaces/idiomatic-public-benchmark show "REV:PATH"`.
 
-## What you are building
+What you build: One file's syntax tree. The crate owns build 139's node table, renamed: `FileTree` (the tree, read through `TreeRead` and its supertrait `TreeText`) and `FileTreeWriter` (written in one pass through `TreeWrite`), plus `Locate`, which turns a byte offset into a line and character column. A language's walk writes the tree; the screen, operators, execute, relations and the language read it, always generic over `impl TreeRead`/`impl TreeWrite`, never `dyn`. `FileTree` and `FileTreeWriter` are values made by `FileTree::default` and `writer`; they take nothing. `LocateService<I>` is the one service: it is handed the `I: Instruments` adapter through `new` and is composed by execute (`ScanEnv::Locate`) and project's cross-file run.
 
-One file's syntax tree. The crate owns build 139's node table, renamed: `FileTree` (the tree, read through `TreeRead` and its
-supertrait `TreeText`) and `FileTreeWriter` (written in one pass through `TreeWrite`), plus `Locate`, which turns a byte
-offset into a line and character column. A language's walk writes the tree; the screen, operators, execute, relations and
-the language read it, always generic over `impl TreeRead`/`impl TreeWrite`, never `dyn`. `FileTree` and `FileTreeWriter` are
-values made by `FileTree::default` and `writer`; they take nothing. `LocateService<I>` is the one service: it is handed the
-`I: Instruments` adapter through `new` and is composed by execute (`ScanEnv::Locate`) and project's cross-file run.
+| File | What it gives you |
+|---|---|
+| spec.md | what the crate is: contract, requirements, behaviour, decisions |
+| api.txt | the exact public interface your built crate must equal |
+| moves.tsv | every file or range to move, from where, and how it changes |
+| tests.tsv | every test that must pass |
+| sheet.md | the evidence: build 139 and main quotes, the Files list (section 5t) |
+| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 
-## Success: the crate passes when every row holds
-
-| Criterion | Measure | Pass | Checked by | When |
-|---|---|---|---|---|
-| Compiles clean | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`; clippy `-D warnings` | exits 0, no warning | Builder | item 9 BUILDER |
-| Public interface equals api.txt | `cargo public-api` + `checks/listing-diff.py` | prints nothing (198 public lines) | Builder | item 9 BUILDER |
-| Every tests.tsv test passes | nextest with `fixtures`, doctests | the 23 rows pass, none ignored | Builder (stub-free), Integrator (all) | item 9 |
-| No file over 400 lines, no ignore | `find .. awk`, `git grep 'tastemaker: ignore'` | prints nothing | Builder | item 9 BUILDER |
-| Checklist A-N all PASS | item 8 | every line PASS or n/a with its reason | Builder + Integrator | before done |
-| Findings identical to build 139 | 12 workloads of `build/ports/short-check.sh` | identical (BUILD.md step 4) | Integrator | from the first layer that builds an image |
-| G1 instructions: `ryo_tree` and the program total | Callgrind exclusive Ir by crate, median of 3 passes | no crate of at least 1% of build 139's total, and no total, more than **+0.2%** against build 139, on fastapi, dagster, hono, ripgrep, root; each run's `CRATE ryo_tree` line within +0.2% or `below floor` (gate-nocopy.md:13) | Integrator | item 9 INTEGRATOR |
-| G3 allocator calls | Callgrind allocator calls per bench | no workload more than build 139's count **+0.5%** (gate-nocopy.md:15; gate-outcome.md:62) | Integrator | item 9 INTEGRATOR |
-| Bar cell: total CPU, one worker | gate-window.py / gate-compare.py | `median(new) <= median(b139) x (1 + NF)`: dagster nf139 18.167 CPU-s NF 0.75% (gate-outcome.md:171); fastapi 1.990 NF 1.67% (:192); Django 8.195 NF 1.30% (:178); pandas 10.260 NF 1.85% (:185) | Integrator (bead .27) | gate |
-| Bar cell: peak, one worker (G2) | heap observer high water | at build 139 or better beyond noise: fastapi 240.0 MiB, dagster 419.3, Django 386.1, pandas 361.3, NF 0.00% (gate-outcome.md:173, :180, :187, :194) | Integrator (bead .27) | gate |
-| Bar-cell rule (every cell) | gate-outcome.md table | no cell worse than build 139 beyond that cell's measured noise floor, build 139 re-measured in the same window, medians of three passes, NF from nf139 (gate-outcome.md:40-56); an expected improvement that does not show is OWED (:57-60) | Integrator (bead .27) | gate |
-| Row 33 held (the writer's one pass) | the gate's CPU cells | first half django 1.826 -> 0.703, dagster 3.878 -> 1.560 stays won: `TreeWrite`'s calls unchanged (perf-gains.tsv row 33; sheet.md section 7) | Integrator | gate |
-| Row 22 held (tree half) | the gate's CPU cells | start and end probes built once per file version (perf-gains.tsv row 22: set-ups 557,238 -> 24,973, -5.645 CPU-s) | Integrator | gate |
-| Per-step seams | n/a: the two points are once per file, none per step, so no landing-gate line | - | - | - |
-| Expected improvements | none of its own (gate-outcome.md) | - | - | - |
-
-## Before you start
-
-- Read: api.txt (the interface you must produce, 198 public lines), sheet.md sections 5a-5d (reading, writing, the one tree,
-  the words), 5x (`Locate`), 5t (Files), 7 (perf), 8 (benchmarks), 9 (checks), PROFILING, BUILD.md step 3.
 - Your dependencies are the generated stubs (BUILD.md step 3). Ryo crates you import: idiomatic-sh-ryo-table (`Position`,
   `Offset`, `ByteSpan`, `Count`, `NameText` only), idiomatic-sh-ryo-measure (`LocateService<I>`'s kit). Outside: memchr
   =2.8.3 (build 139's workspace version). Dev: idiomatic-sh-ryo-measure with `features = ["fixtures"]`, divan =0.1.21
   (build 139's lock). No libtest-mimic: `CountingAllocator::counts` reads only the calling thread, so the allocation tests
   are ordinary `#[test]` functions under the default harness. The stubs have no `fixtures` feature: leave it off the
   stub dev-dependency (BUILD.md step 3), so `tree_enters_every_point` is a STUB-GAP until bead .26.
+
+## 2. Success criteria
+
+| ID | Criterion | Pass | Command | Who |
+|---|---|---|---|---|
+| S1 | Compiles clean | exits 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`; clippy `-D warnings` | Builder (item 9 BUILDER) |
+| S2 | Public interface equals api.txt | prints nothing (198 public lines) | `cargo public-api` + `checks/listing-diff.py` | Builder (item 9 BUILDER) |
+| S3 | Every tests.tsv test passes | the 23 rows pass, none ignored | nextest with `fixtures`, doctests | Builder (stub-free), Integrator (all) (item 9) |
+| S4 | No file over 400 lines, no ignore | prints nothing | `find .. awk`, `git grep 'tastemaker: ignore'` | Builder (item 9 BUILDER) |
+| S5 | Checklist A-N all PASS | every line PASS or n/a with its reason | section 4 | Builder + Integrator (before done) |
+| S6 | Findings identical to build 139 | identical (BUILD.md step 4) | 12 workloads of `build/ports/short-check.sh` | Integrator (from the first layer that builds an image) |
+| S7 | G1 instructions: `ryo_tree` and the program total | no crate of at least 1% of build 139's total, and no total, more than **+0.2%** against build 139, on fastapi, dagster, hono, ripgrep, root; each run's `CRATE ryo_tree` line within +0.2% or `below floor` (gate-nocopy.md:13) | Callgrind exclusive Ir by crate, median of 3 passes | Integrator (item 9 INTEGRATOR) |
+| S8 | G3 allocator calls | no workload more than build 139's count **+0.5%** (gate-nocopy.md:15; gate-outcome.md:62) | Callgrind allocator calls per bench | Integrator (item 9 INTEGRATOR) |
+| S9 | Bar cell: total CPU, one worker | `median(new) <= median(b139) x (1 + NF)`: dagster nf139 18.167 CPU-s NF 0.75% (gate-outcome.md:171); fastapi 1.990 NF 1.67% (:192); Django 8.195 NF 1.30% (:178); pandas 10.260 NF 1.85% (:185) | gate-window.py / gate-compare.py | Integrator (bead .27) (gate) |
+| S10 | Bar cell: peak, one worker (G2) | at build 139 or better beyond noise: fastapi 240.0 MiB, dagster 419.3, Django 386.1, pandas 361.3, NF 0.00% (gate-outcome.md:173, :180, :187, :194) | heap observer high water | Integrator (bead .27) (gate) |
+| S11 | Bar-cell rule (every cell) | no cell worse than build 139 beyond that cell's measured noise floor, build 139 re-measured in the same window, medians of three passes, NF from nf139 (gate-outcome.md:40-56); an expected improvement that does not show is OWED (:57-60) | gate-outcome.md table | Integrator (bead .27) (gate) |
+| S12 | Row 33 held (the writer's one pass) | first half django 1.826 -> 0.703, dagster 3.878 -> 1.560 stays won: `TreeWrite`'s calls unchanged (perf-gains.tsv row 33; sheet.md section 7) | the gate's CPU cells | Integrator (gate) |
+| S13 | Row 22 held (tree half) | start and end probes built once per file version (perf-gains.tsv row 22: set-ups 557,238 -> 24,973, -5.645 CPU-s) | the gate's CPU cells | Integrator (gate) |
+| S14 | Per-step seams | - | n/a: the two points are once per file, none per step, so no landing-gate line | - |
+| S15 | Expected improvements | - | none of its own (gate-outcome.md) | - |
+
+## 3. Steps
 
 1. CREATE THE CRATE
    Cargo.toml: package idiomatic-sh-ryo-tree, lib ryo_tree. `[dependencies]`: idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure,
@@ -147,7 +158,7 @@ values made by `FileTree::default` and `writer`; they take nothing. `LocateServi
    | locate | new | T/src/locate.rs, T/src/locate/interface.rs | rewritten (2 rows) | module file; `pub trait Locate { place_of, next_file }` |
    | crate | f4ae3bd802:language/tests/allocation.rs | T/tests/allocations.rs | restored-main | a test binary of its own, default harness: `#[global_allocator] static ALLOCATOR: CountingAllocator<System> = CountingAllocator::new(System);` and two `#[test]` functions, each reading `ALLOCATOR.counts()` (its own thread) before and after: main's, declared as `reading_allocates_as_the_parser_library_does` inside `mod allocation { mod language { .. } }` so libtest reports `allocation::language::reading_allocates_as_the_parser_library_does`, with that full name in its assertion message; and `tree_reads_cross_no_owned_cell` |
    | crate | new | T/tests/points.rs | rewritten | `tree_enters_every_point` |
-   | crate | new | T/benches/performance.rs | rewritten | the divan bench of BENCH (item 4), through the public constructors only, no `fixtures` |
+   | crate | new | T/benches/performance.rs | rewritten | the divan bench of BENCH (item 6), through the public constructors only, no `fixtures` |
    | crate | new | T/src/lib.rs, T/Cargo.toml, T/README.md | rewritten (3 rows) | mod lines and flat `pub use`; manifest as item 1; the Owns sentence |
    | crate | 2a207464c:language/LICENSE | T/LICENSE | path-only | the crate licence |
 
@@ -174,7 +185,7 @@ values made by `FileTree::default` and `writer`; they take nothing. `LocateServi
    `PresenceWord`; `LineStarts`; `LocateService`'s `Default` (replaced by `new(I)`); no raw `&[u16]`/`&[u32]` column (only
    `kind_codes -> &[KindBits]`); no `errors.rs` (nothing fails).
 
-4. DEPENDENCY INJECTION AND NO FLAGS
+4. WIRE ITS DEPENDENCIES (no flags)
    a) Constructors and factories:
 
    | Constructor / factory | What it is handed | Who calls it |
@@ -198,38 +209,7 @@ values made by `FileTree::default` and `writer`; they take nothing. `LocateServi
       `FileTreeWriter` take no instruments: every `TreeRead` and `TreeWrite` call is per element and `place_of` is per finding
       row; the calls made once per file or worker (`default`, `writer`, `finished`, `classify_written_fields`) are measured at the
       calling service's point. Deliberately no point at the places under NOT MEASURED AT A POINT below; they are measured out of
-      process by crate. The item below is the form checks/profiling.py reads.
-
-   4. PROFILE (item 4 d)
-   TAKES INSTRUMENTS: `LocateService::new` (`I: ryo_measure::instruments::interface::Instruments`, generic): `Locate` is
-         crossed per file (`next_file`, the line-start fill); `FileTree`, `FileTreeWriter` take none (per-element values,
-         measured at the calling service's point)
-   POINTS: `tree.locate.next_file` (`NextFile`); `tree.locate.line_starts` (`LineStarts`): both once per file, in `LocateService`
-   OUTCOMES: none (`place_of`'s `Place::Missing` is per row)
-   NOT MEASURED AT A POINT: each place below is per element or per row; measured out of process by crate
-      `TreeRead` on `FileTree` (`kind_of`, `parent_of`, `span_of`, `children_of`, `form_of`, `decoded_of`, `property_of`, `ordinal_of`, ..): per-element
-      `TreeWrite` on `FileTreeWriter` (`enter_node`, `token`, `leave_node`, `enter_implied_node`, ..): per-element
-      `starting_at` / `ending_at` and the start/end probes: per-row
-      the probes' build, once per file version (lazily inside the first keyed read): per-row
-      `KindSet` (an enclosing column's kinds): per-element
-      `ElementSets` (private, one cache line per element): per-element
-      `Locate::place_of` (`FindingCoordinates::at`): per-row; the search after the fill carries no point
-   SWAPPABLE PARTS: the tree (a second `TreeRead`/`TreeWrite` backend): already generic at every reader
-         (`ryo_screen::ScreenFile::Tree: ryo_tree::TreeRead`, operators' `PlanInputs::Tree`); `Locate` injected as `LocateService<I>`
-   OWNS: none
-   BENCH: benches/performance.rs (divan, harness = false) through the public constructors only (`FileTree::default`,
-         `FileTree::writer` and its real `FileTreeWriter`, `LocateService::new(InstrumentsOff::new())`; no `fixtures`): `tree/write`, `tree/read`, one bench
-         per method of `TreeRead` (`tree_read/<method>`, 23), `TreeWrite` (`tree_write/<method>`, 12) and `Locate`
-         (`locate/place_of`, `locate/next_file`), each at N and 4N elements printing ns-per-element, ns-per-element-4n, growth-percent
-   LANDING GATE: none (no per-step point)
-   MAY IMPORT: table (idiomatic-sh-ryo-table), measure (idiomatic-sh-ryo-measure, `LocateService<I>`'s kit); outside memchr;
-         dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator), divan
-   DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate;
-         put a point inside a per-element or per-row loop
-   DONE WHEN:
-   cargo bench -p idiomatic-sh-ryo-tree --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-   benchmark-collector profile crate:ryo_tree --by-crate --observers all --out /tmp/ryo_tree-profile   exits 0 and writes /tmp/ryo_tree-profile/by-crate.json
-   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/tree && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_tree-profile --crate ryo_tree   prints nothing
+      process by crate. Item 6 PROFILE is the form checks/profiling.py reads.
 
 5. WRITE THE TESTS (tests.tsv, 23 rows)
    carried 11, restated 5, new 7.
@@ -249,7 +229,36 @@ values made by `FileTree::default` and `writer`; they take nothing. `LocateServi
    | no owned cell crosses (new) | `tree_reads_cross_no_owned_cell`: a pre-order read of N and 4N elements makes 0 allocations | tests/allocations.rs |
    | every point entered (new) | `tree_enters_every_point`: `LocateService::new(RecordingInstruments)` over two fixture files; `reports_every_point` passes | tests/points.rs |
 
-6. HOLD THE PERFORMANCE
+6. PROFILE
+   TAKES INSTRUMENTS: `LocateService::new` (`I: ryo_measure::instruments::interface::Instruments`, generic): `Locate` is
+         crossed per file (`next_file`, the line-start fill); `FileTree`, `FileTreeWriter` take none (per-element values,
+         measured at the calling service's point)
+   POINTS: `tree.locate.next_file` (`NextFile`); `tree.locate.line_starts` (`LineStarts`): both once per file, in `LocateService`; outcomes: none
+         (`place_of`'s `Place::Missing` is per row)
+   NOT MEASURED AT A POINT: each place below is per element or per row; measured out of process by crate
+      `TreeRead` on `FileTree` (`kind_of`, `parent_of`, `span_of`, `children_of`, `form_of`, `decoded_of`, `property_of`, `ordinal_of`, ..): per-element
+      `TreeWrite` on `FileTreeWriter` (`enter_node`, `token`, `leave_node`, `enter_implied_node`, ..): per-element
+      `starting_at` / `ending_at` and the start/end probes: per-row
+      the probes' build, once per file version (lazily inside the first keyed read): per-row
+      `KindSet` (an enclosing column's kinds): per-element
+      `ElementSets` (private, one cache line per element): per-element
+      `Locate::place_of` (`FindingCoordinates::at`): per-row; the search after the fill carries no point
+   SWAPPABLE PARTS: the tree (a second `TreeRead`/`TreeWrite` backend): already generic at every reader
+         (`ryo_screen::ScreenFile::Tree: ryo_tree::TreeRead`, operators' `PlanInputs::Tree`); `Locate` injected as `LocateService<I>`
+   OWNS: none
+   BENCH: benches/performance.rs (divan, harness = false) through the public constructors only (`FileTree::default`,
+         `FileTree::writer` and its real `FileTreeWriter`, `LocateService::new(InstrumentsOff::new())`; no `fixtures`): `tree/write`, `tree/read`, one bench
+         per method of `TreeRead` (`tree_read/<method>`, 23), `TreeWrite` (`tree_write/<method>`, 12) and `Locate`
+         (`locate/place_of`, `locate/next_file`), each at N and 4N elements printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE: none (no per-step point)
+   MAY IMPORT: table (idiomatic-sh-ryo-table), measure (idiomatic-sh-ryo-measure, `LocateService<I>`'s kit); outside memchr;
+         dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator), divan
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-tree --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_tree --by-crate --observers all --out /tmp/ryo_tree-profile   exits 0 and writes /tmp/ryo_tree-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/tree && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_tree-profile --crate ryo_tree   prints nothing
+
+7. HOLD THE PERFORMANCE
 
    | Perf gain it carries (row, what it is) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
@@ -267,7 +276,7 @@ values made by `FileTree::default` and `writer`; they take nothing. `LocateServi
    | bar cells, rows 22 and 33 | gate-window.py and gate-compare.py (gate-outcome.md:76-79) | Integrator (bead .27) |
    | allocations per file and per read | `cargo nextest run --features fixtures` (tests/allocations.rs) | Builder (stub-free), Integrator |
 
-6b. THE BENCHMARKS THAT PROVE IT
+   The benchmarks that prove it:
 
    | Benchmark | What it proves for this crate | Command | Pass | Who |
    |---|---|---|---|---|
@@ -280,21 +289,25 @@ values made by `FileTree::default` and `writer`; they take nothing. `LocateServi
    | python `fillers` provider bench | `FileTree::default()`, `TreeRead::element_count` measure the same thing (sheet.md section 8) | languages' brief | as that brief (benchmarks decision 5's lock) | Integrator |
    | linter parity benches | findings unchanged (covered by short-check.sh and the gate) | the gate (BUILD.md step 5) | parity scores unchanged | Integrator (bead .27) |
 
-7. TASTEMAKER ENTRIES
-   - `crate-tree` (`idiomatic.arch/crate`, tm-entries.md:33)
-   - `domain-tree` (`idiomatic.arch/domain`, tm-entries.md:34)
-   - `idiomatic.arch/internal-package-allowlist` for tree, `allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-measure"]` (tm-entries.md:35)
-   - workspace rule `no-default-trait-methods` (includes tree, tm-entries.md:297)
-   - workspace rule `static-domain-interfaces` (tm-entries.md:328)
-   - workspace rule `no-cell-copies` (tm-entries.md:390)
-   - `test-only-features` lists `idiomatic-sh-ryo-tree/fixtures`: only under a caller's `[dev-dependencies]` (tm-entries.md:391)
-   - `service-takes-instruments` holds `LocateService::new` (tm-entries.md:654)
-   - No ignore of any kind (no file-length ignore: every file under 400 lines).
+8. TASTEMAKER
 
-8. CHECKLIST: verify every line before you say done
+   | Entry | What it holds |
+   |---|---|
+   | `crate-tree` | the crate entry (`idiomatic.arch/crate`, tm-entries.md:33) |
+   | `domain-tree` | the domain spec placement, three concepts (`idiomatic.arch/domain`, tm-entries.md:34) |
+   | `idiomatic.arch/internal-package-allowlist` | for tree, `allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-measure"]` (tm-entries.md:35) |
+   | `no-default-trait-methods` | workspace rule; includes tree (tm-entries.md:297) |
+   | `static-domain-interfaces` | workspace rule: no `dyn TreeRead`, `dyn TreeWrite` (tm-entries.md:328) |
+   | `no-cell-copies` | workspace rule (tm-entries.md:390) |
+   | `test-only-features` | lists `idiomatic-sh-ryo-tree/fixtures`: only under a caller's `[dev-dependencies]` (tm-entries.md:391) |
+   | `service-takes-instruments` | holds `LocateService::new` (tm-entries.md:654) |
+   | no ignore | no ignore of any kind; no file-length ignore: every file under 400 lines |
+
+## 4. Checklist
+
    C = the contracts folder; scripts run from C. Reasons and verifications from recheck/domain-tree.md (after shared fixes).
 
-   | # | Check | How you verify it for this crate | Who |
+   | Line | This crate's pass condition | How to verify | Who |
    |---|---|---|---|
    | A1 | api.txt sections | USE CASES, PORTS, FACTORIES, NO LONGER PUBLIC in order | Builder |
    | A2 | one trait per concept named for its directory | `TreeRead`, `TreeText`, `TreeWrite`, `Locate` | Builder |
@@ -352,7 +365,7 @@ values made by `FileTree::default` and `writer`; they take nothing. `LocateServi
    | M3 | repository-wide answers reachable | per file by nature; nothing blocks them elsewhere | Builder |
    | M4 | an earlier phase could be added | no method assumes the per-file phase | Builder |
    | M5 | nothing semantic folded | api.txt | Builder |
-   | N1 | wall time | `P1-wall` in the crate's profile (item 4 PROFILE) | Integrator |
+   | N1 | wall time | `P1-wall` in the crate's profile (item 6 PROFILE) | Integrator |
    | N2 | CPU time | `P2-cpu` | Integrator |
    | N3 | phase clocks | n/a: no phase clock | - |
    | N4 | start-up | n/a: not a start-up owner | - |
@@ -402,7 +415,7 @@ values made by `FileTree::default` and `writer`; they take nothing. `LocateServi
    | N48 | run counters | n/a: OWNS none, reads no run counter | - |
    | N49 | the kit in every service | `LocateService::new(I)` generic, never `dyn` (`service-takes-instruments`; profiling.py static) | Builder |
    | N50 | typed points | `TreePoint` in locate/types.rs with `From<TreePoint> for PointName`; no `PointName(` outside types.rs | Builder |
-   | N51 | no point per element or row | item 4 PROFILE NOT MEASURED AT A POINT, one line each | Builder |
+   | N51 | no point per element or row | item 6 PROFILE NOT MEASURED AT A POINT, one line each | Builder |
    | N52 | swappable parts injected | the tree generic at every reader; `Locate` injected (profiling-beads/2-tree.md) | Builder |
    | N53 | only edges pick tools | no allocator counter of its own (no dhat); ryo_measure's `CountingAllocator` as a dev-dependency | Builder |
    | N54 | zero cost off | composes nothing; default compositions pass `InstrumentsOff`; G1 the gate's | Integrator |
@@ -412,7 +425,9 @@ values made by `FileTree::default` and `writer`; they take nothing. `LocateServi
    | N58 | no withdrawn profiling design | profiling.py static | Builder |
    | N59 | appears in every per-crate measure | `profiling.py outputs /tmp/ryo_tree-profile --crate ryo_tree` prints nothing | Integrator |
 
-9. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
+## 5. Done when
+
+9. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-tree --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-tree -sss > /tmp/ryo_tree.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_tree /tmp/ryo_tree.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
@@ -435,17 +450,27 @@ values made by `FileTree::default` and `writer`; they take nothing. `LocateServi
       benchmark-collector profile crate:ryo_tree --by-crate --observers all --out /tmp/ryo_tree-profile   exits 0 and writes /tmp/ryo_tree-profile/by-crate.json
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/tree && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_tree-profile --crate ryo_tree   prints nothing
 
-10. DO NOT
-   - Add a public item or method not on api.txt (`ElementSets` included).
-   - Give `TreeRead`, `TreeText`, `TreeWrite` or `Locate` a default body or a `dyn` use.
-   - Add an errors.rs.
-   - Hand out a raw `&[u16]`/`&[u32]` column publicly.
-   - Reallocate a reused `FileTree`'s columns per file.
-   - Add a file-length ignore or any other ignore; split by concept instead (sheet.md 5t).
-   - Time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate; put a
-     point inside a per-element or per-row loop.
-   - Add a feature other than `fixtures`, an environment read or a mode argument.
-   - Remove a contract.
-   - Touch any file outside this crate's folder, the files moves.tsv names and build-notes.md; never edit a contracts page.
+## 6. If the work order is wrong
 
-Decided: none open (decisions 1-6 made; decision 6: `ElementSets` carried private).
+1. Stop on that item only.
+2. Write the exact fix (file, line, replacement text) in `build-notes.md` beside this brief.
+3. Carry on with the rest. The PM folds the fix into the contracts; never edit them yourself.
+
+## 7. Do not
+
+10. DO NOT:
+
+| Rule |
+|---|
+| Add a public item or method not on api.txt (`ElementSets` included). |
+| Give `TreeRead`, `TreeText`, `TreeWrite` or `Locate` a default body or a `dyn` use. |
+| Add an errors.rs. |
+| Hand out a raw `&[u16]`/`&[u32]` column publicly. |
+| Reallocate a reused `FileTree`'s columns per file. |
+| Add a file-length ignore or any other ignore; split by concept instead (sheet.md 5t). |
+| Time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate; put a point inside a per-element or per-row loop. |
+| Add a feature other than `fixtures`, an environment read or a mode argument. |
+| Remove a contract. |
+| Touch any file outside this crate's folder, the files moves.tsv names and build-notes.md; never edit a contracts page. |
+
+Decisions this build follows: none open (spec.md section 10: decisions 1-6 made; decision 6 carries `ElementSets`, private).

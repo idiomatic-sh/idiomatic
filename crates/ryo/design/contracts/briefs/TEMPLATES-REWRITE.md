@@ -44,3 +44,9 @@ for it). Every line clean for your crates. Do not run decisions.py (the shared w
 globs. Close nothing.
 
 Final message, at most 8 lines: per crate, spec.md and brief.md written, summary.md deleted or not, checks.
+
+
+## PROSE CHECK (owner, 30 Nov: "can you install vale.sh to enforce our docs?")
+Vale 3.28.1 is installed (`vale` on PATH). Rules in `C/.vale/styles/Ryo/`: NoHistory, NoDates, NoOpenChoice, NoExemption
+(errors), Plain and NoPastState (warnings). Run `python3 C/checks/prose.py` before finishing: it must print no line for your
+files. `python3 C/checks/prose.py --warnings` shows the warnings too; clear those where they are real.

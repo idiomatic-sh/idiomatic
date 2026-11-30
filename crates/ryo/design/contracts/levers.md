@@ -1,45 +1,154 @@
-# Levers: every known future perf lever, the crates it touches, and whether it crosses a contract (bead ryo-fmx3.1.13.23.4.167)
+# Levers: Technical Requirements
 
-STATUS: drafted 29 Nov 2026, not reviewed. Owner, 29 Nov: the hypothesis is that the rebuilt architecture is modular enough
-to profile and swap approaches quickly. That holds only where a lever's change stays inside one crate. This file tests it
-against the drafted listings (`*/api.txt` as of 29 Nov 12:29). Part (b) of the bead (an experiment convention for
-PATTERN.md) was dropped by the owner ("feels like process we dont actually want or need when we're rapidly prototyping").
-No sheet, listing or PATTERN.md was edited. The proposed lines in section 5 are for the sheets' author.
+## 0. Beads
 
-Sources: mechanisms.md (REVERT rows marked "later perf iteration"); gate-outcome.md (best figure ever against build 139:
-the 25 Nov join loss, the rule-pack caveat at :121-123, the plan's items at :414-427); perf-gains.tsv (parked rows 13 and
-53, lost rows 15, 26, 27, 34, 46-48, and the "not measured" rows); epic ryo-wmbk; the children of stage 3 epic
-ryo-fmx3.1.16 (.1, .3, .4, .5, .6, .9, .10, .11, .12, .13) and ryo-fmx3.1.13.19; the cache sheet (sections 5b', 7, 11);
-the plan's section 10.4 (`~/.claude/plans/squishy-sniffing-fountain.md:900-919`); and each sheet's "Aim 3" paragraph
-(section 7), which lists past changes that would and would not land in one crate.
+| Bead | What it tracks | State |
+|---|---|---|
+| ryo-fmx3.1.13.23.4.167 | the lever-to-crate map | open |
+| ryo-wmbk | first perf work after the rebuild: win back the three-driver join loss | open |
+| ryo-fmx3.1.16 | stage 3 perf: pass the perf bars on every bench (children .1, .3, .4, .5, .6, .9, .10, .11, .12, .13) | open |
+| ryo-fmx3.1.13.19 | one admission (L1, L2) | open |
+| ryo-fmx3.1.16.13 | I001 on the general forms (L29) | open |
 
-Verdicts:
-- **ONE-CRATE**: the change is in one crate's private code. No api.txt line changes.
-- **SPLITS**: two crates' private code, still with no line changes. Each part lands and is measured on its own.
-- **CROSSES-CONTRACT**: at least one api.txt line, or a contract the listing states in words, must change.
-- **SPLIT FIRST**: the cost has not been located, so no crate can be named yet.
+## 1. Purpose
 
-A quoted line is quoted from its listing, with its tag cut off. It is cited as `<crate dir>/api.txt:<line>`.
+The rebuilt architecture should be modular enough to profile and swap approaches quickly. That holds only where a perf
+lever's change stays inside one crate. This page lists every known future perf lever, the crates its change touches, and
+whether it crosses a contract, tested against the drafted listings (`*/api.txt`).
 
-## Counts
+Status: drafted, not reviewed.
 
-**45 levers: 37 ONE-CRATE, 1 SPLITS, 5 CROSSES-CONTRACT, 2 SPLIT FIRST.**
+## 2. Scope
 
-The five that cross:
-- L7, the frozen prepared set shared by every worker (perf row 13). A small seam now would let it land in execute later
-  (section 5).
-- L24, languages interning straight into the run's dictionary. It crosses by nature. The one-crate half is L25.
-- L28, a new relation so that a rule stops re-deriving a fact the language holds. It is additive, and is the designed
-  extension point.
-- L30, a new general RyoQL operation. It adds lines to operators only.
-- L39, keeping each file's cross-file contribution so that one edit re-runs only that file. This needs an owner decision
-  (section 6).
+| In | Out |
+|---|---|
+| 45 future perf levers (L1 to L45), each with a verdict | An experiment convention for PATTERN.md (dropped by the owner: "feels like process we dont actually want or need when we're rapidly prototyping") |
+| Proposed listing lines for each lever that crosses a contract | Editing sheets, listings or PATTERN.md (the proposals are for the sheets' author) |
+| Changes that are not levers, and why | Running any lever |
 
-Several past changes that the sheets' Aim 3 paragraphs list as "still crossing" (rows 6, 7, 8, 18, 20, 37, the RUF100 room)
-are no longer crossing levers under the drafts. They cross only through calls already on the listings (`Programs::cut`, `Tables::answers`,
-`FileBuffers::release`, `Lower::logical`, `Crossing.columns`).
+## 3. Definitions
 
-## 1. The table
+| Term | Meaning |
+|---|---|
+| ONE-CRATE | The change is in one crate's private code; no api.txt line changes. |
+| SPLITS | Two crates' private code, still with no line changes; each part lands and is measured on its own. |
+| CROSSES-CONTRACT | At least one api.txt line, or a contract the listing states in words, must change. |
+| SPLIT FIRST | The cost has not been located, so no crate can be named yet. |
+| M<n> | A mechanism row of mechanisms.md. |
+| perf row n | Row n of perf-gains.tsv. |
+| 10.4 | The plan's section 10.4 (`~/.claude/plans/squishy-sniffing-fountain.md:900-919`), the operator CPU breakdown. |
+| K | The findings-only kept store (M26). |
+| 5b' | Cross-file answers replayed on a full hit, part of K's draft (cache sheet section 5b'). |
+| nf139 | Build 139 measured against itself in one window; it sets each gate cell's noise floor (gate-outcome.md). |
+| Aim 3 | Each sheet's section 7 paragraph listing past changes that would and would not land in one crate. |
+
+A quoted line is quoted from its listing without its tag, cited as `<crate dir>/api.txt:<line>`.
+
+## 4. Context
+
+| Imports (Ryo crates) | Outside crates | Called by | Crossed per |
+|---|---|---|---|
+| every crate's api.txt and sheet (Aim 3, sections 5b', 7, 11 of the cache sheet) | perf-gains.tsv; the plan's section 10.4; the stage 3 beads | the PM and builders choosing perf work | lever |
+
+Sources: mechanisms.md (REVERT rows marked "later perf iteration"); gate-outcome.md (best figure ever against build 139,
+the join loss, the rule-pack caveat); perf-gains.tsv (parked rows 13 and 53; lost rows 15, 26, 27, 34, 46-48; the "not
+measured" rows); the beads of section 0.
+
+## 5. Contract
+
+### 5.1 Use cases (what the crate offers)
+
+The call-level seam for L7 is on execute's listing (application/execute/api.txt:62-64). At build 139 `share` holds the
+`ScanInputs` and binds nothing; `open` binds, merges and prepares screens per worker, exactly as M8, M12 and M14 do.
+Perf row 13 later fills `Shared` with the bound programs, the screens and the frozen words, inside execute:
+
+```rust
+pub trait ryo_execute::inbound::use_cases::scan::interface::ScanWorkers {
+    type Shared<'p>: Sync;
+    fn share<'p>(&self, inputs: ryo_execute::ScanInputs<'p>) -> Self::Shared<'p>;
+    fn open<'s, 'p>(&self, shared: &'s Self::Shared<'p>, share: ryo_table::WorkerShare) -> ryo_execute::ScanScratch<'s, Self::Store>;
+}
+```
+
+Lint's use case calls `share` once per call before `LintEnv::Spread`, and each job calls `open(&shared, share)`; no lint
+line changes. The shape has no `Option` and no bare primitive, and copies nothing: `Shared` borrows what `ScanInputs`
+borrows. Its cost is one method and one associated type, crossed once per call.
+
+### 5.2 Ports (what the crate needs or implements)
+
+None.
+
+### 5.3 Factories (how an edge builds it)
+
+None.
+
+### 5.4 Key types
+
+Shape of a new RyoQL operation (L30), when one is added (operators only):
+
+```rust
+pub enum ryo_operators::operator_catalog::types::OperatorCall { /* .., */ Name(ryo_operators::NameArguments) }
+pub struct ryo_operators::operator_catalog::types::NameArguments { /* .. */ }
+```
+
+Smallest shape for L39, proposed only if the owner reopens K (section 11):
+
+```rust
+pub struct ryo_table::tables::types::KeptBlock(pub Box<[u8]>);  // a packed block in the store's own byte form, worker numbers inside
+pub fn ryo_table::tables::interface::Tables::keep(&mut self, &Self::Packed) -> ryo_table::KeptBlock;
+pub fn ryo_table::tables::interface::Tables::restore(&mut self, &ryo_table::KeptBlock, ryo_table::FileRenumbering<'_>, ryo_table::WordRenumbering<'_>) -> Self::Packed;
+pub fn ryo_cross_file::Handover::restored(&mut self, ryo_relations::FileId, ryo_programs::CrossingOutput, S::Packed);  // an unchanged file's block, in place of re-running its per-file part
+```
+
+Lint would write each `KeptBlock` into the file's `KeptScope.files` record, with no cache line, and keep the words the
+blocks name.
+
+## 6. Requirements
+
+| ID | Requirement | Verified by |
+|---|---|---|
+| REQ-LEV-01 | A ONE-CRATE lever MUST land with no api.txt line changed in any crate. | listing diff (`checks/listing-diff.py`) on the lever's change |
+| REQ-LEV-02 | A SPLITS lever MUST land as separate changes, one per crate, each measured on its own. | one gate run per part |
+| REQ-LEV-03 | A CROSSES-CONTRACT lever MUST have its listing lines proposed (section 5) before any builder starts it. | this page, section 5 |
+| REQ-LEV-04 | A SPLIT FIRST lever MUST be split per crate (`PRICE_BY_CRATE=1`) before it gets a crate. | `price-root-split.py` output |
+| REQ-LEV-05 | No lever MUST special-case a benchmarked rule; the rule text changes first, then general levers. | review against perf work (owner: "we dont want an engine built around rules we're benchmarking on") |
+
+## 7. Behaviour
+
+```gherkin
+Feature: Verdict of a lever
+
+  Scenario: The change stays in one crate's private code
+    Given a lever whose change touches one crate
+    And no api.txt line or listed contract changes
+    Then its verdict is ONE-CRATE
+
+  Scenario: The change needs a listing line
+    Given a lever that must change or add an api.txt line, or a contract stated in words on a listing
+    Then its verdict is CROSSES-CONTRACT
+    And its smallest listing change is proposed in section 5
+
+  Scenario: The cost is not located
+    Given a lever whose cost no measurement has split by crate
+    Then its verdict is SPLIT FIRST
+```
+
+## 8. Performance
+
+**45 levers: 37 ONE-CRATE, 2 SPLITS, 4 CROSSES-CONTRACT, 2 SPLIT FIRST.**
+
+| Crossing lever | Why |
+|---|---|
+| L24, languages interning straight into the run's dictionary | Crosses by nature; the one-crate half is L25. |
+| L28, a new relation so a rule stops re-deriving a fact the language holds | Additive; the designed extension point. |
+| L30, a new general RyoQL operation | Adds lines to operators only. |
+| L39, keeping each file's cross-file contribution so one edit re-runs only that file | Needs an owner decision (section 11). |
+
+Several past changes the sheets' Aim 3 paragraphs list as "still crossing" (perf rows 6, 7, 8, 18, 20, 37, the RUF100
+room) are not crossing levers under the drafts: they cross only through calls already on the listings
+(`Programs::cut`, `Tables::answers`, `FileBuffers::release`, `Lower::logical`, `Crossing.columns`).
+
+### 8.1 The table
 
 | # | lever | source | what it changes | crates whose code it touches | api.txt line that must change | verdict |
 |---|---|---|---|---|---|---|
@@ -49,7 +158,7 @@ are no longer crossing levers under the drafts. They cross only through calls al
 | L4 | one lowering per load | M9; perf rows 1, 8, 20 | `Lower::logical` called once at load over every rule, not per worker at bind; equal steps across catalogs become one node | programs (where `logical` is called); plan (`SharedSteps`, private) | none: `Lower::logical<T>(&self, &ryo_plan::Plan, &[ryo_operators::RuleOrdinal], ..)` (domain/plan/api.txt:47) | ONE-CRATE |
 | L5 | faster lowering | .13.19 (412 rules 95-98 ms) | lowering's own passes | plan | none | ONE-CRATE |
 | L6 | faster parse at start-up | ryoql sheet 8 (no parse bench yet) | the winnow adapter | ryoql | none | ONE-CRATE |
-| L7 | frozen prepared set shared by every worker | row 13 parked 89d13a19e; M8, M12, M14; ryo-wmbk | bind, merge and screens made once per call and read by every worker; worker dictionary a layer | execute, programs, screen, operators (`PreparedProgram` without `Rc` caches), symbols | yes: `ScanWorkers::open<'p>(&self, ryo_execute::ScanInputs<'p>, ryo_table::WorkerShare) -> ryo_execute::ScanScratch<'p, Self::Store>` (application/execute/api.txt:61) has no call-level place to hold what is bound once | CROSSES-CONTRACT (with section 5: SPLITS, no further lines) |
+| L7 | frozen prepared set shared by every worker | row 13 parked 89d13a19e; M8, M12, M14; ryo-wmbk | bind, merge and screens made once per call and read by every worker; worker dictionary a layer | execute, programs, screen, operators (`PreparedProgram` without `Rc` caches), symbols | none further: the call-level seam `ScanWorkers::share` / `Shared` / `open(&shared, share)` is listed (application/execute/api.txt:62-64; section 5.1) | SPLITS |
 | L8 | worker dictionary as a layer, not a copy | M12; symbols api.txt:121 note | `Dictionary::seeded` copies the base; `FrozenDictionary::layer` does not | symbols (or execute, by calling `layer`) | none: both `Dictionary::seeded(&FrozenDictionary)` (domain/symbols/api.txt:59) and `FrozenDictionary::layer(&self)` (:53) are listed | ONE-CRATE |
 | L9 | language facts asked once per call | M10 | `LinkedLanguage` built once per call, not per worker at `open` | execute | none: `ScanLanguage { .., pub linked: &'p ryo_programs::load::types::LinkedLanguage, .. }` (application/execute/api.txt:63) | ONE-CRATE |
 | L10 | cross-file rules run as their inputs become ready | .16.6 (owner: "you could use rayon for that") | project orders its jobs by readiness and spreads them in waves | project | none for waves (`SchedulerPort::run`, outbound/scheduler/api.txt:49). A dynamic spawn would need a new scheduler method, added only if waves fail | ONE-CRATE |
@@ -66,12 +175,12 @@ are no longer crossing levers under the drafts. They cross only through calls al
 | L21 | screen reads filled relations in place | M16 | no copy into a screen table; node cells stripped of their file number on read | execute (its `ScreenFile` impl) | none: `ScreenFile::Reader<'r>: TableRead + Copy` is listed | ONE-CRATE |
 | L22 | screening: more pairs decided, cost order, caches | 10.4 (most gain); rows 11, 19, 28, 29, 35, 49 | the witness algebra and the screens' own caches | screen | none | ONE-CRATE |
 | L23 | step-level early stops | rows 38, 41; operators sheet 7a | `Gate` and `empty_when` | operators | none | ONE-CRATE |
-| L24 | languages intern straight into the run's dictionary | M13; symbols decision 3 (before MOVE) | the dictionary lent to `fill` becomes the run's; the store's word map becomes identity | the nine languages, execute, store | yes, in words: language/api.txt:7 states "every `&mut ryo_symbols::Dictionary` a language is handed is the file's own words". The signatures (`FactSource::fill`, :120) keep their types | CROSSES-CONTRACT |
+| L24 | languages intern straight into the run's dictionary | M13; symbols' rejected decision 3 (M13) | the dictionary lent to `fill` becomes the run's; the store's word map becomes identity | the nine languages, execute, store | yes, in words: language/api.txt:7 states "every `&mut ryo_symbols::Dictionary` a language is handed is the file's own words". The signatures (`FactSource::fill`, :120) keep their types | CROSSES-CONTRACT |
 | L25 | cheaper word translation in the store | row 39 (Django 16.29 -> 13.93) | the store's word cache behind `write_filled` | store | none: `Tables::write_filled(&mut self, &Self::Prepared, ryo_table::RowCount, &ryo_table::WordMap) -> Self::Writer` (domain/table/api.txt:71) | ONE-CRATE |
 | L26 | parse and walk per language | 10.4 (11-22%); rows 33, 44 | the walker and tree writer | languages/<one language> (domain/tree for the layout) | none | ONE-CRATE |
 | L27 | fill per language | 10.4 (13%); rows 24, 31 | each `Fillers::<relation>` | languages/<one language> | none | ONE-CRATE |
 | L28 | a new relation, so a rule stops re-deriving a language fact | 10.4 cause 2; rows 31, 44, 56 | a catalog item, each language's fill, the rule text | relations, language (generated method), each language, the pack | yes, additive: a new `ryo_relations::catalog::collections::relations::<module>::item::<Relation>` (domain/relations/api.txt:158) and a generated `Fillers::<relation>` (outbound/language/api.txt:56) | CROSSES-CONTRACT |
-| L29 | I001 and the rule-pack slowdown | row 3; ryo-fmx3.1.16.13; gate-outcome.md:121-123; ryo-wmbk | (a) rewrite the rule text; (b) a keyed join in place of the comment-by-import cross join; (c) the regex scan's cost | (a) the pack only; (b) plan; (c) operators | none | ONE-CRATE |
+| L29 | I001 and the rule-pack slowdown | row 3; ryo-fmx3.1.16.13; gate-outcome.md (pack caveat); ryo-wmbk | (a) rewrite the rule text; (b) a keyed join in place of the comment-by-import cross join; (c) the regex scan's cost | (a) the pack only; (b) plan; (c) operators | none | ONE-CRATE |
 | L30 | a new general RyoQL operation | .16.13's fallback ("a RyoQL operation .. general") | a new operator word with its kernel and screening meaning | operators; plan (lowering, private); ryoql only for a new argument shape (private) | yes, additive: a new variant of `pub enum ryo_operators::operator_catalog::types::OperatorCall` (domain/operators/api.txt:144) and its arguments struct | CROSSES-CONTRACT |
 | L31 | answers as store tables | M1; draft execute decision 5 | `AnswerRows` laid out as a table | store | none: `Tables::Answers: ryo_table::TableRead + Send + Sync + 'static` (domain/table/api.txt:77) is opaque | ONE-CRATE |
 | L32 | answer words without the lock | M2 | `Words` behind `Arc<RwLock>` inside `AnswerRows` | store | none | ONE-CRATE |
@@ -86,10 +195,10 @@ are no longer crossing levers under the drafts. They cross only through calls al
 | L41 | one Python file in many versions read once | .16.9 | the project environment keyed by content, not by version | execute (its `FileProject` bridge over corpus's memo) | none | ONE-CRATE |
 | L42 | session without a thread-local or the owner thread | M19 | a lock in place of `on_owner` | lint | none: `SchedulerPort::on_owner` (outbound/scheduler/api.txt:50) stays listed, unused | ONE-CRATE |
 | L43 | decoding answers | 10.4 (2-3%) | lint's decode of `AnswerRows` (M44) | lint | none | ONE-CRATE |
-| L44 | the 25 Nov join loss, its CPU and peak half | gate-outcome.md:420 (Django 5.77 -> 7.80 s, peak 272 -> 433 MiB; no split on record); ryo-wmbk | unknown until split | candidates: execute (the per-file driver, `check_session.rs`, 145 commits), lint, programs | unknown | SPLIT FIRST |
+| L44 | the 25 Nov join loss, its CPU and peak half | gate-outcome.md (Django 5.77 -> 7.80 s, peak 272 -> 433 MiB; no split on record); ryo-wmbk | unknown until split | candidates: execute (the per-file driver, `check_session.rs`, 145 commits), lint, programs | unknown | SPLIT FIRST |
 | L45 | `query run`, one large query | .16.12 (2.18 -> 2.66 CPU-s, 87 -> 115 MB) | unknown: in read, parse or evaluation of the function relation | candidates: execute, operators, languages/rust | unknown | SPLIT FIRST |
 
-## 2. Per-lever notes
+### 8.2 Per-lever notes
 
 Notes are given only where the table needs a reason.
 
@@ -98,23 +207,21 @@ Notes are given only where the table needs a reason.
   types once inside `load`; this is the 103 ms. Neither touches the other's listing, so each is measured alone on Python
   start-up (nf139 297.8-299.1 ms, gate-outcome.md).
 - **L3.** The plan and ryoql sheets list "the RUF100 room (ryoql, plan, programs)" as crossing. That room is now on the
-  listings: `RuleRole::Observed` (domain/plan/api.txt:73) and producers by ordinal (:55). The programs sheet's REVIEW 29
-  Nov H2 note puts M11 in `load/service.rs`, so the lever is now programs alone.
-- **L4.** The REVIEW 29 Nov H2 note places the per-worker merge in `bind/service.rs`. Moving the one `logical` call into
+  listings: `RuleRole::Observed` (domain/plan/api.txt:73) and producers by ordinal (:55). The programs sheet puts M11 in `load/service.rs`, so the lever is now programs alone.
+- **L4.** The programs sheet places the per-worker merge in `bind/service.rs`. Moving the one `logical` call into
   `load` is a programs change. Plan's hash-consing (`SharedSteps`) is private to plan. The plan sheet's decision 3
   guard still holds: the cut stays per rule (`PlannedRule.cut`).
 - **L7 (row 13).** Measured as a whole only: ten workers on fastapi took 3.619 against 1.380 CPU-s, and prep 1.637
   against 0.351 s. That was the prototype against the tip, not build 139 (symbols/sheet.md:448, :574-575).
   - Each part except one is already private:
-    - programs: a second `Bind` (the REVIEW H2 note);
+    - programs: a second `Bind` (programs sheet);
     - operators: `PreparedProgram` caches made `Sync` at prepare, in place of `Rc` and lazy (M8);
     - screen: `Screens: Send + Sync` (screen/sheet.md:618);
     - symbols: L8.
-  - What is missing is a place that lives for one call and that every worker reads. `open` takes `ScanInputs` by value,
+  - What it needs is a place that lives for one call and that every worker reads. `open` takes `ScanInputs` by value,
     per worker, and lint builds them. So the bound set must either ride in `ScanInputs`, which changes execute's listing
     and lint's composition, or come from a call-level step that execute owns.
-  - The earlier draft had `ScanLanguage { connection, screens }` (execute/sheet.md:361), and MOVE 29 Nov removed it. The
-    smallest shape is section 5's `share` seam: move-only today, with execute owning the once-per-call step later.
+  - The `share` seam (section 5.1) is that place: move-only today, with execute owning the once-per-call step later.
   - Word identity, the condition that makes it correct: what bind and `prepare_screens` intern must be the same
     `TextId` in every worker. With the seam, execute binds into one call-level `Dictionary` seeded from
     `Programs::symbols()`, freezes it (`Dictionary::freeze`), and each worker takes `FrozenDictionary::layer()`. All
@@ -141,7 +248,7 @@ Notes are given only where the table needs a reason.
 - **L28.** A relation is a vocabulary word. The catalog line, each language's fill and the rule that reads it go
   together by design (relations/sheet.md:619). It is additive: no existing line changes, and the generator writes the
   `Fillers` method. No shape would make it one crate without giving up the one catalog.
-- **L29.** The rule pack is a benchmark asset, not engine code. The owner, 29 Nov: "we dont want an engine built around
+- **L29.** The rule pack is a benchmark asset, not engine code. The owner: "we dont want an engine built around
   rules we're benchmarking on" (ryo-wmbk). So the rule text comes first. Then come general levers: a keyed join chosen
   by plan where a cross join filters on equality, and a prepared regex in operators. Both help every rule. Gate-outcome
   says no Python CPU cell can reach the c63 figures until this closes.
@@ -150,22 +257,22 @@ Notes are given only where the table needs a reason.
   decision 6(a)). Screen reads a step's meaning from operators' `StepSummary` (M39). So a new variant touches plan's
   lowering and, for a new argument shape, ryoql's grammar, both privately.
 - **L31-L35.** Each sits behind an opaque associated type (`Answers`, `Packed`) or a store call (`renumber`,
-  `write_retained`, `write_filled`, pools), which is what the table spike and the MOVE audit were for. The table sheet
+  `write_retained`, `write_filled`, pools), which is what the table spike and the mechanism audit were for. The table sheet
   says it plainly: "a perf change lands in the store .. without touching this listing, which is the point of the crate".
-- **L39.** See section 6. It means keeping carried rows between runs: the 48.9 MB of fastapi's 53 MB whole-session
+- **L39.** See section 11. It means keeping carried rows between runs: the 48.9 MB of fastapi's 53 MB whole-session
   store (project decision 3). The owner decided against that store (M26 KEEP: findings only, bead ryo-fmx3.1.11.14).
-- **L44.** The command to split it is in gate-outcome.md:420 (`price-line-run.py <rev> <images> cg fastapi dagster`,
+- **L44.** The command to split it (`price-line-run.py <rev> <images> cg fastapi dagster`,
   then `price-root-split.py`). Run it with `PRICE_BY_CRATE=1` on the rebuilt tree, which attributes instructions per new
   crate. Once split, each part gets its own row here. Nothing on the listings is known to block any candidate.
 
-## 3. Not levers, and why
+### 8.3 Not levers, and why
 
 - **In the build already, not future:**
-  - K, the findings-only kept store (M26), with 5b' (cross-file answers replayed on a full hit, part of the draft; not owed at the gate since K's Django warm 87 ms is inside NF 6.67% [changed: FIXES 29 Nov: was "owed at the gate"]);
+  - K, the findings-only kept store (M26), with 5b' (cross-file answers replayed on a full hit, part of the draft; not owed at the gate, since K's Django warm 87 ms is inside NF 6.67%);
   - variant C's table (M25);
   - the whole-call memo dropped (M27);
   - the per-worker budget (row 54);
-  - generic `Rows` in python's 26 helpers (languages sheet).
+  - generic `Rows` in one language's 26 helpers (languages sheet).
 - **Lost designs, not to be repeated** (10.4; perf-gains rows 15, 26, 27, 34, 46-48):
   - several files through one operator start;
   - exact keyed probes in the screen;
@@ -181,85 +288,44 @@ Notes are given only where the table needs a reason.
 - **Bugs and tools, not levers:** ryo-fmx3.1.14 (edit scenarios), ryo-ffn1 (the perf tool), ryo-fmx3.1.16.14
   (measurement features), and Tastemaker's own host-side 8 s in an edit rerun (.16.11; outside the Ryo bar).
 
-## 4. Measuring tools that already exist (facts)
+## 9. Dependency injection and measurement
 
-- Per crate: `price-root-split.py` with `PRICE_BY_CRATE=1` gives Callgrind instructions by new crate, old against new.
-  The STEP-COSTS ledger (operators' `Profile`, M46) splits CPU by operator.
-- Per kernel: main's operators `kernels`/`graphs` divan benches, restored by the operators work order, and python's
-  `fillers` bench. Ryoql's bench is an empty divan main, and nothing at the tip benches a kernel today.
+Measuring tools that already exist:
 
-## 5. Proposed sheet changes for each CROSSES-CONTRACT lever
+| Level | Tool |
+|---|---|
+| Per crate | `price-root-split.py` with `PRICE_BY_CRATE=1`: Callgrind instructions by new crate, old against new. |
+| Per operator | The injected instruments' clock and counts at each operator's points (profiling.md; replaces the STEP-COSTS ledger, M46). |
+| Per kernel | main's operators `kernels`/`graphs` divan benches, restored by the operators work order, and one language's `fillers` bench. Ryoql's bench is an empty divan main; nothing at the tip benches a kernel today. |
 
-**L7, frozen prepared set: add a call-level seam to execute's listing now.** Today's body is move-only:
-- `share` wraps the inputs.
-- `open` binds, merges and prepares screens per worker, exactly as build 139 and M8, M12 and M14 do.
+## 10. Decisions
 
-Row 13 then lands inside execute, alongside the private `Sync` work in operators and screen. The shape has no `Option`
-and no bare primitive, and copies nothing: `Shared` borrows what `ScanInputs` borrows. In application/execute/api.txt,
-replace line 61 and add two lines (USE CASES):
+| # | Decision | Outcome | State | Why |
+|---|---|---|---|---|
+| 1 | L7: a call-level seam on execute's listing | `ScanWorkers::Shared`, `share`, `open(&shared, share)` listed; move-only today; test `share_binds_nothing` (execute tests.tsv, seams group) holds now and after row 13 lands | Settled | the owner's "move, don't redesign" and PATTERN.md rule 3; lets row 13 land inside execute |
+| 2 | L24: interning straight into the run's dictionary | no change now; if ever done, only the comment contract at outbound/language/api.txt:7 changes, signatures keep their types | Made | the work is split by design (the fill is the language's, the dictionary symbols', the translation the store's); the store's `write_filled` already confines row 39's gain to one crate (L25) |
+| 3 | L28: a new relation | no change now; additive by design (one catalog item at domain/relations/api.txt:158, a generated `Fillers::<relation>` at outbound/language/api.txt:56, each language's fill, the rule text) | Made | one crate would need a second catalog, which one-definition-per-concept forbids |
+| 4 | L30: a new RyoQL operation | no change now; additive in operators only (section 5.4); plan's matches over `OperatorCall` keep a fallback arm (plan decision 6(a)), so a new variant forces no plan edit beyond lowering | Made | plan's lowering and ryoql's operation shapes are private |
 
-```
-pub type ryo_execute::inbound::use_cases::scan::interface::ScanWorkers::Shared<'p>: Sync  [new: LEVERS 29 Nov (levers.md L7): what one call's workers all read; at build 139 it holds the ScanInputs and nothing else (M8, M12, M14 unchanged); perf row 13 later fills it with the bound programs, the screens and the frozen words]
-pub fn ryo_execute::inbound::use_cases::scan::interface::ScanWorkers::share<'p>(&self, ryo_execute::ScanInputs<'p>) -> Self::Shared<'p>  [new: LEVERS 29 Nov (levers.md L7): called once per call by lint before it spreads the jobs; binds nothing at build 139]
-pub fn ryo_execute::inbound::use_cases::scan::interface::ScanWorkers::open<'s, 'p>(&self, &'s Self::Shared<'p>, ryo_table::WorkerShare) -> ryo_execute::ScanScratch<'s, Self::Store>  [changed: LEVERS 29 Nov (levers.md L7): was `open<'p>(&self, ryo_execute::ScanInputs<'p>, ryo_table::WorkerShare) -> ryo_execute::ScanScratch<'p, Self::Store>`; the worker still binds, merges and prepares its screens here, as build 139]
-```
+## 11. Open items and not checked
 
-The rest of the change:
-- **Lint's sheet:** its use case calls `share` once per call before `LintEnv::Spread`, and each job calls `open(&shared,
-  share)`. No lint line changes.
-- **Execute's tests (section 6):** add `share_binds_nothing` (count `intern` calls on a frozen `Programs`, as row 13's
-  missing seam test at execute/sheet.md:717). It holds now and must hold after row 13 lands.
-- **Its cost:** one method and one associated type, crossed once per call (form C territory, though it is static here).
-
-**L24, interning straight into the run's dictionary: no change now.** It stays a cross-crate change. Reason: the work is
-split by design. The fill is the language's, the dictionary is symbols', and the translation is the store's. The
-store's `write_filled` already confines the gain on record (row 39) to one crate (L25). If it is ever done, the only line
-that changes is the comment contract at outbound/language/api.txt:7. Signatures keep their types.
-
-**L28, a new relation: no change now.** It is additive by design: one catalog item at domain/relations/api.txt:158,
-generated `Fillers::<relation>` at outbound/language/api.txt:56, each language's fill, and the rule text. No existing
-line changes. Making it one crate would mean a second catalog, which one-definition-per-concept forbids.
-
-**L30, a new RyoQL operation: no change now.** It is additive in operators only. When an operation is added, its lines
-take this form:
-```
-pub enum ryo_operators::operator_catalog::types::OperatorCall::<Name>(ryo_operators::<Name>Arguments)  [new]
-pub struct ryo_operators::operator_catalog::types::<Name>Arguments { .. }  [new]
-```
-Plan's lowering and ryoql's operation shapes are private. Check before relying on this: plan's matches over
-`OperatorCall` keep a fallback arm (decision 6(a)), so a new variant does not force a plan edit beyond lowering.
-
-**L39, keeping each file's cross-file contribution: proposed lines only if the owner reopens K.** These are the smallest
-shape: a kept form of a packed block in the table, and a way for project to take it back. They are not proposed for the
-sheets now (section 6).
-
-```
-pub struct ryo_table::tables::types::KeptBlock(pub Box<[u8]>)  [new: a packed block in the store's own byte form, worker numbers inside]
-pub fn ryo_table::tables::interface::Tables::keep(&mut self, &Self::Packed) -> ryo_table::KeptBlock  [new]
-pub fn ryo_table::tables::interface::Tables::restore(&mut self, &ryo_table::KeptBlock, ryo_table::FileRenumbering<'_>, ryo_table::WordRenumbering<'_>) -> Self::Packed  [new: the two maps already on the listing, as `renumber` takes them]
-pub fn ryo_cross_file::Handover::restored(&mut self, ryo_relations::FileId, ryo_programs::CrossingOutput, S::Packed)  [new: an unchanged file's block, in place of re-running its per-file part]
-```
-
-Lint would write each `KeptBlock` into the file's `KeptScope.files` record, with no cache line, and keep the words the
-blocks name.
-
-## 6. Owner decision
+| Item | Owner | Why it is open |
+|---|---|---|
+| L39 against the one-edit bar | owner | see below |
+| L44, the join loss (CPU and peak half) | PM | not split: run `price-line-run.py <rev> <images> cg fastapi dagster`, then `price-root-split.py` with `PRICE_BY_CRATE=1` on the rebuilt tree; each part then gets its own row |
+| L45, `query run` on one large query | PM | not split by crate |
+| L10, a dynamic spawn in the scheduler | project, scheduler | added only if measured waves leave wall time on the table |
 
 **L39 against the one-edit bar.** The one-edit bars (Django 177 ms, pandas 177, fastapi 122, dagster 228) come from the
-old image's `retained.rs`. Cache sheet :257-259 and :611-612 (FACT 29 Nov) say that image "replayed every program per
-file with no file-local guard". It reused cross-file findings for unchanged files even when another file had changed,
-which is not correct for cross-file rules.
+old image's `retained.rs`. The cache sheet (:257-259, :611-612) says that image "replayed every program per file with no
+file-local guard": it reused cross-file findings for unchanged files even when another file had changed, which is not
+correct for cross-file rules. Options:
 
-The options:
-- (a) Keep the findings-only store (K, the owner's decision) and take K plus 5b' as the one-edit target: Django 475 ms
-  against build 139's 2,313 ms.
-- (b) Reopen K and keep carried blocks between runs (section 5's four lines). The store would grow again, by up to
-  about 49 MB on fastapi against K's 0.84 MB.
-- (c) Keep the bars and find another route through the cross-file phase.
+1. Keep K (the owner's decision) and take K plus 5b' as the one-edit target: Django 475 ms against build 139's 2,313 ms.
+2. Reopen K and keep carried blocks between runs (section 5.4's four lines); the store would grow again, by up to about
+   49 MB on fastapi against K's 0.84 MB.
+3. Keep the bars and find another route through the cross-file phase.
 
-**My pick: (a).** [changed: PROFILING 29 Nov: owner to decide; bar unchanged] The 177 ms figure was set by an incorrect replay. The store-size bar (no bigger than the old image's)
-and K are both owner decisions. And L36 (narrower crossings) and L11 (spreading) can cut the cross-file rerun inside one
-crate each without keeping rows.
-
-**Everything else needs no decision.** Section 5's L7 seam is a listing addition for the sheets' author. It is move-only
-and settled by the owner's "move, don't redesign" and rule 3 of PATTERN.md.
+Recommended: option 1. The 177 ms figure was set by an incorrect replay; the store-size bar (no bigger than the old
+image's) and K are both owner decisions; and L36 (narrower crossings) and L11 (spreading) can cut the cross-file rerun
+inside one crate each without keeping rows. The owner decides; the bar is unchanged until then.

@@ -66,3 +66,9 @@ Every page is a formal technical requirements document (TRD):
 7. Script-read structure still wins where it applies (READABLE.md "What scripts read"): keep the sheet template headings,
    the IMPORTS/CROSSED lines, quote lines, the summary decision list and state words, brief item numbers and labels; put
    the TRD structure inside and around them.
+
+
+## PROSE CHECK (owner, 30 Nov: "can you install vale.sh to enforce our docs?")
+Vale 3.28.1 is installed (`vale` on PATH). Rules in `C/.vale/styles/Ryo/`: NoHistory, NoDates, NoOpenChoice, NoExemption
+(errors), Plain and NoPastState (warnings). Run `python3 C/checks/prose.py` before finishing: it must print no line for your
+files. `python3 C/checks/prose.py --warnings` shows the warnings too; clear those where they are real.

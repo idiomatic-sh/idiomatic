@@ -1,55 +1,61 @@
 # Build domain/table
 
 BEAD: ryo-fmx3.1.13.23.5.4            WORKTREE: /workspaces/ryo-build/table
+BRANCH: claude/ryo-tree-table            PR BASE: the branch of the crate PR below this one in the stack (BUILD.md "Pull requests"); cut from `claude/ryo-tree`
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table      (package idiomatic-sh-ryo-table, library ryo_table)
+
+## 0. Beads
+
+| Bead | What it tracks | State |
+|---|---|---|
+| ryo-fmx3.1.13.23.5.4 | this build (the BEAD line above) | open |
+| ryo-fmx3.1.13.23.4.171.5 | the spec this build follows (spec.md section 0) | open |
+| none yet | a follow-up found while building (one per item in build-notes.md) | - |
+
+## 1. Inputs
 
 C = `$SHEETS` = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts. Your files: C/domain/table/{api.txt, moves.tsv,
 tests.tsv, sheet.md}. Paths in moves.tsv are in /workspaces/idiomatic-public-benchmark at the named revision, read with
 `git -C /workspaces/idiomatic-public-benchmark show "REV:PATH"`.
 
-## What you are building
+What you build: The table contract: the logical words every crate uses to read and write a table of cells, with no layout in any signature (no `cols`, `cells`, `Vec<Vec<..>>`). It has two contract concepts and no service: `tables/` (`Tables` with its handles `TableRead`, `ColumnRead`, `TableWrite`, `TableFill`, the cell and row words, `Shape`, `WordMap`) and `store_factory/` (`StoreFactory`, `WorkerShare`). outbound/store implements both; operators, execute and project are generic over `S: Tables` and are handed a `StoreFactory` through their `new`. Build 139's mechanisms move behind it unchanged: packed answer rows (`Answers`), the hand-over (`Packed`, `pack`, `renumber`), populations, and `write_retained`. The crate imports nothing and takes no instruments: its contract calls are measured at the store's points.
 
-The table contract: the logical words every crate uses to read and write a table of cells, with no layout in any signature
-(no `cols`, `cells`, `Vec<Vec<..>>`). It has two contract concepts and no service: `tables/` (`Tables` with its handles
-`TableRead`, `ColumnRead`, `TableWrite`, `TableFill`, the cell and row words, `Shape`, `WordMap`) and `store_factory/`
-(`StoreFactory`, `WorkerShare`). outbound/store implements both; operators, execute and project are generic over
-`S: Tables` and are handed a `StoreFactory` through their `new`. Build 139's mechanisms move behind it unchanged: packed answer
-rows (`Answers`), the hand-over (`Packed`, `pack`, `renumber`), populations, and `write_retained`. The crate imports nothing
-and takes no instruments: its contract calls are measured at the store's points.
+| File | What it gives you |
+|---|---|
+| spec.md | what the crate is: contract, requirements, behaviour, decisions |
+| api.txt | the exact public interface your built crate must equal |
+| moves.tsv | every file or range to move, from where, and how it changes |
+| tests.tsv | every test that must pass |
+| sheet.md | the evidence: build 139 and main quotes, the Files list (section 5t) |
+| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 
-## Success: the crate passes when every row holds
-
-| Criterion | Measure | Pass | Checked by | When |
-|---|---|---|---|---|
-| Compiles clean | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`; clippy `-D warnings` | exits 0, no warning | Builder | item 9 BUILDER |
-| Public interface equals api.txt | `cargo public-api` + `checks/listing-diff.py` | prints nothing (93 public lines) | Builder | item 9 BUILDER |
-| Every tests.tsv test passes | nextest + doctests with `fixtures` | the 24 rows of this crate pass, none ignored; the store's row runs in outbound/store, the Tastemaker row in pre-commit | Builder (stub-free), Integrator (all) | item 9 |
-| Checklist A-N all PASS | item 8 | every line PASS or n/a with its reason | Builder + Integrator | before done |
-| Findings identical to build 139 | 12 workloads of `build/ports/short-check.sh` | identical (BUILD.md step 4) | Integrator | from the first layer that builds an image |
-| G1 instructions: `ryo_table` and the program total | Callgrind exclusive Ir by crate, median of 3 passes | no crate of at least 1% of build 139's total (ryo_table judged on its own if it reaches 1%, else inside the total), and no total, more than **+0.2%** against build 139, on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | Integrator | item 9 INTEGRATOR |
-| G3 allocator calls | Callgrind allocator calls per bench | no workload more than build 139's count **+0.5%** (gate-nocopy.md:15; gate-outcome.md:62) | Integrator | item 9 INTEGRATOR |
-| G4 no test-only code in a release image | `nm --defined-only` over `tm`, `vec`, `vec_ts`, `vec_rust` | 0 symbols matching `Crossings`, `CountingStore`, `CountingAllocator` (gate-nocopy.md:16) | Integrator | item 9 INTEGRATOR |
-| Bar cell: dagster total CPU, one worker | gate-window.py / gate-compare.py | `median(new) <= median(b139) x (1 + NF)`; build 139 nf139 18.167 CPU-s, NF 0.75% (gate-outcome.md:171) | Integrator (bead .27) | gate |
-| Bar cell: fastapi total CPU, one worker | as above | nf139 1.990 CPU-s, NF 1.67% (gate-outcome.md:192) | Integrator (bead .27) | gate |
-| Bar cell: Django, pandas total CPU, one worker | as above | Django nf139 8.195 CPU-s, NF 1.30% (gate-outcome.md:178); pandas nf139 10.260 CPU-s, NF 1.85% (gate-outcome.md:185) | Integrator (bead .27) | gate |
-| Bar cell: peak, one worker (G2) | heap observer high water | fastapi nf139 240.0 MiB, dagster 419.3 MiB, Django 386.1, pandas 361.3, NF 0.00% (gate-outcome.md:173, :180, :187, :194) | Integrator (bead .27) | gate |
-| Bar-cell rule (every cell) | gate-outcome.md table | no cell worse than build 139 beyond that cell's measured noise floor, build 139 re-measured in the same window, medians of three passes, NF from nf139 (gate-outcome.md:40-56); an expected improvement that does not show is OWED (gate-outcome.md:57-60) | Integrator (bead .27) | gate |
-| Row 18 (answers) | peak and retained answer rows | peak no more than 1,510.0 MiB; retained answer rows no more than 58,324,039 bytes (perf-gains.tsv row 18; sheet.md section 7) | Integrator | gate |
-| Expected improvement: variant C table contract | G1 instructions | -0.068% fastapi, -0.294% dagster Ir against build 139; inside the CPU floors, so it shows in G1 only (gate-outcome.md:473; spike-c.md:35-36) | Integrator | gate |
-| Expected improvement: no column copies | dagster CPU cell and G3 | 119,471 `owned_column_into` calls and 2,007,200 copied cells on dagster go; not timed (gate-outcome.md:474) | Integrator | gate |
-| Per-step seams | n/a: no point in this crate, so no landing-gate line | - | - | - |
-
-Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 19.89, Django 8.89, pandas 10.93, tm one worker
-22.618, start-up 317.9 ms, peak 267.3 MiB on fastapi (gates.tsv:3; sheet.md section 8b).
-
-## Before you start
-
-- Read: api.txt (the interface you must produce, 93 public lines), sheet.md sections 5a-5c (the store's contract, reading,
-  writing), 5e (types), 5g (what stops being public), 5j (injection), 5t (Files), 6d-6e (the cases), 7 (perf), 8 (benchmarks),
-  BUILD.md step 3.
 - Your dependencies are the generated stubs (BUILD.md step 3). This crate imports no Ryo crate and no outside crate (std only).
   Dev-dependencies: idiomatic-sh-ryo-measure (stub path; `CountingAllocator`, no feature), divan =0.1.21 (build 139's
   workspace version).
+
+## 2. Success criteria
+
+| ID | Criterion | Pass | Command | Who |
+|---|---|---|---|---|
+| S1 | Compiles clean | exits 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`; clippy `-D warnings` | Builder (item 9 BUILDER) |
+| S2 | Public interface equals api.txt | prints nothing (93 public lines) | `cargo public-api` + `checks/listing-diff.py` | Builder (item 9 BUILDER) |
+| S3 | Every tests.tsv test passes | the 24 rows of this crate pass, none ignored; the store's row runs in outbound/store, the Tastemaker row in pre-commit | nextest + doctests with `fixtures` | Builder (stub-free), Integrator (all) (item 9) |
+| S4 | Checklist A-N all PASS | every line PASS or n/a with its reason | section 4 | Builder + Integrator (before done) |
+| S5 | Findings identical to build 139 | identical (BUILD.md step 4) | 12 workloads of `build/ports/short-check.sh` | Integrator (from the first layer that builds an image) |
+| S6 | G1 instructions: `ryo_table` and the program total | no crate of at least 1% of build 139's total (ryo_table judged on its own if it reaches 1%, else inside the total), and no total, more than **+0.2%** against build 139, on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | Callgrind exclusive Ir by crate, median of 3 passes | Integrator (item 9 INTEGRATOR) |
+| S7 | G3 allocator calls | no workload more than build 139's count **+0.5%** (gate-nocopy.md:15; gate-outcome.md:62) | Callgrind allocator calls per bench | Integrator (item 9 INTEGRATOR) |
+| S8 | G4 no test-only code in a release image | 0 symbols matching `Crossings`, `CountingStore`, `CountingAllocator` (gate-nocopy.md:16) | `nm --defined-only` over `tm`, `vec`, `vec_ts`, `vec_rust` | Integrator (item 9 INTEGRATOR) |
+| S9 | Bar cell: dagster total CPU, one worker | `median(new) <= median(b139) x (1 + NF)`; build 139 nf139 18.167 CPU-s, NF 0.75% (gate-outcome.md:171) | gate-window.py / gate-compare.py | Integrator (bead .27) (gate) |
+| S10 | Bar cell: fastapi total CPU, one worker | nf139 1.990 CPU-s, NF 1.67% (gate-outcome.md:192) | as above | Integrator (bead .27) (gate) |
+| S11 | Bar cell: Django, pandas total CPU, one worker | Django nf139 8.195 CPU-s, NF 1.30% (gate-outcome.md:178); pandas nf139 10.260 CPU-s, NF 1.85% (gate-outcome.md:185) | as above | Integrator (bead .27) (gate) |
+| S12 | Bar cell: peak, one worker (G2) | fastapi nf139 240.0 MiB, dagster 419.3 MiB, Django 386.1, pandas 361.3, NF 0.00% (gate-outcome.md:173, :180, :187, :194) | heap observer high water | Integrator (bead .27) (gate) |
+| S13 | Bar-cell rule (every cell) | no cell worse than build 139 beyond that cell's measured noise floor, build 139 re-measured in the same window, medians of three passes, NF from nf139 (gate-outcome.md:40-56); an expected improvement that does not show is OWED (gate-outcome.md:57-60) | gate-outcome.md table | Integrator (bead .27) (gate) |
+| S14 | Row 18 (answers) | peak no more than 1,510.0 MiB; retained answer rows no more than 58,324,039 bytes (perf-gains.tsv row 18; sheet.md section 7) | peak and retained answer rows | Integrator (gate) |
+| S15 | Expected improvement: variant C table contract | -0.068% fastapi, -0.294% dagster Ir against build 139; inside the CPU floors, so it shows in G1 only (gate-outcome.md:473; spike-c.md:35-36) | G1 instructions | Integrator (gate) |
+| S16 | Expected improvement: no column copies | 119,471 `owned_column_into` calls and 2,007,200 copied cells on dagster go; not timed (gate-outcome.md:474) | dagster CPU cell and G3 | Integrator (gate) |
+| S17 | Per-step seams | - | n/a: no point in this crate, so no landing-gate line | - |
+
+## 3. Steps
 
 1. CREATE THE CRATE
    Cargo.toml: package idiomatic-sh-ryo-table, lib ryo_table. `[dependencies]`: none. `[dev-dependencies]`:
@@ -150,7 +156,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    Must NOT be public: `Shape::column_number` and `TableError` (pub(crate)); `Tables::lend` and `TableRead::column_into`
    (removed); no `From<Position>` or `From<ColumnNumber>` for usize; no `RowIndex`, `FactColumn`, `ColumnsView`.
 
-4. DEPENDENCY INJECTION AND NO FLAGS
+4. WIRE ITS DEPENDENCIES (no flags)
    a) Constructors and factories:
 
    | Constructor / factory | What it is handed | Who calls it |
@@ -165,7 +171,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    column of a fill.
    b) This crate must NEVER build or reach for: a store, a pool, a layout (`Vec<Vec<..>>`), the scheduler, a clock, a global or
       static, another crate's service. The store is handed in as `StoreFactory`; per-worker state is made from it into the
-      worker's scratch (PATTERN.md section 7; check-di.py, no exemption).
+      worker's scratch (PATTERN.md section 7; check-di.py prints nothing).
    c) NO CONFIG FLAGS: no cargo feature except the test-only `fixtures`; no environment read; no mode or boolean argument; no
       cfg switch except `cfg(test)` and `cfg(feature = "fixtures")` module lines. Build 139 flags in this code: none (flags-audit.md
       F1-F17 name no table code; section 3 keeps `fixtures`: the `tables` and `store_factory` fixture adapters, no behaviour).
@@ -174,35 +180,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    d) Measuring: none here. The crate holds no code that runs per file, step, worker or request (contract concepts and two
       values), so it takes no `I: Instruments` and places no point. Every contract call is measured by its implementer at the
       store's `StorePoint`s. Deliberately no point at the per-cell, per-row and per-token calls listed under NOT MEASURED AT A
-      POINT below; they are measured out of process by crate. The item below is the form checks/profiling.py reads.
-
-   4. PROFILE (item 4 d)
-   TAKES INSTRUMENTS: none: it holds no code that runs (contract concepts, no `service.rs`); every point of the table contract
-         is placed by its implementer inside `ryo_store`, named by `StorePoint`.
-   POINTS: none (no point of its own; see TAKES INSTRUMENTS)
-   NOT MEASURED AT A POINT: each place below is per cell, per row or per token; measured out of process by crate
-      `Tables::read` (a reader is a pointer copy): per-cell
-      `TableRead::cell`: per-cell
-      `ColumnRead::at`: per-cell
-      `TableRead::kind`, `TableRead::rows`: per-cell
-      `TableRead::column` (the cursor): per-cell
-      `TableRead::matching`: per-row
-      `TableWrite::row`: per-row
-      `WordMap::own` (one file word): per-token
-   SWAPPABLE PARTS: the store as a whole (columnar, packed): already injected as `StoreFactory` at `new`; a second store is a
-         second `StoreFactory` at the edge
-   OWNS: none (the `Crossings` counters stay test-only)
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public values: `shape/from`, `shape/columns`,
-         `word_map/new`, `word_map/own`, each at N and 4N columns or words, printing ns-per-element, ns-per-element-4n,
-         growth-percent; the contract's calls (`tables/*`, `store_factory/worker`) are benched by the store's bench through `Stores`
-   LANDING GATE: none (no per-step point)
-   MAY IMPORT: nothing in [dependencies] (the crate takes no kit); dev only: idiomatic-sh-ryo-measure (`CountingAllocator`, no
-         feature), divan
-   DO NOT: time, count or trace anything outside the injected kit; import ryo_profile; build a kit or a tool inside the crate
-   DONE WHEN:
-   cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-   benchmark-collector profile crate:ryo_table --by-crate --observers all --out /tmp/ryo_table-profile   exits 0 and writes /tmp/ryo_table-profile/by-crate.json
-   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/table && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_table-profile --crate ryo_table   prints nothing
+      POINT below; they are measured out of process by crate. Item 6 PROFILE is the form checks/profiling.py reads.
 
 5. WRITE THE TESTS (tests.tsv, 26 rows)
    carried 0, restated 5, new 21. 24 rows live in this crate; one is run by outbound/store, one by Tastemaker. The store's
@@ -224,7 +202,34 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | the port's adapter passes the cases | `store contract: every case of fixtures/contract.rs over ryo_store::Stores` | crates/ryo/crates/outbound/idiomatic-sh-ryo-store/tests/ (the store's builder) |
    | the store is injected at `new` | `tastemaker: store-injected-at-new` | Tastemaker (pre-commit) |
 
-6. HOLD THE PERFORMANCE
+6. PROFILE
+   TAKES INSTRUMENTS: none: it holds no code that runs (contract concepts, no `service.rs`); every point of the table contract
+         is placed by its implementer inside `ryo_store`, named by `StorePoint`.
+   POINTS: none (no point of its own; see TAKES INSTRUMENTS)
+   NOT MEASURED AT A POINT: each place below is per cell, per row or per token; measured out of process by crate
+      `Tables::read` (a reader is a pointer copy): per-cell
+      `TableRead::cell`: per-cell
+      `ColumnRead::at`: per-cell
+      `TableRead::kind`, `TableRead::rows`: per-cell
+      `TableRead::column` (the cursor): per-cell
+      `TableRead::matching`: per-row
+      `TableWrite::row`: per-row
+      `WordMap::own` (one file word): per-token
+   SWAPPABLE PARTS: the store as a whole (columnar, packed): already injected as `StoreFactory` at `new`; a second store is a
+         second `StoreFactory` at the edge
+   OWNS: none (the `Crossings` counters stay test-only)
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public values: `shape/from`, `shape/columns`,
+         `word_map/new`, `word_map/own`, each at N and 4N columns or words, printing ns-per-element, ns-per-element-4n,
+         growth-percent; the contract's calls (`tables/*`, `store_factory/worker`) are benched by the store's bench through `Stores`
+   LANDING GATE: none (no per-step point)
+   MAY IMPORT: nothing in [dependencies] (the crate takes no kit); dev only: idiomatic-sh-ryo-measure (`CountingAllocator`, no
+         feature), divan
+   DONE WHEN:
+   cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_table --by-crate --observers all --out /tmp/ryo_table-profile   exits 0 and writes /tmp/ryo_table-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/table && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_table-profile --crate ryo_table   prints nothing
+
+7. HOLD THE PERFORMANCE
    No code of this crate carries a gain; the listing is what these rows depend on (sheet.md section 7; perf-gains.tsv):
 
    | Perf gain it carries (row, what it is) | Where it lives in this crate | What in the interface it depends on |
@@ -257,7 +262,8 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | bar cells, row 18, expected improvements | gate-window.py and gate-compare.py (gate-outcome.md:76-79) | Integrator (bead .27) |
    | allocations per set | `cargo nextest run --features fixtures` (tests/allocations.rs and the NOCOPY cases) | Builder (stub-free), Integrator |
 
-6b. THE BENCHMARKS THAT PROVE IT
+   The benchmarks that prove it:
+
 
    | Benchmark | What it proves for this crate | Command | Pass | Who |
    |---|---|---|---|---|
@@ -273,19 +279,23 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | python `fillers` | column fills; the type names change, the measure does not | languages' brief | as that brief | Integrator |
    | linter parity benches | findings unchanged (covered by short-check.sh and the gate) | the gate (BUILD.md step 5) | parity scores unchanged | Integrator (bead .27) |
 
-7. TASTEMAKER ENTRIES
-   - `crate-table` (`idiomatic.arch/crate`, tm-entries.md:25)
-   - `domain-table` (`idiomatic.arch/domain`, `contracts = ["tables", "store_factory"]`, tm-entries.md:26)
-   - `idiomatic.arch/internal-package-allowlist` for table, `allowed-packages = []` (tm-entries.md:27)
-   - workspace rule `no-default-trait-methods` (includes table, tm-entries.md:297)
-   - workspace rule `static-domain-interfaces` (`dyn`-allowed `ryo_table::TableFill`, tm-entries.md:328)
-   - `test-only-features` lists `idiomatic-sh-ryo-table/fixtures` (tm-entries.md:391)
-   - `no-cell-copies` excludes this crate (tm-entries.md:390)
+8. TASTEMAKER
 
-8. CHECKLIST: verify every line before you say done
+   | Entry | What it holds |
+   |---|---|
+   | `crate-table` | the crate entry (`idiomatic.arch/crate`, tm-entries.md:25) |
+   | `domain-table` | the domain spec placement, `contracts = ["tables", "store_factory"]` (`idiomatic.arch/domain`, tm-entries.md:26) |
+   | `idiomatic.arch/internal-package-allowlist` | for table, `allowed-packages = []` (tm-entries.md:27) |
+   | `no-default-trait-methods` | workspace rule; includes table (tm-entries.md:297) |
+   | `static-domain-interfaces` | workspace rule; `dyn` allowed only for `ryo_table::TableFill` (tm-entries.md:328) |
+   | `test-only-features` | lists `idiomatic-sh-ryo-table/fixtures` (tm-entries.md:391) |
+   | `no-cell-copies` | excludes this crate (tm-entries.md:390) |
+
+## 4. Checklist
+
    C = the contracts folder; scripts run from C. Reasons and verifications from recheck/domain-table.md.
 
-   | # | Check | How you verify it for this crate | Who |
+   | Line | This crate's pass condition | How to verify | Who |
    |---|---|---|---|
    | A1 | api.txt sections | USE CASES, PORTS, FACTORIES, NO LONGER PUBLIC in order | Builder |
    | A2 | one trait per concept named for its directory | `Tables` in `tables/`, `StoreFactory` in `store_factory/` | Builder |
@@ -343,7 +353,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | M3 | repository-wide answers reachable | `Packed` and `population` | Builder |
    | M4 | an earlier phase could be added | no method assumes the per-file phase | Builder |
    | M5 | nothing semantic folded | api.txt | Builder |
-   | N1 | wall time | `P1-wall` in the crate's profile (item 4 PROFILE) | Integrator |
+   | N1 | wall time | `P1-wall` in the crate's profile (item 6 PROFILE) | Integrator |
    | N2 | CPU time | `P2-cpu` | Integrator |
    | N3 | phase clocks | n/a: no phase clock | - |
    | N4 | start-up | n/a: not a start-up owner | - |
@@ -386,7 +396,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | N48 | run counters | n/a: OWNS none, reads no run counter | - |
    | N49 | the kit in every service | n/a: no constructor | - |
    | N50 | typed points | n/a: POINTS none; no `PointName(` on the listing | - |
-   | N51 | no point per cell/row/element/token | item 4 PROFILE NOT MEASURED AT A POINT, one line each | Builder |
+   | N51 | no point per cell/row/element/token | item 6 PROFILE NOT MEASURED AT A POINT, one line each | Builder |
    | N52 | swappable parts injected | the store as `StoreFactory` (profiling-beads/1-table.md) | Builder |
    | N53 | only edges pick tools | no allocator counter of its own; ryo_measure's `CountingAllocator` as a dev-dependency | Builder |
    | N54 | zero cost off | composes nothing; G1, G4 the gate's | Integrator |
@@ -396,7 +406,9 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | N58 | no withdrawn profiling design | profiling.py static | Builder |
    | N59 | appears in every per-crate measure | `profiling.py outputs /tmp/ryo_table-profile --crate ryo_table` prints nothing | Integrator |
 
-9. DONE WHEN (C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts):
+## 5. Done when
+
+9. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-table --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-table -sss > /tmp/ryo_table.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_table /tmp/ryo_table.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
@@ -418,19 +430,27 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
       benchmark-collector profile crate:ryo_table --by-crate --observers all --out /tmp/ryo_table-profile   exits 0 and writes /tmp/ryo_table-profile/by-crate.json
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/table && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_table-profile --crate ryo_table   prints nothing
 
-10. DO NOT
-   - Add a public item or a method not on api.txt.
-   - Give an interface method a default body.
-   - Carry `From<Position>` or `From<ColumnNumber>` for usize (not on api.txt).
-   - Copy a column out of the store anywhere, the keyed antijoin included: no owned cell list outside the fill.
-   - Make any trait `dyn`-callable beyond `TableFill`.
-   - Put a pool, a layout or `Vec<Vec<..>>` in this crate.
-   - Enable `fixtures` outside `[dev-dependencies]`; add any other feature, an environment read or a mode argument.
-   - Time, count or trace anything; import ryo_profile; build a kit or a tool inside the crate.
-   - Remove a contract.
-   - Touch any file outside this crate's folder, the files moves.tsv names and build-notes.md; never edit a contracts page.
+## 6. If the work order is wrong
 
-Decided (DECISIONS.md 1.1, 1.2): logical words only, no layout in the interface; table is its own crate in domain. Pick 6:
-`Tables::write_filled(&mut self, &Self::Prepared, RowCount, &WordMap) -> Self::Writer` and the value `WordMap` (`new`, `own`):
-the store translates a lent Symbol column through the file's map, as build 139's `fact_view` does. `Tables::renumber` takes
-`FileRenumbering<'_>` and `WordRenumbering<'_>`.
+1. Stop on that item only.
+2. Write the exact fix (file, line, replacement text) in `build-notes.md` beside this brief.
+3. Carry on with the rest. The PM folds the fix into the contracts; never edit them yourself.
+
+## 7. Do not
+
+10. DO NOT:
+
+| Rule |
+|---|
+| Add a public item or a method not on api.txt. |
+| Give an interface method a default body. |
+| Carry `From<Position>` or `From<ColumnNumber>` for usize (not on api.txt). |
+| Copy a column out of the store anywhere, the keyed antijoin included: no owned cell list outside the fill. |
+| Make any trait `dyn`-callable beyond `TableFill`. |
+| Put a pool, a layout or `Vec<Vec<..>>` in this crate. |
+| Enable `fixtures` outside `[dev-dependencies]`; add any other feature, an environment read or a mode argument. |
+| Time, count or trace anything; import ryo_profile; build a kit or a tool inside the crate. |
+| Remove a contract. |
+| Touch any file outside this crate's folder, the files moves.tsv names and build-notes.md; never edit a contracts page. |
+
+Decisions this build follows (DECISIONS.md 1.1, 1.2): logical words only, no layout in the interface; table is its own crate in domain. Pick 6: `Tables::write_filled(&mut self, &Self::Prepared, RowCount, &WordMap) -> Self::Writer` and the value `WordMap` (`new`, `own`): the store translates a lent Symbol column through the file's map, as build 139's `fact_view` does. `Tables::renumber` takes `FileRenumbering<'_>` and `WordRenumbering<'_>`.
