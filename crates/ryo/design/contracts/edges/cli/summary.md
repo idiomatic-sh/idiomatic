@@ -16,6 +16,8 @@ as the released version did.
 
 **How it is measured.** It holds no point of its own: it composes the measuring kit and hands a clone to every service's `new`: `InstrumentsOff` (every tool off) in the product and gate images [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was the gate kit, every tool off but build 139's run counters]; with the opt-in feature `profile` (off by default), the `ryo-profile` binary runs the command on the real tools of `ryo_profile` and prints their METER rows [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]. It is measured out of process by crate and by its bench. [new: PROFILING 29 Nov] [changed: SIMPLER 29 Nov: owner "simplify it"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
 
+**No timings flag.** [changed: NO-TIMINGS-FLAG 30 Nov: owner "i dont want flags. i want different adapters"] The `ryo` binary has no `--timings`: it passes `InstrumentsOff` and prints no timings, and reads no clock (the old timing views, their `Instant` reads and `tracing` spans are gone, with their 14 tests). Timing a run is the second binary, `ryo-profile`: it passes the measuring adapter chosen once at its edge (every tool, or the one `--tool <name>` names, such as `--tool clock`) and prints that adapter's lines after the run. The progress line's subscriber, which the timings code used to install, is installed by the private `output::progress::install`. The crate is inside the `no-local-timing` rule again.
+
 ## The public API
 
 Everything another crate can use. Simplified from `api.txt`, which is the exact form a builder must match.
@@ -50,7 +52,7 @@ pub fn linked() -> Languages;
 pub fn store_directory() -> CacheDirectory;
 ```
 
-Private now: 99 lines of api.txt (each with its reason under NO LONGER PUBLIC), among them those this page showed: `Edge`, `Encoded`, `Format`, `FormatSwitch::format`, `Next`, `Outcome`, `Outcome::code`, `ProgressLine`, `Remedy`, `Remedy::next`, `RemedyText`, `RunArguments`, `Timings`, `TimingsGuard`, `TimingsTree::print`, `edge`, `edge_at`, `fail`, `install`, `layer`, `outcome`, `present`, `progress`, `query`, `quiet`, `timings`, `written`. The operator and relation commands are gone (describe dropped).
+Private now: 99 lines of api.txt (each with its reason under NO LONGER PUBLIC), among them those this page showed: `Edge`, `Encoded`, `Format`, `FormatSwitch::format`, `Next`, `Outcome`, `Outcome::code`, `ProgressLine`, `Remedy`, `Remedy::next`, `RemedyText`, `RunArguments`, `Timings`, `TimingsGuard`, `TimingsTree::print`, `edge`, `edge_at`, `fail`, `install`, `layer`, `outcome`, `present`, `progress`, `query`, `quiet`, `timings`, `written`. The operator and relation commands are gone (describe dropped). [changed: NO-TIMINGS-FLAG 30 Nov: owner "i dont want flags. i want different adapters"]: now 98 private lines; `Timings`, `TimingsGuard`, `TimingsTree::print`, `timings` and the timing `install` are removed, not private (no `--timings`); `install` is now `output::progress::install`.
 
 No crate may import this one, so these items exist only for its own binary and its own tests. Their shape is written
 by the shared Tastemaker spec for command lines, which Tastemaker's and Asymptote's command lines also follow.

@@ -14,8 +14,8 @@ validate's `ValidateUseCaseImpl`, built in each command's `composition.rs`, with
 always linked) and no SDK dependency. Its public surface is the edge's entry: `resources`, `resources::command()` and
 `resources::run(RootPath, WorkerCount, I)`, plus two `fixtures`-gated test-support functions the replay suite calls. The
 `ryo` binary's `main` passes `InstrumentsOff::new()` to `resources::run`; a second binary, `ryo-profile`, passes
-`ryo_profile::outbound::instruments::factory::on()` or the one adapter `--tool <name>` names, and prints its `lines()`. The command line
-also rewrites the workspace-level files of `crates/ryo` that moves.tsv names.
+`ryo_profile::outbound::instruments::factory::on()` or the one adapter `--tool <name>` names, and prints its `lines()`. The `ryo`
+binary has no `--timings` and prints no timings: timing a run is `ryo-profile` (flags-audit.md F10). The command line also rewrites the workspace-level files of `crates/ryo` that moves.tsv names.
 
 ## Success: the crate passes when every row holds
 
@@ -23,7 +23,7 @@ also rewrites the workspace-level files of `crates/ryo` that moves.tsv names.
 |---|---|---|---|---|
 | Compiles clean | `cargo check --all-targets --all-features` with `-Dwarnings` | exit 0, 0 warnings | Builder (stubs), Integrator | bead .24; bead .26 |
 | Public interface equals api.txt | `listing-diff.py ryo_cli` with `--features fixtures` | prints nothing (5 public lines: 3 USE CASES, 0 PORTS, 2 FACTORIES under `fixtures`) | Builder | bead .24 |
-| Every tests.tsv test passes | `cargo test -p idiomatic-sh-ryo --all-features --lib --bins --tests` | 128 passed by name (154 rows less 14 dropped, 6 smoke rows that run at release, 6 distribution rows kept in place), 0 failed, 0 ignored | Builder (stub-free), Integrator | bead .24; bead .26 |
+| Every tests.tsv test passes | `cargo test -p idiomatic-sh-ryo --all-features --lib --bins --tests` | 114 passed by name (154 rows less 28 dropped, 6 smoke rows that run at release, 6 distribution rows kept in place), 0 failed, 0 ignored | Builder (stub-free), Integrator | bead .24; bead .26 |
 | Checklist A-N | item 8 | every line PASS or `n/a` with its reason | Builder and Integrator | bead .24; bead .26 |
 | Findings identical to build 139 | the 45 frozen `query run` answers | byte-identical (`command_test/frozen/index.txt` and the answers) | Builder (index), Integrator (answers) | bead .24; bead .26 |
 | G1 instructions, this crate | `PRICE_BY_CRATE=1 price-root-split.py`, CRATE ryo_cli | +0.2% or less on fastapi, dagster, hono, ripgrep (gate-nocopy.md:13) | Integrator | bead .26 |
@@ -51,9 +51,9 @@ TypeScript and Rust were first measured by nf139:
 
 ## Before you start
 
-- Read: `api.txt` (5 public lines; 156 under NO LONGER PUBLIC, each `pub(crate)` or dropped), `sheet.md` sections 5t
+- Read: `api.txt` (5 public lines; 157 under NO LONGER PUBLIC: 98 `pub(crate)`, 59 dropped or removed), `sheet.md` sections 5t
   (Files), 5r (the `query run` and `query validate` compositions, field by field; it holds over 5, 5t, 5j, 6, 7), 7, 8,
-  RECONCILE and PROFILING 29 Nov; flags-audit.md F8, F9, F10, F17; `BUILD.md` step 3.
+  RECONCILE and PROFILING 29 Nov, and the NO-TIMINGS-FLAG 30 Nov paragraph at its top; flags-audit.md F8, F9, F10 (as settled 30 Nov), F17; `BUILD.md` step 3.
 - Your dependencies are the generated stubs (BUILD.md step 3):
   `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`, then
   `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`. The crate is its own workspace root, each Ryo
@@ -62,8 +62,8 @@ TypeScript and Rust were first measured by nf139:
   ryoql, plan, operators, screen, execute, project (package `idiomatic-sh-ryo-cross_file`), relations, table, tree, measure;
   profile (`idiomatic-sh-ryo-profile`, named only by the `ryo-profile` binary); css, go, html, json, markdown, python, rust,
   toml, typescript.
-- Outside crates, the tip's unchanged: anstream, clap, indicatif, serde, serde_json, tracing, tracing-chrome,
-  tracing-subscriber, thiserror; tikv-jemallocator under its target cfg. Dev: idiomatic-sh-ryo-sdk (replay suite only), divan.
+- Outside crates, the tip's unchanged: anstream, clap, indicatif, serde, serde_json, tracing,
+  tracing-subscriber (the progress line), thiserror; not tracing-chrome (only `--timings` used it); tikv-jemallocator under its target cfg. Dev: idiomatic-sh-ryo-sdk (replay suite only), divan.
 
 1. CREATE THE CRATE
 
@@ -89,16 +89,17 @@ TypeScript and Rust were first measured by nf139:
    src/resources/query/run/         command.rs composition.rs schemas.rs command_test.rs schemas_test.rs command_test/frozen/** (the 45 answers and index.txt)
    src/resources/query/validate/    command.rs composition.rs schemas.rs command_test.rs schemas_test.rs
    src/outcome.rs (Outcome, ExitStatus) + outcome_test.rs   src/outcome/remedy.rs (Next, RemedyText, Remedy) + remedy_test.rs
-   src/output.rs + output_test.rs   src/output/{dry_run,pager,progress,schemas}.rs and their _test.rs (the private Render adapters, F9)
-   src/timings.rs + timings_test.rs src/timings/phases.rs + phases_test.rs (the private TimingsView adapters, F10)
+   src/output.rs + output_test.rs   src/output/{dry_run,pager,progress,schemas}.rs and their _test.rs (the private Render adapters, F9;
+                                    progress.rs also holds the private install of the progress line's subscriber)
+   no src/timings.rs, no src/timings/: the `ryo` binary has no `--timings` (F10)
    tests/command_line.rs tests/command_tree.rs tests/command_tree/surface.txt tests/readme.rs tests/smoke.rs tests/profile.rs
    tests/replay/*.rs  tests/fixtures/{empty,manifest,manifests,replay,sample}/**
    benches/performance.rs
    ```
 
-2. MOVE THE CODE (moves.tsv, 276 rows)
+2. MOVE THE CODE (moves.tsv, 277 rows)
 
-   Counts by kind: path-only 116, signature 26, rewritten 23, restored-main 2, new 3, left-behind 106 = 276. All from
+   Counts by kind: path-only 113, signature 26, rewritten 23, restored-main 2, new 3, left-behind 110 = 277. All from
    2a207464c `crates/ryo/cli/` unless marked; destination under the crate folder unless it starts `crates/ryo/`.
 
    | Destination concept | Source -> destination | Kind | What changes |
@@ -107,20 +108,20 @@ TypeScript and Rust were first measured by nf139:
    | binaries (3) | src/main.rs (rewritten: the jemalloc statics stay, row 37); new src/main.rs (passes `InstrumentsOff::new()`, names no ryo_profile item); new src/bin/ryo_profile/entry.rs | rewritten 1, new 2 | the two binaries, no cfg |
    | src/ top level (6) | lib.rs, edge.rs, cases.rs, resources.rs, languages_test.rs (signature); languages.rs (rewritten: generated `linked()`, replacing `linked`, `linked_connections`, `linked_sdk`, `skipped`) | signature, rewritten | types to their owners (`RootPath`, `WorkerCount`, `CacheDirectory`); SURFACE: 3 public lines plus 2 `fixtures` ones |
    | outcome (4) | outcome.rs, outcome/remedy.rs, remedy_test.rs (signature); outcome_test.rs (path-only) | signature 3, path-only 1 | `Outcome::code -> ExitStatus`; `Next::{Fix, Run}(RemedyText)`; one catch-all arm for `#[non_exhaustive]` `LintError` (decision 21.6) |
-   | output (21) | output.rs (rewritten); output/dry_run.rs, progress.rs, progress_test.rs (signature); dry_run_test.rs, pager.rs, pager_test.rs, output_test.rs (path-only); output/schemas.rs (rewritten); 2a207464c core/src/outbound/row_sink{.rs, interface, types, errors, factory, adapters.rs, adapters/collect.rs, collect/adapter.rs, collect/connection.rs} -> schemas.rs (rewritten); row_sink collect/adapter_test.rs, fixtures/fake_test.rs -> schemas_test.rs (rewritten); schemas_test.rs (signature) | rewritten 13, signature 4, path-only 4 | `DryRun { Planned, Performed }`; `ProgressLine { Drawn, Silent }` from `layer<S>(Format)`, no `QUIET` static (F8); the four `Format` matches become one private `Render` picked at composition (F9); `RowsSchema` writes lint's `RunReport` straight to the writer; core's `RowSinkPort` becomes private code here; its 4 tests restated |
-   | timings (4) | timings.rs (signature); timings/phases.rs, phases_test.rs, timings_test.rs (path-only) | signature 1, path-only 3 | `install_with_events(.., &'static [EventName])`; `Timings` enum and `TimingsGuard` become one private `TimingsView` picked from `--timings` (`NoTimings`, `TreeTimings`, `ChromeTrace`, `PhaseTable`), no `phase-diagnostic` cfg (F10) |
+   | output (22) | output.rs (rewritten); output/dry_run.rs, progress.rs, progress_test.rs (signature); timings.rs lines 92-99 -> progress.rs (signature: build 139's `Timings::Off` branch becomes the private `output::progress::install(&dyn Render)`, the progress layer on `Drawn`, nothing on `Silent`, no clock); dry_run_test.rs, pager.rs, pager_test.rs, output_test.rs (path-only); output/schemas.rs (rewritten); 2a207464c core/src/outbound/row_sink{.rs, interface, types, errors, factory, adapters.rs, adapters/collect.rs, collect/adapter.rs, collect/connection.rs} -> schemas.rs (rewritten); row_sink collect/adapter_test.rs, fixtures/fake_test.rs -> schemas_test.rs (rewritten); schemas_test.rs (signature) | rewritten 13, signature 5, path-only 4 | `DryRun { Planned, Performed }`; `ProgressLine { Drawn, Silent }` from `layer<S>(Format)`, no `QUIET` static (F8); the four `Format` matches become one private `Render` picked at composition (F9); `RowsSchema` writes lint's `RunReport` straight to the writer; core's `RowSinkPort` becomes private code here; its 4 tests restated |
    | resources/query (59) | query.rs, run.rs, validate.rs (path-only); query/run/** (46 path-only: command_test and the frozen answers), run/composition.rs (f4ae3bd802, restored-main: main's shape on the new crates), run/command.rs (rewritten), 3 signature; query/validate/composition.rs (rewritten), 4 signature | path-only 49, restored-main 1, rewritten 2, signature 7 | `query run` composes as item 4 a; `query validate` composes `ValidateUseCaseImpl::new(ValidatePorts { .. })`; the texts checked through schemas before anything is built |
-   | tests (54) | command_line.rs, command_tree.rs, readme.rs (path-only); command_tree/surface.txt (signature: loses the four commands); smoke.rs (f4ae3bd802, restored-main); replay/*.rs (14 path-only; governing, languages, manifests, sdk signature; main.rs, snapshot.rs rewritten); fixtures/** (27 path-only; replay/base.rs signature; replay/fetch.rs rewritten) | path-only 44, signature 6, rewritten 3, restored-main 1 | replay suite over `linked()` in place of `linked_sdk()`; `sdk.rs` loses the SDK catalog walk |
+   | tests (54) | command_line.rs, command_tree.rs, readme.rs (path-only); command_tree/surface.txt (signature: loses the four commands and every `--timings` line); smoke.rs (f4ae3bd802, restored-main); replay/*.rs (14 path-only; governing, languages, manifests, sdk signature; main.rs, snapshot.rs rewritten); fixtures/** (27 path-only; replay/base.rs signature; replay/fetch.rs rewritten) | path-only 44, signature 6, rewritten 3, restored-main 1 | replay suite over `linked()` in place of `linked_sdk()`; `sdk.rs` loses the SDK catalog walk |
    | benches (1) | new -> benches/performance.rs | new | one divan bench per command through the `ryo` binary (`env!("CARGO_BIN_EXE_ryo")`), at N and 4N, run by the Asymptote template `performance/{crate}` |
    | workspace files of crates/ryo (14) | crates/ryo/{.cargo/mutants.toml, .config/nextest.toml, README.md, clippy.toml, deny.toml, docs/README.md, tastemaker/package.toml, tastemaker/templates/<6>/**} (path-only, same place: nothing to do); crates/ryo/scripts/routes-rerecord.sh (rewritten) | path-only 13, rewritten 1 | `scripts/routes-rerecord.sh`: its `languages/<language>/` paths become `crates/languages/idiomatic-sh-ryo-<language>/` (yours). The workspace `Cargo.toml`, `Cargo.lock`, `release-plz.toml`, `tastemaker.toml` and `tastemaker.lock` are not this crate's: their rows are in BUILD.md (steps 1 and 4, beads .1 and .26), and you do not touch them |
 
    (Per-group kind totals sum to the tsv's; check with `awk -F'\t' 'NR>2{print $5}' C/edges/cli/moves.tsv | sort | uniq -c`.)
 
-   LEFT BEHIND (106 rows):
+   LEFT BEHIND (110 rows):
    | Source | Why |
    |---|---|
    | src/resources/{operator,relation}.rs and ** (26 rows) | dropped: "crate? delete both." |
    | src/resources/query/run/rendering.rs | lint's `rows` answers the table (decision 2) |
+   | src/timings.rs (all but lines 92-99), src/timings/phases.rs, phases_test.rs, timings_test.rs (4 rows) | owner, 30 Nov: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines it prints |
    | benches/performance/** (20 files: main.rs, measure.rs, operator, query, relation) | the never-run `commands` bench (main deleted it, cli spec 0.13.0); item 1's `performance` bench replaces it |
    | tests/call_count.rs, tests/fixtures/feature_contracts/** (44), the replay rule fixture, replay/counting.rs (main's) | main's tests not carried; scenarios.rs and the replay rule go to benchmarks (they read a Tastemaker rule) |
    | crates/ryo/distribution/** test files (smoke, target, proof, registries) | kept where they are (decision 7) |
@@ -134,10 +135,10 @@ TypeScript and Rust were first measured by nf139:
    | PORTS | 0 | none |
    | FACTORIES (under `fixtures`) | 2 | `ryo_cli::linked() -> ryo_language::Languages`; `resources::store_directory() -> ryo_cache::CacheDirectory` |
 
-   Must NOT be public (156 lines under NO LONGER PUBLIC, each `pub(crate)` or dropped): `Edge`, `edge_at`, every
+   Must NOT be public (157 lines under NO LONGER PUBLIC: 98 `pub(crate)`, 59 dropped or removed): `Edge`, `edge_at`, every
    `QueryCommand`, `*Arguments`, `command::run`, `Outcome`, `ExitStatus`, `Next`, `Remedy` and its impls, `RemedyText`,
-   `Format` (now private renders), `DryRun`, `ProgressLine`, `Timings*` (now private views), `EventName`, the marker types
-   `Cli*`, and every `operator`/`relation` item (dropped).
+   `Format` (now private renders), `DryRun`, `ProgressLine`, `output::progress::install`, the marker types `Cli*`.
+   Not built at all: every `ryo_cli::timings` item and `EventName` (removed: no `--timings`), every `operator`/`relation` item (dropped).
 
 4. DEPENDENCY INJECTION AND NO FLAGS
 
@@ -151,7 +152,9 @@ TypeScript and Rust were first measured by nf139:
 
    b) What the command line must never build or reach for: the SDK (dev-dependency only); a second language list; a
    global or static (`QUIET` goes, F8); query run's table shape (lint's `rows` answers it); a session, cache or hash of its
-   own; `ryo_profile` outside `src/bin/ryo_profile/entry.rs`. Only `composition.rs` files name a factory.
+   own; `ryo_profile` outside `src/bin/ryo_profile/entry.rs`; a clock read (`std::time::Instant`, `SystemTime`, `cpu_time`) or a
+   `tracing` span of its own anywhere in the crate, both binaries included (`no-local-timing` holds it). Only `composition.rs`
+   files name a factory.
 
    c) No config flags: no cargo feature but `fixtures`, no environment read for behaviour, no mode argument matched in
    many places, no cfg switch. Build 139's flags here and what replaced them (flags-audit.md):
@@ -159,11 +162,11 @@ TypeScript and Rust were first measured by nf139:
    |---|---|
    | F8 `static QUIET: AtomicBool` (progress.rs:16, set by output.rs:256) | `layer<S>(Format)` and `planned(Format, ..)` take the choice; `Silent` for quiet or a non-terminal stderr |
    | F9 `Format { Json, Markdown, Quiet, Terminal }` matched at five sites | one private `Render` (`TerminalRender`, `JsonRender`, `MarkdownRender`, `QuietRender`) picked in `resources.rs`'s composition; every command takes `&dyn Render` |
-   | F10 `Timings { Off, Tree, Chrome, Phases }`, `TimingsGuard`, `phase-diagnostic` feature and cfgs | one private `TimingsView` (`NoTimings`, `TreeTimings`, `ChromeTrace`, `PhaseTable`, always compiled; off Linux `PhaseTable::install` answers an error the command prints) picked from `--timings` |
+   | F10 `--timings` (`Timings { Off, Tree, Chrome, Phases }`, `TimingsGuard`, `phase-diagnostic` feature and cfgs) | nothing in `ryo`: no `--timings`, it passes `InstrumentsOff` and prints no timings; timing a run is `ryo-profile` passing a `ryo_profile` adapter chosen once at its edge (`tree` -> `--tool clock`, `chrome` -> `--tool trace`, `phases` -> `--tool run_counters`), whose `lines()` its output prints, with no clock read of its own |
    | F17 nine per-language cargo features | the `ryo` composition passes all nine languages' `linked(..)` connections; a per-registry build is its own binary later |
    | the `profile` feature and `--profile` flag | the second binary `ryo-profile` (no feature) |
    Swappable parts it takes instead: the `Instruments` adapter (`InstrumentsOff` in `ryo`, `InstrumentsOnAdapter` or one tool in
-   `ryo-profile`), the render, the timing view, the global allocator (jemalloc, row 37).
+   `ryo-profile`), the render, the global allocator (jemalloc, row 37).
 
    d) Measuring
 
@@ -173,7 +176,7 @@ TypeScript and Rust were first measured by nf139:
       POINTS: none (no point of its own); its two commands are measured at the SDK's and the engine crates' points in the `*_metered` images and in `ryo-profile`, and out of process by crate
       NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
          one cell rendered: none: per-cell
-      SWAPPABLE PARTS: the adapter the command line composes -> `ryo_measure::Instruments` (`InstrumentsOff` in `ryo`; `InstrumentsOnAdapter` or the `--tool` adapter in `ryo-profile`); `--timings` -> the private `TimingsView` (the user's own timing view, an edge, outside `no-local-timing`); `--format` -> the private `Render`; the global allocator -> the binary picks it, jemalloc (perf row 37)
+      SWAPPABLE PARTS: the adapter the command line composes -> `ryo_measure::Instruments` (`InstrumentsOff` in `ryo`; `InstrumentsOnAdapter` or the `--tool` adapter in `ryo-profile`, whose lines are the only timing output); `--format` -> the private `Render`; the global allocator -> the binary picks it, jemalloc (perf row 37)
       OWNS: P4 (`ryo` start-up)
       BENCH: benches/performance.rs (divan, harness = false) through the crate's public entry, the `ryo` binary it builds (`env!("CARGO_BIN_EXE_ryo")`, `resources::run` composing `InstrumentsOff`), and its `fixtures` (`linked`, `store_directory`): `query run` over N and 4N files, `query validate` over N and 4N query texts, each printing ns-per-element, ns-per-element-4n, growth-percent
       LANDING GATE: none (no per-step point)
@@ -188,16 +191,15 @@ TypeScript and Rust were first measured by nf139:
 
 5. WRITE THE TESTS (tests.tsv, 154 rows)
 
-   All rows: carried 102, restated 32, new 6, dropped 14 = 154. In this crate: 148 rows (carried 96, restated 32, new 6,
-   dropped 14). Kept in place: 6 distribution rows (crates/ryo/distribution, decision 7). Run by default here: 148 less 14
-   dropped less 6 smoke rows (main's 3 tests, `test = false`, decision 8) = 128.
+   All rows: carried 88, restated 32, new 6, dropped 28 = 154. In this crate: 148 rows (carried 82, restated 32, new 6,
+   dropped 28). Kept in place: 6 distribution rows (crates/ryo/distribution, decision 7). Run by default here: 148 less 28
+   dropped less 6 smoke rows (main's 3 tests, `test = false`, decision 8) = 114.
 
    | What it proves | File | Tests |
    |---|---|---|
    | exit codes | src/outcome_test.rs (4, carried) | success_succeeds_with_exit_code_zero, failure_refuses_with_exit_code_one, error_refuses_with_exit_code_two, outcomes_succeed_with_distinct_exit_codes |
    | remedies | src/outcome/remedy_test.rs (6 restated, 2 dropped) | next_run_succeeds_as_the_command_to_run, next_fix_succeeds_as_the_instruction, next_report_succeeds_with_where_to_report, a_blank_query_refuses_with_the_text_flag, only_a_kind_refusal_is_told_to_correct_the_kind, a_refused_query_is_fixed_in_the_query_text (dropped: the relation and operator list remedies) |
    | output | output_test.rs (9), output/dry_run_test.rs (3), pager_test.rs (5), progress_test.rs (2), schemas_test.rs (3 carried + the row sink's 4 restated) | tests.tsv rows |
-   | timings | timings_test.rs (8), timings/phases_test.rs (6) | tests.tsv rows |
    | languages (one list) | src/languages_test.rs (2, restated) | the_walk_does_not_enter_the_directories_the_linked_languages_declare, the_linked_languages_declare_their_directories |
    | query run | resources/query/run/command_test.rs (5 restated, 4 new), run/schemas_test.rs (3) | succeeds, refuses, fails, the_rows_shape_keeps_every_row_and_counts_past_the_limit, the_executor_answers_as_the_old_engine_does (the 45 frozen answers byte for byte); new: query_run_names_no_sdk_type, query_run_composes_one_scheduler, an_unrunnable_query_is_worded_by_validate, query_run_crosses_lint_once (C7, F3: `answered` and `composition::build` over fakes) |
    | query validate | validate/command_test.rs (2), validate/schemas_test.rs (2) | succeeds, refuses; succeeds, refuses |
@@ -206,6 +208,7 @@ TypeScript and Rust were first measured by nf139:
    | the two binaries (new) | tests/profile.rs (2) | ryo_profile_binary_prints_meter_rows, ryo_binary_links_no_profile_code |
    | smoke (run at release, decision 8) | tests/smoke.rs (6) | installs_and_runs, publishes_dry_run, links_its_languages (carried 3, restated 3) |
    | dropped (describe) | operator and relation command and schema tests (12) | not built |
+   | dropped (no `--timings`) | timings_test.rs (8), timings/phases_test.rs (6) | not built: `ryo` has no `--timings`; `ryo-profile`'s adapter lines are the timing output |
 
    No allocation test: nothing here runs per file (sheet 9).
 
@@ -243,11 +246,12 @@ TypeScript and Rust were first measured by nf139:
 7. TASTEMAKER ENTRIES
 
    - `crate-cli` (idiomatic.arch/crate, package idiomatic-sh-ryo, library ryo_cli, binary ryo, distribution shipped).
-   - `idiomatic.arch/cli@0.14.0` on `crates/edges/idiomatic-sh-ryo` (probe "`query run` of a comment query over one `smoke.rs`", languages "linked"; its templates write `ProgressLine`, `ExitStatus`, `DryRun`, `RemedyText`, `EventName` and the `pub(crate)` items; locked by Ryo's tastemaker.lock alone; decision 21.9).
+   - `idiomatic.arch/cli@0.14.0` on `crates/edges/idiomatic-sh-ryo` (probe "`query run` of a comment query over one `smoke.rs`", languages "linked"; its templates write `ProgressLine`, `ExitStatus`, `DryRun`, `RemedyText` and the `pub(crate)` items, and no `cli-timings` template; locked by Ryo's tastemaker.lock alone; decision 21.9).
    - `internal-package-allowlist` on `crates/edges/idiomatic-sh-ryo/Cargo.toml`: the Ryo crates of "Before you start", the nine languages, `idiomatic-sh-ryo-profile`; never the SDK.
    - The build-script template on `build.rs`.
    - `edges-apart` and `distribution-wiring` re-pointed to the new folder; the `command` spec on the commands.
    - `instruments-composed-at-edge` holds it: only the `ryo-profile` binary names `ryo_profile`.
+   - `no-local-timing` holds it (`crates/edges/idiomatic-sh-ryo/src/**/*.rs`, both binaries): no clock read, no `tracing` span of its own.
 
 8. CHECKLIST: verify every line before you say done
 
@@ -286,7 +290,7 @@ TypeScript and Rust were first measured by nf139:
    | F3 | allocation and crossing tests | `query_run_crosses_lint_once`; nothing per file | Builder |
    | F4 | perf section complete | the Success table | Builder |
    | G1 | benchmarks still build | the `commands` bench is gone, replaced; no linter bench calls this crate | Integrator |
-   | G2 | stderr keys and events | `timings` carried path-only | Integrator |
+   | G2 | stderr keys and events | the progress line unchanged; no `--timings` output (removed, F10) | Integrator |
    | H1 | owns one thing | "one command line turned into one call, its answer printed" | Builder |
    | H2 | levers change in one crate | allocator in main.rs; teardown in each composition.rs | Builder |
    | I1 | no open choice; commands | `check-workorders.py` prints nothing for edges/cli | Builder |
@@ -379,12 +383,12 @@ TypeScript and Rust were first measured by nf139:
       cargo clippy -p idiomatic-sh-ryo --all-targets --all-features --offline -- -D warnings   exits 0 with no warning
       cargo test -p idiomatic-sh-ryo --all-features --lib --bins --tests --no-fail-fast   every test that reaches no stub body passes, none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP
       cargo test -p idiomatic-sh-ryo --test smoke --no-run   exits 0 (main's 3 smoke tests build; they run at release, decision 8)
-      git grep -nE 'ryo_sdk|ryo_core|ryo_values|linked_sdk|linked_connections|RowSinkPort|static QUIET|phase-diagnostic|feature = "profile"' -- crates/ryo/crates/edges/idiomatic-sh-ryo/src   prints nothing
+      git grep -nE 'ryo_sdk|ryo_core|ryo_values|linked_sdk|linked_connections|RowSinkPort|static QUIET|phase-diagnostic|feature = "profile"|mod timings|std::time::Instant|SystemTime|cpu_time|tracing_chrome|info_span|tracing::span' -- crates/ryo/crates/edges/idiomatic-sh-ryo/src   prints nothing
       git grep -n 'ryo_profile' -- crates/ryo/crates/edges/idiomatic-sh-ryo/src ':!crates/ryo/crates/edges/idiomatic-sh-ryo/src/bin/ryo_profile'   prints nothing
       git diff --no-index --exit-code <(git show 2a207464c:crates/ryo/cli/src/resources/query/run/command_test/frozen/index.txt) crates/ryo/crates/edges/idiomatic-sh-ryo/src/resources/query/run/command_test/frozen/index.txt   exits 0
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static edges/cli   prints nothing
    INTEGRATOR (bead .26 runs these when the crate joins; not yours):
-      cargo test -p idiomatic-sh-ryo --all-features --lib --bins --tests --no-fail-fast   exits 0; its `test result:` lines sum to 128 passed, 0 failed, 0 ignored, each default row of tests.tsv among the names (`ryo_profile_binary_prints_meter_rows` and `ryo_binary_links_no_profile_code` included)
+      cargo test -p idiomatic-sh-ryo --all-features --lib --bins --tests --no-fail-fast   exits 0; its `test result:` lines sum to 114 passed, 0 failed, 0 ignored, each default row of tests.tsv among the names (`ryo_profile_binary_prints_meter_rows` and `ryo_binary_links_no_profile_code` included)
       cargo tree -p idiomatic-sh-ryo -e normal --depth 1 --prefix none | grep -c idiomatic-sh-ryo-sdk   prints 0
       (cd crates/ryo && ../../target/release/tm check)   exits 0 with no finding under crates/ryo/crates/edges/idiomatic-sh-ryo (edges-apart, cli, command, allowlist)
       cargo bench -p idiomatic-sh-ryo --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
@@ -402,6 +406,7 @@ TypeScript and Rust were first measured by nf139:
    - Restore the never-run `commands` bench (benches/performance/**); item 1's `performance` bench replaces it.
    - Add a cargo feature other than `fixtures` (no `profile`, no `phase-diagnostic`, no language features), an environment read, a `static` switch or a cfg switch.
    - Name `ryo_profile` outside `src/bin/ryo_profile/entry.rs`.
+   - Add `--timings` or any timing view, read a clock or open a `tracing` span in the crate: timing a run is `ryo-profile`'s adapter.
    - Write the workspace `Cargo.toml`, `Cargo.lock`, `release-plz.toml`, `tastemaker.toml` or `tastemaker.lock` (beads .26 and .1).
    - Remove a contract; skip, ignore or record as known a failing test.
    - Edit any other crate, Tastemaker code, CI or a contracts page (fixes go in build-notes.md); `rm` with a glob; touch `main`.

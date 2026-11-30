@@ -146,7 +146,7 @@ Owner, 30 Nov: "for the crates work, we want to use a github stacked PR. one pr 
 | 0 | prep (beads .1, .2, .29) | `claude/ryo-tree` | `claude/tm-one-path` |
 | 1 | domain/measure | `claude/ryo-tree-measure` | `claude/ryo-tree` |
 | 2 | outbound/profile | `claude/ryo-tree-profile` | `claude/ryo-tree-measure` |
-| 3 to 24 | each next crate, in the launch order of step 3 | `claude/ryo-tree-<crate>` | the branch of the PR before it |
+| 3 to 24 | each next crate, in the wave order of step 3 | `claude/ryo-tree-<crate>` | the branch of the PR before it |
 
 - **Building stays parallel.** Builders work against stubs, five at a time, each on `claude/ryo-tree-<crate>` cut from
   `claude/ryo-tree`.
@@ -229,22 +229,29 @@ removed from its source crate), and its `build-notes.md`. Nothing else: no other
 Tastemaker product code, no CI, no contracts page. Reviewers hold this: the leak review compares each branch's changed paths
 with its `moves.tsv` before .26 merges it.
 
-**Launch order** (5 at a time; the next starts when one finishes), most-depended-on and riskiest first:
+**Order: stubs for speed, dependency order for flow.** Every builder builds against stubs, so no builder waits for
+another. They are still launched in dependency order (owner, 30 Nov: "we should absolutely use stubs. the poiint though is
+that we can still fowllow some ordr"): a crate is launched once the crates it imports have been launched, so the lower
+crates finish first and bead .26 can stack and integrate them while the upper ones are still being built. Five at a time;
+the next in the list starts when one finishes. The waves come from each crate's `IMPORTS:` line in its sheet.
 
-| # | Crate | Bead | # | Crate | Bead |
-|---|---|---|---|---|---|
-| 1 | domain/measure | .3 | 13 | outbound/cache | .17 |
-| 2 | outbound/profile | .28 | 14 | outbound/corpus | .18 |
-| 3 | domain/table | .4 | 15 | outbound/scheduler | .19 |
-| 4 | domain/tree | .5 | 16 | languages (nine crates) | .20 |
-| 5 | domain/symbols | .6 | 17 | application/screen | .12 |
-| 6 | domain/relations | .7 | 18 | application/execute | .13 |
-| 7 | domain/operators | .8 | 19 | application/project | .14 |
-| 8 | domain/ryoql | .9 | 20 | inbound/lint | .21 |
-| 9 | domain/plan | .10 | 21 | inbound/validate | .22 |
-| 10 | domain/programs | .11 | 22 | edges/sdk | .23 |
-| 11 | outbound/language | .15 | 23 | edges/cli | .24 |
-| 12 | outbound/store | .16 | 24 | benchmarks | .25 |
+| Wave | Crates (any order within the wave) | Beads | Imports already built by then |
+|---|---|---|---|
+| 1 | domain/measure, domain/table, domain/symbols | .3, .4, .6 | none |
+| 2 | domain/tree, outbound/store, outbound/cache, outbound/scheduler, outbound/profile | .5, .16, .17, .19, .28 | measure, table |
+| 3 | domain/relations, domain/operators | .7, .8 | table, tree, symbols, measure |
+| 4 | domain/ryoql, outbound/language | .9, .15 | relations, operators |
+| 5 | domain/plan, outbound/corpus, languages (nine crates) | .10, .18, .20 | ryoql, language |
+| 6 | domain/programs, inbound/validate | .11, .22 | plan |
+| 7 | application/screen | .12 | programs, language |
+| 8 | application/execute | .13 | screen, corpus |
+| 9 | application/project | .14 | execute, scheduler |
+| 10 | inbound/lint | .21 | project, cache |
+| 11 | edges/sdk | .23 | lint, validate |
+| 12 | edges/cli, benchmarks | .24, .25 | sdk, languages, profile |
+
+**When a builder's imports are already integrated**, it may rebase onto the PR stack and run its tests against the real
+crates instead of the stubs; that only adds tests it can run, it changes nothing it must pass.
 
 ## Step 4: integrate, layer by layer (bead .26, brief `builds/26-integrate.txt`)
 
