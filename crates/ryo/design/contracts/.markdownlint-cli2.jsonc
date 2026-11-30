@@ -17,7 +17,7 @@
     // BUILD.md carries moves.tsv rows (tab-separated, read by checks/coverage.py) in ```tsv blocks.
     "MD010": { "ignore_code_languages": ["tsv"] }
   },
-  "globs": ["templates/*.md", "*/*/spec.md", "*/*/brief.md", "languages/*.md", "benchmarks/brief.md", "benchmarks/spec.md",
+  "globs": ["templates/*.md", "*/*/spec.md", "*/*/brief.md", "*/*/sheet.md", "languages/sheet.md", "benchmarks/sheet.md", "languages/*.md", "benchmarks/brief.md", "benchmarks/spec.md",
             "BUILD.md", "START.md", "PATTERN.md", "REVIEW-CHECKLIST.md", "profiling.md", "flags-audit.md", "gate-outcome.md",
             "gate-nocopy.md", "levers.md", "mechanisms.md", "tm-entries.md", "shared-vocabulary.md", "domain-interfaces.md",
             "semantic.md"],

@@ -11,7 +11,9 @@ SHARED = ["BUILD.md", "START.md", "PATTERN.md", "REVIEW-CHECKLIST.md", "profilin
           "semantic.md", "templates/spec.md", "templates/brief.md"]
 files = sorted(glob.glob(os.path.join(ROOT, "*/*/spec.md")) + glob.glob(os.path.join(ROOT, "*/spec.md"))
                + glob.glob(os.path.join(ROOT, "*/*/brief.md")) + glob.glob(os.path.join(ROOT, "languages/brief.md"))
-               + glob.glob(os.path.join(ROOT, "benchmarks/brief.md")))
+               + glob.glob(os.path.join(ROOT, "benchmarks/brief.md"))
+               + glob.glob(os.path.join(ROOT, "*/*/sheet.md")) + glob.glob(os.path.join(ROOT, "languages/sheet.md"))
+               + glob.glob(os.path.join(ROOT, "benchmarks/sheet.md")))
 files = [f for f in files if "/inbound/describe/" not in f] + [os.path.join(ROOT, s) for s in SHARED if os.path.exists(os.path.join(ROOT, s))]
 level = "warning" if "--warnings" in sys.argv else "error"
 out = subprocess.run(["vale", "--output=line", f"--minAlertLevel={level}", *files], cwd=ROOT, capture_output=True, text=True)

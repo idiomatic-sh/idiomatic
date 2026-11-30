@@ -126,3 +126,9 @@ check-workorders.py, profiling.py and templates.py read the table form (checks/d
 brief to templates/brief.md's form now: `### Builder checks` and `### Integrator checks` tables (ID, Proves, Command,
 Passes when), paths as $C and $S (BUILD.md "Paths"), long commands in a fenced bash block keyed `# <ID>:`; the PROFILE
 item's `DONE WHEN:` lists the check IDs. edges/cli/brief.md is a converted example.
+
+## SHEETS ARE CHECKED TOO
+sheet.md is now in vale's and markdownlint's scope (checks/prose.py, .markdownlint-cli2.jsonc). Every sheet must pass:
+no history tags or dates (commit ids stay; their dates go), every snippet and quoted signature annotated with a `///` line
+(what and why) above it, every file list in tree form with a comment per entry, lines wrapped at 120 outside tables and
+code. A `@rev:path:line` quote stays on its own line exactly as check-quotes.py reads it; the `///` line goes above it.
