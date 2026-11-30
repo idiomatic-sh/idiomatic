@@ -57,21 +57,36 @@ The one port every measurable service takes, and its tool adapters:
 
 ```rust
 // ryo_measure (domain/measure)
+/// The measuring seam every measurable service takes through `new`, so tools are injected, never compiled in.
 pub trait Instruments: Clone + Send + Sync {
+    /// What `enter` hands to `leave`; `Unmeasured` (zero-sized) for `InstrumentsOff`, so an off point costs nothing.
     type Start;                                            // Unmeasured for InstrumentsOff
+    /// Starts a measured point and returns its start, so every tool sees the same span.
     fn enter(&self, point: PointName) -> Self::Start;
+    /// Ends the point begun by `enter`, with the rows it consumed and made, so rates per row can be reported.
     fn leave(&self, start: Self::Start, rows_in: RowsIn, rows_out: RowsOut);
+    /// Counts one named answer at a point (found, missing, refused), so answers that matter show in the counts.
     fn outcome(&self, point: PointName, outcome: OutcomeName);
 }
+/// A stable dotted point name, `<crate>.<concept>.<phase>`, so readings compare across runs.
 pub struct PointName(pub &'static str);    // "<crate>.<concept>.<phase>", e.g. "operators.kernel.select"
+/// Rows a point consumed; a named count, never a bare integer.
 pub struct RowsIn(pub u64);
+/// Rows a point made; a named count, never a bare integer.
 pub struct RowsOut(pub u64);
+/// A counted answer's name, a constant of the crate's `types.rs`, never a literal at a call site.
 pub struct OutcomeName(pub &'static str);  // "refused", "found", "missing"
 // InstrumentsOff: every tool off; compiles away.
 
 // ryo_profile (outbound/profile): one adapter per tool, built by a factory
-pub trait InstrumentsPort: ryo_measure::Instruments { fn lines(&self) -> MeterLines; }
+/// A real measuring tool: an `Instruments` that can also print its METER rows.
+pub trait InstrumentsPort: ryo_measure::Instruments {
+    /// The tool's METER rows in point order, for the edge to print.
+    fn lines(&self) -> MeterLines;
+}
+/// Builds the clock adapter (thread CPU and wall per point); the other single-tool factories follow the same shape.
 pub fn clock() -> impl InstrumentsPort;          // also allocations, counts, trace, instructions,
+/// Builds `InstrumentsOnAdapter`, every tool at once, for a full measuring run.
 pub fn on() -> impl InstrumentsPort;             // samples, heap_snapshot, hardware, run_counters
 ```
 
@@ -79,14 +94,22 @@ pub fn on() -> impl InstrumentsPort;             // samples, heap_snapshot, hard
 
 ```rust
 // Form A: up to three collaborators, each a type parameter bounded by its interface
-impl<S: Syntax, I: Instruments> ParseService<S, I> { pub fn new(syntax: S, instruments: I) -> Self; }
+impl<S: Syntax, I: Instruments> ParseService<S, I> {
+    /// Takes the syntax and the instruments once, at construction, as every service does.
+    pub fn new(syntax: S, instruments: I) -> Self;
+}
 
 // Form B: one environment trait names the collaborators; the edge names one marker type
+/// Names the scan's collaborators in one trait (form B), so the service has one type parameter and the edge one marker type.
 pub trait ScanEnv: Send + Sync {
+    /// The injected store factory that makes each worker's store on its own thread.
     type Stores: ryo_table::StoreFactory;
+    /// The screen that decides which rules can match a file before they run.
     type Screen;
+    /// The operators' run that executes a prepared plan's steps on one file.
     type Run;
 }
+/// The per-file scan use case, generic over its environment so a test injects fakes.
 pub struct ScanUseCaseImpl<E: ScanEnv> { /* .. */ }
 
 // Form C: dyn at a boundary crossed once per call or per file
@@ -96,9 +119,13 @@ pub struct ScanUseCaseImpl<E: ScanEnv> { /* .. */ }
 ### 5.4 Key types
 
 ```rust
+/// A stable dotted point name, `<crate>.<concept>.<phase>`, so readings compare across runs.
 pub struct PointName(pub &'static str);    // "<crate>.<concept>.<phase>", e.g. "operators.kernel.select"
+/// Rows a point consumed; a named count, never a bare integer.
 pub struct RowsIn(pub u64);
+/// Rows a point made; a named count, never a bare integer.
 pub struct RowsOut(pub u64);
+/// A counted answer's name, a constant of the crate's `types.rs`, never a literal at a call site.
 pub struct OutcomeName(pub &'static str);  // "refused", "found", "missing"
 ```
 
@@ -139,26 +166,44 @@ of 6.1.
 
 ```rust
 // interface.rs: one trait, named after its directory, no default bodies
+/// Gives a text its run-wide number, adding it when new, so every crate compares texts by number.
 pub trait Intern: Lookup {
+    /// Returns the text's number, adding the text when it is new.
     fn intern(&mut self, text: TextBytes<'_>) -> TextId;
+    /// Adds a text before the run starts, so the frozen base holds the words every worker needs.
     fn reserve(&mut self, text: TextBytes<'_>) -> TextId;
 }
 
 // service.rs
+/// The winnow grammar behind `Syntax`; a unit struct because it holds no state.
 pub struct SyntaxService;
 impl Syntax for SyntaxService { /* the winnow grammar */ }
 
 // types.rs: public fields, no Option, no bare primitive
-pub struct ShapeColumn { pub name: ColumnName, pub kind: CellKind }
+/// One column of a shape: its name and what it holds, as plain public data.
+pub struct ShapeColumn {
+    /// The column's written name, used to find it.
+    pub name: ColumnName,
+    /// What the column's cells hold, so readers decode them.
+    pub kind: CellKind,
+}
 
 // value.rs: private fields, checked construction
+/// A worker's dictionary: the frozen base plus that worker's additions, private fields behind checked calls.
 pub struct Dictionary { /* .. */ }   // with base, clear, freeze
 
 // constants.rs
 pub const KIND_LIMIT: Count = Count(1024);
 
 // errors.rs
-pub enum TableError { NoSuchColumn { name: ColumnName } }
+/// The table concept's one failure enum.
+pub enum TableError {
+    /// A shape was asked for a column name it does not have.
+    NoSuchColumn {
+        /// The name that was asked for.
+        name: ColumnName,
+    },
+}
 
 // item.rs
 impl RelationsItem for SyntaxChild { /* .. */ }
@@ -195,22 +240,22 @@ Never in a domain crate: `inbound/`, `outbound/`, `application/`, `adapters/`, `
 
 ```text
 crates/domain/idiomatic-sh-ryo-symbols/src/
-├── lib.rs
-├── lookup.rs
-├── lookup/
+├── lib.rs  # the concept mod lines and the flat re-exports the listing names
+├── lookup.rs  # module file: `mod` lines only
+├── lookup/  # a concept, value or collection directory
 │   ├── interface.rs        # pub trait Lookup { count, find, text }
 │   ├── service.rs          # impl Lookup for FrozenDictionary; impl Lookup for Dictionary
-│   ├── service_test.rs
+│   ├── service_test.rs  # the service's tests, beside it
 │   ├── types.rs            # TextId, TextBytes, TextCount, TextLookup, BodyMatch
-│   ├── frozen_dictionary.rs
-│   └── frozen_dictionary/{value.rs, value_test.rs}
-├── intern.rs
-└── intern/
+│   ├── frozen_dictionary.rs  # module file: `mod` lines only
+│   └── frozen_dictionary/{value.rs, value_test.rs}  # files of this value or concept
+├── intern.rs  # module file: `mod` lines only
+└── intern/  # a concept, value or collection directory
     ├── interface.rs        # pub trait Intern: Lookup { intern, reserve }
     ├── service.rs          # impl Intern for Dictionary
-    ├── service_test.rs
-    ├── dictionary.rs
-    └── dictionary/{value.rs, value_test.rs}
+    ├── service_test.rs  # the service's tests, beside it
+    ├── dictionary.rs  # module file: `mod` lines only
+    └── dictionary/{value.rs, value_test.rs}  # files of this value or concept
 ```
 
 ### 6.4 Which namespace uses which crate spec
@@ -246,7 +291,9 @@ Each interface's "why this shape" line answers all five.
 | REQ-PAT-6 | An interface method MUST NOT have a default body, so adding a method breaks every implementer until it answers. | Tastemaker `no-default-trait-methods` |
 
 ```rust
+/// Runs one plan node over the file's buffers and inputs; generic over the store, so per-cell reads inline.
 fn run(&self, /* .. */ buffers: &mut FileBuffers<S>, inputs: &mut impl PlanInputs /* .. */);  // on Run<S: Tables>
+/// Parses rule and query text; holds its syntax and instruments as type parameters (form A), so both are swappable.
 pub struct ParseService<S, I> { /* .. */ }   // impl<S: Syntax, I: Instruments> Parse for ParseService<S, I>
 ```
 
@@ -266,11 +313,16 @@ project, screen, lint and the operators' run inputs.
 
 ```rust
 // Form B: the environment names the collaborators; the edge names one marker type.
+/// Names the scan's collaborators in one trait (form B), so the service has one type parameter and the edge one marker type.
 pub trait ScanEnv: Send + Sync {
+    /// The injected store factory that makes each worker's store on its own thread.
     type Stores: ryo_table::StoreFactory;
+    /// The screen that decides which rules can match a file before they run.
     type Screen;   // the screen use case
+    /// The operators' run that executes a prepared plan's steps on one file.
     type Run;      // the operators' run
 }
+/// The per-file scan use case, generic over its environment so a test injects fakes.
 pub struct ScanUseCaseImpl<E: ScanEnv> { /* .. */ }
 
 // Per-worker state comes from the injected factory, on the worker's thread.
@@ -306,8 +358,11 @@ The store is injected and swappable, so hot data must never be copied out of it.
 | REQ-PAT-18 | The screen's copy MUST be written into a store table and lent (`ScreenFile::facts` lends a reader). |
 
 ```rust
+/// The store's contract: how tables are prepared, written, read, packed and released, in logical words only, so the store can be swapped.
 pub trait Tables {
+    /// A borrowed, `Copy` reader of one table, read per cell statically.
     type Reader<'t>: TableRead + Copy;
+    /// Lends a reader of a table without copying it.
     fn read<'t>(&self, table: &'t Self::Table) -> Self::Reader<'t>;
     // ..
 }

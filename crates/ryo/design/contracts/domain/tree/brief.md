@@ -66,47 +66,57 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    As its own workspace root in your worktree: an empty `[workspace]` table, build 139's lock beside it.
    The tree to create (sheet.md 5t; every file under 400 lines, no ignore):
 
-   ```
-   idiomatic-sh-ryo-tree/
-   ├── Cargo.toml
-   ├── README.md                       the sheet's Owns sentence
-   ├── LICENSE                         from language (path-only)
-   ├── benches/performance.rs
-   ├── tests/
-   │   ├── allocations.rs              CountingAllocator as #[global_allocator], two #[test] functions (default harness)
-   │   └── points.rs                   tree_enters_every_point
-   └── src/
-       ├── lib.rs                      mod lines and the flat `pub use` of the listing's names
-       ├── tree_read.rs
-       ├── tree_read/
-       │   ├── interface.rs            pub trait TreeRead: TreeText (17 reads), each read's doc example on its declaration
-       │   ├── service.rs              impl TreeRead for FileTree
-       │   ├── service_test.rs         the tip's 11 case rows; the tree-index test
-       │   ├── types.rs                the tree words (sheet.md 5t list), ElementSets pub(crate)
-       │   ├── constants.rs            IMPLIED, KIND_LIMIT, NO_FIELD, TOKEN (+ PRESENCE_BITS, PENDING pub(crate))
-       │   ├── file_tree.rs            file_tree/{value.rs, value_test.rs}
-       │   └── kinds_present.rs        kinds_present/{value.rs, value_test.rs}
-       ├── tree_text.rs
-       ├── tree_text/
-       │   ├── interface.rs            pub trait TreeText (6 reads)
-       │   └── service.rs              impl TreeText for FileTree; private text_of
-       ├── numbering.rs
-       ├── numbering/
-       │   ├── interface.rs            pub(crate) trait Numbering
-       │   └── service.rs              NumberingService
-       ├── locate.rs
-       ├── locate/
-       │   ├── interface.rs            pub trait Locate { place_of, next_file }
-       │   ├── service.rs              LocateService<I>; its two points
-       │   ├── service_test.rs
-       │   └── types.rs                Place, Line, LineColumn, PlaceBytes, TreePoint
-       ├── tree_write.rs
-       └── tree_write/
-           ├── interface.rs            pub trait TreeWrite (12 writes), each write's doc example on its declaration
-           ├── service.rs              impl TreeWrite for FileTreeWriter<'_>, over NumberingService
-           ├── service_test.rs
-           ├── fixtures.rs             a recording TreeWrite (`fixtures` feature)
-           ├── file_tree_writer.rs     file_tree_writer/{value.rs, value_test.rs}
+   ```text
+   idiomatic-sh-ryo-tree/                 # the crate folder
+   ├── Cargo.toml                         # the manifest: dependencies and features as above
+   ├── README.md                          # the sheet's Owns sentence
+   ├── LICENSE                            # from language (path-only)
+   ├── benches/                           # the crate's bench
+   │   └── performance.rs                 # divan: every TreeRead, TreeWrite and Locate method at N and 4N (item 6 BENCH)
+   ├── tests/                             # the integration test targets
+   │   ├── allocations.rs                 # CountingAllocator as the global allocator, two tests (default harness)
+   │   └── points.rs                      # tree_enters_every_point
+   └── src/                               # the crate's code
+       ├── lib.rs                         # mod lines and the flat `pub use` of the listing's names
+       ├── tree_read.rs                   # mod lines for `tree_read/`
+       ├── tree_read/                     # reading the tree
+       │   ├── interface.rs               # pub trait TreeRead: TreeText (17 reads), each read's doc example on it
+       │   ├── service.rs                 # impl TreeRead for FileTree
+       │   ├── service_test.rs            # the tip's 11 case rows; the tree-index test
+       │   ├── types.rs                   # the tree words (sheet.md 5t list), ElementSets pub(crate)
+       │   ├── constants.rs               # IMPLIED, KIND_LIMIT, NO_FIELD, TOKEN (+ PRESENCE_BITS, PENDING pub(crate))
+       │   ├── file_tree.rs               # mod lines for `file_tree/`
+       │   ├── file_tree/                 # the tree value
+       │   │   ├── value.rs               # FileTree: default, writer, structured_writer, kind_codes
+       │   │   └── value_test.rs          # a_second_file_leaves_nothing_of_the_first
+       │   ├── kinds_present.rs           # mod lines for `kinds_present/`
+       │   └── kinds_present/             # the kinds a tree holds, a value
+       │       ├── value.rs               # KindsPresent
+       │       └── value_test.rs          # kinds_present_holds_each_written_kind_only
+       ├── tree_text.rs                   # mod lines for `tree_text/`
+       ├── tree_text/                     # the tree's texts and file-level facts
+       │   ├── interface.rs               # pub trait TreeText (6 reads)
+       │   └── service.rs                 # impl TreeText for FileTree; private text_of
+       ├── numbering.rs                   # mod lines for `numbering/`
+       ├── numbering/                     # the writer's numbering helpers, crate-private
+       │   ├── interface.rs               # pub(crate) trait Numbering
+       │   └── service.rs                 # NumberingService
+       ├── locate.rs                      # mod lines for `locate/`
+       ├── locate/                        # placing an offset as line and column
+       │   ├── interface.rs               # pub trait Locate { place_of, next_file }
+       │   ├── service.rs                 # LocateService<I>; its two points
+       │   ├── service_test.rs            # finding_columns_count_characters_and_accept_an_eof_span
+       │   └── types.rs                   # Place, Line, LineColumn, PlaceBytes, TreePoint
+       ├── tree_write.rs                  # mod lines for `tree_write/`
+       └── tree_write/                    # writing the tree in one pass
+           ├── interface.rs               # pub trait TreeWrite (12 writes), each write's doc example on it
+           ├── service.rs                 # impl TreeWrite for FileTreeWriter<'_>, over NumberingService
+           ├── service_test.rs            # form_of_answers_as_is_token_did; a_recorded_walk_replays_its_calls
+           ├── fixtures.rs                # a recording TreeWrite (`fixtures` feature)
+           ├── file_tree_writer.rs        # mod lines for `file_tree_writer/`
+           └── file_tree_writer/          # the writer value
+               ├── value.rs               # FileTreeWriter: finished, classify_written_fields
+               └── value_test.rs          # finished_answers_the_tree_it_wrote
    ```
 
 2. MOVE THE CODE (moves.tsv, 113 rows)

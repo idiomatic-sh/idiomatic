@@ -63,9 +63,14 @@ The call-level seam for L7 is on execute's listing (application/execute/api.txt:
 Perf row 13 later fills `Shared` with the bound programs, the screens and the frozen words, inside execute:
 
 ```rust
+/// Opens the scan's workers (application/execute); the call-level seam lets perf row 13's frozen prepared set land
+/// inside execute later.
 pub trait ryo_execute::inbound::use_cases::scan::interface::ScanWorkers {
+    /// What one call's workers all read; at build 139 it holds the `ScanInputs` and nothing else.
     type Shared<'p>: Sync;
+    /// Called once per call by lint before it spreads the jobs; binds nothing at build 139.
     fn share<'p>(&self, inputs: ryo_execute::ScanInputs<'p>) -> Self::Shared<'p>;
+    /// Makes one worker's scratch; the worker binds, merges and prepares its screens here, as build 139 does.
     fn open<'s, 'p>(&self, shared: &'s Self::Shared<'p>, share: ryo_table::WorkerShare) -> ryo_execute::ScanScratch<'s, Self::Store>;
 }
 ```
@@ -87,17 +92,26 @@ None.
 Shape of a new RyoQL operation (L30), when one is added (operators only):
 
 ```rust
-pub enum ryo_operators::operator_catalog::types::OperatorCall { /* .., */ Name(ryo_operators::NameArguments) }
+/// Every RyoQL operation a plan step can call; a new general operation is one more variant (L30).
+pub enum ryo_operators::operator_catalog::types::OperatorCall {
+    /// The new operation, with its arguments struct (`Name` stands for the operation's word).
+    Name(ryo_operators::NameArguments),
+}
+/// The new operation's arguments, written by plan's lowering and read by its kernel.
 pub struct ryo_operators::operator_catalog::types::NameArguments { /* .. */ }
 ```
 
 Smallest shape for L39, proposed only if the owner reopens K (section 11):
 
 ```rust
-pub struct ryo_table::tables::types::KeptBlock(pub Box<[u8]>);  // a packed block in the store's own byte form, worker numbers inside
+/// A packed block in the store's own byte form, worker numbers inside, so it can be kept between runs.
+pub struct ryo_table::tables::types::KeptBlock(pub Box<[u8]>);
+/// Turns a packed block into its kept form for the cache.
 pub fn ryo_table::tables::interface::Tables::keep(&mut self, &Self::Packed) -> ryo_table::KeptBlock;
+/// Restores a kept block into this run's numbering, with the two maps `renumber` already takes.
 pub fn ryo_table::tables::interface::Tables::restore(&mut self, &ryo_table::KeptBlock, ryo_table::FileRenumbering<'_>, ryo_table::WordRenumbering<'_>) -> Self::Packed;
-pub fn ryo_cross_file::Handover::restored(&mut self, ryo_relations::FileId, ryo_programs::CrossingOutput, S::Packed);  // an unchanged file's block, in place of re-running its per-file part
+/// Hands the cross-file phase an unchanged file's block, in place of re-running its per-file part.
+pub fn ryo_cross_file::Handover::restored(&mut self, ryo_relations::FileId, ryo_programs::CrossingOutput, S::Packed);
 ```
 
 Lint would write each `KeptBlock` into the file's `KeptScope.files` record, with no cache line, and keep the words the

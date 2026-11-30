@@ -82,35 +82,36 @@ is one adapter of the one trait `Instruments`, picked by the edge; there is no k
 
    ```text
    idiomatic-sh-ryo-measure/
-   ├── Cargo.toml
-   ├── benches/performance.rs
-   ├── tests/
-   │   ├── allocation.rs
-   │   ├── listing.rs
-   │   └── tastemaker.rs
-   └── src/
-       ├── lib.rs
-       ├── instruments.rs
-       ├── instruments/
-       │   ├── interface.rs
-       │   ├── service.rs
-       │   ├── service_test.rs
-       │   └── types.rs
-       ├── allocations.rs
-       ├── allocations/
-       │   ├── types.rs
-       │   ├── counting_allocator.rs
-       │   └── counting_allocator/
-       │       ├── value.rs
-       │       └── value_test.rs
-       ├── fixtures.rs
-       └── fixtures/
-           ├── contract.rs
-           ├── recording_instruments.rs
-           └── recording_instruments/
-               ├── service.rs
-               ├── service_test.rs
-               └── types.rs
+   ├── Cargo.toml                          # manifest: no dependencies (measure-is-pure); dev divan and the crate with fixtures
+   ├── benches/                            # benchmarks only, never in the product
+   │   └── performance.rs                  # bare_probe, off_probe, off_outcome, recording_probe at N and 4N
+   ├── tests/                              # tests that need their own process or the built crate
+   │   ├── allocation.rs                   # CountingAllocator installed as #[global_allocator]
+   │   ├── listing.rs                      # the built public API equals api.txt
+   │   └── tastemaker.rs                   # crate-measure, domain-measure, measure-is-pure hold
+   └── src/                                # the crate's code, by concept
+       ├── lib.rs                          # mod lines and the flat re-exports of every listed item
+       ├── instruments.rs                  # mod lines of instruments/
+       ├── instruments/                    # the measuring contract
+       │   ├── interface.rs                # the trait Instruments
+       │   ├── service.rs                  # InstrumentsOff, the one Off
+       │   ├── service_test.rs             # the Off is zero-sized and keeps the tool contract
+       │   └── types.rs                    # PointName, RowsIn, RowsOut, OutcomeName, Unmeasured
+       ├── allocations.rs                  # mod lines of allocations/
+       ├── allocations/                    # the counting allocator and its counts
+       │   ├── types.rs                    # AllocationCounts, AllocationCalls, AllocationBytes
+       │   ├── counting_allocator.rs       # mod lines: value, value_test
+       │   └── counting_allocator/         # the allocator value
+       │       ├── value.rs                # CountingAllocator, the crate's one unsafe impl GlobalAlloc
+       │       └── value_test.rs           # counts direct calls
+       ├── fixtures.rs                     # mod lines behind the fixtures feature
+       └── fixtures/                       # test-only support, never in a release image
+           ├── contract.rs                 # reports_every_point, tool_contract
+           ├── recording_instruments.rs    # mod lines: service, types, service_test
+           └── recording_instruments/      # the recording test double
+               ├── service.rs              # RecordingInstruments
+               ├── service_test.rs         # records in order, counts enters, the checks fail where they must
+               └── types.rs                # RecordedEvents, RecordedEvent, EnterCount
    ```
 
 2. MOVE THE CODE (moves.tsv, 18 rows)

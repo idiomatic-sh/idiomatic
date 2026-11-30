@@ -80,9 +80,8 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 1. CREATE THE CRATE
    Cargo.toml (moves.tsv row 1). MAY IMPORT: the Ryo crates table, tree, symbols, relations, operators, plan, programs,
    language (exactly these 8) and measure (idiomatic-sh-ryo-measure, the injected adapter); outside crates at build
-      139's
-   versions: regex =1.13.1, smallvec =1.16.3, rustc-hash =2.1.3, bumpalo =3.20.3. Never execute, project, matching (the
-   compiled glob comes from operators' `PreparedProgram::call`) or execution_domain.
+   139's versions: regex =1.13.1, smallvec =1.16.3, rustc-hash =2.1.3, bumpalo =3.20.3. Never execute, project,
+   matching (the compiled glob comes from operators' `PreparedProgram::call`) or execution_domain.
 
    ```toml
    [dependencies]       ryo_table, ryo_tree, ryo_symbols, ryo_relations, ryo_operators, ryo_plan, ryo_programs, ryo_language, ryo_measure
@@ -90,47 +89,82 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    [dev-dependencies]   idiomatic-sh-ryo-table with features ["fixtures"]; idiomatic-sh-ryo-measure with features ["fixtures"]
                         (RecordingInstruments, CountingAllocator); divan =0.1.21 (bench)
    [[bench]] performance, path benches/performance.rs, harness = false
-   [features]           fixtures = []   (test-only: gates src/inbound/use_cases/screen/fixtures, the fake ScreenFile and the
-                        contract cases execute runs; tests/parity.rs and tests/crossings.rs use it)
+   [features]           fixtures = []   (test-only: gates the screen use case's fixtures, the fake ScreenFile and the
+                        contract cases execute runs; the parity and crossings tests use it)
    [lints] workspace = true
    ```
 
-   No `pair-diagnostics` feature. The src tree (sheet 5t "Files" and 5x; nu-hex 0.4.0; every `<dir>.rs` holds `mod`
-   lines only):
+   No `pair-diagnostics` feature. The tree (sheet 5t "Files" and 5x; nu-hex 0.4.0; every `<dir>.rs` holds `mod` lines
+   only):
 
    ```text
-   src/
-   ├── lib.rs                     pub mod inbound; pub mod domain; the flat re-exports of the types (no use case)
-   ├── inbound.rs, inbound/use_cases.rs
-   ├── inbound/use_cases/prepare_screens.rs, prepare_screens/
-   │   ├── interface.rs           PrepareScreensUseCase
-   │   ├── use_case.rs            PrepareScreensUseCaseImpl<P, I>
-   │   ├── types.rs               ScreenTarget, ScreenLanguage, RelationOffer, Offered, Numbering, Availability
-   │   └── use_case_test.rs
-   ├── inbound/use_cases/screen.rs, screen/
-   │   ├── interface.rs           ScreenUseCase { contents, checks }
-   │   ├── use_case.rs            ScreenUseCaseImpl<C, W, I>
-   │   ├── types.rs               ScreenFile (the value trait execute implements), Verdict, Completeness, ProjectionCoverage, Facts,
-   │   │                          PositionWords, RowsKnown, WordScan, WordMatch
-   │   ├── use_case_test.rs
-   │   └── fixtures.rs, fixtures/{fake.rs, contract.rs}       (feature `fixtures`)
-   ├── domain.rs, domain/screening.rs, domain/screening/
-   │   ├── interface.rs, service.rs, service_test.rs        Screening, ScreeningService: the pair decisions
-   │   ├── types.rs               LocationColumn, LocatedNodes, Occupancy, Presence; ids, inputs, Domain, Need, ...
-   │   ├── constants.rs           SYNTAX, CHILD (compared through ryo_relations catalog words)
-   │   ├── node_set.rs, node_set/{value.rs, value_test.rs}             NodeSet
-   │   ├── screen_scratch.rs, screen_scratch/{value.rs, value_test.rs} ScreenScratch
-   │   └── screens.rs, screens/{value.rs, value_test.rs}               Screens
-   └── domain/{summarize, atoms, filters, selections, witness_program, optimize, price, projections, predicates, guards,
-       certify, evaluate, witness_run, clauses}/   each interface.rs (one trait) + service.rs (+ service_test.rs, types.rs,
-       constants.rs, values) as sheet 5x and moves.tsv send them:
-       summarize/summary/value.rs; optimize/collections/passes/{interface.rs, compact, groups, paths, patterns, precheck,
-       project, regexes}/item.rs; price/{types.rs, constants.rs, schedule_plan/value.rs, fixtures/contract.rs};
-       evaluate/{types.rs, collections/domains/{interface.rs, tree, logic, axes, rows, text, fact}/item.rs};
-       clauses/{bound_summary/value.rs, projection/value.rs, fixtures/contract.rs}; witness_run/fixtures/contract.rs
-       (`Price`, `Clauses`, `WitnessRun` are public ports; the other eleven are `pub(crate)`)
-   tests/{parity.rs, allocations.rs, crossings.rs, points.rs}; benches/performance.rs
+   idiomatic-sh-ryo-screen/
+   ├── Cargo.toml                      # the manifest above
+   ├── benches/                         # benchmarks only; never built into the product
+   │   └── performance.rs              # both use cases and the three parts at N and 4N (item 6 BENCH)
+   ├── tests/                           # integration tests over the fixtures
+   │   ├── parity.rs                   # the screen never changes a finding (fixture ScreenFile)
+   │   ├── allocations.rs              # no allocation grows with N; facts read in place
+   │   ├── crossings.rs                # crossings equal the cells read
+   │   └── points.rs                   # every point entered and left
+   └── src/                             # the crate's code, laid out by concept
+       ├── lib.rs                      # pub mod inbound; pub mod domain; flat re-exports of the types (no use case)
+       ├── inbound.rs                  # mod lines
+       ├── inbound/                     # the use cases this crate offers
+       │   ├── use_cases.rs            # mod lines
+       │   └── use_cases/               # one folder per use case
+       │       ├── prepare_screens.rs  # mod lines
+       │       ├── prepare_screens/    # the per-worker preparation use case
+       │       │   ├── interface.rs    # PrepareScreensUseCase
+       │       │   ├── use_case.rs     # PrepareScreensUseCaseImpl<P, I>
+       │       │   ├── types.rs        # ScreenTarget, ScreenLanguage, RelationOffer, Offered, Numbering, Availability
+       │       │   └── use_case_test.rs # its tests
+       │       ├── screen.rs           # mod lines
+       │       └── screen/             # the per-file screen use case
+       │           ├── interface.rs    # ScreenUseCase { contents, checks }
+       │           ├── use_case.rs     # ScreenUseCaseImpl<C, W, I>
+       │           ├── types.rs        # ScreenFile (execute implements it), Verdict, Completeness, ProjectionCoverage,
+       │           │                   # Facts, PositionWords, RowsKnown, WordScan, WordMatch
+       │           ├── use_case_test.rs # its tests
+       │           ├── fixtures.rs     # mod lines (feature `fixtures`)
+       │           └── fixtures/        # test-only fakes and contract cases (feature `fixtures`)
+       │               ├── fake.rs     # a small ScreenFile for tests
+       │               └── contract.rs # the cases every ScreenFile implementer runs (execute runs them)
+       ├── domain.rs                   # mod lines
+       └── domain/                      # the concepts the use cases compose
+           ├── screening.rs            # mod lines
+           ├── screening/              # the pair decisions both use cases call
+           │   ├── interface.rs        # Screening
+           │   ├── service.rs          # ScreeningService
+           │   ├── service_test.rs     # its tests
+           │   ├── types.rs            # LocationColumn, LocatedNodes, Occupancy, Presence; ids, inputs, Domain, Need
+           │   ├── constants.rs        # SYNTAX, CHILD (compared through ryo_relations catalog words)
+           │   ├── node_set.rs         # mod lines
+           │   ├── node_set/           # NodeSet: value.rs, value_test.rs
+           │   ├── screen_scratch.rs   # mod lines
+           │   ├── screen_scratch/     # ScreenScratch: value.rs, value_test.rs
+           │   ├── screens.rs          # mod lines
+           │   └── screens/            # Screens: value.rs, value_test.rs
+           ├── price/                  # public port Price: types.rs, constants.rs, schedule_plan/value.rs, fixtures/contract.rs
+           ├── clauses/                # public port Clauses: bound_summary/value.rs, projection/value.rs, fixtures/contract.rs
+           ├── witness_run/            # public port WitnessRun: fixtures/contract.rs
+           ├── summarize/              # pub(crate): Builder's core; summary/value.rs
+           ├── atoms/                  # pub(crate): native, base, symbol, literal, matching, regex, number
+           ├── filters/                # pub(crate): same_row, filter, file_test, file_guard, in_branch
+           ├── selections/             # pub(crate): select, at_distance, ordered
+           ├── witness_program/        # pub(crate): the compiler roots and its case table
+           ├── optimize/               # pub(crate): collections/passes/{interface.rs, compact, groups, paths, patterns,
+           │                           # precheck, project, regexes}/item.rs
+           ├── projections/            # pub(crate): base, fact_projection, group, required_facts
+           ├── predicates/             # pub(crate): predicate, below, above, select, captured_suffix
+           ├── guards/                 # pub(crate): guards, possible_rows, Exclusion
+           ├── certify/                # pub(crate): the certificates behind Verdict::Answered
+           └── evaluate/               # pub(crate): the file pass; types.rs; collections/domains/{interface.rs, tree,
+                                       # logic, axes, rows, text, fact}/item.rs
    ```
+
+   Each concept under domain/ other than screening holds interface.rs (one trait) and service.rs, plus service_test.rs,
+   types.rs, constants.rs and values as sheet 5x and moves.tsv send them.
 
    Rules for the tree:
    1. No error type and no errors.rs: neither use case can fail.
@@ -276,8 +310,8 @@ Your dependencies are the generated stubs (BUILD.md step 3):
          +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
       The two injected per-file seams (`Clauses::contents`, `WitnessRun::checks`, generic, never `dyn`): +0.2%
          instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
-   MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, language, measure (idiomatic-sh-ryo-measure);
-      dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
+   MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, language, measure
+      (idiomatic-sh-ryo-measure); for tests idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
    DONE WHEN: (Integrator, after benchmarks (bead .25) joins; the same three lines are in item 9 INTEGRATOR)
       cargo bench -p idiomatic-sh-ryo-screen --bench performance -- --sample-count 3
          exits 0 and prints the three growth measures for each bench
@@ -303,11 +337,11 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    | 12 (through `ScreenFile`): fill on first use | ScreenFile port | `facts` fills on the first ask; `rows_known`, `read_in_part`, `any_word` never fill |
    | 24 (through `asked_first`): one provider call per file | Screens | `Screens::asked_first` |
 
-   Row 38 is execute's. Rows 26 and 46 were lost on build 139. Row 13 (one prepared set shared by every worker) is not
-   carried: M14 prepares per worker; it is a later perf iteration. The port is crossed once per relation per file; no
-   `dyn`; fact cells are read in place. The `CHECK_SESSION` names `screen`, `bound_proofs`, `skipped`, `certified` stay
-   (execute times and counts them); `literal_positions` and `requirement_programs` are read from this crate
-   (`ScreenScratch::literal_positions`, `Screens::requirement_programs`) into execute's counters.
+   Row 38 is execute's. Rows 26 and 46 were lost on build 139. Row 13 (one prepared set shared by every worker) is
+   not carried, since M14 prepares per worker; it is a later perf iteration. The port is crossed once per relation
+   per file; no `dyn`; fact cells are read in place. The `CHECK_SESSION` names `screen`, `bound_proofs`, `skipped`,
+   `certified` stay (execute times and counts them); `literal_positions` and `requirement_programs` are read from
+   this crate (`ScreenScratch::literal_positions`, `Screens::requirement_programs`) into execute's counters.
 
    Mechanisms it must not change (mechanisms.md): M14 (prepare per worker, once per language, at execute's `open`); M15
    (two calls per file, `contents` before execute's fill, `checks` after); M16 (`facts` reads execute's store-table

@@ -52,64 +52,114 @@ SDK share one port and one count type.
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
-// Once per set of jobs: run them through the scheduler; answers in job order.
-// Hands `run` min(workers, jobs) closures, at least 1. Lint holds it.
+/// Runs a set of owned jobs through the scheduler and answers in job order; it exists so the "run these jobs, collect
+/// answers in order" helper has one definition. Built once at the edge with the scheduler and the started worker count;
+/// lint holds it.
 pub trait SpreadUseCase: Send + Sync {
+    /// Runs `work` once per job, handing `run` min(workers, jobs) closures (at least 1), and answers the values in job
+    /// order. Fails with `SchedulerError` when the port refuses; panics above `u32::MAX` jobs. Called once per set.
     fn spread<J: Send, T: Send>(&self, jobs: Vec<J>, work: impl Fn(J) -> T + Sync)
         -> Result<Spread<T>, SchedulerError>;
 }
-pub struct Spread<T> { pub values: Vec<T> }
+/// What `spread` answers: a named wrapper so no public signature returns a bare tuple.
+pub struct Spread<T> {
+    /// One answer per job, in job order.
+    pub values: Vec<T>,
+}
 
-// Once per run, at the edge: how many workers to start (0 asked = as many as the machine has).
+/// Decides how many workers to start; it exists so pool sizing has one home and one count type.
 pub trait WorkersToStartUseCase: Send + Sync {
+    /// Answers the machine's count when 0 is asked, else the smaller of the asked and the machine's. Never fails.
+    /// Called once per run, at the edge.
     fn workers_to_start(&self, asked: WorkersAsked) -> WorkerCount;
 }
+/// The worker count a caller asked for (0 = as many as the machine has).
 pub struct WorkersAsked(pub usize);
 ```
 
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-// Built once by an edge; lint, project and the SDK hold it as Arc<dyn SchedulerPort>.
+/// Runs numbered jobs on workers; built once by an edge and held by lint, project and the SDK as
+/// `Arc<dyn SchedulerPort>`, so one place spreads work.
 pub trait SchedulerPort: Send + Sync + Debug {
-    /// Once per set: each worker closure is called once per job it takes, on one thread for the whole run.
+    /// Calls each worker closure once per job it takes, each worker on one thread for the whole run; returns when every
+    /// job ran. Fails with `NoWorkers` on an empty worker slice, `Unavailable` when the pool could not be built.
+    /// Called once per set (a phase of a request).
     fn run(&self, workers: &mut [Box<dyn FnMut(JobNumber) + Send + '_>], count: JobCount)
         -> Result<(), SchedulerError>;
-    /// Once per lint call: runs `job` on the pool's owner thread (thread 0), the same thread every call.
-    /// No default body: every adapter and fake answers it.
+    /// Runs `job` on the pool's owner thread (thread 0), the same thread every call, so lint reaches its thread-local
+    /// session. Fails with `Unavailable` and never calls the job when the pool could not be built. No default body.
     fn on_owner(&self, job: &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError>;
 }
+/// How many jobs a set holds.
 pub struct JobCount(pub u32);
+/// One job's number, 0 to count - 1, handed to the worker that runs it.
 pub struct JobNumber(pub u32);
+/// The one worker-count type every crate uses; given once to a factory or a use case.
 pub struct WorkerCount(pub u32);
-pub enum SchedulerError { Unavailable { reason: SchedulerFailure }, NoWorkers }
+/// Why a set of jobs could not run.
+pub enum SchedulerError {
+    /// The pool could not be built or is gone; carries the reason.
+    Unavailable {
+        /// What failed, for the caller's error report.
+        reason: SchedulerFailure,
+    },
+    /// No worker closure was given.
+    NoWorkers,
+}
+/// The text of a scheduler failure, named so no public field is a bare string.
 pub struct SchedulerFailure(pub Box<str>);
 ```
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
+/// Builds the spread use case over the edge's one scheduler; the measuring adapter is injected, never built here.
 impl SpreadUseCaseImpl {
+    /// Takes the scheduler, the started worker count and the measuring adapter; never fails.
     pub fn new<I: Instruments>(scheduler: Arc<dyn SchedulerPort>, workers: WorkerCount, instruments: I) -> Self;
 }
+/// Builds the sizing use case; the edge reads the machine, so the crate does no I/O.
 impl WorkersToStartUseCaseImpl {
+    /// Takes the machine's worker count and the measuring adapter; never fails.
     pub fn new<I: Instruments>(machine: WorkerCount, instruments: I) -> Self;
 }
-// ryo_scheduler::outbound::scheduler::factory, one per adapter directory
+/// Builds a rayon pool of `workers` threads; the edge's default scheduler.
 pub fn rayon<I: Instruments>(workers: WorkerCount, instruments: I) -> impl SchedulerPort;
+/// Runs jobs on a pool the caller owns (the benchmark harness's, Tastemaker's); never builds or copies the pool.
 pub fn rayon_over<P: AsRef<ThreadPool> + Send + Sync + 'static, I: Instruments>(pool: P, instruments: I)
     -> impl SchedulerPort;
+/// Runs every job in order on the calling thread; the designed one-thread adapter, used by tests and the bench.
 pub fn sequential<I: Instruments>(instruments: I) -> impl SchedulerPort;
-// Behind `fixtures`, for other crates' tests:
-pub struct SchedulerFake;            // runs every job on its one worker
-pub struct FailingSchedulerFake;     // answers Unavailable
-pub struct CountingSchedulerFake { pub blocks: Mutex<Vec<JobCount>> }  // heap blocks per job
+/// Behind `fixtures`: runs every job on its one worker, for other crates' tests.
+pub struct SchedulerFake;
+/// Behind `fixtures`: answers `Unavailable`, for other crates' refusal tests.
+pub struct FailingSchedulerFake;
+/// Behind `fixtures`: counts the heap blocks each job allocates, so callers can prove no per-job allocation.
+pub struct CountingSchedulerFake {
+    /// Heap blocks allocated per `run`, in `JobCount`.
+    pub blocks: Mutex<Vec<JobCount>>,
+}
 ```
 
 ### 5.4 Key types
 
 ```rust
-pub enum SchedulerPoint { Spread, Run, Job, OnOwner, WorkersToStart }
+/// The crate's measuring points; each converts to its stable name (`scheduler.<name>`).
+pub enum SchedulerPoint {
+    /// `scheduler.spread`: one `spread` call.
+    Spread,
+    /// `scheduler.run`: one `run` call.
+    Run,
+    /// `scheduler.job`: one job, on the thread that ran it; the per-step point.
+    Job,
+    /// `scheduler.on_owner`: one `on_owner` call.
+    OnOwner,
+    /// `scheduler.workers_to_start`: one sizing call.
+    WorkersToStart,
+}
+/// Turns a point into the name the measuring adapter records.
 impl From<SchedulerPoint> for PointName;
 ```
 

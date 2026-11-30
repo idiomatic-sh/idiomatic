@@ -92,16 +92,59 @@ Decisions in force (spec.md section 10; DECISIONS.md 18.1 to 18.6):
    Source tree (sheet 5t Files):
 
    ```text
-   Cargo.toml
-   src/lib.rs                          pub mod inbound; pub mod outbound; flat pub use of ValidateRequest, ValidateReport, ValidateError, CheckPort, JudgePort
-   src/cases.rs                        the shared case runner (#[cfg(test)])
-   src/inbound.rs  src/inbound/use_cases.rs  src/inbound/use_cases/validate.rs
-   src/inbound/use_cases/validate/     interface.rs use_case.rs types.rs errors.rs use_case_test.rs
-   src/outbound.rs                     pub mod check; pub mod judge;
-   src/outbound/check.rs  src/outbound/check/      interface.rs factory.rs adapters.rs adapters/ryoql.rs adapters/ryoql/{adapter,adapter_test}.rs fixtures.rs fixtures/{fake,contract}.rs
-   src/outbound/judge.rs  src/outbound/judge/      interface.rs factory.rs adapters.rs adapters/plan.rs adapters/plan/{adapter,adapter_test}.rs fixtures.rs fixtures/{fake,contract}.rs
-   tests/points.rs
-   benches/performance.rs  benches/performance/validate/bench.rs
+   idiomatic-sh-ryo-validate/
+   ├── Cargo.toml                          # the manifest of item 1
+   ├── src                                # the library's source
+   │   ├── lib.rs                          # pub mod inbound; pub mod outbound; flat pub use of ValidateRequest, ValidateReport, ValidateError, CheckPort, JudgePort
+   │   ├── cases.rs                        # the shared case runner (#[cfg(test)])
+   │   ├── inbound.rs                      # mod lines only
+   │   ├── inbound                        # the use case the crate offers
+   │   │   ├── use_cases.rs                # pub mod validate;
+   │   │   └── use_cases                  # one folder per use case
+   │   │       ├── validate.rs             # mod lines; #[cfg(test)] mod use_case_test;
+   │   │       └── validate               # the validate use case
+   │   │           ├── interface.rs        # ValidateUseCase
+   │   │           ├── use_case.rs         # ValidateUseCaseImpl, ValidatePorts
+   │   │           ├── types.rs            # ValidateRequest, ValidateReport, ValidatePoint
+   │   │           ├── errors.rs           # ValidateError
+   │   │           └── use_case_test.rs    # the restated verdict tests over the fakes
+   │   ├── outbound.rs                     # pub mod check; pub mod judge;
+   │   └── outbound                       # the ports the crate needs, each with its adapter
+   │       ├── check.rs                    # mod lines only
+   │       ├── check                      # the check port and its RyoQL adapter
+   │       │   ├── interface.rs            # CheckPort
+   │       │   ├── factory.rs              # ryoql(C)
+   │       │   ├── adapters.rs             # mod lines only
+   │       │   ├── adapters               # one folder per adapter
+   │       │   │   ├── ryoql.rs            # mod lines only
+   │       │   │   └── ryoql              # the adapter over RyoQL's check
+   │       │   │       ├── adapter.rs      # CheckRyoqlAdapter, passes Check::check and Check::locate through
+   │       │   │       └── adapter_test.rs # the adapter against the port contract
+   │       │   ├── fixtures.rs             # mod lines only
+   │       │   └── fixtures               # the fake and the port contract
+   │       │       ├── fake.rs             # the scripted, recording fake
+   │       │       └── contract.rs         # the port contract every implementor runs
+   │       ├── judge.rs                    # mod lines only
+   │       └── judge                      # the judge port and its plan adapter
+   │           ├── interface.rs            # JudgePort
+   │           ├── factory.rs              # plan(L)
+   │           ├── adapters.rs             # mod lines only
+   │           ├── adapters               # one folder per adapter
+   │           │   ├── plan.rs             # mod lines only
+   │           │   └── plan               # the adapter over the plan's lower
+   │           │       ├── adapter.rs      # JudgePlanAdapter, passes Lower::judge through
+   │           │       └── adapter_test.rs # the adapter against the port contract
+   │           ├── fixtures.rs             # mod lines only
+   │           └── fixtures               # the fake and the port contract
+   │               ├── fake.rs             # the scripted, recording fake
+   │               └── contract.rs         # the port contract every implementor runs
+   ├── tests                              # integration tests
+   │   └── points.rs                       # validate_enters_every_point
+   └── benches                            # the PROFILE bench
+       ├── performance.rs                  # the divan main
+       └── performance                    # one folder per measured method
+           └── validate                   # the validate use case's bench
+               └── bench.rs                # validate/validate over the 45 frozen queries, at N and 4N
    ```
 
 2. MOVE THE CODE (moves.tsv, 41 rows)
@@ -187,8 +230,8 @@ Decisions in force (spec.md section 10; DECISIONS.md 18.1 to 18.6):
 
    Planted bugs these catch: a check refusal mapped to the wrong variant; a judge refusal swallowed; the unknown kind's
    origin dropped; `reads`/`operators` from the wrong program; `steps` not `JudgedQuery.steps`; `PlanError::Refused`
-   mapped to anything but `Refused`; an `Uncompilable` span other than the whole root text. No allocation test: no table
-   type crosses this crate (sheet 9).
+   mapped to anything but `Refused`; an `Uncompilable` span other than the whole root text. No allocation test: this crate
+   passes no table value (sheet 9).
 
 6. PROFILE
    MAY IMPORT: relations, operators, ryoql, plan, language, measure; dev: idiomatic-sh-ryo-measure with features

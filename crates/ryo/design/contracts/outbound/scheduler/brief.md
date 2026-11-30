@@ -89,38 +89,61 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
    The `src` tree:
 
    ```text
-   Cargo.toml
-   benches/performance.rs
-   benches/performance/scheduler/bench.rs
-   tests/points.rs                                         scheduler_enters_every_point
-   src/lib.rs
-   src/cases.rs
-   src/outbound.rs
-   src/outbound/scheduler.rs
-   src/outbound/scheduler/interface.rs                     SchedulerPort (run, on_owner; no default body)
-   src/outbound/scheduler/types.rs                         JobCount, JobNumber, WorkerCount, SchedulerFailure, SchedulerPoint + From<SchedulerPoint> for PointName
-   src/outbound/scheduler/errors.rs                        SchedulerError
-   src/outbound/scheduler/factory.rs                       rayon, rayon_over, sequential
-   src/outbound/scheduler/adapters.rs
-   src/outbound/scheduler/adapters/rayon.rs                + rayon/adapter.rs (SchedulerRayonAdapter), rayon/adapter_test.rs
-   src/outbound/scheduler/adapters/rayon_over.rs           + rayon_over/adapter.rs (SchedulerRayonOverAdapter), rayon_over/adapter_test.rs
-   src/outbound/scheduler/adapters/sequential.rs           + sequential/adapter.rs (SchedulerSequentialAdapter), sequential/adapter_test.rs
-   src/outbound/scheduler/fixtures.rs                      pub mod fake; #[cfg(test)] mod contract; #[cfg(test)] mod fake_test;
-   src/outbound/scheduler/fixtures/contract.rs             CASES, check (crate-private)
-   src/outbound/scheduler/fixtures/fake.rs                 SchedulerFake, FailingSchedulerFake, CountingSchedulerFake
-   src/outbound/scheduler/fixtures/fake_test.rs
-   src/inbound.rs
-   src/inbound/use_cases.rs
-   src/inbound/use_cases/spread.rs
-   src/inbound/use_cases/spread/interface.rs               SpreadUseCase
-   src/inbound/use_cases/spread/types.rs                   Spread<T> { values }
-   src/inbound/use_cases/spread/use_case.rs                SpreadUseCaseImpl
-   src/inbound/use_cases/spread/use_case_test.rs
-   src/inbound/use_cases/workers_to_start.rs
-   src/inbound/use_cases/workers_to_start/interface.rs     WorkersToStartUseCase
-   src/inbound/use_cases/workers_to_start/types.rs         WorkersAsked
-   src/inbound/use_cases/workers_to_start/use_case.rs      WorkersToStartUseCaseImpl
-   src/inbound/use_cases/workers_to_start/use_case_test.rs
+   idiomatic-sh-ryo-scheduler/
+   ├── Cargo.toml   # the manifest
+   ├── benches/   # benchmarks only; never built into the product
+   │   ├── performance.rs   # the bench main (divan)
+   │   └── performance/   # the bench workloads
+   │       └── scheduler/   # the `scheduler` concept
+   │           └── bench.rs   # the bench workload
+   ├── tests/   # integration tests, each its own binary
+   │   └── points.rs   # scheduler_enters_every_point
+   └── src/   # the crate's code, laid out by concept
+       ├── lib.rs   # the crate root and its flat re-exports
+       ├── cases.rs   # the case-table harness, test-only
+       ├── outbound.rs   # module file: `mod` lines
+       ├── outbound/   # the outbound port and its adapters
+       │   ├── scheduler.rs   # module file: `mod` lines
+       │   └── scheduler/   # the `scheduler` concept
+       │       ├── interface.rs   # SchedulerPort (run, on_owner; no default body)
+       │       ├── types.rs   # JobCount, JobNumber, WorkerCount, SchedulerFailure, SchedulerPoint + From<SchedulerPoint> for PointName
+       │       ├── errors.rs   # SchedulerError
+       │       ├── factory.rs   # rayon, rayon_over, sequential
+       │       ├── adapters.rs   # module file: `mod` lines
+       │       ├── adapters/   # one directory per adapter
+       │       │   ├── rayon.rs   # module file: `mod` lines
+       │       │   ├── rayon/   # the `rayon` concept
+       │       │   │   ├── adapter.rs   # SchedulerRayonAdapter
+       │       │   │   └── adapter_test.rs   # the adapter's tests
+       │       │   ├── rayon_over.rs   # module file: `mod` lines
+       │       │   ├── rayon_over/   # the `rayon_over` concept
+       │       │   │   ├── adapter.rs   # SchedulerRayonOverAdapter
+       │       │   │   └── adapter_test.rs   # the adapter's tests
+       │       │   ├── sequential.rs   # module file: `mod` lines
+       │       │   └── sequential/   # the `sequential` concept
+       │       │       ├── adapter.rs   # SchedulerSequentialAdapter
+       │       │       └── adapter_test.rs   # the adapter's tests
+       │       ├── fixtures.rs   # pub mod fake; #[cfg(test)] mod contract; #[cfg(test)] mod fake_test;
+       │       └── fixtures/   # test fakes and the contract cases
+       │           ├── contract.rs   # CASES, check (crate-private)
+       │           ├── fake.rs   # SchedulerFake, FailingSchedulerFake, CountingSchedulerFake
+       │           └── fake_test.rs   # the fakes' tests
+       ├── inbound.rs   # module file: `mod` lines
+       └── inbound/   # the use cases the crate offers
+           ├── use_cases.rs   # module file: `mod` lines
+           └── use_cases/   # one directory per use case
+               ├── spread.rs   # module file: `mod` lines
+               ├── spread/   # the `spread` concept
+               │   ├── interface.rs   # SpreadUseCase
+               │   ├── types.rs   # Spread<T> { values }
+               │   ├── use_case.rs   # SpreadUseCaseImpl
+               │   └── use_case_test.rs   # the use case's tests
+               ├── workers_to_start.rs   # module file: `mod` lines
+               └── workers_to_start/   # the `workers_to_start` concept
+                   ├── interface.rs   # WorkersToStartUseCase
+                   ├── types.rs   # WorkersAsked
+                   ├── use_case.rs   # WorkersToStartUseCaseImpl
+                   └── use_case_test.rs   # the use case's tests
    ```
 
    `lib.rs`: `pub mod inbound; pub mod outbound; #[cfg(test)] mod cases;` and the flat `pub use` of SchedulerPort,

@@ -52,10 +52,16 @@ mechanisms that close the gaps, and the checks that hold every crate to it.
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
+/// The one measuring contract: every service takes it through `new` and calls it at its typed points, so the adapter an
+/// edge passes decides what is measured and the crate never reads a clock itself.
 pub trait ryo_measure::instruments::interface::Instruments: Clone + Send + Sync {
+    /// What `enter` hands back to `leave` (a start time, a counter snapshot, or `Unmeasured` when Off).
     type Start;
+    /// Marks entry into a point; called before the work the point covers.
     fn enter(&self, point: ryo_measure::instruments::types::PointName) -> Self::Start;
+    /// Marks the end of the point's work, with the rows it read and made.
     fn leave(&self, start: Self::Start, rows_in: ryo_measure::instruments::types::RowsIn, rows_out: ryo_measure::instruments::types::RowsOut);
+    /// Records how a point answered (ok, refused, found, missing), for outcome rates.
     fn outcome(&self, point: ryo_measure::instruments::types::PointName, outcome: ryo_measure::instruments::types::OutcomeName);
 }
 ```
@@ -65,7 +71,9 @@ pub trait ryo_measure::instruments::interface::Instruments: Clone + Send + Sync 
 The real tools are adapters of one port in `ryo_profile` (outbound/profile), which adds the output:
 
 ```rust
+/// A real measuring tool: an `Instruments` adapter that can also print what it measured.
 pub trait ryo_profile::outbound::instruments::interface::InstrumentsPort: ryo_measure::instruments::interface::Instruments {
+    /// The METER rows of this run, printed by `ryo-profile` or a metered image after the run.
     fn lines(&self) -> ryo_profile::outbound::instruments::types::MeterLines;
 }
 ```
@@ -73,11 +81,28 @@ pub trait ryo_profile::outbound::instruments::interface::InstrumentsPort: ryo_me
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
-pub const fn ryo_measure::instruments::service::InstrumentsOff::new() -> Self;   // Start = Unmeasured
-// ryo_profile::outbound::instruments::factory, each -> impl InstrumentsPort
-pub fn clock();  pub fn allocations();  pub fn counts();  pub fn trace();  pub fn instructions();
-pub fn samples();  pub fn heap_snapshot();  pub fn hardware();  pub fn run_counters();
-pub fn on();     // every tool at once
+/// The Off adapter every default and gate composition passes; its `Start` is `Unmeasured` and every call is empty.
+pub const fn ryo_measure::instruments::service::InstrumentsOff::new() -> Self;
+/// Thread CPU, wall, self CPU, off-CPU and latency histogram per point (`ryo_profile::outbound::instruments::factory`).
+pub fn clock() -> impl InstrumentsPort;
+/// Allocation calls and bytes per point.
+pub fn allocations() -> impl InstrumentsPort;
+/// Calls, rows in and rows out per point.
+pub fn counts() -> impl InstrumentsPort;
+/// One `tracing` span per point, for trace viewers.
+pub fn trace() -> impl InstrumentsPort;
+/// Callgrind collection around each point.
+pub fn instructions() -> impl InstrumentsPort;
+/// perf markers at each point.
+pub fn samples() -> impl InstrumentsPort;
+/// A heap snapshot at each point.
+pub fn heap_snapshot() -> impl InstrumentsPort;
+/// Hardware cache and branch counters, where the host supports them.
+pub fn hardware() -> impl InstrumentsPort;
+/// Build 139's printed run counters, including the phase clocks (mechanisms.md M18).
+pub fn run_counters() -> impl InstrumentsPort;
+/// Every tool at once, for `ryo-profile` with no `--tool`.
+pub fn on() -> impl InstrumentsPort;
 ```
 
 | Composition | Passes |
@@ -90,17 +115,30 @@ pub fn on();     // every tool at once
 ### 5.4 Key types
 
 ```rust
+/// A point's stable name (`<crate>.<concept>.<point>`), mapped from each crate's `<Crate>Point` enum.
 pub struct ryo_measure::instruments::types::PointName(pub &'static str);
+/// The rows a point read, so a tool can report rows in per point.
 pub struct ryo_measure::instruments::types::RowsIn(pub u64);
+/// The rows a point made, so a tool can report rows out per point.
 pub struct ryo_measure::instruments::types::RowsOut(pub u64);
+/// How a point answered, for outcome rates.
 pub struct ryo_measure::instruments::types::OutcomeName(pub &'static str);
+/// The Off adapter's `Start`: nothing was measured.
 pub struct ryo_measure::instruments::types::Unmeasured;
-// the one counting allocator (std only, not under fixtures; used by allocation tests and the metered images)
+/// The one counting allocator (std only, not under fixtures), used by the allocation tests and the metered images.
 pub struct ryo_measure::allocations::counting_allocator::value::CountingAllocator<A>;
-pub struct ryo_measure::allocations::types::AllocationCounts { pub calls: AllocationCalls, pub bytes: AllocationBytes }
-// test-only (fixtures)
-pub struct ryo_measure::fixtures::recording_instruments::service::RecordingInstruments;  // events(), enters(point)
+/// What the counting allocator counted.
+pub struct ryo_measure::allocations::types::AllocationCounts {
+    /// Allocation calls.
+    pub calls: AllocationCalls,
+    /// Allocated bytes.
+    pub bytes: AllocationBytes,
+}
+/// Test-only (fixtures): records every enter, leave and outcome, so a crate's test can prove it reports every point.
+pub struct ryo_measure::fixtures::recording_instruments::service::RecordingInstruments;
+/// Test-only: passes when every given point was entered at least once.
 pub fn ryo_measure::fixtures::contract::reports_every_point(&RecordedEvents, &[PointName]);
+/// Test-only: the contract every `Instruments` adapter must satisfy.
 pub fn ryo_measure::fixtures::contract::tool_contract<K: Instruments>(K);
 ```
 

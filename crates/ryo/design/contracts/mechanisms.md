@@ -76,10 +76,17 @@ None.
 The store calls that carry build 139's mechanisms (M1, M3, M4, M47):
 
 ```rust
-pub fn ryo_table::tables::interface::Tables::pack(&mut self, &Self::Table) -> Self::Packed;      // M3: World::carry
-pub fn ryo_table::tables::interface::Tables::renumber(&mut self, Self::Packed, ryo_table::FileRenumbering<'_>, ryo_table::WordRenumbering<'_>) -> Self::Packed;  // M4: CarriedBlock::receive
-pub fn ryo_table::tables::interface::Tables::answers(&mut self, &Self::Table) -> Self::Answers;  // M1: packed answer rows
-pub fn ryo_store::Store::write_retained(&mut self, &ryo_store::PreparedShape, ryo_table::RowCount) -> ryo_store::WorkerWriter<P, I>;  // M47: Table::retained
+/// Packs a file's carried table once per crossing in the worker (M3: build 139's `World::carry`), so the hand-over
+/// holds packed blocks, never an unpacked table.
+pub fn ryo_table::tables::interface::Tables::pack(&mut self, &Self::Table) -> Self::Packed;
+/// Re-numbers a packed block's files and words into the coordinator's numbering, once per block (M4: build 139's
+/// `CarriedBlock::receive`).
+pub fn ryo_table::tables::interface::Tables::renumber(&mut self, Self::Packed, ryo_table::FileRenumbering<'_>, ryo_table::WordRenumbering<'_>) -> Self::Packed;
+/// Makes a rule's packed answer rows from its located table, once per rule per file (M1: build 139's packed answers).
+pub fn ryo_table::tables::interface::Tables::answers(&mut self, &Self::Table) -> Self::Answers;
+/// Writes a table whose columns are kept past its step, sized exactly and outside the worker's pool (M47: build 139's
+/// `Table::retained`, called at its seven sites).
+pub fn ryo_store::Store::write_retained(&mut self, &ryo_store::PreparedShape, ryo_table::RowCount) -> ryo_store::WorkerWriter<P, I>;
 ```
 
 ## 6. Requirements

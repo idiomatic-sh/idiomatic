@@ -123,46 +123,68 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 
    ```text
    crates/ryo/crates/domain/idiomatic-sh-ryo-operators/
-   ├── Cargo.toml, README.md (what operators owns; the six concepts), LICENSE
-   ├── benches/performance.rs, benches/performance/{kernels,graphs}/bench.rs
-   ├── tests/allocation.rs, tests/bdd.rs, tests/points.rs, tests/features/{prepare,run}.feature
-   └── src/
-       ├── lib.rs                 mod lines of the six concepts; flat pub use of every listed item
-       ├── cases.rs               the CaseName case-table runner, #[cfg(test)] pub mod cases
-       ├── prepare.rs, prepare/
-       │   ├── interface.rs       Prepare
-       │   ├── service.rs         PrepareService<K, C, I>, impl Prepare (each node prepared once through the injected KernelPrepare)
-       │   ├── service_test.rs, service_test/{catalog,flows,growth}/test.rs (each group declared by service_test/<group>.rs)
-       │   ├── types.rs           PlanInput, StepScope, TreeForm, ... Gate, StepSummary, SubjectScope, InputSet, NodeTotal
-       │   ├── logical_program.rs, logical_program/{value.rs, value_test.rs}
-       │   ├── prepared_program.rs, prepared_program/{value.rs, value_test.rs}
-       │   └── collections.rs, collections/rewrites.rs, collections/rewrites/{interface.rs, <rewrite>.rs, <rewrite>/{item.rs, item_test.rs}}
-       ├── run.rs, run/
-       │   ├── interface.rs       Run; its handles PlanInputs, Resources
-       │   ├── service.rs         RunService<K, T, I>, impl Run (the pull between kernels; stop asked of Stops<S>, kernel of Kernels<S>)
-       │   ├── service_test.rs, service_test/<group>/test.rs (27 case-table groups of moves.tsv)
-       │   ├── types.rs           NodeRows, RunPhase, AdmittedSubjects, RunCounts, StepCount, FactRows, HeldRows, ... OperatorsPoint
-       │   ├── fixtures.rs, fixtures/{contract.rs, the case-table fixtures of moves.tsv}
-       │   ├── groups.rs, groups/{value.rs, value_test.rs}          the grouping index, no cell copies (sheet 5x)
-       │   └── file_buffers.rs, file_buffers/{value.rs, value_test.rs}   FileBuffers<S>
-       ├── operator_catalog.rs, operator_catalog/
-       │   ├── interface.rs, service.rs, service_test.rs, types.rs  OperatorCatalog, OperatorCatalogService<I>, OperatorCall and the arguments
-       │   ├── shared_rows.rs, shared_rows/{value.rs, value_test.rs}
-       │   ├── shared_items.rs, shared_items/{value.rs, value_test.rs}
-       │   └── collections.rs, collections/operators.rs, collections/operators/{interface.rs, <op>.rs, <op>/{item.rs, item_test.rs}}
-       │                          34 item directories; constants.rs only in base and capture
-       ├── kernels.rs, kernels/
-       │   ├── interface.rs       Kernels<S> { kernel }, its handle KernelPrepare { prepare }
-       │   ├── service.rs         KernelsService<I>, new, with: the generated match over OperatorCall (build 139's Exec::step)
-       │   ├── service_test.rs
+   ├── Cargo.toml                    # the manifest of step 1: exact dependencies, only the test-only `fixtures` feature
+   ├── README.md                     # what operators owns; the six concepts
+   ├── LICENSE                       # the crate's licence, as main's
+   ├── benches/                      # benchmarks only; never built into the product
+   │   ├── performance.rs            # divan: `prepare/*`, `run/*`, one per kernel, at N and 4N (harness = false)
+   │   └── performance/{kernels,graphs}/bench.rs   # main's two benches, restored over a test store
+   ├── tests/                        # the crate's integration tests
+   │   ├── allocation.rs             # `allocations_independent_of_cell_count`
+   │   ├── bdd.rs                    # runs the prepare and run features (harness = false)
+   │   ├── points.rs                 # `operators_enters_every_point` over `RecordingInstruments`
+   │   └── features/{prepare,run}.feature                      # the 2 prepare and 2 run scenarios
+   └── src/                          # the crate's code, laid out by concept
+       ├── lib.rs                    # mod lines of the six concepts; flat pub use of every listed item
+       ├── cases.rs                  # the CaseName case-table runner, #[cfg(test)] pub mod cases
+       ├── prepare.rs                # mod lines of the prepare concept
+       ├── prepare/                  # the first call: a logical program to a prepared plan, once per worker
+       │   ├── interface.rs          # `Prepare`
+       │   ├── service.rs            # `PrepareService<K, C, I>`, impl Prepare (each node prepared once through the
+       │   │                         # injected KernelPrepare)
+       │   ├── service_test.rs, service_test/{catalog,flows,growth}/test.rs   # prepare tests; each group declared by
+       │   │                         # service_test/<group>.rs
+       │   ├── types.rs              # PlanInput, StepScope, TreeForm, ... Gate, StepSummary, SubjectScope, InputSet, NodeTotal
+       │   ├── logical_program.rs, logical_program/{value.rs, value_test.rs}     # `LogicalProgram` and its tests
+       │   ├── prepared_program.rs, prepared_program/{value.rs, value_test.rs}   # `PreparedProgram` and its tests
+       │   └── collections.rs, collections/rewrites.rs, collections/rewrites/{interface.rs, <rewrite>.rs,
+       │       <rewrite>/{item.rs, item_test.rs}}   # `RewritesItem` and the 4 plan-time rewrites (crate-private)
+       ├── run.rs                    # mod lines of the run concept
+       ├── run/                      # the second call: one node for one file
+       │   ├── interface.rs          # `Run`; its handles `PlanInputs`, `Resources`
+       │   ├── service.rs            # `RunService<K, T, I>`, impl Run (the pull between kernels; stop asked of `Stops<S>`,
+       │   │                         # kernel of `Kernels<S>`)
+       │   ├── service_test.rs, service_test/<group>/test.rs   # the 27 case-table groups of moves.tsv
+       │   ├── types.rs              # NodeRows, RunPhase, AdmittedSubjects, RunCounts, StepCount, FactRows, HeldRows, ...
+       │   │                         # OperatorsPoint
+       │   ├── fixtures.rs, fixtures/{contract.rs, the case-table fixtures of moves.tsv}   # run fixtures (fixtures feature)
+       │   ├── groups.rs, groups/{value.rs, value_test.rs}             # the grouping index, no cell copies (sheet 5x)
+       │   └── file_buffers.rs, file_buffers/{value.rs, value_test.rs} # `FileBuffers<S>` and its tests
+       ├── operator_catalog.rs       # mod lines of the catalog concept
+       ├── operator_catalog/         # reads about the operators that execute nothing
+       │   ├── interface.rs, service.rs, service_test.rs, types.rs     # `OperatorCatalog`, `OperatorCatalogService<I>`,
+       │   │                         # `OperatorCall` and the arguments
+       │   ├── shared_rows.rs, shared_rows/{value.rs, value_test.rs}   # `SharedRows` and its tests
+       │   ├── shared_items.rs, shared_items/{value.rs, value_test.rs} # `SharedItems` and its tests
+       │   └── collections.rs, collections/operators.rs, collections/operators/{interface.rs, <op>.rs,
+       │       <op>/{item.rs, item_test.rs}}   # 34 item directories; constants.rs only in base and capture
+       ├── kernels.rs                # mod lines of the kernels concept
+       ├── kernels/                  # the 34 kernels, injected so one can be swapped
+       │   ├── interface.rs          # `Kernels<S> { kernel }`, its handle `KernelPrepare { prepare }`
+       │   ├── service.rs            # `KernelsService<I>`, new, with: the generated match over OperatorCall (build 139's
+       │   │                         # Exec::step)
+       │   ├── service_test.rs       # `swapped_kernel_answers_its_operator`
        │   └── {prepared_step, kernel_run, swapped}.rs and {prepared_step, kernel_run, swapped}/{value.rs, value_test.rs}
-       ├── stops.rs, stops/{interface.rs, service.rs, service_test.rs, types.rs}   Stops<S>, StopsService<I>, StopAnswer
-       └── compare.rs, compare/
-           ├── interface.rs, service.rs, types.rs     Compare, CompareService<I>, Comparator, PlanExpression, ...
-           ├── service_test.rs, service_test/{comparators,matching,numbers}/test.rs
-           ├── shared_expression.rs, shared_expression/{value.rs, value_test.rs}
-           ├── bound_comparison.rs, bound_comparison/{value.rs, value_test.rs}
-           └── collections.rs, collections/functions.rs, collections/functions/{interface.rs, <fn>.rs, <fn>/{item.rs, item_test.rs}}
+       │                             # `PreparedStep`, `KernelRun`, `Swapped<K, X>` and their tests
+       ├── stops.rs, stops/{interface.rs, service.rs, service_test.rs, types.rs}   # `Stops<S>`, `StopsService<I>`, `StopAnswer`
+       ├── compare.rs                # mod lines of the compare concept
+       └── compare/                  # functions and patterns bound at prepare
+           ├── interface.rs, service.rs, types.rs   # `Compare`, `CompareService<I>`, Comparator, PlanExpression, ...
+           ├── service_test.rs, service_test/{comparators,matching,numbers}/test.rs   # comparison tests by topic
+           ├── shared_expression.rs, shared_expression/{value.rs, value_test.rs}   # `SharedExpression` and its tests
+           ├── bound_comparison.rs, bound_comparison/{value.rs, value_test.rs}     # `BoundComparison` and its tests
+           └── collections.rs, collections/functions.rs, collections/functions/{interface.rs, <fn>.rs,
+               <fn>/{item.rs, item_test.rs}}   # `FunctionsItem` and the 14 function items
    ```
 
    The 34 operators (`<op>`): antijoin as_of axis base capture closure cycles difference extend fits_rendered follow

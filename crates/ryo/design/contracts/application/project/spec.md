@@ -67,19 +67,32 @@ where `Programs` hands plan types; `corpus` only for `FileVersion`; `tree` only 
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
-// ryo_cross_file::inbound::use_cases::<dir>::interface
+/// The project read: the project's own facts, read once per project and lent to each file's visit.
+/// At `ryo_cross_file::inbound::use_cases::project_population::interface`; inbound/lint calls it.
 pub trait ProjectPopulationUseCase<S: ryo_table::Tables>: Send + Sync {
-    /// Once per project per call, before the first file.
+    /// Reads the project relations that loaded rules read (`RowScope::Project`) through the language port into
+    /// a store, packed once per (relation, file). Takes the loaded programs and the project's inventory and disk
+    /// view; returns the population, which lint lends per file. Called once per project per call, before the
+    /// first file; it never fails: refusals and partials travel inside the population.
     fn project_population<'a>(&'a self, programs: &'a ryo_programs::Programs, inputs: ProjectInputs<'a>)
         -> ProjectPopulation<'a, S::Packed>;
 }
+/// The hand-over intake: keeps what one file sent during `scan` until its last reader.
+/// At `ryo_cross_file::inbound::use_cases::receive::interface`; generic at the trait, so no method names a store.
 pub trait ReceiveUseCase<S: ryo_table::Tables>: Send + Sync {
-    /// Once per file, after `scan`: keep what the file sent in the worker's hand-over.
+    /// Moves the file's packed hand-over into the worker's `Handover`; reads words through the worker's scratch.
+    /// Called once per file, after `scan`; returns nothing and cannot fail.
     fn receive(&self, file: FileHandover<'_, S>, scratch: &ryo_execute::ScanScratch<'_, S>);
 }
+/// The cross-file run: every request's cross-file rules over all the hand-overs, once per call.
+/// At `ryo_cross_file::inbound::use_cases::cross_file::interface`.
 pub trait CrossFileUseCase: Send + Sync {
+    /// The store of the factory injected at `new`; each job opens its own store from it, on its own thread.
     type Store: ryo_table::Tables;
-    /// Once per call, after the last file, over every request.
+    /// Joins the workers' hand-overs in file order, runs every cross-file rule once over every request, releases
+    /// each carried table after its last reader and locates the rows. Takes the run (programs and requests) and
+    /// the hand-overs; returns one answer per (request, rule) and each request's unread files, or
+    /// `CrossFileError::WorkersFailed` when a job's worker fails. Called once per call, after the last file.
     fn cross_file<P: ryo_execute::ProjectTables + ?Sized>(&self, run: CrossFileRun<'_, P>,
         handed: Handovers<Self::Store>) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>;
 }
@@ -88,82 +101,191 @@ pub trait CrossFileUseCase: Send + Sync {
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-// declared here, swappable, handed in through CrossFileEnv::Spread
+/// Where the call's cross-file work runs: the scheduler's workers for a large cohort, else one store.
+/// Declared here, its one user; handed in through `CrossFileEnv::Spread` so the spreading can be swapped.
 pub trait CrossFileSpread<S: ryo_table::Tables>: Send + Sync {
+    /// Runs the call's cross-file jobs; returns their answers, or `CrossFileError::WorkersFailed` when a worker
+    /// fails. Called once per call.
     fn spread(&self, jobs: CrossFileJobs<'_, S>) -> Result<JobAnswers<S>, CrossFileError>;
 }
-// implemented here, declared by application/execute
-impl<S: ryo_table::Tables> ryo_execute::CrossFileSink<S> for FileHandover<'_, S> { /* rows, none, notes, manifest */ }
-impl<K: ryo_table::TableRead + Send + Sync + 'static> ryo_execute::ProjectTables for ProjectPopulation<'_, K> {
-    /* file_tables: the file's packed blocks read in place into the lent fills */
-}
-// used as they are: ryo_language::LanguagePort, ryo_scheduler::SchedulerPort, ryo_table::StoreFactory, ryo_tree::Locate
+// Implemented here, declared by application/execute:
+// - `ryo_execute::CrossFileSink<S>` for `FileHandover` (rows, none, notes, manifest), which execute's `scan` calls;
+// - `ryo_execute::ProjectTables` for `ProjectPopulation` (file_tables: the file's packed blocks read in place into
+//   the lent fills).
+// Used as they are: ryo_language::LanguagePort, ryo_scheduler::SchedulerPort, ryo_table::StoreFactory, ryo_tree::Locate.
 ```
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
+/// The cross-file use case's environment: its collaborators as one set of associated types (form B), so the
+/// use-case struct has one type parameter. Sits beside its struct in `cross_file/use_case.rs`.
 pub trait CrossFileEnv: Send + Sync {
+    /// The store factory each cross-file job opens its store from.
     type Stores: ryo_table::StoreFactory + Send;
+    /// Tree's shared locate code, which works out a cross-file row's line and column.
     type Locate: ryo_tree::Locate;
+    /// Where the jobs run: `SpreadService` in the product, a recording fixture in tests.
     type Spread: CrossFileSpread<<Self::Stores as ryo_table::StoreFactory>::Store>;
+    /// The per-rule budget: `UnboundedBudget` at the lint edge, lint's resident-memory budget at the rows edge.
     type Budget: RuleBudget;
+    /// The measuring kit; `InstrumentsOff` in the product and gate images.
     type Instruments: ryo_measure::instruments::interface::Instruments;
 }
 impl<E: CrossFileEnv> CrossFileUseCaseImpl<E> {
+    /// Builds the cross-file use case from the language port (crossed once per project) and the environment's
+    /// collaborators. Called once by the edge that composes lint.
     pub fn new(language: Arc<dyn ryo_language::LanguagePort>, stores: E::Stores, locate: E::Locate,
         spread: E::Spread, budget: E::Budget, kit: E::Instruments) -> Self;
 }
 impl<F: ryo_table::StoreFactory + Send, I: Instruments> ProjectPopulationUseCaseImpl<F, I> {
+    /// Builds the project read from the language port, the store factory it reads into and the kit (form A).
     pub fn new(language: Arc<dyn ryo_language::LanguagePort>, stores: F, kit: I) -> Self;
 }
-impl<I: Instruments> ReceiveUseCaseImpl<I> { pub fn new(kit: I) -> Self; }
-impl<I: Instruments> SpreadService<I> { pub fn new(scheduler: Arc<dyn ryo_scheduler::SchedulerPort>, kit: I) -> Self; }
-pub trait RuleBudget: Send + Sync { fn check(&self, rule: ryo_operators::RuleOrdinal) -> BudgetCheck; }
-impl UnboundedBudget { pub fn new() -> Self; } // always Fits
+impl<I: Instruments> ReceiveUseCaseImpl<I> {
+    /// Builds the intake; it holds only the kit, so every worker can share one.
+    pub fn new(kit: I) -> Self;
+}
+impl<I: Instruments> SpreadService<I> {
+    /// Builds the product's spreading over the scheduler port (crossed once per job batch) and the kit.
+    pub fn new(scheduler: Arc<dyn ryo_scheduler::SchedulerPort>, kit: I) -> Self;
+}
+/// The per-rule budget the cross-file run asks before each rule, so memory pressure refuses a rule
+/// instead of failing the call.
+pub trait RuleBudget: Send + Sync {
+    /// Answers whether `rule` fits the budget now; asked once per cross-file rule.
+    fn check(&self, rule: ryo_operators::RuleOrdinal) -> BudgetCheck;
+}
+impl UnboundedBudget {
+    /// Builds the budget that always answers `Fits`, for the lint edge.
+    pub fn new() -> Self;
+}
 ```
 
 ### 5.4 Key types
 
 ```rust
 impl<S: ryo_table::Tables> Handover<S> {
+    /// Opens one worker's hand-over, its dictionary seeded with the programs' declared words (M12).
     pub fn new(programs: &ryo_programs::Programs) -> Self;
+    /// Opens the intake for the next file, handed to execute's `scan` as its `CrossFileSink`.
     pub fn file(&mut self) -> FileHandover<'_, S>;
 }
+/// Every worker's hand-over, given to `cross_file` once per call.
 pub struct Handovers<S: ryo_table::Tables>(pub Vec<Handover<S>>);
+/// What the project read needs from the request.
 pub struct ProjectInputs<'a> {
+    /// The project's files.
     pub inventory: &'a [ryo_language::FilePath],
+    /// The disk as the language's `FileProject` (outbound/corpus implements it); the only disk this crate sees.
     pub observe: &'a (dyn ryo_language::FileProject + Sync),
 }
-impl<K> ProjectPopulation<'_, K> { pub fn per_file(&self, rule: ryo_operators::RuleOrdinal) -> ProjectReach; }
+impl<K> ProjectPopulation<'_, K> {
+    /// Answers whether `rule` may read the project per file (`PerFile`) or only in the cross-file run
+    /// (`WholeProject`: the read has partials or refusals, or a relation has two File columns or Node/Span cells).
+    pub fn per_file(&self, rule: ryo_operators::RuleOrdinal) -> ProjectReach;
+}
+/// One call's cross-file run.
 pub struct CrossFileRun<'r, P: ProjectTables + ?Sized = dyn ProjectTables> {
+    /// The loaded programs: which rules are cross-file and the cut they read.
     pub programs: &'r ryo_programs::Programs,
+    /// Every request of the call.
     pub requests: &'r [CrossFileRequest<'r, P>],
 }
+/// One request inside the run.
 pub struct CrossFileRequest<'r, P: ProjectTables + ?Sized = dyn ProjectTables> {
+    /// The request's project population, or none.
     pub project: RequestProject<'r, P>,
+    /// The cross-file rules this request runs.
     pub rules: &'r [ryo_operators::RuleOrdinal],
+    /// The request's files, each read or unread.
     pub files: &'r [RequestFile<'r>],
+    /// The host's tables, filled into each job's own store.
     pub hosted: &'r [&'r dyn ryo_execute::HostTables],
 }
-pub enum RequestProject<'r, P: ProjectTables + ?Sized = dyn ProjectTables> { Read(&'r P), NotRead }
-pub enum RequestFile<'r> { Read { file: FileId, version: &'r ryo_corpus::FileVersion }, Unread(FileId) }
+/// A request's project: generic so lint's population is read per file without dynamic dispatch.
+pub enum RequestProject<'r, P: ProjectTables + ?Sized = dyn ProjectTables> {
+    /// The population, lent for the run.
+    Read(&'r P),
+    /// The request reads no project.
+    NotRead,
+}
+/// One file of a request.
+pub enum RequestFile<'r> {
+    /// A file read in this call, with the version whose bytes locate its rows.
+    Read {
+        /// The file's number in the run.
+        file: FileId,
+        /// The bytes it was read with.
+        version: &'r ryo_corpus::FileVersion,
+    },
+    /// A file the language could not read.
+    Unread(FileId),
+}
+/// What the run answers, once per call.
 pub struct CrossFileAnswers<S: ryo_table::Tables> {
+    /// One answer per (request, rule).
     pub rules: Vec<CrossFileAnswer<S>>,
+    /// The words the answers' cells are numbered in.
     pub words: ryo_symbols::FrozenDictionary,
+    /// Each request's unread files (decision 10).
     pub unread: Box<[RequestUnread]>,
 }
+/// One cross-file rule's answer for one request.
 pub struct CrossFileAnswer<S: ryo_table::Tables> {
-    pub request: RequestNumber, pub rule: ryo_operators::RuleOrdinal, pub answer: ryo_execute::RuleAnswer<S>,
-    pub skipped: Box<[FileId]>, pub partial: Box<[CrossFilePartial]>,
+    /// The request it answers.
+    pub request: RequestNumber,
+    /// The rule it answers for.
+    pub rule: ryo_operators::RuleOrdinal,
+    /// execute's answer type, as a per-file rule answers (one packed table per rule, or a refusal).
+    pub answer: ryo_execute::RuleAnswer<S>,
+    /// The files the rule skipped.
+    pub skipped: Box<[FileId]>,
+    /// The inputs it read in part.
+    pub partial: Box<[CrossFilePartial]>,
 }
-pub struct CrossFilePartial { pub at: PartialPlace, pub read: ryo_execute::PartialRead }
-pub enum PartialPlace { Repository, File(FileId) }
-pub struct RequestUnread { pub request: RequestNumber, pub files: Box<[ryo_language::Refused]> }
+/// One input read in part.
+pub struct CrossFilePartial {
+    /// Where: the repository or one file.
+    pub at: PartialPlace,
+    /// What was missing, in execute's words.
+    pub read: ryo_execute::PartialRead,
+}
+/// Where a partial read happened.
+pub enum PartialPlace {
+    /// The repository as a whole.
+    Repository,
+    /// One file.
+    File(FileId),
+}
+/// One request's unread files.
+pub struct RequestUnread {
+    /// The request.
+    pub request: RequestNumber,
+    /// The files the language refused, with why.
+    pub files: Box<[ryo_language::Refused]>,
+}
+/// A request's number in the call.
 pub struct RequestNumber(pub u32);
-pub enum ProjectReach { PerFile, WholeProject }
-pub enum BudgetCheck { Fits, Exceeds }
-pub enum CrossFileError { WorkersFailed }
+/// May a rule read the project per file?
+pub enum ProjectReach {
+    /// Yes: each file's visit reads its slice.
+    PerFile,
+    /// No: the rule reads the project only in the cross-file run.
+    WholeProject,
+}
+/// The budget's answer for one rule.
+pub enum BudgetCheck {
+    /// The rule runs.
+    Fits,
+    /// The rule answers `FileRefusal::OverBudget`.
+    Exceeds,
+}
+/// Why the whole run failed (a rule's own refusal is an answer, not an error).
+pub enum CrossFileError {
+    /// A worker running cross-file jobs failed.
+    WorkersFailed,
+}
 ```
 
 `CrossFilePoint` (27 named points) and every main and executor item of api.txt's NO LONGER PUBLIC section stay private.

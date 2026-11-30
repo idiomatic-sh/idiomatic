@@ -124,33 +124,71 @@ Decisions already made (spec.md section 10; build as written):
 
    ```text
    idiomatic-sh-ryo-cross_file/
-     Cargo.toml
-     benches/performance.rs
-     tests/allocations.rs  tests/crossings.rs  tests/points.rs
-     src/lib.rs                                   pub mod inbound; pub mod domain; flat pub use of the types and errors
-     src/inbound.rs                               pub mod use_cases;
-     src/inbound/use_cases.rs                     pub mod project_population; pub mod receive; pub mod cross_file;
-     src/inbound/use_cases/project_population.rs  interface.rs  use_case.rs  types.rs (ProjectInputs)  use_case_test.rs
-     src/inbound/use_cases/receive.rs             interface.rs  use_case.rs  use_case_test.rs
-     src/inbound/use_cases/cross_file.rs          interface.rs  use_case.rs (the driver only: CrossFileUseCaseImpl<E>, CrossFileEnv)
-     src/inbound/use_cases/cross_file/types.rs    CrossFileRun, CrossFileRequest, RequestFile, RequestProject, CrossFileAnswer,
-                                                  and CrossFilePartial, PartialPlace, CrossFileAnswers, RequestUnread, RequestNumber, BudgetCheck
-     src/inbound/use_cases/cross_file/errors.rs   CrossFileError
-     src/inbound/use_cases/cross_file/use_case_test.rs  + use_case_test/<group>.rs and use_case_test/<group>/test.rs per group of item 5
-     src/inbound/use_cases/cross_file/acceptance.feature  acceptance.rs
-     src/inbound/use_cases/cross_file/fixtures.rs  fixtures/contract.rs
-     src/domain.rs                                pub mod population; carry; joined; last_reader; repeats; evaluate; spread; budget;
-     src/domain/population.rs  population/interface.rs  population/service.rs  population/service_test.rs  population/types.rs (ProjectReach)
-     src/domain/population/project_population.rs  project_population/value.rs  project_population/value_test.rs   ProjectPopulation<'a, K>
-     src/domain/carry.rs  carry/interface.rs  carry/service.rs  carry/service_test.rs  carry/types.rs (FileHandover, Handovers)
-     src/domain/carry/handover.rs  handover/value.rs  handover/value_test.rs                                       Handover
-     src/domain/joined.rs  joined/interface.rs  joined/service.rs  joined/service_test.rs
-     src/domain/last_reader.rs  last_reader/interface.rs  last_reader/service.rs  last_reader/service_test.rs
-     src/domain/repeats.rs  repeats/interface.rs  repeats/service.rs  repeats/service_test.rs
-     src/domain/evaluate.rs  evaluate/interface.rs  evaluate/service.rs  evaluate/service_test.rs
-     src/domain/spread.rs  spread/interface.rs (CrossFileSpread, pub)  spread/service.rs (SpreadService)  spread/service_test.rs
-     src/domain/spread/fixtures/contract.rs
-     src/domain/budget.rs  budget/interface.rs (RuleBudget)  budget/service.rs (UnboundedBudget)  budget/service_test.rs
+   ├── Cargo.toml                                 # the manifest of this step: exact dependencies, `fixtures` only
+   ├── benches/                                   # the crate's benches
+   │   └── performance.rs                         # the divan bench: every public method at N and 4N
+   ├── tests/                                     # the integration tests
+   │   ├── allocations.rs                         # receive, cross_file and file_tables allocate nothing per cell (sheet 6n)
+   │   ├── crossings.rs                           # crossings equal the cells read (sheet 6n)
+   │   └── points.rs                              # the services enter every point over `RecordingInstruments`
+   └── src/                                       # the crate's source
+       ├── lib.rs                                 # pub mod inbound; pub mod domain; flat pub use of the types and errors
+       ├── inbound.rs                             # pub mod use_cases
+       ├── inbound/use_cases.rs                   # pub mod project_population; pub mod receive; pub mod cross_file
+       ├── inbound/use_cases/project_population.rs  # the population use case's module file
+       ├── inbound/use_cases/project_population/  # the project's facts, read once per project
+       │   ├── interface.rs                       # `ProjectPopulationUseCase`
+       │   ├── use_case.rs                        # `ProjectPopulationUseCaseImpl`
+       │   ├── types.rs                           # `ProjectInputs`
+       │   └── use_case_test.rs                   # its cases
+       ├── inbound/use_cases/receive.rs           # the receive use case's module file
+       ├── inbound/use_cases/receive/             # one file's hand-over kept after `scan`
+       │   ├── interface.rs                       # `ReceiveUseCase`
+       │   ├── use_case.rs                        # `ReceiveUseCaseImpl`
+       │   └── use_case_test.rs                   # its cases
+       ├── inbound/use_cases/cross_file.rs        # the cross-file use case's module file
+       ├── inbound/use_cases/cross_file/          # the cross-file run, once per call
+       │   ├── interface.rs                       # `CrossFileUseCase`
+       │   ├── use_case.rs                        # the driver only: `CrossFileUseCaseImpl<E>`, `CrossFileEnv`
+       │   ├── types.rs                           # the run, request and answer types and `BudgetCheck` (api.txt USE CASES)
+       │   ├── errors.rs                          # `CrossFileError`
+       │   ├── use_case_test.rs                   # the case table; use_case_test/<group>.rs and <group>/test.rs per group of item 5
+       │   ├── acceptance.feature                 # the two scenarios restated from build 133
+       │   ├── acceptance.rs                      # their runner
+       │   ├── fixtures.rs                        # the fixtures' module file
+       │   └── fixtures/contract.rs               # the cases every `CrossFileUseCase` runs, with the planted bugs
+       ├── domain.rs                              # pub mod population; carry; joined; last_reader; repeats; evaluate; spread; budget
+       ├── domain/population.rs                   # the population concept's module file
+       ├── domain/population/                     # the project read
+       │   ├── interface.rs                       # `Population`
+       │   ├── service.rs                         # `PopulationService`: the read through the store (decision 11)
+       │   ├── service_test.rs                    # its cases
+       │   ├── types.rs                           # `ProjectReach`
+       │   ├── project_population.rs              # module file of the value below
+       │   └── project_population/value.rs        # `ProjectPopulation<'a, K>` (+ value_test.rs)
+       ├── domain/carry.rs                        # the carry concept's module file
+       ├── domain/carry/                          # a file's hand-over into the worker's
+       │   ├── interface.rs                       # `Carry`
+       │   ├── service.rs                         # `CarryService` and `FileHandover`'s `CrossFileSink` impl
+       │   ├── service_test.rs                    # its cases
+       │   ├── types.rs                           # `FileHandover`, `Handovers`
+       │   ├── handover.rs                        # module file of the value below
+       │   └── handover/value.rs                  # `Handover` (+ value_test.rs)
+       ├── domain/joined.rs                       # with joined/{interface, service, service_test}.rs: joined inputs, release
+       ├── domain/last_reader.rs                  # with last_reader/{interface, service, service_test}.rs: last-reader counts
+       ├── domain/repeats.rs                      # with repeats/{interface, service, service_test}.rs: equal answers once
+       ├── domain/evaluate.rs                     # with evaluate/{interface, service, service_test}.rs: one program run
+       ├── domain/spread.rs                       # the spread concept's module file
+       ├── domain/spread/                         # the call's jobs on workers
+       │   ├── interface.rs                       # `CrossFileSpread`, pub (a PORT)
+       │   ├── service.rs                         # `SpreadService`
+       │   ├── service_test.rs                    # its cases
+       │   └── fixtures/contract.rs               # the cases every `CrossFileSpread` runs
+       ├── domain/budget.rs                       # the budget concept's module file
+       └── domain/budget/                         # the per-rule budget
+           ├── interface.rs                       # `RuleBudget`, pub (FACTORIES)
+           ├── service.rs                         # `UnboundedBudget`
+           └── service_test.rs                    # its cases
    ```
 
    Each crate-private concept: `<c>.rs` (mod lines), `interface.rs` (one `pub(crate)` trait), `service.rs`
@@ -260,7 +298,8 @@ Decisions already made (spec.md section 10; build as written):
    HostTables`,
    `&(dyn FileProject + Sync)`, and `P: ?Sized` for the project tables (generic, statically dispatched in lint).
    b) Never built or reached for here: a store (made only from the injected factory, per job with its `WorkerShare`), a
-   store type by name, a scheduler or a thread or rayon (the scheduler comes in through `SpreadService`), a memory reading
+   store type by name, a scheduler or a thread or rayon (the scheduler comes in through `SpreadService`), a memory
+   reading
    (the budget
    comes in), a clock, a cache, the disk or an `Environment` (`std::fs`), another crate's service, a global, static or
    singleton,
@@ -301,49 +340,58 @@ Decisions already made (spec.md section 10; build as written):
    outbound/store.
    Fakes: the scheduler's fixture, a recording `CrossFileSpread`; contract cases in cross_file/fixtures/contract.rs and
    domain/spread/fixtures/contract.rs. Each test by name, grouped by file and what it proves:
-   src/inbound/use_cases/cross_file/use_case_test/applicability/test.rs (restated, 1): through `cross_file`: the
+   File `src/inbound/use_cases/cross_file/use_case_test/applicability/test.rs` (restated, 1): through `cross_file`: the
    project...
       `applicability::project_frontiers_distinguish_explicit_rejection_from_missing_or_conflicting_inputs`
-   src/inbound/use_cases/cross_file/use_case_test/axis/test.rs (restated, 3): through `cross_file`: the project phase's
+   File `src/inbound/use_cases/cross_file/use_case_test/axis/test.rs` (restated, 3): through `cross_file`: the project
+   phase's
    a...
       `axis::an_axis_after_the_files_answers_the_parents_it_answers_in_each_file`,
       `axis::a_join_with_reach_after_the_files_answers_what_it_reaches_in_each_file`,
       `axis::an_anti_join_over_the_self_join_of_syntax_child_ordinals_answers_the_first_token`
-   src/inbound/use_cases/cross_file/use_case_test/consumers/test.rs (restated, 3): through `cross_file`: the project
+   File `src/inbound/use_cases/cross_file/use_case_test/consumers/test.rs` (restated, 3): through `cross_file`: the
+   project
    phas...
       `consumers::two_project_consumers_bind_their_own_slots_to_the_same_producer_in_both_orders`,
       `consumers::every_callback_numbers_an_occurrence_by_its_place_among_all_declared_occurrences`,
       `consumers::a_publication_held_past_its_stage_is_refused_by_the_next_stage`
-   src/inbound/use_cases/cross_file/use_case_test/declared_empty/test.rs (restated, 3): through `cross_file`: the
+   File `src/inbound/use_cases/cross_file/use_case_test/declared_empty/test.rs` (restated, 3): through `cross_file`: the
    project...
       `declared_empty::declared_empty_observation_defers_in_file_and_publishes_typed_empty_in_project`,
       `declared_empty::no_query_is_unavailable_rather_than_an_empty_population`,
       `declared_empty::missing_declarations_outputs_and_mismatched_schemas_are_not_closed_empty`
-   src/inbound/use_cases/cross_file/use_case_test/grouping/test.rs (restated, 1): through `cross_file`: the project
+   File `src/inbound/use_cases/cross_file/use_case_test/grouping/test.rs` (restated, 1): through `cross_file`: the
+   project
    phase...
       `grouping::project_grouping_reads_only_actual_captured_function_names`
-   src/inbound/use_cases/cross_file/use_case_test/members/test.rs (restated, 2): through `cross_file`: the project
+   File `src/inbound/use_cases/cross_file/use_case_test/members/test.rs` (restated, 2): through `cross_file`: the
+   project
    phase'...
       `members::each_member_of_a_binding_reads_its_own_producer`,
       `members::each_member_of_a_file_binding_reads_its_own_producer`
-   src/inbound/use_cases/cross_file/use_case_test/merged/test.rs (restated, 1): through `cross_file`: the project
+   File `src/inbound/use_cases/cross_file/use_case_test/merged/test.rs` (restated, 1): through `cross_file`: the project
    phase's...
       `merged::a_partial_input_and_an_inapplicable_input_merge_into_a_partial_answer`
-   src/inbound/use_cases/cross_file/use_case_test/named_selection/test.rs (restated, 1): through `cross_file`: the
+   File `src/inbound/use_cases/cross_file/use_case_test/named_selection/test.rs` (restated, 1): through `cross_file`:
+   the
    projec...
       `named_selection::named_function_selection_replays_without_running_project_steps_or_hiding_absence`
-   src/inbound/use_cases/cross_file/use_case_test/negative/test.rs (restated, 2): through `cross_file`: the project
+   File `src/inbound/use_cases/cross_file/use_case_test/negative/test.rs` (restated, 2): through `cross_file`: the
+   project
    phase...
       `negative::deferral::a_file_emit_defers_at_project_scope_but_its_real_file_failure_is_not_deferred`,
       `negative::deferral::a_skipped_project_frontier_preserves_the_later_original_file_error_index`
-   src/inbound/use_cases/cross_file/use_case_test/pass/test.rs (restated, 1): through `cross_file`: the project phase's
+   File `src/inbound/use_cases/cross_file/use_case_test/pass/test.rs` (restated, 1): through `cross_file`: the project
+   phase's
    p...
       `pass::succeeds`
-   src/inbound/use_cases/cross_file/use_case_test/population_reads/test.rs (restated, 2): through `cross_file`: the
+   File `src/inbound/use_cases/cross_file/use_case_test/population_reads/test.rs` (restated, 2): through `cross_file`:
+   the
    proje...
       `population_reads::two_declared_roots_of_one_population_read_the_provider_once`,
       `population_reads::an_observed_population_is_a_separate_acquisition_with_the_same_answer`
-   src/inbound/use_cases/cross_file/use_case_test/restoration/test.rs (restated, 7): through `cross_file`: the project
+   File `src/inbound/use_cases/cross_file/use_case_test/restoration/test.rs` (restated, 7): through `cross_file`: the
+   project
    ph...
       `restoration::partition::modes::named_absence_keeps_good_file_bags_and_orders_while_bad_file_stays_unknown`,
       `restoration::partition::modes::partial_left_and_complete_empty_right_preserve_known_positive_rows`,
@@ -352,43 +400,48 @@ Decisions already made (spec.md section 10; build as written):
       `restoration::partition::modes::current_project_relation_coverage_precedes_rekeying_and_survives_named_handover`,
       `restoration::partition::modes::a_rule_with_inapplicable_files_reads_a_restored_observation_as_a_rule_without`,
       `restoration::restored_named_frontier_keeps_skipped_partition_provenance_despite_complete_readiness`
-   src/inbound/use_cases/cross_file/use_case_test/row_by_row/test.rs (restated, 2): through `cross_file`: the project
+   File `src/inbound/use_cases/cross_file/use_case_test/row_by_row/test.rs` (restated, 2): through `cross_file`: the
+   project
    pha...
       `row_by_row::row_by_row_refusals_and_their_readers_after_the_files_answer_as_the_interpreter`,
       `row_by_row::multi_column_readers_after_the_files_answer_as_the_interpreter`
-   src/inbound/use_cases/cross_file/use_case_test/settle/test.rs (restated, 1): through `cross_file`: the project
+   File `src/inbound/use_cases/cross_file/use_case_test/settle/test.rs` (restated, 1): through `cross_file`: the project
    phase's...
       `settle::succeeds`
-   src/inbound/use_cases/cross_file/use_case_test/skipped_frontier/test.rs (restated, 1): through `cross_file`: the
+   File `src/inbound/use_cases/cross_file/use_case_test/skipped_frontier/test.rs` (restated, 1): through `cross_file`:
+   the
    proje...
       `skipped_frontier::wholly_skipped_frontier_is_unavailable_without_fabricating_a_schema_or_rows`
-   src/inbound/use_cases/cross_file/use_case_test/text_identity/test.rs (restated, 1): through `cross_file`: the
+   File `src/inbound/use_cases/cross_file/use_case_test/text_identity/test.rs` (restated, 1): through `cross_file`: the
    project...
       `text_identity::project_text_identity_does_not_depend_on_inherited_arenas`
-   src/inbound/use_cases/cross_file/use_case_test/union/test.rs (restated, 3): through `cross_file`: the project
+   File `src/inbound/use_cases/cross_file/use_case_test/union/test.rs` (restated, 3): through `cross_file`: the project
    phase's...
       `union::project_observation_union_semantic_calls_use_members_without_a_restored_union`,
       `union::refused_project_union_frontier_prevents_union_semantic_calls_with_available_members`,
       `union::project_hosted_text_joins_named_publication_text_by_spelling`
-   src/inbound/use_cases/cross_file/use_case_test/refusals/test.rs (restated, 2): refusals over carried inputs answer
+   File `src/inbound/use_cases/cross_file/use_case_test/refusals/test.rs` (restated, 2): refusals over carried inputs
+   answer
    as...
       `refusal_order::frontiers::refusals_handed_across_the_files_answer_as_the_interpreter`,
       `refusal_order::frontiers::refusals_over_a_frontier_no_file_handed_over_answer_as_the_interpreter`
-   src/inbound/use_cases/project_population/use_case_test.rs (restated, 1): a request's project input reaches the
+   File `src/inbound/use_cases/project_population/use_case_test.rs` (restated, 1): a request's project input reaches the
    populat...
       `project_input::succeeds`
-   src/domain/joined/service_test.rs (restated, 1): a withheld carried input is refused, never empty (as
+   File `src/domain/joined/service_test.rs` (restated, 1): a withheld carried input is refused, never empty (as
    `FileRefusal::In`...
       `frontiers::succeeds`
-   src/domain/last_reader/service_test.rs (restated, 2): held once
+   File `src/domain/last_reader/service_test.rs` (restated, 2): held once
       `project_pass::handovers::succeeds`, `project_pass::reads::succeeds`
-   src/domain/population/service_test.rs (restated, 1): the project's relations are read from the language's project
+   File `src/domain/population/service_test.rs` (restated, 1): the project's relations are read from the language's
+   project
    answer
       `project_source::succeeds`
-   src/inbound/use_cases/receive/use_case_test.rs (restated, 2): a manifest file reaches the hand-over through
+   File `src/inbound/use_cases/receive/use_case_test.rs` (restated, 2): a manifest file reaches the hand-over through
    `CrossFile`...
       `manifest::succeeds`, `manifest::refuses`
-   src/inbound/use_cases/cross_file/use_case_test/cross_file/test.rs (restated, 14): main's cross-file application:
+   File `src/inbound/use_cases/cross_file/use_case_test/cross_file/test.rs` (restated, 14): main's cross-file
+   application:
    publi...
       `publication::succeeds`, `cross_file::succeeds`, `cross_file::refuses`, `budget::succeeds`, `fed::succeeds`,
       `generation::succeeds`, `partials::succeeds`, `population::succeeds`, `root_set::succeeds`,
@@ -397,67 +450,80 @@ Decisions already made (spec.md section 10; build as written):
       `no_language_that_uses_the_project_means_no_environment`,
       `a_request_that_names_a_reader_keeps_the_environment_for_every_file`,
       `the_environment_follows_the_language_the_scheduler_routes_a_path_to`
-   src/inbound/use_cases/cross_file/use_case_test/budget/test.rs (restated, 3): decision 11.5: `BudgetCheck::Exceeds`
+   File `src/inbound/use_cases/cross_file/use_case_test/budget/test.rs` (restated, 3): decision 11.5:
+   `BudgetCheck::Exceeds`
    bef...
       `project_budget::succeeds`, `project_budget::refuses`, `project_budget::fails`
-   src/domain/carry/service_test.rs (restated, 2): a carried input's coverage: partial files are reported, never
+   File `src/domain/carry/service_test.rs` (restated, 2): a carried input's coverage: partial files are reported, never
    answered...
       `frontier_coverage::succeeds`, `frontier_coverage::refuses`
-   src/inbound/use_cases/cross_file/interface.rs (restated, 8): the seam holds at compile time: `Handover`'s fields
+   File `src/inbound/use_cases/cross_file/interface.rs` (restated, 8): the seam holds at compile time: `Handover`'s
+   fields
    canno...
       `compile_fail doctest at line 14`, `compile_fail doctest at line 25`, `compile_fail doctest at line 29`,
       `compile_fail doctest at line 39`, `compile_fail doctest at line 98`, `compile_fail doctest at line 17`,
       `compile_fail doctest at line 21`, `compile_fail doctest at line 29`
-   src/domain/last_reader/service_test.rs (carried, 1): a carried table lives until its last reader in any request,
+   File `src/domain/last_reader/service_test.rs` (carried, 1): a carried table lives until its last reader in any
+   request,
    resta...
       `a_shared_frontier_lives_until_its_last_closed_reader`
-   src/domain/population/project_population/value_test.rs (carried, 3): a file's slice through
+   File `src/domain/population/project_population/value_test.rs` (carried, 3): a file's slice through
    `ProjectTables::file_table`...
       `a_relation_read_in_the_visit_gives_each_file_the_rows_the_project_phase_gives_it`,
       `a_language_that_does_not_answer_one_file_alone_keeps_its_relation_on_the_closed_path`, `project_tables_contract`
-   src/inbound/use_cases/cross_file/use_case_test.rs (restated, 1): the cross-file use case's case table
+   File `src/inbound/use_cases/cross_file/use_case_test.rs` (restated, 1): the cross-file use case's case table
       `succeeds`
-   src/inbound/use_cases/cross_file/acceptance.feature (restated, 2): 133's cross-file acceptance, over `receive` then
+   File `src/inbound/use_cases/cross_file/acceptance.feature` (restated, 2): 133's cross-file acceptance, over `receive`
+   then
    `c`...
       `Scenario: an empty rule set's project pass finds nothing`,
       `Scenario: a frontier row emitted by a file reaches the project pass`
-   tests/allocations.rs (new, 3): NOCOPY 6n: allocations of `receive` and `cross_file` equal at N = 1,000 and N =
+   File `tests/allocations.rs` (new, 3): NOCOPY 6n: allocations of `receive` and `cross_file` equal at N = 1,000 and N =
    100,000...
       `cross_file_allocates_nothing_per_cell`, `peak_does_not_grow_with_files_times_rules`,
       `project_tables_allocate_nothing_per_cell`
-   tests/crossings.rs (new, 1): NOCOPY 6n: `owned_cell == 0`, `fact_cell + fact_at == 4 * N`, `pack == 4`, `lend == 4`
+   File `tests/crossings.rs` (new, 1): NOCOPY 6n: `owned_cell == 0`, `fact_cell + fact_at == 4 * N`, `pack == 4`, `lend
+   == 4`
    pe...
       `cross_file_crossings_equal_the_cells_read`
-   src/inbound/use_cases/cross_file/fixtures/contract.rs (new, 1): planted bugs each fail: release before the last
+   File `src/inbound/use_cases/cross_file/fixtures/contract.rs` (new, 1): planted bugs each fail: release before the
+   last
    reader
       `cross_file_contract`
-   src/domain/carry/handover/value_test.rs (new, 1): a `FileHandover` no sink method was called on adds nothing to the
+   File `src/domain/carry/handover/value_test.rs` (new, 1): a `FileHandover` no sink method was called on adds nothing
+   to the
    `H`...
       `handover_keeps_nothing_of_a_silent_file`
-   src/domain/budget/service_test.rs (new, 1): `UnboundedBudget` answers `Fits` for every rule
+   File `src/domain/budget/service_test.rs` (new, 1): `UnboundedBudget` answers `Fits` for every rule
       `an_unbounded_budget_fits_every_rule`
-   src/domain/population/service_test.rs (new, 1): `populate` asks the language for each project relation once per
+   File `src/domain/population/service_test.rs` (new, 1): `populate` asks the language for each project relation once
+   per
    project
       `population_reads_each_relation_once`
-   src/domain/carry/service_test.rs (carried, 1): `FileHandover` passes execute's `CrossFileSink` contract cases (the
+   File `src/domain/carry/service_test.rs` (carried, 1): `FileHandover` passes execute's `CrossFileSink` contract cases
+   (the
    por...
       `cross_file_sink_contract`
-   src/inbound/use_cases/cross_file/use_case_test/cross_file/test.rs (new, 2): over two requests of three files each,
+   File `src/inbound/use_cases/cross_file/use_case_test/cross_file/test.rs` (new, 2): over two requests of three files
+   each,
    wit...
       `cross_file_rules_run_once_per_run`, `nothing_is_carried_between_runs`
    checks (every gate) (new, 1): the built listing equals api.txt: cross_file answers execute's RuleAnswer per rule
    plus...
       `listing: one answer type`
-   src/inbound/use_cases/cross_file/use_case_test/lineage/test.rs (restated, 1): through `cross_file`: a step each file
+   File `src/inbound/use_cases/cross_file/use_case_test/lineage/test.rs` (restated, 1): through `cross_file`: a step
+   each file
    h...
       `lineage::succeeds`
-   tests/points.rs (new, 1): the crate's services over `RecordingInstruments` (`RecordingInstruments::new()`) run the
+   File `tests/points.rs` (new, 1): the crate's services over `RecordingInstruments` (`RecordingInstruments::new()`) run
+   the
    cra...
       `project_enters_every_point`
-   src/domain/spread/service_test.rs (new, 1): `SpreadService` over the scheduler's fixture runs
+   File `src/domain/spread/service_test.rs` (new, 1): `SpreadService` over the scheduler's fixture runs
    `src/domain/spread/fixtu`...
       `spread_service_passes_the_cross_file_spread_contract`
-   src/inbound/use_cases/cross_file/use_case_test.rs (new, 1): a recording `CrossFileSpread` fixture swapped in through
+   File `src/inbound/use_cases/cross_file/use_case_test.rs` (new, 1): a recording `CrossFileSpread` fixture swapped in
+   through
    a...
       `cross_file_calls_the_injected_spread_once_per_call`
 

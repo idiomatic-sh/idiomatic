@@ -29,7 +29,7 @@ adapter an edge passes to `new`.
 | each tool's measuring code, once, in `tools/<tool>/service.rs` | placing points in the engine (each engine crate) |
 | the port `InstrumentsPort` and its METER rows (`MeterLines`, `MeterLine`) | the out-of-process observer runner: heaptrack, perf, Callgrind (`tools/profile_tools`, the collector's library) |
 | printing build 139's clock keys (`InstrumentsRunCountersAdapter`) | summing the clock keys at their owners' points (execute, project, scheduler, lint) |
-| the port's fake `InstrumentsFake` and its contract | choosing an adapter (edges: `ryo-profile`, the `*_metered` images, an SDK user) |
+| the port's fake `InstrumentsFake` and its contract | picking an adapter (edges: `ryo-profile`, the `*_metered` images, an SDK user) |
 
 ## 3. Definitions
 
@@ -61,13 +61,18 @@ adapter an edge passes to `new`.
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-// ryo_profile::outbound::instruments::interface
+/// An Instruments (ryo_measure's one trait) that also answers its METER rows; every adapter of this crate implements
+/// it, so an edge can pass any of them as `I: Instruments` and print what it measured afterwards.
 pub trait InstrumentsPort: ryo_measure::instruments::interface::Instruments {
+    /// The rows this adapter measured so far, one METER row per entry; called by the edge after the run to print them.
     fn lines(&self) -> MeterLines;
 }
-// ryo_profile::outbound::instruments::types
+
+/// All the METER rows an adapter answers, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MeterLines(pub Vec<MeterLine>);
+
+/// One METER row, printed as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MeterLine(pub Box<str>);
 ```
@@ -76,19 +81,33 @@ pub struct MeterLine(pub Box<str>);
 
 ```rust
 // ryo_profile::outbound::instruments::factory; each builds its pub(crate) adapter; every Start is Unmeasured
-pub fn clock() -> impl InstrumentsPort;          // thread CPU and wall, a latency histogram per point
-pub fn allocations() -> impl InstrumentsPort;    // allocator calls and bytes (ryo_measure's CountingAllocator)
-pub fn counts() -> impl InstrumentsPort;         // calls, rows in, rows out, outcomes per point
-pub fn trace() -> impl InstrumentsPort;          // one tracing span per point
-pub fn instructions() -> impl InstrumentsPort;   // Callgrind collection on at enter, off at leave
-pub fn samples() -> impl InstrumentsPort;        // perf enable and disable at enter and leave
-pub fn heap_snapshot() -> impl InstrumentsPort;  // jemalloc allocated and resident at leave
-pub fn hardware() -> impl InstrumentsPort;       // cycles, instructions, misses; `unsupported` where refused
-pub fn run_counters() -> impl InstrumentsPort;   // build 139's clock keys, one CHECK_SESSION clocks line
-pub fn on() -> impl InstrumentsPort;             // every tool at once, the nine tools' rows in tool order
-// behind `fixtures`
+
+/// Thread CPU and wall time per point, with a latency histogram; takes nothing, returns the clock adapter.
+pub fn clock() -> impl InstrumentsPort;
+/// Allocator calls and bytes per point, read from ryo_measure's CountingAllocator; returns the allocations adapter.
+pub fn allocations() -> impl InstrumentsPort;
+/// Calls, rows in, rows out and outcomes per point; returns the counts adapter.
+pub fn counts() -> impl InstrumentsPort;
+/// One tracing span per point; returns the trace adapter.
+pub fn trace() -> impl InstrumentsPort;
+/// Callgrind collection on at enter, off at leave (a no-op outside Valgrind); returns the instructions adapter.
+pub fn instructions() -> impl InstrumentsPort;
+/// perf sampling enabled at enter and disabled at leave through its control FIFO; returns the samples adapter.
+pub fn samples() -> impl InstrumentsPort;
+/// jemalloc allocated and resident bytes at leave; returns the heap snapshot adapter.
+pub fn heap_snapshot() -> impl InstrumentsPort;
+/// Cycles, instructions and misses through perf_event_open, `unsupported` where the host refuses; returns the
+/// hardware adapter.
+pub fn hardware() -> impl InstrumentsPort;
+/// Build 139's run clocks, one CHECK_SESSION clocks line under build 139's key names; returns the run-counters adapter.
+pub fn run_counters() -> impl InstrumentsPort;
+/// Every tool at once, the nine tools' rows in tool order; returns InstrumentsOnAdapter. Reads nothing.
+pub fn on() -> impl InstrumentsPort;
+
+/// Behind `fixtures`: the port's fake, recording each point entered and one METER row per leave, for tests of the
+/// crates that take a kit; implements Instruments (Start = Unmeasured) and InstrumentsPort.
 #[derive(Clone, Debug, Default)]
-pub struct fixtures::fake::InstrumentsFake;      // impl Instruments (Start = Unmeasured), impl InstrumentsPort
+pub struct InstrumentsFake;
 ```
 
 ### 5.4 Key types

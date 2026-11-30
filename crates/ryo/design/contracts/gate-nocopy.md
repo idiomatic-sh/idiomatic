@@ -70,8 +70,12 @@ None.
 The composition every release image uses (domain/measure; real tools are adapters in `ryo_profile`, see profiling.md):
 
 ```rust
+/// The one measuring contract every service takes through `new` (`enter`, `leave`, `outcome`), so what is measured is
+/// decided by the adapter an edge passes, never by the crate.
 pub trait ryo_measure::Instruments { /* enter, leave, outcome */ }
-pub struct ryo_measure::InstrumentsOff;   // the one Off: every default composition passes InstrumentsOff::new()
+/// The one Off adapter: zero-sized and empty, passed by every default and gate composition so a release image measures
+/// nothing and links no real tool.
+pub struct ryo_measure::InstrumentsOff;
 ```
 
 `ryo-profile` and the `*_metered` images pass a real adapter and are never gate images.

@@ -62,14 +62,18 @@ domain). Programs is last in the domain order and nothing below names it.
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
-// ryo_programs::load::interface (src/load/interface.rs): once per lint call, never per file
+// ryo_programs::load::interface (src/load/interface.rs)
+/// Makes a call's rules ready to run, once per lint call, never per file.
 pub trait Load: Send + Sync {
-    /// Lower every rule; a rule that cannot be lowered is listed in `refused`, never an error.
+    /// Lowers every rule of the call as build 139 admits them.
+    /// In: the packs, hosted relations and linked languages. Out: `LoadedRules`; never fails: a bad rule is in `refused`.
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules;
 }
-// ryo_programs::bind::interface (src/bind/interface.rs): once per worker and language, at execute's `open`
+// ryo_programs::bind::interface (src/bind/interface.rs)
+/// Binds a worker's rules for one language, once per worker and language, at execute's `open` (M8).
 pub trait Bind: Send + Sync {
-    /// Bind the rules the worker needs and merge them into the worker's own prepared plan.
+    /// Binds the rules the worker needs and merges them into its own prepared plan, interning words into `words`.
+    /// In: the load's `Programs`, the language and rules, the worker's dictionary. Out: `BoundPrograms`; never fails.
     fn bind(&self, programs: &Programs, request: BindRequest<'_>, words: &mut impl ryo_symbols::Intern) -> BoundPrograms;
 }
 ```
@@ -87,20 +91,34 @@ it: `bind` is domain and cannot name execute's scratch, which owns the dictionar
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
+/// The environment `LoadService` is built over (form B).
 pub trait LoadEnv: Send + Sync {
+    /// Ryoql's parser: each catalog parsed once, each pack's rules parsed.
     type Parse: ryo_ryoql::Parse;
+    /// Plan's lowering, called once per load over every pack.
     type Lower: ryo_plan::Lower;
+    /// The measuring adapter; `InstrumentsOff` in the product and gate images.
     type Instruments: ryo_measure::instruments::interface::Instruments;
 }
-impl<E: LoadEnv> LoadService<E> { pub fn new(parse: E::Parse, lower: E::Lower, instruments: E::Instruments) -> Self; }
+impl<E: LoadEnv> LoadService<E> {
+    /// Builds the load service once, at an edge. In: the parser, the lowering, the kit. Out: the service.
+    pub fn new(parse: E::Parse, lower: E::Lower, instruments: E::Instruments) -> Self;
+}
 impl<E: LoadEnv> Load for LoadService<E> {}
 
+/// The environment `BindService` is built over (form B).
 pub trait BindEnv: Send + Sync {
+    /// Plan's lowering, whose `logical` merges the worker's rule plans.
     type Lower: ryo_plan::Lower;
+    /// Operators' prepare, which prepares the merged program over the worker's words.
     type Prepare: ryo_operators::Prepare + Send;
+    /// The measuring adapter; `InstrumentsOff` in the product and gate images.
     type Instruments: ryo_measure::instruments::interface::Instruments;
 }
-impl<E: BindEnv> BindService<E> { pub fn new(lower: E::Lower, prepare: E::Prepare, instruments: E::Instruments) -> Self; }
+impl<E: BindEnv> BindService<E> {
+    /// Builds the bind service once, at an edge; execute holds it. In: the lowering, the prepare, the kit. Out: the service.
+    pub fn new(lower: E::Lower, prepare: E::Prepare, instruments: E::Instruments) -> Self;
+}
 impl<E: BindEnv> Bind for BindService<E> {}
 ```
 
@@ -108,55 +126,237 @@ impl<E: BindEnv> Bind for BindService<E> {}
 
 ```rust
 // src/load/types.rs: what goes in
-pub struct LoadRequest<'a> { pub packs: &'a [PackSource<'a>], pub hosted: &'a [HostedRelation],
-                             pub languages: &'a [LinkedLanguage] }
-pub struct PackSource<'a> { pub modules: &'a QueryModuleCatalog, pub rules: &'a [RuleSource<'a>] }
-pub struct RuleSource<'a> { pub rule: &'a RuleId, pub role: RuleRole, pub text: &'a RuleText,
-                            pub parameters: &'a [Parameter], pub observes: &'a [ContextObservation] }
-pub struct Parameter { pub name: ParameterName, pub value: PlanConstant }
-pub struct LinkedLanguage { pub vocabulary: KindVocabulary, pub supplies: Vec<RelationSupply>,
-                            pub declares: Vec<DeclaredRelation> }
-pub struct RelationSupply { pub relation: Relation, pub supply: Supply }
-pub enum Supply { Embedded, Filled, Tree, Unavailable }
-pub struct DeclaredRelation { pub name: RelationName, pub shape: Shape }
+/// What one lint call hands `load`.
+pub struct LoadRequest<'a> {
+    /// The call's rules, by module catalog.
+    pub packs: &'a [PackSource<'a>],
+    /// The union of the call's host declarations by name.
+    pub hosted: &'a [HostedRelation],
+    /// Each linked language's load facts.
+    pub languages: &'a [LinkedLanguage],
+}
+/// The rules of one module catalog.
+pub struct PackSource<'a> {
+    /// The catalog, parsed once.
+    pub modules: &'a QueryModuleCatalog,
+    /// Its rules.
+    pub rules: &'a [RuleSource<'a>],
+}
+/// One rule as the caller wrote it.
+pub struct RuleSource<'a> {
+    /// Its id.
+    pub rule: &'a RuleId,
+    /// Reported or only observed.
+    pub role: RuleRole,
+    /// Its text.
+    pub text: &'a RuleText,
+    /// Its parameter values.
+    pub parameters: &'a [Parameter],
+    /// The observations it reads; their producers are lowered with it (M11).
+    pub observes: &'a [ContextObservation],
+}
+/// One parameter value.
+pub struct Parameter {
+    /// The parameter's name (operators' one definition).
+    pub name: ParameterName,
+    /// Its value.
+    pub value: PlanConstant,
+}
+/// A language's load facts as data, filled by the language crate once, when linked.
+pub struct LinkedLanguage {
+    /// Its kinds, read by the kind check.
+    pub vocabulary: KindVocabulary,
+    /// How it supplies each relation, read at bind.
+    pub supplies: Vec<RelationSupply>,
+    /// The relations it declares, with their shapes.
+    pub declares: Vec<DeclaredRelation>,
+}
+/// How a language supplies one relation.
+pub struct RelationSupply {
+    /// The relation.
+    pub relation: Relation,
+    /// How it is supplied.
+    pub supply: Supply,
+}
+/// How a language supplies a relation.
+pub enum Supply {
+    /// A numbered loan of rows the language already holds.
+    Embedded,
+    /// Filled by the language per file.
+    Filled,
+    /// Read over the file's own tree.
+    Tree,
+    /// Not supplied; an optional relation answers unavailable.
+    Unavailable,
+}
+/// A relation a language declares.
+pub struct DeclaredRelation {
+    /// The relation.
+    pub name: RelationName,
+    /// Its columns and kinds.
+    pub shape: Shape,
+}
 
 // what a load answers
-pub struct LoadedRules { pub programs: Programs, pub refused: Vec<RefusedRule> }
-pub struct RefusedRule { pub rule: RuleOrdinal, pub refusal: RuleRefusal }
-pub enum RuleRefusal {                       // Error, Debug, Display (today's sentences)
-    Plan(PlanError), Operator(OperatorFault), UnknownRelation { name: RelationName },
-    ProjectFacts { name: RelationName },     // "{name} needs closed project facts"
-    NoEngineSchema,                          // "no engine schema"
-    Module(UnreadFragment),                  // "module {id}: {error}", each rule of an unreadable catalog
+/// What `load` answers for one call.
+pub struct LoadedRules {
+    /// The accepted rules, lowered.
+    pub programs: Programs,
+    /// Each refused rule and why.
+    pub refused: Vec<RefusedRule>,
 }
-pub struct Programs { /* private; built only by load; Clone shares, Debug */ }
+/// One refused rule.
+pub struct RefusedRule {
+    /// The rule, by ordinal.
+    pub rule: RuleOrdinal,
+    /// Why.
+    pub refusal: RuleRefusal,
+}
+/// Why one rule is refused; `Display` gives today's sentences byte for byte.
+pub enum RuleRefusal {
+    /// Plan refused it (lowering, kind, typed check, missing emit).
+    Plan(PlanError),
+    /// Operators' prepare faulted on one of its nodes.
+    Operator(OperatorFault),
+    /// It reads a declared relation no language declares ("no reader declares file relation {name}").
+    UnknownRelation {
+        /// The relation.
+        name: RelationName,
+    },
+    /// It reads a project-scope relation ("{name} needs closed project facts").
+    ProjectFacts {
+        /// The relation.
+        name: RelationName,
+    },
+    /// The run has no schema for a relation it reads ("no engine schema").
+    NoEngineSchema,
+    /// Its module catalog does not read ("module {id}: {error}").
+    Module(UnreadFragment),
+}
+/// The load's value: each rule's own plan, cut and emit, and the frozen words. Built only by `load`; `Send + Sync`,
+/// a clone shares it; fields private.
+pub struct Programs { /* private */ }
 impl Programs {
-    pub fn cut(&self, rule: RuleOrdinal) -> &RuleCut;      // file-local, project-only, or what crosses
-    pub fn emit(&self, rule: RuleOrdinal) -> &PlanEmit;    // the rule's findings step in its own plan
-    pub fn symbols(&self) -> &FrozenDictionary;            // the words each worker's dictionary starts with
+    /// Answers a rule's cut, read by project and lint. In: the rule. Out: file-local, project-only, or what crosses.
+    pub fn cut(&self, rule: RuleOrdinal) -> &RuleCut;
+    /// Answers a rule's findings step in its own plan. In: the rule. Out: its `PlanEmit`.
+    pub fn emit(&self, rule: RuleOrdinal) -> &PlanEmit;
+    /// Answers the words each worker's dictionary starts with. Out: the frozen dictionary.
+    pub fn symbols(&self) -> &FrozenDictionary;
 }
 
 // src/bind/types.rs: one worker, one language
-pub struct BindRequest<'a> { pub language: BindLanguage<'a>, pub rules: &'a [RuleOrdinal] }
-pub enum BindLanguage<'a> { Claimed(&'a LinkedLanguage), Unclaimed }
-pub struct BoundPrograms { /* private; built only by bind; Debug */ }
-impl BoundPrograms {                                       // each read a borrowed index, no allocation
+/// What a worker hands `bind`.
+pub struct BindRequest<'a> {
+    /// The language of the worker's files.
+    pub language: BindLanguage<'a>,
+    /// The rules the worker needs, in order.
+    pub rules: &'a [RuleOrdinal],
+}
+/// The language a binding is for.
+pub enum BindLanguage<'a> {
+    /// Files a language claims: its declarations and supplies.
+    Claimed(&'a LinkedLanguage),
+    /// Files no language claims: build 139's binding with no parser.
+    Unclaimed,
+}
+/// One worker's bound rules for one language. Built only by `bind`; fields private.
+pub struct BoundPrograms { /* private */ }
+impl BoundPrograms {
+    /// Answers the worker's merged, prepared plan. Out: the `PreparedProgram`.
     pub fn plan(&self) -> &PreparedProgram;
+    /// Answers a rule's emit node in that plan. In: the rule. Out: its `BoundEmit`.
     pub fn emit(&self, rule: RuleOrdinal) -> &BoundEmit;
+    /// Answers what a rule reads in a file, or why it is refused. In: the rule. Out: its reads or its refusal.
     pub fn reads(&self, rule: RuleOrdinal) -> Result<&RuleReads, &RuleRefusal>;
+    /// Answers where one input's rows come from. In: the input. Out: its source.
     pub fn input(&self, input: RelationInput) -> InputSource;
+    /// Answers what crosses for a rule, keys bound. In: the rule. Out: its crossings.
     pub fn crossings(&self, rule: RuleOrdinal) -> &[BoundCrossing];
 }
-pub struct RuleReads { pub filled: Box<[FilledRead]>, pub declared: Box<[RelationName]>,
-                       pub tree: Box<[TreeNeed]>, pub hosted: Box<[HostedNumber]> }
-pub struct FilledRead { pub relation: Relation, pub demand: Demand }
-pub enum TreeNeed { Fields, Render, Words }
-pub enum InputSource { Filled(Relation), Named(RelationName), Project(RelationName), Hosted(HostedNumber), Absent }
-pub struct BoundEmit { pub node: PlanNodeId, pub subject: ColumnNumber, pub key: Box<[ColumnNumber]> }
-pub struct BoundCrossing { pub output: CrossingOutput, pub keys: Box<[BoundKey]> }
-pub struct BoundKey { pub column: ColumnNumber, pub word: TextId }
-pub struct CrossingOutput(pub u32);
-pub enum ProgramsPoint { Load, LoadParse, LoadLower, LoadAssemble, Bind, BindRule }   // From<ProgramsPoint> for PointName
+/// What one rule reads in a file of this language.
+pub struct RuleReads {
+    /// The relations the language fills, with what is demanded of each.
+    pub filled: Box<[FilledRead]>,
+    /// The declared relations it reads by name.
+    pub declared: Box<[RelationName]>,
+    /// What it needs of the file's tree.
+    pub tree: Box<[TreeNeed]>,
+    /// The hosted relations it reads; empty means the rule is request-invariant.
+    pub hosted: Box<[HostedNumber]>,
+}
+/// One filled relation a rule reads.
+pub struct FilledRead {
+    /// The relation.
+    pub relation: Relation,
+    /// What the rule demands of it.
+    pub demand: Demand,
+}
+/// What a rule needs of the file's tree.
+pub enum TreeNeed {
+    /// Node fields.
+    Fields,
+    /// Rendered text.
+    Render,
+    /// Words.
+    Words,
+}
+/// Where one input's rows come from.
+pub enum InputSource {
+    /// Filled by the language.
+    Filled(Relation),
+    /// A declared relation, by name.
+    Named(RelationName),
+    /// A project-scope relation.
+    Project(RelationName),
+    /// A hosted relation, by number.
+    Hosted(HostedNumber),
+    /// None: the input is absent for this language.
+    Absent,
+}
+/// A rule's emit node in the worker's plan.
+pub struct BoundEmit {
+    /// The node.
+    pub node: PlanNodeId,
+    /// The subject column.
+    pub subject: ColumnNumber,
+    /// The key columns.
+    pub key: Box<[ColumnNumber]>,
+}
+/// What crosses for a rule, keys bound to the worker's words.
+pub struct BoundCrossing {
+    /// The output identified over this worker's bindings.
+    pub output: CrossingOutput,
+    /// Its key filters.
+    pub keys: Box<[BoundKey]>,
+}
+/// One key filter, its word interned.
+pub struct BoundKey {
+    /// The column tested.
+    pub column: ColumnNumber,
+    /// The word, in the worker's dictionary.
+    pub word: TextId,
+}
+/// The number of a crossing output within one worker's bindings.
+pub struct CrossingOutput(
+    /// The number.
+    pub u32,
+);
+/// The crate's measuring points; `From<ProgramsPoint> for PointName` gives each its stable name.
+pub enum ProgramsPoint {
+    /// `programs.load`: one call.
+    Load,
+    /// `programs.load.parse`: around the injected parser.
+    LoadParse,
+    /// `programs.load.lower`: around the injected lowering.
+    LoadLower,
+    /// `programs.load.assemble`: assembling `Programs`.
+    LoadAssemble,
+    /// `programs.bind`: one worker and language.
+    Bind,
+    /// `programs.bind.rule`: one rule bound.
+    BindRule,
+}
 ```
 
 Types named from other crates: plan's `Lower`, `RuleCut`, `RuleId`, `RuleRole`, `ContextObservation`, `PlanError`,

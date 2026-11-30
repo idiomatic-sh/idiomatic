@@ -133,26 +133,52 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
    The tree, the same shape in all nine (every destination is in moves.tsv, one row per file):
 
    ```text
-   Cargo.toml, tastemaker.toml
-   benchmarks/provider/bench.rs
-   tests/allocation.rs, tests/growth.rs (the eight without python's harness), tests/points.rs, tests/numbered.rs,
-   tests/conformance/**, tests/routes/** (frozen tables), tests/fixtures/**
-   src/lib.rs                                     linked; #[cfg(feature = "fixtures")] pub mod fixtures; pub mod cases;
-   src/cases.rs                                   the case-table harness
-   src/inbound/use_cases.rs                       mod project; mod walk;
-   src/inbound/use_cases/walk.rs, walk/use_case.rs    the WalkUseCase impl (with the IdentifierTest unit type: python, rust, typescript)
-   src/inbound/use_cases/walk/service.rs              its Fillers impl
-   src/inbound/use_cases/walk/readers/<concept>.rs + <concept>/composition.rs   readers (python's six, its model, source_location)
-   src/inbound/use_cases/walk/fixtures/contract.rs    runs ryo_language's walk contract
-   src/inbound/use_cases/project.rs, project/use_case.rs (python also project/service.rs)   ProjectUseCase (python, typescript, rust, go)
-   src/inbound/use_cases/project/fixtures/contract.rs   the project contract (the same four)
-   src/domain/<concept>.rs + <concept>/service.rs (types.rs, constants.rs, <part>/service.rs)
-   src/domain/relations/collections/<relation>/item.rs     FillItem items
-   src/domain/manifests/collections/<manifest>/item.rs     ManifestItem items
-   src/outbound/syntax/adapters/<parser>/adapter.rs, factory.rs, writer.rs, writer/service.rs
-   src/outbound/<port>/adapters/<adapter>/adapter.rs, schemas.rs (manifest_reading, notes, module_context, job_scheduling, ...)
-   src/settings.rs, settings/types.rs, settings/parser_settings.rs, settings/parser_settings/value.rs   (python only)
-   src/fixtures.rs, src/fixtures/*.rs              behind `fixtures`
+   idiomatic-sh-ryo-<lang>/
+   ├── Cargo.toml                      # manifest: ryo_language alone among Ryo crates, the parser libraries; feature fixtures
+   ├── tastemaker.toml                 # `contracts = ["ryo_language::*"]`
+   ├── benchmarks/                      # the crate's benchmarks; never built into the product
+   │   └── provider/                    # the provider bench, restored in all nine
+   │       └── bench.rs                # the provider bench: walk, fill per relation, project, at N and 4N
+   ├── tests/                          # integration tests
+   │   ├── allocation.rs               # allocations_of_linked, per-column crossing, steady-state fill
+   │   ├── growth.rs                   # growth_harness_holds (the eight without python's harness)
+   │   ├── points.rs                   # <lang>_enters_every_point
+   │   ├── numbered.rs                 # the numbered visit
+   │   ├── conformance/                # rows against the hand-written fixtures
+   │   ├── routes/                     # the frozen tables
+   │   └── fixtures/                   # the source files the tests read
+   └── src/                            # the crate's code
+       ├── lib.rs                      # linked; `#[cfg(feature = "fixtures")] pub mod fixtures;` `pub mod cases;`
+       ├── cases.rs                    # the case-table harness
+       ├── inbound/                     # the use cases the language implements
+       │   ├── use_cases.rs            # module file: `mod project; mod walk;`
+       │   └── use_cases/               # the walk and the project reader
+       │       ├── walk.rs             # module file of the walk
+       │       ├── walk/                # the walk: one pass per file
+       │       │   ├── use_case.rs     # the WalkUseCase impl (with the IdentifierTest unit type: python, rust, typescript)
+       │       │   ├── service.rs      # its Fillers impl
+       │       │   ├── readers/        # readers: <concept>.rs and <concept>/composition.rs (python's six, its model, source_location)
+       │       │   └── fixtures/        # test support for the contract above
+       │       │       └── contract.rs # runs ryo_language's walk contract
+       │       ├── project.rs          # module file of the project reader (python, typescript, rust, go)
+       │       └── project/             # the project reader: manifests, repository-wide facts
+       │           ├── use_case.rs     # the ProjectUseCase impl (python also service.rs)
+       │           └── fixtures/        # test support for the contract above
+       │               └── contract.rs # runs the project contract (the same four)
+       ├── domain/                     # the language's own concepts: <concept>.rs and <concept>/service.rs (types.rs, constants.rs, <part>/service.rs)
+       │   ├── relations/               # the relations the language fills
+       │   │   └── collections/        # <relation>/item.rs: the FillItem items
+       │   └── manifests/               # the manifests the language reads
+       │       └── collections/        # <manifest>/item.rs: the ManifestItem items
+       ├── outbound/                    # the adapters to outside libraries
+       │   ├── syntax/                  # the syntax port: the parser library
+       │   │   └── adapters/           # <parser>/adapter.rs, factory.rs, writer.rs, writer/service.rs: the parser library behind the walk
+       │   └── <port>/                  # each other port of the language
+       │       └── adapters/           # <adapter>/adapter.rs, schemas.rs (manifest_reading, notes, module_context, job_scheduling, ...)
+       ├── settings.rs                 # python only: module file of the settings
+       ├── settings/                   # python only: types.rs, parser_settings.rs, parser_settings/value.rs
+       ├── fixtures.rs                 # test support behind `fixtures`
+       └── fixtures/                   # the fixture modules (*.rs)
    ```
 
    Every `<dir>.rs` beside its directory holds only `mod` lines, given on its moves.tsv row. No file named by its

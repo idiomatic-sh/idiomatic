@@ -55,95 +55,298 @@ be able to call it without owning its internals.
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
+/// Prepares a worker's screens, so each file can be screened without compiling anything per file.
 pub trait PrepareScreensUseCase: Send + Sync {
-    /// Per worker: once per language it reads (`Claimed`), once for files no language claims (`Unclaimed`).
-    fn prepare_screens(&self, programs: &Programs, bound: &BoundPrograms, target: ScreenTarget<'_>,
-                       words: &mut impl Intern) -> Screens;
+    /// Builds the read-only screens of one worker for one target. Takes the loaded `programs`, the worker's `bound`
+    /// programs, the `target` (a language, or the files no language claims) and the worker's dictionary `words`,
+    /// lent for this call only, into which it interns the clause words. Returns the `Screens`. Never fails.
+    /// Called by execute's `open`, once per language the worker reads and once for unclaimed files.
+    fn prepare_screens(&self, programs: &Programs, bound: &BoundPrograms, target: ScreenTarget<'_>, words: &mut impl Intern) -> Screens;
 }
 
+/// Screens one file in two passes, so rules that can find nothing are never run.
 pub trait ScreenUseCase: Send + Sync {
-    /// Before execute fills the file's facts.
-    fn contents<F: ScreenFile>(&self, screens: &Screens, rules: &[RuleOrdinal], file: &F,
-                               scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
-    /// After the fill; never turns a `Skip` back.
-    fn checks<F: ScreenFile>(&self, screens: &Screens, rules: &[RuleOrdinal], file: &F,
-                             scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
+    /// The first pass, before execute fills the file's facts: reads the tree, words, completeness and partial reads
+    /// only, and writes `Skip` or `Run` into `verdicts[i]` for `rules[i]`. Never fails.
+    fn contents<F: ScreenFile>(&self, screens: &Screens, rules: &[RuleOrdinal], file: &F, scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
+    /// The second pass, after the fill: reads facts through the port, keeps every `Skip` of the first pass, and
+    /// writes `Skip`, `Run`, `Absent` or `Answered`. Never fails: an unreadable relation is `Facts::Unknown`.
+    fn checks<F: ScreenFile>(&self, screens: &Screens, rules: &[RuleOrdinal], file: &F, scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
 }
 ```
 
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-/// The file being screened; execute implements it.
+/// The file being screened, so the screen reads one file without knowing how it was filled. Implemented by execute.
 pub trait ScreenFile {
+    /// The tree type; static, so no tree call is virtual.
     type Tree: TreeRead;
+    /// The reader of a filled relation, lent in place, so no column is copied.
     type Reader<'r>: TableRead + Copy where Self: 'r;
+    /// The file's syntax tree.
     fn tree(&self) -> &Self::Tree;
+    /// The file's bytes, for text tests.
     fn source(&self) -> ByteSlice<'_>;
+    /// The file's path, for path globs and captured paths.
     fn path(&self) -> SourcePath<'_>;
+    /// One word per tree position, when a rule asked for words.
     fn words(&self) -> PositionWords<'_>;
+    /// Which projections the language says are complete.
     fn complete(&self) -> Completeness;
-    fn read_in_part(&self) -> &[Relation];                          // never fills
-    fn rows_known(&self, relation: Relation) -> RowsKnown;          // never fills
-    fn facts(&self, relation: Relation) -> Facts<Self::Reader<'_>>; // fills on first ask, lends in place
-    fn any_word(&self, relation: Relation, column: ColumnNumber,
-                test: impl FnMut(TextId) -> WordMatch) -> WordScan; // never fills
+    /// The relations read only in part in this file, whatever the cause; never fills.
+    fn read_in_part(&self) -> &[Relation];
+    /// Whether a relation has rows, without filling it.
+    fn rows_known(&self, relation: Relation) -> RowsKnown;
+    /// The filled relation: fills it on the first ask, then lends it in place.
+    fn facts(&self, relation: Relation) -> Facts<Self::Reader<'_>>;
+    /// Scans one word column with `test` until a word matches, in place and without filling.
+    fn any_word(&self, relation: Relation, column: ColumnNumber, test: impl FnMut(TextId) -> WordMatch) -> WordScan;
 }
 
-/// The three swappable parts the use cases are handed through `new`.
-pub trait Price: Send + Sync { fn arrange(&self, program: &mut WitnessProgram); }
+/// The cost order of the witness tests, so the cheapest tests run first. Swappable through `new`.
+pub trait Price: Send + Sync {
+    /// Orders the tests of one compiled witness program; keeps every test. Called once per worker per language.
+    fn arrange(&self, program: &mut WitnessProgram);
+}
+
+/// The contents pass, swappable through `new`, so a different pass can be tried without touching the use case.
 pub trait Clauses: Send + Sync {
-    fn contents<F: ScreenFile>(&self, screens: &Screens, rules: &[RuleOrdinal], file: &F,
-                               scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
+    /// Same meaning and arguments as `ScreenUseCase::contents`; called by it once per file.
+    fn contents<F: ScreenFile>(&self, screens: &Screens, rules: &[RuleOrdinal], file: &F, scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
 }
+
+/// The checks pass, swappable through `new`, so a different pass can be tried without touching the use case.
 pub trait WitnessRun: Send + Sync {
-    fn checks<F: ScreenFile>(&self, screens: &Screens, rules: &[RuleOrdinal], file: &F,
-                             scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
+    /// Same meaning and arguments as `ScreenUseCase::checks`; called by it once per file.
+    fn checks<F: ScreenFile>(&self, screens: &Screens, rules: &[RuleOrdinal], file: &F, scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
 }
-pub struct WitnessProgram { /* opaque: the compiled witness program */ }
+
+/// A compiled witness program; opaque, so its layout stays private.
+pub struct WitnessProgram { /* private */ }
 ```
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
-impl<P: Price, I: Instruments> PrepareScreensUseCaseImpl<P, I> { pub fn new(price: P, kit: I) -> Self; }
+impl<P: Price, I: Instruments> PrepareScreensUseCaseImpl<P, I> {
+    /// Builds the preparation use case from its cost order `price` and the measuring kit (`InstrumentsOff` in
+    /// default builds). Called once by the edge that composes the crate.
+    pub fn new(price: P, kit: I) -> Self;
+}
 impl<C: Clauses, W: WitnessRun, I: Instruments> ScreenUseCaseImpl<C, W, I> {
+    /// Builds the screen use case from its two passes and the kit. Called once by the edge.
     pub fn new(contents: C, checks: W, kit: I) -> Self;
 }
-impl<I: Instruments> PriceService<I> { pub fn new(kit: I) -> Self; }
-impl<I: Instruments> ClausesService<I> { pub fn new(kit: I) -> Self; }
-impl<I: Instruments> WitnessRunService<I> { pub fn new(kit: I) -> Self; }
+impl<I: Instruments> PriceService<I> {
+    /// Builds the crate's own cost order (build 139's fixed price per test family) with the kit.
+    pub fn new(kit: I) -> Self;
+}
+impl<I: Instruments> ClausesService<I> {
+    /// Builds the crate's own contents pass with the kit.
+    pub fn new(kit: I) -> Self;
+}
+impl<I: Instruments> WitnessRunService<I> {
+    /// Builds the crate's own checks pass with the kit.
+    pub fn new(kit: I) -> Self;
+}
 ```
 
 ### 5.4 Key types
 
 ```rust
-pub enum Verdict { Skip, Run, Absent, Answered }
-pub enum ScreenTarget<'a> { Claimed(&'a ScreenLanguage<'a>), Unclaimed }
-pub struct ScreenLanguage<'a> { pub kinds: &'a [NameText<'static>], pub fields: &'a [NameText<'static>],
-                                pub words: SourceWords, pub relations: &'a [RelationOffer] }
-pub struct RelationOffer { pub relation: Relation, pub offered: Offered }
-pub struct Offered { pub numbered: Numbering, pub expands: Expansions, pub available: Availability, pub absent: Presence }
-pub enum Numbering { Numbered, Unnumbered }
-pub enum Availability { Available, Unavailable }
-pub enum Presence { Absent, Present }
+/// The screen's answer for one rule on one file, so execute knows whether to run it.
+pub enum Verdict {
+    /// The rule provably finds nothing here; execute answers it empty.
+    Skip,
+    /// The rule may find something; execute runs it.
+    Run,
+    /// The rule can find rows only through inputs carried from other files; `ScreenScratch::absent` says which.
+    Absent,
+    /// The screen proved the rows; `ScreenScratch::located` hands back the nodes and execute writes them.
+    Answered,
+}
 
-pub struct Screens;        // asked_first(&self) -> &[Relation]; requirement_programs(&self) -> Count
-pub struct ScreenScratch;  // Default; absent(&self, RuleOrdinal) -> &[Presence];
-                           // located(&self, &Screens, RuleOrdinal) -> impl Iterator<Item = LocatedNodes>;
-                           // literal_positions(&self) -> Count
-pub struct LocatedNodes<'a> { pub columns: &'a [LocationColumn], pub nodes: NodeSet<'a> }
-pub struct NodeSet<'a>;    // iter(&self) -> impl Iterator<Item = Position>; occupancy(&self) -> Occupancy
-pub enum LocationColumn { File, Node, Span }
-pub enum Occupancy { Empty, Occupied }
+/// What a preparation is for, so one call covers languages and unclaimed files alike.
+pub enum ScreenTarget<'a> {
+    /// The screens of one language's files.
+    Claimed(&'a ScreenLanguage<'a>),
+    /// The screens of files no language claims: no kinds, fields or words, every file relation available.
+    Unclaimed,
+}
 
-pub struct Completeness { pub kinds: ProjectionCoverage, pub fields: ProjectionCoverage, pub words: ProjectionCoverage }
-pub enum ProjectionCoverage { Complete, Partial }
-pub enum Facts<R> { Rows(R), Unknown }
-pub enum PositionWords<'a> { Projected(&'a [TextId]), NotProjected }
-pub enum RowsKnown { Rows, NoRows, Unknown }
-pub enum WordScan { Matched, NoneMatched, Unknown }
-pub enum WordMatch { Matches, Misses }
+/// What a language tells the screen, filled by the caller from the language contract.
+pub struct ScreenLanguage<'a> {
+    /// The language's node kind names.
+    pub kinds: &'a [NameText<'static>],
+    /// The language's field names.
+    pub fields: &'a [NameText<'static>],
+    /// The language's source words.
+    pub words: SourceWords,
+    /// What the language offers for each relation.
+    pub relations: &'a [RelationOffer],
+}
+
+/// One relation and what the language offers for it.
+pub struct RelationOffer {
+    /// The relation.
+    pub relation: Relation,
+    /// What is offered.
+    pub offered: Offered,
+}
+
+/// How a language offers one relation, so the screen knows what it may test.
+pub struct Offered {
+    /// Whether the relation is a numbered projection.
+    pub numbered: Numbering,
+    /// How the relation expands (the catalog's word).
+    pub expands: Expansions,
+    /// Whether the language fills it at all.
+    pub available: Availability,
+    /// Whether the relation can be absent from a file.
+    pub absent: Presence,
+}
+
+/// Whether a relation is a numbered projection.
+pub enum Numbering {
+    /// It is numbered.
+    Numbered,
+    /// It is not.
+    Unnumbered,
+}
+
+/// Whether a language fills a relation.
+pub enum Availability {
+    /// It fills it.
+    Available,
+    /// It does not.
+    Unavailable,
+}
+
+/// Whether something is there; used for relations and for carried inputs.
+pub enum Presence {
+    /// It is absent.
+    Absent,
+    /// It is present.
+    Present,
+}
+
+/// One worker's prepared screens for one target; read-only after preparation, `Send + Sync`.
+pub struct Screens { /* private */ }
+impl Screens {
+    /// The relations to fill in one provider call before the screen runs.
+    pub fn asked_first(&self) -> &[Relation];
+    /// How many requirement programs were prepared (build 139's printed counter).
+    pub fn requirement_programs(&self) -> Count;
+}
+
+/// One worker's per-file state between the two passes; reused across files, keeps nothing of the last file.
+pub struct ScreenScratch { /* private */ }
+impl ScreenScratch {
+    /// For an `Absent` rule: per carried input, whether this file has none.
+    pub fn absent(&self, rule: RuleOrdinal) -> &[Presence];
+    /// For an `Answered` rule: the proved nodes, one item per emit.
+    pub fn located<'a>(&'a self, screens: &'a Screens, rule: RuleOrdinal) -> impl Iterator<Item = LocatedNodes<'a>>;
+    /// How many literal positions the file had (build 139's printed counter).
+    pub fn literal_positions(&self) -> Count;
+}
+
+/// The nodes one emit of an `Answered` rule proved, with the columns to write them under.
+pub struct LocatedNodes<'a> {
+    /// The location columns of the emit.
+    pub columns: &'a [LocationColumn],
+    /// The proved nodes.
+    pub nodes: NodeSet<'a>,
+}
+
+/// A borrowed set of positions; opaque, so no bit mask crosses the boundary.
+pub struct NodeSet<'a> { /* private */ }
+impl<'a> NodeSet<'a> {
+    /// Each position once, in order.
+    pub fn iter(&self) -> impl Iterator<Item = Position> + '_;
+    /// Whether the set holds any position.
+    pub fn occupancy(&self) -> Occupancy;
+}
+
+/// A location column of a certified answer.
+pub enum LocationColumn {
+    /// The file.
+    File,
+    /// A node.
+    Node,
+    /// A span.
+    Span,
+}
+
+/// Whether a node set is empty.
+pub enum Occupancy {
+    /// No position.
+    Empty,
+    /// At least one position.
+    Occupied,
+}
+
+/// Which projections the language says are complete, so the screen never skips on an incomplete one.
+pub struct Completeness {
+    /// The kind projection.
+    pub kinds: ProjectionCoverage,
+    /// The field projection.
+    pub fields: ProjectionCoverage,
+    /// The word projection.
+    pub words: ProjectionCoverage,
+}
+
+/// Whether a projection is complete.
+pub enum ProjectionCoverage {
+    /// Every item is projected.
+    Complete,
+    /// Some items may be missing.
+    Partial,
+}
+
+/// The answer of `ScreenFile::facts`.
+pub enum Facts<R> {
+    /// The filled relation's reader (zero rows included).
+    Rows(R),
+    /// The relation cannot be read here; the screen never skips on it.
+    Unknown,
+}
+
+/// The answer of `ScreenFile::words`.
+pub enum PositionWords<'a> {
+    /// One word per tree position.
+    Projected(&'a [TextId]),
+    /// No rule asked for words.
+    NotProjected,
+}
+
+/// The answer of `ScreenFile::rows_known`.
+pub enum RowsKnown {
+    /// The relation has rows.
+    Rows,
+    /// The relation has none.
+    NoRows,
+    /// Not known without filling.
+    Unknown,
+}
+
+/// The answer of `ScreenFile::any_word`.
+pub enum WordScan {
+    /// A word matched.
+    Matched,
+    /// No word matched.
+    NoneMatched,
+    /// Not known without filling.
+    Unknown,
+}
+
+/// The answer of the test `any_word` is handed.
+pub enum WordMatch {
+    /// The word matches.
+    Matches,
+    /// It does not.
+    Misses,
+}
 ```
 
 Neither use case can fail: a pattern that does not compile is a need the screen cannot use, so the rule is `Run`; a

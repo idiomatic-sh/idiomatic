@@ -57,64 +57,228 @@ restored. Picking which files a rule's path globs name is lint's.
 
 ```rust
 // none: corpus offers no use case; its one port, CorpusPort (5.2), is what lint, the SDK and the command line hold
-pub enum CorpusPoint { Inventory, InventoryWalk, Read, Stat, ObserveEntry, Observed }  // Clone, Copy, Debug, PartialEq, Eq
-impl From<CorpusPoint> for ryo_measure::instruments::types::PointName { /* corpus.inventory, corpus.read, .. */ }
+
+/// The crate's measuring points, each with its stable name; entered around the five port calls and the walk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CorpusPoint {
+    /// `corpus.inventory`: one inventory call.
+    Inventory,
+    /// `corpus.inventory.walk`: the parallel walk of a walked request (a listed request enters none).
+    InventoryWalk,
+    /// `corpus.read`: one file version read.
+    Read,
+    /// `corpus.stat`: one path checked on a warm run.
+    Stat,
+    /// `corpus.observe_entry`: one project lookup.
+    ObserveEntry,
+    /// `corpus.observed`: the run's list of disk lookups.
+    Observed,
+}
+// impl From<CorpusPoint> for ryo_measure::instruments::types::PointName: corpus.inventory, corpus.read, ..
 ```
 
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-// ryo_corpus::outbound::corpus::interface (main's place and name); held as Box<dyn CorpusPort> (form C)
+/// The files a request covers, as the disk or the caller has them; the one place the engine touches source files.
+/// At ryo_corpus::outbound::corpus::interface (main's place and name); implemented by the disk adapter, the memory
+/// adapter and the fake; held by lint, the SDK and the command line as Box<dyn CorpusPort> (form C).
 pub trait CorpusPort: Send + Sync {
-    /// Once per request: the files it covers. A listed request makes no disk call.
+    /// Lists the files of one request: walks the root for `Walked`, takes the caller's paths for `Listed` with no
+    /// disk call. Returns the inventory, or CorpusError when the walk fails. Called once per request.
     fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError>;
-    /// Once per file version, inside the worker that scans it: the bytes, shared, with their stamp.
+    /// Reads one file version with one fstat: the bytes, shared, and their stamp. Fails with Missing (absent, with the
+    /// host's text), Unreadable, Unstable (rewritten mid-read) or TooLarge. Called once per file version, in its worker.
     fn read(&self, entry: &CorpusEntry) -> Result<FileVersion, CorpusError>;
-    /// Per path the kept store checks on a warm run, or when one path is seen under two roots.
+    /// Stats one path: Found with its stamp, or Missing. Called per path the kept store checks on a warm run, or when
+    /// one path is seen under two roots.
     fn stat(&self, path: &ryo_language::FilePath) -> Result<PathStat, CorpusError>;
-    /// Per project lookup by a language; asks the disk once per path.
+    /// Says whether a path is a file, a directory or nothing, for a language's project lookup; asks the disk once per
+    /// path per corpus value (memoised). Called per project lookup.
     fn observe_entry(&self, path: ryo_language::SourcePath<'_>) -> ryo_language::ObservedEntryState;
-    /// Once per run, for the kept store: every path observe_entry asked the disk about.
+    /// Appends every path observe_entry asked the disk about, for the kept store. Called once per run.
     fn observed(&self, into: &mut Vec<ryo_language::EntryObservation>);
 }
-// behind `fixtures`: the cases every implementation runs, beside the port
-pub fn outbound::corpus::fixtures::contract::check(adapter: &impl CorpusPort);
+
+/// Behind `fixtures`, beside the port: runs the cases every implementation must pass. Takes the implementation; panics
+/// on the first case it fails.
+pub fn check(adapter: &impl CorpusPort);
 ```
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
 // ryo_corpus::outbound::corpus::factory; once per root (or given files) per call; only an edge calls them
-pub fn ignore<I: Instruments>(root: ryo_language::RootPath, beside: Vec<CorpusFile>, skipped: SkippedDirectories,
-    instruments: I) -> impl CorpusPort;                                   // private CorpusIgnoreAdapter (the disk)
-pub fn memory<I: Instruments>(files: Vec<CorpusFile>, inventory: ryo_language::GivenProjectInventory,
-    instruments: I) -> impl CorpusPort;                                   // private CorpusMemoryAdapter (given as text)
-pub struct CorpusFile { pub executable: ExecutablePermission, pub path: ryo_language::FilePath, pub bytes: FileBytes }
+
+/// Builds the disk corpus (the private CorpusIgnoreAdapter) over one root. Takes the root, files given beside the disk,
+/// the directories the walk skips and the measuring kit (InstrumentsOff in default builds); returns the port.
+pub fn ignore<I: Instruments>(root: RootPath, beside: Vec<CorpusFile>, skipped: SkippedDirectories, instruments: I)
+    -> impl CorpusPort;
+
+/// Builds the given corpus (the private CorpusMemoryAdapter) over files handed in as text. Takes the files, the host's
+/// project inventory and the kit; returns the port. It makes no disk call.
+pub fn memory<I: Instruments>(files: Vec<CorpusFile>, inventory: GivenProjectInventory, instruments: I)
+    -> impl CorpusPort;
+
+/// One file handed to a factory: given beside the disk, or as text.
+pub struct CorpusFile {
+    /// Whether the file is executable, as the caller says.
+    pub executable: ExecutablePermission,
+    /// Its path relative to the root.
+    pub path: FilePath,
+    /// Its bytes, shared.
+    pub bytes: FileBytes,
+}
+
+/// The directory names the walk never enters (the store's own directory among them).
 pub struct SkippedDirectories(pub Vec<Box<str>>);
-pub struct fixtures::fake::CorpusFake;   // behind `fixtures`, fields private; impl CorpusPort for CorpusFake
+
+/// Behind `fixtures`: a fake corpus with private fields, for tests in this crate and others; implements CorpusPort.
+pub struct CorpusFake;
 ```
 
 ### 5.4 Key types
 
 ```rust
-pub enum CorpusListing { Listed(Vec<FilePath>), Walked }
-pub enum CorpusEntry { Listed(FilePath), Stamped(StampedEntry) }   // a listed path nothing looked at, or one with a stamp
-pub struct StampedEntry { pub path: FilePath, pub stamp: Stamp }
+/// What a request covers: the caller's paths, or every file a walk of the root finds.
+pub enum CorpusListing {
+    /// The caller named these paths; listing them makes no disk call.
+    Listed(Vec<FilePath>),
+    /// Walk the root.
+    Walked,
+}
+
+/// One file of an inventory: a listed path nothing has looked at, or one with a stamp.
+pub enum CorpusEntry {
+    /// A path from a listed request; it has no stamp until it is read.
+    Listed(FilePath),
+    /// A path the walk or a stat found, with its stamp.
+    Stamped(StampedEntry),
+}
+
+/// A path with the stamp found for it.
+pub struct StampedEntry {
+    /// The path relative to the root.
+    pub path: FilePath,
+    /// What the file was when it was found.
+    pub stamp: Stamp,
+}
+
+/// The files of one request.
 pub struct CorpusInventory(pub Vec<CorpusInput>);
-pub enum CorpusInput { Available(CorpusEntry), ReadFailed { entry: CorpusEntry, reason: InputReadFailure },
-    Unreadable { path: FilePath, reason: InputReadFailure } }
-pub struct FileVersion { pub bytes: FileBytes, pub stamp: Stamp }
-pub struct FileBytes { /* private Arc<[u8]> */ }   // bytes(&self) -> ByteSlice<'_>; From<Bytes>; Clone shares
-pub struct Stamp { pub origin: FileOrigin, pub size: FileSize, pub executable: ExecutablePermission }
-pub enum FileOrigin { Disk { identity: FileIdentity, modified: Nanoseconds, changed: Nanoseconds }, Given }
-pub struct FileIdentity { pub device: DeviceNumber, pub inode: InodeNumber }
-pub enum ExecutablePermission { PosixExecutable, PosixNotExecutable, Unknown, Unsupported }
-pub enum PathStat { Found(StampedEntry), Missing }
+
+/// One inventory entry: readable, or refused with the host's reason.
+pub enum CorpusInput {
+    /// The entry can be read.
+    Available(CorpusEntry),
+    /// The entry's read failed; the reason is the host's text.
+    ReadFailed {
+        /// The entry that failed.
+        entry: CorpusEntry,
+        /// Why, in the host's words.
+        reason: InputReadFailure,
+    },
+    /// The path cannot be read at all.
+    Unreadable {
+        /// The path refused.
+        path: FilePath,
+        /// Why, in the host's words.
+        reason: InputReadFailure,
+    },
+}
+
+/// One file version: its bytes and its stamp.
+pub struct FileVersion {
+    /// The bytes, shared, never copied.
+    pub bytes: FileBytes,
+    /// What the file was when read.
+    pub stamp: Stamp,
+}
+
+/// A file's bytes, shared behind a private Arc<[u8]>; bytes() lends them, From<Bytes> builds one, Clone shares.
+pub struct FileBytes { /* private */ }
+
+/// What a file version is; never made up.
+pub struct Stamp {
+    /// Where it came from: the disk, with identity and times, or given as text.
+    pub origin: FileOrigin,
+    /// Its size in bytes.
+    pub size: FileSize,
+    /// Whether it is executable.
+    pub executable: ExecutablePermission,
+}
+
+/// Where a file version came from.
+pub enum FileOrigin {
+    /// Read from the disk.
+    Disk {
+        /// Device and inode: one identity per path, under every corpus value.
+        identity: FileIdentity,
+        /// Last write time.
+        modified: Nanoseconds,
+        /// Last status change time.
+        changed: Nanoseconds,
+    },
+    /// Given as text: no inode, no dates.
+    Given,
+}
+
+/// A file's identity on the disk, used to share one version between roots.
+pub struct FileIdentity {
+    /// The device number.
+    pub device: DeviceNumber,
+    /// The inode number.
+    pub inode: InodeNumber,
+}
+
+/// Whether a file is executable (the `filesystem.executable` column).
+pub enum ExecutablePermission {
+    /// A POSIX file with an execute bit.
+    PosixExecutable,
+    /// A POSIX file without one.
+    PosixNotExecutable,
+    /// The host did not say.
+    Unknown,
+    /// The host has no such bit.
+    Unsupported,
+}
+
+/// The answer of stat.
+pub enum PathStat {
+    /// A file is there, with its stamp.
+    Found(StampedEntry),
+    /// Nothing is there.
+    Missing,
+}
+
+/// Why a read or stat failed.
 pub enum CorpusError {
-    Missing { path: FilePath, reason: InputReadFailure },     // absence from the read, with the host's text
-    Unreadable { path: FilePath, reason: InputReadFailure },
-    Unstable { path: FilePath },                              // rewritten while it was read
-    TooLarge { path: FilePath, size: FileSize },
+    /// The file is absent; known from the read itself, with the host's text.
+    Missing {
+        /// The path asked for.
+        path: FilePath,
+        /// The host's text.
+        reason: InputReadFailure,
+    },
+    /// The file is there but cannot be read.
+    Unreadable {
+        /// The path asked for.
+        path: FilePath,
+        /// The host's text.
+        reason: InputReadFailure,
+    },
+    /// The file was rewritten while it was read (one fstat checked against the bytes and the stamp).
+    Unstable {
+        /// The path asked for.
+        path: FilePath,
+    },
+    /// The file is over the size limit.
+    TooLarge {
+        /// The path asked for.
+        path: FilePath,
+        /// Its size.
+        size: FileSize,
+    },
 }
 // FileSize, Nanoseconds, DeviceNumber, InodeNumber: pub u64 newtypes; InputReadFailure(pub Box<str>)
 ```

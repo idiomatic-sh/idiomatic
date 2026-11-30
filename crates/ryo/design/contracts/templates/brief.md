@@ -66,15 +66,32 @@ CRATE: crates/ryo/crates/<layer>/idiomatic-sh-ryo-<name>  (library ryo_<name>)
    | Source (rev:path:lines) | Destination | Change | What changes |
    |---|---|---|---|
 
-   Left behind: | File or range | Why |
-3. MATCH THE INTERFACE (api.txt, N lines): use cases, ports, factories, key types; what must not be public.
+   Left behind:
+
+   | File or range | Why it stays behind |
+   |---|---|
+
+3. MATCH THE INTERFACE (api.txt, N lines)
+
+   | Kind | Items | Count |
+   |---|---|---|
+   | Use cases | ... | n |
+   | Ports | ... | n |
+   | Factories | ... | n |
+   | Must not be public | ... | n |
+
 4. WIRE ITS DEPENDENCIES
 
    | Constructor | Takes | Composed by |
    |---|---|---|
 
    Never built by the crate itself: list. No flags: every behaviour is the adapter passed in.
-5. WRITE THE TESTS (tests.tsv, N rows): | Test | Proves | carried / restated / new |
+
+5. WRITE THE TESTS (tests.tsv, N rows)
+
+   | Test | Proves | Carried, restated or new |
+   |---|---|---|
+
 6. PROFILE
    TAKES INSTRUMENTS: <constructors>
    POINTS: <point names and places>
@@ -83,9 +100,21 @@ CRATE: crates/ryo/crates/<layer>/idiomatic-sh-ryo-<name>  (library ryo_<name>)
    OWNS: <what the crate owns>
    BENCH: `benches/performance.rs`, every measured method at N and 4N
    LANDING GATE: <one line per per-step point: +0.2% instructions or less vs build 139, InstrumentsOff>
+   DONE WHEN: <the check IDs in section 5 that prove the profiling, e.g. B4, I7, I8>
    MAY IMPORT: <Ryo crates, measure included>
-7. HOLD THE PERFORMANCE: | Perf gain | Where | Depends on |; the benchmarks that prove it: | Benchmark | Proves | Command | Who |
-8. TASTEMAKER: | Entry | What it holds |
+
+7. HOLD THE PERFORMANCE
+
+   | Perf gain | Where it lives | What it depends on |
+   |---|---|---|
+
+   | Benchmark | What it proves | Check ID (section 5) | Who |
+   |---|---|---|---|
+
+8. TASTEMAKER
+
+   | Entry | What it holds |
+   |---|---|
 
 ## 4. Checklist
 
@@ -95,11 +124,38 @@ CRATE: crates/ryo/crates/<layer>/idiomatic-sh-ryo-<name>  (library ryo_<name>)
 
 ## 5. Done when
 
+<!-- Each check is one table row: an ID, what it proves in plain words, the command, and what passing looks like.
+     Paths are written with $C (the contracts folder) and $S (the evidence scripts folder), defined in BUILD.md, so
+     commands stay short. A command too long for one cell goes in the fenced block under the table, keyed by its ID. -->
+
 9. DONE WHEN:
-   BUILDER (in your worktree, against the stubs; these and only these finish the bead):
-      `<command>`   <expected result>
-   INTEGRATOR (run when the crate joins the integration branch; not yours):
-      `<command>`   <expected result>
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p <pkg> --all-targets --offline` | exits 0 |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing |
+| B3 | every test that touches no stub passes | `cargo test -p <pkg> --no-fail-fast` | none fail outside a stub |
+
+```bash
+# B2: list the built crate's public items and compare them with api.txt.
+cargo public-api -p <pkg> -sss > /tmp/<lib>.api && python3 $C/checks/listing-diff.py <lib> /tmp/<lib>.api
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | every tests.tsv test passes against the real crates | `cargo test -p <pkg>` | exits 0 |
+| I2 | instructions within +0.2% of build 139 (gate G1) | see I2 below | prints the crate within +0.2% |
+
+```bash
+# I2: instruction counts by crate on each gate workload, compared with build 139.
+for p in fastapi dagster hono ripgrep root; do
+  PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py <crate>-gate
+done
+```
 
 ## 6. If the work order is wrong
 

@@ -83,32 +83,32 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    - Features: none.
    The src tree to create (sheet.md 5t):
 
-   ```
+   ```text
    crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/
-   ├── Cargo.toml
+   ├── Cargo.toml               # the manifest: dependencies and features as item 1
    ├── README.md                     # the sheet's Owns sentence
    ├── LICENSE                       # copied from 2a207464c:crates/ryo/crates/language/LICENSE
    ├── benches/performance.rs        # divan, harness = false (item 7)
    ├── tests/allocations.rs          # CountingAllocator as #[global_allocator]; one test alone in its process
-   └── src/
+   └── src/                     # the crate's code
        ├── lib.rs                    # mod lookup; mod intern; the flat pub use of the nine root names
        ├── lookup.rs                 # pub mod interface; pub mod service; pub mod types; pub mod frozen_dictionary; #[cfg(test)] mod service_test;
-       ├── lookup/
+       ├── lookup/              # the `lookup` concept's files
        │   ├── interface.rs          # pub trait Lookup { count, find, text }
        │   ├── service.rs            # impl Lookup for FrozenDictionary; impl Lookup for Dictionary
        │   ├── service_test.rs       # the Lookup cases, run against both values
        │   ├── types.rs              # TextId, TextBytes, TextCount, TextLookup, BodyMatch
        │   ├── frozen_dictionary.rs  # pub mod value; #[cfg(test)] mod value_test;
-       │   └── frozen_dictionary/
+       │   └── frozen_dictionary/ # the `frozen_dictionary` concept's files
        │       ├── value.rs          # pub struct FrozenDictionary: layer, same; Clone, Default; the compile_fail doctest
        │       └── value_test.rs     # same: Shared for clones, Separate for equal freezes; Send + Sync assertion
        ├── intern.rs                 # pub mod interface; pub mod service; pub mod dictionary; #[cfg(test)] mod service_test;
-       └── intern/
+       └── intern/              # the `intern` concept's files
            ├── interface.rs          # pub trait Intern: Lookup { intern, reserve }
            ├── service.rs            # impl Intern for Dictionary
            ├── service_test.rs       # one text one id; reserve never found by intern; low ids equal across layers
            ├── dictionary.rs         # pub mod value; #[cfg(test)] mod value_test;
-           └── dictionary/
+           └── dictionary/      # the `dictionary` concept's files
                ├── value.rs          # pub struct Dictionary: base, clear, freeze, seeded, share
                └── value_test.rs     # clear voids own ids; freeze and share/seeded keep reserved words; Send assertion
    ```

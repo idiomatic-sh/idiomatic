@@ -289,18 +289,39 @@ no verdict for that cell and is re-run (`gate-compare.py` exit 2).
    whose place changes:
 
    ```text
-   tools/Cargo.toml  tools/Cargo.lock
-   tools/profile_tools/src/lib.rs                     mod heap; mod report; mod attribute; pub use report::service::{compare, report, run_table};
-   tools/profile_tools/src/{heap,report,attribute}.rs + {heap,report,attribute}/service.rs     (attribute: the by-crate rule from price-root-split.py PRICE_BY_CRATE)
-   tools/benchmark/src/application/{check_profile,corpus_profile,image_profile,profile_evidence,profile_images,profile_workload}.rs + <name>/service.rs
-   tools/benchmark/src/application/measurement/phases.rs + phases/service.rs
-   tools/benchmark/src/application/{profile_by_crate,build_profile}.rs + <name>/service.rs   (`profile --by-crate`, `build-profile`)
-   tools/benchmark/src/inbound/use_cases/profile.rs + profile/{interface,types,constants,service,use_case}.rs, use_case_test.rs, service_test.rs, fixtures.rs, acceptance.{rs,feature}   (main's, restored)
-   tools/benchmark/src/outbound/profile_tools.rs + profile_tools/{interface,types,factory}.rs, fixtures/{contract,fake,fake_test}.rs, adapters/linux/{adapter,constants,schemas}.rs and tests   (main's, restored)
-   tools/benchmark/src/bin/benchmark-collector-heap.rs
-   tools/benchmark/tests/validate_contract.rs  tests/replay/{main,governing,manifests,rule_fixtures,scenarios}.rs  tests/fixtures/replay/{base,rules}.rs  tests/fixtures/replay-rules/**
-   crates/ryo/benchmarks/lint_images/{Cargo.toml, main.rs, request.rs, allocator.rs, bin/{vec,vec_ts,vec_rust,vec_metered,vec_ts_metered,vec_rust_metered}.rs, tests/image_sources.rs, tests/process_contract.rs}
-   crates/ryo/crates/languages/idiomatic-sh-ryo-{python,rust,typescript}/benchmarks/linters/{ruff,clippy,oxlint}/composition/profile.rs   (main's, restored)
+   .
+   ├── tools/                                          # the measuring tools, outside Ryo's tree
+   │   ├── Cargo.toml                                  # new: the tools' workspace (benchmark, contracts, profile tools)
+   │   ├── Cargo.lock                                  # new: resolved offline at build 139's versions
+   │   ├── profile_tools/src/  # the profile tools' code
+   │   │   ├── lib.rs                                  # mod heap; mod report; mod attribute; pub use report::service::{compare, report, run_table};
+   │   │   ├── heap.rs, report.rs, attribute.rs        # module files, each holding only its `mod service;`
+   │   │   └── {heap,report,attribute}/service.rs      # the code; attribute: the by-crate rule of price-root-split.py PRICE_BY_CRATE
+   │   └── benchmark/  # the harness
+   │       ├── src/  # the harness's code
+   │       │   ├── application/  # the harness's application services
+   │       │   │   ├── {check_profile,corpus_profile,image_profile,profile_evidence,profile_images,profile_workload}.rs  # module files (D2)
+   │       │   │   ├── <name>/service.rs               # each concept-named file's code, callers' paths gain `::service`
+   │       │   │   ├── measurement/phases.rs           # module file of the phase clocks
+   │       │   │   ├── measurement/phases/service.rs   # the seven phase clocks (decision 8)
+   │       │   │   └── {profile_by_crate,build_profile}.rs + <name>/service.rs  # new: `profile --by-crate`, `build-profile`
+   │       │   ├── inbound/use_cases/profile.rs + profile/  # main's ProfileUseCase, restored (decision 4): interface, types, constants, service, use_case, tests, fixtures, acceptance
+   │       │   ├── outbound/profile_tools.rs + profile_tools/  # main's ProfileToolsPort, restored: interface, types, factory, fixtures, adapters/linux and tests
+   │       │   └── bin/benchmark-collector-heap.rs     # the second binary with the system allocator (F13)
+   │       └── tests/  # the harness's integration tests
+   │           ├── validate_contract.rs                # the validate oracle, moved from the SDK
+   │           ├── replay/{main,governing,manifests,rule_fixtures,scenarios}.rs  # the replay tests that read Tastemaker rules
+   │           ├── fixtures/replay/{base,rules}.rs     # their support, over the SDK's types
+   │           └── fixtures/replay-rules/**            # their rule data
+   └── crates/ryo/  # Ryo's product folder: the images and the linter benches
+       ├── benchmarks/lint_images/                     # the lint images' own workspace (decision 2)
+       │   ├── Cargo.toml                              # six [[bin]]s, no required-features
+       │   ├── main.rs, request.rs, allocator.rs       # the shared image code; allocator.rs picks the allocator (row 37)
+       │   ├── bin/{vec,vec_ts,vec_rust}.rs            # the plain images: Linter::new, InstrumentsOff
+       │   ├── bin/{vec,vec_ts,vec_rust}_metered.rs    # the measuring images: Linter::instrumented with factory::on()
+       │   └── tests/{image_sources,process_contract}.rs  # the image process contracts (G2)
+       └── crates/languages/idiomatic-sh-ryo-{python,rust,typescript}/benchmarks/linters/{ruff,clippy,oxlint}/  # the three linter benches at their new home
+           └── composition/profile.rs                  # main's, restored (decision 4)
    ```
 
 2. MOVE THE CODE (moves.tsv, 1,220 rows)
@@ -429,7 +450,7 @@ no verdict for that cell and is re-run (`gate-compare.py` exit 2).
    OWNS: P1, P2, P4, P5, P13-P31 runners, P38; `--by-crate`, the observers, the `crate:` target, the Asymptote template,
       the metered images
    BENCH: benches/performance.rs (divan, harness = false) through the harness's public use cases and its `fixtures` (a
-      tool: it takes no adapter): `engine`, `evidence`, `execution`, `linter`, each at N and 4N printing ns-per-element,
+      tool, so it takes no adapter): `engine`, `evidence`, `execution`, `linter`, each at N and 4N printing ns-per-element,
       ns-per-element-4n, growth-percent
    LANDING GATE: none (no per-step point)
    DO NOT: name a real tool or a non-Off adapter from any engine crate (only tools/*, crates/ryo/benchmarks/lint_images

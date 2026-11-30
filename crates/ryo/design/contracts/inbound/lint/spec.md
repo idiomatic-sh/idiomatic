@@ -57,12 +57,19 @@ has no implementor; the crate puts that code behind the trait with its mechanism
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
-// ryo_lint::inbound::use_cases::lint::interface
+/// One run of rule requests over files, answered per request; at `ryo_lint::inbound::use_cases::lint::interface`.
+/// Object safe, so an edge holds `Box<dyn LintUseCase>`.
 pub trait LintUseCase: Send + Sync {
+    /// Runs every request of one call as one job: one load, one spread over the workers, each file read once.
+    /// Answers one report or one refusal per request, in request order; a refused request does not stop the others.
+    /// Called once per round by the SDK's `Linter::lint`.
     fn lint(&self, requests: Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>;
 }
-// ryo_lint::inbound::use_cases::rows::interface
+/// `query run`'s table from the same run; at `ryo_lint::inbound::use_cases::rows::interface`.
 pub trait RowsUseCase: Send + Sync {
+    /// Runs the queries over a folder and answers the finished table: every row counted, the first `limit` kept.
+    /// Fails with `MemoryBudgetExceeded` when the run outgrows the budget, checked before and after. Called once
+    /// per `query run`.
     fn rows(&self, request: RunRequest) -> Result<RunReport, LintError>;
 }
 ```
@@ -70,102 +77,301 @@ pub trait RowsUseCase: Send + Sync {
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
+/// How much memory there is, for `rows`; the real one is `memory::factory::sysinfo`.
 pub trait MemoryPort: Send + Sync {
+    /// The budget the run may use, or why it cannot be read.
     fn budget(&self) -> Result<MemoryBytes, MemoryError>;
+    /// The bytes the process holds now, or why they cannot be read.
     fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError>;
 }
-pub trait SessionReportPort: Send + Sync { fn round(&self, tally: &RoundTally); }
+/// Where a round's measurement lines go (build 139's `print_measurement`, now an adapter: flags-audit F1).
+pub trait SessionReportPort: Send + Sync {
+    /// Takes one round's tally; the adapter writes it or drops it. Called once per round.
+    fn round(&self, tally: &RoundTally);
+}
+/// What the cache keeps between runs, asked first (flags-audit F4: `off()` or `cached(C)`, never a branch).
 pub trait KeptRunPort: Send + Sync {
+    /// Looks a request's scope up before any load; answers which files and rules are kept.
     fn lookup(&self, inputs: &ScopeInputs) -> ryo_cache::ScopeLookup<'_>;
+    /// Keeps what this round produced; called before `lint` returns.
     fn keep(&self, round: KeptRound);
 }
+/// Why a refused rule is refused; the edges implement it over their validate use case, since lint may not
+/// import inbound/validate.
 pub trait RefusalPort: Send + Sync {
+    /// Takes the refused rule's query and the request's host relations; answers the spanned refusal or none.
+    /// Called only for a rule refused past `MissingParameter` and the kind check.
     fn refusal(&self, query: ryo_ryoql::RyoQlQuery, hosted: &[ryo_relations::HostedRelation]) -> Refusal;
 }
-pub enum Refusal { Spanned(ryo_ryoql::RefusedQuery), Unspanned }
+/// What the refusal port answered.
+pub enum Refusal {
+    /// Validate refused the query with a place: lint answers `LintError::Rule`.
+    Spanned(ryo_ryoql::RefusedQuery),
+    /// Validate gave no place: lint answers `LintError::Unrunnable`.
+    Unspanned,
+}
+/// The one load of a call's rules; the adapter passes programs' `Load::load` through.
 pub trait LoadPort: Send + Sync {
+    /// Parses, lowers and binds every rule of the call; answers the loaded rules and each rule's refusal.
     fn load(&self, request: ryo_programs::LoadRequest<'_>) -> ryo_programs::LoadedRules;
 }
+/// Path selection by globs; one implementation, the globset adapter.
 pub trait PathGlobsPort: Send + Sync {
+    /// Compiles a glob list once; fails with the glob that is not one.
     fn compile(&self, globs: &[Glob]) -> Result<PathGlobs, PathGlobsError>;
+    /// Checks one glob without compiling a set.
     fn parse(&self, glob: &Glob) -> Result<(), PathGlobsError>;
+    /// Writes into `out` the numbers of the sorted `paths` the includes select and the excludes leave.
     fn select(&self, paths: &[FilePath], include: &[&PathGlobs], exclude: &PathGlobs, out: &mut Vec<ListedNumber>);
 }
-// Implemented privately: ryo_language::FileProject (the repository view over the corpus value) and
-// ryo_execute::HostTables (RequestHosts, one per request over its HostRelations).
 ```
+
+Implemented privately: `ryo_language::FileProject` (the repository view over the corpus value) and
+`ryo_execute::HostTables` (`RequestHosts`, one per request over its `HostRelation`s).
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
+/// The three use cases lint holds and the kit, named once by the edge (PATTERN.md rule 3, form B).
 pub trait LintEnv: Send + Sync {
+    /// Execute's scan, which opens each worker's store from its injected factory.
     type Scan: ScanUseCase;
+    /// Project's receive, packing each file's hand-over in the scan's store.
     type Receive: ReceiveUseCase<<Self::Scan as ScanWorkers>::Store>;
+    /// Project's cross-file run over the same store.
     type CrossFile: CrossFileUseCase<Store = <Self::Scan as ScanWorkers>::Store>;
+    /// The scheduler's spread of jobs over the workers.
     type Spread: SpreadUseCase;
+    /// The measuring kit; `InstrumentsOff` in the product.
     type Instruments: Instruments;
 }
+/// Everything lint is built with, handed in once by the edge.
 pub struct LintPorts<E: LintEnv> {
+    /// The linked languages.
     pub languages: Arc<dyn LanguagePort>,
+    /// The one load per call.
     pub load: Arc<dyn LoadPort>,
+    /// Project's population use case, crossed once per root.
     pub population: Arc<dyn ProjectPopulationUseCase<<E::Scan as ScanWorkers>::Store>>,
-    pub scan: E::Scan, pub receive: E::Receive, pub cross_file: E::CrossFile,
+    /// The scan, generic: crossed per file.
+    pub scan: E::Scan,
+    /// The receive, generic: crossed per file.
+    pub receive: E::Receive,
+    /// The cross-file run, generic.
+    pub cross_file: E::CrossFile,
+    /// Makes the corpus over a disk root, the given files beside it.
     pub disk_corpus: Box<dyn Fn(&RootPath, Vec<CorpusFile>) -> Box<dyn CorpusPort> + Send + Sync>,
+    /// Makes the corpus over files held in memory (`Corpus::Given`).
     pub given_corpus: Box<dyn Fn(Vec<CorpusFile>) -> Box<dyn CorpusPort> + Send + Sync>,
+    /// Path selection.
     pub globs: Arc<dyn PathGlobsPort>,
+    /// What the cache keeps.
     pub kept_run: Arc<dyn KeptRunPort>,
+    /// Where a round's measurement lines go.
     pub session_report: Arc<dyn SessionReportPort>,
+    /// Why a refused rule is refused.
     pub refusal: Arc<dyn RefusalPort>,
+    /// The worker pool, and its owner thread for the session (M19).
     pub scheduler: Arc<dyn SchedulerPort>,
-    pub spread: E::Spread, pub workers: WorkerCount, pub instruments: E::Instruments,
+    /// The spread of jobs.
+    pub spread: E::Spread,
+    /// How many workers the pool has.
+    pub workers: WorkerCount,
+    /// The measuring kit.
+    pub instruments: E::Instruments,
 }
-impl<E: LintEnv> LintUseCaseImpl<E> { pub fn new(ports: LintPorts<E>) -> Self; }
-pub struct RowsPorts<E: LintEnv> { pub lint: LintPorts<E>, pub memory: Arc<dyn MemoryPort> }
-impl<E: LintEnv> RowsUseCaseImpl<E> { pub fn new(ports: RowsPorts<E>) -> Self; }
-
-// ryo_lint::outbound::*::factory
+impl<E: LintEnv> LintUseCaseImpl<E> {
+    /// Builds the lint use case from its ports; called once by the edge.
+    pub fn new(ports: LintPorts<E>) -> Self;
+}
+/// What `rows` is built with: lint's ports and the memory port.
+pub struct RowsPorts<E: LintEnv> {
+    /// The same parts as `lint`.
+    pub lint: LintPorts<E>,
+    /// How much memory there is.
+    pub memory: Arc<dyn MemoryPort>,
+}
+impl<E: LintEnv> RowsUseCaseImpl<E> {
+    /// Builds the rows use case, and inside it `LintUseCaseImpl::new(ports.lint)`; called once per `query run`.
+    pub fn new(ports: RowsPorts<E>) -> Self;
+}
+/// The memory port over the machine (`sysinfo`), held to `budget`.
 pub fn memory::factory::sysinfo(budget: MemoryBudget) -> impl MemoryPort;
+/// The session report that drops every tally.
 pub fn session_report::factory::off() -> impl SessionReportPort;
-pub fn session_report::factory::check_session_line() -> CheckSessionLineAdapter;   // write(&self, &mut dyn Write)
+/// The session report that writes build 139's `CHECK_SESSION live` lines; its `write(&self, &mut dyn Write)`
+/// prints them.
+pub fn session_report::factory::check_session_line() -> CheckSessionLineAdapter;
+/// The session report that emits the `ryo::node_counters` `run` event (`runs`, `nodes`).
 pub fn session_report::factory::node_counters_event() -> impl SessionReportPort;
+/// The kept run that keeps nothing: no key made, no read.
 pub fn kept_run::factory::off() -> impl KeptRunPort;
+/// The kept run over the cache's own port.
 pub fn kept_run::factory::cached<C: ryo_cache::outbound::cache::interface::CachePort + 'static>(cache: C) -> impl KeptRunPort;
+/// Project's per-rule budget from the memory port, for `rows`' cross-file run.
 pub fn budget::factory::resident_memory<M: MemoryPort + 'static>(memory: M) -> impl RuleBudget;
+/// The load port over programs' load service.
 pub fn load::factory::programs<L: ryo_programs::Load + 'static>(load: L) -> impl LoadPort;
+/// The globset adapter: build 139's `PathFilter` with literal and prefix search.
 pub fn path_globs::factory::globset() -> impl PathGlobsPort;
 ```
 
 ### 5.4 Key types
 
 ```rust
+/// One lint request: the rules and the files to check.
 pub struct LintRequest {
-    pub source_language: SourceLanguage, pub root: PathBuf, pub project_search_scope: ProjectSearchScope,
-    pub rules: BTreeMap<RuleId, Rule>, pub files: Vec<Glob>, pub hosted: Vec<HostRelation>,
-    pub corpus: Corpus, pub beside: Vec<CaseSource>,
+    /// Which language reads the files: named, or recognised per file.
+    pub source_language: SourceLanguage,
+    /// The folder the request's paths are relative to.
+    pub root: PathBuf,
+    /// How far up the project search looks.
+    pub project_search_scope: ProjectSearchScope,
+    /// The rules, by their ids.
+    pub rules: BTreeMap<RuleId, Rule>,
+    /// The globs that pick the files.
+    pub files: Vec<Glob>,
+    /// The host's relations and their rows.
+    pub hosted: Vec<HostRelation>,
+    /// Where the files come from: a disk listing or given sources.
+    pub corpus: Corpus,
+    /// Sources given beside a disk corpus.
+    pub beside: Vec<CaseSource>,
 }
+/// One rule of a request.
 pub struct Rule {
-    pub observations: Vec<ObservationBinding>, pub query: RyoQlQuery, pub applicability: RuleApplicability,
-    pub parameters: BTreeMap<ParameterName, ParameterValue>, pub include: Vec<Glob>, pub exclude: Vec<Glob>,
+    /// The observations it binds.
+    pub observations: Vec<ObservationBinding>,
+    /// Its query.
+    pub query: RyoQlQuery,
+    /// When it applies: always, or only to accepted syntax.
+    pub applicability: RuleApplicability,
+    /// Its parameters, typed at admission.
+    pub parameters: BTreeMap<ParameterName, ParameterValue>,
+    /// The globs it is limited to.
+    pub include: Vec<Glob>,
+    /// The globs it leaves out.
+    pub exclude: Vec<Glob>,
 }
-pub enum Corpus { Given(Vec<CaseSource>), Disk(ryo_corpus::CorpusListing) }
-pub struct RunRequest { pub root: PathBuf, pub queries: Vec<RyoQlQuery>, pub limit: RowLimit }  // RowLimit::DEFAULT is 20
-pub struct LintReport { pub findings: Vec<Finding>, pub unread: Vec<Unread>, pub unknowns: Vec<Unknown>, pub skipped: Vec<Skipped> }
-pub struct Finding { pub rule: RuleId, pub subject: Slot, pub key: FindingKey, pub place: Place, pub columns: Vec<FindingColumn> }
-pub struct RunReport { pub columns: Vec<Heading>, pub rows: Vec<Row>, pub unread: Vec<Unread>, pub total: RowCount, pub shown: RowCount }
+/// Where a request's files come from.
+pub enum Corpus {
+    /// Sources held in memory.
+    Given(Vec<CaseSource>),
+    /// A listing over the disk root.
+    Disk(ryo_corpus::CorpusListing),
+}
+/// One `query run`.
+pub struct RunRequest {
+    /// The folder to run over.
+    pub root: PathBuf,
+    /// The queries, each numbered by its place from 1.
+    pub queries: Vec<RyoQlQuery>,
+    /// How many rows to keep; `RowLimit::DEFAULT` is 20.
+    pub limit: RowLimit,
+}
+/// One request's answer.
+pub struct LintReport {
+    /// What the rules found.
+    pub findings: Vec<Finding>,
+    /// The files that could not be read, and why.
+    pub unread: Vec<Unread>,
+    /// The files a rule could not judge, and why.
+    pub unknowns: Vec<Unknown>,
+    /// The rules skipped on a file, and why.
+    pub skipped: Vec<Skipped>,
+}
+/// One finding.
+pub struct Finding {
+    /// The rule that found it.
+    pub rule: RuleId,
+    /// What it is about: a value or nothing.
+    pub subject: Slot,
+    /// Its identity among the rule's findings.
+    pub key: FindingKey,
+    /// Where it is (domain/tree's `Place`).
+    pub place: Place,
+    /// The rule's named columns.
+    pub columns: Vec<FindingColumn>,
+}
+/// `query run`'s finished table; `#[non_exhaustive]`.
+pub struct RunReport {
+    /// The headings, from the plan.
+    pub columns: Vec<Heading>,
+    /// The rows kept.
+    pub rows: Vec<Row>,
+    /// The files that could not be read.
+    pub unread: Vec<Unread>,
+    /// Every row counted.
+    pub total: RowCount,
+    /// The rows kept, at most the limit.
+    pub shown: RowCount,
+}
+/// Why a request is refused; one per request, the others still answer.
 pub enum LintError {
-    DuplicateHostRelation { .. }, Execution { .. }, HostCellKind { .. }, HostRowWidth { .. },
-    Io { what: Port, reason: ReadFailure }, MemoryBudgetExceeded { used: MemoryBytes, budget: MemoryBytes, plans: Vec<RuleId> },
-    MissingParameter { id: RuleId }, ObservationBindings { .. }, ObservationExecution { .. }, PathNotText { .. },
-    ProjectPath { .. }, Provider { provider: LanguageName, code: ProviderFault }, Rule { id: RuleId, error: RefusedQuery },
-    SourceLanguage { .. }, TooLarge { size: FileSize, budget: FileSize }, Unrunnable { id: RuleId, reason: Message },
+    /// Two host relations share a name.
+    DuplicateHostRelation { /** the name */ name: HostRelationName },
+    /// The run failed.
+    Execution { /** what went wrong */ reason: Message },
+    /// A host cell has the wrong kind.
+    HostCellKind { /** where and what was expected */ relation: HostRelationName, row: HostRowNumber, column: HostColumnName, expected: HostKind },
+    /// A host row has the wrong width.
+    HostRowWidth { /** where and the widths */ relation: HostRelationName, row: HostRowNumber, expected: Count, given: Count },
+    /// A port failed; the port is named.
+    Io { /** which port and its failure */ what: Port, reason: ReadFailure },
+    /// `rows` outgrew the memory budget.
+    MemoryBudgetExceeded { /** bytes used, the budget, the rules running */ used: MemoryBytes, budget: MemoryBytes, plans: Vec<RuleId> },
+    /// A rule lacks a parameter it needs.
+    MissingParameter { /** the rule */ id: RuleId },
+    /// The observation bindings are wrong.
+    ObservationBindings { /** why */ reason: Message },
+    /// An observation failed to run.
+    ObservationExecution { /** why */ reason: Message },
+    /// The path is not a text file.
+    PathNotText { /** the path */ path: PathBuf },
+    /// The project path is not usable.
+    ProjectPath { /** the path */ path: FilePath },
+    /// A language provider failed.
+    Provider { /** the language and its fault */ provider: LanguageName, code: ProviderFault },
+    /// Validate refused the rule's query with a place (through `RefusalPort`).
+    Rule { /** the rule and the refusal */ id: RuleId, error: RefusedQuery },
+    /// The named source language is not linked.
+    SourceLanguage { /** the name */ name: LanguageName },
+    /// A file is larger than the budget allows.
+    TooLarge { /** the size and the budget */ size: FileSize, budget: FileSize },
+    /// The rule cannot run and validate gave no place.
+    Unrunnable { /** the rule and why */ id: RuleId, reason: Message },
 }
-pub enum Port { Corpus, Language, Memory, Scheduler, Store }
-pub enum MemoryBudget { Bytes(NonZeroU64), Machine }
-pub enum LintPoint { Lint, Rows, Memory, Admit, AdmitChunk, Globs, Kept, Load, Route, Job, Read, HostTables,
-                     CrossFile, Keep, Decode, DecodeChunk }   // From<LintPoint> for PointName
-// A glob is made only through `TryFrom<GlobSchema> for Glob`, in src/outbound/path_globs/schemas.rs.
-pub struct Glob;  pub struct GlobSchema(pub Box<str>);  pub struct PathGlobs;  pub struct ListedNumber(pub u32);
+/// The port an `Io` error names.
+pub enum Port {
+    /// The corpus.
+    Corpus,
+    /// A language.
+    Language,
+    /// The memory port.
+    Memory,
+    /// The scheduler.
+    Scheduler,
+    /// The store.
+    Store,
+}
+/// How much memory `rows` may use.
+pub enum MemoryBudget {
+    /// This many bytes.
+    Bytes(NonZeroU64),
+    /// What the machine has.
+    Machine,
+}
+/// A path glob, made only through `TryFrom<GlobSchema>` in src/outbound/path_globs/schemas.rs.
+pub struct Glob;
+/// A glob as the caller writes it.
+pub struct GlobSchema(pub Box<str>);
+/// A compiled glob set.
+pub struct PathGlobs;
+/// A selected path's number in the sorted listing.
+pub struct ListedNumber(pub u32);
 ```
+
+The crate's measuring points, `LintPoint`, are listed in section 9.
 
 ## 6. Requirements
 

@@ -110,45 +110,72 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
    src tree:
 
    ```text
-   Cargo.toml
-   benches/performance.rs
-   benches/performance/cache/bench.rs
-   tests/points.rs
-   src/lib.rs
-   src/cases.rs
-   src/outbound.rs
-   src/outbound/cache.rs
-   src/outbound/cache/interface.rs          CachePort + Box<C> forwarding impl
-   src/outbound/cache/types.rs              CacheLocation, CacheDirectory, BuildIdentity, CacheFailure, CachePoint + From<CachePoint> for PointName
-   src/outbound/cache/errors.rs             CacheError
-   src/outbound/cache/factory.rs            discard, file, memory
-   src/outbound/cache/fixtures.rs
-   src/outbound/cache/fixtures/contract.rs  the case table every store runs
-   src/outbound/cache/fixtures/fake.rs
-   src/outbound/cache/fixtures/fake_test.rs
-   src/outbound/cache/adapters.rs
-   src/outbound/cache/adapters/discard.rs
-   src/outbound/cache/adapters/discard/adapter.rs       CacheDiscardAdapter
-   src/outbound/cache/adapters/discard/adapter_test.rs
-   src/outbound/cache/adapters/memory.rs
-   src/outbound/cache/adapters/memory/adapter.rs        CacheMemoryAdapter
-   src/outbound/cache/adapters/memory/adapter_test.rs
-   src/outbound/cache/adapters/file.rs
-   src/outbound/cache/adapters/file/adapter.rs          CacheFileAdapter
-   src/outbound/cache/adapters/file/adapter_test.rs
-   src/outbound/cache/adapters/file/constants.rs        FILE, MAGIC, SCOPES
-   src/outbound/cache/adapters/file/schemas.rs          the on-disk form
-   src/outbound/cache/adapters/file/schemas_test.rs
-   src/domain.rs
-   src/domain/records.rs
-   src/domain/records/interface.rs          Records (pub(crate))
-   src/domain/records/service.rs            RecordsService
-   src/domain/records/service_test.rs
-   src/domain/records/types.rs              KeptKey, KeptRecord, KeptScope, ScopeLookup, RecordTruncated, KeyField, RecordBytes, RecordNumber
-   src/domain/records/kept.rs               + kept/value.rs, kept/value_test.rs                    (Kept)
-   src/domain/records/key_writer.rs         + key_writer/value.rs, key_writer/value_test.rs        (KeyWriter)
-   src/domain/records/record_reader.rs      + record_reader/value.rs, record_reader/value_test.rs  (RecordReader)
-   src/domain/records/record_writer.rs      + record_writer/value.rs, record_writer/value_test.rs  (RecordWriter)
+   idiomatic-sh-ryo-cache/
+   ├── Cargo.toml   # the manifest
+   ├── benches/   # benchmarks only; never built into the product
+   │   ├── performance.rs   # the bench main (divan)
+   │   └── performance/   # the bench workloads
+   │       └── cache/   # the `cache` concept
+   │           └── bench.rs   # the bench workload
+   ├── tests/   # integration tests, each its own binary
+   │   └── points.rs   # every point entered and left
+   └── src/   # the crate's code, laid out by concept
+       ├── lib.rs   # the crate root and its flat re-exports
+       ├── cases.rs   # the case-table harness, test-only
+       ├── outbound.rs   # module file: `mod` lines
+       ├── outbound/   # the outbound port and its adapters
+       │   ├── cache.rs   # module file: `mod` lines
+       │   └── cache/   # the `cache` concept
+       │       ├── interface.rs   # CachePort + Box<C> forwarding impl
+       │       ├── types.rs   # CacheLocation, CacheDirectory, BuildIdentity, CacheFailure, CachePoint + From<CachePoint> for PointName
+       │       ├── errors.rs   # CacheError
+       │       ├── factory.rs   # discard, file, memory
+       │       ├── fixtures.rs   # module file: `mod` lines
+       │       ├── fixtures/   # test fakes and the contract cases
+       │       │   ├── contract.rs   # the case table every store runs
+       │       │   ├── fake.rs   # the test fakes
+       │       │   └── fake_test.rs   # the fakes' tests
+       │       ├── adapters.rs   # module file: `mod` lines
+       │       └── adapters/   # one directory per adapter
+       │           ├── discard.rs   # module file: `mod` lines
+       │           ├── discard/   # the `discard` concept
+       │           │   ├── adapter.rs   # CacheDiscardAdapter
+       │           │   └── adapter_test.rs   # the adapter's tests
+       │           ├── memory.rs   # module file: `mod` lines
+       │           ├── memory/   # the `memory` concept
+       │           │   ├── adapter.rs   # CacheMemoryAdapter
+       │           │   └── adapter_test.rs   # the adapter's tests
+       │           ├── file.rs   # module file: `mod` lines
+       │           └── file/   # the `file` concept
+       │               ├── adapter.rs   # CacheFileAdapter
+       │               ├── adapter_test.rs   # the adapter's tests
+       │               ├── constants.rs   # FILE, MAGIC, SCOPES
+       │               ├── schemas.rs   # the on-disk form
+       │               └── schemas_test.rs   # the on-disk form's tests
+       ├── domain.rs   # module file: `mod` lines
+       └── domain/   # the domain concepts
+           ├── records.rs   # module file: `mod` lines
+           └── records/   # the `records` concept
+               ├── interface.rs   # Records (pub(crate))
+               ├── service.rs   # RecordsService
+               ├── service_test.rs   # the service's tests
+               ├── types.rs   # KeptKey, KeptRecord, KeptScope, ScopeLookup, RecordTruncated, KeyField, RecordBytes, RecordNumber
+               ├── kept.rs   # module file: `mod` lines
+               ├── kept/   # the `kept` concept
+               │   ├── value.rs   # Kept
+               │   └── value_test.rs   # the value's tests
+               ├── key_writer.rs   # module file: `mod` lines
+               ├── key_writer/   # the `key_writer` concept
+               │   ├── value.rs   # KeyWriter
+               │   └── value_test.rs   # the value's tests
+               ├── record_reader.rs   # module file: `mod` lines
+               ├── record_reader/   # the `record_reader` concept
+               │   ├── value.rs   # RecordReader
+               │   └── value_test.rs   # the value's tests
+               ├── record_writer.rs   # module file: `mod` lines
+               └── record_writer/   # the `record_writer` concept
+                   ├── value.rs   # RecordWriter
+                   └── value_test.rs   # the value's tests
    ```
 
    `lib.rs`: `pub mod outbound; pub mod domain; #[cfg(test)] mod cases;` and the flat `pub use` of every PORTS type not

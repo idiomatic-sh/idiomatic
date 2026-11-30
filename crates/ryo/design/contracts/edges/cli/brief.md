@@ -124,27 +124,66 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
    Source tree (sheet 5t Files, per the `cli` and `command` specs):
 
    ```text
-   Cargo.toml  build.rs  LICENSE  README.md
-   src/main.rs                      cli-main: the jemalloc #[global_allocator]; passes InstrumentsOff::new() to resources::run
-   src/bin/ryo_profile/entry.rs     ryo-profile: passes ryo_profile::outbound::instruments::factory::on() or the --tool
-                                    adapter, then prints its lines()
-   src/lib.rs  src/edge.rs (Edge)  src/cases.rs
-   src/languages.rs                 generated: linked(), the one file naming the nine languages; + languages_test.rs
-   src/resources.rs                 command, edge_at, run, the store constant, store_directory
-   src/resources/query.rs           QueryCommand and its run
-   src/resources/query/run.rs, validate.rs                         mod lines only
-   src/resources/query/run/         command.rs composition.rs schemas.rs command_test.rs schemas_test.rs
-                                    command_test/frozen/** (the 45 answers and index.txt)
-   src/resources/query/validate/    command.rs composition.rs schemas.rs command_test.rs schemas_test.rs
-   src/outcome.rs (Outcome, ExitStatus) + outcome_test.rs
-   src/outcome/remedy.rs (Next, RemedyText, Remedy) + remedy_test.rs
-   src/output.rs + output_test.rs
-   src/output/{dry_run,pager,progress,schemas}.rs and their _test.rs (the private Render adapters, F9;
-                                    progress.rs also holds the private install of the progress line's subscriber)
-   no src/timings.rs, no src/timings/: the `ryo` binary has no `--timings` (F10)
-   tests/command_line.rs tests/command_tree.rs tests/command_tree/surface.txt tests/readme.rs tests/smoke.rs
-   tests/profile.rs tests/replay/*.rs  tests/fixtures/{empty,manifest,manifests,replay,sample}/**
-   benches/performance.rs
+   idiomatic-sh-ryo/
+   ├── Cargo.toml                      # the manifest of item 1: two binaries, `fixtures` the one feature
+   ├── build.rs                        # writes src/languages.rs: the one list of the nine languages
+   ├── LICENSE                         # moved path-only
+   ├── README.md                       # moved path-only; tests/readme.rs checks it
+   ├── benches/                        # benchmarks only; never built into the product
+   │   └── performance.rs              # one divan bench per command through the `ryo` binary, at N and 4N
+   ├── src/                            # the crate's code, laid out by the cli and command specs
+   │   ├── main.rs                     # cli-main: the jemalloc #[global_allocator]; passes InstrumentsOff::new() to run
+   │   ├── bin/                        # the second binary, so `ryo` links no profile code
+   │   │   └── ryo_profile/            # the ryo-profile binary's folder
+   │   │       └── entry.rs            # ryo-profile: passes factory::on() or the --tool adapter, then prints its lines()
+   │   ├── lib.rs                      # `pub mod resources;` and, under `fixtures`, `pub use languages::linked;`
+   │   ├── edge.rs                     # Edge: where and how a command runs
+   │   ├── cases.rs                    # the case-table harness the tests use
+   │   ├── languages.rs                # generated: linked(), the one file naming the nine languages
+   │   ├── languages_test.rs           # the two one-list tests
+   │   ├── resources.rs                # command, edge_at, run, the store constant, store_directory
+   │   ├── resources/                  # one folder per resource (cli spec `resource`)
+   │   │   ├── query.rs                # QueryCommand and its run
+   │   │   └── query/                  # the query resource's two commands
+   │   │       ├── run.rs              # mod lines only (command-module)
+   │   │       ├── validate.rs         # mod lines only (command-module)
+   │   │       ├── run/                # `query run`
+   │   │       │   ├── command.rs      # RunArguments, run, the private `answered` seam the tests drive
+   │   │       │   ├── composition.rs  # pool, build, the six Cli* marker types: the one file naming factories
+   │   │       │   ├── schemas.rs      # checks the texts before anything is built; prints the RunReport
+   │   │       │   ├── command_test.rs # 5 restated and 4 new tests
+   │   │       │   ├── schemas_test.rs # 3 tests
+   │   │       │   └── command_test/   # the command test's data
+   │   │       │       └── frozen/     # the 45 answers and index.txt: the byte gate
+   │   │       └── validate/           # `query validate`
+   │   │           ├── command.rs      # ValidateArguments and run
+   │   │           ├── composition.rs  # ValidateUseCaseImpl over CliSyntax, CliLower, CliCheck
+   │   │           ├── schemas.rs      # the request and the printed verdict
+   │   │           ├── command_test.rs # 2 tests
+   │   │           └── schemas_test.rs # 2 tests
+   │   ├── outcome.rs                  # Outcome and ExitStatus: the exit code
+   │   ├── outcome_test.rs             # 4 exit-code tests
+   │   ├── outcome/                    # the remedies
+   │   │   ├── remedy.rs               # Next, RemedyText, Remedy and its impls
+   │   │   └── remedy_test.rs          # 6 remedy tests
+   │   ├── output.rs                   # Format, FormatSwitch, Spacing, Encoded and the print helpers
+   │   ├── output_test.rs              # 9 tests
+   │   └── output/                     # the private Render adapters (F9)
+   │       ├── dry_run.rs              # DryRunSwitch, DryRun, planned
+   │       ├── pager.rs                # the terminal pager
+   │       ├── progress.rs             # ProgressLine, layer, and the private install of its subscriber
+   │       ├── schemas.rs              # RowsSchema: writes lint's RunReport (the old RowSinkPort, now private)
+   │       └── *_test.rs               # dry_run 3, pager 5, progress 2, schemas 3 carried and 4 restated
+   └── tests/                          # integration tests (no src/timings.rs: `ryo` has no --timings, F10)
+       ├── command_line.rs             # 7 generated command-line tests
+       ├── command_tree.rs             # 11 generated command-tree tests
+       ├── command_tree/               # the command-tree test's data
+       │   └── surface.txt             # the command tree the tests compare with
+       ├── readme.rs                   # the README test
+       ├── smoke.rs                    # main's crates.io smoke, `test = false`, run at release
+       ├── profile.rs                  # the two binaries: ryo-profile prints METER rows, ryo links no profile code
+       ├── replay/                     # the replay suite through the SDK (decision 5)
+       └── fixtures/                   # empty, manifest, manifests, replay, sample
    ```
 
 2. MOVE THE CODE (moves.tsv, 277 rows)

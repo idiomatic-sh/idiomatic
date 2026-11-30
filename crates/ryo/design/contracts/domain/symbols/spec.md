@@ -52,33 +52,47 @@ Sync, with a layout that can change inside this crate alone.
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
+/// Reading a dictionary. Every dictionary answers it (frozen, a worker's own, a file's words); the screen, operators'
+/// kernels, lint and the languages take it as `&impl Lookup`, so each probe is static and inlines.
 pub trait Lookup {
+    /// How many texts the dictionary holds.
     fn count(&self) -> TextCount;
-    fn find(&self, text: TextBytes<'_>) -> TextLookup;   // never adds
-    fn text(&self, id: TextId) -> TextBytes<'_>;         // panics for a foreign id
+    /// Whether a text is held, and under which number. Never adds: screening and a shared plan ask without growing
+    /// a worker's dictionary.
+    fn find(&self, text: TextBytes<'_>) -> TextLookup;
+    /// A number's text back. Panics for a number this dictionary did not give, so a wrong dictionary is loud.
+    fn text(&self, id: TextId) -> TextBytes<'_>;
 }
 
+/// Adding to a dictionary. Only a `Dictionary` adds; operators' `Prepare`, the languages' fillers, execute and
+/// programs' load call it as `&mut impl Intern`.
 pub trait Intern: Lookup {
+    /// The text's number, adding the text if it is new. One text, one number until the dictionary is cleared.
     fn intern(&mut self, text: TextBytes<'_>) -> TextId;
+    /// A number whose text reads back but which `intern` of the same text never returns (the absent word, an
+    /// unresolved name).
     fn reserve(&mut self, shown: TextBytes<'_>) -> TextId;
 }
 
 impl FrozenDictionary {
-    pub fn layer(&self) -> Dictionary;                          // a file's words over this base, once per worker
-    pub fn same(&self, other: &FrozenDictionary) -> BodyMatch;  // one body, or two
+    /// A file's words over this base: numbers below the base's count are the base's words. Once per worker.
+    pub fn layer(&self) -> Dictionary;
+    /// Whether two frozen dictionaries are one body, so ids below the count need no translation.
+    pub fn same(&self, other: &FrozenDictionary) -> BodyMatch;
 }
 
 impl Dictionary {
-    pub fn seeded(words: &FrozenDictionary) -> Dictionary;      // a worker's own copy, empty base
-    pub fn share(&self) -> FrozenDictionary;                    // every word, reserved marks kept, for closed workers
+    /// A worker's own dictionary: a copy of the declared words under the same numbers, reserved marks kept, empty base.
+    pub fn seeded(words: &FrozenDictionary) -> Dictionary;
+    /// Every word in a frozen copy, reserved marks kept, for the closed workers to seed from.
+    pub fn share(&self) -> FrozenDictionary;
+    /// The frozen base this dictionary reads below its count; `base().count()` is a file's base count.
     pub fn base(&self) -> &FrozenDictionary;
-    pub fn clear(&mut self);                                    // forget own texts; their numbers are reused
+    /// Forgets this dictionary's own texts between files; their numbers go to other texts.
+    pub fn clear(&mut self);
+    /// Turns the dictionary into a frozen one (a language's base, the declared words, the words kept for the decode).
     pub fn freeze(self) -> FrozenDictionary;
 }
-
-impl Lookup for FrozenDictionary {}
-impl Lookup for Dictionary {}
-impl Intern for Dictionary {}
 ```
 
 ### 5.2 Ports (what the crate needs or implements)
@@ -93,17 +107,36 @@ None. The values are made by `FrozenDictionary::default()`, `Dictionary::seeded`
 ### 5.4 Key types
 
 ```rust
+/// A text's number in the dictionary that gave it, dense from zero; rules compare these instead of strings.
 pub struct TextId(pub u32);
-pub struct TextBytes<'a>(pub &'a [u8]);   // need not be UTF-8
+/// A text's bytes, which need not be UTF-8 (the dictionary keys bytes, as build 139 does).
+pub struct TextBytes<'a>(pub &'a [u8]);
+/// How many texts a dictionary holds.
 pub struct TextCount(pub u32);
-pub enum TextLookup { Found(TextId), Missing }
-pub enum BodyMatch { Shared, Separate }
+
+/// `find`'s answer, in place of an `Option`.
+pub enum TextLookup {
+    /// The text is held under this number.
+    Found(TextId),
+    /// The text is not held, so no cell numbered in this dictionary can equal it.
+    Missing,
+}
+
+/// `same`'s answer, in place of a bool.
+pub enum BodyMatch {
+    /// One body: a clone of the same frozen dictionary.
+    Shared,
+    /// Two bodies, even with equal texts.
+    Separate,
+}
+
+/// A read-only dictionary, safe to read from every worker at once (Send + Sync); `Clone` shares, never copies.
 pub struct FrozenDictionary { /* private: one byte buffer, offsets, a hash table of numbers */ }
+/// A dictionary that can add: its frozen base plus its own texts, numbered after the base (Send).
 pub struct Dictionary { /* private: its base and its own texts */ }
 ```
 
-`FrozenDictionary` is Send + Sync and its `Clone` shares, never copies; `Dictionary` is Send. The full listing (39
-public lines, nothing private) is `api.txt`.
+The full listing (39 public lines, nothing private) is `api.txt`.
 
 ## 6. Requirements
 

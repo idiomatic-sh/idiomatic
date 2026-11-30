@@ -123,37 +123,41 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
 
    ```text
    crates/ryo/crates/domain/idiomatic-sh-ryo-relations/
-   ├── Cargo.toml, README.md, LICENSE
-   ├── benches/performance.rs                 divan, harness = false (item 6b)
-   ├── tests/allocations.rs                   CountingAllocator as #[global_allocator]; one test alone in its process
-   ├── tests/ui/fail_relation_defined_by_a_language.{rs,stderr}   the seal's compile-fail test
-   └── src/
-       ├── lib.rs                             concept mod lines (`mod form;` crate-private); flat pub use of the listing;
-       │                                      78 `pub use catalog::collections::relations::<module>::item as <module>`
-       ├── cases.rs                           the case harness (cfg(test, fixtures))
-       ├── catalog.rs
-       ├── catalog/
-       │   ├── interface.rs                   Catalog (19 methods)
-       │   ├── service.rs                     CatalogService; each_relation! and the private collection macros (about 340 lines)
-       │   ├── service_test.rs
-       │   ├── types.rs                       Relation, Column, Class, FactForm, ... TreeColumn<C>, TreeReading, Folder, NameRef (about 350 lines)
-       │   ├── constants.rs                   BOOLEAN .. UNPARSED (the 20 words, private)
-       │   ├── collections.rs                 pub mod relations;
-       │   ├── collections/relations.rs       one mod line per item (78)
-       │   └── collections/relations/
-       │       ├── interface.rs               RelationsItem (sealed)
-       │       ├── <module>.rs                78 item module files
-       │       └── <module>/{item.rs, item_test.rs, constants.rs}   78 item directories
-       ├── form.rs                            pub(crate) mod interface; pub(crate) mod service;
-       ├── form/{interface.rs, service.rs}    pub(crate) trait Form, FormService, relation_row!, tree_reading (about 370 lines)
-       ├── description.rs
-       ├── description/{interface.rs, service.rs, service_test.rs, types.rs}   Description (9 methods), the shared names
-       ├── terms.rs
-       ├── terms/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}   Terms (handle Term), NO_SYMBOL
-       ├── cells.rs
-       ├── cells/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}   Cells, the typed cells
-       ├── row_writer.rs                      mod lines; #[cfg(feature = "fixtures")] pub mod fixtures;
-       └── row_writer/{interface.rs, types.rs, constants.rs, fixtures.rs, fixtures/contract.rs}   RowWriter, Rows<Row>
+   ├── Cargo.toml                             # manifest: table, tree, strum; dev measure, table fixtures, divan
+   ├── README.md                              # unchanged from build 139
+   ├── LICENSE                                # unchanged from build 139
+   ├── benches/                               # benchmarks only, never in the product
+   │   └── performance.rs                     # divan, harness = false: one bench per method (item 7)
+   ├── tests/                                 # tests that need their own process or the compiler
+   │   ├── allocations.rs                     # CountingAllocator as #[global_allocator]; one test alone in its process
+   │   └── ui/                                # compile-fail tests
+   │       └── fail_relation_defined_by_a_language.{rs,stderr}   # the seal's compile-fail test
+   └── src/                                   # the crate's code, by concept
+       ├── lib.rs                             # concept mod lines (`mod form;` crate-private); flat pub use; 78 item re-exports
+       ├── cases.rs                           # the case harness every carried test names (cfg(test, fixtures))
+       ├── catalog.rs                         # mod lines of catalog/
+       ├── catalog/                           # what a query and a plan read of each relation
+       │   ├── interface.rs                   # Catalog (19 methods)
+       │   ├── service.rs                     # CatalogService; each_relation! and the private list macros (about 340 lines)
+       │   ├── service_test.rs                # the catalog rows (14) and the restated check rows
+       │   ├── types.rs                       # Relation, Column, Class, FactForm, .. TreeReading, Folder, NameRef (about 350 lines)
+       │   ├── constants.rs                   # BOOLEAN .. UNPARSED: the 20 words, private
+       │   ├── collections.rs                 # pub mod relations;
+       │   ├── collections/relations.rs       # one mod line per item (78)
+       │   └── collections/relations/         # the collection: one sealed item per relation
+       │       ├── interface.rs               # RelationsItem (sealed)
+       │       ├── <module>.rs                # 78 item module files
+       │       └── <module>/{item.rs, item_test.rs, constants.rs}   # 78 item directories: declaration, its test, its words
+       ├── form.rs                            # pub(crate) mod interface; pub(crate) mod service;
+       ├── form/{interface.rs, service.rs}    # crate-private: Form, FormService, relation_row!, tree_reading (about 370 lines)
+       ├── description.rs                     # mod lines of description/
+       ├── description/{interface.rs, service.rs, service_test.rs, types.rs}   # Description (9 methods), the shared names
+       ├── terms.rs                           # mod lines of terms/
+       ├── terms/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}   # Terms (handle Term), NO_SYMBOL
+       ├── cells.rs                           # mod lines of cells/
+       ├── cells/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}   # Cells, the typed cells
+       ├── row_writer.rs                      # mod lines; #[cfg(feature = "fixtures")] pub mod fixtures;
+       └── row_writer/{interface.rs, types.rs, constants.rs, fixtures.rs, fixtures/contract.rs}   # RowWriter, Rows<Row>, Written
    ```
 
    The 78 items (`<module>`): analyzed_source annotates annotation_evaluation assigns attribute_path binding_event

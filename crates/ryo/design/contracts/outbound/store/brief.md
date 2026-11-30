@@ -84,38 +84,98 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
       No other Ryo crate (no symbols, scheduler, tree, relations).
    The src tree (sheet 5t; every file named by its primitive; each within 400 lines):
 
-```text
-idiomatic-sh-ryo-store/
-  Cargo.toml
-  benches/performance.rs  benches/performance/store/bench.rs
-  tests/allocations.rs  tests/crossings.rs  tests/translation.rs  tests/points.rs  tests/pool.rs
-  src/lib.rs                          pub mod domain; #[cfg(test)] mod cases; the flat pub use of the nine public types
-  src/cases.rs                        the case-table harness, #[cfg(test)]
-  src/domain.rs                       pub mod tables; pub mod column_pool; mod kept_room; mod poolable;
-  src/domain/tables.rs                mod lines
-  src/domain/tables/types.rs          StorePoint and its From<StorePoint> for PointName
-  src/domain/tables/service.rs        impl ryo_table::Tables for Store; StoreFactory for Stores; TableRead, ColumnRead, TableWrite, TableFill
-  src/domain/tables/service_test.rs   ryo_table's contract cases over Stores; the packed block rows
-  src/domain/tables/value_test.rs     ryo_table's store_factory contract cases over each worker store
-  src/domain/tables/constants.rs      POOL_CELLS, CLASSES, KEEP, IX_CELLS as typed counts
-  src/domain/tables/fixtures.rs  fixtures/contract.rs     the store's port contract check(stores), #[cfg(test)]
-  src/domain/tables/stores.rs  stores/value.rs  stores/value_test.rs                 Stores (StoreFactory)
-  src/domain/tables/store.rs  store/value.rs  store/value_test.rs                    Store (the share, not Send)
-  src/domain/tables/prepared_shape.rs  prepared_shape/value.rs                        PreparedShape (+ the fill's spare)
-  src/domain/tables/worker_table.rs  worker_table/value.rs                            WorkerTable
-  src/domain/tables/column_index.rs  column_index/value.rs  column_index/value_test.rs ColumnIndex (private)
-  src/domain/tables/worker_reader.rs  worker_reader/value.rs  worker_reader/value_test.rs  WorkerReader (Copy)
-  src/domain/tables/worker_column.rs  worker_column/value.rs                          WorkerColumn (Copy)
-  src/domain/tables/worker_writer.rs  worker_writer/value.rs  worker_writer/value_test.rs  WorkerWriter
-  src/domain/tables/packed_words.rs  packed_words/value.rs  packed_words/value_test.rs     Words (private)
-  src/domain/tables/packed_table.rs  packed_table/value.rs                            PackedTable
-  src/domain/tables/population.rs  population/value.rs                                Population (private)
-  src/domain/tables/carried_block.rs  carried_block/value.rs  carried_block/value_test.rs  CarriedBlock (private)
-  src/domain/tables/answer_rows.rs  answer_rows/value.rs  answer_rows/value_test.rs     AnswerRows
-  src/domain/column_pool.rs  column_pool/interface.rs (ColumnPool)  column_pool/service.rs (ColumnPoolService)  column_pool/service_test.rs
-  src/domain/kept_room.rs  kept_room/interface.rs  kept_room/service.rs  kept_room/service_test.rs   KeptRoom (pub(crate))
-  src/domain/poolable.rs  poolable/interface.rs  poolable/service.rs  poolable/types.rs             Poolable (pub(crate))
-```
+   ```text
+   idiomatic-sh-ryo-store/
+   ├── Cargo.toml   # the manifest
+   ├── benches/   # benchmarks only; never built into the product
+   │   ├── performance.rs   # the bench main (divan)
+   │   └── performance/   # the bench workloads
+   │       └── store/   # the `store` concept
+   │           └── bench.rs   # read_keep_and_finish: two workers fill, read, release and pack
+   ├── tests/   # integration tests, each its own binary
+   │   ├── allocations.rs   # allocations do not grow with rows or the graph; alone in its process
+   │   ├── crossings.rs   # crossings counted through RecordingInstruments equal the fixture's
+   │   ├── translation.rs   # a lent column is translated at most once
+   │   ├── points.rs   # store_enters_every_point
+   │   └── pool.rs   # columns taken and given through the injected pool
+   └── src/   # the crate's code, laid out by concept
+       ├── lib.rs   # pub mod domain; #[cfg(test)] mod cases; the flat pub use of the nine public types
+       ├── cases.rs   # the case-table harness, #[cfg(test)]
+       ├── domain.rs   # pub mod tables; pub mod column_pool; mod kept_room; mod poolable;
+       └── domain/   # the domain concepts
+           ├── tables.rs   # mod lines; no interface.rs: the interface is ryo_table::Tables
+           ├── tables/   # the `tables` concept
+           │   ├── types.rs   # StorePoint and its From<StorePoint> for PointName
+           │   ├── service.rs   # impl ryo_table::Tables for Store; StoreFactory for Stores; TableRead, ColumnRead, TableWrite, TableFill
+           │   ├── service_test.rs   # ryo_table's contract cases over Stores; the packed block rows
+           │   ├── value_test.rs   # ryo_table's store_factory contract cases over each worker store
+           │   ├── constants.rs   # POOL_CELLS, CLASSES, KEEP, IX_CELLS as typed counts
+           │   ├── fixtures.rs   # module file: `mod` lines
+           │   ├── fixtures/   # test fakes and the contract cases
+           │   │   └── contract.rs   # the store's port contract check(stores), #[cfg(test)]
+           │   ├── stores.rs   # module file: `mod` lines
+           │   ├── stores/   # the `stores` concept
+           │   │   ├── value.rs   # Stores (StoreFactory)
+           │   │   └── value_test.rs   # the share per active worker
+           │   ├── store.rs   # module file: `mod` lines
+           │   ├── store/   # the `store` concept
+           │   │   ├── value.rs   # Store (the share, not Send)
+           │   │   └── value_test.rs   # main's memory adapter rows
+           │   ├── prepared_shape.rs   # module file: `mod` lines
+           │   ├── prepared_shape/   # the `prepared_shape` concept
+           │   │   └── value.rs   # PreparedShape (+ the fill's spare)
+           │   ├── worker_table.rs   # module file: `mod` lines
+           │   ├── worker_table/   # the `worker_table` concept
+           │   │   └── value.rs   # WorkerTable
+           │   ├── column_index.rs   # module file: `mod` lines
+           │   ├── column_index/   # the `column_index` concept
+           │   │   ├── value.rs   # ColumnIndex (private)
+           │   │   └── value_test.rs   # an index built once per column
+           │   ├── worker_reader.rs   # module file: `mod` lines
+           │   ├── worker_reader/   # the `worker_reader` concept
+           │   │   ├── value.rs   # WorkerReader (Copy)
+           │   │   └── value_test.rs   # Copy readers; filled and computed tables answer alike
+           │   ├── worker_column.rs   # module file: `mod` lines
+           │   ├── worker_column/   # the `worker_column` concept
+           │   │   └── value.rs   # WorkerColumn (Copy)
+           │   ├── worker_writer.rs   # module file: `mod` lines
+           │   ├── worker_writer/   # the `worker_writer` concept
+           │   │   ├── value.rs   # WorkerWriter
+           │   │   └── value_test.rs   # a reset reclaims a local population
+           │   ├── packed_words.rs   # module file: `mod` lines
+           │   ├── packed_words/   # the `packed_words` concept
+           │   │   ├── value.rs   # Words (private)
+           │   │   └── value_test.rs   # every packed form reads back
+           │   ├── packed_table.rs   # module file: `mod` lines
+           │   ├── packed_table/   # the `packed_table` concept
+           │   │   └── value.rs   # PackedTable
+           │   ├── population.rs   # module file: `mod` lines
+           │   ├── population/   # the `population` concept
+           │   │   └── value.rs   # Population (private)
+           │   ├── carried_block.rs   # module file: `mod` lines
+           │   ├── carried_block/   # the `carried_block` concept
+           │   │   ├── value.rs   # CarriedBlock (private)
+           │   │   └── value_test.rs   # renumber; a declaration told by its content
+           │   ├── answer_rows.rs   # module file: `mod` lines
+           │   └── answer_rows/   # the `answer_rows` concept
+           │       ├── value.rs   # AnswerRows
+           │       └── value_test.rs   # answer rows read back cells and places
+           ├── column_pool.rs   # module file: `mod` lines
+           ├── column_pool/   # the `column_pool` concept
+           │   ├── interface.rs   # ColumnPool
+           │   ├── service.rs   # ColumnPoolService
+           │   └── service_test.rs   # main's 7 pool rows; a retained table takes no pooled column
+           ├── kept_room.rs   # module file: `mod` lines
+           ├── kept_room/   # the `kept_room` concept
+           │   ├── interface.rs   # KeptRoom (pub(crate))
+           │   ├── service.rs   # KeptRoom over the size classes
+           │   └── service_test.rs   # main's 4 room rows
+           ├── poolable.rs   # module file: `mod` lines
+           └── poolable/   # the `poolable` concept
+               ├── interface.rs   # Poolable (pub(crate))
+               ├── service.rs   # Poolable over the size classes
+               └── types.rs   # the poolable kinds
+   ```
 
    `tables/` has no `interface.rs`: its interface is `ryo_table::Tables`.
 
@@ -224,79 +284,79 @@ idiomatic-sh-ryo-store/
    pool rows (main's 4 room and 7 pool rows, the injected-pool test); renumber, answers, the column index and
    `write_retained`; the three NOCOPY binaries (allocations, crossings, translation), each alone in its process; the
    restored bench; the points test. Each test by name, grouped by file and what it proves:
-   src/domain/tables/service_test.rs (new, 1): every case of ryo_table's fixtures/contract.rs over `Stores`:
+   `src/domain/tables/service_test.rs` (new, 1): every case of ryo_table's fixtures/contract.rs over `Stores`:
       the_cell_at_...
       `table_contract_cases_over_stores`
-   src/domain/tables/fixtures/contract.rs (restated, 6): a filled table reads back what was written
+   `src/domain/tables/fixtures/contract.rs` (restated, 6): a filled table reads back what was written
       `appended_rows_are_read_back`, `the_next_file_replaces_the_rows_of_the_one_before`,
       `releasing_before_appending_keeps_nothing`, `words_wait_in_a_bucket_until_the_finish`,
       `a_worker_finished_on_its_own_holds_what_it_kept`, `packed_words_come_back_as_the_words_kept`
-   src/domain/tables/packed_words/value_test.rs (new, 1): Constant, Sequence, Byte, Short, Int, Full and Stored each
+   `src/domain/tables/packed_words/value_test.rs` (new, 1): Constant, Sequence, Byte, Short, Int, Full and Stored each
       read...
       `every_packed_form_reads_back_the_word_written`
-   src/domain/tables/stores/value_test.rs (new, 1): stores opened with two active workers each keep at most total / 2,
+   `src/domain/tables/stores/value_test.rs` (new, 1): stores opened with two active workers each keep at most total / 2,
       wi...
       `a_store_takes_its_share_of_the_pool`
-   src/domain/tables/stores/value.rs (new, 1): compile_fail doctests: Store, WorkerTable, WorkerReader, WorkerWriter
+   `src/domain/tables/stores/value.rs` (new, 1): compile_fail doctests: Store, WorkerTable, WorkerReader, WorkerWriter
       are...
       `stores_is_send_and_sync_and_worker_values_are_not_send`
-   src/domain/tables/worker_table/value.rs (new, 1): compile_fail doctest on a private field of WorkerTable
+   `src/domain/tables/worker_table/value.rs` (new, 1): compile_fail doctest on a private field of WorkerTable
       `the_layout_cannot_be_reached`
-   src/domain/tables/worker_reader/value_test.rs (new, 1): const `fn copy<T: Copy>()` instantiated at WorkerReader<'_>
+   `src/domain/tables/worker_reader/value_test.rs` (new, 1): const `fn copy<T: Copy>()` instantiated at WorkerReader<'_>
       an...
       `a_reader_and_a_column_are_copy`
-   src/domain/tables/worker_reader/value_test.rs (restated, 2): a filled WorkerTable and a computed one answer the same
+   `src/domain/tables/worker_reader/value_test.rs` (restated, 2): a filled WorkerTable and a computed one answer the same
       c...
       `file_columns_match_owned_cells_in_the_executor_namespace`, `reserved_cells_are_not_file_dictionary_offsets`
-   src/domain/kept_room/service_test.rs (restated, 1): rows a_buffer_within_the_cap_keeps_its_room_emptied,
+   `src/domain/kept_room/service_test.rs` (restated, 1): rows a_buffer_within_the_cap_keeps_its_room_emptied,
       a_list_past_t...
       `succeeds`
-   src/domain/column_pool/service_test.rs (restated, 2): rows a_dropped_table_is_kept_emptied_for_the_next_node,
+   `src/domain/column_pool/service_test.rs` (restated, 2): rows a_dropped_table_is_kept_emptied_for_the_next_node,
       a_table_...
       `keeps_tables`, `keeps_indexes`
-   src/domain/tables/store/value_test.rs (restated, 1): rows a_worker_that_wrote_nothing_has_no_rows_to_read,
+   `src/domain/tables/store/value_test.rs` (restated, 1): rows a_worker_that_wrote_nothing_has_no_rows_to_read,
       release_bou...
       `succeeds`
-   src/domain/tables/carried_block/value_test.rs (carried, 1): two packed declarations that differ stay two whatever
+   `src/domain/tables/carried_block/value_test.rs` (carried, 1): two packed declarations that differ stay two whatever
       room...
       `a_declaration_is_told_by_its_content_not_by_the_room_it_was_in`
-   src/domain/tables/carried_block/value_test.rs (new, 1): `Tables::renumber` (build 139's `CarriedBlock::receive`,
+   `src/domain/tables/carried_block/value_test.rs` (new, 1): `Tables::renumber` (build 139's `CarriedBlock::receive`,
       M4):...
       `renumber_maps_file_and_symbol_cells_and_keeps_the_rest`
-   src/domain/tables/answer_rows/value_test.rs (new, 1): `Tables::answers` (build 139's `typed`, M1): each kept row's
+   `src/domain/tables/answer_rows/value_test.rs` (new, 1): `Tables::answers` (build 139's `typed`, M1): each kept row's
       cel...
       `answer_rows_read_back_the_located_cells_and_places`
-   src/domain/tables/column_index/value_test.rs (new, 1): two `matching` calls on one column of one table build its
+   `src/domain/tables/column_index/value_test.rs` (new, 1): two `matching` calls on one column of one table build its
       index...
       `an_index_is_built_once_per_column_and_kept`
-   src/domain/column_pool/service_test.rs (new, 1): `Tables::write_retained` (build 139's `Table::retained`, M47): its
+   `src/domain/column_pool/service_test.rs` (new, 1): `Tables::write_retained` (build 139's `Table::retained`, M47): its
       co...
       `a_retained_table_takes_no_pooled_column`
-   src/domain/tables/worker_writer/value_test.rs (new, 1): a reset reclaims a local population even if the visit failed
+   `src/domain/tables/worker_writer/value_test.rs` (new, 1): a reset reclaims a local population even if the visit failed
       `reset_reclaims_a_local_population_even_if_the_visit_failed_before_index`
-   tests/allocations.rs (new, 2): allocations do not grow with rows or the graph; the table's NOCOPY cases over `Stores`
+   `tests/allocations.rs` (new, 2): allocations do not grow with rows or the graph; the table's NOCOPY cases over `Stores`
       `allocations_do_not_grow_with_rows_or_the_graph`, `store_runs_the_nocopy_contract_cases`
-   tests/crossings.rs (new, 1): the same scripted sequence as table 6e `crossings_count_each_call_once`, on `Store`
+   `tests/crossings.rs` (new, 1): the same scripted sequence as table 6e `crossings_count_each_call_once`, on `Store`
       built...
       `crossings_on_the_real_store_match_the_fixture`
-   tests/translation.rs (new, 1): column then at on every row of a lent column, twice: the translation runs at most
+   `tests/translation.rs` (new, 1): column then at on every row of a lent column, twice: the translation runs at most
       once...
       `a_lent_column_is_translated_once_inside_the_store`
-   benches/performance/store/bench.rs (restated, 1): two workers fill, read, release and pack through Stores/Store
+   `benches/performance/store/bench.rs` (restated, 1): two workers fill, read, release and pack through Stores/Store
       `read_keep_and_finish`
-   tests/allocations.rs (restated, 1): against the store's `Population` (mechanisms.md M5): one read of a packed block
+   `tests/allocations.rs` (restated, 1): against the store's `Population` (mechanisms.md M5): one read of a packed block
       ha...
       `the_facts_finish_reads_a_stored_population_without_copying_its_words`
-   src/domain/tables/service_test.rs (restated, 2): against the store's packed blocks (`Tables::pack` and `Packed`
+   `src/domain/tables/service_test.rs` (restated, 2): against the store's packed blocks (`Tables::pack` and `Packed`
       reads,...
       `succeeds; refuses (6 case rows)`, `succeeds (4 case rows)`
-   src/domain/tables/value_test.rs (new, 1): every case of `ryo_table` `store_factory/fixtures/contract.rs` run over
+   `src/domain/tables/value_test.rs` (new, 1): every case of `ryo_table` `store_factory/fixtures/contract.rs` run over
       `ryo...
       `each_worker_store_runs_the_table_cases`
-   tests/points.rs (new, 1): the crate's services over `RecordingInstruments`(`RecordingInstruments::new()`) run the
+   `tests/points.rs` (new, 1): the crate's services over `RecordingInstruments`(`RecordingInstruments::new()`) run the
       cra...
       `store_enters_every_point`
-   tests/pool.rs (new, 1): `Stores::new(CountingPool, InstrumentsOff::new())` over a test `ColumnPool` that counts: a
+   `tests/pool.rs` (new, 1): `Stores::new(CountingPool, InstrumentsOff::new())` over a test `ColumnPool` that counts: a
       wri...
       `stores_take_and_give_columns_through_the_injected_pool`
 

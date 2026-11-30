@@ -131,34 +131,34 @@ defect `ryo-fmx3.1.11.14`; the double admission `ryo-fmx3.1.13.19`.
 
 ```text
 crates/ryo/crates
-├── domain                       pure logic; imports only domain
-│   ├── idiomatic-sh-ryo-measure      the measuring trait every service takes
-│   ├── idiomatic-sh-ryo-table        what a table is: columns, kinds, rows, cells
-│   ├── idiomatic-sh-ryo-tree         the syntax tree of one file
-│   ├── idiomatic-sh-ryo-symbols      the run's text dictionary: each distinct text is one number
-│   ├── idiomatic-sh-ryo-relations    the catalog of tables
-│   ├── idiomatic-sh-ryo-operators    what each operator means
-│   ├── idiomatic-sh-ryo-ryoql        query text -> checked query
-│   ├── idiomatic-sh-ryo-plan         checked queries -> one plan
-│   └── idiomatic-sh-ryo-programs     a request's rules prepared to run: one frozen set shared by every worker
-├── application                  operations over domain and outbound
-│   ├── idiomatic-sh-ryo-screen       which programs can produce a row in a file
-│   ├── idiomatic-sh-ryo-execute      one file: screen, run what survives, hand answers up
-│   └── idiomatic-sh-ryo-cross_file   the cross-file phase (folder application/project)
-├── outbound                     what touches the outside world or plugs in
-│   ├── idiomatic-sh-ryo-language     the contract a language implements
-│   ├── idiomatic-sh-ryo-store        the tables during a run: the one place a layout exists
-│   ├── idiomatic-sh-ryo-cache        what is kept between runs
-│   ├── idiomatic-sh-ryo-corpus       the set of files a request covers
-│   ├── idiomatic-sh-ryo-scheduler    running jobs on workers
-│   └── idiomatic-sh-ryo-profile      the real measuring tools (no default build links it)
-├── languages                    one crate per language (nine)
-├── inbound                      what the product does
-│   ├── idiomatic-sh-ryo-lint         requests in, reports out
-│   └── idiomatic-sh-ryo-validate     is this query valid
-└── edges
-    ├── idiomatic-sh-ryo-sdk
-    └── idiomatic-sh-ryo              the command line
+├── domain  # pure logic; imports only domain
+│   ├── idiomatic-sh-ryo-measure  # the measuring trait every service takes
+│   ├── idiomatic-sh-ryo-table  # what a table is: columns, kinds, rows, cells
+│   ├── idiomatic-sh-ryo-tree  # the syntax tree of one file
+│   ├── idiomatic-sh-ryo-symbols  # the run's text dictionary: each distinct text is one number
+│   ├── idiomatic-sh-ryo-relations  # the catalog of tables
+│   ├── idiomatic-sh-ryo-operators  # what each operator means
+│   ├── idiomatic-sh-ryo-ryoql  # query text -> checked query
+│   ├── idiomatic-sh-ryo-plan  # checked queries -> one plan
+│   └── idiomatic-sh-ryo-programs  # a request's rules prepared to run: one frozen set shared by every worker
+├── application  # operations over domain and outbound
+│   ├── idiomatic-sh-ryo-screen  # which programs can produce a row in a file
+│   ├── idiomatic-sh-ryo-execute  # one file: screen, run what survives, hand answers up
+│   └── idiomatic-sh-ryo-cross_file  # the cross-file phase (folder application/project)
+├── outbound  # what touches the outside world or plugs in
+│   ├── idiomatic-sh-ryo-language  # the contract a language implements
+│   ├── idiomatic-sh-ryo-store  # the tables during a run: the one place a layout exists
+│   ├── idiomatic-sh-ryo-cache  # what is kept between runs
+│   ├── idiomatic-sh-ryo-corpus  # the set of files a request covers
+│   ├── idiomatic-sh-ryo-scheduler  # running jobs on workers
+│   └── idiomatic-sh-ryo-profile  # the real measuring tools (no default build links it)
+├── languages  # one crate per language (nine)
+├── inbound  # what the product does
+│   ├── idiomatic-sh-ryo-lint  # requests in, reports out
+│   └── idiomatic-sh-ryo-validate  # is this query valid
+└── edges  # the SDK and the command line: they compose every crate
+    ├── idiomatic-sh-ryo-sdk  # the library a user of Ryo calls
+    └── idiomatic-sh-ryo  # the command line
 tools/ (top of the repository)  lints, benchmark, benchmark_contracts, profile_tools (unpublished)
 ```
 
@@ -254,19 +254,19 @@ repository. The folder mirrors the tree; every crate folder holds the same files
 
 ```text
 build/ports/stage2/contracts/
-├── INDEX.md                       one row per crate: on main, on the perf branch, drafted, decisions open, agreed or not
-├── ledger.tsv                     every public trait on main and on the perf tip -> the sheet that carries it, or "no home"
-├── perf-gains.tsv                 every landed gain -> its crate, its measurement, the interface feature it depends on
-├── review.md                      the independent reviewer's findings, and what was done about each
-├── domain/table/sheet.md          the sheet (the nine parts of the template): evidence for the owner's decision
-├── domain/table/api.txt           the drafted public interface on its own, as a listing in the SDK's `api.txt` form
-├── domain/table/brief.md          the work order, written once the sheet is agreed: what a builder does, with done-when
-├── domain/table/moves.tsv         every source file or range -> its destination, and what is left behind and why
-├── domain/table/tests.tsv         the tests that must pass, their source, carried or restated
-├── domain/symbols/{sheet.md, api.txt}
-├── ...                            one folder per crate, at the crate's path in the tree
-├── languages/{sheet.md, api.txt}
-└── benchmarks/sheet.md            sheet 22
+├── INDEX.md  # one row per crate: on main, on the perf branch, drafted, decisions open, agreed or not
+├── ledger.tsv  # every public trait on main and on the perf tip -> the sheet that carries it, or "no home"
+├── perf-gains.tsv  # every landed gain -> its crate, its measurement, the interface feature it depends on
+├── review.md  # the independent reviewer's findings, and what was done about each
+├── domain/table/sheet.md  # the sheet (the nine parts of the template): evidence for the owner's decision
+├── domain/table/api.txt  # the drafted public interface on its own, as a listing in the SDK's `api.txt` form
+├── domain/table/brief.md  # the work order, written once the sheet is agreed: what a builder does, with done-when
+├── domain/table/moves.tsv  # every source file or range -> its destination, and what is left behind and why
+├── domain/table/tests.tsv  # the tests that must pass, their source, carried or restated
+├── domain/symbols/{sheet.md, api.txt}  # the next crate's files, the same set
+├── ...  # one folder per crate, at the crate's path in the tree
+├── languages/{sheet.md, api.txt}  # files of this value or concept
+└── benchmarks/sheet.md  # sheet 22
 ```
 
 | Finding | Goes to |

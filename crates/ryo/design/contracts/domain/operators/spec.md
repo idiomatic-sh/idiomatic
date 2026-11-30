@@ -59,66 +59,110 @@ swapped in one place.
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
-// prepare/interface.rs: once per worker, when rules are bound.
+/// The first call: turns a rule set's logical program into a prepared plan, binding every literal, pattern and test
+/// once. Lives in prepare/interface.rs; programs' bind holds it.
 pub trait Prepare: Sync {
+    /// Prepares `program`, interning words into `words` (the worker's dictionary, lent for this call). Returns the
+    /// complete `PreparedProgram`, or `OperatorFault` when the program cannot be prepared at all; a fault of one rule's
+    /// node is listed in `PreparedProgram::refused` instead. Called once per worker at execute's `open`.
     fn prepare(&self, program: &LogicalProgram<'_>, words: &mut impl Intern) -> Result<PreparedProgram, OperatorFault>;
 }
 
-// run/interface.rs: once per emitted node per file. Generic at the trait; no method names the store.
+/// The second call: makes one node of a prepared plan for one file. Generic over the store at the trait, so no
+/// method names a store and the hot path makes no indirect call. Lives in run/interface.rs; execute holds it.
 pub trait Run<S: Tables>: Sync {
-    fn run(&self, plan: &PreparedProgram, node: PlanNodeId, buffers: &mut FileBuffers<S>,
-           inputs: &mut impl PlanInputs<S>, resources: &mut impl Resources) -> Result<(), OperatorFault>;
+    /// Makes `node` (and the producers it reads) into `buffers`, filling relations through `inputs` the first time a
+    /// kernel reads them and reading the file through `resources`. Returns nothing but a fault: the rows are read with
+    /// `FileBuffers::rows`. Fails with `OperatorFault` when a kernel cannot run. Called once per emitted node per file.
+    fn run(&self, plan: &PreparedProgram, node: PlanNodeId, buffers: &mut FileBuffers<S>, inputs: &mut impl PlanInputs<S>, resources: &mut impl Resources) -> Result<(), OperatorFault>;
 }
 
-// operator_catalog/interface.rs: reads that execute nothing.
+/// Reads about the operators that execute nothing: names, written words, output shapes. Lives in
+/// operator_catalog/interface.rs; ryoql's parser and plan's typing hold it.
 pub trait OperatorCatalog {
+    /// Every operator a query can write (34 names, `Join` among them). Static; never fails.
     fn operators(&self) -> &'static [OperatorName];
+    /// The output shape of `call` over its inputs' shapes, or `OperatorFault` when the inputs do not fit the call.
     fn shape(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault>;
+    /// The operator a typed call is; never answers `Join` (a join is lowered into select).
     fn name(&self, call: &OperatorCall) -> OperatorName;
+    /// The word a query writes for an operator.
     fn word(&self, name: OperatorName) -> OperatorWord<'static>;
-    fn find(&self, word: OperatorWord<'_>) -> OperatorLookup;   // Named or Unknown
+    /// The operator a written word names: `Named`, or `Unknown` for a word no operator has.
+    fn find(&self, word: OperatorWord<'_>) -> OperatorLookup;
 }
 
-// compare/interface.rs: plan's kind check, once per distinct comparison per load.
+/// Binds a function to its written literal once, so a pattern is compiled once and tested against every word.
+/// Lives in compare/interface.rs; plan's kind check and `PrepareService` hold it.
 pub trait Compare {
+    /// Binds `function` (one of the eight tests) to `literal`. Returns the bound comparison, or `OperatorFault`
+    /// (`InvalidPattern` for a pattern that does not compile, `WrongTest` for a text maker). Called once per distinct
+    /// comparison per load.
     fn bind(&self, function: Function, literal: TextBytes<'_>) -> Result<BoundComparison, OperatorFault>;
 }
 
-// kernels/interface.rs: the 34 kernels, one item per operator, injected into PrepareService and RunService.
+/// The prepare half of the 34 kernels, one item per operator; injected into `PrepareService` and `RunService` so one
+/// kernel can be swapped. Lives in kernels/interface.rs.
 pub trait KernelPrepare: Clone + Send + Sync {
+    /// Prepares one node's call over its inputs' shapes, binding its tests through `compare` and interning its words
+    /// into `words`. Returns the node's `PreparedStep`, or `OperatorFault`. Called once per node per prepare.
     fn prepare<C: Compare>(&self, call: &OperatorCall, inputs: &[&Shape], compare: &C, words: &mut impl Intern)
         -> Result<PreparedStep, OperatorFault>;
 }
+
+/// The run half of the kernels: computes one prepared step's output table. Store-generic at the trait, as `Run<S>`.
 pub trait Kernels<S: Tables>: KernelPrepare {
+    /// Runs `step` with `run` (its made inputs, the store, the inputs and resources, and the driver it pulls producers
+    /// through). Writes the output into the buffers; fails with `OperatorFault`. Called once per step per file.
     fn kernel<D: Run<S>, P: PlanInputs<S>, R: Resources>(&self, step: &PreparedStep, run: &mut KernelRun<'_, D, S, P, R>)
         -> Result<(), OperatorFault>;
 }
 
-// stops/interface.rs: build 139's file-decided early stop, injected into RunService.
+/// Build 139's file-decided early stop, injected into `RunService` so an ablation is a swap, not a switch.
+/// Lives in stops/interface.rs.
 pub trait Stops<S: Tables>: Send + Sync {
+    /// Says whether `node` is known empty from the open file alone (kinds absent, a path test failing, no-row and
+    /// literal leaves): `Empty` answers before any set-up; `Proceed` lets `run` make it. Called once per node per file.
     fn stopped<P: PlanInputs<S>>(&self, plan: &PreparedProgram, node: PlanNodeId, buffers: &mut FileBuffers<S>, inputs: &P)
-        -> StopAnswer;   // Proceed or Empty
+        -> StopAnswer;
 }
 ```
 
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-// Implemented by execute (a file) and project (after the last file). Crossed once per node per file.
+/// What `run` reads besides its own nodes: one file's relations and the run's carried rows. Implemented by execute
+/// (a file) and project (after the last file). Handles, not readers: `run` makes each reader from its store.
 pub trait PlanInputs<S: Tables> {
-    type Tree: TreeRead;   // handles, not readers: `run` makes each reader from its store
-    fn fill(&mut self, relation: RelationInput, demand: &Demand, buffers: &mut FileBuffers<S>);  // once per relation per file
+    /// The file's tree, read through `TreeRead`.
+    type Tree: TreeRead;
+    /// Fills `relation` for this file with what `demand` says is needed, writing through `buffers` (never the store
+    /// itself). Called once per relation per file, the first time a kernel reads it.
+    fn fill(&mut self, relation: RelationInput, demand: &Demand, buffers: &mut FileBuffers<S>);
+    /// The handle of a relation `fill` already filled in this file. Called once per input per kernel run.
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table>;
+    /// The rows carried at a frontier place (what crosses between files).
     fn frontier(&self, place: FrontierPlace) -> HeldRows<S::Table>;
+    /// A host relation's rows for this request.
     fn hosted(&self, number: HostedNumber) -> HeldRows<S::Table>;
+    /// An observed rule's rows bound to an observation place.
     fn observation(&self, place: BoundObservationPlace) -> HeldRows<S::Table>;
+    /// The file's tree.
     fn tree(&self) -> &Self::Tree;
-    fn phase(&self) -> RunPhase<'_>;   // File, or AfterLastFile(AdmittedSubjects)
+    /// Which phase this run is: `File` (with the file's path word) or `AfterLastFile` (with the admitted subjects).
+    fn phase(&self) -> RunPhase<'_>;
 }
+
+/// What a kernel borrows besides rows: the file's bytes, the worker's dictionary, paths and rendering.
+/// Implemented by execute and project.
 pub trait Resources {
+    /// The text of a path word, for path tests.
     fn path(&self, word: CellWord) -> TextBytes<'_>;
+    /// Renders the requested nodes through the language, or `OperatorFault` when it refuses.
     fn render(&mut self, requests: RenderRequests<'_>) -> Result<RenderOutcomes, OperatorFault>;
+    /// The open file's bytes.
     fn source(&self) -> OpenFileBytes<'_>;
+    /// The worker's dictionary, lent per kernel run, for words a kernel makes.
     fn symbols(&mut self) -> &mut Dictionary;
 }
 ```
@@ -127,55 +171,187 @@ pub trait Resources {
 
 ```rust
 impl<K: KernelPrepare, C: Compare + Sync, I: Instruments> PrepareService<K, C, I> {
+    /// Builds the prepare from `kernels` (the kernel set), `compare` (the comparisons) and `instruments`, the measuring
+    /// kit (`InstrumentsOff` in default builds). Called once by the edge.
     pub fn new(kernels: K, compare: C, instruments: I) -> Self;
 }
 impl<K: KernelPrepare, T: Send + Sync, I: Instruments> RunService<K, T, I> {
-    pub fn new(kernels: K, stops: T, instruments: I) -> Self;   // impl Run<S> where K: Kernels<S>, T: Stops<S>
+    /// Builds the run from `kernels` (`Kernels<S>` for the run), `stops` (`Stops<S>`) and `instruments`; it implements
+    /// `Run<S>` for every store. Called once by the edge.
+    pub fn new(kernels: K, stops: T, instruments: I) -> Self;
 }
-impl<I: Instruments> OperatorCatalogService<I> { pub fn new(instruments: I) -> Self; }
-impl<I: Instruments> CompareService<I> { pub fn new(instruments: I) -> Self; }
+impl<I: Instruments> OperatorCatalogService<I> {
+    /// Builds the catalog over its static tables, with the measuring kit. Called once by the edge.
+    pub fn new(instruments: I) -> Self;
+}
+impl<I: Instruments> CompareService<I> {
+    /// Builds the comparisons over the 14 function items, with the measuring kit. Called once by the edge.
+    pub fn new(instruments: I) -> Self;
+}
 impl<I: Instruments> KernelsService<I> {
-    pub fn new(instruments: I) -> Self;                                          // the standard 34 kernels
-    pub fn with<X: KernelPrepare>(self, name: OperatorName, other: X) -> Swapped<Self, X>;  // swap one operator
+    /// Builds the standard 34 kernels, with the measuring kit. Called once by the edge; one clone each goes to
+    /// `PrepareService` and `RunService`.
+    pub fn new(instruments: I) -> Self;
+    /// Swaps the kernel of one operator for `other`, keeping the rest; for a test or an edge that replaces one kernel.
+    pub fn with<X: KernelPrepare>(self, name: OperatorName, other: X) -> Swapped<Self, X>;
 }
-impl<I: Instruments> StopsService<I> { pub fn new(instruments: I) -> Self; }   // build 139's file-decided stop
+impl<I: Instruments> StopsService<I> {
+    /// Builds build 139's file-decided stop, with the measuring kit. Called once by the edge.
+    pub fn new(instruments: I) -> Self;
+}
 ```
 
 ### 5.4 Key types
 
 ```rust
-// Values (value.rs, private fields).
-impl LogicalProgram<'p> { pub fn new() -> Self; pub fn node(&mut self, node: LogicalNode<'p>) -> PlanNodeId;
-                          pub fn input(&mut self, input: PlanInput<'p>, shape: Shape); pub fn emit(&mut self, rule: RuleOrdinal, node: PlanNodeId);
-                          pub fn hold(&mut self, node: PlanNodeId); pub fn nodes(&self) -> &[LogicalNode<'p>]; }
-impl PreparedProgram {   // decided once in `prepare`; read by screen, execute and programs
-    pub fn call(&self, node: PlanNodeId) -> &OperatorCall;      pub fn inputs(&self, node: PlanNodeId) -> &[PlanNodeId];
-    pub fn gate(&self, node: PlanNodeId) -> &Gate;              pub fn shape(&self, node: PlanNodeId) -> &Shape;
-    pub fn summary(&self, node: PlanNodeId) -> &StepSummary;    pub fn subject_scope(&self, node: PlanNodeId) -> SubjectScope;
-    pub fn demands(&self) -> &[InputDemand];                    pub fn rule_demands(&self, rule: RuleOrdinal) -> &[InputDemand];
+/// The program plan writes: nodes with their calls and inputs, emits and holds. Built by plan, read by `prepare`.
+pub struct LogicalProgram<'p>;
+impl<'p> LogicalProgram<'p> {
+    /// An empty program.
+    pub fn new() -> Self;
+    /// Adds a node and answers its id.
+    pub fn node(&mut self, node: LogicalNode<'p>) -> PlanNodeId;
+    /// Declares the shape of an input that is not a node (a relation, the tree, a frontier, an observation, a host
+    /// relation) before a node reads it; without it `prepare` cannot compute shapes.
+    pub fn input(&mut self, input: PlanInput<'p>, shape: Shape);
+    /// Marks `node` as the emit of `rule`.
+    pub fn emit(&mut self, rule: RuleOrdinal, node: PlanNodeId);
+    /// Keeps `node` made across the file (a node another phase reads).
+    pub fn hold(&mut self, node: PlanNodeId);
+    /// The nodes, in order.
+    pub fn nodes(&self) -> &[LogicalNode<'p>];
+}
+
+/// The plan with every literal, pattern and test bound; built complete in `prepare` (nothing filled later), then read
+/// by screen, execute and programs. `Send + Sync`.
+pub struct PreparedProgram;
+impl PreparedProgram {
+    /// A node's typed call, so the screen derives its tests from the plan's steps.
+    pub fn call(&self, node: PlanNodeId) -> &OperatorCall;
+    /// A node's producer nodes, in input order; with `call` the whole step graph.
+    pub fn inputs(&self, node: PlanNodeId) -> &[PlanNodeId];
+    /// Which inputs must have a row for the node to answer.
+    pub fn gate(&self, node: PlanNodeId) -> &Gate;
+    /// A node's output shape, computed once in `prepare`.
+    pub fn shape(&self, node: PlanNodeId) -> &Shape;
+    /// A node's screening summary (lineage, row failures, its typed test), read by the screen.
+    pub fn summary(&self, node: PlanNodeId) -> &StepSummary;
+    /// Whether a node keeps every row or only rows whose subject column is admitted (the cross-file run).
+    pub fn subject_scope(&self, node: PlanNodeId) -> SubjectScope;
+    /// What every rule's inputs demand of the file, together.
+    pub fn demands(&self) -> &[InputDemand];
+    /// What one rule's inputs demand, so execute fills only what the enabled rules read.
+    pub fn rule_demands(&self, rule: RuleOrdinal) -> &[InputDemand];
+    /// The rules a fault refused; the rest of the pack runs.
     pub fn refused(&self) -> &[RuleFault];
 }
+
+/// One worker's store and per-node tables for the file being run; the store is opened here from the injected factory
+/// and ends with the buffers, on that worker.
+pub struct FileBuffers<S: Tables>;
 impl<S: Tables> FileBuffers<S> {
-    pub fn open(stores: &impl StoreFactory<Store = S>, share: WorkerShare) -> Self;   // the worker's store made here
-    pub fn rows(&self, node: PlanNodeId) -> NodeRows<'_, S>;   pub fn counts(&self) -> RunCounts;
-    pub fn seed(&mut self, node: PlanNodeId, table: S::Table); pub fn ended(&mut self);   // execute ends each file
-    // the store's work, done for the buffers' owner; `store` itself is pub(crate)
+    /// Opens the worker's store from `stores` with the worker's memory share. Called once per worker.
+    pub fn open(stores: &impl StoreFactory<Store = S>, share: WorkerShare) -> Self;
+    /// A node's rows: `Materialized`, `Empty` or `Absent`; the reader is made once per call and held for a loop.
+    pub fn rows(&self, node: PlanNodeId) -> NodeRows<'_, S>;
+    /// The open file's run and made counts, read by execute before `ended()`.
+    pub fn counts(&self) -> RunCounts;
+    /// Seeds a node's result from a reuse memo, so the node is not made again (M17).
+    pub fn seed(&mut self, node: PlanNodeId, table: S::Table);
+    /// Ends the file: releases its tables and resets its per-file state. Called by execute once per file.
+    pub fn ended(&mut self);
+    /// Prepares a fill's shape in the worker's store.
     pub fn prepare(&mut self, shape: &Shape) -> S::Prepared;
+    /// A fill's writer in the worker's store, finished by the caller.
     pub fn write(&mut self, prepared: &S::Prepared, rows: RowCount) -> S::Writer;
+    /// A language fill's writer with the file's word map.
     pub fn write_filled(&mut self, prepared: &S::Prepared, rows: RowCount, words: &WordMap) -> S::Writer;
+    /// A reader of a filled table, borrowing the table and not the buffers.
     pub fn read<'t>(&mut self, table: &'t S::Table) -> S::Reader<'t> where S: 't;
-    pub fn answers(&mut self, table: &S::Table) -> S::Answers;   pub fn pack(&mut self, table: &S::Table) -> S::Packed;
-    pub fn population(&mut self, packed: &[&S::Packed]) -> S::Table;   pub fn release(&mut self, table: S::Table);
+    /// A rule's answer rows packed once per rule per file (M1).
+    pub fn answers(&mut self, table: &S::Table) -> S::Answers;
+    /// What crosses, packed once per file per crossing (M3).
+    pub fn pack(&mut self, table: &S::Table) -> S::Packed;
+    /// A file's share of the project population, or the cross-file run's joined blocks, as a table (M5).
+    pub fn population(&mut self, packed: &[&S::Packed]) -> S::Table;
+    /// Gives a table's columns back to the worker's pool.
+    pub fn release(&mut self, table: S::Table);
 }
-impl BoundComparison { pub fn holds(&self, text: TextBytes<'_>) -> PredicateOutcome; }
-// One list of the operators: 34 variants, typed arguments (every argument struct with the tip's fields).
-pub enum OperatorCall { Select(SelectArguments), Antijoin(AntijoinArguments), Union(UnionArguments), /* .. */ }
-pub struct AntijoinArguments { pub left: StepNumber, pub right: StepNumber, pub left_on: Vec<ColumnName>, pub right_on: Vec<ColumnName> }
-pub enum OperatorName { /* 35: one per OperatorCall variant, plus Join */ }
-pub enum PlanExpression { Column(ExpressionColumn), Literal(PlanConstant), Compare(RowComparison), Call(FunctionCall), /* And, .. */ }
-pub enum NodeRows<'b, S: Tables> { Materialized(S::Reader<'b>), Empty, Absent }
-pub enum SubjectScope { AllRows, AdmittedBy(ColumnNumber) }
-pub enum OperatorFault { Unbound, InvalidPattern { pattern: LiteralText, reason: RegexReason }, NoSuchColumn { /* .. */ }, /* 21 cases */ }
+
+/// A bound comparison: a pattern or literal compiled once in `bind`.
+pub struct BoundComparison;
+impl BoundComparison {
+    /// Tests one word; the answer is cached per interned word.
+    pub fn holds(&self, text: TextBytes<'_>) -> PredicateOutcome;
+}
+
+/// One operator call with typed arguments; the one list of the 34 operators, generated with `OperatorName`.
+pub enum OperatorCall {
+    /// A select: sources, columns and a condition per source.
+    Select(SelectArguments),
+    /// An antijoin: left rows with no partner on the right.
+    Antijoin(AntijoinArguments),
+    /// A union of input steps.
+    Union(UnionArguments),
+    // .. the other 31 operators, each with its argument struct as listed in api.txt.
+}
+
+/// An antijoin's arguments, the tip's fields: plan writes each input by step number and each column by name.
+pub struct AntijoinArguments {
+    /// The step whose rows are kept.
+    pub left: StepNumber,
+    /// The step whose rows knock left rows out.
+    pub right: StepNumber,
+    /// The left key columns.
+    pub left_on: Vec<ColumnName>,
+    /// The right key columns, matched in order.
+    pub right_on: Vec<ColumnName>,
+}
+
+/// What a `where` or `extend` holds; plan writes it, the kernels evaluate it.
+pub enum PlanExpression {
+    /// A column of the step's input.
+    Column(ExpressionColumn),
+    /// A constant.
+    Literal(PlanConstant),
+    /// A comparison of two expressions.
+    Compare(RowComparison),
+    /// A function call, naming a `Function`, never a text.
+    Call(FunctionCall),
+    // And, Or, Not and the rest, as listed in api.txt.
+}
+
+/// A node's rows as the buffers hold them.
+pub enum NodeRows<'b, S: Tables> {
+    /// The node made a table; this is the store's reader of it.
+    Materialized(S::Reader<'b>),
+    /// The node ran, or its gate emptied it, and answered no row; no table was made.
+    Empty,
+    /// The node was not run in this file.
+    Absent,
+}
+
+/// Which rows a node keeps in the cross-file run; two cases instead of an `Option`.
+pub enum SubjectScope {
+    /// Every row.
+    AllRows,
+    /// Only rows whose subject in this column is admitted.
+    AdmittedBy(ColumnNumber),
+}
+
+/// Why an operator call cannot be prepared or run; 21 cases, none naming another crate.
+pub enum OperatorFault {
+    /// A parameter or literal the call needs was not bound.
+    Unbound,
+    /// A pattern that does not compile, with the regex crate's reason.
+    InvalidPattern {
+        /// The pattern as written.
+        pattern: LiteralText,
+        /// Why it does not compile.
+        reason: RegexReason,
+    },
+    // NoSuchColumn and the other cases, as listed in api.txt.
+}
 ```
 
 ## 6. Requirements

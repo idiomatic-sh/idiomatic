@@ -114,39 +114,91 @@ Decisions already made (spec.md section 10; build as written):
 
    ```text
    idiomatic-sh-ryo-language/
-     Cargo.toml  LICENSE  README.md
-     benches/performance.rs
-     tests/bdd.rs  tests/compile_fail.rs  tests/allocation.rs  tests/points.rs  tests/ui/*.rs + .stderr (the 8 fail_/pass_ cases, the SDK's 14, decision 12.3's case)
-     src/lib.rs                                   pub mod inbound; outbound; domain; the kit re-export behind fixtures; the 78 re-exports
-     src/cases.rs                                 the case harness, #[cfg(test)]
-     src/inbound.rs  src/inbound/use_cases.rs     pub mod walk; pub mod project;
-     src/inbound/use_cases/walk.rs  walk/interface.rs (WalkUseCase)  walk/types.rs (Fillers, FillItem, KeyedFillItem, FileVisit,
-                                    and IdentifierTest, WalkRequest, ..)  walk/errors.rs (WalkError)  walk/constants.rs
-                                    walk/service.rs (fills! and the fill macros)  walk/use_case.rs  walk/use_case_test.rs
-                                    walk/acceptance.feature  walk/acceptance.rs  walk/fixtures.rs  walk/fixtures/contract.rs
-                                    walk/fixtures/kit.rs  walk/fixtures/kit/** (collect, conformance, expected, frozen, reading, routes, ..)
-     src/inbound/use_cases/project.rs  project/interface.rs (ProjectUseCase)  project/types.rs (ManifestItem, Support, declared::Manifest, ..)
-                                    project/service.rs (reads_manifests, absent, reads!, the ProjectEngine impls)  project/errors.rs
-                                    project/use_case.rs  project/use_case_test.rs  project/acceptance.feature  project/acceptance.rs
-                                    project/fixtures.rs  project/fixtures/contract.rs
-     src/outbound.rs  src/outbound/language.rs  language/interface.rs (LanguagePort)  language/types.rs  language/errors.rs
-                                    language/factory.rs (linked)  language/adapters.rs  language/adapters/linked.rs
-                                    language/adapters/linked/adapter.rs  adapter_test.rs  constants.rs
-                                    language/fixtures.rs  language/fixtures/fake.rs  language/fixtures/contract.rs
-     src/domain.rs                                the concept mod lines
-     src/domain/connection.rs  connection/interface.rs (Connection)  connection/service.rs (+ link!, catalog_names,
-                                    language_crate_version!)  connection/service_test.rs  connection/types.rs (WalkEngine, ProjectEngine,
-                                    and NumberedReader, FactSource, FileProject, NumberedFile, FileFacts, LanguageBuild)
-                                    connection/fixtures.rs  connection/fixtures/growth.rs  connection/fixtures/contract.rs (the kit)
-     src/domain/connection/language_connection.rs  language_connection/value.rs  value_test.rs   LanguageConnection
-     src/domain/connection/numbered_walk.rs  numbered_walk/value.rs  value_test.rs                  NumberedWalk<W, I>
-     src/domain/connection/languages.rs  languages/value.rs  value_test.rs                          Languages
-     src/domain/<concept>.rs + interface.rs + service.rs (+ types.rs, service_test.rs) for the 14 author-library concepts:
-                                    builders, decoded, element_reads, expansion_marks, files, flow, keys, names, notes,
-                                    project_context, shapes, symbol_table, targets, trees
-     src/domain/fixed_names.rs  fixed_names/types.rs  fixed_names/errors.rs  fixed_names/checked_names.rs  checked_names/value.rs  value_test.rs
-     private modules as at build 139: src/domain/{completion,diagnostics,flow_table,kind_index,reasons,words}.rs and their files
-                                    (kind_index/service.rs gains `kinds!`, about 215 lines)
+   ├── Cargo.toml                                 # the manifest of this step: exact dependencies, `fixtures` only
+   ├── LICENSE                                    # the crate's licence, as at build 139
+   ├── README.md                                  # the crate's readme, as at build 139
+   ├── benches/                                   # the crate's benches
+   │   └── performance.rs                         # the divan bench: every measured method at N and 4N
+   ├── tests/                                     # the integration tests
+   │   ├── bdd.rs                                 # runs the walk and project acceptance features
+   │   ├── compile_fail.rs                        # runs the ui cases
+   │   ├── allocation.rs                          # a walk allocates as the parser library does; a second fill no column
+   │   ├── points.rs                              # the services enter every point over `RecordingInstruments`
+   │   └── ui/                                    # *.rs + .stderr: the 8 fail_/pass_ cases, the SDK's 14, decision 12.3's case
+   └── src/                                       # the crate's source
+       ├── lib.rs                                 # pub mod inbound, outbound, domain; the kit behind fixtures; the 78 re-exports
+       ├── cases.rs                               # the case harness, #[cfg(test)]
+       ├── inbound.rs                             # pub mod use_cases
+       ├── inbound/use_cases.rs                   # pub mod walk; pub mod project
+       ├── inbound/use_cases/walk.rs              # the walk use case's module file
+       ├── inbound/use_cases/walk/                # what a language implements per file
+       │   ├── interface.rs                       # `WalkUseCase`
+       │   ├── types.rs                           # `Fillers`, `FillItem`, `KeyedFillItem`, `FileVisit`, `IdentifierTest`, `WalkRequest`, ..
+       │   ├── errors.rs                          # `WalkError`
+       │   ├── constants.rs                       # the walk's constants, as at build 139
+       │   ├── service.rs                         # `fills!` and the fill macros
+       │   ├── use_case.rs                        # the walk use case's own code
+       │   ├── use_case_test.rs                   # the walk use case's case table
+       │   ├── acceptance.feature                 # the walk feature (8 scenarios)
+       │   ├── acceptance.rs                      # its runner
+       │   ├── fixtures.rs                        # the walk fixtures' module file
+       │   ├── fixtures/contract.rs               # the cases every `WalkUseCase` runs
+       │   ├── fixtures/kit.rs                    # the conformance kit's module file
+       │   └── fixtures/kit/                      # collect, conformance, expected, frozen, reading, routes, ..
+       ├── inbound/use_cases/project.rs           # the project use case's module file
+       ├── inbound/use_cases/project/             # what a language with manifests implements
+       │   ├── interface.rs                       # `ProjectUseCase`
+       │   ├── types.rs                           # `ManifestItem`, `Support`, `declared::Manifest`, ..
+       │   ├── service.rs                         # `reads_manifests`, `absent`, `reads!`, the `ProjectEngine` impls
+       │   ├── errors.rs                          # `ProjectError`
+       │   ├── use_case.rs                        # the project use case's own code
+       │   ├── use_case_test.rs                   # its case table
+       │   ├── acceptance.feature                 # the project feature
+       │   ├── acceptance.rs                      # its runner
+       │   ├── fixtures.rs                        # the project fixtures' module file
+       │   └── fixtures/contract.rs               # the cases every `ProjectUseCase` runs
+       ├── outbound.rs                            # pub mod language
+       ├── outbound/language.rs                   # the port's module file
+       ├── outbound/language/                     # the outbound port and its one adapter
+       │   ├── interface.rs                       # `LanguagePort`
+       │   ├── types.rs                           # the port's answers
+       │   ├── errors.rs                          # `LanguageError`
+       │   ├── factory.rs                         # `linked(Languages, I) -> impl LanguagePort`
+       │   ├── adapters.rs                        # the adapters' module file
+       │   ├── adapters/linked.rs                 # the linked adapter's module file
+       │   ├── adapters/linked/adapter.rs         # `LanguageLinkedAdapter`, pub(crate)
+       │   ├── adapters/linked/adapter_test.rs    # the port's contract over `linked`
+       │   ├── adapters/linked/constants.rs       # `UNAVAILABLE_CAPABILITY` as a `Why`
+       │   ├── fixtures.rs                        # the port fixtures' module file
+       │   ├── fixtures/fake.rs                   # the fake port with `connections()`
+       │   └── fixtures/contract.rs               # the port's contract cases, run by the linked adapter and the fake
+       ├── domain.rs                              # the concept mod lines
+       ├── domain/connection.rs                   # the connection concept's module file
+       ├── domain/connection/                     # the linked value and the engines' erased twins
+       │   ├── interface.rs                       # `Connection`
+       │   ├── service.rs                         # `ConnectionService`, `link!`, `catalog_names`, `language_crate_version!`
+       │   ├── service_test.rs                    # its cases
+       │   ├── types.rs                           # `WalkEngine`, `ProjectEngine`, `NumberedReader`, `FactSource`, `FileProject`, `NumberedFile`, ..
+       │   ├── fixtures.rs                        # the connection fixtures' module file
+       │   ├── fixtures/growth.rs                 # the growth harness
+       │   ├── fixtures/contract.rs               # the kit's connection cases
+       │   ├── language_connection.rs             # module file of the value below
+       │   ├── language_connection/value.rs       # `LanguageConnection` (+ value_test.rs)
+       │   ├── numbered_walk.rs                   # module file of the value below
+       │   ├── numbered_walk/value.rs             # `NumberedWalk<W, I>` (+ value_test.rs)
+       │   ├── languages.rs                       # module file of the value below
+       │   └── languages/value.rs                 # `Languages` (+ value_test.rs)
+       ├── domain/<concept>.rs                    # 14 author-library concepts, each with interface.rs, service.rs (+ types.rs,
+       │                                          # service_test.rs): builders, decoded, element_reads, expansion_marks, files, flow,
+       │                                          # keys, names, notes, project_context, shapes, symbol_table, targets, trees
+       ├── domain/fixed_names.rs                  # the fixed-names concept's module file
+       ├── domain/fixed_names/                    # checked fixed names
+       │   ├── types.rs                           # its types
+       │   ├── errors.rs                          # `FixedNamesError`
+       │   ├── checked_names.rs                   # module file of the value below
+       │   └── checked_names/value.rs             # `CheckedNames<'n>` by `TryFrom<&[NameText]>` (+ value_test.rs)
+       └── domain/{completion,diagnostics,flow_table,kind_index,reasons,words}.rs  # private modules as at build 139;
+                                                  # kind_index/service.rs gains `kinds!` (about 215 lines)
    ```
 
    Each author-library concept: `interface.rs` named for its directory (`Builders`, `Decoded`, `ElementReads`, ..) whose
@@ -269,202 +321,247 @@ Decisions already made (spec.md section 10; build as written):
    fake (new); the conformance kit the nine run (their work order runs it per language); the points test.
    Fakes: the fixture languages (walk/fixtures.rs), the fake `LanguagePort`. Each test by name, grouped by file and what
    it proves:
-   src/inbound/use_cases/walk/use_case_test.rs (restated, 3): rows a_file_of_words_is_walked_and_lent_with_its_fillers,
+   File `src/inbound/use_cases/walk/use_case_test.rs` (restated, 3): rows
+   a_file_of_words_is_walked_and_lent_with_its_fillers,
    a...
       `succeeds`, `refuses`, `fails`
-   src/inbound/use_cases/project/use_case_test.rs (carried, 2): row a_language_without_manifests_refuses_none
+   File `src/inbound/use_cases/project/use_case_test.rs` (carried, 2): row a_language_without_manifests_refuses_none
       `succeeds`, `refuses`
-   src/domain/connection/numbered_walk/value_test.rs (restated, 1): on ryo_tree::FileTree (form_of)
+   File `src/domain/connection/numbered_walk/value_test.rs` (restated, 1): on ryo_tree::FileTree (form_of)
       `only_a_leaf_has_text_whatever_the_kind`
-   src/inbound/use_cases/walk/acceptance.feature (restated, 4): run by tests/bdd.rs
+   File `src/inbound/use_cases/walk/acceptance.feature` (restated, 4): run by tests/bdd.rs
       `Scenario: walk lends a file it reads (outline)`, `Scenario: a fixed word is the same cell in every file of the
       run`,
       `Scenario: parse refuses (outline)`, `Scenario: parse says what the language is (outline)`
-   src/inbound/use_cases/walk/acceptance.feature (carried, 6): run by tests/bdd.rs
+   File `src/inbound/use_cases/walk/acceptance.feature` (carried, 6): run by tests/bdd.rs
       `Scenario: a filler with no body for a key writes every row and says so`,
       `Scenario: a filler with a body for a key writes that key's rows (outline)`,
       `Scenario: a relation's rows grow with the file as its catalog item declares`,
       `Scenario: a fill of a declared key writes that key's rows alone, whatever the size of the file`,
       `Scenario: the growth harness rejects a filler weaker than the catalog declares (outline)`,
       `Scenario: walk refuses (outline)`
-   src/inbound/use_cases/project/acceptance.feature (carried, 1): run by tests/bdd.rs
+   File `src/inbound/use_cases/project/acceptance.feature` (carried, 1): run by tests/bdd.rs
       `Scenario: project succeeds (outline)`
-   src/domain/connection/service_test.rs (restated, 9): rows a_fixed_word_is_its_place_after_the_empty_text,
+   File `src/domain/connection/service_test.rs` (restated, 9): rows a_fixed_word_is_its_place_after_the_empty_text,
    a_fixed_word...
       `succeeds`, `refuses`, `succeeds`, `rejects`, `a_fixed_word_is_its_place_after_the_empty_text`,
       `a_fixed_word_is_the_same_cell_in_every_file_of_the_run`, `a_fixed_word_is_the_word_its_text_interns_to`,
       `a_handle_past_the_fixed_names_fails_the_assertion_of_a_test_build`, `succeeds`
-   src/domain/fixed_names/checked_names/value_test.rs (carried, 2): rows
+   File `src/domain/fixed_names/checked_names/value_test.rs` (carried, 2): rows
    fixed_names_each_stated_once_are_checked_as_give...
       `succeeds`, `refuses`
-   src/inbound/use_cases/walk/fixtures/kit/reading_test.rs (carried, 1): rows
+   File `src/inbound/use_cases/walk/fixtures/kit/reading_test.rs` (carried, 1): rows
    a_row_is_its_cells_and_a_cause_said_twice_i...
       `succeeds`
-   src/domain/decoded/service_test.rs (restated, 1): the author library's decoded concept, called through its
+   File `src/domain/decoded/service_test.rs` (restated, 1): the author library's decoded concept, called through its
    interface:...
       `succeeds`
-   src/domain/diagnostics/service_test.rs (carried, 1): the author library's diagnostics concept, called through its
+   File `src/domain/diagnostics/service_test.rs` (carried, 1): the author library's diagnostics concept, called through
+   its
    inte...
       `succeeds`
-   src/domain/element_reads/service_test.rs (restated, 1): the author library's elements concept, called through its
+   File `src/domain/element_reads/service_test.rs` (restated, 1): the author library's elements concept, called through
+   its
    inte...
       `succeeds`
-   src/domain/element_reads/types/children/value_test.rs (carried, 1): the author library's elements concept, called
+   File `src/domain/element_reads/types/children/value_test.rs` (carried, 1): the author library's elements concept,
+   called
    thro...
       `succeeds`
-   src/domain/files/service_test.rs (carried, 1): the author library's files concept, called through its interface: 3
+   File `src/domain/files/service_test.rs` (carried, 1): the author library's files concept, called through its
+   interface: 3
    rows
       `succeeds`
-   src/domain/flow/service_test.rs (carried, 1): the author library's flow concept, called through its interface: 3 rows
+   File `src/domain/flow/service_test.rs` (carried, 1): the author library's flow concept, called through its interface:
+   3 rows
       `succeeds`
-   src/domain/flow_table/service_test.rs (carried, 1): the author library's flow_table concept, called through its
+   File `src/domain/flow_table/service_test.rs` (carried, 1): the author library's flow_table concept, called through
+   its
    interf...
       `succeeds`
-   src/domain/keys/service_test.rs (restated, 1): the author library's keys concept, called through its interface: 3
+   File `src/domain/keys/service_test.rs` (restated, 1): the author library's keys concept, called through its
+   interface: 3
    rows
       `succeeds`
-   src/domain/names/service_test.rs (carried, 1): the author library's names concept, called through its interface: 2
+   File `src/domain/names/service_test.rs` (carried, 1): the author library's names concept, called through its
+   interface: 2
    rows
       `succeeds`
-   src/domain/notes/service_test.rs (carried, 1): the author library's notes concept, called through its interface: 2
+   File `src/domain/notes/service_test.rs` (carried, 1): the author library's notes concept, called through its
+   interface: 2
    rows
       `succeeds`
-   src/domain/project_context/service_test.rs (carried, 1): the author library's project_context concept, called
+   File `src/domain/project_context/service_test.rs` (carried, 1): the author library's project_context concept, called
    through...
       `succeeds`
-   src/domain/symbol_table/service_test.rs (restated, 1): the author library's symbols concept, called through its
+   File `src/domain/symbol_table/service_test.rs` (restated, 1): the author library's symbols concept, called through
+   its
    interf...
       `succeeds`
-   src/domain/symbol_table/service_test/storage/test.rs (carried, 1): the author library's symbols concept, called
+   File `src/domain/symbol_table/service_test/storage/test.rs` (carried, 1): the author library's symbols concept,
+   called
    throug...
       `succeeds`
-   src/domain/targets/service_test.rs (carried, 1): the author library's targets concept, called through its interface:
+   File `src/domain/targets/service_test.rs` (carried, 1): the author library's targets concept, called through its
+   interface:
    1...
       `succeeds`
-   src/domain/trees/service_test.rs (carried, 1): the author library's trees concept, called through its interface: 7
+   File `src/domain/trees/service_test.rs` (carried, 1): the author library's trees concept, called through its
+   interface: 7
    rows
       `succeeds`
-   src/domain/words/service_test.rs (carried, 1): the author library's words concept, called through its interface: 3
+   File `src/domain/words/service_test.rs` (carried, 1): the author library's words concept, called through its
+   interface: 3
    row...
       `succeeds`
-   tests/ui/fail_manifest_reader_writes_another_relation.rs (carried, 1): compiler case run by tests/compile_fail.rs
+   File `tests/ui/fail_manifest_reader_writes_another_relation.rs` (carried, 1): compiler case run
+   by tests/compile_fail.rs
    (.st...
       `fail_manifest_reader_writes_another_relation`
-   tests/ui/fail_project_missing_a_manifest_relation.rs (carried, 1): compiler case run by tests/compile_fail.rs
+   File `tests/ui/fail_project_missing_a_manifest_relation.rs` (carried, 1): compiler case run by tests/compile_fail.rs
    (.stderr...
       `fail_project_missing_a_manifest_relation`
-   tests/ui/fail_fillers_missing_a_relation.rs (restated, 1): a relation added to the catalog stops every language
+   File `tests/ui/fail_fillers_missing_a_relation.rs` (restated, 1): a relation added to the catalog stops every
+   language
    until...
       `fail_parse_missing_a_relation`
-   tests/ui/fail_filler_writes_another_relation.rs (restated, 1): a FillItem cannot write another relation's rows (as
+   File `tests/ui/fail_filler_writes_another_relation.rs` (restated, 1): a FillItem cannot write another relation's rows
+   (as
    fai...
       `fail_reader_writes_another_relation`
-   tests/ui/fail_walk_reaches_the_tree_layout.rs (restated, 1): a walk cannot name FileTree's columns (as
+   File `tests/ui/fail_walk_reaches_the_tree_layout.rs` (restated, 1): a walk cannot name FileTree's columns (as
    fail_walk_reach...
       `fail_builder_reaches_the_table`
-   tests/ui/pass_every_filled_relation_answered.rs (restated, 1): a language answering every Filled relation compiles
+   File `tests/ui/pass_every_filled_relation_answered.rs` (restated, 1): a language answering every Filled relation
+   compiles
    (as...
       `pass_every_relation_answered`
-   tests/ui/fail_key_clause_on_an_undeclared_column.rs (new, 1): decision 12.3: a fills! key clause on a column the
+   File `tests/ui/fail_key_clause_on_an_undeclared_column.rs` (new, 1): decision 12.3: a fills! key clause on a column
+   the
    catal...
       `fail_key_clause_on_an_undeclared_column`
-   tests/allocation.rs (new, 2): a walk allocates as the parser library does; a second file's fill allocates no column
+   File `tests/allocation.rs` (new, 2): a walk allocates as the parser library does; a second file's fill allocates no
+   column
       `allocation::language::reading_allocates_as_the_parser_library_does`, `a_second_files_fill_allocates_no_column`
-   src/domain/connection/service_test.rs (new, 3): under Demand::Columns an undemanded column is handed empty (one
+   File `src/domain/connection/service_test.rs` (new, 3): under Demand::Columns an undemanded column is handed empty
+   (one
    column...
       `a_fill_writes_only_the_demanded_columns`, `a_fixed_word_is_its_place_in_each_languages_own_words`,
       `a_fill_crosses_once_per_column`
-   src/outbound/language/fixtures/contract.rs (new, 1): LanguagePort cases run over linked(Languages) and the fake:
+   File `src/outbound/language/fixtures/contract.rs` (new, 1): LanguagePort cases run over linked(Languages) and the
+   fake:
    conne...
       `the_language_port_contract`
-   src/outbound/language/adapters/linked/adapter_test.rs (new, 1): the contract over linked(Languages) of the fixture
+   File `src/outbound/language/adapters/linked/adapter_test.rs` (new, 1): the contract over linked(Languages) of the
+   fixture
    lan...
       `succeeds`
-   src/outbound/language/fixtures/fake.rs (restated, 1): the contract over the fake (connections in place of walks)
+   File `src/outbound/language/fixtures/fake.rs` (restated, 1): the contract over the fake (connections in place of
+   walks)
       `fake LanguagePort (fixture)`
-   src/domain/connection/language_connection/value_test.rs (new, 1): LanguageConnection::clone shares its engines
+   File `src/domain/connection/language_connection/value_test.rs` (new, 1): LanguageConnection::clone shares its engines
       `a_connection_clones_and_answers_both_engines`
-   src/domain/connection/languages/value_test.rs (new, 1): Languages::reads and skipped over two fixture languages
+   File `src/domain/connection/languages/value_test.rs` (new, 1): Languages::reads and skipped over two fixture
+   languages
       `reads_and_skipped_over_linked_languages`
-   src/domain/connection/fixtures/contract.rs (restated, 1): routes against frozen rows and the growth harness, run by
+   File `src/domain/connection/fixtures/contract.rs` (restated, 1): routes against frozen rows and the growth harness,
+   run by
    ea...
       `conformance / conformance_with (the kit)`
-   tests/ui/fail_declaration_without_kinds.rs (restated, 1): the macros reject this use at compile time, with the
+   File `tests/ui/fail_declaration_without_kinds.rs` (restated, 1): the macros reject this use at compile time, with the
    recorde...
       `fail_declaration_without_kinds`
-   tests/ui/fail_each_without_an_item.rs (restated, 1): the macros reject this use at compile time, with the recorded
+   File `tests/ui/fail_each_without_an_item.rs` (restated, 1): the macros reject this use at compile time, with the
+   recorded
    err...
       `fail_each_without_an_item`
-   tests/ui/fail_expression_column.rs (restated, 1): the macros reject this use at compile time, with the recorded
+   File `tests/ui/fail_expression_column.rs` (restated, 1): the macros reject this use at compile time, with the
+   recorded
    errors...
       `fail_expression_column`
-   tests/ui/fail_manifest_item_written_by_hand.rs (restated, 1): the macros reject this use at compile time, with the
+   File `tests/ui/fail_manifest_item_written_by_hand.rs` (restated, 1): the macros reject this use at compile time, with
+   the
    rec...
       `fail_manifest_item_written_by_hand`
-   tests/ui/fail_read_item_written_by_hand.rs (restated, 1): the macros reject this use at compile time, with the
+   File `tests/ui/fail_read_item_written_by_hand.rs` (restated, 1): the macros reject this use at compile time, with the
    recorde...
       `fail_read_item_written_by_hand`
-   tests/ui/fail_row_with_a_column_of_another_relation.rs (restated, 1): the macros reject this use at compile time,
+   File `tests/ui/fail_row_with_a_column_of_another_relation.rs` (restated, 1): the macros reject this use at compile
+   time,
    with...
       `fail_row_with_a_column_of_another_relation`
-   tests/ui/fail_row_with_an_unknown_form.rs (restated, 1): the macros reject this use at compile time, with the
+   File `tests/ui/fail_row_with_an_unknown_form.rs` (restated, 1): the macros reject this use at compile time, with the
    recorded...
       `fail_row_with_an_unknown_form`
-   tests/ui/fail_row_without_a_column.rs (restated, 1): the macros reject this use at compile time, with the recorded
+   File `tests/ui/fail_row_without_a_column.rs` (restated, 1): the macros reject this use at compile time, with the
+   recorded
    err...
       `fail_row_without_a_column`
-   tests/ui/fail_unknown_statement.rs (restated, 1): the macros reject this use at compile time, with the recorded
+   File `tests/ui/fail_unknown_statement.rs` (restated, 1): the macros reject this use at compile time, with the
+   recorded
    errors...
       `fail_unknown_statement`
-   tests/ui/fail_when_branch_without_a_block.rs (restated, 1): the macros reject this use at compile time, with the
+   File `tests/ui/fail_when_branch_without_a_block.rs` (restated, 1): the macros reject this use at compile time, with
+   the
    recor...
       `fail_when_branch_without_a_block`
-   tests/ui/pass_declared_readers.rs (restated, 1): the macros accept this use (from the SDK, run...
+   File `tests/ui/pass_declared_readers.rs` (restated, 1): the macros accept this use (from the SDK, run...
       `pass_declared_readers`
-   tests/ui/pass_fills_by_key.rs (restated, 1): the macros accept this use (from the SDK, run by...
+   File `tests/ui/pass_fills_by_key.rs` (restated, 1): the macros accept this use (from the SDK, run by...
       `pass_fills_by_key`
-   tests/ui/pass_linked_with_a_walk.rs (restated, 1): the macros accept this use (from the SDK, r...
+   File `tests/ui/pass_linked_with_a_walk.rs` (restated, 1): the macros accept this use (from the SDK, r...
       `pass_linked_with_a_walk`
-   tests/ui/pass_rule_policies.rs (restated, 1): the macros accept this use (from the SDK, run by...
+   File `tests/ui/pass_rule_policies.rs` (restated, 1): the macros accept this use (from the SDK, run by...
       `pass_rule_policies`
-   src/inbound/use_cases/walk/fixtures/kit/frozen.rs (restated, 3): the frozen samples are the routes samples (restated
+   File `src/inbound/use_cases/walk/fixtures/kit/frozen.rs` (restated, 3): the frozen samples are the routes samples
+   (restated
    w...
       `the_frozen_samples_are_the_routes_samples`, `the_tag_a_failure_names_exists`,
       `a_failure_names_the_tag_and_the_first_differing_line`
-   src/inbound/use_cases/walk/fixtures/kit/routes.rs (restated, 4): a spelled kind without text must be listed with a
+   File `src/inbound/use_cases/walk/fixtures/kit/routes.rs` (restated, 4): a spelled kind without text must be listed
+   with a
    rea...
       `a_spelled_kind_without_text_must_be_listed_with_a_reason`, `a_stale_entry_is_refused`,
       `two_numberings_of_the_same_embedded_segments_give_the_same_rows`, `two_classes_stay_apart`
-   tests/compile_fail.rs (carried, 1): ui
+   File `tests/compile_fail.rs` (carried, 1): ui
       `ui`
-   src/domain/kind_index/service_test.rs (restated, 1): succeeds: its 4 succeeds case rows: a language's kinds are
+   File `src/domain/kind_index/service_test.rs` (restated, 1): succeeds: its 4 succeeds case rows: a language's kinds
+   are
    number...
       `succeeds`
-   src/inbound/use_cases/walk/use_case_test.rs (new, 1): with a counting fixture parser: one visit of a file parses it
+   File `src/inbound/use_cases/walk/use_case_test.rs` (new, 1): with a counting fixture parser: one visit of a file
+   parses it
    on...
       `visit_parses_once_per_file`
-   tests/ui/fail_walk_missing_capabilities.rs (restated, 1): a language whose walk does not answer
+   File `tests/ui/fail_walk_missing_capabilities.rs` (restated, 1): a language whose walk does not answer
    `WalkUseCase::capabili`...
       `fail_parse_missing_capabilities`
-   tests/ui/fail_support_built_without_an_item.rs (restated, 1): `Support<T>` cannot be built beside the item (E0423,
+   File `tests/ui/fail_support_built_without_an_item.rs` (restated, 1): `Support<T>` cannot be built beside the item
+   (E0423,
    pri...
       `fail_support_built_without_an_item`
-   tests/ui/pass_crate_private_file_model.rs (restated, 1): a language and its `Fillers::File` model private to their
+   File `tests/ui/pass_crate_private_file_model.rs` (restated, 1): a language and its `Fillers::File` model private to
+   their
    cra...
       `pass_crate_private_file_model`
-   src/domain/builders/service_test.rs (restated, 1): the builders write the element table as build 139 still does
+   File `src/domain/builders/service_test.rs` (restated, 1): the builders write the element table as build 139 still
+   does
    (rust,...
       `succeeds (3 case rows)`
-   src/domain/completion/service_test.rs (restated, 1): completion over the element table: build 133's case rows of a
+   File `src/domain/completion/service_test.rs` (restated, 1): completion over the element table: build 133's case rows
+   of a
    ser...
       `succeeds (1 case rows)`
-   src/domain/expansion_marks/service_test.rs (restated, 1): expansion marks: build 133's case rows of a service build
+   File `src/domain/expansion_marks/service_test.rs` (restated, 1): expansion marks: build 133's case rows of a service
+   build
    13...
       `succeeds (3 case rows)`
-   src/domain/shapes/service_test.rs (restated, 1): the expression-shape index: build 133's case rows of a service
+   File `src/domain/shapes/service_test.rs` (restated, 1): the expression-shape index: build 133's case rows of a
+   service
    build...
       `succeeds (14 case rows)`
-   tests/points.rs (new, 1): the crate's services over `RecordingInstruments` (`RecordingInstruments::new()`) run the
+   File `tests/points.rs` (new, 1): the crate's services over `RecordingInstruments` (`RecordingInstruments::new()`) run
+   the
    cra...
       `language_enters_every_point`
 

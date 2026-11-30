@@ -56,68 +56,122 @@ kernels in the domain layer never import the store, and a second store can swap 
 The use cases are the words other crates' signatures name; the contract proper is the port the store implements (5.2).
 
 ```rust
+/// An element's id in a file's tree; a node cell holds one.
 pub struct Position(pub u32);
+/// A byte offset in a file.
 pub struct Offset(pub u32);
-pub struct ByteSpan { pub start: Offset, pub end: Offset }
+/// A byte span in a file; a span cell holds one.
+pub struct ByteSpan {
+    /// Where the span starts.
+    pub start: Offset,
+    /// Where the span ends.
+    pub end: Offset,
+}
+/// A borrowed text, the cell words' one text type.
 pub struct NameText<'a>(pub &'a str);
+/// One half of a cell word.
 pub struct Half(pub u32);
+/// The coordinator's map from a carried block's file numbers to the run's, for `renumber`.
 pub struct FileRenumbering<'a>(pub &'a [CellWord]);
+/// The map from a file's or a block's word numbers to the run's, for `renumber` and `WordMap`.
 pub struct WordRenumbering<'a>(pub &'a [CellWord]);
 ```
 
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
+/// The store's contract: what a table is to every caller. Implemented by outbound/store; callers are generic over
+/// `S: Tables`, never `dyn`, so the store is fixed at build time and per-cell reads cost no indirect call.
 pub trait Tables {
-    type Table: Clone;                                          // a shared handle; a clone never copies cells
+    /// A table: a shared handle; a clone never copies cells.
+    type Table: Clone;
+    /// A reader of one table; `Copy`, so it can hold no state.
     type Reader<'t>: TableRead + Copy where Self: 't;
+    /// The store's form of a step's column list.
     type Prepared;
+    /// A table being written; also the sink a language fills.
     type Writer: TableWrite<Table = Self::Table> + TableFill;
+    /// A file's carried table, the form that leaves its worker (build 139's `population::Block`).
     type Packed: TableRead + Send + Sync + 'static;
+    /// A rule's kept rows in one file, packed (build 139's packed answer rows).
     type Answers: TableRead + Send + Sync + 'static;
-    fn prepare(&mut self, shape: &Shape) -> Self::Prepared;                                    // once per step
-    fn read<'t>(&self, table: &'t Self::Table) -> Self::Reader<'t> where Self: 't;             // once per table per set
+    /// Prepares a step's shape, once per step at prep.
+    fn prepare(&mut self, shape: &Shape) -> Self::Prepared;
+    /// Reads a table, once per table per set; the reader borrows the table only.
+    fn read<'t>(&self, table: &'t Self::Table) -> Self::Reader<'t> where Self: 't;
+    /// Opens a writer with the room the caller expects (0: unknown), from the worker's pool.
     fn write(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::Writer;
-    fn write_retained(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::Writer;       // kept past its step
+    /// Opens a writer for a table kept past its step: columns at exactly that room, not from the pool.
+    fn write_retained(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::Writer;
+    /// Opens a writer for a language's fill whose Symbol columns are translated through the file's word map.
     fn write_filled(&mut self, shape: &Self::Prepared, room: RowCount, words: &WordMap) -> Self::Writer;
-    fn distinct(&mut self, table: Self::Table) -> Self::Table;                                 // first of equal rows kept
-    fn release(&mut self, table: Self::Table);                                                 // back to the worker's pool
-    fn pack(&mut self, table: &Self::Table) -> Self::Packed;                                   // once per file per crossing
+    /// Rows as a set: first of equal rows kept, in order; the same table back if none repeats. Once per set.
+    fn distinct(&mut self, table: Self::Table) -> Self::Table;
+    /// Hands a table back to the worker's pool when done.
+    fn release(&mut self, table: Self::Table);
+    /// Packs a file's table to leave its worker, once per file per crossing (build 139's `World::carry`).
+    fn pack(&mut self, table: &Self::Table) -> Self::Packed;
+    /// Re-numbers a carried block's File cells through `files` and Symbol cells through `words`, once per block.
     fn renumber(&mut self, packed: Self::Packed, files: FileRenumbering<'_>, words: WordRenumbering<'_>) -> Self::Packed;
+    /// The cross-file run's input: the packed pieces in file order, read in place, none copied.
     fn population(&mut self, pieces: &[&Self::Packed]) -> Self::Table;
-    fn answers(&mut self, table: &Self::Table) -> Self::Answers;                               // once per rule per file
+    /// Packs a rule's kept rows in one file, once per rule per file.
+    fn answers(&mut self, table: &Self::Table) -> Self::Answers;
 }
 
+/// Reading one table: per set, except `cell` and a cursor's `at`, which are per cell and never fail.
 pub trait TableRead {
+    /// A cursor on one column.
     type Cursor<'c>: ColumnRead where Self: 'c;
+    /// A column's cursor, once per column per set; the column is read in place, never copied.
     fn column(&self, column: ColumnNumber) -> Self::Cursor<'_>;
+    /// A column's kind.
     fn kind(&self, column: ColumnNumber) -> CellKind;
+    /// How many rows the table holds.
     fn rows(&self) -> RowCount;
+    /// One cell.
     fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord;
+    /// Appends to `into` the rows whose cell in `column` is `key`, from the index set up once per file version.
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>);
 }
 
+/// A cursor on one column; `Copy`, so a cursor built per cell is a register copy.
 pub trait ColumnRead: Copy {
+    /// The cell at a row.
     fn at(&self, row: RowNumber) -> CellWord;
 }
 
+/// Writing one table, per set: whole rows, columns and selections.
 pub trait TableWrite {
+    /// The table the writer finishes into.
     type Table;
+    /// Appends one row.
     fn row(&mut self, cells: &[CellWord]);
+    /// Writes one whole column.
     fn column(&mut self, cells: &[CellWord]);
+    /// Appends the chosen rows and columns of another table, in one call.
     fn gather(&mut self, from: &impl TableRead, rows: &[RowNumber], columns: &[ColumnNumber]);
+    /// Appends every row of another table.
     fn append(&mut self, from: &impl TableRead);
+    /// Ends the write and answers the table.
     fn finish(self) -> Self::Table;
 }
 
-pub trait TableFill {                       // the one `dyn` sink: a language's fill, once per column
-    fn take(&mut self) -> Vec<CellWord>;    // borrow the store's spare
-    fn column(&mut self, cells: Vec<CellWord>);   // hand it back filled
+/// A language's fill: the one `dyn` sink, crossed once per column, because the language boundary cannot be generic.
+pub trait TableFill {
+    /// Borrows the store's spare column to fill.
+    fn take(&mut self) -> Vec<CellWord>;
+    /// Hands the filled column back; the store keeps the allocation.
+    fn column(&mut self, cells: Vec<CellWord>);
 }
 
+/// Opens one store per worker. A service is handed it at `new` and opens each worker's store in that worker's
+/// scratch; implemented by outbound/store (`Stores`), a test hands a fixture factory.
 pub trait StoreFactory: Sync {
-    type Store: Tables;                     // no `Send`: a store never leaves the worker that opened it
-    fn worker(&self, share: WorkerShare) -> Self::Store;   // once per job per worker, on that worker's thread
+    /// The store a worker opens; no `Send`: a store never leaves its worker.
+    type Store: Tables;
+    /// Opens a worker's store, once per job per worker, on that worker's thread.
+    fn worker(&self, share: WorkerShare) -> Self::Store;
 }
 ```
 
@@ -130,27 +184,64 @@ which implements `Tables` and `StoreFactory`, and hands it in. Callers are gener
 ### 5.4 Key types
 
 ```rust
+/// A step's column list. A value: the lookup by name is its own (private `column_number`, the one refusal, at prep).
 pub struct Shape { /* private: a shared list of ShapeColumn; Clone is a reference count */ }
 impl From<Vec<ShapeColumn>> for Shape {}
-impl Shape { pub fn columns(&self) -> &[ShapeColumn]; }
-pub struct ShapeColumn { pub name: ColumnName, pub kind: CellKind }
-pub enum CellKind { Node, Symbol, File, Span, Number, Flag }
+impl Shape {
+    /// The columns, in order.
+    pub fn columns(&self) -> &[ShapeColumn];
+}
+
+/// One column of a shape.
+pub struct ShapeColumn {
+    /// The column's name, checked once at prep.
+    pub name: ColumnName,
+    /// What its cells mean.
+    pub kind: CellKind,
+}
+
+/// What a column's cell words mean.
+pub enum CellKind {
+    /// A tree element (`Position`).
+    Node,
+    /// A run text number.
+    Symbol,
+    /// A file number.
+    File,
+    /// A byte span.
+    Span,
+    /// A number.
+    Number,
+    /// A flag.
+    Flag,
+}
+
+/// One cell's 64-bit value; its meaning comes from the column's kind.
 pub struct CellWord(pub u64);
+/// A column's name.
 pub struct ColumnName(pub Box<str>);
+/// A column's place in a shape.
 pub struct ColumnNumber(pub u32);
+/// A row's place in a table.
 pub struct RowNumber(pub u32);
+/// A number of rows (also a writer's room).
 pub struct RowCount(pub usize);
+/// A count of things.
 pub struct Count(pub usize);
+/// The job's active workers, which share the run's table memory.
 pub struct WorkerShare(pub Count);
+
+/// A file's word map: how a lent Symbol column's numbers become the run's. Built by execute once per file.
 pub struct WordMap { /* private */ }
 impl WordMap {
+    /// A map from the base renumbering and the count of the file's own words.
     pub fn new(base: WordRenumbering<'_>, own: Count) -> Self;
+    /// Records one own word's run number.
     pub fn own(&mut self, file_word: CellWord, run_word: CellWord);
 }
 ```
 
-`Shape::column_number` (the by-name lookup, the one call that can refuse) and `TableError::NoSuchColumn` are private.
-The full listing is `api.txt`.
+`Shape::column_number` and `TableError::NoSuchColumn` are private. The full listing is `api.txt`.
 
 ## 6. Requirements
 

@@ -89,44 +89,44 @@ or profiler client is named only beneath a port (`client-at-adapter`).
 ### 5t. Tastemaker (tm-entries.md section 10)
 
 **Files (nu-hex 0.4.0, tm-entries.md 10d; PATTERN.md section 2, nu-hex 0.4.0's port and adapter parts).**
+```text
+crates/ryo/crates/outbound/idiomatic-sh-ryo-profile/src/
+├── lib.rs                      # `pub mod outbound;` only, no re-export
+├── outbound.rs                 # `pub mod instruments;` only
+└── outbound/                   # the outbound layer (nu-hex 0.4.0)
+    ├── instruments.rs          # module file: interface, types, factory public; tools, adapters crate-private; fixtures gated
+    └── instruments/            # the one port: real measuring tools behind the one trait
+        ├── interface.rs        # InstrumentsPort: an Instruments that answers its METER rows
+        ├── types.rs            # MeterLines, MeterLine: the rows an edge prints
+        ├── factory.rs          # clock() .. run_counters(), on(): one builder per adapter, called only by edges
+        ├── tools.rs            # `pub(crate) mod clock; .. pub(crate) mod run_counters;`
+        ├── tools/              # each tool's measuring code once; the only files that name an outside crate
+        │   ├── clock.rs        # `pub(crate) mod service;` (and so for each of the nine tools)
+        │   └── clock/          # one folder per tool: clock, allocations, counts, trace, instructions, samples, heap_snapshot, hardware, run_counters
+        │       └── service.rs  # <Tool>Readings (per-thread state) and enter, leave, lines (counts adds outcome)
+        ├── adapters.rs         # `pub(crate) mod clock; .. pub(crate) mod run_counters; pub(crate) mod on;`
+        ├── adapters/           # one thin adapter per tool and `on`, each built by its factory
+        │   ├── clock.rs        # `pub(crate) mod adapter; #[cfg(test)] mod adapter_test;` (and so for each folder)
+        │   ├── clock/          # InstrumentsClockAdapter: thread CPU and wall, latency histogram
+        │   │   ├── adapter.rs  # the adapter: one field, its tool's readings; each method one call into tools
+        │   │   └── adapter_test.rs # runs the port's contract over the adapter
+        │   ├── allocations/    # InstrumentsAllocationsAdapter: allocator calls and bytes (adapter.rs, adapter_test.rs)
+        │   ├── counts/         # InstrumentsCountsAdapter: calls, rows in and out, outcomes (adapter.rs, adapter_test.rs)
+        │   ├── trace/          # InstrumentsTraceAdapter: one tracing span per point (adapter.rs, adapter_test.rs)
+        │   ├── instructions/   # InstrumentsInstructionsAdapter: Callgrind toggle-collect (adapter.rs, adapter_test.rs)
+        │   ├── samples/        # InstrumentsSamplesAdapter: perf enable and disable (adapter.rs, adapter_test.rs)
+        │   ├── heap_snapshot/  # InstrumentsHeapSnapshotAdapter: jemalloc allocated and resident (adapter.rs, adapter_test.rs)
+        │   ├── hardware/       # InstrumentsHardwareAdapter: PMU counters or `unsupported` (adapter.rs, adapter_test.rs)
+        │   ├── run_counters/   # InstrumentsRunCountersAdapter: build 139's clock keys (adapter.rs, adapter_test.rs)
+        │   └── on/             # InstrumentsOnAdapter: every tool at once, holding the nine tools' states (adapter.rs, adapter_test.rs)
+        ├── fixtures.rs         # module file: `pub mod fake; #[cfg(test)] mod contract; #[cfg(test)] mod fake_test;`
+        └── fixtures/           # test support behind `fixtures`
+            ├── contract.rs     # CASES, check: measure's tool_contract, then lines() parsed as METER rows
+            ├── fake.rs         # InstrumentsFake: one METER row per leave, for other crates' tests
+            └── fake_test.rs    # runs the contract over the fake
 ```
-Cargo.toml          idiomatic-sh-ryo-measure and the outside crates; one feature, fixtures = [] (test support only)
-src/lib.rs          pub mod outbound;
-src/outbound.rs     pub mod instruments;
-src/outbound/instruments.rs          pub mod interface; pub mod types; pub(crate) mod tools; pub(crate) mod adapters; pub mod factory; fixtures under the gate
-src/outbound/instruments/interface.rs        InstrumentsPort
-src/outbound/instruments/types.rs            MeterLines, MeterLine
-src/outbound/instruments/factory.rs          clock() .. run_counters(), on()
-src/outbound/instruments/tools.rs            pub(crate) mod clock; .. pub(crate) mod run_counters;
-src/outbound/instruments/tools/clock.rs      pub(crate) mod service;   (and so for each tool)
-src/outbound/instruments/tools/clock/service.rs      ClockReadings; enter, leave, lines (pub(crate); counts adds outcome)
-src/outbound/instruments/adapters.rs         pub(crate) mod clock; .. pub(crate) mod run_counters; pub(crate) mod on;
-src/outbound/instruments/adapters/clock.rs   pub(crate) mod adapter; #[cfg(test)] mod adapter_test;   (and so for each tool)
-src/outbound/instruments/adapters/clock/adapter.rs           InstrumentsClockAdapter
-src/outbound/instruments/adapters/clock/adapter_test.rs
-src/outbound/instruments/adapters/allocations/adapter.rs     InstrumentsAllocationsAdapter
-src/outbound/instruments/adapters/allocations/adapter_test.rs
-src/outbound/instruments/adapters/counts/adapter.rs          InstrumentsCountsAdapter
-src/outbound/instruments/adapters/counts/adapter_test.rs
-src/outbound/instruments/adapters/trace/adapter.rs           InstrumentsTraceAdapter
-src/outbound/instruments/adapters/trace/adapter_test.rs
-src/outbound/instruments/adapters/instructions/adapter.rs    InstrumentsInstructionsAdapter
-src/outbound/instruments/adapters/instructions/adapter_test.rs
-src/outbound/instruments/adapters/samples/adapter.rs         InstrumentsSamplesAdapter
-src/outbound/instruments/adapters/samples/adapter_test.rs
-src/outbound/instruments/adapters/heap_snapshot/adapter.rs   InstrumentsHeapSnapshotAdapter
-src/outbound/instruments/adapters/heap_snapshot/adapter_test.rs
-src/outbound/instruments/adapters/hardware/adapter.rs        InstrumentsHardwareAdapter
-src/outbound/instruments/adapters/hardware/adapter_test.rs
-src/outbound/instruments/adapters/run_counters/adapter.rs    InstrumentsRunCountersAdapter
-src/outbound/instruments/adapters/run_counters/adapter_test.rs
-src/outbound/instruments/adapters/on/adapter.rs              InstrumentsOnAdapter
-src/outbound/instruments/adapters/on/adapter_test.rs
-src/outbound/instruments/fixtures.rs         pub mod fake; #[cfg(test)] mod contract; #[cfg(test)] mod fake_test;
-src/outbound/instruments/fixtures/contract.rs    CASES, check (#[cfg(test)])
-src/outbound/instruments/fixtures/fake.rs        InstrumentsFake
-src/outbound/instruments/fixtures/fake_test.rs
-```
+
+Cargo.toml: idiomatic-sh-ryo-measure and the outside crates; one feature, `fixtures = []` (test support only).
 
 **Entries.** `crate-profile`, `nu-hex-profile` (tm-entries.md 10d), `internal-package-allowlist` (allowed-packages =
 ["idiomatic-sh-ryo-measure"]).

@@ -110,40 +110,71 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
    `<dir>.rs` holds `mod` lines only):
 
    ```text
-   src/
-   ├── lib.rs                     concept mod lines and the flat pub use of the listing
-   ├── fixtures.rs                (feature `fixtures`) a Lower answering a fixed Plan
-   ├── lower.rs, lower/
-   │   ├── interface.rs           pub trait Lower: Send + Sync { lower, logical, judge }
-   │   ├── service.rs             LowerService<E>, new; LowerEnv { Compare, Catalog, Operators, Passes, Partition, Instruments }
-   │   ├── service_test.rs
-   │   ├── types.rs               LowerRequest, PackPrograms, PackRule, RuleContext, ContextObservation, ContextTable,
-   │   │                          ContextEntry, ContextValue, DeclaredShape, ObservationProducer, RuleRole, Plan,
-   │   │                          PlannedRule, UnplannedRule, RuleEmit, PlanEmit, EmitSubject, JudgedQuery, UnknownKind,
-   │   │                          WrittenText, PlanLoweringError, PlanPoint (+ From)
-   │   ├── constants.rs           the capture separator "/"
-   │   ├── errors.rs              PlanError { MissingEmit, UnknownKind, Unplanned, Refused }
-   │   ├── step_nodes.rs, step_nodes/{value.rs, value_test.rs}     StepNodes (private slot lists, one per rule given), node
-   │   └── rule_id.rs, rule_id/{value.rs, value_test.rs, errors.rs}  RuleId (TryFrom<WrittenText>, Display); RuleIdSchemaError
-   ├── expansion.rs, expansion/   (crate-private but for its value steps/)
-   │   ├── interface.rs           pub(crate) trait Expansion { expand }
-   │   ├── service.rs, service_test.rs
-   │   ├── types.rs               SourceFrame, SharedSteps (crate-private: append, finish; the one hash-consing)
-   │   ├── constants.rs           MISSING_RETURNED_STEP
-   │   └── steps.rs, steps/{value.rs, value_test.rs}               Steps (public, private fields; Passes and Partition name it)
-   ├── typing.rs, typing/         (crate-private)
-   │   ├── interface.rs           pub(crate) trait Typing { typed, contracted, emitted }
-   │   ├── service.rs             TypingService<'c, O: OperatorCatalog>
-   │   ├── service_test.rs
-   │   ├── types.rs               StepColumns, TypedColumn, ColumnWords, StepLocality, WrittenStep, ContractSide,
-   │   │                          ArgumentFault (25 reasons), LocatedFault
-   │   └── errors.rs              TypingError (texts verbatim); impl From<LocatedFault> for ryo_ryoql::CheckError
-   ├── passes.rs, passes/{interface.rs, service.rs, service_test.rs}        pub trait Passes { mark }; PassesService<I>
-   ├── kind_check.rs, kind_check/{interface.rs, service.rs, service_test.rs, types.rs}   pub(crate) trait KindCheck { unknown }; KindVerdict
-   ├── partition.rs, partition/{interface.rs, service.rs, service_test.rs, types.rs}    pub trait Partition { cut }; PartitionService<I>;
-   │                              types.rs: RuleCut, Cut, Crossing, CrossingBound, CrossingKey, KeyBytes, NodeDemand, RuleSlice, FileSlice
-   └── partition/partitioned_rule.rs, partition/partitioned_rule/{value.rs, value_test.rs}   PartitionedRule (private fields)
-   tests/points.rs; benches/performance.rs
+   idiomatic-sh-ryo-plan/
+   ├── Cargo.toml                          # the manifest: the six Ryo crates and three outside crates of item 1, the bench
+   ├── benches/                            # benchmarks only; never built into the product
+   │   └── performance.rs                  # divan: lower/*, passes/*, partition/* at N and 4N
+   ├── tests/                              # integration tests that need the crate's public face only
+   │   └── points.rs                       # plan_enters_every_point over RecordingInstruments
+   └── src/                                # the crate's code, one folder per concept
+       ├── lib.rs                          # concept mod lines and the flat pub use of the listing
+       ├── fixtures.rs                     # feature `fixtures`: a Lower answering a fixed Plan, for programs' tests
+       ├── lower.rs                        # mod lines of the lower concept
+       ├── lower/                          # the public concept: lowering, merging, judging
+       │   ├── interface.rs                # pub trait Lower: Send + Sync { lower, logical, judge }
+       │   ├── service.rs                  # LowerService<E>, new; LowerEnv (six members); impl Lower
+       │   ├── service_test.rs             # the lowering, split, merge and judge tests
+       │   ├── types.rs                    # the request, plan, emit and context types, PlanLoweringError, PlanPoint (+ From)
+       │   ├── constants.rs                # the capture separator "/", a constant at every caller today
+       │   ├── errors.rs                   # PlanError { MissingEmit, UnknownKind, Unplanned, Refused }
+       │   ├── step_nodes.rs               # mod lines of the step_nodes value
+       │   ├── step_nodes/                 # the (rule, step) to node map
+       │   │   ├── value.rs                # StepNodes (private slot lists, one per rule given), node
+       │   │   └── value_test.rs           # step_nodes_answer_slots
+       │   ├── rule_id.rs                  # mod lines of the rule_id value
+       │   └── rule_id/                    # the one rule id, checked at construction
+       │       ├── value.rs                # RuleId: TryFrom<WrittenText>, Display
+       │       ├── value_test.rs           # blank text refused
+       │       └── errors.rs               # RuleIdSchemaError { Blank }
+       ├── expansion.rs                    # mod lines of the expansion concept
+       ├── expansion/                      # crate-private: numbered, hash-consed steps and argument reading
+       │   ├── interface.rs                # pub(crate) trait Expansion { expand }
+       │   ├── service.rs                  # the lowering; argument reading (given, operators, filters) with its faults
+       │   ├── service_test.rs             # the lowering's carried and restated rows
+       │   ├── types.rs                    # SourceFrame, SharedSteps (append, finish: the one hash-consing)
+       │   ├── constants.rs                # MISSING_RETURNED_STEP
+       │   ├── steps.rs                    # mod lines of the steps value
+       │   └── steps/                      # one pack's steps, named by the two seams
+       │       ├── value.rs                # Steps (public, private fields)
+       │       └── value_test.rs           # its own tests
+       ├── typing.rs                       # mod lines of the typing concept
+       ├── typing/                         # crate-private: each step's typed columns and the refusals that need them
+       │   ├── interface.rs                # pub(crate) trait Typing { typed, contracted, emitted }
+       │   ├── service.rs                  # TypingService<'c, O: OperatorCatalog>
+       │   ├── service_test.rs             # one judge row per refusal-table row
+       │   ├── types.rs                    # StepColumns, TypedColumn, ColumnWords, StepLocality, WrittenStep, ContractSide, ArgumentFault, LocatedFault
+       │   └── errors.rs                   # TypingError (texts verbatim); impl From<LocatedFault> for ryo_ryoql::CheckError
+       ├── passes.rs                       # mod lines of the passes concept
+       ├── passes/                         # the injected marking passes
+       │   ├── interface.rs                # pub trait Passes { mark }
+       │   ├── service.rs                  # PassesService<I>: semijoins, counts, axes with pushdown
+       │   └── service_test.rs             # the carried pass tests
+       ├── kind_check.rs                   # mod lines of the kind_check concept
+       ├── kind_check/                     # crate-private: each rule's first unknown kind word
+       │   ├── interface.rs                # pub(crate) trait KindCheck { unknown }
+       │   ├── service.rs                  # asks operators' Compare, once per word per load
+       │   ├── service_test.rs             # main's 20 kind rows restated
+       │   └── types.rs                    # KindVerdict
+       ├── partition.rs                    # mod lines of the partition concept
+       ├── partition/                      # the injected cut
+       │   ├── interface.rs                # pub trait Partition { cut }
+       │   ├── service.rs                  # PartitionService<I>: build 139's cut, per rule at load
+       │   ├── service_test.rs             # the cut contract with its planted bugs; main's cut rows
+       │   ├── types.rs                    # RuleCut, Cut, Crossing, CrossingBound, CrossingKey, KeyBytes, NodeDemand, RuleSlice, FileSlice
+       │   ├── partitioned_rule.rs         # mod lines of the partitioned_rule value
+       │   └── partitioned_rule/           # one rule's cut as the seam answers it
+       │       ├── value.rs                # PartitionedRule (private fields)
+       │       └── value_test.rs           # its own tests
    ```
 
    No nu-hex folder; no `dyn`; every interface without default bodies.
@@ -350,7 +381,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
    | `no-cell-copies` | the rule as drafted (tm-entries.md 6a) |
    | `crate-layers` | plan above ryoql, below programs |
    | `test-only-features` | this crate's `fixtures` |
-| the domain spec's rules | `no-default-trait-methods`, `service-shape`, `part-module` (a `<concept>.rs` holds only `mod` lines), `root-declares`, `no-hex-folders`, `domain-dependencies`, `io-at-boundary`, `orphan-rust-files` |
+   | the domain spec's rules | `no-default-trait-methods`, `service-shape`, `part-module` (a `<concept>.rs` holds only `mod` lines), `root-declares`, `no-hex-folders`, `domain-dependencies`, `io-at-boundary`, `orphan-rust-files` |
    | `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` | tm-entries.md section 10c |
 
 ## 4. Checklist

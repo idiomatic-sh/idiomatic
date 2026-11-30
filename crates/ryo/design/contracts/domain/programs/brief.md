@@ -105,22 +105,34 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.10):
    callers take the real services). The src tree (sheet 5t Files; every `<dir>.rs` holds `mod` lines only):
 
    ```text
-   src/
-   ├── lib.rs                     `mod load; mod bind;` and the flat pub use of the listed items
-   ├── load.rs, load/
-   │   ├── interface.rs           pub trait Load: Send + Sync { load(&self, LoadRequest<'_>) -> LoadedRules }  (infallible)
-   │   ├── service.rs             LoadService<E>, LoadEnv { Parse, Lower, Instruments }, impl Load
-   │   ├── service_test.rs        the load rows of tests.tsv (the restated scenarios are rows here)
-   │   ├── types.rs               LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, DeclaredRelation, RelationSupply,
-   │   │                          Supply, LoadedRules, RefusedRule, RuleRefusal, ProgramsPoint (+ From for PointName)
-   │   └── programs.rs, programs/{value.rs, value_test.rs}     Programs (private fields, the reads, Clone shares, compile_fail doctest)
-   └── bind.rs, bind/
-       ├── interface.rs           pub trait Bind: Send + Sync { bind(&self, &Programs, BindRequest<'_>, &mut impl Intern) -> BoundPrograms }
-       ├── service.rs             BindService<E>, BindEnv { Lower, Prepare: Send, Instruments }, impl Bind
-       ├── service_test.rs
-       ├── types.rs               BindRequest, BindLanguage, RuleReads, FilledRead, InputSource, TreeNeed, BoundCrossing, BoundKey, BoundEmit, CrossingOutput
-       └── bound_programs.rs, bound_programs/{value.rs, value_test.rs}   BoundPrograms (private fields, compile_fail doctest)
-   tests/points.rs; benches/performance.rs
+   idiomatic-sh-ryo-programs/
+   ├── Cargo.toml                          # the manifest: the seven Ryo crates of item 1, no outside crate, the bench
+   ├── benches/                            # benchmarks only; never built into the product
+   │   └── performance.rs                  # divan: load/rules, bind/rules at N = 64 and 4N = 256
+   ├── tests/                              # integration tests that need the crate's public face only
+   │   └── points.rs                       # programs_enters_every_point over fixture Parse and Lower
+   └── src/                                # the crate's code, one folder per concept
+       ├── lib.rs                          # `mod load; mod bind;` and the flat pub use of the listed items
+       ├── load.rs                         # mod lines of the load concept
+       ├── load/                           # once per call: the call's rules lowered
+       │   ├── interface.rs                # pub trait Load: Send + Sync { load } (infallible)
+       │   ├── service.rs                  # LoadService<E>, LoadEnv { Parse, Lower, Instruments }, impl Load
+       │   ├── service_test.rs             # the load rows of tests.tsv (the restated scenarios are rows here)
+       │   ├── types.rs                    # the request, language and refusal types, ProgramsPoint (+ From for PointName)
+       │   ├── programs.rs                 # mod lines of the programs value
+       │   └── programs/                   # the load's value
+       │       ├── value.rs                # Programs (private fields, the reads, Clone shares, compile_fail doctest)
+       │       └── value_test.rs           # Send + Sync; Clone shares; nothing changes after load
+       ├── bind.rs                         # mod lines of the bind concept
+       └── bind/                           # once per worker and language: the worker's rules bound
+           ├── interface.rs                # pub trait Bind: Send + Sync { bind }
+           ├── service.rs                  # BindService<E>, BindEnv { Lower, Prepare: Send, Instruments }, impl Bind
+           ├── service_test.rs             # the bind rows of tests.tsv
+           ├── types.rs                    # BindRequest, BindLanguage, RuleReads, FilledRead, InputSource, TreeNeed, BoundCrossing, BoundKey, BoundEmit, CrossingOutput
+           ├── bound_programs.rs           # mod lines of the bound_programs value
+           └── bound_programs/             # one worker's bound rules
+               ├── value.rs                # BoundPrograms (private fields, compile_fail doctest)
+               └── value_test.rs           # two binds give equal reads
    ```
 
    No errors.rs, constants.rs, collections/, fixtures/ or acceptance files. No OnceLock, Mutex, Rc or RefCell in the

@@ -67,34 +67,44 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    table, build 139's lock beside it.
    The tree to create (sheet.md 5t):
 
-   ```
-   idiomatic-sh-ryo-table/
-   ├── Cargo.toml
-   ├── README.md                      the sheet's Owns sentence
-   ├── LICENSE                        from values (path-only)
-   ├── benches/performance.rs
-   ├── tests/allocations.rs
-   └── src/
-       ├── lib.rs                     pub mod tables; pub mod store_factory; flat `pub use` of the root names
-       ├── store_factory.rs           pub mod interface; pub mod types; #[cfg(feature = "fixtures")] pub mod fixtures;
-       ├── store_factory/
-       │   ├── interface.rs           StoreFactory
-       │   ├── types.rs               WorkerShare
-       │   ├── fixtures.rs            pub mod contract; only
-       │   └── fixtures/contract.rs   each_worker_store_runs_the_table_cases
-       ├── tables.rs                  pub mod interface; pub mod types; mod errors; pub mod shape; pub mod word_map;
-       │                              #[cfg(feature = "fixtures")] pub mod fixtures;
-       └── tables/
-           ├── interface.rs           Tables, TableRead, ColumnRead, TableWrite, TableFill (no default bodies)
-           ├── types.rs               ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, FileRenumbering, Half,
-           │                          NameText, Offset, Position, RowCount, RowNumber, ShapeColumn, WordRenumbering
-           ├── errors.rs              TableError (pub(crate))
-           ├── shape.rs               pub mod value; #[cfg(test)] mod value_test;
-           ├── shape/{value.rs, value_test.rs}
-           ├── word_map.rs            pub mod value; #[cfg(test)] mod value_test;
-           ├── word_map/{value.rs, value_test.rs}
-           ├── fixtures.rs            pub mod contract; pub mod crossings; pub mod store; only
-           └── fixtures/{contract.rs, crossings.rs, store.rs}
+   ```text
+   idiomatic-sh-ryo-table/                # the crate folder
+   ├── Cargo.toml                         # the manifest: no dependencies, `fixtures` feature, the bench (as above)
+   ├── README.md                          # the sheet's Owns sentence
+   ├── LICENSE                            # from values (path-only)
+   ├── benches/                           # the crate's bench
+   │   └── performance.rs                 # divan: `Shape` and `WordMap` at N and 4N (item 6 BENCH)
+   ├── tests/                             # the allocation test target, alone in its process
+   │   └── allocations.rs                 # ryo_measure's CountingAllocator as #[global_allocator]; set calls allocate per set
+   └── src/                               # the crate's code
+       ├── lib.rs                         # pub mod tables; pub mod store_factory; flat `pub use` of the root names
+       ├── store_factory.rs               # pub mod interface; pub mod types; #[cfg(feature = "fixtures")] pub mod fixtures;
+       ├── store_factory/                 # the per-worker store opener, a contract concept (no service.rs)
+       │   ├── interface.rs               # StoreFactory
+       │   ├── types.rs                   # WorkerShare
+       │   ├── fixtures.rs                # pub mod contract; only
+       │   └── fixtures/                  # the case file every store factory runs
+       │       └── contract.rs            # each_worker_store_runs_the_table_cases
+       ├── tables.rs                      # pub mod interface; pub mod types; mod errors; pub mod shape; pub mod word_map;
+       │                                  # #[cfg(feature = "fixtures")] pub mod fixtures;
+       └── tables/                        # the store's contract, a contract concept (no service.rs)
+           ├── interface.rs               # Tables, TableRead, ColumnRead, TableWrite, TableFill (no default bodies)
+           ├── types.rs                   # ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, FileRenumbering,
+           │                              # Half, NameText, Offset, Position, RowCount, RowNumber, ShapeColumn, WordRenumbering
+           ├── errors.rs                  # TableError (pub(crate))
+           ├── shape.rs                   # pub mod value; #[cfg(test)] mod value_test;
+           ├── shape/                     # the step's column list, a value
+           │   ├── value.rs               # Shape: From, columns; the private column_number
+           │   └── value_test.rs          # the shape's unit tests
+           ├── word_map.rs                # pub mod value; #[cfg(test)] mod value_test;
+           ├── word_map/                  # the lent Symbol column's word map, a value
+           │   ├── value.rs               # WordMap: new, own (the maps build 139's packet makes once per file)
+           │   └── value_test.rs          # the word map's unit tests
+           ├── fixtures.rs                # pub mod contract; pub mod crossings; pub mod store; only
+           └── fixtures/                  # test support behind the `fixtures` feature
+               ├── contract.rs            # the cases every store runs
+               ├── crossings.rs           # counts each call once (test-only `Crossings`)
+               └── store.rs               # the reference store over plain columns
    ```
 
 2. MOVE THE CODE (moves.tsv, 53 rows)

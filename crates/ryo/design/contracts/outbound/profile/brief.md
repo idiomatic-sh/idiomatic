@@ -100,34 +100,41 @@ by passing one of these adapters).
 
    ```text
    idiomatic-sh-ryo-profile/
-   ├── Cargo.toml
-   └── src/
-       ├── lib.rs                      pub mod outbound;
-       ├── outbound.rs                 pub mod instruments;
-       └── outbound/
-           ├── instruments.rs          pub mod interface; pub mod types; pub(crate) mod tools; pub(crate) mod adapters;
-           │                           pub mod factory; #[cfg(any(test, feature = "fixtures"))] pub mod fixtures;
-           └── instruments/
-               ├── interface.rs        InstrumentsPort
-               ├── types.rs            MeterLines, MeterLine
-               ├── factory.rs          clock() .. run_counters(), on()
-               ├── tools.rs            pub(crate) mod clock; .. pub(crate) mod run_counters;
-               ├── tools/              <tool>.rs (`pub(crate) mod service;`) and <tool>/service.rs for each of clock,
-               │                       allocations, counts, trace, instructions, samples, heap_snapshot, hardware, run_counters
-               ├── adapters.rs         pub(crate) mod clock; .. pub(crate) mod run_counters; pub(crate) mod on;
-               ├── adapters/
-               │   ├── clock.rs            clock/{adapter.rs, adapter_test.rs}
-               │   ├── allocations.rs      allocations/{adapter.rs, adapter_test.rs}
-               │   ├── counts.rs           counts/{adapter.rs, adapter_test.rs}
-               │   ├── trace.rs            trace/{adapter.rs, adapter_test.rs}
-               │   ├── instructions.rs     instructions/{adapter.rs, adapter_test.rs}
-               │   ├── samples.rs          samples/{adapter.rs, adapter_test.rs}
-               │   ├── heap_snapshot.rs    heap_snapshot/{adapter.rs, adapter_test.rs}
-               │   ├── hardware.rs         hardware/{adapter.rs, adapter_test.rs}
-               │   ├── run_counters.rs     run_counters/{adapter.rs, adapter_test.rs}
-               │   └── on.rs               on/{adapter.rs, adapter_test.rs}
-               ├── fixtures.rs         pub mod fake; #[cfg(test)] mod contract; #[cfg(test)] mod fake_test;
-               └── fixtures/           contract.rs, fake.rs, fake_test.rs
+   ├── Cargo.toml                      # manifest: measure and the five tool clients; one feature, fixtures (test support)
+   └── src/                            # the crate's code: one outbound port, nothing else
+       ├── lib.rs                      # `pub mod outbound;` only, no re-export
+       ├── outbound.rs                 # `pub mod instruments;` only
+       └── outbound/                   # the outbound layer (nu-hex 0.4.0)
+           ├── instruments.rs          # module file: interface, types, factory public; tools, adapters crate-private; fixtures gated
+           └── instruments/            # the one port: real measuring tools behind the one trait
+               ├── interface.rs        # InstrumentsPort: an Instruments that answers its METER rows
+               ├── types.rs            # MeterLines, MeterLine: the rows an edge prints
+               ├── factory.rs          # clock() .. run_counters(), on(): one builder per adapter, called only by edges
+               ├── tools.rs            # `pub(crate) mod clock; .. pub(crate) mod run_counters;`
+               ├── tools/              # each tool's measuring code once; the only files that name an outside crate
+               │   ├── clock.rs        # `pub(crate) mod service;` (and so for each of the nine tools)
+               │   └── clock/          # one folder per tool: clock, allocations, counts, trace, instructions, samples, heap_snapshot, hardware, run_counters
+               │       └── service.rs  # <Tool>Readings (per-thread state) and enter, leave, lines (counts adds outcome)
+               ├── adapters.rs         # `pub(crate) mod clock; .. pub(crate) mod run_counters; pub(crate) mod on;`
+               ├── adapters/           # one thin adapter per tool and `on`, each built by its factory
+               │   ├── clock.rs        # `pub(crate) mod adapter; #[cfg(test)] mod adapter_test;` (and so for each folder)
+               │   ├── clock/          # InstrumentsClockAdapter: thread CPU and wall, latency histogram
+               │   │   ├── adapter.rs  # the adapter: one field, its tool's readings; each method one call into tools
+               │   │   └── adapter_test.rs # runs the port's contract over the adapter
+               │   ├── allocations/    # InstrumentsAllocationsAdapter: allocator calls and bytes (adapter.rs, adapter_test.rs)
+               │   ├── counts/         # InstrumentsCountsAdapter: calls, rows in and out, outcomes (adapter.rs, adapter_test.rs)
+               │   ├── trace/          # InstrumentsTraceAdapter: one tracing span per point (adapter.rs, adapter_test.rs)
+               │   ├── instructions/   # InstrumentsInstructionsAdapter: Callgrind toggle-collect (adapter.rs, adapter_test.rs)
+               │   ├── samples/        # InstrumentsSamplesAdapter: perf enable and disable (adapter.rs, adapter_test.rs)
+               │   ├── heap_snapshot/  # InstrumentsHeapSnapshotAdapter: jemalloc allocated and resident (adapter.rs, adapter_test.rs)
+               │   ├── hardware/       # InstrumentsHardwareAdapter: PMU counters or `unsupported` (adapter.rs, adapter_test.rs)
+               │   ├── run_counters/   # InstrumentsRunCountersAdapter: build 139's clock keys (adapter.rs, adapter_test.rs)
+               │   └── on/             # InstrumentsOnAdapter: every tool at once, holding the nine tools' states (adapter.rs, adapter_test.rs)
+               ├── fixtures.rs         # module file: `pub mod fake; #[cfg(test)] mod contract; #[cfg(test)] mod fake_test;`
+               └── fixtures/           # test support behind `fixtures`
+                   ├── contract.rs     # CASES, check: measure's tool_contract, then lines() parsed as METER rows
+                   ├── fake.rs         # InstrumentsFake: one METER row per leave, for other crates' tests
+                   └── fake_test.rs    # runs the contract over the fake
    ```
 
    Each `adapters/<dir>.rs` holds only `pub(crate) mod adapter;` and `#[cfg(test)] mod adapter_test;`.

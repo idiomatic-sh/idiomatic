@@ -84,59 +84,85 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    The src tree (sheet 5t "Files"; every `<dir>.rs` holds `mod` lines only):
 
    ```text
-   src/
-   ├── lib.rs                     the three concept mod lines and the flat `pub use` of every listed item
-   ├── cases.rs                   the case-table runner (cfg test)
-   ├── syntax.rs, syntax/
-   │   ├── interface.rs           Syntax (the port ParseService and CheckService need)
-   │   ├── service.rs             SyntaxService<E>, SyntaxEnv, impl Syntax; OrderBound (private)
-   │   ├── service_test.rs
-   │   ├── fixtures.rs, fixtures/contract.rs
-   │   ├── constants.rs           the GRAMMAR rows, crate-private
-   │   ├── types.rs               the written program's shared types, QuerySpan, ByteOffset, QueryText, QueryView, QueryOrigin,
-   │   │                          QueryTraceSite, Attribution, CatalogContent, DeclaredType, ParameterType, ...; private
-   │   │                          CatalogSource, BareWord, QuerySpelling
-   │   ├── errors.rs              SyntaxError
-   │   ├── ryo_ql_query.rs, ryo_ql_query/{value.rs, value_test.rs, errors.rs}
-   │   ├── query_module_catalog.rs, query_module_catalog/{value.rs, value_test.rs}
-   │   ├── query_module_source.rs, query_module_source/{value.rs, value_test.rs}
-   │   ├── query_source_id.rs, query_source_id/{value.rs, value_test.rs}
-   │   └── query_trace.rs, query_trace/{value.rs, value_test.rs}
-   ├── parse.rs, parse/
-   │   ├── interface.rs           Parse
-   │   ├── service.rs             ParseService<S, I>, impl<S: Syntax, I: Instruments> Parse
-   │   ├── service_test.rs
-   │   ├── types.rs               RuleProgram, RuleText, UnreadFragment (+ Display), UnreadQuery, RyoqlPoint (+ From for PointName)
-   │   ├── fixtures.rs, fixtures/contract.rs
-   │   ├── parsed_modules.rs, parsed_modules/{value.rs, value_test.rs}
-   │   └── shared_program.rs, shared_program/{value.rs, value_test.rs}
-   ├── check.rs, check/
-   │   ├── interface.rs           Check
-   │   ├── service.rs             CheckService<E>, CheckEnv, impl Check (calls the eight front concepts below)
-   │   ├── service_test.rs
-   │   ├── fixtures.rs, fixtures/contract.rs
-   │   ├── types.rs               QueryRequest, CheckedQuery, BoundObservationInput, ObservationBindingName, ObservationColumn,
-   │   │                          ObservationName, PlanParameter, RefusedKind, RefusalMessage, RefusedQuery (+ From<CheckError>)
-   │   └── errors.rs              CheckError
-   │   crate-private sibling concepts: interface.rs one `pub(crate)` trait whose methods are the tip module's `pub(crate)` entry
-   │   functions; service.rs its `<Dir>Service` with the module's code moved verbatim
-   ├── binding.rs, binding/{interface.rs, service.rs, service_test.rs, types.rs}
-   ├── checking.rs, checking/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}
-   ├── expanding.rs, expanding/{interface.rs, service.rs, service_test.rs, constants.rs}
-   ├── linking.rs, linking/{interface.rs, service.rs, service_test.rs, errors.rs}
-   ├── observation_inputs.rs, observation_inputs/{interface.rs, service.rs, service_test.rs, errors.rs}
-   ├── remapping.rs, remapping/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}
-   ├── rooting.rs, rooting/{interface.rs, service.rs, service_test.rs}
-   ├── validation.rs, validation/{interface.rs, service.rs, service_test.rs, types.rs, errors.rs}
-   ├── operation_shapes.rs, operation_shapes/{interface.rs, service.rs, constants.rs}
-   ├── program_text.rs, program_text/{interface.rs, service.rs}
-   ├── program_line.rs, program_line/{interface.rs, service.rs}
-   ├── conditions.rs, conditions/{interface.rs, service.rs}
-   ├── program.rs, program/types.rs                 re-exported flat
-   ├── query_syntax.rs, query_syntax/types.rs       re-exported flat
-   └── query_tokens.rs, query_tokens/{types.rs, constants.rs}   re-exported flat
-   tests/bdd.rs (declares `#[path = "check/acceptance.rs"] mod check;`), tests/check/{acceptance.rs, acceptance.feature},
-   tests/points.rs; benches/performance.rs; README.md; LICENSE
+   idiomatic-sh-ryo-ryoql/
+   ├── Cargo.toml                        # the manifest of step 1: exact dependencies, only the test-only `fixtures` feature
+   ├── README.md                         # what ryoql owns: the syntax, the parse and the front checks
+   ├── LICENSE                           # the crate's licence, as main's
+   ├── benches/                          # benchmarks only; never built into the product
+   │   └── performance.rs                # divan bench of `parse`, `check`, `syntax` at N and 4N (harness = false)
+   ├── tests/                            # the crate's integration tests
+   │   ├── bdd.rs                        # runs the features; declares `#[path = "check/acceptance.rs"] mod check;`
+   │   ├── check/                        # the check features, run by tests/bdd.rs
+   │   │   ├── acceptance.rs             # the steps of the two typecheck scenarios, restated against `Check`
+   │   │   └── acceptance.feature        # the two typecheck scenarios
+   │   └── points.rs                     # `ryoql_enters_every_point` over `RecordingInstruments`
+   └── src/                              # the crate's code, laid out by concept
+       ├── lib.rs                        # the three concept mod lines and the flat `pub use` of every listed item
+       ├── cases.rs                      # the case-table runner (cfg test), shared by the crate's row tables
+       ├── syntax.rs                     # mod lines of the syntax concept
+       ├── syntax/                       # RyoQL text to a written program: the port and its adapter
+       │   ├── interface.rs              # `Syntax`, the port ParseService and CheckService need
+       │   ├── service.rs                # `SyntaxService<E>`, `SyntaxEnv`, impl Syntax; `OrderBound` (private)
+       │   ├── service_test.rs           # the winnow adapter's tests, carried
+       │   ├── fixtures.rs               # the fixture `Syntax` (fixtures feature), a second implementer
+       │   ├── fixtures/contract.rs      # the `Syntax` contract cases every implementer runs
+       │   ├── constants.rs              # the GRAMMAR rows, crate-private, for grammar-lists-every-parser
+       │   ├── types.rs                  # the written program's shared types (QuerySpan, ByteOffset, QueryText, QueryView,
+       │   │                             # QueryOrigin, QueryTraceSite, Attribution, CatalogContent, DeclaredType,
+       │   │                             # ParameterType, ...); private CatalogSource, BareWord, QuerySpelling
+       │   ├── errors.rs                 # `SyntaxError`
+       │   ├── ryo_ql_query.rs           # mod lines of the value
+       │   ├── ryo_ql_query/{value.rs, value_test.rs, errors.rs}   # `RyoQlQuery`, its tests, `QueryBundleError`
+       │   ├── query_module_catalog.rs   # mod lines of the value
+       │   ├── query_module_catalog/{value.rs, value_test.rs}       # `QueryModuleCatalog` and its tests
+       │   ├── query_module_source.rs    # mod lines of the value
+       │   ├── query_module_source/{value.rs, value_test.rs}        # `QueryModuleSource` and its tests
+       │   ├── query_source_id.rs        # mod lines of the value
+       │   ├── query_source_id/{value.rs, value_test.rs}            # `QuerySourceId` and its tests
+       │   ├── query_trace.rs            # mod lines of the value
+       │   └── query_trace/{value.rs, value_test.rs}                # `QueryTrace` and its tests
+       ├── parse.rs                      # mod lines of the parse concept
+       ├── parse/                        # the lint path's front end
+       │   ├── interface.rs              # `Parse`
+       │   ├── service.rs                # `ParseService<S, I>`, impl<S: Syntax, I: Instruments> Parse
+       │   ├── service_test.rs           # `parse_rules_and_modules`, `parse_through_fixture`
+       │   ├── types.rs                  # RuleProgram, RuleText, UnreadFragment (+ Display), UnreadQuery, RyoqlPoint
+       │   │                             # (+ From for PointName)
+       │   ├── fixtures.rs               # the fixture `Parse` (fixtures feature)
+       │   ├── fixtures/contract.rs      # the `Parse` contract cases, with their planted bugs
+       │   ├── parsed_modules.rs         # mod lines of the value
+       │   ├── parsed_modules/{value.rs, value_test.rs}             # `ParsedModules` and its tests
+       │   ├── shared_program.rs         # mod lines of the value
+       │   └── shared_program/{value.rs, value_test.rs}             # `SharedProgram` and its tests
+       ├── check.rs                      # mod lines of the check concept
+       ├── check/                        # the front checks validate and `query run` call
+       │   ├── interface.rs              # `Check`
+       │   ├── service.rs                # `CheckService<E>`, `CheckEnv`, impl Check (calls the eight front concepts below)
+       │   ├── service_test.rs           # the restated refusal rows, `check_through_fixtures`
+       │   ├── fixtures.rs               # the fixture `Check` (fixtures feature)
+       │   ├── fixtures/contract.rs      # the `Check` contract cases
+       │   ├── types.rs                  # QueryRequest, CheckedQuery, BoundObservationInput, ObservationBindingName,
+       │   │                             # ObservationColumn, ObservationName, PlanParameter, RefusedKind, RefusalMessage,
+       │   │                             # RefusedQuery (+ From<CheckError>)
+       │   └── errors.rs                 # `CheckError`
+       │                                 # the crate-private sibling concepts below: interface.rs one `pub(crate)` trait whose
+       │                                 # methods are the tip module's `pub(crate)` entry functions; service.rs its
+       │                                 # `<Dir>Service` with the module's code moved verbatim
+       ├── binding.rs, binding/{interface.rs, service.rs, service_test.rs, types.rs}                   # names and links
+       ├── checking.rs, checking/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}   # the front checks
+       ├── expanding.rs, expanding/{interface.rs, service.rs, service_test.rs, constants.rs}           # import expansion
+       ├── linking.rs, linking/{interface.rs, service.rs, service_test.rs, errors.rs}                  # module linking
+       ├── observation_inputs.rs, observation_inputs/{interface.rs, service.rs, service_test.rs, errors.rs}  # observe inputs
+       ├── remapping.rs, remapping/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs} # name remapping
+       ├── rooting.rs, rooting/{interface.rs, service.rs, service_test.rs}                             # the root's frame
+       ├── validation.rs, validation/{interface.rs, service.rs, service_test.rs, types.rs, errors.rs}  # declarations
+       ├── operation_shapes.rs, operation_shapes/{interface.rs, service.rs, constants.rs}              # what an operation looks like
+       ├── program_text.rs, program_text/{interface.rs, service.rs}      # the parser's first part (whole programs)
+       ├── program_line.rs, program_line/{interface.rs, service.rs}      # the parser's second part (lines and steps)
+       ├── conditions.rs, conditions/{interface.rs, service.rs}          # the parser's third part (conditions)
+       ├── program.rs, program/types.rs                                  # the written program vocabulary, re-exported flat
+       ├── query_syntax.rs, query_syntax/types.rs                        # the query syntax vocabulary, re-exported flat
+       └── query_tokens.rs, query_tokens/{types.rs, constants.rs}        # the token vocabulary, re-exported flat
    ```
 
    No file over the length rule; no catch-all names.

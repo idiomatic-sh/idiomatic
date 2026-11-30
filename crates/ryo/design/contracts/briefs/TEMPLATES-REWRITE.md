@@ -109,3 +109,9 @@ Owner, 30 Nov: "there's a clippy rule that forces docstring ... i want that w ou
 atribute, whatever. they all need a comment what and why". So: every declaration, field and variant in every snippet gets a
 `///` line saying WHAT it is or does and WHY it exists. Vale enforces declarations (`Ryo.AnnotatedCode`) and fields and
 variants (`Ryo.AnnotatedMembers`).
+
+## FILE TREES (owner, 30 Nov: "likewise when we have a tree print in `tree` format")
+Every file or folder list in a code block is written as `tree` prints it (├── / └── / │, a fenced ```text block), and every
+entry, files and folders, carries a `# what and why` comment after it. See templates/brief.md step 1. Vale enforces both
+(`Ryo.TreeFormat` fails a flat path list, `Ryo.AnnotatedTree` fails an entry with no comment). check-files.py already
+reads the tree form in sheet section 5t.

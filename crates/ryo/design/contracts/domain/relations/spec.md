@@ -61,113 +61,200 @@ concept, `form/`, holds the form, key and extent code so no file passes 400 line
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
-// ryo_relations::catalog::interface: what a query and a plan read of each relation (19 methods)
+// ryo_relations::catalog::interface
+/// What a query and a plan read of each relation: names, columns, kinds, form, scope and keys. Every call is total
+/// and answers from compile-time data on the unit service `CatalogService`; read once per relation per load or binding.
 pub trait Catalog {
+    /// Every relation of the catalog, in declaration order (78).
     fn all(&self) -> &'static [Relation];
+    /// The relation's name as rule text writes it.
     fn name(&self, r: Relation) -> NameRef<'static>;
-    fn relation_named(&self, text: NameRef<'_>) -> RelationLookup;          // Found(Relation) | NotARelation
+    /// The relation `text` names, or `NotARelation` when no relation has that name.
+    fn relation_named(&self, text: NameRef<'_>) -> RelationLookup;
+    /// The relation a column belongs to.
     fn relation_of(&self, c: Column) -> Relation;
+    /// The relation's number, its index in `all()`.
     fn number_of(&self, r: Relation) -> ryo_table::Count;
-    fn columns(&self, r: Relation) -> &'static [Column];                    // a static slice: no allocation
+    /// The relation's columns in row order; a static slice, so no allocation per call.
+    fn columns(&self, r: Relation) -> &'static [Column];
+    /// The column's name as rule text writes it.
     fn column_name(&self, c: Column) -> NameRef<'static>;
-    fn column_named(&self, r: Relation, text: NameRef<'_>) -> ColumnLookup; // Found(Column) | NotAColumn
+    /// The column of `r` that `text` names, or `NotAColumn`.
+    fn column_named(&self, r: Relation, text: NameRef<'_>) -> ColumnLookup;
+    /// The cell kind a column holds.
     fn kind(&self, c: Column) -> ryo_table::CellKind;
+    /// The cell kinds of the relation's columns, in row order.
     fn kinds(&self, r: Relation) -> &'static [ryo_table::CellKind];
-    fn kind_column(&self, r: Relation) -> KindColumn;                       // Kinded(Column) | Unkinded
+    /// The column saying what kind of thing a row is, or `Unkinded`.
+    fn kind_column(&self, r: Relation) -> KindColumn;
+    /// How the relation's rows come about: read from the tree with its extent, or filled with its key and size.
     fn fact_form(&self, r: Relation) -> FactForm;
+    /// Whether the relation's rows are per file or need the whole project.
     fn scope_of(&self, r: Relation) -> RowScope;
+    /// The columns a fill by key is promised on (the item's `KEYS`).
     fn key_columns(&self, r: Relation) -> &'static [Column];
-    fn is_key(&self, c: Column) -> ColumnKeyness;                           // derived from the form, never from KEYS
+    /// Whether no two rows share the column; derived from the item's form, never from `KEYS`.
+    fn is_key(&self, c: Column) -> ColumnKeyness;
+    /// The extent a node table covers once the language's macro expansions are counted or not.
     fn effective_extent(&self, e: NodeExtent, x: Expansions) -> NodeExtent;
+    /// Whether the relation's rows cover the file's own tree (effective extent `Own`).
     fn covers_own_tree_for(&self, r: Relation, x: Expansions) -> TreeCoverage;
+    /// What the engine reads from the tree itself for this relation, so no caller matches a relation's name.
     fn tree_reading(&self, r: Relation) -> TreeReading;
+    /// The table cell kind a host-declared column of kind `k` is stored as.
     fn host_cell_kind(&self, k: HostKind) -> ryo_table::CellKind;
 }
-// macro ryo_relations::each_relation! (#[macro_export], defined in catalog/service.rs)
+// macro ryo_relations::each_relation! (#[macro_export], defined in catalog/service.rs): expands once per relation
 
-// ryo_relations::description::interface: what is said of a relation (9 methods)
+// ryo_relations::description::interface
+/// What is said of a relation beyond its shape: class, folder, provenance, promise, notes and vocabularies. Read by
+/// screen (`class_of`), project (`needs_notes`), the language and programs (the promise), per request or at link.
 pub trait Description {
+    /// The relation's class (code, document, manifest, ..), which screen groups by.
     fn class_of(&self, r: Relation) -> Class;
+    /// The folder the relation's item lives in.
     fn folder_of(&self, r: Relation) -> Folder;
+    /// Where the relation's rows come from: the engine, manifests or trees.
     fn provenance_of(&self, r: Relation) -> Provenance;
-    fn promise_of(&self, r: Relation) -> RelationPromise;                   // Baseline | Optional(OptionalCapability)
-    fn capability_relation(&self, c: OptionalCapability) -> Relation;      // restored from main
-    fn is_declaring(&self, r: Relation) -> RelationDeclaring;              // restored from main
+    /// Whether every language must fill the relation (`Baseline`) or only one that claims its capability.
+    fn promise_of(&self, r: Relation) -> RelationPromise;
+    /// The relation an optional capability stands for; the inverse of `promise_of` over the optional set.
+    fn capability_relation(&self, c: OptionalCapability) -> Relation;
+    /// Whether the relation's rows declare something (`Declares`) or not (`Silent`).
+    fn is_declaring(&self, r: Relation) -> RelationDeclaring;
+    /// Whether filling the relation needs the reader's notes.
     fn needs_notes(&self, r: Relation) -> RelationNotes;
-    fn vocabulary_of(&self, c: Column) -> Vocabulary;                       // Open | Closed(WordBlock)
+    /// Whether the column's symbols are open names or words of a closed block.
+    fn vocabulary_of(&self, c: Column) -> Vocabulary;
+    /// The word a cell kind is reported by.
     fn kind_name(&self, k: ryo_table::CellKind) -> NameRef<'static>;
 }
 
-// ryo_relations::terms::interface: what a Symbol cell stands for (8 methods)
+// ryo_relations::terms::interface
+/// What a `Symbol` cell stands for and how a language writes the closed words. Per cell, so every call is two
+/// subtractions and a `match` that inline.
 pub trait Terms {
-    fn symbol_meaning(&self, s: Symbol) -> SymbolMeaning;                   // Name | Word(text) | Unknown(reason) | Unassigned
-    fn is_term(&self, s: Symbol) -> Wordness;                               // Term | Name
+    /// The meaning of one symbol: a name the file wrote, a word with its text, an unknown with its reason, or unassigned.
+    fn symbol_meaning(&self, s: Symbol) -> SymbolMeaning;
+    /// Whether the symbol is a closed word (`Term`) or a name.
+    fn is_term(&self, s: Symbol) -> Wordness;
+    /// The symbol a language writes for a closed word.
     fn term_symbol<T: Term>(&self, term: T) -> Symbol;
+    /// The symbol a language writes when it cannot resolve a value, carrying why.
     fn unknown_symbol(&self, reason: UnknownReason) -> Symbol;
+    /// Every declared word with its symbol and text; walked once per run by the caller that holds the instruments.
     fn declared_terms(&self) -> impl Iterator<Item = DeclaredTerm>;
+    /// The texts of one word block, in order; once per word block.
     fn words_of(&self, block: WordBlock) -> Vec<ryo_table::NameText<'static>>;
+    /// The name of the block's owner, as reports write it.
     fn owner_of(&self, block: WordBlock) -> ryo_table::NameText<'static>;
+    /// The name of an absence cause, as reports write it.
     fn reason_name(&self, cause: AbsenceCause) -> ryo_table::NameText<'static>;
 }
 
-// ryo_relations::cells::interface: a typed cell as a table word, and node ids (7 methods)
+// ryo_relations::cells::interface
+/// A typed cell as a table word and back, and node ids. Per cell, inlined: a shift or a `match` per call.
 pub trait Cells {
+    /// The table word that stores a typed cell.
     fn to_bits(&self, v: Value) -> ryo_table::CellWord;
+    /// The typed cell a word of kind `k` stores; the inverse of `to_bits`.
     fn from_bits(&self, k: ryo_table::CellKind, w: ryo_table::CellWord) -> Value;
+    /// The node id of the node at `at` in file `f` (file and position, 32/32).
     fn node_id(&self, f: FileId, at: ryo_table::Position) -> NodeId;
+    /// The file half of a node id.
     fn node_file(&self, n: NodeId) -> FileId;
+    /// The position half of a node id.
     fn node_position(&self, n: NodeId) -> ryo_table::Position;
+    /// The node id a diagnostic of file `f` gets, numbered from `DIAGNOSTIC_BASE` by its ordinal.
     fn diagnostic_id(&self, f: FileId, o: ryo_tree::ChildOrdinal) -> NodeId;
-    fn location(&self, s: ryo_table::ByteSpan) -> Locatedness;             // Located | Absent
+    /// Whether a span points at real text (`Located`) or is `NO_SPAN` (`Absent`).
+    fn location(&self, s: ryo_table::ByteSpan) -> Locatedness;
 }
 ```
 
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-// ryo_relations::catalog::collections::relations::interface: one sealed item per relation;
-// a language is generic over it, never dyn
+// ryo_relations::catalog::collections::relations::interface
+/// One relation's declaration, implemented only by this crate's items (sealed); a language is generic over it, never
+/// `dyn`, so writing a row is monomorphic.
 pub trait RelationsItem: sealed::Sealed + 'static {
+    /// The relation's row struct, one pub field per column.
     type Row;
+    /// The relation's column enum, one unit variant per column.
     type Column: Copy;
+    /// A row's cells as table words (`[CellWord; N]` on the stack).
     type Words: AsRef<[ryo_table::tables::types::CellWord]>;
+    /// The relation's class.
     const CLASS: Class;
+    /// Per file or per project.
     const SCOPE: RowScope;
+    /// Whether filling needs the reader's notes.
     const NOTES: RelationNotes;
-    const FORM: FactForm;                                   // carries the extent or the size
-    const KEYS: &'static [Column];                          // promised a fill by key
+    /// How rows come about; carries the extent or the size.
+    const FORM: FactForm;
+    /// The columns a fill by key is promised on (not uniqueness).
+    const KEYS: &'static [Column];
+    /// Which columns map to which tree node column, for node tables.
     const NODE_COLUMNS: &'static [TreeColumn<Self::Column>];
-    fn words(row: Self::Row) -> Self::Words;                // once per row a language writes
+    /// A row's cells as words; called once per row a language writes.
+    fn words(row: Self::Row) -> Self::Words;
+    /// The relation this item declares.
     fn relation() -> Relation;
+    /// The item's columns in row order, a static slice.
     fn columns() -> &'static [Self::Column];
+    /// The cell kinds in row order.
     fn kinds() -> &'static [ryo_table::tables::types::CellKind];
+    /// The cell kind of one column.
     fn kind(column: Self::Column) -> ryo_table::tables::types::CellKind;
 }
-pub struct TreeColumn<C> { pub column: C, pub node: ryo_tree::NodeColumn }
+/// One entry of `NODE_COLUMNS`: a relation column and the tree node column it is read from.
+pub struct TreeColumn<C> {
+    /// The relation's column.
+    pub column: C,
+    /// The tree's node column it reads.
+    pub node: ryo_tree::NodeColumn,
+}
 
-// ryo_relations::terms::interface: the handle the closed word sets implement
+// ryo_relations::terms::interface
+/// The handle of `Terms`: each closed word set implements it, so `term_symbol` takes any of them.
 pub trait Term: Copy { /* .. */ }
 
-// ryo_relations::row_writer::interface: the contract a language's filler writes to;
-// outbound/language implements it, so this crate has no service for it
+// ryo_relations::row_writer::interface
+/// The typed row sink for one row type; outbound/language's filler writer implements it, so this crate has no
+/// service for it.
 pub trait Rows<Row> {
+    /// Writes one row; called once per row a language fills.
     fn write(&mut self, row: Row);
+    /// Reports that the file's rows are partial, with what is missing.
     fn partial(&mut self, report: ReportText<'_>, missing: Missing);
+    /// Reports that the rows of file `file` are partial, with what is missing.
     fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing);
 }
+/// The contract a language's filler writes to: `Rows<Row>` for every row type of the catalog, one bound for all.
 pub trait RowWriter: /* Rows<Row> for every row type of the catalog */ {}
-pub enum Missing { Any, Kind(RowKind) }
+/// What a partial report says is missing.
+pub enum Missing {
+    /// Any row of the relation may be missing.
+    Any,
+    /// Rows of this kind may be missing.
+    Kind(RowKind),
+}
+/// A kind of row, as a partial report names it.
 pub struct RowKind(pub &'static str);
 ```
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
-// each a field-less unit struct, Clone + Copy + Default, built by Default or by name
-pub struct CatalogService;      impl Catalog for CatalogService { /* .. */ }
-pub struct DescriptionService;  impl Description for DescriptionService { /* .. */ }
-pub struct TermsService;        impl Terms for TermsService { /* .. */ }
-pub struct CellsService;        impl Cells for CellsService { /* .. */ }
+/// Answers `Catalog`; field-less, Clone + Copy + Default, built by `Default` at the edge.
+pub struct CatalogService;
+/// Answers `Description`; field-less, Clone + Copy + Default.
+pub struct DescriptionService;
+/// Answers `Terms`; field-less, Clone + Copy + Default.
+pub struct TermsService;
+/// Answers `Cells`; field-less, Clone + Copy + Default.
+pub struct CellsService;
 ```
 
 `CatalogService` answers `fact_form`, `scope_of`, `key_columns`, `is_key`, `effective_extent`, `covers_own_tree_for` and
@@ -190,56 +277,266 @@ SDK's `ryo::languages` re-exports follow.
 
 ```rust
 // catalog/types.rs
-pub enum Relation { /* 78 variants, one per item */ }   // Clone + Copy: a RelationOffer, a FilledRead or a fill call takes one out of WalkEngine::projections() -> &'static [Relation] and Screens::asked_first()
-pub enum Column { /* one variant per relation: <Relation>(<Relation>Column) */ }
-pub enum FactForm { NodeTable(NodeExtent), Filled { key: FilledKey, size: RelationSize } }
-pub enum FilledKey { Unique(Column), Many(Column), Whole }
-pub enum NodeExtent { Own, Embedded }
-pub enum RelationSize { PerElement, PerFile, PerPair }
-pub enum RowScope { File, Project }
-pub enum RelationNotes { Needed, Unneeded }
-pub enum ColumnKeyness { Key, Plain }
-pub enum TreeReading { Nodes, Edges, Places, TokenLinks, Filled }
-pub enum Expansions { Included, Excluded }
-pub enum TreeCoverage { OwnTree, NotOwnTree }
-pub enum RelationLookup { Found(Relation), NotARelation }
-pub enum ColumnLookup { Found(Column), NotAColumn }
-pub enum KindColumn { Kinded(Column), Unkinded }
-pub enum RelationPromise { Baseline, Optional(OptionalCapability) }
-pub enum OptionalCapability { /* 41 variants, one per relation declared optional */ }
-pub enum Class { Code, Document, Engine, Keyed, Lexical, Literal, Manifest, Structure }
-pub enum Provenance { Engine, Manifests, Trees }
-pub enum RelationDeclaring { Declares, Silent }
+/// One relation of the catalog (78 variants, one per item). Clone + Copy: a `RelationOffer`, a `FilledRead` or a fill
+/// call takes one out of `WalkEngine::projections() -> &'static [Relation]` and `Screens::asked_first()`.
+pub enum Relation { /* one variant per item */ }
+/// One column of one relation: `<Relation>(<Relation>Column)` per relation.
+pub enum Column { /* one variant per relation */ }
+/// How a relation's rows come about.
+pub enum FactForm {
+    /// Read in place from the tree, never filled; covers this extent.
+    NodeTable(NodeExtent),
+    /// Filled by a language at first read.
+    Filled {
+        /// Which column identifies a row.
+        key: FilledKey,
+        /// How many rows per element, file or pair.
+        size: RelationSize,
+    },
+}
+/// Which column identifies a filled relation's row.
+pub enum FilledKey {
+    /// One row per value of this column.
+    Unique(Column),
+    /// Many rows per value of this column.
+    Many(Column),
+    /// The whole row is the key.
+    Whole,
+}
+/// What a node table covers.
+pub enum NodeExtent {
+    /// The file's own tree.
+    Own,
+    /// The embedded segments too.
+    Embedded,
+}
+/// How many rows a filled relation has.
+pub enum RelationSize {
+    /// Rows for each element.
+    PerElement,
+    /// One row for a file.
+    PerFile,
+    /// A row for a pair.
+    PerPair,
+}
+/// Whether a relation's rows need the project.
+pub enum RowScope {
+    /// Rows come from one file.
+    File,
+    /// Rows need the whole project.
+    Project,
+}
+/// Whether filling needs the reader's notes.
+pub enum RelationNotes {
+    /// Notes are needed.
+    Needed,
+    /// Notes are not needed.
+    Unneeded,
+}
+/// Whether no two rows share a column.
+pub enum ColumnKeyness {
+    /// No two rows share it.
+    Key,
+    /// Rows may share it.
+    Plain,
+}
+/// What the engine reads from the tree for a relation.
+pub enum TreeReading {
+    /// The tree's nodes with their kinds (`syntax_tree`, `semantic_syntax`).
+    Nodes,
+    /// The tree's parent-child edges (`syntax_child`, `semantic_child`).
+    Edges,
+    /// Each element's place in the file (`source_location`).
+    Places,
+    /// Each token's link to its source token (`token_link`).
+    TokenLinks,
+    /// Not read from the tree: the language fills it.
+    Filled,
+}
+/// Whether the language's tree holds macro expansions (build 139's `includes_expansions: bool`).
+pub enum Expansions {
+    /// Expansions are in the tree, so an embedded extent counts.
+    Included,
+    /// No expansions.
+    Excluded,
+}
+/// Whether a relation's rows cover the file's own tree.
+pub enum TreeCoverage {
+    /// They do (effective extent `Own`).
+    OwnTree,
+    /// They do not.
+    NotOwnTree,
+}
+/// What `relation_named` answers.
+pub enum RelationLookup {
+    /// The named relation.
+    Found(Relation),
+    /// No relation has the name.
+    NotARelation,
+}
+/// What `column_named` answers.
+pub enum ColumnLookup {
+    /// The named column.
+    Found(Column),
+    /// The relation has no column of that name.
+    NotAColumn,
+}
+/// What `kind_column` answers.
+pub enum KindColumn {
+    /// The column saying what kind of thing a row is.
+    Kinded(Column),
+    /// The relation has no such column.
+    Unkinded,
+}
+/// What `promise_of` answers.
+pub enum RelationPromise {
+    /// Every language fills it.
+    Baseline,
+    /// Only a language claiming this capability fills it.
+    Optional(OptionalCapability),
+}
+/// One optional capability (41 variants, one per relation declared optional).
+pub enum OptionalCapability { /* one variant per optional relation */ }
+/// A relation's class (`Code`, `Document`, `Engine`, `Keyed`, `Lexical`, `Literal`, `Manifest`, `Structure`).
+pub enum Class { /* the eight classes */ }
+/// Where rows come from (`Engine`, `Manifests`, `Trees`).
+pub enum Provenance { /* the three sources */ }
+/// Whether rows declare something (`Declares`, `Silent`).
+pub enum RelationDeclaring { /* the two answers */ }
+/// The folder an item lives in.
 pub struct Folder(pub &'static str);
+/// A borrowed name as rule text writes it.
 pub struct NameRef<'a>(pub &'a str);
 
 // description/types.rs: the names a relation and its kinds are known by beyond the catalog
+/// The name of a relation Ryo owns or a host declares; one definition for values', the SDK's and plan's.
 pub struct RelationName(pub Box<str>);
+/// A language's name; here so plan (domain) can name it.
 pub struct LanguageName(pub Box<str>);
+/// One node kind a language declares.
 pub struct KindWord(pub Box<str>);
-pub struct KindVocabulary { pub language: LanguageName, pub kinds: Vec<KindWord>, pub fields: Vec<FieldWord>, pub fixed: Vec<FixedName> }
+/// One language's words, the item of `KindVocabularies`.
+pub struct KindVocabulary {
+    /// The language.
+    pub language: LanguageName,
+    /// Its node kinds.
+    pub kinds: Vec<KindWord>,
+    /// Its field words.
+    pub fields: Vec<FieldWord>,
+    /// Its fixed names.
+    pub fixed: Vec<FixedName>,
+}
+/// Every linked language's words, which validate checks a query's kinds against.
 pub struct KindVocabularies(pub Vec<KindVocabulary>);
-pub struct HostedRelation { pub name: HostRelationName, pub columns: Vec<HostedColumn> }   // Clone: the edges' refusal adapter lends them to validate (ValidateRequest.hosted: Vec<HostedRelation>)
-pub struct HostedColumn { pub name: HostColumnName, pub kind: HostKind }                  // Clone
-pub enum HostKind { File, Number, Text }
+/// A relation a host declares for one request. Clone: the edges' refusal adapter lends them to validate
+/// (`ValidateRequest.hosted: Vec<HostedRelation>`).
+pub struct HostedRelation {
+    /// Its name.
+    pub name: HostRelationName,
+    /// Its columns.
+    pub columns: Vec<HostedColumn>,
+}
+/// One column of a hosted relation. Clone.
+pub struct HostedColumn {
+    /// Its name.
+    pub name: HostColumnName,
+    /// Its kind; `host_cell_kind` gives the table kind.
+    pub kind: HostKind,
+}
+/// The kinds a host may declare.
+pub enum HostKind {
+    /// A file.
+    File,
+    /// A number.
+    Number,
+    /// A text.
+    Text,
+}
 
 // terms/types.rs
+/// One file's name number in a cell; below the closed words it is a name the file wrote.
 pub struct Symbol(pub u32);
+/// The symbol of no name; a constant, not a declaration of its own.
 pub const NO_SYMBOL: Symbol;
-pub enum SymbolMeaning { Name, Word(ryo_table::NameText<'static>), Unknown(UnknownReason), Unassigned }
+/// What `symbol_meaning` answers.
+pub enum SymbolMeaning {
+    /// A name a file wrote (below the words).
+    Name,
+    /// A word of a closed set, with its text.
+    Word(ryo_table::NameText<'static>),
+    /// The value a language writes when it cannot resolve one, with why.
+    Unknown(UnknownReason),
+    /// In the words' range but no declared word.
+    Unassigned,
+}
+/// Why a value could not be resolved.
 pub struct UnknownReason(pub u8);
-pub struct DeclaredTerm { pub symbol: Symbol, pub text: ryo_table::NameText<'static> }
-pub enum WordBlock { Declaration, Parameter, Value, Mapping, Dependency, Unknown, Origin }
+/// One item of `declared_terms`.
+pub struct DeclaredTerm {
+    /// The word's symbol.
+    pub symbol: Symbol,
+    /// The word's text.
+    pub text: ryo_table::NameText<'static>,
+}
+/// A block of closed words (`Declaration`, `Parameter`, `Value`, `Mapping`, `Dependency`, `Unknown`, `Origin`).
+pub enum WordBlock { /* the seven blocks */ }
 
 // cells/types.rs: the typed cells
-pub enum Value { Node(NodeId), Symbol(Symbol), Name(Name), File(FileId), Span(ryo_table::ByteSpan), Number(Integer), Flag(Flag) }
+/// One typed cell of a row, sixteen bytes.
+pub enum Value {
+    /// A tree node.
+    Node(NodeId),
+    /// One file's name number.
+    Symbol(Symbol),
+    /// A name that left its file.
+    Name(Name),
+    /// A file.
+    File(FileId),
+    /// A byte span.
+    Span(ryo_table::ByteSpan),
+    /// A number.
+    Number(Integer),
+    /// A flag.
+    Flag(Flag),
+}
+/// A file's number in the run.
 pub struct FileId(pub u32);
-pub struct NodeId(pub u64);                 // file and position, 32/32
+/// A node: its file and position, 32/32.
+pub struct NodeId(pub u64);
+/// A number cell.
 pub struct Integer(pub i64);
-pub enum Flag { Lowered, Raised }
-pub struct Name { pub hash: TextHash, pub place: PlaceNumber }   // a name that left its file
-pub struct NamePlace { pub origin: Origin, pub file: FileId, pub start: ryo_table::Offset, pub end: ryo_table::Offset }
-pub enum Origin { Source, Derived(WorkerNumber) }
+/// A flag cell.
+pub enum Flag {
+    /// Off.
+    Lowered,
+    /// On.
+    Raised,
+}
+/// A name that left its file: its text's hash and where its text is.
+pub struct Name {
+    /// The hash of its text.
+    pub hash: TextHash,
+    /// Where its text is (the place bit `CROSS_PLACE` set).
+    pub place: PlaceNumber,
+}
+/// Where a cross-file name's text is.
+pub struct NamePlace {
+    /// Read from source or derived by a worker.
+    pub origin: Origin,
+    /// The file.
+    pub file: FileId,
+    /// Start offset.
+    pub start: ryo_table::Offset,
+    /// End offset.
+    pub end: ryo_table::Offset,
+}
+/// Where a name came from.
+pub enum Origin {
+    /// Written in source.
+    Source,
+    /// Derived by this worker.
+    Derived(WorkerNumber),
+}
 ```
 
 Every `ryo_relations::Name` path a caller writes keeps working: `src/lib.rs` re-exports each listed item flat and each

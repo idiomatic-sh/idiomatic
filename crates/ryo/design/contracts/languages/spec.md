@@ -89,10 +89,8 @@ pub fn linked<I: ryo_language::Instruments>(instruments: I) -> ryo_language::Lan
 
 /// Python only: links Python parsing the version a caller picks (a benchmark sets its target version this way).
 /// Takes the parser settings and the kit; returns the same connection as linked, which is this with the defaults.
-pub fn linked_with_settings<I: ryo_language::Instruments>(
-    settings: ryo_python::settings::parser_settings::value::PythonParserSettings,
-    instruments: I,
-) -> ryo_language::LanguageConnection;
+pub fn linked_with_settings<I: ryo_language::Instruments>(settings: PythonParserSettings, instruments: I)
+    -> ryo_language::LanguageConnection;
 
 /// Test support behind the `fixtures` feature, the same in all nine.
 pub mod fixtures {

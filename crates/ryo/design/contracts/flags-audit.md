@@ -55,30 +55,46 @@ The SDK's constructors take the cache as an adapter (F4, F5); measurement and th
 `instrumented` (F1):
 
 ```rust
+/// Builds the product's linter: the cache is an injected kept-run adapter, measurement is `InstrumentsOff`, the session
+/// report is Off.
 pub fn ryo::linter::Linter::new<C: ryo_lint::KeptRunPort + 'static>(ryo::linter::Languages, ryo::linter::WorkerPool, C) -> Self;
+/// Builds a measured linter: the caller passes real instruments and a session-report adapter, never the default.
 pub fn ryo::linter::Linter::instrumented<C: ryo_lint::KeptRunPort + 'static, K: ryo_measure::instruments::interface::Instruments, R: ryo_lint::SessionReportPort + 'static>(ryo::linter::Languages, ryo::linter::WorkerPool, C, K, R) -> Self;
+/// No cache: every lookup misses with no key made and no read (F4's `off()`).
 pub fn ryo::linter::cache::off() -> impl ryo_lint::KeptRunPort;
+/// The findings-only cache under a directory, the build identity taken once here (F4's `cached(..)`).
 pub fn ryo::linter::cache::at(std::path::PathBuf) -> impl ryo_lint::KeptRunPort;
 ```
 
 Screen's two passes are two methods (F2):
 
 ```rust
+/// The first screen pass, before execute's fill: decides rules from the file's contents.
 fn ryo_screen::ScreenUseCase::contents<F>(&self, &Screens, &[RuleOrdinal], &F, &mut ScreenScratch, &mut [Verdict]);
+/// The second screen pass, after the fill: decides rules from the filled relations.
 fn ryo_screen::ScreenUseCase::checks<F>(&self, &Screens, &[RuleOrdinal], &F, &mut ScreenScratch, &mut [Verdict]);
 ```
 
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-pub trait ryo_lint::outbound::session_report::interface::SessionReportPort: Send + Sync {   // F1, F3
+/// Reports each lint call's tally (F1, F3): replaces the `bench-hooks` feature, `print_measurement` and the `MEASURED`
+/// static with an adapter chosen at the edge.
+pub trait ryo_lint::outbound::session_report::interface::SessionReportPort: Send + Sync {
+    /// Called once at the end of every `lint` call in every build; the Off adapter does nothing.
     fn round(&self, tally: &ryo_lint::RoundTally);
 }
-pub trait ryo_lint::outbound::kept_run::interface::KeptRunPort: Send + Sync {               // F4
+/// Lint's keyed replay of an unchanged scope (F4): replaces `CachePort::keeps` and its branch with an Off or a Cached
+/// adapter, called unconditionally.
+pub trait ryo_lint::outbound::kept_run::interface::KeptRunPort: Send + Sync {
+    /// Looks the scope up: makes its key, reads the snapshot once per call; Off answers `Missing` with no read.
     fn lookup(&self, inputs: &ryo_lint::ScopeInputs<'_>) -> ryo_cache::ScopeLookup<'_>;
+    /// Keeps this call's round for the next run; Off does nothing.
     fn keep(&self, round: ryo_lint::KeptRound);
 }
-pub trait ryo_cross_file::domain::budget::interface::RuleBudget: Send + Sync {              // F6
+/// The cross-file rule budget (F6): behaviour injected through `CrossFileEnv`, not a closure in request data.
+pub trait ryo_cross_file::domain::budget::interface::RuleBudget: Send + Sync {
+    /// Says whether one more rule fits; Unbounded always answers `Fits`, ResidentMemory checks resident bytes.
     fn check(&self, rule: ryo_operators::RuleOrdinal) -> ryo_cross_file::BudgetCheck;
 }
 ```
@@ -96,10 +112,10 @@ pub trait ryo_cross_file::domain::budget::interface::RuleBudget: Send + Sync {  
 ### 5.4 Key types
 
 `RoundTally` (lint `types.rs`) holds every CHECK_SESSION key lint already computes: calls, requests, failed_calls,
-programs, bindings, sources, reads, parses, distinct_pairs, skipped, evaluated, productive, empty, refused, the phase
-seconds from the summed `ScanCounters.clocks`, admission, bound_proofs, literal_positions, certified_pairs,
-requirement_programs, requirement_bindings, visit_projects, the UNANSWERED reasons, reused_binding_entries, round sizes,
-`step_runs` and `nodes_made`.
+programs, bindings, sources, reads, parses, distinct_pairs, skipped, evaluated, productive, empty, refused, the
+phase-clock keys (zero unless the run-counters adapter is passed; mechanisms.md M18), admission, bound_proofs,
+literal_positions, certified_pairs, requirement_programs, requirement_bindings, visit_projects, the UNANSWERED
+reasons, reused_binding_entries, round sizes, `step_runs` and `nodes_made`.
 
 ## 6. Requirements
 
@@ -186,9 +202,9 @@ Design:
   `fn round(&self, &ryo_lint::RoundTally)`, called once at the end of every `lint` call in every build.
   `RoundTally` (lint `types.rs`) holds every CHECK_SESSION key lint already computes (calls, requests, failed_calls,
   programs, bindings, sources, reads, parses, distinct_pairs, skipped, evaluated, productive, empty, refused, the
-  phase seconds from the summed `ScanCounters.clocks`, admission, bound_proofs, literal_positions, certified_pairs,
-  requirement_programs, requirement_bindings, visit_projects, the UNANSWERED reasons, reused_binding_entries, round
-  sizes).
+  phase-clock keys (zero unless the run-counters adapter is passed; mechanisms.md M18), admission, bound_proofs,
+  literal_positions, certified_pairs, requirement_programs, requirement_bindings, visit_projects, the UNANSWERED
+  reasons, reused_binding_entries, round sizes).
 - Adapters (lint `outbound/session_report/adapters/`): `SessionReportOffAdapter` (factory `off()`, every method empty;
   the product, `query::run`, Tastemaker) and `CheckSessionLineAdapter` (factory `check_session_line()`; sums rounds
   and writes build 139's `UNANSWERED`, `ADMISSION_EPOCH`, `TM_ROUND_COUNTS`, `CHECK_SESSION live` lines, same keys and

@@ -51,16 +51,24 @@ its wiring ("the edge owned by the sdk composes"), and every name a user writes 
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
-// ryo::linter: the linter, two calls (owner: "i want to extrmeleyu limit the methodd we can call on it")
 impl Linter {
+    /// Builds and wires every part of the linter once: rules, screens, scan, cross-file, corpus, kept run, pool and
+    /// stores. Takes the linked languages, the pool and the kept-run adapter (`cache::off()` or `cache::at(path)`);
+    /// measures nothing (`InstrumentsOff`, `report::off()`). Called once per process.
     pub fn new<C: ryo_lint::KeptRunPort + 'static>(languages: Languages, pool: WorkerPool, kept: C) -> Self;
-    pub fn instrumented<C: ryo_lint::KeptRunPort + 'static, K: Instruments, R: ryo_lint::SessionReportPort + 'static>(
-        languages: Languages, pool: WorkerPool, kept: C, kit: K, report: R) -> Self;
+    /// As `new`, with the caller's measuring kit and session report: the opt-in for the metered images and for a
+    /// user who depends on `ryo_profile`. Called once per process.
+    pub fn instrumented<C: ryo_lint::KeptRunPort + 'static, K: Instruments, R: ryo_lint::SessionReportPort + 'static>(languages: Languages, pool: WorkerPool, kept: C, kit: K, report: R) -> Self;
+    /// Lints every request of one round; answers one report or one refusal per request, in request order.
+    /// One call into the lint use case; everything the kept run keeps is on disk when it returns.
     pub fn lint(&self, requests: Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>;
 }
-// ryo::query: each composed once per call
+/// Runs one query over a project and answers the finished table, held to `memory`; composes the lint parts once
+/// for this call. Fails with `RunError` when the query, a port or the budget refuses. Called once per `query run`.
 pub fn run(languages: Languages, pool: &WorkerPool, memory: MemoryBudget, request: RunRequest)
     -> Result<RunReport, RunError>;
+/// Validates one query: what it reads and uses, or why and where it is refused (the validate crate's types,
+/// re-exported). Composes validate once for this call.
 pub fn validate(languages: &Languages, request: ValidateRequest) -> Result<ValidateReport, ValidateError>;
 ```
 
@@ -75,37 +83,82 @@ pub fn validate(languages: &Languages, request: ValidateRequest) -> Result<Valid
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
-// The caller's choices: the only factories here, each answering a lower crate's port.
+/// The kept-run adapter that keeps nothing: no key made, no read. Passed to `Linter::new`; `query::run` uses it.
 pub fn cache::off() -> impl ryo_lint::KeptRunPort;
+/// The kept-run adapter over a cache directory: lint's `kept_run::factory::cached` over the cache's `file`,
+/// the build identity made once. Passed to `Linter::new`.
 pub fn cache::at(directory: std::path::PathBuf) -> impl ryo_lint::KeptRunPort;
+/// The session report that writes nothing; what `Linter::new` passes.
 pub fn report::off() -> impl ryo_lint::SessionReportPort;
+/// The session report that writes build 139's `CHECK_SESSION live` lines; the lint images pass it to
+/// `instrumented` and call its `write`.
 pub fn report::check_session_line() -> ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter;
-impl From<Workers> for WorkerPool;                       // start our own pool of this size
+/// Starts our own pool of the asked size, capped by the machine's count as build 139's `build_pool` does.
+impl From<Workers> for WorkerPool;
 impl WorkerPool {
-    pub fn over(scheduler: Arc<dyn ryo_scheduler::SchedulerPort>, workers: ryo_scheduler::WorkerCount) -> Self; // the caller's pool
+    /// Holds a pool the caller built (Tastemaker builds `rayon_over(pool)`); builds nothing.
+    pub fn over(scheduler: Arc<dyn ryo_scheduler::SchedulerPort>, workers: ryo_scheduler::WorkerCount) -> Self;
 }
 ```
 
 ### 5.4 Key types
 
 ```rust
-pub struct Linter;                                       // opaque; Send + Sync; Debug hand-written
-pub struct WorkerPool;                                   // opaque: a scheduler and its worker count
+/// The composed linter; holds one `Box<dyn LintUseCase>`. `Send + Sync`; `Debug` written by hand.
+pub struct Linter;
+/// A scheduler and its worker count, opaque; the caller's choice, never a crate below's.
+pub struct WorkerPool;
+/// How many workers to start.
 pub struct Workers(pub core::num::NonZeroUsize);
+/// Why `query::run` failed; the seven cases build 139 constructs.
 #[non_exhaustive]
 pub enum RunError {
-    Evaluate { reason: Message },
-    Io { what: Port, reason: ReadFailure },
-    Language { reason: Message },
-    MemoryBudgetExceeded { used: MemoryBytes, budget: MemoryBytes, plans: Vec<RuleId> },
-    PathNotText { path: std::path::PathBuf },
-    Query { reason: Message },
-    TooLarge { size: FileSize, budget: FileSize },
+    /// The run failed while evaluating the query.
+    Evaluate {
+        /// What went wrong.
+        reason: Message,
+    },
+    /// A port failed to read; the port is named, not read as the corpus's.
+    Io {
+        /// The port that failed.
+        what: Port,
+        /// The failure it reported.
+        reason: ReadFailure,
+    },
+    /// A language refused the files.
+    Language {
+        /// What went wrong.
+        reason: Message,
+    },
+    /// The run used more memory than the budget.
+    MemoryBudgetExceeded {
+        /// The bytes in use.
+        used: MemoryBytes,
+        /// The budget.
+        budget: MemoryBytes,
+        /// The rules that were running.
+        plans: Vec<RuleId>,
+    },
+    /// The path named is not a text file.
+    PathNotText {
+        /// The path asked.
+        path: std::path::PathBuf,
+    },
+    /// The query was refused.
+    Query {
+        /// Why.
+        reason: Message,
+    },
+    /// A file is larger than the budget allows.
+    TooLarge {
+        /// The file's size.
+        size: FileSize,
+        /// The largest size read.
+        budget: FileSize,
+    },
 }
-// Re-exported from their owners (94 lines), for example:
+/// Every other name a user writes is re-exported from its one owner (94 lines), for example lint's request.
 pub use ryo::linter::LintRequest = ryo_lint::LintRequest;
-pub use ryo::query::ValidateError = ryo_validate::ValidateError;
-pub use ryo::linter::Languages = ryo_language::Languages;
 ```
 
 ## 6. Requirements

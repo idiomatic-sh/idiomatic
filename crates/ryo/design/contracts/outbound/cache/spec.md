@@ -60,70 +60,146 @@ None. The cache offers no use case; its one port, `CachePort`, is what lint hold
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-// ryo_cache::outbound::cache::interface::CachePort, declared here, used by lint directly.
+/// The store lint reads at the start of a lint call and writes at the end; declared here
+/// (`ryo_cache::outbound::cache::interface::CachePort`) so every store implements one interface.
 pub trait CachePort: Send + Sync {
-    /// Once per lint call: the whole store as a value. Nothing kept, another build's or a damaged store reads empty.
+    /// Answers the whole store as a value. Nothing kept, another build's or a damaged store reads empty; fails with
+    /// `Unreadable` only for a directory that exists and cannot be read. Called once per lint call.
     fn read(&self) -> Result<Kept, CacheError>;
-    /// Once per lint call, at the end: write it all, atomically, on disk before it returns; unchanged writes nothing.
+    /// Writes the whole store atomically, on disk before it returns; an unchanged store writes nothing. Fails with
+    /// `Unwritable`. Called once per lint call, at the end.
     fn keep(&self, kept: &Kept) -> Result<(), CacheError>;
 }
-impl<C: CachePort + ?Sized> CachePort for Box<C> { /* forwards both calls */ }
+/// Forwards both calls, so an edge that picks a store at run time passes one value.
+impl<C: CachePort + ?Sized> CachePort for Box<C> {}
 
+/// The whole store as one value: scopes under keys, most recent first, at most 8.
 impl Kept {
-    pub fn find(&self, key: &KeptKey) -> ScopeLookup<'_>;   // once per request: did the last run keep this scope?
-    pub fn put(&mut self, key: KeptKey, scope: KeptScope);  // once per request that ran: store it as the most recent
+    /// Answers whether the last run kept this request's scope. Never fails. Called once per request.
+    pub fn find(&self, key: &KeptKey) -> ScopeLookup<'_>;
+    /// Stores a request's scope as the most recent, dropping the least recent past the limit. Called once per request
+    /// that ran.
+    pub fn put(&mut self, key: KeptKey, scope: KeptScope);
 }
-pub enum ScopeLookup<'k> { Found(&'k KeptScope), Missing }
-pub struct KeptScope { pub whole: KeptRecord, pub files: BTreeMap<KeptKey, KeptRecord> }
+/// What `find` answers; an enum, never an `Option`.
+pub enum ScopeLookup<'k> {
+    /// The scope the last run kept under this key.
+    Found(&'k KeptScope),
+    /// Nothing kept under this key.
+    Missing,
+}
+/// What one request kept.
+pub struct KeptScope {
+    /// The record for the whole request (the cross-file rules' answers).
+    pub whole: KeptRecord,
+    /// One record per file, under the file's key.
+    pub files: BTreeMap<KeptKey, KeptRecord>,
+}
+/// A 16-byte key made by `KeyWriter`.
 pub struct KeptKey(pub [u8; 16]);
+/// Framed bytes; what they say is lint's.
 pub struct KeptRecord(pub Box<[u8]>);
 
-// The one way a key is made (once per request, once per file).
+/// The one way a key is made (blake3 over length-prefixed fields), so lint never hashes on its own.
 impl KeyWriter {
+    /// Starts an empty key.
     pub fn new() -> KeyWriter;
+    /// Adds one field, its length then its bytes, so field boundaries change the key.
     pub fn field(&mut self, bytes: KeyField<'_>);
+    /// Answers the first 16 bytes of the digest.
     pub fn key(self) -> KeptKey;
 }
-// The one way a record is written and read (per finding field).
+/// The one way a record is written, so the frame has one definition.
 impl RecordWriter {
+    /// Starts an empty record.
     pub fn new() -> RecordWriter;
+    /// Appends a number.
     pub fn number(&mut self, n: RecordNumber);
+    /// Appends a length-prefixed byte string.
     pub fn bytes(&mut self, b: RecordBytes<'_>);
+    /// Answers the finished record.
     pub fn record(self) -> KeptRecord;
 }
+/// The one way a record is read, field by field, in the order written.
 impl<'r> RecordReader<'r> {
+    /// Starts reading a record.
     pub fn new(record: &'r KeptRecord) -> RecordReader<'r>;
+    /// Reads the next number; fails with `RecordTruncated` past the end (lint then treats the scope as `Missing`).
     pub fn number(&mut self) -> Result<RecordNumber, RecordTruncated>;
+    /// Reads the next byte string in place; fails with `RecordTruncated` past the end.
     pub fn bytes(&mut self) -> Result<RecordBytes<'r>, RecordTruncated>;
 }
 
+/// Why the store could not be read or written.
 pub enum CacheError {
-    Unreadable { directory: CacheDirectory, reason: CacheFailure },
-    Unwritable { directory: CacheDirectory, reason: CacheFailure },
+    /// A directory that exists could not be read.
+    Unreadable {
+        /// The store's directory.
+        directory: CacheDirectory,
+        /// What failed.
+        reason: CacheFailure,
+    },
+    /// The store could not be written.
+    Unwritable {
+        /// The store's directory.
+        directory: CacheDirectory,
+        /// What failed.
+        reason: CacheFailure,
+    },
 }
 ```
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
-// ryo_cache::outbound::cache::factory; only an edge calls them, once.
+/// Builds the findings-file store at a location (`.ryo_cache/findings.bin`); only an edge calls it, once.
 pub fn file<I: Instruments>(at: CacheLocation, instruments: I) -> impl CachePort;
+/// Builds an in-process store, for tests and an edge that wants one.
 pub fn memory<I: Instruments>(instruments: I) -> impl CachePort;
+/// Builds the null store: reads empty, writes nothing.
 pub fn discard<I: Instruments>(instruments: I) -> impl CachePort;
-pub struct CacheLocation { pub directory: CacheDirectory, pub build: BuildIdentity }
+/// Where the file store lives and which build may read it.
+pub struct CacheLocation {
+    /// The store's directory.
+    pub directory: CacheDirectory,
+    /// The running build's identity; a store kept by another build reads empty.
+    pub build: BuildIdentity,
+}
 ```
 
 ### 5.4 Key types
 
 ```rust
+/// One key field's bytes.
 pub struct KeyField<'a>(pub &'a [u8]);
+/// One record field's bytes.
 pub struct RecordBytes<'a>(pub &'a [u8]);
+/// One record field's number.
 pub struct RecordNumber(pub u64);
+/// A record read past its end.
 pub struct RecordTruncated;
+/// The store's directory, named so no field is a bare string.
 pub struct CacheDirectory(pub Box<str>);
+/// The text of a cache failure.
 pub struct CacheFailure(pub Box<str>);
+/// The edge's identity of the running binary (its build id, else blake3 of the executable).
 pub struct BuildIdentity(pub Box<str>);
-pub enum CachePoint { Read, ReadIo, ReadDecode, Keep, KeepEncode, KeepIo }
+/// The crate's measuring points; each converts to its stable name (`cache.<name>`).
+pub enum CachePoint {
+    /// `cache.read`: one `read`.
+    Read,
+    /// `cache.read.io`: the file read.
+    ReadIo,
+    /// `cache.read.decode`: decoding the on-disk form.
+    ReadDecode,
+    /// `cache.keep`: one `keep`.
+    Keep,
+    /// `cache.keep.encode`: encoding the on-disk form.
+    KeepEncode,
+    /// `cache.keep.io`: the temp file, fsync and rename.
+    KeepIo,
+}
+/// Turns a point into the name the measuring adapter records.
 impl From<CachePoint> for PointName;
 ```
 

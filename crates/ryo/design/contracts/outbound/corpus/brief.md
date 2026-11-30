@@ -117,38 +117,52 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
    The tree:
 
    ```text
-   Cargo.toml
-   benches/performance.rs
-   benches/performance/corpus/bench.rs
-   tests/points.rs                                   corpus_enters_every_point, a_listed_inventory_enters_no_walk_point
-   tests/allocation.rs                               inventory_and_read_allocations_per_file_do_not_grow_with_n
-   src/lib.rs
-   src/cases.rs
-   src/outbound.rs
-   src/outbound/corpus.rs
-   src/outbound/corpus/interface.rs                  CorpusPort
-   src/outbound/corpus/types.rs                      CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, ExecutablePermission,
-                                                   + FileIdentity, DeviceNumber, InodeNumber, FileOrigin, FileSize, FileVersion, InputReadFailure,
-                                                   + Nanoseconds, PathStat, SkippedDirectories, Stamp, StampedEntry, CorpusPoint + From<CorpusPoint> for PointName
-   src/outbound/corpus/types/file_bytes.rs           + file_bytes/value.rs, file_bytes/value_test.rs (FileBytes)
-   src/outbound/corpus/errors.rs                     CorpusError
-   src/outbound/corpus/factory.rs                    ignore, memory
-   src/outbound/corpus/fixtures.rs                   pub mod contract; pub mod fake; #[cfg(test)] mod fake_test;
-   src/outbound/corpus/fixtures/contract.rs          check(&impl CorpusPort)
-   src/outbound/corpus/fixtures/fake.rs              CorpusFake
-   src/outbound/corpus/fixtures/fake_test.rs
-   src/outbound/corpus/adapters.rs
-   src/outbound/corpus/adapters/ignore.rs
-   src/outbound/corpus/adapters/ignore/adapter.rs    CorpusIgnoreAdapter (under 400 lines)
-   src/outbound/corpus/adapters/ignore/adapter_test.rs
-   src/outbound/corpus/adapters/ignore/constants.rs
-   src/outbound/corpus/adapters/ignore/types.rs      BytesRead, Stability, PlatformPath (private); impl From<&std::fs::Metadata> for Stamp;
-                                                     impl From<PlatformPath<'_>> for FilePath
-   src/outbound/corpus/adapters/ignore/fixtures.rs   + fixtures/** (inventory, listed, permissions, reading, walking)
-   src/outbound/corpus/adapters/memory.rs
-   src/outbound/corpus/adapters/memory/adapter.rs    CorpusMemoryAdapter
-   src/outbound/corpus/adapters/memory/adapter_test.rs
-   src/outbound/corpus/adapters/memory/constants.rs
+   idiomatic-sh-ryo-corpus/
+   ├── Cargo.toml                      # manifest: language, measure, ignore, thiserror; feature fixtures (test support)
+   ├── benches/                        # benchmarks only; never built into the product
+   │   ├── performance.rs              # the divan main with the corpus module
+   │   └── performance/                 # the bench modules
+   │       └── corpus/                  # the corpus workload
+   │           └── bench.rs            # inventory_and_read, stat, observe_entry, observed over Ignore and Memory, at N and 4N
+   ├── tests/                          # tests that need their own process
+   │   ├── points.rs                   # corpus_enters_every_point, a_listed_inventory_enters_no_walk_point
+   │   └── allocation.rs               # inventory_and_read_allocations_per_file_do_not_grow_with_n
+   └── src/                            # the crate's code: one outbound port
+       ├── lib.rs                      # `pub mod outbound; #[cfg(test)] mod cases;` and the flat re-export of api.txt's items
+       ├── cases.rs                    # the case-table harness, test only
+       ├── outbound.rs                 # module file: `pub mod corpus;`
+       └── outbound/                    # the adapters to outside libraries
+           ├── corpus.rs               # module file: interface, errors, factory, types public; adapters crate-private; fixtures gated
+           └── corpus/                 # the port: the files a request covers
+               ├── interface.rs        # CorpusPort, its five calls
+               ├── types.rs            # CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, ExecutablePermission, FileIdentity, DeviceNumber, InodeNumber, FileOrigin, FileSize, FileVersion, InputReadFailure, Nanoseconds, PathStat, SkippedDirectories, Stamp, StampedEntry, CorpusPoint and From<CorpusPoint> for PointName
+               ├── types/               # types with their own files
+               │   ├── file_bytes.rs   # module file for FileBytes
+               │   └── file_bytes/      # the shared-bytes value and its test
+               │       ├── value.rs    # FileBytes: shared bytes behind a private Arc<[u8]>
+               │       └── value_test.rs # file_bytes_clone_is_a_handle
+               ├── errors.rs           # CorpusError
+               ├── factory.rs          # ignore, memory: the two builders an edge calls
+               ├── fixtures.rs         # module file: `pub mod contract; pub mod fake; #[cfg(test)] mod fake_test;`
+               ├── fixtures/           # test support behind `fixtures`
+               │   ├── contract.rs     # check(&impl CorpusPort): the cases every implementation runs
+               │   ├── fake.rs         # CorpusFake: a fake corpus for tests here and in other crates
+               │   └── fake_test.rs    # the fake's tests, among them the only test of Unstable
+               ├── adapters.rs         # module file: `pub(super) mod ignore; pub(super) mod memory;`
+               └── adapters/            # one folder per adapter
+                   ├── ignore.rs       # module file of the disk adapter
+                   ├── ignore/         # the disk: a parallel ignore walk, one fstat per read
+                   │   ├── adapter.rs  # CorpusIgnoreAdapter (under 400 lines)
+                   │   ├── adapter_test.rs # its case rows and the disk-call tests
+                   │   ├── constants.rs # separator() and the adapter's constants
+                   │   ├── types.rs    # BytesRead, Stability, PlatformPath (private); From<&std::fs::Metadata> for Stamp; From<PlatformPath<'_>> for FilePath
+                   │   ├── fixtures.rs # module file of the adapter's fixtures
+                   │   └── fixtures/   # inventory, listed, permissions, reading, walking
+                   ├── memory.rs       # module file of the memory adapter
+                   └── memory/         # files given as text: no disk call
+                       ├── adapter.rs  # CorpusMemoryAdapter
+                       ├── adapter_test.rs # its 2 test functions over 11 rows
+                       └── constants.rs # the adapter's constants
    ```
 
    `lib.rs`: `pub mod outbound; #[cfg(test)] mod cases;` and the flat `pub use` of every type, error and value api.txt
