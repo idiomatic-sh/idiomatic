@@ -31,13 +31,13 @@ not counted).
   and python's `linked_with_settings` and `settings::{PythonTargetVersion, PythonParserSettings, new, target_version}`.
 
   ```text
-  /// Quoted from main as the evidence this section cites; not a contract line.
+  /// Links the language for an edge: the one constructor every edge calls, so it is the surface this crate keeps.
   pub fn linked() -> ryo::languages::Language {  @f4ae3bd802:crates/ryo/languages/go/src/lib.rs:25
-  /// Quoted from main as the evidence this section cites; not a contract line.
+  /// Links Python with a chosen target version; the Ruff benchmark needs it, so it stays on python's surface.
   pub fn linked_with_settings(settings: settings::PythonParserSettings) -> ryo::languages::Language {  @f4ae3bd802:crates/ryo/languages/python/src/lib.rs:34
-  /// Quoted from main as the evidence this section cites; not a contract line.
+  /// Names the Python version the parser reads; kept public because a benchmark picks it.
   pub enum PythonTargetVersion {  @f4ae3bd802:crates/ryo/languages/python/src/settings.rs:14
-  /// Quoted from main as the evidence this section cites; not a contract line.
+  /// Holds the parser's settings handed to linked_with_settings; its target version is the only field.
   pub struct PythonParserSettings {  @f4ae3bd802:crates/ryo/languages/python/src/settings.rs:85
   ```
 
@@ -97,15 +97,15 @@ not counted).
   `walk_with_settings`:
 
   ```text
-  /// Quoted from build 139 as the evidence this section cites; not a contract line.
+  /// Builds python's walk on its own; it leaves the product surface for fixtures::walk, since only tests need it.
   pub fn walk() -> impl ryo::languages::Walk {  @2a207464c:crates/ryo/languages/python/src/lib.rs:81
-  /// Quoted from build 139 as the evidence this section cites; not a contract line.
+  /// Builds python's walk with chosen settings; moves behind fixtures with walk, for tests and the fillers bench.
   pub fn walk_with_settings(settings: settings::PythonParserSettings) -> impl ryo::languages::Walk {  @2a207464c:crates/ryo/languages/python/src/lib.rs:95
-  /// Quoted from build 139 as the evidence this section cites; not a contract line.
+  /// Builds typescript's walk on its own; only doctests call it, so it moves to fixtures::walk.
   pub fn walk() -> impl ryo::languages::Walk {  @2a207464c:crates/ryo/languages/typescript/src/lib.rs:71
-  /// Quoted from build 139 as the evidence this section cites; not a contract line.
+  /// Builds rust's walk on its own; only doctests call it, so it moves to fixtures::walk.
   pub fn walk() -> impl ryo::languages::Walk {  @2a207464c:crates/ryo/languages/rust/src/lib.rs:76
-  /// Quoted from build 139 as the evidence this section cites; not a contract line.
+  /// Links html for an edge; the same one constructor as every language, now taking the measuring kit.
   pub fn linked() -> ryo::languages::Language {  @2a207464c:crates/ryo/languages/html/src/lib.rs:18
   ```
 
@@ -120,14 +120,14 @@ not counted).
   engine:
 
   ```text
-      /// Quoted from build 139 as the evidence this section cites; not a contract line.
+      /// ParseContract's copy of the walk: the second contract this crate drops, because it builds go's walk again.
       numbered: languages::NumberedWalk<crate::domain::file_view::types::GoWalk<crate::inbound::contracts::walk::contract::WalkPorts>>,  @2a207464c:crates/ryo/languages/go/src/inbound/contracts/parse/contract.rs:20
   ```
 
   and `link!` gets the walk a second time:
 
   ```text
-          /// Quoted from build 139 as the evidence this section cites; not a contract line.
+          /// link!'s copy of go's walk with its syntax port; after the move it is the only copy, wrapped once in NumberedWalk.
           walk: Arc::new(GoWalk { ports: WalkPorts { syntax: Arc::new(tree_sitter_go()) } }),  @2a207464c:crates/ryo/languages/go/src/lib.rs:40
   ```
 
@@ -270,9 +270,9 @@ for a non-explicit path and never its `capabilities`, and the conformance kit wa
 answers are the ones kept:
 
 ```text
-    /// Quoted from build 139 as the evidence this section cites; not a contract line.
+    /// The walk's answer to whether a path is css; it reads explicit paths too, and is the answer the move keeps.
     fn recognizes(&self, path: languages::SourcePath<'_>, _explicit: bool) -> languages::Recognition {  @2a207464c:crates/ryo/languages/css/src/inbound/contracts/walk/contract.rs:66
-    /// Quoted from build 139 as the evidence this section cites; not a contract line.
+    /// ParseContract's answer for an explicit path, which declines it; it drifts from the walk's and goes with the copy.
     fn recognizes_explicit(&self, _: &ParseRequest<'_>) -> Recognition {  @2a207464c:crates/ryo/languages/css/src/inbound/contracts/parse/contract.rs:35
     let request = WalkRequest { path: SourcePath(path), file: FileId(0), source: ByteSlice(&bytes), explicit: true };  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/walked.rs:91
 ```
@@ -296,9 +296,9 @@ fate: carried).
   the same landing:
 
   ```text
-                  /// Quoted from build 139 as the evidence this section cites; not a contract line.
+                  /// A filler's row sink, a dyn call per row; made generic (impl Rows) so no row crosses an indirect call.
                   rows: &mut dyn Rows<<languages::$relation as CatalogRelation>::Row>,  @2a207464c:crates/ryo/languages/go/src/inbound/contracts/walk/fillers.rs:24
-      /// Quoted from build 139 as the evidence this section cites; not a contract line.
+      /// A python helper's row sink, a dyn call per row in the hottest fills; one of the 45 lines made generic.
       rows: &mut dyn Rows<Row>,  @2a207464c:crates/ryo/languages/python/src/domain/binding_facts/service.rs:68
   ```
 
@@ -321,9 +321,9 @@ fate: carried).
   of `Sync`; the tip's `NodeTable` has no `Rc` or `Cell` and is both (Needs other sheets):
 
   ```text
-      /// Quoted from build 139 as the evidence this section cites; not a contract line.
+      /// A language's per-file view must be Send; it holds the tree by reference, so FileTree must be Sync.
       type File<'f>: Send  @2a207464c:crates/ryo/crates/language/src/domain/fillers/types.rs:159
-      /// Quoted from build 139 as the evidence this section cites; not a contract line.
+      /// Python's view borrows the whole tree; why the tree type has to be Sync for the view to stay Send.
       pub(crate) table: &'f NodeTable,  @2a207464c:crates/ryo/languages/python/src/domain/node/types.rs:51
   ```
 
@@ -334,7 +334,7 @@ fate: carried).
   `from_utf8` per name would be a per-cell cost today's code does not pay:
 
   ```text
-          /// Quoted from build 139 as the evidence this section cites; not a contract line.
+          /// Typescript reads a name's text as a string; Lookup::text answers bytes, so names are compared as bytes.
           Some(languages::facts::text(self.words, languages::CellWord(u64::from(symbol.0))))  @2a207464c:crates/ryo/languages/typescript/src/domain/syntax/reading.rs:107
           && facts::text(words, CellWord(u64::from(found.0))) == text  @2a207464c:crates/ryo/languages/python/src/domain/model/names/service.rs:183
   ```
@@ -353,9 +353,9 @@ owner: "No, no exception"). They need three re-exports and the tree's `ordinal_o
 other sheets):
 
 ```text
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// Python's fixture that reserves the fixed names in a fresh word layer; it now answers WalkWords over the file's Dictionary.
 pub fn walk_words<W: Walk>(_walk: &W) -> Result<languages::FileWords, languages::FixedNamesError> {  @2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:354
-            /// Quoted from build 139 as the evidence this section cites; not a contract line.
+            /// The fixture walks with explicit false; the conformance kit walks with true, so the walk's answers are the ones kept.
             explicit: false,  @2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:414
 ```
 
@@ -370,7 +370,7 @@ its callback answering `Result<ConfiguredFixture, FixtureRefusal>`). (2) `walked
 `FileTree::structured_writer`, and `walked` writes `FileTree::writer`:
 
 ```text
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// Reads a fixture's target version; it now always answers a ConfiguredFixture, the default settings when none is declared.
 pub fn select(text: &str) -> Result<Option<ConfiguredFixture>, String> {  @2a207464c:crates/ryo/languages/python/src/fixtures/configuration.rs:60
     walked_structured(walk, path, bytes, needs, table, scratch, None, visit)  @2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:385
 ```

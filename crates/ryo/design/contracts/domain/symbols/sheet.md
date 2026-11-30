@@ -29,17 +29,17 @@ dictionary; see 5, "What leaves".
   the file's names:
 
   ```rust
-  /// The struct `Symbols` at main, quoted as the source of the listing line this section explains.
+  /// Main's per-file name table; it stays in the language, a different concept from the run's dictionary.
   pub struct Symbols(SymbolsEngine);  @f4ae3bd802:crates/ryo/crates/language/src/domain/symbols/types.rs:31
-  /// The fn `intern_derived` at main, quoted as the source of the listing line this section explains.
+  /// Main adds a derived text to one file's names; the run's `intern` has no file in it.
   pub fn intern_derived(symbols: &mut Symbols, source: ByteSlice<'_>, text: NameText<'_>) -> Symbol {  @f4ae3bd802:crates/ryo/crates/language/src/domain/symbols/service.rs:256
-  /// The fn `find_symbol` at main, quoted as the source of the listing line this section explains.
+  /// Main's lookup that never adds; the run form is `Lookup::find`.
   pub fn find_symbol(  @f4ae3bd802:crates/ryo/crates/language/src/domain/symbols/service.rs:149
-  /// The fn `vocabulary_symbol` at main, quoted as the source of the listing line this section explains.
+  /// Main's number for a vocabulary word inside one file; stays in the language.
   pub fn vocabulary_symbol(  @f4ae3bd802:crates/ryo/crates/language/src/domain/symbols/service.rs:313
-  /// The struct `Symbol` at main, quoted as the source of the listing line this section explains.
+  /// One file's name number; it stays in relations and is why the run's number is a separate `TextId`.
   pub struct Symbol(pub u32);  @f4ae3bd802:crates/ryo/crates/relations/src/domain/terms/types.rs:76
-  /// The struct `ByteSlice` at main, quoted as the source of the listing line this section explains.
+  /// Main's byte slice of a name; `TextBytes` is the same idea named for what the bytes are.
   pub struct ByteSlice<'a>(pub &'a [u8]);  @f4ae3bd802:crates/ryo/crates/language/src/domain/symbols/types.rs:142
   ```
 
@@ -47,13 +47,13 @@ dictionary; see 5, "What leaves".
   the source file's bytes or in the arena of the worker that made it:
 
   ```rust
-  /// The struct `Name` at main, quoted as the source of the listing line this section explains.
+  /// Main's cross-file name, equal by hash; it stays with the typed cells in relations.
   pub struct Name {  @f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:118
-  /// The struct `WorkerNumber` at main, quoted as the source of the listing line this section explains.
+  /// The worker that made a cross-file name; part of main's by-hash scheme, not this crate's.
   pub struct WorkerNumber(pub u32);  @f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:78
-  /// The enum `Origin` at main, quoted as the source of the listing line this section explains.
+  /// Where a cross-file name's text lives; part of main's by-hash scheme, not this crate's.
   pub enum Origin {  @f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:85
-  /// The fn `check_spellings` at main, quoted as the source of the listing line this section explains.
+  /// Main's check that two names with one hash are spelled alike; left behind with execution_domain.
   pub(crate) fn check_spellings<'a>(  @f4ae3bd802:crates/ryo/crates/execution_domain/src/domain/spelling/service.rs:20
   ```
 
@@ -61,17 +61,17 @@ dictionary; see 5, "What leaves".
   f0219b3b3` over the two files is empty), and the borrowed `Texts`:
 
   ```rust
-  /// The trait `Resources` at main, quoted as the source of the listing line this section explains.
+  /// Main's handle operators were given for texts; its three text calls fold into `Lookup` and `Intern`.
   pub trait Resources {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:142
-      /// The fn `texts` at main, quoted as the source of the listing line this section explains.
+      /// Main's borrowed texts of a run; replaced by `Lookup::text`.
       fn texts(&self) -> Texts<'_>;  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:144
-      /// The fn `intern` at main, quoted as the source of the listing line this section explains.
+      /// Main's intern; one call with `mint` because every implementation answers them alike.
       fn intern(&mut self, text: CellText<'_>) -> Value;  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:146
-      /// The fn `mint` at main, quoted as the source of the listing line this section explains.
+      /// Main's mint, the same as intern everywhere; dropped (decision 4).
       fn mint(&mut self, text: CellText<'_>) -> Value;  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:148
-  /// The struct `Texts` at main, quoted as the source of the listing line this section explains.
+  /// Main's borrowed text view; goes with operators.
   pub struct Texts<'a> {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/table_texts/types.rs:45
-  /// The fn `symbol_text` at main, quoted as the source of the listing line this section explains.
+  /// Main's text of a file symbol, an `Option`; goes with operators.
   pub fn symbol_text<'a>(texts: &Texts<'a>, symbol: Symbol) -> Option<TextView<'a>> {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/table_texts/service.rs:16
   ```
 
@@ -101,64 +101,64 @@ The run dictionary exists, as fields and methods of the executor's `Run` (one st
 built on `Rc` and therefore not sendable:
 
 ```rust
-/// The struct `Run` at build 139, quoted as the source of the listing line this section explains.
+/// Build 139's run state, holding the run dictionary among its fields; the dictionary moves here, the rest to execute.
 pub struct Run {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:301
-    /// The member `texts` at build 139, quoted with its type because the listing carries it.
+    /// The run's texts, shared by `Rc` and so not Send; held by the values here in one byte buffer.
     pub texts: Vec<Rc<[u8]>>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:308
-    /// The member `ids` at build 139, quoted with its type because the listing carries it.
+    /// The run's text-to-number map; the private hash table of the values here.
     pub ids: FxHashMap<Rc<[u8]>, u32>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:309
-    /// The member `lower_symbols` at build 139, quoted with its type because the listing carries it.
+    /// The lower-case cache; goes to operators' `lower`.
     pub lower_symbols: FxHashMap<u32, u32>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:313
-    /// The member `kind_sym` at build 139, quoted with its type because the listing carries it.
+    /// The kind words; execute's run state, built with `intern`.
     pub kind_sym: Vec<u32>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:317
-    /// The member `field_sym` at build 139, quoted with its type because the listing carries it.
+    /// The field words; execute's run state, built with `intern`.
     pub field_sym: Vec<u32>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:318
-    /// The member `paths` at build 139, quoted with its type because the listing carries it.
+    /// The file paths; whichever crate numbers files.
     pub paths: std::sync::Arc<Vec<String>>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:321
-    /// The member `answer_words` at build 139, quoted with its type because the listing carries it.
+    /// The words kept answers name, behind a lock; stays as build 139's `answer::Words` in the store.
     pub answer_words: Option<std::sync::Arc<std::sync::RwLock<answer::Words>>>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:322
-    /// The member `empty` at build 139, quoted with its type because the listing carries it.
+    /// The empty word's number; execute's, built with `intern`.
     pub empty: u32,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:323
-    /// The member `absent_word` at build 139, quoted with its type because the listing carries it.
+    /// The absent word's number; execute's, built with `reserve`.
     pub absent_word: Option<u32>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:325
-    /// The member `unresolved_words` at build 139, quoted with its type because the listing carries it.
+    /// The unresolved names' numbers; execute's, built with `reserve`.
     pub unresolved_words: Vec<u32>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:327
-    /// The member `link_sym` at build 139, quoted with its type because the listing carries it.
+    /// The three link words; execute's, built with `intern`.
     pub link_sym: [u32; 3],  @2a207464c:crates/ryo/crates/executor/src/finish.rs:335
-    /// The member `fact_word_base` at build 139, quoted with its type because the listing carries it.
+    /// The language base last translated; execute's, compared with `FrozenDictionary::same`.
     pub fact_word_base: Option<ryo_language::domain::facts::types::BaseWords>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:351
-    /// The member `base_word_sym` at build 139, quoted with its type because the listing carries it.
+    /// The base's translated numbers; execute's word cache.
     pub base_word_sym: Vec<u32>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:352
-    /// The member `public_word_ids` at build 139, quoted with its type because the listing carries it.
+    /// The public words' numbers; execute's run state.
     pub public_word_ids: Rc<FxHashMap<u32, u32>>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:353
-    /// The fn `links` at build 139, quoted as the source of the listing line this section explains.
+    /// Interns the link words; execute calls `intern` for them.
     pub fn links(&mut self) {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:357
-    /// The fn `sym` at build 139, quoted as the source of the listing line this section explains.
+    /// Adds a text and answers its number; becomes `Intern::intern`.
     pub fn sym(&mut self, t: &[u8]) -> u32 {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:360
-    /// The fn `lower_symbol` at build 139, quoted as the source of the listing line this section explains.
+    /// The lower-case cache's call; goes to operators.
     pub fn lower_symbol(&mut self, symbol: u32) -> u32 {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:370
-    /// The fn `text` at build 139, quoted as the source of the listing line this section explains.
+    /// A number's text back; becomes `Lookup::text`, which panics for a foreign number.
     pub fn text(&self, s: u32) -> &[u8] {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:379
 ```
 
 Beside it, in three files:
 
 ```rust
-/// The struct `SharedWords` at build 139, quoted as the source of the listing line this section explains.
+/// Every word with its reserved mark, for the closed workers; becomes `Dictionary::share`.
 pub struct SharedWords<'a>(Vec<(&'a [u8], bool)>);  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:12
-    /// The fn `share_words` at build 139, quoted as the source of the listing line this section explains.
+    /// Copies every word out for the closed workers; becomes `Dictionary::share`.
     pub fn share_words(&self) -> SharedWords<'_> {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:15
-    /// The fn `install` at build 139, quoted as the source of the listing line this section explains.
+    /// Seeds a closed worker with the shared words; becomes `Dictionary::seeded`.
     pub fn install(&self, run: &mut super::Run) {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:25
-/// The struct `Words` at build 139, quoted as the source of the listing line this section explains.
+/// The words kept answers name; stays in the store's answer rows (M2).
 pub struct Words {  @2a207464c:crates/ryo/crates/executor/src/finish/answer.rs:18
-    /// The fn `symbol` at build 139, quoted as the source of the listing line this section explains.
+    /// A kept answer's word text; stays in the store.
     pub fn symbol(&mut self, run: &Run, id: u32) -> Result<&Arc<str>, crate::check_session::refusal::Refusal> {  @2a207464c:crates/ryo/crates/executor/src/finish/answer.rs:269
-    /// The fn `path` at build 139, quoted as the source of the listing line this section explains.
+    /// A kept answer's path number; goes with file numbering.
     pub fn path(&mut self, text: &str) -> Result<u32, crate::check_session::refusal::Refusal> {  @2a207464c:crates/ryo/crates/executor/src/finish/answer.rs:281
-/// The fn `public_words` at build 139, quoted as the source of the listing line this section explains.
+/// Reserves the public words for unknown names; goes to execute, built with `reserve`.
 pub fn public_words(run: &mut Run, reasons: &[l::UnknownName]) -> HashMap<u32, u32> {  @2a207464c:crates/ryo/crates/executor/src/reader.rs:31
-/// The fn `symbol` at build 139, quoted as the source of the listing line this section explains.
+/// A file symbol's run number; goes to execute, built with `intern` and `reserve`.
 pub fn symbol(run: &mut Run, unknown: &HashMap<u32, u32>, symbols: &l::Symbols, bytes: &[u8], word: l::Symbol) -> u32 {  @2a207464c:crates/ryo/crates/executor/src/reader.rs:52
 ```
 
@@ -169,27 +169,27 @@ That is **25 public items** for the concept in the executor (13 fields, 4 method
 shared: the run's base words behind an `Arc`, and one file's words coded after them.
 
 ```rust
-/// The struct `BaseWords` at build 139, quoted as the source of the listing line this section explains.
+/// A language's frozen base words behind an `Arc`; becomes `FrozenDictionary`.
 pub struct BaseWords(pub(crate) Arc<BaseSet>);  @2a207464c:crates/ryo/crates/language/src/domain/facts/types.rs:193
-/// The struct `FileWords` at build 139, quoted as the source of the listing line this section explains.
+/// One file's words over the base; becomes a `Dictionary` layered over the base.
 pub struct FileWords(pub(crate) WordsEngine);  @2a207464c:crates/ryo/crates/language/src/domain/facts/types.rs:223
-/// The fn `base_words` at build 139, quoted as the source of the listing line this section explains.
+/// Builds a language's base; becomes interning into a layer and `freeze`.
 pub fn base_words(fixed: CheckedNames<'_>, texts: &[NameText<'_>]) -> BaseWords {  @2a207464c:crates/ryo/crates/language/src/domain/facts/service.rs:56
-/// The fn `fixed` at build 139, quoted as the source of the listing line this section explains.
+/// A fixed word's number, place + 1; stays in the language.
 pub fn fixed(words: &FileWords, word: FixedWord) -> CellWord {  @2a207464c:crates/ryo/crates/language/src/domain/facts/service.rs:110
-/// The fn `file_words` at build 139, quoted as the source of the listing line this section explains.
+/// A file's words over a base; becomes `FrozenDictionary::layer`.
 pub fn file_words(base: &BaseWords) -> FileWords {  @2a207464c:crates/ryo/crates/language/src/domain/facts/service.rs:133
-/// The fn `clear_words` at build 139, quoted as the source of the listing line this section explains.
+/// Forgets a file's words; becomes `Dictionary::clear`.
 pub fn clear_words(words: &mut FileWords) {  @2a207464c:crates/ryo/crates/language/src/domain/facts/service.rs:154
-/// The fn `base_count` at build 139, quoted as the source of the listing line this section explains.
+/// How many words the base holds; becomes `Dictionary::base().count()`.
 pub fn base_count(words: &FileWords) -> CellWord {  @2a207464c:crates/ryo/crates/language/src/domain/facts/service.rs:175
-/// The fn `base_changed` at build 139, quoted as the source of the listing line this section explains.
+/// Whether the base changed since last time; becomes `FrozenDictionary::same`.
 pub fn base_changed(words: &FileWords, previous: &mut Option<BaseWords>) -> bool {  @2a207464c:crates/ryo/crates/language/src/domain/facts/service.rs:193
-/// The fn `words_end` at build 139, quoted as the source of the listing line this section explains.
+/// How many words in all; becomes `Lookup::count`.
 pub fn words_end(words: &FileWords) -> CellWord {  @2a207464c:crates/ryo/crates/language/src/domain/facts/service.rs:217
-/// The fn `text` at build 139, quoted as the source of the listing line this section explains.
+/// A word's text back; becomes `Lookup::text`.
 pub fn text(words: &FileWords, cell: CellWord) -> NameText<'_> {  @2a207464c:crates/ryo/crates/language/src/domain/facts/service.rs:240
-/// The fn `intern` at build 139, quoted as the source of the listing line this section explains.
+/// Adds a word and answers its number; becomes `Intern::intern`.
 pub fn intern(words: &mut FileWords, text: NameText<'_>) -> CellWord {  @2a207464c:crates/ryo/crates/language/src/domain/facts/service.rs:274
 ```
 
@@ -236,11 +236,11 @@ text gets a reserved word). (4) Kernels intern computed texts directly, per row,
   dictionary:
 
   ```rust
-      /// The fn `resolving_published_terms_leaves_room_only_for_file_symbols` at build 139, quoted as the source of the listing line this section explains.
+      /// Publishing terms leaves room only for file symbols; goes to execute with `reader`.
       fn resolving_published_terms_leaves_room_only_for_file_symbols() {  @2a207464c:crates/ryo/crates/executor/src/reader_run/packet.rs:600
-      /// The fn `absent_symbol_matches_the_empty_literal_and_keeps_its_identity` at build 139, quoted as the source of the listing line this section explains.
+      /// The reserved empty word is not the interned empty word; restated as this crate's reserve test.
       fn absent_symbol_matches_the_empty_literal_and_keeps_its_identity() {  @2a207464c:crates/ryo/crates/executor/src/pair_checks.rs:1348
-      /// The fn `reserved_cells_are_not_file_dictionary_offsets` at build 139, quoted as the source of the listing line this section explains.
+      /// Reserved cells are not file dictionary offsets; the store's and execute's cell namespace.
       fn reserved_cells_are_not_file_dictionary_offsets() {  @2a207464c:crates/ryo/crates/executor/src/finish/fact_view.rs:181
   ```
 
@@ -270,22 +270,22 @@ text gets a reserved word). (4) Kernels intern computed texts directly, per row,
   snapshot ("These literal IDs precede the dictionary snapshot used by every child"):
 
   ```rust
-  /// The struct `Texts` at commit b4210de05c, quoted as the source of the listing line this section explains.
+  /// The parked one-buffer texts; the private layout the values here take (decision 6).
   pub(crate) struct Texts {  @b4210de05c:crates/ryo/crates/engine/benches/vec/finish.rs:367
-      /// The member `bytes` at commit b4210de05c, quoted with its type because the listing carries it.
+      /// All texts in one byte buffer, each held once.
       bytes: Vec<u8>,  @b4210de05c:crates/ryo/crates/engine/benches/vec/finish.rs:368
-      /// The member `offsets` at commit b4210de05c, quoted with its type because the listing carries it.
+      /// Where each text starts in the buffer.
       offsets: Vec<usize>,  @b4210de05c:crates/ryo/crates/engine/benches/vec/finish.rs:369
-      /// The member `ids` at commit b4210de05c, quoted with its type because the listing carries it.
+      /// The hash table of numbers only, hashed with `FxBuildHasher`: one probe per lookup, as `Run::sym`.
       pub(super) ids: hashbrown::HashTable<u32>,  @b4210de05c:crates/ryo/crates/engine/benches/vec/finish.rs:412
-      /// The fn `lookup_word` at commit b4210de05c, quoted as the source of the listing line this section explains.
+      /// The parked lookup that never adds; becomes `Lookup::find`.
       pub(super) fn lookup_word(&self, text: &[u8]) -> Option<u32> {  @b4210de05c:crates/ryo/crates/engine/benches/vec/finish.rs:462
-      /// The member `text` at commit b4210de05c, quoted with its type because the listing carries it.
+      /// A worker's copy of the parked texts; the copy row 13 was meant to remove.
       text: finish::Texts,  @b4210de05c:crates/ryo/crates/engine/benches/vec/finisher/worker.rs:21
           run.texts.clone_from(&self.text);  @b4210de05c:crates/ryo/crates/engine/benches/vec/finisher/worker.rs:102
           run.ids.clone_from(&self.ids);  @b4210de05c:crates/ryo/crates/engine/benches/vec/finisher/worker.rs:103
           // These literal IDs precede the dictionary snapshot used by every child.  @b4210de05c:crates/ryo/crates/engine/benches/vec/finish/worker_schemas.rs:136
-      /// The fn `fresh` at commit b4210de05c, quoted as the source of the listing line this section explains.
+      /// A fresh copy of the parked file words; the per-worker copy the parked work made.
       pub fn fresh(&self) -> Self {  @b4210de05c:crates/ryo/crates/language/src/domain/facts/types.rs:171
   ```
 
@@ -315,20 +315,20 @@ text gets a reserved word). (4) Kernels intern computed texts directly, per row,
 **The calls.**
 
 ```rust
-/// The trait `Lookup`, quoted as the source of the listing line this section explains.
+/// Reading a dictionary: every dictionary answers it, statically.
 pub trait Lookup {
-    /// The fn `count`, quoted as the source of the listing line this section explains.
+    /// How many texts the dictionary holds.
     fn count(&self) -> TextCount;
-    /// The fn `find`, quoted as the source of the listing line this section explains.
+    /// Whether a text is held, never adding it.
     fn find(&self, text: TextBytes<'_>) -> TextLookup;
-    /// The fn `text`, quoted as the source of the listing line this section explains.
+    /// A number's text back.
     fn text(&self, id: TextId) -> TextBytes<'_>;
 }
-/// The trait `Intern`, quoted as the source of the listing line this section explains.
+/// Adding to a dictionary; only a `Dictionary` adds.
 pub trait Intern: Lookup {
-    /// The fn `intern`, quoted as the source of the listing line this section explains.
+    /// A text's number, added when new.
     fn intern(&mut self, text: TextBytes<'_>) -> TextId;
-    /// The fn `reserve`, quoted as the source of the listing line this section explains.
+    /// A number whose text reads back but which `intern` never returns.
     fn reserve(&mut self, shown: TextBytes<'_>) -> TextId;
 }
 ```
@@ -374,10 +374,10 @@ serve the two dictionaries build 139 keeps, never one instance for both:
   language (one language's base, `Connection::fixed`):
 
 ```rust
-/// The fn `place_word` at build 139, quoted as the source of the listing line this section explains.
+/// A fixed word's cell, place + 1 in one language's base; why `fixed` stays in the language.
 fn place_word(place: FixedWord) -> CellWord {  @2a207464c:crates/ryo/crates/language/src/domain/facts/service.rs:32
         let base = base_words(checked(&fixed.0).expect("walk vocabulary"), &[]);  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/walk/numbered.rs:62
-        /// The member `Some` at build 139, quoted with its type because the listing carries it.
+        /// A language reads a fixed word's number; it holds for one language's base only.
         Some(handle) => Symbol(u32::try_from(facts::fixed(words, handle).0).unwrap_or(u32::MAX)),  @2a207464c:crates/ryo/languages/python/src/domain/model/names/service.rs:218
 ```
 
@@ -412,7 +412,7 @@ answer pages index `id / 512`):
 
 ```rust
 //! A bound text predicate shares answers for immutable symbols within its reader.  @2a207464c:crates/ryo/crates/executor/src/finish/symbol_predicate.rs:1
-    /// The fn `answer` at build 139, quoted as the source of the listing line this section explains.
+    /// A text predicate's answer kept per text number; row 21 relies on numbers staying stable within a worker.
     pub fn answer(&self, id: u32, test: impl FnOnce() -> bool) -> bool {  @2a207464c:crates/ryo/crates/executor/src/finish/symbol_predicate.rs:43
 ```
 

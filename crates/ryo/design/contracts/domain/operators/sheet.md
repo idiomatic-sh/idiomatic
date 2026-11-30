@@ -37,10 +37,10 @@ file name), 166 `#[test]`. It depends on `language`, `matching`, `derived`, `rel
 The operators it means are values' typed plan enum, one dispatch to a kernel lowering:
 
 ```text
-/// main's enum `Operation`, quoted as the evidence this section reads
+/// Main's plan step enum: one of 27 operators a plan node runs; replaced by this crate's one `OperatorCall` list.
 pub enum Operation {  @f4ae3bd802:crates/ryo/crates/values/src/domain/plans/types.rs:65
         Operation::Select {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/service/lowering/service.rs:53
-/// main's enum `QueryOperator`, quoted as the evidence this section reads
+/// Main's written operator names (26); with `Operation`, one of the parallel lists `OperatorCall` and `OperatorName` replace.
 pub enum QueryOperator {  @f4ae3bd802:crates/ryo/crates/values/src/domain/query_operators/types.rs:24
 ```
 
@@ -51,23 +51,23 @@ text dispatch on main: `lowering/service.rs` (323 lines) matches `Operation` onc
 contract files is empty):
 
 ```text
-/// main's trait `PlanUseCase`, quoted as the evidence this section reads
+/// Main's first call: plans a logical program once; it becomes `Prepare::prepare`, which also binds words.
 pub trait PlanUseCase: Sync {  @f4ae3bd802:crates/ryo/crates/operators/src/inbound/use_cases/plan/interface.rs:39
-    /// main's function `plan`, quoted as the evidence this section reads
+    /// Plans the whole program into a physical plan or a portable fault; kept as `prepare` answering `PreparedProgram`.
     fn plan(&self, program: &LogicalProgram<'_>) -> Result<PhysicalPlan, PortableOperatorFault>;  @f4ae3bd802:crates/ryo/crates/operators/src/inbound/use_cases/plan/interface.rs:45
-/// main's trait `RunUseCase`, quoted as the evidence this section reads
+/// Main's second call: runs one plan node for one file; it becomes `Run<S>::run`.
 pub trait RunUseCase: Sync {  @f4ae3bd802:crates/ryo/crates/operators/src/inbound/use_cases/run/interface.rs:32
-    /// main's function `run`, quoted as the evidence this section reads
+    /// Makes one node into the file's buffers from the plan, inputs and resources; kept, generic over the store.
     fn run(  @f4ae3bd802:crates/ryo/crates/operators/src/inbound/use_cases/run/interface.rs:39
-        /// main's field `plan`, quoted as evidence
+        /// The plan the node belongs to; `PreparedProgram` in the new call.
         plan: &PhysicalPlan,  @f4ae3bd802:crates/ryo/crates/operators/src/inbound/use_cases/run/interface.rs:41
-        /// main's field `node`, quoted as evidence
+        /// The node to make; kept as `PlanNodeId`.
         node: PlanNodeId,  @f4ae3bd802:crates/ryo/crates/operators/src/inbound/use_cases/run/interface.rs:42
-        /// main's field `buffers`, quoted as evidence
+        /// One worker's per-file tables; becomes `FileBuffers<S>`, which owns the worker's store.
         buffers: &mut FileBuffers,  @f4ae3bd802:crates/ryo/crates/operators/src/inbound/use_cases/run/interface.rs:43
-        /// main's field `inputs`, quoted as evidence
+        /// Main's per-file inputs behind `dyn`; the new call takes `&mut impl PlanInputs<S>` so no read is an indirect call.
         inputs: &dyn PlanInputs,  @f4ae3bd802:crates/ryo/crates/operators/src/inbound/use_cases/run/interface.rs:44
-        /// main's field `resources`, quoted as evidence
+        /// The file's bytes, texts and interning behind `dyn`; becomes `&mut impl Resources`.
         resources: &mut dyn Resources,  @f4ae3bd802:crates/ryo/crates/operators/src/inbound/use_cases/run/interface.rs:45
     ) -> Result<(), PortableOperatorFault>;  @f4ae3bd802:crates/ryo/crates/operators/src/inbound/use_cases/run/interface.rs:46
 ```
@@ -77,45 +77,45 @@ The doc of `run`: "Makes one node's rows for the open file, running only the pip
 that node reads. What the caller hands in:
 
 ```text
-/// main's trait `PlanInputs`, quoted as the evidence this section reads
+/// Main's handle for what a run reads besides its own nodes; kept as `PlanInputs<S>`, with `fill` split from `facts`.
 pub trait PlanInputs {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:128
-    /// main's function `facts`, quoted as the evidence this section reads
+    /// Lent one relation's rows for the file; kept as `facts`, answering a store handle.
     fn facts(&self, relation: Relation) -> FactRows<'_>;  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:130
-    /// main's function `roots`, quoted as the evidence this section reads
+    /// Gave the candidate roots of a node; replaced by the tree input read through `TreeRead` (decision 6).
     fn roots(&self, root: PlanNodeId) -> Candidates<'_>;  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:132
-    /// main's function `frontier`, quoted as the evidence this section reads
+    /// Lent the rows carried at a frontier place; kept as `frontier`.
     fn frontier(&self, place: FrontierPlace) -> HeldRows<'_>;  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:134
-    /// main's function `observation`, quoted as the evidence this section reads
+    /// Lent an observed rule's rows; kept as `observation`.
     fn observation(&self, place: BoundObservationPlace) -> HeldRows<'_>;  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:136
-    /// main's function `hosted`, quoted as the evidence this section reads
+    /// Lent a host relation's rows for the request; kept as `hosted`.
     fn hosted(&self, relation: HostedNumber) -> HeldRows<'_>;  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:138
-/// main's trait `Resources`, quoted as the evidence this section reads
+/// Main's handle for what a kernel borrows besides rows; kept as `Resources`, its text calls moved to the dictionary.
 pub trait Resources {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:142
-    /// main's function `texts`, quoted as the evidence this section reads
+    /// Read the run's texts; replaced by `Resources::symbols()` over ryo_symbols.
     fn texts(&self) -> Texts<'_>;  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:144
-    /// main's function `intern`, quoted as the evidence this section reads
+    /// Interned a text into the run's words; replaced by the worker's dictionary layer.
     fn intern(&mut self, text: CellText<'_>) -> Value;  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:146
-    /// main's function `mint`, quoted as the evidence this section reads
+    /// Minted a new word for a made text; replaced by the worker's dictionary layer.
     fn mint(&mut self, text: CellText<'_>) -> Value;  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:148
-    /// main's function `source`, quoted as the evidence this section reads
+    /// Lent the open file's bytes; kept as `source`.
     fn source(&self) -> OpenFileBytes<'_>;  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:150
-    /// main's function `tree`, quoted as the evidence this section reads
+    /// Lent the file's element tree; replaced by `PlanInputs::tree`.
     fn tree(&self) -> &Elements;  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:152
-/// main's struct `PlanNodeId`, quoted as the evidence this section reads
+/// A node's number in the plan; kept, the id `run`, `rows` and the reads take.
 pub struct PlanNodeId(pub u32);  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:45
-    /// main's field `operation`, quoted as evidence
+    /// Main's node held values' plan enum; the new `LogicalNode.call` holds this crate's `OperatorCall`.
     pub operation: &'p Operation,  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:97
-    /// main's variant `Materialized`, quoted as evidence
+    /// A made node's rows as a row-major table; the new variant is the store's reader, with no table type in the contract.
     Materialized(&'b Table),  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:110
-/// main's struct `LogicalProgram`, quoted as the evidence this section reads
+/// The program plan writes, nodes and emits; restored as `LogicalProgram`, which `prepare` reads.
 pub struct LogicalProgram<'p> {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types/logical_program/value.rs:18
-/// main's struct `PhysicalPlan`, quoted as the evidence this section reads
+/// Main's prepared plan; renamed `PreparedProgram` (decision 3) and built complete in `prepare`.
 pub struct PhysicalPlan {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types/physical_plan/value.rs:16
-/// main's struct `FileBuffers`, quoted as the evidence this section reads
+/// Main's per-file buffers with a table pool; becomes `FileBuffers<S>`, opened from the injected store factory.
 pub struct FileBuffers {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types/file_buffers/value.rs:31
-    /// main's function `rows`, quoted as the evidence this section reads
+    /// Lent a node's rows; kept as `rows`, answering the store's reader.
     pub fn rows(&self, node: PlanNodeId) -> NodeRows<'_> {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types/file_buffers/value.rs:155
-    /// main's function `retain`, quoted as the evidence this section reads
+    /// Kept only the rows a test passes; crate-internal now, the kernels' own business.
     pub fn retain(&mut self, node: PlanNodeId, mut keep: impl FnMut(&[Value]) -> PredicateOutcome) {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types/file_buffers/value.rs:196
 ```
 
@@ -126,11 +126,11 @@ tagged cell), `Table` (row-major `Vec<Value>`), `ColumnsView` inside `FactRows::
 **The fault type.** 20 variants; two name other crates:
 
 ```text
-/// main's enum `PortableOperatorFault`, quoted as the evidence this section reads
+/// Main's fault type; becomes `OperatorFault`, with no case naming another crate.
 pub enum PortableOperatorFault {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/contract/types.rs:26
-    /// main's variant `Derived`, quoted as evidence
+    /// A fault of the derived crate; folded into two typed cases with derived itself (decision 4).
     Derived(ryo_derived::domain::fault::types::DerivedFault),  @f4ae3bd802:crates/ryo/crates/operators/src/domain/contract/types.rs:69
-    /// main's variant `Pattern`, quoted as evidence
+    /// A fault of the matching crate; replaced by `InvalidPattern` with the regex crate's reason.
     Pattern(ryo_matching::inbound::use_cases::matching::errors::MatchingError),  @f4ae3bd802:crates/ryo/crates/operators/src/domain/contract/types.rs:76
 ```
 
@@ -145,13 +145,13 @@ band_existence, base_probe, facts_right, group_keys, partitioned_select, pointer
 TextRowDriver, TableRowOutput, WordOutput, PlanUseCase, RunUseCase, MatchingPort) and the 4 `pub(crate)` ones:
 
 ```text
-/// main's trait `KernelsItem`, quoted as the evidence this section reads
+/// Main's test-only kernel list; replaced by `OperatorsItem`'s kernel.
 pub(crate) trait KernelsItem {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/interface.rs:6
-/// main's trait `RewritesItem`, quoted as the evidence this section reads
+/// Main's plan-time rewrites; kept crate-private at `prepare/collections/rewrites/` (decision 7).
 pub(crate) trait RewritesItem {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/interface.rs:7
-/// main's trait `KeptRoom`, quoted as the evidence this section reads
+/// Main's room accounting for kept tables; the pool is the store's now.
 pub(crate) trait KeptRoom {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/kept_room/types.rs:14
-/// main's trait `Poolable`, quoted as the evidence this section reads
+/// Main's poolable value bound; goes with the pool to the store.
 pub(crate) trait Poolable: Default {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/kept_room/types.rs:79
 ```
 
@@ -159,22 +159,22 @@ pub(crate) trait Poolable: Default {  @f4ae3bd802:crates/ryo/crates/operators/sr
 only in test builds; the dispatch is the `Lowering` match. Matching came in through a sealed port and an outbound port:
 
 ```text
-/// main's trait `PatternSemantics`, quoted as the evidence this section reads
+/// Main's sealed pattern semantics; the bound comparison holds them now.
 pub trait PatternSemantics: sealed::Sealed {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/patterns/types.rs:40
-/// main's trait `MatchingPort`, quoted as the evidence this section reads
+/// Main's port to the matching crate; gone, regex and text globs are private to `compare`.
 pub trait MatchingPort: Send + Sync {  @f4ae3bd802:crates/ryo/crates/operators/src/outbound/matching/interface.rs:9
-/// main's trait `ComparisonsItem`, quoted as the evidence this section reads
+/// Main's per-family comparison item; its job is `FunctionsItem` and `Compare::bind`.
 pub trait ComparisonsItem {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/interface.rs:9
 ```
 
 Functions on main are a domain module of this crate (6 text makers; the 8 flag makers are `Test` variants):
 
 ```text
-/// main's function `apply`, quoted as the evidence this section reads
+/// Main's one-call function dispatch over made texts; replaced by one `FunctionsItem` per function.
 pub fn apply(function: Function, arguments: &[MadeText], made: &mut MadeText) {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/functions/service.rs:10
-/// main's enum `Function`, quoted as the evidence this section reads
+/// Main's function names; kept as `Function`, which `Compare::bind` and `FunctionCall` name.
 pub enum Function {  @f4ae3bd802:crates/ryo/crates/values/src/domain/plan_parts/types.rs:231
-/// main's enum `Test`, quoted as the evidence this section reads
+/// Main's test names; the eight tests are the functions that bind.
 pub enum Test {  @f4ae3bd802:crates/ryo/crates/values/src/domain/plan_parts/types.rs:152
 ```
 
@@ -185,14 +185,14 @@ computed); per module in api.txt's `# NO LONGER PUBLIC`.
 
 ```text
     pub const fn new() -> Self {  @f4ae3bd802:crates/ryo/crates/operators/src/inbound/use_cases/plan/use_case.rs:14
-    /// main's function `new`, quoted as the evidence this section reads
+    /// Main's run use case built over a `dyn` matching port; the new `RunService::new` takes kernels, stops and the kit.
     pub fn new(matching: Arc<dyn MatchingPort>) -> Self {  @f4ae3bd802:crates/ryo/crates/operators/src/inbound/use_cases/run/use_case.rs:28
 ```
 
 **Callers.** One port over the two calls, in `execution_runtime`, and its one adapter (`OperatorsUseCaseAdapter`):
 
 ```text
-/// main's trait `OperatorsPort`, quoted as the evidence this section reads
+/// Main's execution-side port to operators; gone, callers hold `Prepare` and `Run` directly.
 pub trait OperatorsPort: Send + Sync + std::fmt::Debug {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/operators/interface.rs:19
     let plan = operators.plan(build.program()).map_err(portable_fault)?;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/file_pass/service.rs:205
         .run(physical(&pass.program), node, buffers, inputs, resources)  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/file_pass/service/nodes/service.rs:292
@@ -236,11 +236,11 @@ descriptions in `execution_domain/src/domain/{describing, operator}`; regex and 
 **The interface actually called.** Not a trait: the run's `Exec` methods, a switch on the step's name as text:
 
 ```text
-/// build 139's struct `Exec`, quoted as the evidence this section reads
+/// Build 139's executor state for one plan; its node evaluation becomes `RunService` and the kernels.
 pub struct Exec<'p> {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:1220
-    /// build 139's function `eval`, quoted as the evidence this section reads
+    /// Makes a node, pulling the producers it reads; `run` evaluates the same way (M7).
     pub fn eval(&mut self, f: &mut File<'_>, run: &mut Run, p: &mut dyn Provider, node: usize) -> R<Rc<Table>> {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:1876
-    /// build 139's function `step`, quoted as the evidence this section reads
+    /// Runs one step by its operator's text name; replaced by the generated match in `KernelsService`.
     pub fn step(&mut self, f: &mut File<'_>, run: &mut Run, p: &mut dyn Provider, node: usize) -> R<Table> {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:2041
             other => Err(format!("operator {other} not in the step set").into()),  @2a207464c:crates/ryo/crates/executor/src/finish.rs:2433
         let t = exec.eval(frame, run, facts, slots[*node])?;  @2a207464c:crates/ryo/crates/executor/src/finish/session.rs:430
@@ -256,19 +256,19 @@ per-file buffers; `Run` = the dictionary, regexes, globs, paths; `Provider` = th
 **The name lists, five of them, and where they disagree.**
 
 ```text
-/// build 139's enum `QueryOperator`, quoted as the evidence this section reads
+/// Build 139's written operator names (34); one of the five lists `OperatorCall` replaces.
 pub enum QueryOperator {  @2a207464c:crates/ryo/crates/values/src/domain/query_operators/types.rs:24
 pub const OPERATORS: [QueryOperator; 34] = [  @2a207464c:crates/ryo/crates/values/src/domain/query_operators/constants.rs:14
 operation_kinds! {  @2a207464c:crates/ryo/crates/values/src/domain/query_operators/types.rs:120
-/// build 139's enum `FinishStep`, quoted as the evidence this section reads
+/// Build 139's finish-plan step enum (27 variants); its operators become typed `OperatorCall` variants.
 pub enum FinishStep {  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:160
-    /// build 139's variant `Unlisted`, quoted as evidence
+    /// The text-dispatched catch-all for nine operators; every operator is typed now.
     Unlisted(UnlistedArguments),  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:214
-/// build 139's function `visit_slots`, quoted as the evidence this section reads
+/// Walked a step's slots by text name; goes with the text dispatch.
 pub fn visit_slots<'a>(step: &'a FinishStep, mut visit: impl FnMut(&'a str, usize)) -> &'a str {  @2a207464c:crates/ryo/crates/executor/src/finish/plan_load.rs:96
-/// build 139's function `parameters`, quoted as the evidence this section reads
+/// Read a step's parameters as text; plan writes typed arguments instead.
 pub fn parameters(step: &FinishStep) -> Args {  @2a207464c:crates/ryo/crates/executor/src/finish/plan_load.rs:275
-/// build 139's enum `Op`, quoted as the evidence this section reads
+/// Build 139's frame operator names as text; replaced by `OperatorName`.
 pub enum Op {  @2a207464c:crates/ryo/crates/executor/src/finish/frame.rs:9
 ```
 
@@ -287,10 +287,10 @@ pub enum Op {  @2a207464c:crates/ryo/crates/executor/src/finish/frame.rs:9
   `FinishStep` variants, typed, and the `Unlisted` "order" by text at `:1600`):
 
 ```text
-    /// build 139's function `schema`, quoted as the evidence this section reads
+    /// Computed a node's output shape at run time; becomes `OperatorCatalog::shape` and `PreparedProgram::shape`, decided once.
     pub fn schema(&mut self, run: &mut Run, node: usize) -> R<Rc<Schema>> {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:1348
             other => return Err(format!("operator {other} not in the step set").into()),  @2a207464c:crates/ryo/crates/executor/src/finish.rs:1580
-    /// build 139's function `step`, quoted as the evidence this section reads
+    /// The screen's summary of one step; becomes each operator item's `summary` and `gate`.
     pub fn step<'a>(  @2a207464c:crates/ryo/crates/executor/src/pair_summary.rs:1335
 ```
 
@@ -352,17 +352,17 @@ counterpart (group-min, group-max, follow, as-of, group-ordinal, subtree-class, 
 functions; an unknown name answers `false` and is refused only after the emit:
 
 ```text
-/// build 139's enum `E`, quoted as the evidence this section reads
+/// Build 139's expression type; becomes `PlanExpression` and the crate-private evaluation.
 pub enum E {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:1126
-/// build 139's function `eval`, quoted as the evidence this section reads
+/// Evaluated an expression on one row; per row, so no measuring point (per-row place).
 pub fn eval(run: &mut Run, f: &File<'_>, srcs: &[Src], cur: &[u32], e: &E) -> V {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:4106
-/// build 139's function `call`, quoted as the evidence this section reads
+/// Called a function by its text name per row; replaced by bound `FunctionsItem` calls.
 pub fn call(run: &mut Run, name: &str, vs: &[V]) -> V {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:4180
             run.missing.insert(name.to_owned());  @2a207464c:crates/ryo/crates/executor/src/finish.rs:4273
             return Err(format!("unimplemented functions {:?}", run.missing).into());  @2a207464c:crates/ryo/crates/executor/src/finish/session.rs:432
-/// build 139's struct `FunctionName`, quoted as the evidence this section reads
+/// A function named by text; replaced by `Function`, never a text.
 pub struct FunctionName(pub Box<str>);  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs:110
-/// build 139's enum `PlanExpression`, quoted as the evidence this section reads
+/// Build 139's plan expression (11 variants); moved and kept as `PlanExpression`, `Call` naming a `Function`.
 pub enum PlanExpression {  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs:19
 ```
 
@@ -372,11 +372,11 @@ integer_successor, float_text_gte, numeric_gte (`finish.rs:4183-4275`); the case
 compiled once and cached per interned word (perf rows 21, 22):
 
 ```text
-/// build 139's enum `TextTest`, quoted as the evidence this section reads
+/// Build 139's bound text test; becomes `BoundComparison`.
 pub enum TextTest {  @2a207464c:crates/ryo/crates/executor/src/finish/symbol_predicate.rs:93
-    /// build 139's function `answer`, quoted as the evidence this section reads
+    /// Answered a test for an interned word, cached; kept as the per-word cache behind `holds` (perf row 21).
     pub fn answer(&self, id: u32, test: impl FnOnce() -> bool) -> bool {  @2a207464c:crates/ryo/crates/executor/src/finish/symbol_predicate.rs:43
-    /// build 139's function `re`, quoted as the evidence this section reads
+    /// Compiled a pattern once per plan; kept as `Compare::bind` at prepare (perf row 32).
     pub fn re(&mut self, p: &str) -> Result<Rc<Bound<Rc<regex::bytes::Regex>>>, crate::check_session::refusal::Refusal> {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:386
 ```
 
@@ -395,7 +395,7 @@ the tip outside `matching`, tests excluded):
 | `compile_globs`, `parse_glob`, `match_globs` | execution's globset adapter only (`adapter.rs:38, 44, 52`) | path globs: to `outbound/corpus` (not this sheet) |
 
 ```text
-/// build 139's trait `MatchingUseCase`, quoted as the evidence this section reads
+/// Build 139's matching crate entry; broken apart: text globs and regex private to `compare`, path globs to corpus.
 pub trait MatchingUseCase {  @2a207464c:crates/ryo/crates/matching/src/inbound/use_cases/matching/interface.rs:10
     let regex = (test == Test::Matches).then(|| matching.compile_regex(RegexSource(word)));  @2a207464c:crates/ryo/crates/query_language/src/domain/kind_check/service.rs:117
             let matched = MatchingUseCaseImpl::new().matches_text_glob(GlobPattern(&String::from_utf8_lossy(&g)), SearchText(&subject));  @2a207464c:crates/ryo/crates/executor/src/finish.rs:4236
@@ -407,7 +407,7 @@ The executor builds `MatchingUseCaseImpl::new()` inside kernels (per call), not 
 behind:
 
 ```text
-/// build 139's trait `MetadataUseCase`, quoted as the evidence this section reads
+/// Build 139's operator metadata use case; its two reads are `OperatorCatalog` methods.
 pub trait MetadataUseCase {  @2a207464c:crates/ryo/crates/execution/src/inbound/use_cases/metadata/interface.rs:11
 ```
 
@@ -468,9 +468,9 @@ operator's part (gate and column lineage) moves here; (4) `tree()` belongs in `P
 ### 5b. The two calls
 
 ```text
-/// the drafted function `ryo_operators`; api.txt holds its exact form
+/// The first call as drafted: prepare a logical program once per worker, interning into the worker's words.
 pub fn ryo_operators::Prepare::prepare(&self, &LogicalProgram<'_>, &mut impl Intern) -> Result<PreparedProgram, OperatorFault>  @new
-/// the drafted function `ryo_operators`; api.txt holds its exact form
+/// The second call as drafted: make one node for one file into the buffers, generic over the store.
 pub fn ryo_operators::Run::run<S: Tables>(&self, &PreparedProgram, PlanNodeId, &mut FileBuffers<S>, &mut impl PlanInputs, &mut impl Resources) -> Result<(), OperatorFault>  @new
 ```
 
@@ -513,24 +513,24 @@ holding everything about that operator, behind a crate-internal trait (the shape
 thing):
 
 ```text
-/// the drafted trait `OperatorsItem`; api.txt holds its exact form
+/// The crate-private item every operator implements: its arguments, shape, needs, gate, summary, prepare and kernel.
 pub(crate) trait OperatorsItem {                                       @new
-    /// the drafted type `Arguments`; api.txt holds its exact form
+    /// The operator's typed arguments, the `OperatorCall` variant's payload.
     type Arguments;                       // the typed arguments (the OperatorCall variant's payload)
     const NAME: OperatorName;
-    /// the drafted function `shape`; api.txt holds its exact form
+    /// The output shape from the inputs' shapes (build 139's `Exec::schema`), so shapes are decided at prepare.
     fn shape(arguments: &Self::Arguments, inputs: &[&Shape]) -> Result<Shape, OperatorFault>;   // today Exec::schema
-    /// the drafted function `needs`; api.txt holds its exact form
+    /// What the operator needs of each input, given what is wanted of it; lets fills carry only what is read.
     fn needs(arguments: &Self::Arguments, wanted: &Demand) -> Vec<Demand>;   // what it needs of each input
-    /// the drafted function `gate`; api.txt holds its exact form
+    /// Which inputs must have a row for the step to answer; the gate `run` checks before any set-up.
     fn gate(arguments: &Self::Arguments) -> Gate;                       // today frame.rs gate + screening pass-through
-    /// the drafted function `summary`; api.txt holds its exact form
+    /// The step's screening summary from its inputs' summaries (build 139's `Builder::step` arm), read by the screen.
     fn summary(arguments: &Self::Arguments, inputs: &[&StepSummary]) -> StepSummary;   // today Builder::step's arm
-    /// the drafted function `prepare`; api.txt holds its exact form
+    /// Binds the operator's tests and words once, at prepare; the result the kernel runs with.
     fn prepare<C: Compare>(arguments: &Self::Arguments, inputs: &[&Shape], compare: &C, symbols: &mut impl Intern) -> Result<Self::Prepared, OperatorFault>;   // (describe dropped with inbound/describe)
-    /// the drafted type `Prepared`; api.txt holds its exact form
+    /// What `prepare` hands the kernel, shared by every worker (build 139's per-operator preps).
     type Prepared: Send + Sync;           // today select_preps / union_preps / antijoin_preps / band shapes
-    /// the drafted function `kernel`; api.txt holds its exact form
+    /// Computes the output table from the made inputs; called once per step per file through `Kernels`.
     fn kernel<D: Run<S>, S: Tables, P: PlanInputs<S>, R: Resources>(prepared: &Self::Prepared, run: &mut KernelRun<'_, D, S, P, R>) -> Result<(), OperatorFault>;   //
 }
 ```
@@ -966,7 +966,7 @@ The tip's grouping key copies the key's cells: `Key::of(cells)` writes up to fou
 a `Vec<u64>`, and the grouping maps own one per distinct key:
 
 ```text
-/// build 139's function `of`, quoted as the evidence this section reads
+/// Build 139's grouping key over cells; the grouping index replaces it with no cell copies (sheet 5x).
 pub fn of(cells: &[u64]) -> Key {  @2a207464c:crates/ryo/crates/executor/src/finish/inline_key.rs:19
 let mut groups: FxHashMap<inline_key::Key, u64> = FxHashMap::default();  @2a207464c:crates/ryo/crates/executor/src/finish.rs:2012
 ```
@@ -1097,7 +1097,7 @@ that comes back is measured against this base. `VEC_NO_FILL_LEN` was not run on 
 
 ```text
 pub use ryo_values::profile as operators;  @2a207464c:crates/ryo/crates/executor/src/finish.rs:15  //
-/// build 139's function `leave`, quoted as the evidence this section reads
+/// Build 139's step-ledger exit; dropped with the ledger, the kit's points replace it.
 pub fn leave(start: ThreadTime, kind: &str, rows: usize, ran: bool) {  @2a207464c:crates/ryo/crates/values/src/profile.rs:113
 ```
 

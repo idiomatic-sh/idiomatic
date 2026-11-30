@@ -28,27 +28,27 @@ of one authority, which is why main put them behind one port. The "and" test pas
 **The contract, word for word.**
 
 ```text
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// The files a request covers, behind one port: the contract this crate restores and every disk read moves behind.
 pub trait CorpusPort: Send + Sync {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/interface.rs:10
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// Lists a request's files; the listing becomes its argument so one corpus value serves a whole call.
 fn inventory(&self) -> Result<CorpusInventory, CorpusError>;  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/interface.rs:17
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// Reads one file into a caller buffer; it now returns the bytes shared, so no copy is made.
 fn read(&self, entry: &CorpusEntry, into: &mut FileBytes) -> Result<(), CorpusError>;  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/interface.rs:25
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// Says whether one path is there, with its stamp; the kept store's warm check asks it instead of the disk.
 fn stat(&self, path: &FilePath) -> Result<PathStat, CorpusError>;  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/interface.rs:33
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// Answers a language's project lookup for one path; it now takes a borrowed path so a memo hit allocates nothing.
 fn observe_entry(&self, path: &FilePath) -> EntryObservation;  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/interface.rs:36
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// Compiles and parses path globs; it goes, because the one path-glob implementation is lint's.
 pub trait MatchingPort: Send + Sync {  @f4ae3bd802:crates/ryo/crates/execution/src/outbound/matching/interface.rs:8
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// Compiles a rule's globs into a matcher that makes a dyn call per path; lint's concrete PathGlobs replaces it.
 fn compile(&self, globs: &[Glob]) -> Result<GlobsMatcher, MatchingError>;  @f4ae3bd802:crates/ryo/crates/execution/src/outbound/matching/interface.rs:14
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// Checks one glob is valid; lint's Glob::try_from refuses a bad glob where it is made instead.
 fn parse(&self, glob: &Glob) -> Result<(), MatchingError>;  @f4ae3bd802:crates/ryo/crates/execution/src/outbound/matching/interface.rs:21
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// The matching crate's glob compile, one of three path methods that leave it for lint.
 fn compile_globs(&self, globs: &[GlobPattern<'_>]) -> Result<CompiledGlobs, MatchingError>;  @f4ae3bd802:crates/ryo/crates/matching/src/inbound/use_cases/matching/interface.rs:49
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// The matching crate's glob check, the second path method that leaves it for lint.
 fn parse_glob(&self, glob: GlobPattern<'_>) -> Result<(), MatchingError>;  @f4ae3bd802:crates/ryo/crates/matching/src/inbound/use_cases/matching/interface.rs:55
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// The matching crate's per-path glob match, the third path method; lint's select searches the sorted listing instead.
 fn match_globs(&self, globs: &CompiledGlobs, path: &std::path::Path, hits: &mut GlobHits);  @f4ae3bd802:crates/ryo/crates/matching/src/inbound/use_cases/matching/interface.rs:57
 ```
 
@@ -57,19 +57,19 @@ Types it names: `pub struct CorpusInventory(pub Vec<CorpusInput>);` (corpus/type
 values:
 
 ```text
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// Whether a file is executable; it fills the filesystem.executable column, so the corpus carries it on every stamp.
 pub enum ExecutablePermission {  @f4ae3bd802:crates/ryo/crates/values/src/domain/files/types.rs:10
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// One file of an inventory; it becomes an enum, a listed path with no stamp or one with a stamp, so no stamp is made up.
 pub struct CorpusEntry {  @f4ae3bd802:crates/ryo/crates/values/src/domain/files/types.rs:24
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// One inventory entry, readable or refused with the host's reason; the corpus's answer per listed file.
 pub enum CorpusInput {  @f4ae3bd802:crates/ryo/crates/values/src/domain/files/types.rs:38
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// A file handed to a factory, beside the disk or as text; its bytes become shared FileBytes.
 pub struct CorpusFile {  @f4ae3bd802:crates/ryo/crates/values/src/domain/files/types.rs:64
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// What a request covers, walked or listed; it becomes inventory's argument.
 pub enum CorpusListing {  @f4ae3bd802:crates/ryo/crates/values/src/domain/files/types.rs:75
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// A file's bytes as an owned buffer; it becomes a shared handle so one read serves every request.
 pub struct FileBytes(pub Vec<u8>);  @f4ae3bd802:crates/ryo/crates/values/src/domain/files/types.rs:84
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// A compiled glob set behind a dyn matcher; it goes with the second path-glob implementation.
 pub struct GlobsMatcher {  @f4ae3bd802:crates/ryo/crates/values/src/domain/files/types.rs:121
 pub matches: Arc<dyn Matching>,  @f4ae3bd802:crates/ryo/crates/values/src/domain/files/types.rs:123
 ```
@@ -121,26 +121,26 @@ globs. One divan bench (section 8).
 Quoted in this section, one per line:
 
 ```text
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// The files of one request, the answer of inventory; kept as the port's list type.
 pub struct CorpusInventory(pub Vec<CorpusInput>);  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/types.rs:7
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// The answer of stat, found or missing; Found now always carries a stamp.
 pub enum PathStat {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/types.rs:16
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// Why a read failed; Missing joins it so absence comes from the read itself, with the host's text.
 pub enum CorpusError {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/errors.rs:5
 builder.build_parallel().run(|| {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/adapters/ignore/adapter.rs:106
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// Main's stat of every listed path; it goes, because a listed inventory makes no syscall (perf row 51).
 fn listed(  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/adapters/ignore/adapter.rs:159
 for _ in 0_i32..2_i32 {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/adapters/ignore/adapter.rs:280
 if let Err(error) = self.corpus.read(file, &mut worker.tables.bytes) {  @f4ae3bd802:crates/ryo/crates/core/src/application/file_analysis/service.rs:204
 .map(|inventory| inventory.0)  @f4ae3bd802:crates/ryo/crates/core/src/application/storing/service.rs:125
 .any(|path| !matches!(corpus.stat(path), Ok(PathStat::Missing)))  @f4ae3bd802:crates/ryo/crates/core/src/application/project_context/service.rs:132
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// Cross-file analysis built over the port on main; it shows the run once read files through the corpus.
 pub fn new(corpus: Arc<dyn CorpusPort>, publication: Arc<dyn PublicationUseCase>) -> Self {  @f4ae3bd802:crates/ryo/crates/core/src/application/cross_file/service.rs:62
 Arc::new(corpus::factory::ignore(root, listing, beside, skipped))  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/composition.rs:143
 Arc::new(corpus::factory::memory(files, inventory))  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/composition.rs:146
 matching: &dyn MatchingPort,  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/service.rs:82
 .compile(&placement.globs)  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/service.rs:90
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// The cases every implementation of the port runs; kept beside the port, run by both adapters and the fake.
 pub fn check(adapter: &impl CorpusPort) {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/fixtures/contract.rs:81
 ```
 
@@ -154,9 +154,9 @@ execution's matching 117 (the fake deleted), values' files 184 (unchanged: `git 
 unchanged (`git diff` of `interface.rs`, `types.rs`, `errors.rs`: empty):
 
 ```text
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// Build 139's read, unchanged from main and called by nothing in the run; the corpus becomes the run's one reader again.
 fn read(&self, entry: &CorpusEntry, into: &mut FileBytes) -> Result<(), CorpusError>;  @2a207464c:crates/ryo/crates/core/src/outbound/corpus/interface.rs:25
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// Builds the disk corpus over one root; it now takes the kit and leaves the listing to inventory.
 pub fn ignore(  @2a207464c:crates/ryo/crates/core/src/outbound/corpus/factory.rs:9
 ```
 
@@ -226,13 +226,13 @@ opens and reads (`let f = fs::File::open(p).ok()?;` (stored/request_answers.rs:2
 tip):
 
 ```text
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// The SDK's fast path-glob set (literal probe, prefix ranges); it becomes lint's PathGlobs, the one implementation.
 pub(super) enum PathFilter {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/call_cache.rs:13
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// Compiles the SDK's path-glob set; it moves to lint with the set.
 pub(super) fn compile(names: &[sdk::Glob]) -> Result<Self, String> {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/call_cache.rs:19
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// Finds the ranges of a sorted listing a fixed prefix covers; the measured speed of selection, kept in lint.
 fn prefix_ranges(&self, inventory: &[String]) -> Option<Vec<std::ops::Range<usize>>> {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/call_cache.rs:55
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// Picks the files a rule's globs name from the sorted listing; becomes lint's select.
 pub(super) fn files(  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/call_cache.rs:161
 .filter(|p| inventory.binary_search_by(|v| v.as_str().cmp(p)).is_ok())  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/call_cache.rs:185
 let matcher = PathFilter::compile(names)?;  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:306
@@ -253,18 +253,18 @@ Quoted in this section, one per line:
 ```text
 pub(crate) mod adapter;  @2a207464c:crates/ryo/crates/core/src/outbound/corpus/adapters/memory.rs:3
 match super::composition::build_matching().parse(&CoreGlob(text.into())) {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/schemas.rs:45
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// Build 139's own file reads, grouped by path; their disk part becomes CorpusPort::read, the grouping stays with execute.
 pub fn versions<'s>(  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:726
 let bytes: Arc<[u8]> = std::fs::read(path)?.into();  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:744
 pub provided: Option<Arc<[u8]>>,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:189
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// One file version as build 139's executor holds it; it becomes FileVersion.
 pub struct Version<'s> {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:707
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// A failed read with the host's reason and whether the file was missing; it becomes CorpusError::Missing and Unreadable.
 pub struct ReadFailed {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:718
 pub seen: std::sync::atomic::AtomicU8,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:191
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// Records what a read found about a file's presence; absence now comes from the corpus read itself.
 fn saw(&self, read: &std::io::Result<()>) {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:217
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// Asks the disk whether a file no read reached is absent; replaced by CorpusError::Missing from the read.
 pub fn is_absent(&self) -> bool {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:200
 let absent = std::fs::metadata(Path::new(&*self.root).join(&self.path))  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:209
 Some(&id) => schedule.sources[id].is_absent(),  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/closed_workers.rs:32
@@ -272,23 +272,23 @@ None => std::fs::metadata(std::path::Path::new(&**root).join(path))  @2a207464c:
 std::fs::metadata(Path::new(src.root.as_ref()).join(&src.path))  @2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:117
 std::fs::File::open(std::path::Path::new(&*self.schedule.sources[slot].root).join(&self.schedule.sources[slot].path))  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:740
 Ok(std::fs::metadata(path)?.permissions().mode() & 0o111 != 0)  @2a207464c:crates/ryo/crates/executor/src/host_columns.rs:15
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// Who answers a project lookup: given files, the disk, or scoped roots; Given and Disk become the two adapters.
 pub enum Authority {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:284
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// Answers whether a path is a file or directory, given or on disk; it becomes observe_entry.
 pub fn observe(&self, files: &[l::FilePath], path: l::FilePath) -> EntryObservation {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:313
 Some(root) => match std::fs::metadata(Path::new(root).join(&*path)) {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:327
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// The per-call environment holding the disk memo; its memo becomes the corpus value's, its FileProject bridge execute's.
 pub struct Environment {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:583
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// Looks a path up on disk once and remembers it; the memo behind observe_entry.
 pub fn physical(&self, path: &Path) -> l::ObservedEntryState {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:615
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// Lists every path the disk was asked about, for the kept store's proof; it becomes observed.
 pub fn observed(&self, mut read: impl FnMut(&Path, l::ObservedEntryState)) {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:603
 impl l::FileProject for Environment {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:629
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// The kept store's file stamp; it becomes the corpus's Stamp, its hashing staying with the cache.
 pub struct Stamp {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs:29
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// Builds a stamp from file metadata; the disk adapter builds Stamp the same way from its one fstat.
 pub fn from_metadata(m: &fs::Metadata) -> Self {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs:38
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// The kept store's own stat, read and hash of a path; its disk part moves behind the corpus.
 pub fn observe(&mut self, p: &Path, mode: Probe) -> Option<Key> {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs:202
 fs::metadata(p).ok()?  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs:220
 let f = fs::File::open(p).ok()?;  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs:222
@@ -355,17 +355,17 @@ the code:
 ### 5b. The port
 
 ```text
-/// Drafted line this section explains; its contract form is in api.txt and spec.md section 5.
+/// The port every disk read goes through; main's name and place, held by lint as Box<dyn CorpusPort>.
 pub trait CorpusPort: Send + Sync {                                        @main
-    /// Drafted line this section explains; its contract form is in api.txt and spec.md section 5.
+    /// Lists one request's files; the listing is the argument so one value per root serves the whole call.
     fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError>;  // CHANGED: the listing is the argument
-    /// Drafted line this section explains; its contract form is in api.txt and spec.md section 5.
+    /// Reads one file version with one fstat; returns the bytes shared and their stamp.
     fn read(&self, entry: &CorpusEntry) -> Result<FileVersion, CorpusError>;   // CHANGED
-    /// Drafted line this section explains; its contract form is in api.txt and spec.md section 5.
+    /// Stats one path for the kept store's warm check; Found always carries a stamp.
     fn stat(&self, path: &FilePath) -> Result<PathStat, CorpusError>;      // main
-    /// Drafted line this section explains; its contract form is in api.txt and spec.md section 5.
+    /// Answers a language's project lookup, memoised per value, allocating nothing on a hit.
     fn observe_entry(&self, path: SourcePath<'_>) -> ObservedEntryState;   // CHANGED: borrowed in, Copy out; memoised per value
-    /// Drafted line this section explains; its contract form is in api.txt and spec.md section 5.
+    /// Lists every path observe_entry asked the disk about, for the kept store's proof.
     fn observed(&self, into: &mut Vec<EntryObservation>);                  // tip's Environment::observed
 }
 ```
@@ -450,10 +450,10 @@ The path globs are lint's (5df): inbound/lint's sheet holds `PathGlobsPort` (`co
 `GlobSchema` and `PathGlobsError`. Quoted for them, one per line:
 
 ```text
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// The SDK's error for a bad glob; it goes to lint with the path globs.
 pub struct GlobSchemaError {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/schemas.rs:22
 impl TryFrom<&str> for Glob {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/schemas.rs:40
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// A path glob whose text is private, made only through try_from; it goes to lint with the path globs.
 pub struct Glob(pub(super) Box<str>);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:37
 ```
 
@@ -495,10 +495,10 @@ a type that names its cases.
 Quoted in this section, one per line:
 
 ```text
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// Main's memory adapter making a write time up from the bytes; dropped, since a given file has no dates (FileOrigin::Given).
 fn written(bytes: &FileBytes) -> Nanoseconds {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/adapters/memory/adapter.rs:81
 let d = if let Some(v) = &source.provided {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:790
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// The cache's rule that both stamp times predate the run; it reads FileOrigin::Disk times, and stays the cache's.
 pub fn older_than(self, second: i64) -> bool {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs:51
 ```
 
@@ -525,7 +525,7 @@ if let Some(&state) = memo.1.get(path) { return state; }  @2a207464c:crates/ryo/
 if self.supplied.range(prefix.clone()..).next().is_some_and(|p| p.starts_with(&prefix)) {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:642
 let state = if self.beside_paths.contains(path) {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/adapters/ignore/adapter.rs:336
 let files: Arc<dyn corpus::interface::CorpusPort> = match reading {  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/composition.rs:141
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// Whether a glob set admits a path, an empty set admitting all; lint's select keeps that rule.
 fn matches(&self, path: &str, empty_matches: bool) -> bool {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/call_cache.rs:77
 impl std::fmt::Display for Glob {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:39
 impl AsRef<str> for Glob {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:45
@@ -685,7 +685,7 @@ let after = stamp(&file).map_err(|error| unreadable_file(entry, &error))?;  @f4a
 Quoted in this section, one per line:
 
 ```text
-/// Quoted from build 139 as the evidence this section cites; not a contract line.
+/// The bench that lists and reads every file of a tree; restated over FileVersion, with main's Memory variant back.
 fn inventory_and_read(bencher: divan::Bencher<'_, '_>, variant: Variant) {  @2a207464c:crates/ryo/crates/core/benches/performance/corpus/bench.rs:57
 let inventory = adapter.inventory().expect("the tree is listed");  @2a207464c:crates/ryo/crates/core/benches/performance/corpus/bench.rs:69
 adapter.read(entry, &mut buffer).expect("the file is read");  @2a207464c:crates/ryo/crates/core/benches/performance/corpus/bench.rs:77
@@ -797,9 +797,9 @@ CROSSED: per file
 Quoted in this section, one per line:
 
 ```text
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// Main's factory for files given as text; restored, so given requests go through the port.
 pub fn memory(  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/factory.rs:20
-/// Quoted from main as the evidence this section cites; not a contract line.
+/// Main's fake corpus, holding the only test of Unstable; restored behind fixtures.
 pub struct CorpusFake {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/fixtures/fake.rs:14
 let root = if let Some(id) = self.versions.get(&*key).cloned() {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:439
 pub observations: std::sync::Mutex<(usize, BTreeMap<std::path::PathBuf, l::ObservedEntryState>)>,  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:591

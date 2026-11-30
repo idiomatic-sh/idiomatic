@@ -43,27 +43,27 @@ pub use resources::{languages, linter, operator, query, relation};  @f4ae3bd802:
 **The linter contract, verbatim.**
 
 ```text
-/// the fn `lint` at main (entry.rs:24): quoted as the evidence this section reads.
+/// Main's free `lint` entry; build 139 removed it, the owner kept `new` and `lint`.
 pub fn lint(  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:24
-    /// the fn `new` at main (entry.rs:46): quoted as the evidence this section reads.
+    /// Main's `Linter::new` with a memory budget; the budget left the constructor.
     pub fn new(languages: Languages, pool: WorkerPool, memory: MemoryBudget, cache: Cache) -> Self {  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:46
-    /// the fn `prepare` at main (entry.rs:86): quoted as the evidence this section reads.
+    /// Main's `prepare`; removed at build 139, no released caller.
     pub fn prepare(  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:86
-/// the fn `lint_with` at main (entry.rs:114): quoted as the evidence this section reads.
+/// Main's `lint_with`; removed with the free entry.
 pub fn lint_with(linter: &Linter, mut request: LintRequest) -> Result<LintReport, LintError> {  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:114
 impl From<Workers> for WorkerPool {  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:145
 impl From<Arc<rayon::ThreadPool>> for WorkerPool {  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/composition.rs:263
-/// the struct `Linter` at main (types.rs:155): quoted as the evidence this section reads.
+/// Main's linter, over the session engine.
 pub struct Linter(LinterLintEngine);  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:155
-/// the struct `Workers` at main (types.rs:77): quoted as the evidence this section reads.
+/// How many workers to start; kept as the caller's choice.
 pub struct Workers(pub NonZeroUsize);  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:77
-/// the enum `Cache` at main (types.rs:94): quoted as the evidence this section reads.
+/// Main's cache mode enum; replaced by the kept-run adapter the caller passes (F5).
 pub enum Cache {  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:94
-/// the struct `WorkerPool` at main (types.rs:11): quoted as the evidence this section reads.
+/// A scheduler and its worker count; kept opaque as the caller's pool.
 pub struct WorkerPool(Arc<dyn SchedulerPort>, WorkerCount);  @f4ae3bd802:crates/ryo/crates/sdk/src/domain/capacity/types.rs:11
-/// the struct `Languages` at main (types.rs:135): quoted as the evidence this section reads.
+/// Main's linked languages in the SDK; `Languages` moves to the language crate.
 pub struct Languages(pub Vec<Language>);  @f4ae3bd802:crates/ryo/crates/sdk/src/domain/language/types.rs:135
-/// the fn `run` at main (entry.rs:18): quoted as the evidence this section reads.
+/// Main's `query::run`; kept, composing the rows use case per call.
 pub fn run(  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:18
 ```
 
@@ -71,7 +71,7 @@ pub fn run(  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:
 case, which the SDK composed per call in `composition.rs`:
 
 ```text
-/// the fn `build` at main (composition.rs:103): quoted as the evidence this section reads.
+/// Main's per-call composition of the corpus, where the cache directory was skipped (`store_skip`).
 pub(crate) fn build(  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/composition.rs:103
             ryo_core::inbound::use_cases::lint::use_case::LintUseCaseImpl::new(  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/composition.rs:154
 ```
@@ -102,22 +102,22 @@ depends on the SDK alone), 26-27 (benchmark data uses the SDK only), 39 `edges-a
 **Where.** Same crate; 6,809 Rust lines by the same count; `api.txt` 3,642 lines. The linter surface is the owner's:
 
 ```text
-    /// the fn `new` at build 139 (entry.rs:18): quoted as the evidence this section reads.
+    /// Build 139's constructor: languages, pool, cache; kept with the kept-run adapter in place of `Cache`.
     pub fn new(languages: Languages, pool: WorkerPool, cache: Cache) -> Self {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:18
-    /// the fn `lint` at build 139 (entry.rs:31): quoted as the evidence this section reads.
+    /// Build 139's round call; kept, one call into lint's use case.
     pub fn lint(&self, requests: Vec<LintRequest>) -> Vec<Result<LintReport, LintError>> {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:31
 impl Drop for Linter {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:82
 impl From<super::types::Workers> for WorkerPool {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:92
 impl From<Arc<rayon::ThreadPool>> for WorkerPool {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/composition.rs:68
-/// the struct `Linter` at build 139 (types.rs:129): quoted as the evidence this section reads.
+/// Build 139's linter over the executor engine; the new one holds `Box<dyn LintUseCase>`.
 pub struct Linter(LinterLintEngine);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:129
-/// the struct `Workers` at build 139 (types.rs:72): quoted as the evidence this section reads.
+/// Build 139's worker count, kept.
 pub struct Workers(pub NonZeroUsize);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:72
-/// the enum `Cache` at build 139 (types.rs:77): quoted as the evidence this section reads.
+/// Build 139's cache mode enum; replaced by `cache::{off, at}` (F5).
 pub enum Cache {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:77
-/// the struct `WorkerPool` at build 139 (types.rs:11): quoted as the evidence this section reads.
+/// Build 139's pool shape, kept: an `Arc<dyn SchedulerPort>` and its count.
 pub struct WorkerPool(Arc<dyn SchedulerPort>, WorkerCount);  @2a207464c:crates/ryo/crates/sdk/src/domain/capacity/types.rs:11
-/// the enum `MemoryBudget` at build 139 (types.rs:34): quoted as the evidence this section reads.
+/// Build 139's memory budget for `query run`; it is lint's `MemoryBudget` now.
 pub enum MemoryBudget {  @2a207464c:crates/ryo/crates/sdk/src/domain/capacity/types.rs:34
 pub use lint::session::print_measurement;  @2a207464c:crates/ryo/crates/sdk/src/resources/linter.rs:12
 ```
@@ -125,9 +125,9 @@ pub use lint::session::print_measurement;  @2a207464c:crates/ryo/crates/sdk/src/
 **It is not an edge any more: it is the driver's front half.** `Linter` holds a session number, not a use case:
 
 ```text
-/// the struct `LinterLintEngine` at build 139 (types.rs:133): quoted as the evidence this section reads.
+/// Build 139's engine with the scheduler, cache, languages and a session number; it leaves the SDK.
 pub(crate) struct LinterLintEngine {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:133
-/// the fn `build_engine` at build 139 (composition.rs:17): quoted as the evidence this section reads.
+/// Build 139's composition behind `Linter::new`; rewritten as section 5r.
 pub(crate) fn build_engine(languages: Vec<Language>, pool: WorkerPool, cache: super::types::Cache) -> LinterLintEngine {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/composition.rs:17
 ```
 
@@ -136,10 +136,10 @@ and `lint` walks each request, then runs a function pointer on the scheduler's o
 ```text
         let (execute, _) = super::executor::in_use();  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:35
             match Arc::clone(&engine.scheduler).on_owner(&mut job) {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:62
-/// the type `Execute` at build 139 (executor.rs:14): quoted as the evidence this section reads.
+/// Build 139's function pointer to the linked executor; it goes with the link point.
 pub(crate) type Execute = fn(usize, Vec<LintRequest>, &Languages, &Cache, NonZeroUsize) -> Vec<Result<LintReport, LintError>>;  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/executor.rs:14
 static LINKED: OnceLock<(Execute, fn(usize))> = OnceLock::new();  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/executor.rs:17
-/// the fn `in_use` at build 139 (executor.rs:23): quoted as the evidence this section reads.
+/// Build 139's lookup of the linked executor; it goes.
 pub(super) fn in_use() -> (Execute, fn(usize)) {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/executor.rs:23
 ```
 
@@ -147,7 +147,7 @@ The session lives in a thread-local map keyed by that number, which is why every
 
 ```text
     static SESSIONS: std::cell::RefCell<HashMap<usize, Live>> = Default::default();  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:4
-    /// the fn `admit` at build 139 (entry.rs:477): quoted as the evidence this section reads.
+    /// Build 139's admission inside the SDK session; it moves to lint.
     fn admit(&mut self, req: sdk::LintRequest, linked: &sdk::Languages, unbounded: bool) -> Result<RoundRequest, sdk::LintError> {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:477
 ```
 
@@ -167,7 +167,7 @@ thiserror, tracing.
 ```text
     let linter = sdk::Linter::new(languages, pool.clone(), sdk::Cache::None);  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:69
     let report = sdk::lint::rows::answer(&linter, lint, usize::try_from(request.limit.0).unwrap_or(usize::MAX), memory)  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:70
-/// the fn `answer` at build 139 (rows.rs:29): quoted as the evidence this section reads.
+/// Build 139's rows answer; it moves to lint's rows use case.
 pub(crate) fn answer(linter: &Linter, request: LintRequest, limit: usize, memory: MemoryBudget) -> Result<LintReport, LintError> {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/rows.rs:29
 ```
 
@@ -179,11 +179,11 @@ the SDK: Tastemaker's adapter, the benchmark's local adapter (2), the lint image
 line. The Tastemaker adapter is the product caller:
 
 ```text
-                /// the variant `Ok` at build 139 (adapter.rs:73): quoted as the evidence this section reads.
+                /// Tastemaker builds the linter over its own pool; it passes `WorkerPool::over` when it moves to this Ryo.
                 Ok(ryo::linter::Linter::new(  @2a207464c:crates/tastemaker/crates/core/src/outbound/analysis/adapters/ryo/adapter.rs:73
                     ryo::linter::WorkerPool::from(std::sync::Arc::clone(pool)),  @2a207464c:crates/tastemaker/crates/core/src/outbound/analysis/adapters/ryo/adapter.rs:75
         match ryo::query::validate(  @2a207464c:crates/tastemaker/crates/core/src/outbound/analysis/adapters/ryo/adapter.rs:89
-            /// the variant `Err` at build 139 (adapter.rs:99): quoted as the evidence this section reads.
+            /// Tastemaker matches a catalog refusal; it becomes `ValidateError::Refused { error }` (decision 1).
             Err(ryo::query::ValidateError::Catalog { reason }) => {  @2a207464c:crates/tastemaker/crates/core/src/outbound/analysis/adapters/ryo/adapter.rs:99
 ```
 
@@ -259,7 +259,7 @@ lint's `session_report::factory::*`. `WorkerPool` stays opaque and keeps build 1
 SchedulerPort`, so the pool holds it as `Arc<dyn SchedulerPort>`):
 
 ```text
-/// the struct `WorkerPool` at build 139 (types.rs:11): quoted as the evidence this section reads.
+/// The pool the SDK keeps opaque: a scheduler as `Arc<dyn SchedulerPort>` and its worker count.
 pub struct WorkerPool(Arc<dyn SchedulerPort>, WorkerCount);  @2a207464c:crates/ryo/crates/sdk/src/domain/capacity/types.rs:11
 ```
 
@@ -447,18 +447,18 @@ mechanism.
 2. `kit` = `ryo_measure::InstrumentsOff::new()` in `new`, the caller's `K` in `instrumented`; a clone goes to every
    service's `new`. `stores = ryo_store::Stores::new(ColumnPoolService::new(), kit.clone())`, once (row 54); a clone
    goes to the scan, the original to the cross-file.
-3. Six private marker types in `src/domain/wiring/types.rs` (Files, below), named by this edge and no library crate
+3.  Six private marker types in `src/domain/wiring/types.rs` (Files, below), named by this edge and no library crate
    (PATTERN.md section 7): `SdkSyntax: SyntaxEnv { Operators = OperatorCatalogService }`; `SdkLower: LowerEnv { Compare
    = CompareService, Catalog = CatalogService, Operators = OperatorCatalogService }`; `SdkLoad: LoadEnv { Parse =
-   ParseService<SyntaxService<SdkSyntax>>, Lower = LowerService<SdkLower>, Prepare = PrepareService }`;
-   `SdkCheck: CheckEnv { Syntax = SyntaxService<SdkSyntax>, Catalog = CatalogService }` (for validate, below); `SdkScan: ScanEnv {
+   ParseService<SyntaxService<SdkSyntax>>, Lower = LowerService<SdkLower>, Prepare = PrepareService }`; `SdkCheck:
+   CheckEnv { Syntax = SyntaxService<SdkSyntax>, Catalog = CatalogService }` (for validate, below); `SdkScan: ScanEnv {
    Stores = ryo_store::Stores, Screen = ScreenUseCaseImpl, Run = RunService }`; `SdkLint: LintEnv { Scan =
    ScanUseCaseImpl<SdkScan>, Receive = ReceiveUseCaseImpl, CrossFile = CrossFileUseCaseImpl<ryo_store::Stores>, Spread
    = SpreadUseCaseImpl, Instruments = the kit }`; `SdkBind: BindEnv` and `SdkCrossFile: CrossFileEnv` (one marker type
    each).
 4. `LintPorts<SdkLint>`, each field built once:
    - `languages: Arc::clone(&port)`;
-   - `load:
+   -  `load:
      Arc::new(ryo_lint::outbound::load::factory::programs(LoadService::<SdkLoad>::new(ParseService::new(SyntaxService::new(OperatorCatalogService::new())),
      LowerService::<SdkLower>::new(CompareService::new(), CatalogService::default(), OperatorCatalogService::new()),
      PrepareService::new())))`;
@@ -511,11 +511,11 @@ on a copy would copy every rule's query of every request before every call (row 
 inbound/validate:
 
 ```text
-/// the trait `RefusalPort:`: as the listing (api.txt) defines it, shown for the step this section describes.
+/// The port lint declares and the SDK implements over validate, to word a refused rule.
 pub trait ryo_lint::RefusalPort: Send + Sync
-/// the fn `refusal`: as the listing (api.txt) defines it, shown for the step this section describes.
+/// Takes the refused rule's query and the request's host relations; answers the spanned refusal or none.
 pub fn ryo_lint::RefusalPort::refusal(&self, ryo_ryoql::RyoQlQuery, &[ryo_relations::HostedRelation]) -> ryo_lint::Refusal
-/// the enum `Refusal`: as the listing (api.txt) defines it, shown for the step this section describes.
+/// What the refusal port answers: spanned or unspanned.
 pub enum ryo_lint::Refusal
 pub ryo_lint::Refusal::Spanned(ryo_ryoql::RefusedQuery)
 pub ryo_lint::Refusal::Unspanned
@@ -615,7 +615,10 @@ already carries. At the tip the opposite held: rows 10 (call cache), 13 (workers
 
 ## 9. Checks
 
-IMPORTS: lint, validate, programs, ryoql, plan, operators, relations, table, tree, screen, execute, project, language, store, cache, corpus, scheduler, measure (measure: the edge composes `ryo_measure::InstrumentsOff` in `Linter::new` for the product and gate images and takes the caller's kit in `Linter::instrumented` for the metered images)
+IMPORTS: lint,validate,programs,ryoql,plan,operators,relations,table,tree,screen,execute,project,language,store,cache,corpus,scheduler,measure
+
+The edge composes `ryo_measure::InstrumentsOff` in `Linter::new` for the product and gate images and takes the
+caller's kit in `Linter::instrumented` for the metered images.
 
 CROSSED: per request
 
@@ -638,7 +641,7 @@ CROSSED: per request
 
 ## 10. Decisions for the owner
 
-1. **Re-export, or keep the SDK's own public copies?** Example: the tip's `query::ValidateError` is a 7-variant mirror
+1.  **Re-export, or keep the SDK's own public copies?** Example: the tip's `query::ValidateError` is a 7-variant mirror
    of query_language's `TypecheckError`, kept in step by `validate/schemas.rs` (318 lines); Tastemaker matches
    `ValidateError::Catalog` (`adapter.rs:99`). Why it matters: copies are a second definition of each concept ("one
    definition per concept") and the mapping code is where drift lives; re-exports make every inbound type a public
@@ -648,8 +651,8 @@ CROSSED: per request
    `LintError::Rule` and `query::validate`'s `ValidateError::Refused` must carry one shape for one refused query. The
    lint listing now carries `RefusedQuery` in `Rule`, as validate does, so `ryo::linter::CheckError` is not re-exported.
    **Pick: re-export.** The review confirms it for validate (section B, "SDK wins":
-   `ryo::query::{ValidateRequest, ValidateReport, ValidateError}` are validate's, `StepCount` plan's). Accepted (owner: accept all picks for now): the
-   SDK re-exports the lower crates' types; the mapping code goes.
+   `ryo::query::{ValidateRequest, ValidateReport, ValidateError}` are validate's, `StepCount` plan's). Accepted (owner:
+   accept all picks for now): the SDK re-exports the lower crates' types; the mapping code goes.
 2. **Keep `From<Arc<rayon::ThreadPool>> for WorkerPool`?** Example: Tastemaker builds the linter over its own pool
    (`adapter.rs:75`), so one pool serves the whole check. Why: it puts a rayon type in the SDK's public API (the
    scheduler sheet flags it), so a rayon major version is an SDK major version. What we get by keeping it: one pool per

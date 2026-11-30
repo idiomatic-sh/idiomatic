@@ -29,29 +29,29 @@ of them is a designed store port:
   meet. Two adapters (memory, and spill to a directory), one contract fixture every adapter runs, one divan bench.
 
   ```text
-  /// The trait `FactsPort` (quoted from f4ae3bd802:interface.rs:12): the code this section cites as evidence.
+  /// Main's designed store port, the value an edge builds once; `Stores` takes its place as the table's `StoreFactory`.
   pub trait FactsPort: Send + Sync {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs:12
-      /// The function `worker` (quoted from f4ae3bd802:interface.rs:18): the code this section cites as evidence.
+      /// Opens a worker's handle; the draft keeps the shape as `StoreFactory::worker`, without the `Box` or the error.
       fn worker(&self) -> Result<Box<dyn FactsWorker>, FactsError>;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs:18
-  /// The trait `FactsWorker` (quoted from f4ae3bd802:interface.rs:34): the code this section cites as evidence.
+  /// Main's per-worker handle; the draft maps it onto `ryo_table::Tables` on `Store`.
   pub trait FactsWorker: Send + Sync {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs:34
-      /// The function `columns_mut` (quoted from f4ae3bd802:interface.rs:41): the code this section cites as evidence.
+      /// Hands out writable columns, a layout word; replaced by `Tables::write` and `TableFill`.
       fn columns_mut(&mut self) -> Result<ColumnsMut<'_>, FactsError>;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs:41
-      /// The function `rows` (quoted from f4ae3bd802:interface.rs:49): the code this section cites as evidence.
+      /// Reads one relation's rows, also a layout word; replaced by `Tables::read` and `TableRead`.
       fn rows(&self, relation: Relation) -> Result<ColumnsView<'_>, FactsError>;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs:49
-      /// The function `keep` (quoted from f4ae3bd802:interface.rs:56): the code this section cites as evidence.
+      /// Keeps words for the workers' meeting; replaced by the packed table that leaves a worker (`pack`).
       fn keep(&self, bucket: Bucket, words: WordsToKeep<'_>) -> Result<(), FactsError>;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs:56
-      /// The function `release` (quoted from f4ae3bd802:interface.rs:63): the code this section cites as evidence.
+      /// Gives the worker's tables back; kept as `Tables::release`.
       fn release(&mut self) -> Result<(), FactsError>;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs:63
-      /// The function `finished` (quoted from f4ae3bd802:interface.rs:70): the code this section cites as evidence.
+      /// Ends a worker and hands its kept words on; replaced by `PackedTable` and `renumber`.
       fn finished(self: Box<Self>) -> Result<Box<dyn FactsFinish>, FactsError>;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs:70
-  /// The trait `FactsFinish` (quoted from f4ae3bd802:interface.rs:74): the code this section cites as evidence.
+  /// Reads what the workers kept after the files; project now reads packed tables instead.
   pub trait FactsFinish: Send + Sync {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs:74
-      /// The function `kept` (quoted from f4ae3bd802:interface.rs:80): the code this section cites as evidence.
+      /// Answers one bucket's kept rows; replaced by reading packed tables.
       fn kept(&self, bucket: Bucket) -> Result<super::types::KeptBucket, FactsError>;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs:80
-      /// The function `sources` (quoted from f4ae3bd802:interface.rs:88): the code this section cites as evidence.
+      /// Answers where one bucket's rows came from; replaced by reading packed tables.
       fn sources(&self, bucket: Bucket) -> Result<super::types::KeptSources, FactsError>;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs:88
-  /// The function `check` (quoted from f4ae3bd802:contract.rs:336): the code this section cites as evidence.
+  /// Main's contract test over one adapter; the draft restates it over `Tables` and `PackedTable`.
   pub fn check(adapter: &dyn FactsPort) {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/fixtures/contract.rs:336
   ```
 
@@ -68,12 +68,12 @@ of them is a designed store port:
   crate-internal contracts:
 
   ```text
-  /// The trait `KeptRoom` (quoted from f4ae3bd802:types.rs:14): the code this section cites as evidence.
+  /// Main's room a worker's buffer keeps past a file; kept as a crate-internal concept over the size classes.
   pub(crate) trait KeptRoom {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/kept_room/types.rs:14
-  /// The trait `Poolable` (quoted from f4ae3bd802:types.rs:79): the code this section cites as evidence.
+  /// Main's poolable item (fits, held, emptied); kept crate-internal beside `KeptRoom`.
   pub(crate) trait Poolable: Default {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/kept_room/types.rs:79
   impl Poolable for Table {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/kept_room/types.rs:89
-  /// The struct `KeptPool` (quoted from f4ae3bd802:value.rs:7): the code this section cites as evidence.
+  /// Main's per-worker buffer pool; folds into `ColumnPoolService`.
   pub(crate) struct KeptPool<T> {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/kept_room/types/kept_pool/value.rs:7
   pub(crate) const KEPT_ROOM: usize = 1 << 12;  @f4ae3bd802:crates/ryo/crates/operators/src/domain/kept_room/constants.rs:7
   pub(crate) const POOL_INDEXES: usize = 64;  @f4ae3bd802:crates/ryo/crates/operators/src/domain/kept_room/constants.rs:12
@@ -102,13 +102,13 @@ Proof on main: the facts contract fixture's 9 case rows, run against both adapte
 fake), for example
 
 ```text
-        /// The field `name` (quoted from f4ae3bd802:contract.rs:294): the code this section cites as evidence.
+        /// Main's contract case: rows appended are read back; restated over `Stores`.
         name: CaseName("appended_rows_are_read_back"),  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/fixtures/contract.rs:294
-        /// The field `name` (quoted from f4ae3bd802:contract.rs:300): the code this section cites as evidence.
+        /// Main's contract case: a new file sees nothing of the last; restated over `Stores`.
         name: CaseName("the_next_file_replaces_the_rows_of_the_one_before"),  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/fixtures/contract.rs:300
-        /// The field `name` (quoted from f4ae3bd802:contract.rs:312): the code this section cites as evidence.
+        /// Main's contract case: releasing first keeps nothing; restated over `Stores`.
         name: CaseName("releasing_before_appending_keeps_nothing"),  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/fixtures/contract.rs:312
-        /// The field `name` (quoted from f4ae3bd802:contract.rs:306): the code this section cites as evidence.
+        /// Main's contract case: words wait until the finish; restated over the packed table.
         name: CaseName("words_wait_in_a_bucket_until_the_finish"),  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/fixtures/contract.rs:306
 ```
 
@@ -117,9 +117,9 @@ measurement" (`execution_runtime/benches/performance/facts/bench.rs:3-4`, `fn re
 pool rows, for example
 
 ```text
-        /// The field `name` (quoted from f4ae3bd802:service_test.rs:27): the code this section cites as evidence.
+        /// Main's room case: a buffer within the cap keeps its room; restated over the size classes.
         name: CaseName("a_buffer_within_the_cap_keeps_its_room_emptied"),  @f4ae3bd802:crates/ryo/crates/operators/src/domain/kept_room/service_test.rs:27
-        /// The field `name` (quoted from f4ae3bd802:value_test.rs:39): the code this section cites as evidence.
+        /// Main's pool case: a dropped table is kept for the next node; restated over the size classes.
         name: CaseName("a_dropped_table_is_kept_emptied_for_the_next_node"),  @f4ae3bd802:crates/ryo/crates/operators/src/domain/kept_room/types/kept_pool/value_test.rs:39
 ```
 
@@ -152,86 +152,86 @@ tests in the ranges below; 160 public items (counted by `^\s*pub (fn|struct|enum
 The contract actually called is no contract: public fields and free functions.
 
 ```text
-/// The struct `Table` (quoted from 2a207464c:finish.rs:148): the code this section cites as evidence.
+/// Build 139's table, every field public; becomes the opaque `WorkerTable`.
 pub struct Table {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:148
-    /// The field `cols` (quoted from 2a207464c:finish.rs:151): the code this section cites as evidence.
+    /// The column vectors, the layout word no signature may name; private inside `WorkerTable`.
     pub cols: Vec<Vec<u64>>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:151
     static POOL: RefCell<([Vec<Vec<u64>>; CLASSES], usize)> = const { RefCell::new(([const { Vec::new() }; CLASSES], 0)) };  @2a207464c:crates/ryo/crates/executor/src/finish.rs:159
 pub const POOL_CELLS: usize = 1 << 22;  @2a207464c:crates/ryo/crates/executor/src/finish.rs:163
     static POOL_LIMIT: std::cell::Cell<usize> = const { std::cell::Cell::new(POOL_CELLS) };  @2a207464c:crates/ryo/crates/executor/src/finish.rs:167
-/// The struct `PoolBudget` (quoted from 2a207464c:finish.rs:172): the code this section cites as evidence.
+/// Build 139's per-worker share of the pool; becomes `Store`, set on the job's thread (perf row 54).
 pub struct PoolBudget(usize);  @2a207464c:crates/ryo/crates/executor/src/finish.rs:172
-    /// The function `for_workers` (quoted from 2a207464c:finish.rs:175): the code this section cites as evidence.
+    /// Divides the pool by the workers active in the job; kept as `StoreFactory::worker(WorkerShare)`.
     pub fn for_workers(workers: usize) -> Self {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:175
 impl Drop for PoolBudget {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:180
 pub const CLASSES: usize = 20;  @2a207464c:crates/ryo/crates/executor/src/finish.rs:186
-/// The function `take_col` (quoted from 2a207464c:finish.rs:192): the code this section cites as evidence.
+/// Takes a cleared column from its size class; becomes `ColumnPool::take`.
 pub fn take_col(p: &mut ([Vec<Vec<u64>>; CLASSES], usize), n: usize) -> Vec<u64> {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:192
 impl Drop for Table {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:209
-    /// The function `retained` (quoted from 2a207464c:finish.rs:218): the code this section cites as evidence.
+    /// Makes a table with exact, unpooled room for tables kept past their step; kept as `write_retained`.
     pub fn retained(names: Names, tys: Tys, rows: usize) -> Self {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:218
         let cols = (0..names.len()).map(|_| Vec::with_capacity(rows)).collect();  @2a207464c:crates/ryo/crates/executor/src/finish.rs:219
-    /// The function `with_rows` (quoted from 2a207464c:finish.rs:227): the code this section cites as evidence.
+    /// Makes a table with room for `n` rows from the pool; becomes `Tables::write`.
     pub fn with_rows(names: impl Into<Names>, tys: impl Into<Tys>, n: usize) -> Self {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:227
-    /// The function `copy` (quoted from 2a207464c:finish.rs:239): the code this section cites as evidence.
+    /// Copies a whole table; dropped, since a clone now shares.
     pub fn copy(&self) -> Table {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:239
-    /// The function `release` (quoted from 2a207464c:finish.rs:258): the code this section cites as evidence.
+    /// Gives a table's columns back to the pool; kept as `Tables::release`.
     pub fn release(&mut self) {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:258
                 if cap == 0 || cap > POOL_CELLS / 16 || *cells + cap > POOL_LIMIT.with(std::cell::Cell::get) {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:267
-/// The struct `Index` (quoted from 2a207464c:finish.rs:3787): the code this section cites as evidence.
+/// One column's row index; kept inside the table, built on the first `matching` (perf row 22).
 pub struct Index {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:3787
 pub const IX_CELLS: usize = 1 << 20;  @2a207464c:crates/ryo/crates/executor/src/finish.rs:3801
-    /// The function `build_column` (quoted from 2a207464c:finish.rs:3847): the code this section cites as evidence.
+    /// Builds an index over one column; called once per column by `matching`.
     pub fn build_column(n: usize, column: fact_view::Column<'_>) -> Index {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:3847
-/// The function `table_index` (quoted from 2a207464c:finish.rs:3936): the code this section cites as evidence.
+/// Builds a join's index over several columns; stays operators' scratch.
 pub fn table_index(f: &mut File<'_>, tn: usize, t: &Table, cols: &[usize]) -> Rc<Index> {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:3936
 pub const KEEP: usize = 1 << 14;  @2a207464c:crates/ryo/crates/executor/src/finish/recycle.rs:12
 pub const ROW_CELLS: usize = 1 << 20;  @2a207464c:crates/ryo/crates/executor/src/finish/recycle.rs:22
-/// The function `rows_with` (quoted from 2a207464c:recycle.rs:26): the code this section cites as evidence.
+/// Hands out a pooled row-number list; operators' `FileBuffers`, not the store's.
 pub fn rows_with(fill: impl FnOnce(&mut Vec<u32>)) -> Rc<Vec<u32>> {  @2a207464c:crates/ryo/crates/executor/src/finish/recycle.rs:26
-/// The function `take_cols` (quoted from 2a207464c:recycle.rs:76): the code this section cites as evidence.
+/// Takes column lists from their pool; private inside `ColumnPoolService`.
 pub fn take_cols(k: usize) -> Vec<Vec<u64>> {  @2a207464c:crates/ryo/crates/executor/src/finish/recycle.rs:76
-/// The function `rc` (quoted from 2a207464c:recycle.rs:104): the code this section cites as evidence.
+/// Wraps a table in its shared handle; `WorkerTable` is that handle.
 pub fn rc(t: Table) -> Rc<Table> {  @2a207464c:crates/ryo/crates/executor/src/finish/recycle.rs:104
-/// The function `recycle` (quoted from 2a207464c:recycle.rs:123): the code this section cites as evidence.
+/// Recycles a table's allocation when its last handle drops; kept as `WorkerTable`'s drop.
 pub fn recycle(mut r: Rc<Table>) {  @2a207464c:crates/ryo/crates/executor/src/finish/recycle.rs:123
 /// All representations decode to the exact canonical u64, including public nulls.  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:38
 pub enum Words {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:40
-/// The type alias `BlockBytes` (quoted from 2a207464c:population.rs:52): the code this section cites as evidence.
+/// The bytes of a stored block, shared across threads; part of the packed form.
 pub type BlockBytes = Arc<dyn AsRef<[u8]> + Send + Sync>;  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:52
-    /// The function `pack` (quoted from 2a207464c:population.rs:104): the code this section cites as evidence.
+    /// Packs one column's words into the narrowest form; kept in `packed_words` (perf row 18).
     pub fn pack(v: std::borrow::Cow<'_, [u64]>) -> Self {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:104
-/// The struct `ColumnBlock` (quoted from 2a207464c:population.rs:158): the code this section cites as evidence.
+/// A packed table's columns; becomes `PackedTable` (M3).
 pub struct ColumnBlock<C> {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:158
-/// The type alias `WorkerBlock` (quoted from 2a207464c:population.rs:169): the code this section cites as evidence.
+/// The worker's packed block form; carried as `PackedTable`.
 pub type WorkerBlock = ColumnBlock<Arc<[Words]>>;  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:169
-/// The enum `Column` (quoted from 2a207464c:fact_view.rs:21): the code this section cites as evidence.
+/// Build 139's column view with one arm per storage form; becomes the Copy `WorkerColumn`.
 pub enum Column<'a> {  @2a207464c:crates/ryo/crates/executor/src/finish/fact_view.rs:21
-    /// The variant `Words` (quoted from 2a207464c:fact_view.rs:25): the code this section cites as evidence.
+    /// The lent-column arm with the file's word maps; why the store translates once through the word cache (M13).
     Words(&'a [CellWord], &'a [u32], &'a rustc_hash::FxHashMap<u32,u32>, u32),  @2a207464c:crates/ryo/crates/executor/src/finish/fact_view.rs:25
-    /// The function `cell` (quoted from 2a207464c:fact_view.rs:82): the code this section cites as evidence.
+    /// Reads one cell of a table view; kept as `WorkerReader::cell`.
     pub fn cell(self, column: usize, row: usize) -> u64 {  @2a207464c:crates/ryo/crates/executor/src/finish/fact_view.rs:82
-/// The function `cached` (quoted from 2a207464c:fact_view.rs:133): the code this section cites as evidence.
+/// Caches a lent column's translation; kept inside the filled table (perf row 39).
 pub fn cached<'a>(cache: &'a ColumnCache, column: usize, lent: Column<'a>) -> Column<'a> {  @2a207464c:crates/ryo/crates/executor/src/finish/fact_view.rs:133
-/// The enum `Fact` (quoted from 2a207464c:fact_view.rs:150): the code this section cites as evidence.
+/// Build 139's reader over an owned or lent table; becomes the Copy `WorkerReader`.
 pub enum Fact<'a> {  @2a207464c:crates/ryo/crates/executor/src/finish/fact_view.rs:150
-/// The struct `FileVersion` (quoted from 2a207464c:file_version.rs:6): the code this section cites as evidence.
+/// A file version's tree columns and caches; the tree half goes to domain/tree, the rest to execute.
 pub struct FileVersion<'a> {  @2a207464c:crates/ryo/crates/executor/src/finish/file_version.rs:6
-    /// The field `kind` (quoted from 2a207464c:file_version.rs:13): the code this section cites as evidence.
+    /// The tree's node kinds column; domain/tree's.
     pub kind: &'a [u16],  @2a207464c:crates/ryo/crates/executor/src/finish/file_version.rs:13
-    /// The field `by_start` (quoted from 2a207464c:file_version.rs:20): the code this section cites as evidence.
+    /// The tree's start-offset index, built once per version; domain/tree's (perf row 22).
     pub by_start: RefCell<Option<Index>>,  @2a207464c:crates/ryo/crates/executor/src/finish/file_version.rs:20
-/// The struct `NodeTable` (quoted from 2a207464c:types.rs:31): the code this section cites as evidence.
+/// The language's node table; becomes domain/tree's `FileTree`.
 pub struct NodeTable(pub(crate) NodeTableEngine);  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:31
-/// The struct `NodeTableBuilder` (quoted from 2a207464c:types.rs:287): the code this section cites as evidence.
+/// The node table's builder; becomes `FileTree::writer`.
 pub struct NodeTableBuilder<'a>(pub(crate) BuilderState<'a>);  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:287
-/// The function `builder` (quoted from 2a207464c:service.rs:43): the code this section cites as evidence.
+/// Opens a node table for a file; replaced by `FileTree::writer`.
 pub fn builder(table: &mut NodeTable, kinds: Count) -> NodeTableBuilder<'_> {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:43
-/// The function `finished` (quoted from 2a207464c:service.rs:862): the code this section cites as evidence.
+/// Finishes a node table; replaced by the tree writer's finish.
 pub fn finished<'b>(builder: &'b mut NodeTableBuilder<'_>) -> &'b NodeTable {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:862
-/// The struct `FilledColumns` (quoted from 2a207464c:types.rs:265): the code this section cites as evidence.
+/// A language's filled columns; replaced by `WorkerWriter` through `TableFill`.
 pub struct FilledColumns(pub Vec<FilledColumn>);  @2a207464c:crates/ryo/crates/language/src/domain/facts/types.rs:265
-/// The struct `FilledColumn` (quoted from 2a207464c:types.rs:277): the code this section cites as evidence.
+/// One filled column of words; adopted by `TableFill::column` without a copy (perf row 25).
 pub struct FilledColumn(pub Vec<CellWord>);  @2a207464c:crates/ryo/crates/language/src/domain/facts/types.rs:277
 ```
 
@@ -255,9 +255,9 @@ anywhere in the Ryo crates at the tip). What exists: the two `fact_view` tests (
 `#[test]` over 11 case rows,
 
 ```text
-        /// The field `name` (quoted from 2a207464c:service_test.rs:91): the code this section cites as evidence.
+        /// The tree's id-order case; carried by domain/tree.
         name: CaseName("nodes_take_the_first_ids_in_pre_order_then_tokens_in_source_order"),  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service_test.rs:91
-/// The function `succeeds` (quoted from 2a207464c:service_test.rs:331): the code this section cites as evidence.
+/// The tree's case-table runner; carried by domain/tree.
 fn succeeds() {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service_test.rs:331
 ```
 

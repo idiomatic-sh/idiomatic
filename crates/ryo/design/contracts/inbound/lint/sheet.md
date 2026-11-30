@@ -42,25 +42,25 @@ edges, as the owner decided ("the edge owned by the sdk composes"; plan section 
 **The contract, verbatim.**
 
 ```text
-/// the trait `LintUseCase:` at main (interface.rs:7): quoted as the evidence this section reads.
+/// Main's lint use case: the designed contract this crate puts the SDK's session behind.
 pub trait LintUseCase: Send + Sync {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/interface.rs:7
-/// the fn `lint` at main (interface.rs:16): quoted as the evidence this section reads.
+/// Main's one call took one request; the new `lint` takes the round's list and answers one result per request.
 fn lint(&self, request: LintRequest) -> Result<LintReport, LintError>;  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/interface.rs:16
-/// the struct `LintUseCaseImpl` at main (use_case.rs:66): quoted as the evidence this section reads.
+/// Main's implementor, which held fourteen positional collaborators; replaced by `LintUseCaseImpl<E>` over `LintPorts`.
 pub struct LintUseCaseImpl {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/use_case.rs:66
-/// the fn `new` at main (use_case.rs:111): quoted as the evidence this section reads.
+/// Main's constructor; the new one takes one `LintPorts<E>` bundle.
 pub fn new(  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/use_case.rs:111
-/// the fn `compiling_into` at main (use_case.rs:162): quoted as the evidence this section reads.
+/// Main's builder that kept compiled plans between calls; the compiled-plan cache is programs' now.
 pub fn compiling_into(mut self, plans: CompiledPlans) -> Self {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/use_case.rs:162
-/// the fn `counting` at main (use_case.rs:170): quoted as the evidence this section reads.
+/// Main's per-row observer hook; it goes, the kit's points replace it.
 pub fn counting(mut self, observer: fn() -> Arc<dyn ObserverPort>) -> Self {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/use_case.rs:170
-/// the struct `LintRequest` at main (types.rs:36): quoted as the evidence this section reads.
+/// Main's request type; its fields carry over, typed by their owners.
 pub struct LintRequest {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/types.rs:36
-/// the field `answer` at main (types.rs:48): quoted as the evidence this section reads.
+/// Main's answer shape that picked findings or rows; `rows` is its own use case now.
 pub answer: AnswerShape,  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/types.rs:48
-/// the struct `LintReport` at main (types.rs:143): quoted as the evidence this section reads.
+/// Main's report with counts nothing fills at build 139; decision 8 drops the four extras.
 pub struct LintReport {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/types.rs:143
-/// the enum `LintError` at main (errors.rs:18): quoted as the evidence this section reads.
+/// Main's lint error enum; build 139's sixteen SDK variants are the ones kept.
 pub enum LintError {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/errors.rs:18
 pub const DEFAULT_LIMIT: u64 = 20;  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/constants.rs:4
 ```
@@ -73,21 +73,21 @@ rows. One request per call.
 Called before it, on every SDK lint, and its two ports:
 
 ```text
-/// the trait `OpenUseCase:` at main (interface.rs:7): quoted as the evidence this section reads.
+/// Main's open use case; decision 5 folds it into lint.
 pub trait OpenUseCase: Send + Sync {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/open/interface.rs:7
-/// the fn `open` at main (interface.rs:13): quoted as the evidence this section reads.
+/// Main's open call, which checked the catalog before a run; that check becomes lint's step 1.
 fn open(&self, request: OpenRequest) -> Result<OpenReport, OpenError>;  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/open/interface.rs:13
-/// the fn `new` at main (use_case.rs:30): quoted as the evidence this section reads.
+/// Main's open constructor over the language and memory ports.
 pub fn new(language: Arc<dyn LanguagePort>, memory: Arc<dyn MemoryPort>) -> Self {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/open/use_case.rs:30
-/// the trait `MemoryPort:` at main (interface.rs:7): quoted as the evidence this section reads.
+/// Main's memory port, carried verbatim for `rows`' budget.
 pub trait MemoryPort: Send + Sync {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/memory/interface.rs:7
-/// the fn `budget` at main (interface.rs:15): quoted as the evidence this section reads.
+/// The budget `rows` may use, read before the run.
 fn budget(&self) -> Result<MemoryBytes, MemoryError>;  @f4ae3bd802:crates/ryo/crates/core/src/outbound/memory/interface.rs:15
-/// the fn `resident_bytes` at main (interface.rs:22): quoted as the evidence this section reads.
+/// The bytes held now, read before the first file and after the last.
 fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError>;  @f4ae3bd802:crates/ryo/crates/core/src/outbound/memory/interface.rs:22
-/// the fn `sysinfo` at main (factory.rs:8): quoted as the evidence this section reads.
+/// Main's memory factory, kept as `memory::factory::sysinfo`, called only by edges.
 pub fn sysinfo(  @f4ae3bd802:crates/ryo/crates/core/src/outbound/memory/factory.rs:8
-/// the trait `RowSinkPort:` at main (interface.rs:10): quoted as the evidence this section reads.
+/// Main's row sink; decision 5 moves it to the command line's output.
 pub trait RowSinkPort: Send + Sync {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/row_sink/interface.rs:10
 ```
 
@@ -97,13 +97,13 @@ read in full).
 **The SDK's entries over it** (each one request per call; the linter holds a memory budget):
 
 ```text
-/// the fn `lint` at main (entry.rs:24): quoted as the evidence this section reads.
+/// Main's free `lint` entry; build 139 removed it and the owner kept only `new` and `lint`.
 pub fn lint(  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:24
-/// the fn `new` at main (entry.rs:46): quoted as the evidence this section reads.
+/// Main's `Linter::new` with a memory budget; the budget left the constructor.
 pub fn new(languages: Languages, pool: WorkerPool, memory: MemoryBudget, cache: Cache) -> Self {  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:46
-/// the fn `prepare` at main (entry.rs:86): quoted as the evidence this section reads.
+/// Main's `prepare`; removed at build 139, no released caller.
 pub fn prepare(  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:86
-/// the fn `lint_with` at main (entry.rs:114): quoted as the evidence this section reads.
+/// Main's `lint_with`; removed at build 139 with the free entry.
 pub fn lint_with(linter: &Linter, mut request: LintRequest) -> Result<LintReport, LintError> {  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:114
 let opened = super::composition::build_open(budget)  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:122
 ryo_core::inbound::use_cases::lint::use_case::LintUseCaseImpl::new(  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/composition.rs:154
@@ -146,21 +146,21 @@ with no implementor and a second family of types (`core/src/inbound/use_cases/li
 Linter::new(languages, pool, cache) and Linter::lint(&self, Vec<LintRequest>)", engine/STATE.md:10923):
 
 ```text
-/// the fn `new` at build 139 (entry.rs:18): quoted as the evidence this section reads.
+/// Build 139's `Linter::new`: the owner's constructor, kept with the kept-run adapter in place of `Cache`.
 pub fn new(languages: Languages, pool: WorkerPool, cache: Cache) -> Self {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:18
-/// the fn `lint` at build 139 (entry.rs:31): quoted as the evidence this section reads.
+/// Build 139's round call, `Vec` in and `Vec` out; this crate's `LintUseCase::lint` takes the same shape.
 pub fn lint(&self, requests: Vec<LintRequest>) -> Vec<Result<LintReport, LintError>> {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/entry.rs:31
-/// the struct `Linter` at build 139 (types.rs:129): quoted as the evidence this section reads.
+/// Build 139's linter holds the executor-driving engine; the new `Linter` holds the composed lint use case.
 pub struct Linter(LinterLintEngine);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:129
-/// the struct `LintRequest` at build 139 (types.rs:169): quoted as the evidence this section reads.
+/// Build 139's request in the SDK; it moves here, one definition per word.
 pub struct LintRequest {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:169
-/// the struct `LintReport` at build 139 (types.rs:281): quoted as the evidence this section reads.
+/// Build 139's report in the SDK; it moves here without `rows_total`.
 pub struct LintReport {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:281
-/// the field `rows_total` at build 139 (types.rs:292): quoted as the evidence this section reads.
+/// The hidden row total `query run` read; `RunReport.total` replaces it.
 pub(crate) rows_total: usize,  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:292
-/// the enum `LintError` at build 139 (errors.rs:11): quoted as the evidence this section reads.
+/// Build 139's sixteen lint errors; kept, with `Rule` carrying ryoql's `RefusedQuery`.
 pub enum LintError {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/errors.rs:11
-/// the enum `ProviderCode` at build 139 (errors.rs:141): quoted as the evidence this section reads.
+/// Build 139's provider codes; folded into execute's `ProviderFault` (same four variants).
 pub enum ProviderCode {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/errors.rs:141
 ```
 
@@ -171,7 +171,7 @@ then runs the whole list on the pool's owner thread
 through a function pointer a test may replace:
 
 ```text
-/// the type `Execute` at build 139 (executor.rs:14): quoted as the evidence this section reads.
+/// Build 139's function pointer to the linked executor; it goes with the link point.
 pub(crate) type Execute = fn(usize, Vec<LintRequest>, &Languages, &Cache, NonZeroUsize) -> Vec<Result<LintReport, LintError>>;  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/executor.rs:14
 LINKED.get().copied().unwrap_or((super::session::execute_round, super::session::release_session))  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/executor.rs:24
 ```
@@ -180,16 +180,16 @@ LINKED.get().copied().unwrap_or((super::session::execute_round, super::session::
 
 ```text
 static SESSIONS: std::cell::RefCell<HashMap<usize, Live>> = Default::default();  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:4
-/// the fn `execute_round` at build 139 (entry.rs:37): quoted as the evidence this section reads.
+/// Build 139's round driver on the owner thread; its steps become `lint`'s nine steps.
 pub(crate) fn execute_round(  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:37
-/// the fn `execute_rows` at build 139 (entry.rs:16): quoted as the evidence this section reads.
+/// Build 139's rows driver; it becomes `RowsUseCase::rows`.
 pub(crate) fn execute_rows(  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:16
 let result = self.admit(request, linked, true);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:382
-/// the fn `admit` at build 139 (entry.rs:477): quoted as the evidence this section reads.
+/// Build 139's admission of one request; it becomes step 1 (`domain/admit`).
 fn admit(&mut self, req: sdk::LintRequest, linked: &sdk::Languages, unbounded: bool) -> Result<RoundRequest, sdk::LintError> {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:477
 self.batch.prepare_rules(items);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:605
 self.batch.epoch_with_store(&self.languages, &mut self.state, Some(store));  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:392
-/// the fn `deliver` at build 139 (entry.rs:726): quoted as the evidence this section reads.
+/// Build 139's decode of answer rows into findings; it becomes step 9 (`domain/decode`).
 fn deliver(&mut self, request: Pending, linked: &sdk::Languages) -> Reply {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:726
 let receipt = Batch::answer(&self.batch.work[*i], &self.state.answers)  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:736
 tracing::event!(name: "run", target: "ryo::node_counters", tracing::Level::INFO, runs = runs, nodes = nodes);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:405
@@ -198,21 +198,21 @@ completed_calls: [VecDeque<(CallKey, sdk::LintReport)>; 2],  @2a207464c:crates/r
 let memoize = unbounded && self.store.is_none() && authority == Authority::Given  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:529
 && let Some((_, report)) = self.completed_calls[memo_pool].iter().find(|(saved, _)| saved == &memo)  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:549
 let proof = self.store.as_mut().unwrap().request_inputs(  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:585
-/// the struct `CallCache` at build 139 (call_cache.rs:117): quoted as the evidence this section reads.
+/// Build 139's whole-call memo; decision 3 drops it.
 pub(super) struct CallCache {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/call_cache.rs:117
-/// the fn `query` at build 139 (call_cache.rs:216): quoted as the evidence this section reads.
+/// Build 139's per-request rehash of a rule text; keys are made once per rule text per call now.
 pub(super) fn query(&mut self, query: &str) -> (Rc<str>, stored::Key) {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/call_cache.rs:216
-/// the fn `answer` at build 139 (rows.rs:29): quoted as the evidence this section reads.
+/// Build 139's rows answer under a memory budget; it becomes the rows use case.
 pub(crate) fn answer(linter: &Linter, request: LintRequest, limit: usize, memory: MemoryBudget) -> Result<LintReport, LintError> {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/rows.rs:29
 let port = ryo_core::outbound::memory::factory::sysinfo(budgeted(memory));  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/rows.rs:33
-/// the fn `listed` at build 139 (walk.rs:18): quoted as the evidence this section reads.
+/// Build 139's walk of a listed corpus; it moves to the corpus's `inventory`.
 pub(super) fn listed(request: LintRequest, engine: &LinterLintEngine) -> Result<(LintRequest, Vec<(RelativePath, Box<str>)>), LintError> {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/walk.rs:18
 let walk = ryo_core::outbound::corpus::factory::ignore(  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/walk.rs:38
-/// the fn `naming_unread` at build 139 (walk.rs:116): quoted as the evidence this section reads.
+/// Build 139's naming of unread files; it stays in lint's report split.
 pub(super) fn naming_unread(mut report: LintReport, failed: Vec<(RelativePath, Box<str>)>) -> LintReport {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/walk.rs:116
-/// the fn `print_measurement` at build 139 (session.rs:42): quoted as the evidence this section reads.
+/// Build 139's public measurement print behind `bench-hooks`; replaced by the session-report adapter.
 pub fn print_measurement() {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session.rs:42
-/// the fn `print_measurement` at build 139 (measure.rs:47): quoted as the evidence this section reads.
+/// Build 139's private printer of the `CHECK_SESSION` lines; `check_session_line()` writes the same lines.
 pub(crate) fn print_measurement() {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/measure.rs:47
 ```
 
@@ -231,7 +231,7 @@ Tastemaker's analysis adapter (1) and its check worker (1). `rows::answer`: the 
 replay fixtures), and core's `FindingCoordinates` by the executor and the SDK's language contract:
 
 ```text
-/// the struct `FindingCoordinates` at build 139 (coordinates.rs:11): quoted as the evidence this section reads.
+/// Main's line and column helper; decision 5 moves it to domain/tree as `ryo_tree::Locate`.
 pub struct FindingCoordinates(LineStarts);  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/lint/coordinates.rs:11
 pub use ryo_core::inbound::use_cases::lint::coordinates::FindingCoordinates;  @2a207464c:crates/ryo/crates/executor/src/languages.rs:74
 impl Remedy for ryo_core::inbound::use_cases::lint::errors::LintError {  @2a207464c:crates/ryo/cli/src/outcome/remedy.rs:71
@@ -303,14 +303,14 @@ MemoryPort>)`, its own ports `MemoryPort` and `RowSinkPort`, and the SDK's one f
 ### 5b. The calls: `lint` and `rows`
 
 ```text
-/// the trait `LintUseCase:` at main (interface.rs:7): quoted as the evidence this section reads.
+/// The lint use case, at its full path; object safe so an edge holds `Box<dyn LintUseCase>`.
 pub trait LintUseCase: Send + Sync {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/interface.rs:7
-    /// the fn `lint`: as the listing (api.txt) defines it, shown for the step this section describes.
+    /// Runs one round: N requests in, N results out, in request order.
     fn lint(&self, requests: Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>;   @new
 }
-/// the trait `RowsUseCase:`: as the listing (api.txt) defines it, shown for the step this section describes.
+/// `query run`'s table from the same run, its own use case.
 pub trait RowsUseCase: Send + Sync {   @new
-    /// the fn `rows`: as the listing (api.txt) defines it, shown for the step this section describes.
+    /// Answers the finished table, every row counted and the first `limit` kept, under the memory port.
     fn rows(&self, request: RunRequest) -> Result<RunReport, LintError>;   @new
 }
 ```
@@ -613,16 +613,16 @@ scratch; a method takes only the entity; only edges name concrete types. Every c
 its old text.
 
 ```text
-/// the trait `LintEnv:`: as the listing (api.txt) defines it, shown for the step this section describes.
+/// The environment the edge names: lint's scan, receive, cross-file and spread use cases and the kit.
 pub trait LintEnv: Send + Sync {
-    /// the type `Scan:`: as the listing (api.txt) defines it, shown for the step this section describes.
+    /// Execute's scan, crossed per file over the worker's store.
     type Scan: ScanUseCase;
-    /// the type `Receive:`: as the listing (api.txt) defines it, shown for the step this section describes.
+    /// Project's receive, packing each file's hand-over in the scan's store.
     type Receive: ReceiveUseCase<<Self::Scan as ScanWorkers>::Store>;
-    /// the type `CrossFile:`: as the listing (api.txt) defines it, shown for the step this section describes.
+    /// Project's cross-file run over the same store.
     type CrossFile: CrossFileUseCase<Store = <Self::Scan as ScanWorkers>::Store>;
 }
-/// the struct `LintPorts`: as the listing (api.txt) defines it, shown for the step this section describes.
+/// What lint is built with; no store field, since the store factory goes to the scan and cross-file.
 pub struct LintPorts<E: LintEnv> { .., scan: E::Scan, receive: E::Receive, cross_file: E::CrossFile, .., workers }   // no `stores`
 impl<E: LintEnv> LintUseCase for LintUseCaseImpl<E>
 ```
@@ -746,7 +746,7 @@ keys (cache and corpus), row 6's one load (programs), row 53 (cache, and the pla
 
 ## 9. Checks
 
-IMPORTS: table, tree, symbols, relations, operators, ryoql, plan, programs, screen, execute, project, language, corpus, cache, scheduler, measure
+IMPORTS: table,tree,symbols,relations,operators,ryoql,plan,programs,screen,execute,project,language,corpus,cache,scheduler,measure
 
 CROSSED: per request
 
@@ -812,8 +812,8 @@ CROSSED: per request
 
 3. **The whole-call memo.** Example: `completed_calls` keeps up to 128 small reports per pool and answers an identical
    later call from memory (entry.rs:103, 529-556); row 10 measured +600 M instructions of hashing for 205 reused calls
-   out of 46,831. Why: it is a second cache beside the kept store, keyed by its own `CallKey`. What we get by
-   dropping it: one cache (`CachePort`), keys computed once per rule text. Risk: the Tastemaker check or the case suites may have
+   out of 46,831. Why: it is a second cache beside the kept store, keyed by its own `CallKey`. What we get by dropping
+   it: one cache (`CachePort`), keys computed once per rule text. Risk: the Tastemaker check or the case suites may have
    leaned on it; the check's bar (5 s) is the measure. **Recommend: drop it.** Made (owner: make it now): dropped.
    Measured at the gate: the Tastemaker check on build 139 and on the draft in one quiet window (CPU and wall, one and
    ten workers), no cell worse than build 139 beyond its noise floor (gate-outcome.md); a miss is a perf bead, not a
@@ -962,8 +962,8 @@ Applied to this crate from the other crates' "Needs other crates" lists; the lin
   :904); lint builds each language's `ScreenLanguage` for `ScanLanguage.screen`, and its M19 session keeps the last
   `Programs` and glob matchers, no `Screens` (screen's item 2, lint's item 4).
 - `LintPorts` gains `refusal: Arc<dyn RefusalPort>` (`RefusalPort::refusal(RyoQlQuery, &[HostedRelation]) -> Refusal
-  { Spanned(RefusedQuery), Unspanned }`, the SDK's item 1): lint asks it for a rule it refuses past `MissingParameter` and
-  the kind check (build 139's `rule_error` order) and answers `LintError::Rule { id, error }` for `Spanned`,
+  { Spanned(RefusedQuery), Unspanned }`, the SDK's item 1): lint asks it for a rule it refuses past `MissingParameter`
+  and the kind check (build 139's `rule_error` order) and answers `LintError::Rule { id, error }` for `Spanned`,
   `Unrunnable` for `Unspanned`; section 5s's "the edge calls validate on the text of each `Unrunnable` rule" (and lines
   246, 408, 438-439, 633) is superseded. `spread: E::Spread` (scheduler's item 1) and `profile: E::Profile` (operators'
   item 4) too.

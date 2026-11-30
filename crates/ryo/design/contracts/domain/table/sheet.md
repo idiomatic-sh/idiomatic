@@ -84,40 +84,40 @@ and the word collides; see Not checked.
 ### 5a. What is handed in: the store's contract
 
 ```rust
-/// The trait `Tables`, quoted as the source of the listing line this section explains.
+/// The store's contract: what a table is to every caller, implemented by outbound/store and never named as `dyn`.
 pub trait Tables {                                                     @new
-    /// The type `Table`, quoted as the source of the listing line this section explains.
-    type Table: Clone;                               // ADV: opaque, a shared handle; a clone never copies cells
-    /// The type `Reader`, quoted as the source of the listing line this section explains.
-    type Reader<'t>: TableRead + Copy where Self: 't; // ADV: + Copy
-    /// The type `Prepared`, quoted as the source of the listing line this section explains.
-    type Prepared;                                   // ADV: the spike's D2
-    /// The type `Writer`, quoted as the source of the listing line this section explains.
-    type Writer: TableWrite<Table = Self::Table> + TableFill; // DOMAIN: + TableFill (section 5u)
-    /// The type `Packed`, quoted as the source of the listing line this section explains.
-    type Packed: TableRead + Send + Sync + 'static;    // SYS: section 5s S3; MOVE: build 139's `population::Block`
-    /// The type `Answers`, quoted as the source of the listing line this section explains.
-    type Answers: TableRead + Send + Sync + 'static;   // MOVE: build 139's packed answer rows (M1)
-    /// The fn `prepare`, quoted as the source of the listing line this section explains.
-    fn prepare(&mut self, shape: &Shape) -> Self::Prepared;                       // ADV: D2, once per step
-    /// The fn `read`, quoted as the source of the listing line this section explains.
-    fn read<'t>(&self, table: &'t Self::Table) -> Self::Reader<'t> where Self: 't; // ADV: borrows the table only
-    /// The fn `write`, quoted as the source of the listing line this section explains.
-    fn write(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::Writer;  // ADV: D2 plus the room
-    /// The fn `write_retained`, quoted as the source of the listing line this section explains.
-    fn write_retained(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::Writer; // MOVE: `Table::retained` (M47)
-    /// The fn `distinct`, quoted as the source of the listing line this section explains.
-    fn distinct(&mut self, table: Self::Table) -> Self::Table;                    // ADV: rows as a set, per set
-    /// The fn `release`, quoted as the source of the listing line this section explains.
+    /// A table, as a shared handle; a clone never copies cells, so a step can hand a table on for free.
+    type Table: Clone;                               // opaque, a shared handle; a clone never copies cells
+    /// A reader of one table; `Copy`, so a reader built per cell cannot carry state.
+    type Reader<'t>: TableRead + Copy where Self: 't; // + Copy
+    /// The store's form of a step's column list, made once per step.
+    type Prepared;                                   // the spike's D2
+    /// A table being written, which is also the sink a language fills.
+    type Writer: TableWrite<Table = Self::Table> + TableFill; // + TableFill (section 5u)
+    /// A file's table in the form that leaves its worker; the only table that crosses threads.
+    type Packed: TableRead + Send + Sync + 'static;    // section 5s S3; build 139's `population::Block`
+    /// A rule's kept rows in one file, packed; how answers leave a file (row 18).
+    type Answers: TableRead + Send + Sync + 'static;   // build 139's packed answer rows (M1)
+    /// Prepares a step's shape once, at prep, so no read checks a name again.
+    fn prepare(&mut self, shape: &Shape) -> Self::Prepared;                       // D2, once per step
+    /// Reads a table; the reader borrows the table and holds nothing else.
+    fn read<'t>(&self, table: &'t Self::Table) -> Self::Reader<'t> where Self: 't; // borrows the table only
+    /// Opens a writer with the room the caller expects, from the worker's pool.
+    fn write(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::Writer;  // D2 plus the room
+    /// Opens a writer for a table kept past its step, at exactly that room and outside the pool.
+    fn write_retained(&mut self, shape: &Self::Prepared, room: RowCount) -> Self::Writer; // `Table::retained` (M47)
+    /// Keeps the first of equal rows, in order: rows as a set in one call per set.
+    fn distinct(&mut self, table: Self::Table) -> Self::Table;                    // rows as a set, per set
+    /// Hands a table back to the worker's pool (row 37).
     fn release(&mut self, table: Self::Table);
-    /// The fn `pack`, quoted as the source of the listing line this section explains.
-    fn pack(&mut self, table: &Self::Table) -> Self::Packed;                     // MOVE: `World::carry` (M3)
-    /// The fn `renumber`, quoted as the source of the listing line this section explains.
-    fn renumber(&mut self, packed: Self::Packed, files: FileRenumbering<'_>, words: WordRenumbering<'_>) -> Self::Packed; // MOVE: `CarriedBlock::receive` (M4); the two maps named (J3: the block said `&[CellWord]`)
-    /// The fn `population`, quoted as the source of the listing line this section explains.
-    fn population(&mut self, pieces: &[&Self::Packed]) -> Self::Table;           // PICKS: dataflow D2, `Population` (M5)
-    /// The fn `answers`, quoted as the source of the listing line this section explains.
-    fn answers(&mut self, table: &Self::Table) -> Self::Answers;                 // MOVE: `typed` per kept row (M1)
+    /// Packs a file's table to leave its worker, once per file per crossing.
+    fn pack(&mut self, table: &Self::Table) -> Self::Packed;                     // `World::carry` (M3)
+    /// Re-numbers a carried block's File and Symbol cells once, at the coordinator.
+    fn renumber(&mut self, packed: Self::Packed, files: FileRenumbering<'_>, words: WordRenumbering<'_>) -> Self::Packed; // `CarriedBlock::receive` (M4); the two maps named (J3: the block said `&[CellWord]`)
+    /// Reads packed pieces in file order, in place, as the cross-file run's input (row 23).
+    fn population(&mut self, pieces: &[&Self::Packed]) -> Self::Table;           // dataflow D2, `Population` (M5)
+    /// Packs a rule's kept rows in one file (row 18).
+    fn answers(&mut self, table: &Self::Table) -> Self::Answers;                 // `typed` per kept row (M1)
 }
 ```
 
@@ -169,7 +169,7 @@ above): on the tip a table's columns go back to the worker's
 thread-local pool in `Drop`, and the pooling is `Table::release`:
 
 ```rust
-/// The fn `release` at build 139, quoted as the source of the listing line this section explains.
+/// Build 139's pool release; `Tables::release` keeps it per worker.
 pub fn release(&mut self) {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:258
 impl Drop for Table {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:209
 ```
@@ -185,24 +185,24 @@ columns and tables, -14 to -17%) kept behind one call — see section 7.
 ### 5b. Reading: `TableRead`
 
 ```rust
-/// The trait `TableRead`, quoted as the source of the listing line this section explains.
+/// Reading one table: per set, except `cell` and a cursor's `at`, which are per cell and never fail.
 pub trait TableRead {                                                  @new
-    /// The type `Cursor`, quoted as the source of the listing line this section explains.
-    type Cursor<'c>: ColumnRead where Self: 'c;                 // ADV: the spike's D1; renamed
-    /// The fn `column`, quoted as the source of the listing line this section explains.
-    fn column(&self, column: ColumnNumber) -> Self::Cursor<'_>; // ADV: once per column per set (the cursor)
-    /// The fn `kind`, quoted as the source of the listing line this section explains.
-    fn kind(&self, column: ColumnNumber) -> CellKind;           // ADV: replaces shape()
-    /// The fn `rows`, quoted as the source of the listing line this section explains.
+    /// A cursor on one column.
+    type Cursor<'c>: ColumnRead where Self: 'c;                 // the spike's D1; renamed
+    /// A column's cursor, once per column per set; the column is read in place.
+    fn column(&self, column: ColumnNumber) -> Self::Cursor<'_>; // once per column per set (the cursor)
+    /// A column's kind, in place of a shape with names a lent table does not have.
+    fn kind(&self, column: ColumnNumber) -> CellKind;           // replaces shape()
+    /// How many rows the table holds.
     fn rows(&self) -> RowCount;
-    /// The fn `cell`, quoted as the source of the listing line this section explains.
+    /// One cell; per cell and never fails, because names were checked at prep.
     fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord;
     // `column_into` removed (no column is copied out of the store)
-    /// The fn `matching`, quoted as the source of the listing line this section explains.
+    /// The rows whose cell in a column equals a key, from the index set up once per file version (rows 22, 32).
     fn matching(&self, column: ColumnNumber, key: CellWord, into: &mut Vec<RowNumber>);
 }
-/// The trait `ColumnRead`, quoted as the source of the listing line this section explains.
-pub trait ColumnRead: Copy { fn at(&self, row: RowNumber) -> CellWord; }   // ADV: the spike's D1, Copy
+/// A cursor on one column; `Copy`, so building one per cell is a register copy.
+pub trait ColumnRead: Copy { fn at(&self, row: RowNumber) -> CellWord; }   // the spike's D1, Copy
 ```
 
 Each line against what exists:
@@ -259,19 +259,19 @@ Each line against what exists:
 ### 5c. Writing: `TableWrite`
 
 ```rust
-/// The trait `TableWrite`, quoted as the source of the listing line this section explains.
+/// Writing one table, per set: whole rows, columns and selections.
 pub trait TableWrite {                                                 @new
-    /// The type `Table`, quoted as the source of the listing line this section explains.
+    /// The table the writer finishes into.
     type Table;
-    /// The fn `row`, quoted as the source of the listing line this section explains.
+    /// Appends one row.
     fn row(&mut self, cells: &[CellWord]);
-    /// The fn `column`, quoted as the source of the listing line this section explains.
+    /// Writes one whole column.
     fn column(&mut self, cells: &[CellWord]);
-    /// The fn `gather`, quoted as the source of the listing line this section explains.
+    /// Appends the chosen rows and columns of another table in one call; why the contract is crossed per set.
     fn gather(&mut self, from: &impl TableRead, rows: &[RowNumber], columns: &[ColumnNumber]);
-    /// The fn `append`, quoted as the source of the listing line this section explains.
+    /// Appends every row of another table.
     fn append(&mut self, from: &impl TableRead);
-    /// The fn `finish`, quoted as the source of the listing line this section explains.
+    /// Ends the write and answers the table.
     fn finish(self) -> Self::Table;
 }
 ```
@@ -382,7 +382,7 @@ with `pub struct FactColumn(pub Vec<u64>);`
 One crate-internal contract of main is replaced here (review.md section D, ledger "no-home" row):
 
 ```rust
-/// The trait `RepresentationsItem` at main, quoted as the source of the listing line this section explains.
+/// Main's crate-internal reads of a table model; replaced by `TableRead`.
 pub(crate) trait RepresentationsItem: Sync {  @f4ae3bd802:crates/ryo/crates/execution_domain/src/domain/table_model/collections/representations/interface.rs:10
 ```
 
@@ -548,18 +548,18 @@ crate, written against that crate's table type.
 One test file, two `#[test]` entries over a 2-row case table:
 
 ```rust
-/// The fn `succeeds` at main, quoted as the source of the listing line this section explains.
+/// Main's runner for the row table's cases; its rows are restored as this crate's tests.
 fn succeeds() {  @f4ae3bd802:crates/ryo/crates/values/src/domain/rows/service_test.rs:38
-/// The fn `refuses` at main, quoted as the source of the listing line this section explains.
+/// Main's runner for the refusal case; restored as a test of `Shape::column_number`.
 fn refuses() {  @f4ae3bd802:crates/ryo/crates/values/src/domain/rows/service_test.rs:42
 ```
 
 with the two rows
 
 ```rust
-        /// The member `name` at main, quoted with its type because the listing carries it.
+        /// Main's case: the cell at a column is the value there; restored by name.
         name: CaseName("the_cell_at_a_column_is_the_value_there"),  @f4ae3bd802:crates/ryo/crates/values/src/domain/rows/service_test.rs:18
-        /// The member `name` at main, quoted with its type because the listing carries it.
+        /// Main's case: a column past the row is refused; restored as the shape's refusal at prep.
         name: CaseName("a_column_past_the_row_is_refused"),  @f4ae3bd802:crates/ryo/crates/values/src/domain/rows/service_test.rs:24
 ```
 
@@ -584,9 +584,9 @@ have 0 at the tip (`git grep -c '#\[test\]'` over those three directories at `2a
 The tip's executor has 49 `#[test]` in 21 files, and the two that are actually about a table's cells are
 
 ```rust
-    /// The fn `reserved_cells_are_not_file_dictionary_offsets` at build 139, quoted as the source of the listing line this section explains.
+    /// Reserved cells are not file dictionary offsets; the store's and execute's cell namespace, not this crate's.
     fn reserved_cells_are_not_file_dictionary_offsets() {  @2a207464c:crates/ryo/crates/executor/src/finish/fact_view.rs:181
-    /// The fn `file_columns_match_owned_cells_in_the_executor_namespace` at build 139, quoted as the source of the listing line this section explains.
+    /// A lent reader and an owned reader answer the same cells; carried as a contract case every store runs.
     fn file_columns_match_owned_cells_in_the_executor_namespace() {  @2a207464c:crates/ryo/crates/executor/src/finish/fact_view.rs:193
 ```
 
@@ -839,7 +839,7 @@ cell (a reader and a cursor are `Copy`). The one `dyn` is `TableFill`, crossed o
 4. **Typed cells: where `Value` and its encodings live.** Example:
 
    ```rust
-   /// The fn `to_bits` at build 139, quoted as the typed cell's word encoding.
+   /// A typed cell's word encoding; it stays on relations with the typed cells (decision 4).
    pub fn to_bits(value: Value) -> Bits {  @2a207464c:crates/ryo/crates/relations/src/domain/relations/service.rs:253
    ```
 

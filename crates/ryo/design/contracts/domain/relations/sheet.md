@@ -51,7 +51,7 @@ that today live here only because this crate depends on nothing (decision 5).
   consts `CLASS`, `SCOPE`, `NOTES` and the functions `relation`, `columns`, `kinds`, `kind`, `words`:
 
   ```text
-  /// the trait `RelationsItem`, quoted from interface.rs:21 at f4ae3bd80, as the sheet's claim reads it.
+  /// The sealed item trait: one implementation per relation declares its row, columns and kinds.
   pub trait RelationsItem: sealed::Sealed + 'static {  @f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/collections/relations/interface.rs:21
   ```
 
@@ -60,24 +60,24 @@ that today live here only because this crate depends on nothing (decision 5).
   ```text
   macro_rules! each_relation {  @f4ae3bd802:crates/ryo/crates/relations/src/domain/catalog/service.rs:10
   macro_rules! relation_row {  @f4ae3bd802:crates/ryo/crates/relations/src/domain/catalog/service.rs:173
-  /// the function `all`, quoted from service.rs:195 at f4ae3bd80, as the sheet's claim reads it.
+  /// Lists every relation of the catalog; the one way callers enumerate relations.
   pub fn all() -> &'static [Relation] {  @f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/service.rs:195
-          /// the function `capability_relation`, quoted from service.rs:181 at f4ae3bd80, as the sheet's claim reads it.
+          /// Maps an optional capability to the relation it stands for (deleted at the tip, restored here).
           pub const fn capability_relation(  @f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/service.rs:181
-  /// the function `is_declaring`, quoted from service.rs:201 at f4ae3bd80, as the sheet's claim reads it.
+  /// Says whether a relation's rows declare something (deleted at the tip, restored here).
   pub fn is_declaring(relation: Relation) -> RelationDeclaring {  @f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/service.rs:201
-  /// the function `is_key`, quoted from service.rs:353 at f4ae3bd80, as the sheet's claim reads it.
+  /// Says whether no two rows share a column, from a hand list of 13 columns.
   pub fn is_key(column: Column) -> ColumnKeyness {  @f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/service.rs:353
   ```
 
   and the typed row writer a language is handed:
 
   ```text
-          /// the trait `RowWriter`, quoted from types.rs:260 at f4ae3bd80, as the sheet's claim reads it.
+          /// The bundle of typed row sinks, one per row type, that a language's filler writes to.
           pub trait RowWriter:  @f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:260
-  /// the trait `Rows`, quoted from types.rs:276 at f4ae3bd80, as the sheet's claim reads it.
+  /// The typed sink for one row type: write a row, report a partial file.
   pub trait Rows<Row> {  @f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:276
-  /// the trait `Term`, quoted from types.rs:54 at f4ae3bd80, as the sheet's claim reads it.
+  /// The handle every closed word set implements so its words turn into symbols.
   pub trait Term: Copy {  @f4ae3bd802:crates/ryo/crates/relations/src/domain/terms/types.rs:54
   ```
 
@@ -111,9 +111,9 @@ that today live here only because this crate depends on nothing (decision 5).
 - **The contract actually called.** The item trait gained five declarations, all required of every item:
 
   ```text
-  /// the trait `RelationsItem`, quoted from interface.rs:22 at 2a207464c, as the sheet's claim reads it.
+  /// The sealed item trait at the tip, with `EXTENT`, `SIZE` and `KEYS` added for the plan.
   pub trait RelationsItem: sealed::Sealed + 'static {  @2a207464c:crates/ryo/crates/relations/src/domain/relations/collections/relations/interface.rs:22
-      /// the associated type `Words`, quoted from interface.rs:28 at 2a207464c, as the sheet's claim reads it.
+      /// The words a row is written as; `Bits` here, the table's `CellWord` after the move.
       type Words: AsRef<[Bits]>;  @2a207464c:crates/ryo/crates/relations/src/domain/relations/collections/relations/interface.rs:28
       const SCOPE: RowScope;  @2a207464c:crates/ryo/crates/relations/src/domain/relations/collections/relations/interface.rs:36
       const FORM: FactForm;  @2a207464c:crates/ryo/crates/relations/src/domain/relations/collections/relations/interface.rs:44
@@ -121,7 +121,7 @@ that today live here only because this crate depends on nothing (decision 5).
       const EXTENT: Option<NodeExtent>;  @2a207464c:crates/ryo/crates/relations/src/domain/relations/collections/relations/interface.rs:52
       const SIZE: Option<RelationSize>;  @2a207464c:crates/ryo/crates/relations/src/domain/relations/collections/relations/interface.rs:56
       const KEYS: &'static [Column];  @2a207464c:crates/ryo/crates/relations/src/domain/relations/collections/relations/interface.rs:60
-      /// the function `words`, quoted from interface.rs:75 at 2a207464c, as the sheet's claim reads it.
+      /// Turns one row into its words, once per row a language writes.
       fn words(row: Self::Row) -> Self::Words;  @2a207464c:crates/ryo/crates/relations/src/domain/relations/collections/relations/interface.rs:75
   ```
 
@@ -137,24 +137,24 @@ that today live here only because this crate depends on nothing (decision 5).
 
   ```text
   macro_rules! each_relation {  @2a207464c:crates/ryo/crates/relations/src/domain/catalog/service.rs:11
-          /// the function `fact_form`, quoted from service.rs:208 at 2a207464c, as the sheet's claim reads it.
+          /// Says how a relation's rows come about: read from the tree or filled by a language.
           pub fn fact_form(  @2a207464c:crates/ryo/crates/relations/src/domain/catalog/service.rs:208
-          /// the function `relation_size`, quoted from service.rs:253 at 2a207464c, as the sheet's claim reads it.
+          /// Says how many rows a filled relation has per element, file or pair.
           pub fn relation_size(  @2a207464c:crates/ryo/crates/relations/src/domain/catalog/service.rs:253
-          /// the function `key_columns`, quoted from service.rs:278 at 2a207464c, as the sheet's claim reads it.
+          /// Lists the columns a fill by key is promised on.
           pub fn key_columns(  @2a207464c:crates/ryo/crates/relations/src/domain/catalog/service.rs:278
-  /// the function `effective_extent`, quoted from service.rs:332 at 2a207464c, as the sheet's claim reads it.
+  /// Widens a node table's extent when the language's tree holds macro expansions.
   pub fn effective_extent(  @2a207464c:crates/ryo/crates/relations/src/domain/catalog/service.rs:332
-  /// the function `covers_own_tree_for`, quoted from service.rs:358 at 2a207464c, as the sheet's claim reads it.
+  /// Says whether a relation's rows cover the file's own tree; moved in from the executor.
   pub fn covers_own_tree_for(  @2a207464c:crates/ryo/crates/relations/src/domain/catalog/service.rs:358
   macro_rules! relation_row {  @2a207464c:crates/ryo/crates/relations/src/domain/catalog/types.rs:77
-  /// the function `all`, quoted from service.rs:185 at 2a207464c, as the sheet's claim reads it.
+  /// Lists every relation of the catalog at the tip.
   pub fn all() -> &'static [Relation] {  @2a207464c:crates/ryo/crates/relations/src/domain/relations/service.rs:185
-          /// the trait `RowWriter`, quoted from types.rs:261 at 2a207464c, as the sheet's claim reads it.
+          /// The row-sink bundle at the tip, unchanged from main apart from its path.
           pub trait RowWriter:  @2a207464c:crates/ryo/crates/relations/src/domain/relations/types.rs:261
-  /// the trait `Rows`, quoted from types.rs:277 at 2a207464c, as the sheet's claim reads it.
+  /// The typed sink for one row type at the tip, unchanged from main.
   pub trait Rows<Row> {  @2a207464c:crates/ryo/crates/relations/src/domain/relations/types.rs:277
-  /// the trait `Term`, quoted from types.rs:54 at 2a207464c, as the sheet's claim reads it.
+  /// The closed-word handle at the tip, unchanged from main.
   pub trait Term: Copy {  @2a207464c:crates/ryo/crates/relations/src/domain/terms/types.rs:54
   ```
 
@@ -324,27 +324,27 @@ trait's shape survives; ten names in and around it change owner. (The first draf
   `ryo_relations::*` and defined by no listing. Today each exists twice, in `values` and in the SDK:
 
   ```text
-  /// the struct `HostedRelation`, quoted from types.rs:5 at 2a207464c, as the sheet's claim reads it.
+  /// values' copy of a host-declared relation, which ryoql and programs take; folds into one here.
   pub struct HostedRelation {  @2a207464c:crates/ryo/crates/values/src/domain/hosted/types.rs:5
-  /// the struct `HostDeclaration`, quoted from types.rs:6 at 2a207464c, as the sheet's claim reads it.
+  /// The SDK's copy of a host-declared relation, which lint takes; folds into `HostedRelation`.
   pub struct HostDeclaration {  @2a207464c:crates/ryo/crates/sdk/src/domain/host/types.rs:6
-  /// the struct `HostRelationName`, quoted from types.rs:15 at 2a207464c, as the sheet's claim reads it.
+  /// The SDK's name of a host relation; becomes the one definition here.
   pub struct HostRelationName(pub Box<str>);  @2a207464c:crates/ryo/crates/sdk/src/domain/host/types.rs:15
-  /// the struct `HostColumnName`, quoted from types.rs:55 at 2a207464c, as the sheet's claim reads it.
+  /// values' name of a host column; becomes the one definition here.
   pub struct HostColumnName(pub Box<str>);  @2a207464c:crates/ryo/crates/values/src/domain/hosted/types.rs:55
-  /// the enum `HostKind`, quoted from types.rs:59 at 2a207464c, as the sheet's claim reads it.
+  /// The kinds a host may declare (file, number, text), defined twice at the tip; one here.
   pub enum HostKind {  @2a207464c:crates/ryo/crates/values/src/domain/hosted/types.rs:59
-  /// the function `kind_of`, quoted from service.rs:8 at 2a207464c, as the sheet's claim reads it.
+  /// Gives the table kind of a host column; becomes `Catalog::host_cell_kind`.
   pub fn kind_of(kind: HostKind) -> CellKind {  @2a207464c:crates/ryo/crates/values/src/domain/hosted/service.rs:8
-  /// the struct `LanguageName`, quoted from types.rs:126 at 2a207464c, as the sheet's claim reads it.
+  /// A language's name, defined twice at the tip; one definition here so plan can name it.
   pub struct LanguageName(pub Box<str>);  @2a207464c:crates/ryo/crates/values/src/domain/descriptions/types.rs:126
-  /// the struct `RelationName`, quoted from types.rs:130 at 2a207464c, as the sheet's claim reads it.
+  /// A relation's name, defined twice at the tip; one definition here.
   pub struct RelationName(pub Box<str>);  @2a207464c:crates/ryo/crates/values/src/domain/descriptions/types.rs:130
-  /// the struct `KindWord`, quoted from types.rs:134 at 2a207464c, as the sheet's claim reads it.
+  /// One node kind a language declares, defined twice at the tip; one definition here.
   pub struct KindWord(pub Box<str>);  @2a207464c:crates/ryo/crates/values/src/domain/descriptions/types.rs:134
-  /// the struct `KindVocabulary`, quoted from types.rs:163 at 2a207464c, as the sheet's claim reads it.
+  /// One language's kinds, fields and fixed names, which validate checks a query against.
   pub struct KindVocabulary {  @2a207464c:crates/ryo/crates/values/src/domain/descriptions/types.rs:163
-  /// the struct `KindVocabularies`, quoted from types.rs:176 at 2a207464c, as the sheet's claim reads it.
+  /// Every linked language's vocabulary; the input of the kind check.
   pub struct KindVocabularies(pub Vec<KindVocabulary>);  @2a207464c:crates/ryo/crates/values/src/domain/descriptions/types.rs:176
   ```
 

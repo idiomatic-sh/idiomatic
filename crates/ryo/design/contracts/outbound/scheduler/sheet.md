@@ -21,26 +21,26 @@ fixtures behind the `fixtures` feature (contract 73, fake 67, mod 4).
 **The contract, verbatim.**
 
 ```text
-/// The trait `SchedulerPort` (quoted from f4ae3bd802:interface.rs:8): the code this section cites as evidence.
+/// Main's port: runs numbered jobs on workers; the draft keeps it verbatim so one place spreads work.
 pub trait SchedulerPort: Send + Sync + std::fmt::Debug {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/interface.rs:8
 workers: &mut [Box<dyn FnMut(JobNumber) + Send + '_>],  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/interface.rs:17
 count: JobCount,  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/interface.rs:18
 ) -> Result<(), SchedulerError>;  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/interface.rs:19
-/// The struct `JobCount` (quoted from f4ae3bd802:types.rs:6): the code this section cites as evidence.
+/// Main's job count: how many jobs one `run` holds; kept as the draft's count type.
 pub struct JobCount(pub u32);  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/types.rs:6
-/// The struct `JobNumber` (quoted from f4ae3bd802:types.rs:10): the code this section cites as evidence.
+/// Main's job number: tells a worker which job it is running; kept unchanged.
 pub struct JobNumber(pub u32);  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/types.rs:10
-/// The struct `WorkerCount` (quoted from f4ae3bd802:types.rs:14): the code this section cites as evidence.
+/// Main's worker count: given once to a factory; the draft makes it the one count type every crate uses.
 pub struct WorkerCount(pub u32);  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/types.rs:14
-/// The enum `SchedulerError` (quoted from f4ae3bd802:errors.rs:5): the code this section cites as evidence.
+/// Main's error for a set that cannot run; the draft keeps it and names the failure reason `SchedulerFailure`.
 pub enum SchedulerError {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/errors.rs:5
 Unavailable {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/errors.rs:8
 NoWorkers,  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/errors.rs:14
-/// The function `rayon` (quoted from f4ae3bd802:factory.rs:11): the code this section cites as evidence.
+/// Main's factory for an owned rayon pool of `workers` threads; the edge's default scheduler.
 pub fn rayon(workers: WorkerCount) -> impl crate::outbound::scheduler::interface::SchedulerPort {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/factory.rs:11
-/// The function `rayon_over` (quoted from f4ae3bd802:factory.rs:17): the code this section cites as evidence.
+/// Main's factory over a pool the caller owns; the benchmark harness hands its pool through it.
 pub fn rayon_over<P: AsRef<rayon::ThreadPool> + Send + Sync + 'static>(  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/factory.rs:17
-/// The function `sequential` (quoted from f4ae3bd802:factory.rs:25): the code this section cites as evidence.
+/// Main's one-thread factory, deleted on the tip; the draft restores it for the bench and tests.
 pub fn sequential() -> impl crate::outbound::scheduler::interface::SchedulerPort {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/factory.rs:25
 ```
 
@@ -56,15 +56,15 @@ tables) cannot live in a closure across jobs (section 5).
 **Who implements it.** `SchedulerRayonAdapter` (every worker drains one atomic queue inside a `pool.scope`):
 
 ```text
-/// The struct `SchedulerRayonAdapter` (quoted from f4ae3bd802:adapter.rs:22): the code this section cites as evidence.
+/// Main's rayon adapter: each worker drains one atomic queue inside a `pool.scope`; the draft's adapter body.
 pub(crate) struct SchedulerRayonAdapter {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/adapters/rayon/adapter.rs:22
 pool.scope(|scope| {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/adapters/rayon/adapter.rs:61
 let job = next.fetch_add(1, Ordering::Relaxed);  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/adapters/rayon/adapter.rs:66
-/// The struct `SchedulerSequentialAdapter` (quoted from f4ae3bd802:adapter.rs:9): the code this section cites as evidence.
+/// Main's in-order adapter on the calling thread; restored with its two tests.
 pub(crate) struct SchedulerSequentialAdapter;  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/adapters/sequential/adapter.rs:9
-/// The struct `SchedulerFake` (quoted from f4ae3bd802:fake.rs:11): the code this section cites as evidence.
+/// Main's fake that runs every job on one worker; other crates' tests stand the port in with it.
 pub struct SchedulerFake {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/fixtures/fake.rs:11
-/// The struct `CountingSchedulerFake` (quoted from f4ae3bd802:fake.rs:39): the code this section cites as evidence.
+/// Main's fake that counts heap blocks per job; proves callers allocate nothing per job.
 pub struct CountingSchedulerFake {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/fixtures/fake.rs:39
 ```
 
@@ -84,7 +84,7 @@ own parallel work (Rust's `JobSchedulingPort`) runs on the edge's pool, never a 
 writes the ordered-collect helper every caller needs (decision 2):
 
 ```text
-/// The function `spread` (quoted from f4ae3bd802:service.rs:81): the code this section cites as evidence.
+/// Main's private ordered collect over the port; one of the three copies `SpreadUseCase` replaces.
 fn spread<T>(  @f4ae3bd802:crates/ryo/crates/core/src/application/storing/service.rs:81
 ```
 
@@ -93,7 +93,7 @@ Built at the edges and handed in:
 ```text
 Arc::new(scheduler::factory::rayon(workers))  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/composition.rs:187
 Self::scheduler(Arc::new(scheduler::factory::rayon_over(pool)), workers)  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/composition.rs:268
-/// The struct `WorkerPool` (quoted from f4ae3bd802:types.rs:11): the code this section cites as evidence.
+/// The SDK's pool: one shared scheduler and its count; why the port must stay object-safe.
 pub struct WorkerPool(Arc<dyn SchedulerPort>, WorkerCount);  @f4ae3bd802:crates/ryo/crates/sdk/src/domain/capacity/types.rs:11
 Arc::new(scheduler::factory::rayon(started)),  @f4ae3bd802:crates/ryo/cli/src/resources/query/run/composition.rs:84
 scheduler: Arc<dyn SchedulerPort>,  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/use_case.rs:121
@@ -124,12 +124,12 @@ adapters 4, rayon 6 + 108, sequential 4 + 1); fixtures unchanged (144).
 **The contract actually called.** `run` unchanged; one default method added:
 
 ```text
-/// The trait `SchedulerPort` (quoted from 2a207464c:interface.rs:8): the code this section cites as evidence.
+/// The tip's port, the same trait with `on_owner` added; the draft keeps both methods.
 pub trait SchedulerPort: Send + Sync + std::fmt::Debug {  @2a207464c:crates/ryo/crates/core/src/outbound/scheduler/interface.rs:8
-/// The function `on_owner` (quoted from 2a207464c:interface.rs:11): the code this section cites as evidence.
+/// The tip's default `on_owner` (one `run` of one job); the draft drops the default body.
 fn on_owner(&self, job: &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError> {  @2a207464c:crates/ryo/crates/core/src/outbound/scheduler/interface.rs:11
 self.run(&mut [Box::new(|_| job())], JobCount(1))  @2a207464c:crates/ryo/crates/core/src/outbound/scheduler/interface.rs:12
-/// The function `on_owner` (quoted from 2a207464c:adapter.rs:50): the code this section cites as evidence.
+/// The tip's rayon override that pins the job to pool thread 0; kept so lint reaches its thread-local session.
 fn on_owner(&self, job: &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError> {  @2a207464c:crates/ryo/crates/core/src/outbound/scheduler/adapters/rayon/adapter.rs:50
 if pool.current_thread_index() == Some(0) {  @2a207464c:crates/ryo/crates/core/src/outbound/scheduler/adapters/rayon/adapter.rs:53
 pool.broadcast(|worker| {  @2a207464c:crates/ryo/crates/core/src/outbound/scheduler/adapters/rayon/adapter.rs:59
@@ -164,7 +164,7 @@ Why `on_owner` exists: the lint session is kept per thread, and the batch it hol
 
 ```text
 static SESSIONS: std::cell::RefCell<HashMap<usize, Live>> = Default::default();  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:4
-/// The struct `Batch` (quoted from 2a207464c:batch.rs:102): the code this section cites as evidence.
+/// The lint session's batch, holding `Rc`s and so not `Send`; why every round must land on its owner thread.
 pub struct Batch {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:102
 ```
 
@@ -173,7 +173,7 @@ in; it lands on the edge's pool only because `on_owner` put the session on that 
 
 ```text
 use rayon::prelude::*;  @2a207464c:crates/ryo/crates/executor/src/check_session/jobs.rs:3
-/// The function `run` (quoted from 2a207464c:jobs.rs:5): the code this section cites as evidence.
+/// The tip's job runner, which reaches rayon without the port; `SpreadUseCase` replaces it.
 pub fn run<I, T, F>(jobs: I, work: F) -> (Vec<T>, f64)  @2a207464c:crates/ryo/crates/executor/src/check_session/jobs.rs:5
 let results: Vec<_> = jobs.into_par_iter().map(|job| {  @2a207464c:crates/ryo/crates/executor/src/check_session/jobs.rs:12
 ```
@@ -197,15 +197,15 @@ last.worker_cpu += self.child_cpu() - previous_children;  @2a207464c:crates/ryo/
 **Pool sizing**, in `values`, unchanged from main:
 
 ```text
-/// The function `workers_to_start` (quoted from 2a207464c:service.rs:7): the code this section cites as evidence.
+/// Pool sizing in `values` (0 asked starts the machine's count); moves here as `WorkersToStartUseCase`.
 pub fn workers_to_start(asked: WorkersAsked, machine: MachineWorkers) -> StartedWorkers {  @2a207464c:crates/ryo/crates/values/src/domain/runs/service.rs:7
-/// The struct `WorkersAsked` (quoted from 2a207464c:types.rs:23): the code this section cites as evidence.
+/// The asked worker count; moves here unchanged.
 pub struct WorkersAsked(pub usize);  @2a207464c:crates/ryo/crates/values/src/domain/runs/types.rs:23
-/// The struct `MachineWorkers` (quoted from 2a207464c:types.rs:117): the code this section cites as evidence.
+/// The machine's worker count; folds into `WorkerCount`.
 pub struct MachineWorkers(pub u32);  @2a207464c:crates/ryo/crates/values/src/domain/runs/types.rs:117
-/// The struct `StartedWorkers` (quoted from 2a207464c:types.rs:121): the code this section cites as evidence.
+/// The started worker count; folds into `WorkerCount`.
 pub struct StartedWorkers(pub u32);  @2a207464c:crates/ryo/crates/values/src/domain/runs/types.rs:121
-/// The function `machine_workers` (quoted from 2a207464c:connections.rs:4): the code this section cites as evidence.
+/// The SDK reads the machine's cores here; the edge keeps doing it so the scheduler does no I/O.
 pub(crate) fn machine_workers() -> ryo_values::domain::runs::types::MachineWorkers {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/connections.rs:4
 ```
 
@@ -217,9 +217,9 @@ tests `on_owner` on the tip. The core bench workload still imports `sequential`,
 per task, and the Rust language's crate-internal port over the caller's pool:
 
 ```text
-/// The function `run_all` (quoted from 2a207464c:interface.rs:8): the code this section cites as evidence.
+/// The benchmark harness's port: a thread per task so waiting tasks cannot deadlock; stays in benchmarks.
 fn run_all(&self, tasks: Vec<Box<dyn FnOnce() + Send + '_>>);  @2a207464c:crates/ryo/crates/benchmark/src/outbound/scheduler/interface.rs:8
-/// The function `run` (quoted from 2a207464c:interface.rs:8): the code this section cites as evidence.
+/// A language crate's private port over the caller's pool; stays in languages, which may import only `language`.
 fn run(&self, jobs: &mut [Box<dyn FnMut() + Send + '_>]);  @2a207464c:crates/ryo/languages/rust/src/outbound/job_scheduling/interface.rs:8
 ```
 
@@ -228,7 +228,7 @@ fn run(&self, jobs: &mut [Box<dyn FnMut() + Send + '_>]);  @2a207464c:crates/ryo
 `Batch.scheduler`. Port unchanged.
 
 ```text
-/// The function `run` (quoted from d2502dca4:jobs.rs:11): the code this section cites as evidence.
+/// The parked branch's runner over the port; the body `SpreadUseCaseImpl` takes, without the clock.
 pub fn run<I, T, F>(scheduler: &dyn SchedulerPort, workers: usize, jobs: Vec<I>, work: F) -> (Vec<T>, f64)  @d2502dca4:crates/ryo/crates/executor/src/check_session/jobs.rs:11
 ```
 
@@ -514,7 +514,7 @@ CROSSED: per file
    sheet's.** A third, in another product, is Tastemaker's own one-job port (named so nothing is lost; not Ryo's tree):
 
    ```text
-   /// The function `run` (quoted from 2a207464c:interface.rs:10): the code this section cites as evidence.
+   /// Tastemaker's own one-job port, another product's; named so nothing is lost.
    fn run(&self, job: &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError>;  @2a207464c:crates/tastemaker/crates/core/src/outbound/scheduler/interface.rs:10
    ```
 

@@ -29,16 +29,16 @@ Lines "without tests" exclude `*_test.rs`, `*_test/`, `tests/`, `fixtures`, `cas
 **Where.** The crate `query_language` (package `idiomatic-sh-ryo-query_language`, library `ryo_query_language`):
 282 `.rs` files, 31,409 lines with tests, 15,553 without. 112 `#[test]`, 5 scenarios in 3 features
 (compile 2, describe 1, typecheck 2), 438 `CaseName(` rows (198 of them in `compile`'s seam suite). Its Cargo
-description says what it was: `description = "RyoQL parsing and planning for source queries"
-@f4ae3bd802:crates/ryo/crates/query_language/Cargo.toml:9`.
+description says what it was:
+`description = "RyoQL parsing and planning for source queries"  @f4ae3bd802:crates/ryo/crates/query_language/Cargo.toml:9`.
 On main this crate **was the planner**: there is no `finish_plans` module and no `plan_lowering` anywhere on main
 (`git ls-tree` finds neither). The lowering was this crate's `domain/assembling` plus 13 optimizer passes
 (capture_pushing, cutting, distinctness, fusing, inlining, lineage, narrowing, pruning, pushing, regrouping,
 selection_pushing, walking, widths: 8,503 lines with tests, 4,814 without), behind `CompileUseCase`, producing
 `pub struct Plan {  @f4ae3bd802:crates/ryo/crates/values/src/domain/plans/types.rs:23`.
 
-**Public items: 21, plus 8 trait methods** (`lib.rs` keeps the domain private: `mod domain;
-@f4ae3bd802:crates/ryo/crates/query_language/src/lib.rs:7`).
+**Public items: 21, plus 8 trait methods** (`lib.rs` keeps the domain private:
+`mod domain;  @f4ae3bd802:crates/ryo/crates/query_language/src/lib.rs:7`).
 The five traits, verbatim:
 
 ```text
@@ -70,34 +70,35 @@ pub trait CatalogPort: Send + Sync {  @f4ae3bd802:crates/ryo/crates/query_langua
 fn relations(&self) -> Result<Relations, CatalogError>;  @f4ae3bd802:crates/ryo/crates/query_language/src/outbound/catalog/interface.rs:13
 ```
 
-The other 13: `CompileReport` (`pub plan: Plan,
-@f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/compile/types.rs:12`), `CompileError`,
-`TypecheckError` (`pub enum TypecheckError {
-@f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/errors.rs:7`, seven variants),
+The other 13: `CompileReport` (
+`pub plan: Plan,  @f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/compile/types.rs:12`),
+`CompileError`,
+`TypecheckError` (
+`pub enum TypecheckError {  @f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/errors.rs:7`,
+seven variants),
 `DescribeReport`, `DescribeError`, `Relations`, `CatalogError`, `SyntaxError`, three `*UseCaseImpl` with their `new`,
-and the two factories `pub fn winnow() -> impl crate::outbound::syntax::interface::SyntaxPort {
-@f4ae3bd802:crates/ryo/crates/query_language/src/outbound/syntax/factory.rs:8` and `pub fn language() -> impl
-crate::outbound::catalog::interface::CatalogPort {
-@f4ae3bd802:crates/ryo/crates/query_language/src/outbound/catalog/factory.rs:8`. Plus 24 items behind the `fixtures`
+and the two factories
+`pub fn winnow() -> impl crate::outbound::syntax::interface::SyntaxPort {  @f4ae3bd802:crates/ryo/crates/query_language/src/outbound/syntax/factory.rs:8`
+and `pub fn language() -> impl
+crate::outbound::catalog::interface::CatalogPort {  @f4ae3bd802:crates/ryo/crates/query_language/src/outbound/catalog/factory.rs:8`. Plus 24 items behind the `fixtures`
 feature (test support, "not a public API" by its Cargo comment).
 
 **Implementors.** One each: `CompileUseCaseImpl`, `TypecheckUseCaseImpl`, `DescribeUseCaseImpl`, the winnow adapter, the
 catalog adapter (fakes behind `fixtures`). Both checks read the same front: `read_bundle` (or `read_root` when the
-session's modules are given: `let (root, modules) = if request.modules.0.is_empty() {
-@f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/compile/use_case.rs:43`), links, validates, then
-lowers; `typecheck` counted the steps of the very plan that ran: `steps: StepCount(plan.steps.len()),
-@f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:115`.
+session's modules are given:
+`let (root, modules) = if request.modules.0.is_empty() {  @f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/compile/use_case.rs:43`),
+links, validates, then
+lowers; `typecheck` counted the steps of the very plan that ran:
+`steps: StepCount(plan.steps.len()),  @f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:115`.
 
 **Callers** (files naming `ryo_query_language::` outside the crate). Production: sdk 6 (`lint/composition.rs`,
 `query/{run,validate,describe}/composition.rs`, `describe/{entry,schemas}.rs`), execution 3 (its
 `outbound/query_language` adapter, types, factory), cli 2 (`query/{run,validate}/composition.rs`). Tests: execution 9,
 core 4, cli 2. The planner was reached through execution's port:
-`pub trait QueryLanguagePort: Send + Sync {
-@f4ae3bd802:crates/ryo/crates/execution/src/outbound/query_language/interface.rs:11`
+`pub trait QueryLanguagePort: Send + Sync {  @f4ae3bd802:crates/ryo/crates/execution/src/outbound/query_language/interface.rs:11`
 (`validate`, `compile`, `compile_parsed`), and the kind check lived in `execution`'s metadata use case, over the old
 plan, called from core's validate after a second compile:
-`.compile(&request.text, &request.hosted, &request.observations)
-@f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:61`.
+`.compile(&request.text, &request.hosted, &request.observations)  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:61`.
 
 **Proof.** 112 `#[test]`: compile 44 (its seam suite: 22 sub-suites, 198 case rows), the 13 optimizer passes 23,
 typecheck 3, describe 1, syntax 3, catalog 3, the rest one case-table harness per domain module. 5 scenarios.
@@ -120,8 +121,8 @@ filter). 51 `#[test]`, 3 scenarios (describe 1, typecheck 2), 180 case rows. The
 | the plan's lowering (from build 133's `engine`) and the kind check | `domain/plan_lowering` 2,951, `domain/kind_check` 197 | 3,148 |
 | the use cases | `typecheck` 538 (with `keeper.rs` 63), `describe` 115 | 653 |
 
-**Public items: 41, plus 10 trait methods.** The domain was opened: `pub mod domain;
-@2a207464c:crates/ryo/crates/query_language/src/lib.rs:7`,
+**Public items: 41, plus 10 trait methods.** The domain was opened:
+`pub mod domain;  @2a207464c:crates/ryo/crates/query_language/src/lib.rs:7`,
 `pub mod kind_check;  @2a207464c:crates/ryo/crates/query_language/src/domain.rs:15`,
 `pub mod plan_lowering;  @2a207464c:crates/ryo/crates/query_language/src/domain.rs:16` (17 items in
 plan_lowering, 6 in kind_check). The four traits:
@@ -146,52 +147,46 @@ pub trait CatalogPort: Send + Sync {  @2a207464c:crates/ryo/crates/query_languag
 ```
 
 (`read`, `read_bundle`, `read_root`, `grammar`, `relations`, `describe` unchanged from main, at
-`syntax/interface.rs:15,22,41,44`.) Also public: `pub enum Checked {
-@2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/types.rs:7` and `pub fn refused(mut error:
-TypecheckError) -> ryo_values::domain::program::types::RefusedQuery {
-@2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/service.rs:89`.
+`syntax/interface.rs:15,22,41,44`.) Also public:
+`pub enum Checked {  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/types.rs:7`
+and `pub fn refused(mut error:
+TypecheckError) -> ryo_values::domain::program::types::RefusedQuery {  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/service.rs:89`.
 
 **What each method really does** (this decides the cut):
 
-- `typecheck` is `typecheck_kinds` with no languages: `self.typecheck_kinds(request, &KindVocabularies(Vec::new()))
-  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:136`.
+- `typecheck` is `typecheck_kinds` with no languages:
+  `self.typecheck_kinds(request, &KindVocabularies(Vec::new()))  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:136`.
 - `typecheck_kinds` runs the checks, then **lowers through the plan that runs** to count its steps and refuse what
   it refuses, then runs the kind check over that plan:
-  `let (plan, steps) = keeper::lowered_plan(root, modules)
-  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:143`,
-  `&& let Some(word) = unknown_word(&plan, kinds)
-  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:148`,
-  with `use crate::domain::plan_lowering::service::{lowered, mark_through};
-  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/keeper.rs:4`.
+  `let (plan, steps) = keeper::lowered_plan(root, modules)  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:143`,
+  `&& let Some(word) = unknown_word(&plan, kinds)  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:148`,
+  with
+  `use crate::domain::plan_lowering::service::{lowered, mark_through};  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/keeper.rs:4`.
   So both validate-report methods need the plan, not only the second (Appendix A 3.5 says only the second).
-- `check` runs only the checks and stops: `self.checked(&request).map(|(checked, ..)| checked)
-  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:176`.
+- `check` runs only the checks and stops:
+  `self.checked(&request).map(|(checked, ..)| checked)  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:176`.
   `checked` builds four things and `check` keeps one:
-  `) -> Result<(Checked, WrittenProgram, ParsedModules, WrittenProgram), TypecheckError> {
-  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:67`.
+  `) -> Result<(Checked, WrittenProgram, ParsedModules, WrittenProgram), TypecheckError> {  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:67`.
   Its outcome comes from the older lowering:
-  `let checked = match lower_with_observations(
-  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:120`, and
-  `Err(error) if computed(&error) => Checked::Deferred(unresolved(error)),
-  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:127`
+  `let checked = match lower_with_observations(  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:120`,
+  and
+  `Err(error) if computed(&error) => Checked::Deferred(unresolved(error)),  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:127`
   (a computed column the older lowering cannot follow; the plan judges it).
 
 **Callers** (production only; no test file outside the crate names it at the tip). executor 7:
 `lower.rs` (parses with the winnow factory, lowers with `lowered`/`mark_through`/`passed`),
 `check_session/query.rs` (parses fragments), `check_session/kinds.rs`
-(`use ryo_query_language::domain::kind_check::service::{asked, names_kind};
-@2a207464c:crates/ryo/crates/executor/src/check_session/kinds.rs:5`),
+(
+`use ryo_query_language::domain::kind_check::service::{asked, names_kind};  @2a207464c:crates/ryo/crates/executor/src/check_session/kinds.rs:5`),
 `check_session.rs`, `check_session/shared.rs`, `replay/batch.rs`, `request_input.rs` (plan_lowering types).
 sdk 5: `query/describe/{composition,entry,schemas}.rs`, `query/validate/composition.rs`, and `query/run/schemas.rs`,
 the one caller of `check`, for the headings of `query run`:
-`.check(ryo_values::domain::query_requests::types::QueryRequest {
-@2a207464c:crates/ryo/crates/sdk/src/resources/query/run/schemas.rs:26`.
+`.check(ryo_values::domain::query_requests::types::QueryRequest {  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/schemas.rs:26`.
 core 1: validate holds the use case and asks the kinds:
-`.typecheck_kinds(asked, &self.language.kind_vocabularies())
-@2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:51`.
+`.typecheck_kinds(asked, &self.language.kind_vocabularies())  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:51`.
 cli 1: `query/validate/composition.rs`. The lint session also reaches validate, through the SDK, to word a rule the
-executor refused: `match validate(linked, ValidateRequest { query, hosted, observations: Vec::new() }) {
-@2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:200`.
+executor refused:
+`match validate(linked, ValidateRequest { query, hosted, observations: Vec::new() }) {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:200`.
 So the spanned refusal a `lint` user reads comes from the older lowering, via validate.
 
 **The lint path parses and lowers and never runs the checks.** `pub fn parsed(texts: &PackTexts, context: RuleContext)
@@ -226,8 +221,8 @@ let modules = query.clone().into_bundle().modules;  @2a207464c:crates/ryo/crates
 pub(super) fn identity(&self) -> usize { std::sync::Arc::as_ptr(&self.0) as usize }  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/modules.rs:12
 ```
 
-**Three plan types** at the tip: the older lowering's `pub struct PlanStep {
-@2a207464c:crates/ryo/crates/values/src/domain/plans/types.rs:21`
+**Three plan types** at the tip: the older lowering's
+`pub struct PlanStep {  @2a207464c:crates/ryo/crates/values/src/domain/plans/types.rs:21`
 (with `pub enum Operation {  @2a207464c:crates/ryo/crates/values/src/domain/plans/types.rs:30`; main's `Plan` struct is
 gone and nothing outside `query_language` reads `values::plans` at the tip), the plan lowering's
 `pub struct FinishPlan {  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:33`, and the
@@ -248,8 +243,7 @@ Main has had no commit on this crate since the branch point `f4a32acb56`; everyt
 - **Added `read_fragment`** to `SyntaxPort` (bdd9c5fc54, "perf(lowering): reuse step dependencies and read
   pack fragments directly"): each fragment parsed once for the pack.
 - **Moved in the plan lowering** from build 133's `engine` (04f8f4ec1b, +3,350 lines in this crate):
-  `pub fn lowered(pack: &PackPrograms, stage: PlanningStage) -> FinishPlan {
-  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/service.rs:25`.
+  `pub fn lowered(pack: &PackPrograms, stage: PlanningStage) -> FinishPlan {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/service.rs:25`.
 - **Deleted the planner** (fd6122c42a, "one front end: the checks, then the executor's plan lowering; the
   optimizer, the compile use case, compile_rules, rule_compilation and the query-language port are deleted"; 149
   files, -16,108 in this crate). That is the ~12,000 lines gone since build 133 (33,580 -> 20,838, net -12,742):
@@ -261,8 +255,8 @@ Main has had no commit on this crate since the branch point `f4a32acb56`; everyt
   "the kind check once, over the plan that runs; validate and the executor both ask it"), **`located`**
   (6e8b89c94e), and **headings from the checks** (551980284c).
 - **Dependencies added**: `ryo_matching` (for `names_kind`) and `hashbrown`. `ryo_language` was already there on main,
-  for one import: `use ryo_language::domain::semantics::types::RenderContext;
-  @2a207464c:crates/ryo/crates/query_language/src/domain/rendering/service.rs:21`.
+  for one import:
+  `use ryo_language::domain::semantics::types::RenderContext;  @2a207464c:crates/ryo/crates/query_language/src/domain/rendering/service.rs:21`.
 - **Lost that should not have been.** (1) The compile seam's proof: 44 tests, 198 case rows and 2 scenarios that
   pinned how each RyoQL construct lowers, deleted with `CompileUseCase`, while the lowering that now runs has 6 tests
   and 7 rows. (2) The closed domain: main exposed 21 items; the tip opens `domain` and exposes the plan's lowering as
@@ -354,16 +348,15 @@ pub(crate) fn parameter_kind_named(declared: &str) -> Option<ParameterType> {  @
 let steps = if request.observations.is_empty() {  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:141
 ```
 
-- `locate` is `pub fn located(program: &WrittenProgram, word: &str) -> Option<(QuerySpan, Placed)> {
-  @2a207464c:crates/ryo/crates/query_language/src/domain/kind_check/location.rs:34`:
+- `locate` is
+  `pub fn located(program: &WrittenProgram, word: &str) -> Option<(QuerySpan, Placed)> {  @2a207464c:crates/ryo/crates/query_language/src/domain/kind_check/location.rs:34`:
   where a query writes a word, which only the written program knows. The rest of the kind check reads the plan and
   leaves (decision 2). The word is a `QueryView`, the crate's existing word for a piece of query text.
   It answers `Attribution` (already this crate's, `RefusedQuery.origin`), not
   `Option<QueryOrigin>`: `Located(origin)` when exactly one comparison of `kind` with the word exists and its step came
   from a module; `Unlocated` otherwise. The tip has three "no place" cases (no comparison, more than one, one in the
   root, whose step has no recorded origin) and its one caller folds all three into the root-wide refusal:
-  `let origin = crate::domain::kind_check::location::located(&program, &word).and_then(|(_, origin)| origin);
-  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:150`.
+  `let origin = crate::domain::kind_check::location::located(&program, &word).and_then(|(_, origin)| origin);  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:150`.
   `Placed` (`pub type Placed = Option<QueryOrigin>;`) goes. Applied (reconcile): inbound/validate's
   `UnknownKind.origin` is `Attribution`.
 - `CheckError` is main's `TypecheckError` verbatim, seven variants. The tip's eighth, `UnknownKind`, is produced only by
@@ -423,8 +416,8 @@ ryoql becomes the home of the RyoQL vocabulary now in `values`: `program` (28 pu
 `query_syntax` (22), `query_tokens` (27), `query_bindings` (6), `query_requests` (1), the grammar's four types from
 `descriptions` (`Grammar`, `Production`, `ProductionName`, `ProductionForm`) and `QueryText` from `plan_parts`
 (`pub struct QueryText(pub Box<str>);  @2a207464c:crates/ryo/crates/values/src/domain/plan_parts/types.rs:7`), which
-`query_tokens` imports (`use crate::domain::plan_parts::types::QueryText;
-@2a207464c:crates/ryo/crates/values/src/domain/query_tokens/types.rs:3`).
+`query_tokens` imports (
+`use crate::domain::plan_parts::types::QueryText;  @2a207464c:crates/ryo/crates/values/src/domain/query_tokens/types.rs:3`).
 api.txt names the ones its own signatures use (`QueryBundle` under its new name `RyoQlQuery`, 5h). Imported, not
 owned: `Relation`, `RelationName`, `HostedRelation` from
 relations; `OperatorName`, the rest of `plan_parts` and `query_operators` from operators (both below ryoql; the
@@ -696,8 +689,8 @@ The TSV has no row whose crate column is `domain/ryoql` alone; these name it or 
 Not in the TSV: bdd9c5fc54, fragments read once each per pack (`read_fragment`); no figure found; kept by
 `read_fragment` and `ParsedModules` staying an `Arc` map. Room to make: Python start-up spends 64 ms re-lowering one
 rule (RUF100) because the executor re-parses all 410 producer texts it observes
-(`texts.rules.push((alias.clone(), Some(source.text.to_string())));
-@2a207464c:crates/ryo/crates/executor/src/lower.rs:101`,
+(
+`texts.rules.push((alias.clone(), Some(source.text.to_string())));  @2a207464c:crates/ryo/crates/executor/src/lower.rs:101`,
 then `let mut programs = parsed(&texts, context);  @2a207464c:crates/ryo/crates/executor/src/lower.rs:110`;
 build/ports/stage2/trial-1/summary.txt line 3); the parse share is not measured. Depends on
 `RuleProgram::Parsed(Arc<..>)`, programs' producers by ordinal and `read_root` + `Check::check_parsed` (decision 4).
@@ -738,12 +731,12 @@ CROSSED: per request
   -> plan through `kind_check/service.rs` (FinishPlan), `typecheck/keeper.rs` and `typecheck/use_case.rs` (gone: they
   move to plan); ryoql -> the `matching` crate (broken apart by the owner) through `names_kind` only (moves to
   operators); ryoql -> `ryo_language` (outbound) through `RenderContext` in `domain/rendering/service.rs:21` and
-  `values::plans` (`context: ryo_language::domain::semantics::types::RenderContext,
-  @2a207464c:crates/ryo/crates/values/src/domain/plans/types.rs:374`): `RenderContext` is the render-syntax operator's
+  `values::plans` (
+  `context: ryo_language::domain::semantics::types::RenderContext,  @2a207464c:crates/ryo/crates/values/src/domain/plans/types.rs:374`):
+  `RenderContext` is the render-syntax operator's
   argument and must move to operators. ryoql -> `runs` (`RuleId`) only in keeper and plan_lowering (both leave). plan ->
   ryoql edges (plan_lowering reads `program`, `query_syntax`, `query_tokens`; `finish_plans` reads `AliasName`: `use
-  crate::domain::query_tokens::types::AliasName;
-  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs:5`) point the allowed way.
+  crate::domain::query_tokens::types::AliasName;  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs:5`) point the allowed way.
   `query_tokens` and `query_bindings` import `plan_parts`, which goes to operators: allowed.
 - Smallest cut that leaves ryoql importing nothing above it: move out `domain/plan_lowering` (2,951),
   `domain/kind_check/service.rs`, `typecheck/keeper.rs`, the two report methods and `UnknownKind`; keep

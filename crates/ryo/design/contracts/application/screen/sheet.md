@@ -24,13 +24,13 @@ witnesses before evaluation). Three precursors exist, in three crates:
   which inputs must have a row in a file for it to answer any row there:
 
   ```rust
-  /// Enum `PresenceMask` at main types.rs:12: the precursor on main.
+  /// Says which inputs of an operator must have a row in a file for it to answer there; operators' `Gate` restores it.
   pub enum PresenceMask {  @f4ae3bd802:crates/ryo/crates/execution_domain/src/domain/operator/contract/presence/types.rs:12
-      /// Field `presence` at main types.rs:100: the precursor on main.
+      /// The operator contract's field holding that mask; written once and read nowhere on main.
       pub presence: PresenceMask,  @f4ae3bd802:crates/ryo/crates/execution_domain/src/domain/operator/contract/types.rs:100
-  /// Fn `presence` at main service.rs:219: the precursor on main.
+  /// Gives each operator kind its presence mask; the per-operator meaning decision 1 moves to operators.
   fn presence(kind: OperationKind) -> PresenceMask {  @f4ae3bd802:crates/ryo/crates/execution_domain/src/domain/operator/contract/service.rs:219
-          /// The statement at main service.rs:227: the precursor on main.
+          /// A union answers when any of its two inputs has a row: the `AnyOf` case of the mask.
           Union => PresenceMask::AnyOf(InputMask(3)),  @f4ae3bd802:crates/ryo/crates/execution_domain/src/domain/operator/contract/service.rs:227
   ```
 
@@ -41,18 +41,18 @@ witnesses before evaluation). Three precursors exist, in three crates:
 - **Emptiness at run time, per plan node** (the ancestor of perf row 38, which is execute's):
 
   ```rust
-  /// Enum `NodeMove` at main types.rs:264: the precursor on main.
+  /// One move of main's file pass over plan nodes; the ancestor of build 139's empty-run propagation (execute's).
   pub(crate) enum NodeMove {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/file_pass/types.rs:264
-      /// Variant `Empty` at main types.rs:270: the precursor on main.
+      /// The move that marks a plan node empty for this file, so its readers skip it.
       Empty(PlanNodeId),  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/file_pass/types.rs:270
   ```
 
 - **Rule applicability per file** (accepted syntax, and whether a rule governs the path):
 
   ```rust
-      /// Fn `gate_rules` at main service.rs:90: the precursor on main.
+      /// Main's per-file applicability gate (accepted syntax, path governance); applicability stays in execute.
       pub(in crate::application::file_analysis) fn gate_rules(  @f4ae3bd802:crates/ryo/crates/core/src/application/file_analysis/gating/service.rs:90
-      /// Fn `demanded_rules` at main interface.rs:30: the precursor on main.
+      /// Asks which rules a file demands; main's form of "which rules apply here".
       fn demanded_rules(&self, governs: impl Fn(RuleIndex) -> Demand) -> Demands;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/prepared_execution/interface.rs:30
   ```
 
@@ -67,11 +67,11 @@ witnesses before evaluation). Three precursors exist, in three crates:
 `engine/src/inbound/use_cases/scan/interface.rs:1`), decided inside the scan by need verdicts and kind/field sets:
 
 ```rust
-/// Trait `ScanUseCase` at build 133 interface.rs:24: the precursor on main.
+/// Build 133's per-file scan, whose promise "every program whose anchor occurs in the file runs" this crate now keeps.
 pub trait ScanUseCase: Send + Sync {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/scan/interface.rs:24
-/// Enum `NeedVerdict` at build 133 types.rs:9: the precursor on main.
+/// Build 133's verdict on whether a program's need is met in a file; private to its scan.
 pub(crate) enum NeedVerdict {  @f0219b3b3:crates/ryo/crates/engine/src/domain/needs/types.rs:9
-/// Struct `NodePresence` at build 133 types.rs:330: the precursor on main.
+/// Build 133's record of which node kinds a file holds; private to its scan.
 pub(crate) struct NodePresence {  @f0219b3b3:crates/ryo/crates/engine/src/domain/scratch/types.rs:330
 ```
 
@@ -99,17 +99,17 @@ counts.rs 2, paths.rs 2, reader_run.rs 2, groups.rs 1, reader_run/pairs.rs 1). P
    any fact is filled. It retires a program outright only when the program reads no provider fact:
 
    ```rust
-   /// Type `Clause` at build 139 pair_skip.rs:7: build 139's code this crate takes over.
+   /// A content clause: the set of kinds, fields or words of which one must occur for a rule to match.
    pub type Clause = Rc<BTreeSet<String>>;  @2a207464c:crates/ryo/crates/executor/src/pair_skip.rs:7
-   /// Struct `BoundSummary` at build 139 pair_skip.rs:308: build 139's code this crate takes over.
+   /// A rule's content clauses bound to the run's word numbers once, so files are tested by number.
    pub struct BoundSummary {  @2a207464c:crates/ryo/crates/executor/src/pair_skip.rs:308
-       /// Fn `bind` at build 139 pair_skip.rs:316: build 139's code this crate takes over.
+       /// Binds clauses to word numbers through the run dictionary; becomes the clause binding in `prepare_screens`.
        pub fn bind(  @2a207464c:crates/ryo/crates/executor/src/pair_skip.rs:316
-   /// Struct `FileSummary` at build 139 pair_skip.rs:423: build 139's code this crate takes over.
+   /// One file's kinds, fields and distinct words, tested against every rule's clauses.
    pub struct FileSummary {  @2a207464c:crates/ryo/crates/executor/src/pair_skip.rs:423
-       /// Fn `excludes` at build 139 pair_skip.rs:446: build 139's code this crate takes over.
+       /// Tells whether a rule's clauses rule it out for this file: build 139's contents pass.
        pub fn excludes(  @2a207464c:crates/ryo/crates/executor/src/pair_skip.rs:446
-   /// Fn `file_requirements` at build 139 reader_run.rs:12: build 139's code this crate takes over.
+   /// Derives a rule's content clauses from its plan; runs once per rule and language at preparation.
    pub fn file_requirements(  @2a207464c:crates/ryo/crates/executor/src/reader_run.rs:12
    ```
 
@@ -119,61 +119,61 @@ counts.rs 2, paths.rs 2, reader_run.rs 2, groups.rs 1, reader_run/pairs.rs 1). P
    exact nodes (a "certificate") and the rule is answered without evaluation:
 
    ```rust
-   /// Enum `Domain` at build 139 pair_summary.rs:41: build 139's code this crate takes over.
+   /// The witness domains (28 variants) the compiler tracks per plan step; kept private in the screen.
    pub enum Domain {  @2a207464c:crates/ryo/crates/executor/src/pair_summary.rs:41
-   /// Enum `Need` at build 139 pair_summary.rs:72: build 139's code this crate takes over.
+   /// The needs (12 variants) a step places on a file; kept private in the screen.
    pub enum Need {  @2a207464c:crates/ryo/crates/executor/src/pair_summary.rs:72
-   /// Struct `Program` at build 139 pair_summary.rs:109: build 139's code this crate takes over.
+   /// The compiled witness program of a rule set; becomes the read-only `Screens`.
    pub struct Program {  @2a207464c:crates/ryo/crates/executor/src/pair_summary.rs:109
-       /// Field `scratch` at build 139 pair_summary.rs:110: build 139's code this crate takes over.
+       /// The program's mutable per-file state behind a `RefCell`; moves into the per-worker `ScreenScratch`.
        pub scratch: std::cell::RefCell<super::pair_checks::Scratch>,  @2a207464c:crates/ryo/crates/executor/src/pair_summary.rs:110
-   /// Struct `Builder` at build 139 pair_summary.rs:240: build 139's code this crate takes over.
+   /// The witness compiler walking a plan's steps; its methods split across four private concepts.
    pub struct Builder<'a> {  @2a207464c:crates/ryo/crates/executor/src/pair_summary.rs:240
-       /// Fn `step` at build 139 pair_summary.rs:1335: build 139's code this crate takes over.
+       /// Compiles one plan step into domains and needs: the third switch over operators, split by decision 1.
        pub fn step<'a>(  @2a207464c:crates/ryo/crates/executor/src/pair_summary.rs:1335
-   /// Fn `prepare_plans` at build 139 pair_summary.rs:1701: build 139's code this crate takes over.
+   /// Compiles every rule's plan into one witness program; runs inside `prepare_screens`.
    pub fn prepare_plans(  @2a207464c:crates/ryo/crates/executor/src/pair_summary.rs:1701
-   /// Struct `Certificate` at build 139 exact.rs:38: build 139's code this crate takes over.
+   /// The proof that a rule's rows are exactly certain nodes; behind `Verdict::Answered`.
    pub struct Certificate {  @2a207464c:crates/ryo/crates/executor/src/pair_summary/exact.rs:38
-   /// Enum `LocationColumn` at build 139 exact.rs:46: build 139's code this crate takes over.
+   /// The location columns a certified answer is written under; public again as `LocationColumn`.
    pub enum LocationColumn {  @2a207464c:crates/ryo/crates/executor/src/pair_summary/exact.rs:46
-       /// Fn `selected_columns` at build 139 pair_checks.rs:1183: build 139's code this crate takes over.
+       /// Picks the columns a witness test reads for this file; part of the checks pass.
        pub fn selected_columns(  @2a207464c:crates/ryo/crates/executor/src/pair_checks.rs:1183
-   /// Struct `Checks` at build 139 pairs.rs:13: build 139's code this crate takes over.
+   /// The driver-facing screen of a shard: build 139's prepared screens and their per-file calls.
    pub struct Checks {  @2a207464c:crates/ryo/crates/executor/src/check_session/pairs.rs:13
-       /// Fn `from_roots` at build 139 pairs.rs:35: build 139's code this crate takes over.
+       /// Builds the screen from the plan roots of a rule set; becomes `prepare_screens`.
        pub fn from_roots<L: FileSource>(  @2a207464c:crates/ryo/crates/executor/src/check_session/pairs.rs:35
-       /// Fn `exclude` at build 139 pairs.rs:168: build 139's code this crate takes over.
+       /// Screens one file after the fill: build 139's checks pass, now `WitnessRun::checks`.
        pub fn exclude(  @2a207464c:crates/ryo/crates/executor/src/check_session/pairs.rs:168
-       /// Fn `asked_first` at build 139 pairs.rs:353: build 139's code this crate takes over.
+       /// The relations to fill in one provider call before the screen runs; now `Screens::asked_first`.
        pub fn asked_first(&self) -> Vec<l::Relation> {  @2a207464c:crates/ryo/crates/executor/src/check_session/pairs.rs:353
-       /// Fn `exact_locations` at build 139 pairs.rs:371: build 139's code this crate takes over.
+       /// Hands out the certified nodes of a binding as a bit mask; becomes `ScreenScratch::located` with a `NodeSet`.
        pub fn exact_locations(  @2a207464c:crates/ryo/crates/executor/src/check_session/pairs.rs:371
-   /// Struct `Retained` at build 139 pairs.rs:427: build 139's code this crate takes over.
+   /// The screens a shard keeps for its admitted rule set; becomes per-worker preparation (M14).
    pub struct Retained {  @2a207464c:crates/ryo/crates/executor/src/check_session/pairs.rs:427
-       /// Fn `merged` at build 139 pairs.rs:437: build 139's code this crate takes over.
+       /// Merges the screens of a worker's admitted rules once; what `prepare_screens` builds per worker.
        pub fn merged<L: FileSource>(  @2a207464c:crates/ryo/crates/executor/src/check_session/pairs.rs:437
    ```
 
    The order of a screen's tests is a fixed price per test family, applied when the program is compiled:
 
    ```rust
-       /// Fn `price` at build 139 cost.rs:39: build 139's code this crate takes over.
+       /// The fixed price of one witness test family, so cheap tests run first.
        pub fn price(self) -> u8 {  @2a207464c:crates/ryo/crates/executor/src/pair_summary/cost.rs:39
-   /// Fn `arrange` at build 139 cost.rs:207: build 139's code this crate takes over.
+   /// Orders a program's tests by price, leaving out omitted families; becomes `Price::arrange`.
    pub fn arrange(p: &mut Program, omit: u16) {  @2a207464c:crates/ryo/crates/executor/src/pair_summary/cost.rs:207
    ```
 
 **What the language tells it** (from the driver's language handle, turned into the screen's own two types):
 
 ```rust
-/// Struct `Vocab` at build 139 first.rs:7: build 139's code this crate takes over.
+/// The kinds and fields a language names, turned into the screen's own type; replaced by `ScreenLanguage`.
 pub struct Vocab {  @2a207464c:crates/ryo/crates/executor/src/first.rs:7
-/// Struct `Language` at build 139 first.rs:22: build 139's code this crate takes over.
+/// What a language offers per relation (numbered, expands, available, absent); replaced by `Offered`.
 pub struct Language {  @2a207464c:crates/ryo/crates/executor/src/first.rs:22
-/// Fn `reader_declaration` at build 139 check_session.rs:72: build 139's code this crate takes over.
+/// Builds that language description from the driver's parser; the caller now fills `ScreenLanguage`.
 pub fn reader_declaration<L: FileSource>(parser: Option<&L>) -> first::Language {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:72
-/// Struct `SourceWords` at build 139 named.rs:19: build 139's code this crate takes over.
+/// The language's source words, the screen's word list for the contents pass.
 pub struct SourceWords {  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/parse/named.rs:19
 ```
 
@@ -187,21 +187,21 @@ Two relation names are compared as text inside the screen:
 (`Checks::exclude`), 1290 (`exact_roots`), 1302 and 1305 (`exact_locations` into `publish_locations`):
 
 ```rust
-    /// The statement at build 139 check_session.rs:907: build 139's code this crate takes over.
+    /// The driver merges the shard's screens at set-up, once per shard: the call `prepare_screens` replaces.
     let (scope, screen, positions) = state.screens.merged(parser, programs, program_of, &needed, cut_of);  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:907
-                        /// The statement at build 139 check_session.rs:962: build 139's code this crate takes over.
+                        /// The driver derives each rule's content clauses at set-up.
                         reader_run::file_requirements(&program.typed, &language)  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:962
-                    /// The statement at build 139 check_session.rs:966: build 139's code this crate takes over.
+                    /// The driver binds clause words through `run.sym`, so clause and file words share numbers (decision 7).
                     let requirements = Rc::new(BoundRequirements::bind(&clauses, &mut prerequisite_clauses, |word| run.sym(word)));  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:966
-                    /// The statement at build 139 check_session.rs:1175: build 139's code this crate takes over.
+                    /// The contents pass runs per rule before the fill.
                     && contents.excludes(b.test, &b.requirements, |out| {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1175
-                /// The statement at build 139 check_session.rs:1187: build 139's code this crate takes over.
+                /// A rule with nothing to fill and no partial read is answered empty right after the contents pass.
                 if excluded && b.facts.is_empty() && b.named.is_empty() && !unknown_permission {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1187
-                /// The statement at build 139 check_session.rs:1211: build 139's code this crate takes over.
+                /// The driver asks which relations to fill first, once per file.
                 let asked = screen.asked_first();  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1211
-                        /// The statement at build 139 check_session.rs:1302: build 139's code this crate takes over.
+                        /// The driver reads the certified nodes of a binding after the checks pass.
                         if let Some(locations) = screen.exact_locations(positions[binding]) {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1302
-                                /// The statement at build 139 check_session.rs:1305: build 139's code this crate takes over.
+                                /// The driver writes a certified answer's rows; execute keeps this as the publish of `Answered`.
                                 |(emit, ((rule, _, subject, keys), (columns, mask)))| finish::session::publish_locations(  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1305
 ```
 
@@ -209,7 +209,7 @@ Outside the screening files, three more files name it: `X/finish/session.rs` and
 columns, to write a certified answer) and `X/lib.rs`:
 
 ```rust
-/// Fn `publish_locations` at build 139 session.rs:546: build 139's code this crate takes over.
+/// Writes a certified answer's rows from its location columns; execute's, behind `Verdict::Answered`.
 pub fn publish_locations(  @2a207464c:crates/ryo/crates/executor/src/finish/session.rs:546
 ```
 
@@ -224,7 +224,7 @@ No file of the SDK, the benchmark crate or the lint images names a screening mod
 partial absence is written straight into the driver's binding:
 
 ```rust
-                /// The statement at build 139 pairs.rs:336: build 139's code this crate takes over.
+                /// The screen writes a cross-file rule's absent inputs straight into the driver's binding; now `ScreenScratch::absent`.
                 let (home, absent) = b.absent.get_or_insert_with(|| (id.0, Vec::new()));  @2a207464c:crates/ryo/crates/executor/src/check_session/pairs.rs:336
 ```
 
@@ -235,7 +235,7 @@ and read by the cross-file phase (`CS/frontier.rs:93`).
 file requirements once per program and reader, kept on the program behind a `Mutex`:
 
 ```rust
-    /// Field `requirements` at build 139 check_session.rs:65: build 139's code this crate takes over.
+    /// The per-program requirement cache behind a `Mutex`; now computed once per worker inside `Screens`.
     pub requirements: std::sync::Mutex<Vec<(Option<usize>, std::sync::Arc<Requirements>)>>,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:65
 ```
 
@@ -245,19 +245,19 @@ over all its pairs.
 **Proof on the tip.** 7 `#[test]`, all unit tests inside the files:
 
 ```rust
-    /// Fn `a_missing_shape_leaves_word_projection_unasked` at build 139 pair_skip.rs:533: build 139's code this crate takes over.
+    /// Test: a missing shape leaves the word projection unasked; carried.
     fn a_missing_shape_leaves_word_projection_unasked() {  @2a207464c:crates/ryo/crates/executor/src/pair_skip.rs:533
-    /// Fn `incomplete_alternatives_cannot_prove_absence` at build 139 pair_skip.rs:556: build 139's code this crate takes over.
+    /// Test: incomplete alternatives cannot prove absence; carried (promise 1).
     fn incomplete_alternatives_cannot_prove_absence() {  @2a207464c:crates/ryo/crates/executor/src/pair_skip.rs:556
-    /// Fn `programs_share_a_clause_and_reset_its_answer_for_a_new_version` at build 139 pair_skip.rs:580: build 139's code this crate takes over.
+    /// Test: programs share a clause and reset its answer for a new file version; carried.
     fn programs_share_a_clause_and_reset_its_answer_for_a_new_version() {  @2a207464c:crates/ryo/crates/executor/src/pair_skip.rs:580
-    /// Fn `projection_keeps_codes_outside_the_dense_prefix` at build 139 pair_skip.rs:597: build 139's code this crate takes over.
+    /// Test: the projection keeps codes outside the dense prefix; carried over `TreeWrite`.
     fn projection_keeps_codes_outside_the_dense_prefix() {  @2a207464c:crates/ryo/crates/executor/src/pair_skip.rs:597
-    /// Fn `a_partial_read_leaves_no_word_or_row_in_the_next_file` at build 139 pair_checks.rs:1336: build 139's code this crate takes over.
+    /// Test: a partial read leaves no word or row in the next file; carried (promise 4).
     fn a_partial_read_leaves_no_word_or_row_in_the_next_file() {  @2a207464c:crates/ryo/crates/executor/src/pair_checks.rs:1336
-    /// Fn `absent_symbol_matches_the_empty_literal_and_keeps_its_identity` at build 139 pair_checks.rs:1348: build 139's code this crate takes over.
+    /// Test: an absent symbol matches the empty literal and keeps its identity; witness half carried.
     fn absent_symbol_matches_the_empty_literal_and_keeps_its_identity() {  @2a207464c:crates/ryo/crates/executor/src/pair_checks.rs:1348
-    /// Fn `reserved_reason_has_a_spelling_but_does_not_equal_a_literal_with_that_spelling` at build 139 pair_checks.rs:1361: build 139's code this crate takes over.
+    /// Test: a reserved reason has a spelling but never equals a literal with it; carried over `Intern::reserve`.
     fn reserved_reason_has_a_spelling_but_does_not_equal_a_literal_with_that_spelling() {  @2a207464c:crates/ryo/crates/executor/src/pair_checks.rs:1361
 ```
 
@@ -382,7 +382,7 @@ a "has rows" probe that does not fill, the file's words as run numbers), and it 
 the owner's rule keeps off the hot path:
 
 ```rust
-/// Struct `FileFacts` at build 139 types.rs:35: the language's per-file facts, which `ScreenFile` replaces.
+/// The language's per-file facts, which `ScreenFile` replaces because the screen needs more than they hold.
 pub struct FileFacts<'f> {  @2a207464c:crates/ryo/crates/language/src/domain/facts/types.rs:35
 ```
 
@@ -612,7 +612,7 @@ read by cursor, not collected. Reading in place without the copy is a later perf
 Where build 139 copies a relation's columns for the screen:
 
 ```rust
-/// The statement at build 139 packet.rs:355: the start of the column copy (355-392) the screen reads.
+/// Reserves the column copy build 139 makes for the screen (355-392); execute writes that copy into a store table.
                 dst.0.reserve(table.rows);  @2a207464c:crates/ryo/crates/executor/src/reader_run/packet.rs:355
 ```
 

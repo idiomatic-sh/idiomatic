@@ -32,25 +32,25 @@ screen's; running them is execute's.)
 **Where.** Two calls in `execution`, and the prepared program they make in `execution_runtime`:
 
 ```text
-/// main's `CompileRulesUseCase` trait (interface.rs): main's rule compilation and preparation, quoted as the seam this crate's load replaces
+/// Main's rule compilation use case, called per rule through a port; `Load` does its job once per call.
 pub trait CompileRulesUseCase {  @f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/compile_rules/interface.rs:10
-/// main's `compile_rules` fn (interface.rs): main's rule compilation and preparation, quoted as the seam this crate's load replaces
+/// Main's compile call; `Load::load` replaces it.
 fn compile_rules(  @f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/compile_rules/interface.rs:17
-/// main's `CompileRequest` struct (types.rs): main's rule compilation and preparation, quoted as the seam this crate's load replaces
+/// Main's compile request; `LoadRequest` replaces it.
 pub struct CompileRequest<'a> {  @f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/compile_rules/types.rs:5
-/// main's `PrepareUseCase` trait (interface.rs): main's rule compilation and preparation, quoted as the seam this crate's load replaces
+/// Main's preparation use case; load and bind split its work.
 pub trait PrepareUseCase {  @f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/prepare/interface.rs:10
-/// main's `prepare` fn (interface.rs): main's rule compilation and preparation, quoted as the seam this crate's load replaces
+/// Main's prepare call, plan in, prepared program out; operators' `prepare` inside `bind` does it now.
 fn prepare(&self, request: PrepareRequest) -> Result<PreparedExecutionProgram, OperatingError>;  @f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/prepare/interface.rs:16
-/// main's `PlanSource` enum (types.rs): main's rule compilation and preparation, quoted as the seam this crate's load replaces
+/// Main's choice of plan source; gone, the plan comes from plan's `lower`.
 pub enum PlanSource {  @f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/prepare/types.rs:8
-/// main's `PrepareRequest` struct (types.rs): main's rule compilation and preparation, quoted as the seam this crate's load replaces
+/// Main's prepare request; folded into `BindRequest`.
 pub struct PrepareRequest {  @f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/prepare/types.rs:22
-/// main's `PreparedExecutionProgram` struct (types.rs): main's rule compilation and preparation, quoted as the seam this crate's load replaces
+/// Main's prepared program; operators' `PreparedProgram` replaces it.
 pub struct PreparedExecutionProgram {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/prepared_execution/types.rs:23
-/// main's `ProgramPreparedExecutionPort` trait (interface.rs): main's rule compilation and preparation, quoted as the seam this crate's load replaces
+/// Main's port to prepared execution; gone, execute calls `bind` at `open`.
 pub trait ProgramPreparedExecutionPort {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/prepared_execution/interface.rs:22
-/// main's `PreparedReporting` trait (interface.rs): main's rule compilation and preparation, quoted as the seam this crate's load replaces
+/// Main's reporting of prepared programs; not carried.
 pub trait PreparedReporting {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/prepared_execution/interface.rs:99
 ```
 
@@ -58,13 +58,13 @@ pub trait PreparedReporting {  @f4ae3bd802:crates/ryo/crates/execution_runtime/s
 in a bounded cache keyed by rule id ("a program that lints many projects with the same rules compiles each rule once"):
 
 ```text
-/// main's `QueryLanguagePort` trait (interface.rs): main's query-language port and plan cache, quoted because they are not carried
+/// Main's port to the planner; gone, load calls plan's `Lower` directly.
 pub trait QueryLanguagePort: Send + Sync {  @f4ae3bd802:crates/ryo/crates/execution/src/outbound/query_language/interface.rs:11
-/// main's `compile` fn (interface.rs): main's query-language port and plan cache, quoted because they are not carried
+/// Main's compile call through the port; replaced by `Lower::lower`.
 fn compile(  @f4ae3bd802:crates/ryo/crates/execution/src/outbound/query_language/interface.rs:30
-/// main's `CompiledPlans` struct (service.rs): main's query-language port and plan cache, quoted because they are not carried
+/// Main's plan cache across requests behind a lock; not carried (decision 1, no plan cache).
 pub struct CompiledPlans(pub(super) Arc<Mutex<PlanCache>>);  @f4ae3bd802:crates/ryo/crates/execution/src/application/rule_compilation/service.rs:23
-/// main's `CompiledRules` struct (service.rs): main's query-language port and plan cache, quoted because they are not carried
+/// Main's compiled rules; `Programs` replaces them.
 pub struct CompiledRules {  @f4ae3bd802:crates/ryo/crates/execution/src/application/rule_compilation/service.rs:28
 ```
 
@@ -72,14 +72,14 @@ pub struct CompiledRules {  @f4ae3bd802:crates/ryo/crates/execution/src/applicat
 `PassProgram` per request, shared by every file, with only per-file scratch pooled under a lock:
 
 ```text
-/// main's `prepare` fn (service.rs): main's prepared program, quoted because operators' `PreparedProgram` and `bind` replace it
+/// Main's per-file preparation; replaced by `bind` once per worker and language.
 pub fn prepare(  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/service.rs:37
-/// main's `PassProgram` struct (types.rs): main's prepared program, quoted because operators' `PreparedProgram` and `bind` replace it
+/// Main's pass program; not carried.
 pub(crate) struct PassProgram {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/file_pass/types.rs:43
 pub(crate) scratch: std::sync::Mutex<Vec<PassScratch>>,  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/file_pass/types.rs:53
-/// main's `plan` fn (interface.rs): main's prepared program, quoted because operators' `PreparedProgram` and `bind` replace it
+/// Main's planning call into operators; operators' `prepare` keeps the role.
 fn plan(&self, program: &LogicalProgram<'_>) -> Result<PhysicalPlan, PortableOperatorFault>;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/operators/interface.rs:25
-/// main's `PreparedProgram` struct (types.rs): main's prepared program, quoted because operators' `PreparedProgram` and `bind` replace it
+/// Main's prepared program; operators' `PreparedProgram` replaces it.
 pub(crate) struct PreparedProgram {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/preparation/types.rs:67
 ```
 
@@ -123,27 +123,27 @@ each a pub item of `ryo_executor` (whose `lib.rs` makes every module `pub`).
    lower the batch once with plan's `lowered`, then cut it again into one renumbered `FinishPlan` per query:
 
 ```text
-/// build 139's `query_batch` fn (lower.rs): build 139's catalog lowering, quoted because load groups packs the same way (M9)
+/// Lowers a catalog's queries together, two or more with no observation (row 8, M9); load forms packs the same way.
 pub fn query_batch(  @2a207464c:crates/ryo/crates/executor/src/lower.rs:120
 let mut plan = lowered(&programs, PlanningStage::Expanded);  @2a207464c:crates/ryo/crates/executor/src/lower.rs:141
 let mut shared = SharedSteps::default();  @2a207464c:crates/ryo/crates/executor/src/lower.rs:194
 let typed = Arc::new(FinishPlan { steps: shared.finish(), rules: vec![planned], unplanned: Vec::new() });  @2a207464c:crates/ryo/crates/executor/src/lower.rs:202
 Ok((super::finish::from_typed(typed.clone()), typed))  @2a207464c:crates/ryo/crates/executor/src/lower.rs:203
-/// build 139's `SharedPlanData` struct (lower.rs): build 139's catalog lowering, quoted because load groups packs the same way (M9)
+/// Literal sharing across one load's steps; inside plan's `lower`.
 pub struct SharedPlanData {  @2a207464c:crates/ryo/crates/executor/src/lower.rs:76
-/// build 139's `finish_plan` fn (lower.rs): build 139's catalog lowering, quoted because load groups packs the same way (M9)
+/// Keeps a one-rule pack's whole plan; plan's `lower` does it now.
 pub fn finish_plan(pack: &ReadPack, keep_for_first: bool, separator: Option<&str>, emit: Option<&str>, literals: Option<&mut SharedPlanData>) -> Result<super::finish::Plan, Refusal> {  @2a207464c:crates/ryo/crates/executor/src/lower.rs:207
 ```
 
    A rule that observes others is lowered alone, re-parsing every producer's text into its own pack:
 
 ```text
-/// build 139's `query_parts` fn (lower.rs): build 139's per-rule lowering with observations, quoted because load keeps it (M11)
+/// Lowers an observing rule with its producers' text parsed again (M11); load keeps that.
 pub fn query_parts(rule: &str, text: &str, mut context: RuleContext, keep: bool, separator: Option<&str>, modules: ParsedModules, observations: &[Observation], literals: &mut SharedPlanData) -> Result<(super::finish::Plan, ReadPack), Refusal> {  @2a207464c:crates/ryo/crates/executor/src/lower.rs:90
 texts.rules.push((alias.clone(), Some(source.text.to_string())));  @2a207464c:crates/ryo/crates/executor/src/lower.rs:101
-/// build 139's `Producer` struct (lower.rs): build 139's per-rule lowering with observations, quoted because load keeps it (M11)
+/// A producer of an observation, with its text; becomes plan's `ObservationProducer`.
 pub struct Producer {  @2a207464c:crates/ryo/crates/executor/src/lower.rs:62
-/// build 139's `Observation` struct (lower.rs): build 139's per-rule lowering with observations, quoted because load keeps it (M11)
+/// An observation a rule reads; becomes plan's `ContextObservation` in `RuleSource.observes`.
 pub struct Observation {  @2a207464c:crates/ryo/crates/executor/src/lower.rs:69
 ```
 
@@ -151,7 +151,7 @@ pub struct Observation {  @2a207464c:crates/ryo/crates/executor/src/lower.rs:69
    per-node data is filled lazily under `OnceLock`s:
 
 ```text
-/// build 139's `from_typed` fn (plan_load.rs): build 139's plan load, replaced by plan's `logical` and operators' `prepare` inside `bind`
+/// Builds the executor's plan from the typed plan; replaced by `Lower::logical` and `Prepare::prepare` in `bind`.
 pub fn from_typed(plan: Arc<FinishPlan>) -> Plan {  @2a207464c:crates/ryo/crates/executor/src/finish/plan_load.rs:51
 pub args: std::sync::OnceLock<Args>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:486
 pub frames: std::sync::OnceLock<Vec<frame::Frame>>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:491
@@ -162,23 +162,23 @@ pub emits: Vec<(String, usize, String, Vec<String>)>,  @2a207464c:crates/ryo/cra
    cached for the session, with two caches filled on first use behind a lock:
 
 ```text
-/// build 139's `Program` struct (check_session.rs): build 139's per-rule program, quoted because its work moves into load
+/// Build 139's per-rule program; its work becomes `load` and `Programs`.
 pub struct Program {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:56
 pub requirements: std::sync::Mutex<Vec<(Option<usize>, std::sync::Arc<Requirements>)>>,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:65
 pub unknown_kind: std::sync::OnceLock<Option<refusal::Refusal>>,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:67
-/// build 139's `prepare` fn (check_session.rs): build 139's per-rule program, quoted because its work moves into load
+/// Prepares one rule's program; done once per call in `load`.
 pub fn prepare(  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:88
-/// build 139's `assemble` fn (check_session.rs): build 139's per-rule program, quoted because its work moves into load
+/// Assembles a program's bases, renders and emit; done in `load` (`programs.load.assemble`).
 pub fn assemble(  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:102
-/// build 139's `refuse_unknown_kind` fn (check_session.rs): build 139's per-rule program, quoted because its work moves into load
+/// Refuses a program for an unknown kind; plan's kind check inside `lower` does it.
 pub fn refuse_unknown_kind(&self, languages: impl FnOnce() -> Vec<(String, Vec<String>)>) -> Option<refusal::Refusal> {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:130
 pub programs: Vec<crate::check_session::refusal::Planned>,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:256
 pub prepared: HashMap<(Query, Parameters), usize>,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:257
-/// build 139's `prepare_many` fn (check_session.rs): build 139's per-rule program, quoted because its work moves into load
+/// Lowers the session's queries grouped by catalog (M9); `load` groups packs the same way.
 pub fn prepare_many(&mut self, items: Vec<(Query, Parameters)>) {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:313
 if !query.observations.is_empty() || self.prepared.contains_key(&(query.clone(), parameters.clone())) {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:317
 if group.len() < 2 { continue; }  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:327
-/// build 139's `Planned` type (refusal.rs): build 139's per-rule program, quoted because its work moves into load
+/// The per-rule result, program or refusal; becomes `LoadedRules` with `refused`.
 pub type Planned = Result<crate::check_session::Program, Refusal>;  @2a207464c:crates/ryo/crates/executor/src/check_session/refusal.rs:73
 ```
 
@@ -186,9 +186,9 @@ pub type Planned = Result<crate::check_session::Program, Refusal>;  @2a207464c:c
    dictionary, then all of them are re-merged into one plan for the visit:
 
 ```text
-/// build 139's `bind` fn (check_session.rs): build 139's per-worker binding, quoted because it moves into `bind` (M8)
+/// Binds one program against a worker's reader and dictionary; becomes `Bind::bind`, per worker and language (M8).
 pub fn bind<'p, L: FileSource>(  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:601
-/// build 139's `Bound` struct (check_session.rs): build 139's per-worker binding, quoted because it moves into `bind` (M8)
+/// A bound program's reads, crossings and file half; its rule and language half becomes `RuleReads`.
 pub struct Bound<'p> {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:579
 let schema = parser.and_then(|p| p.declarations().iter().find(|s| s.name == name))  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:620
 if parser.is_some_and(|p| !p.expands(rel)) {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:647
@@ -196,7 +196,7 @@ if parser.is_some_and(|p| !p.expands(rel)) {  @2a207464c:crates/ryo/crates/execu
 let mut merged = shared::ReaderPlan::default();  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:951
 let mut b = bind(&mut registry, program, parser, &mut run, tables,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:979
 let (plan, supplied) = merged.finish();  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:989
-/// build 139's `ReaderPlan` struct (shared.rs): build 139's per-worker binding, quoted because it moves into `bind` (M8)
+/// The per-worker merge of bound programs; plan's `logical` does the merge, bind keeps the host aliasing.
 pub struct ReaderPlan {  @2a207464c:crates/ryo/crates/executor/src/check_session/shared.rs:10
 ```
 
@@ -210,15 +210,15 @@ let (results, children) = jobs::run(&shards, |shard| {  @2a207464c:crates/ryo/cr
    throwaway run types the program and computes the file/cross-file cut:
 
 ```text
-/// build 139's `Admission` struct (batch.rs): build 139's admission, quoted because load moves it as it is (M48)
+/// Build 139's admission of a program; `load` moves it as it is (M48).
 pub struct Admission {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:88
-/// build 139's `prepare` fn (batch.rs): build 139's admission, quoted because load moves it as it is (M48)
+/// Admits one program, its typing and cut in a throwaway run; plan's `lower` does the typing and cut now.
 pub fn prepare(id: usize, program: &Program, hosted: &[Hosted], catalog: &session::named::Catalog, patterns: &finish::Patterns) -> Result<Self, crate::check_session::refusal::Refusal> {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:149
 let local = finish::partition::file_steps(&mut exec, &mut run, |name| {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:173
 Some(Arc::new(finish::partition::partition(&mut exec, &mut run, local)?))  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:203
-/// build 139's `prepare_rules` fn (batch.rs): build 139's admission, quoted because load moves it as it is (M48)
+/// Prepares a round's rules; `load`, once per call.
 pub fn prepare_rules(&mut self, items: Vec<(Query, Parameters)>) {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:220
-/// build 139's `register_query` fn (batch.rs): build 139's admission, quoted because load moves it as it is (M48)
+/// Registers one query for a round; lint calls `load` once per call instead.
 pub fn register_query<L: session::source::Source>(  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:239
 ```
 
@@ -226,7 +226,7 @@ pub fn register_query<L: session::source::Source>(  @2a207464c:crates/ryo/crates
    asks the executor to prepare, per rule, again (bead ryo-fmx3.1.13.19):
 
 ```text
-/// build 139's `admit` fn (entry.rs): the SDK's admission, quoted because lint calls load once per call
+/// The SDK's admission of a request; lint re-shapes it and `load` admits again (M48).
 fn admit(&mut self, req: sdk::LintRequest, linked: &sdk::Languages, unbounded: bool) -> Result<RoundRequest, sdk::LintError> {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:477
 self.batch.prepare_rules(items);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:605
 let program = self.batch.prepared_rule(query.clone(), &parameters);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:677
@@ -287,7 +287,7 @@ variants and 5 impl lines. Appendix A 3.7's claim, checked:
   Corrected: every linked language in the request (`LinkedLanguage`), decision 2.
 
 ```text
-/// build 133's `LoadUseCase` trait (interface.rs): build 133's load trait, restored as `Load`
+/// Build 133's load trait; restored as `Load`.
 pub trait LoadUseCase: Send + Sync {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/load/interface.rs:23
 kinds: &KindVocabulary,  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/load/interface.rs:33
 ```
@@ -307,20 +307,20 @@ The interface is section 5r's: `Load` (`LoadService<E: LoadEnv>`) and `Bind` (`B
 B133's trait and its answer, quoted:
 
 ```text
-/// build 133's `load` fn (interface.rs): build 133's load answer, restored in part
+/// Build 133's load call; `Load::load` keeps its shape, infallible.
 fn load(  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/load/interface.rs:30
-/// build 133's `LoadSource` enum (types.rs): build 133's load answer, restored in part
+/// Build 133's rule source, a pack or texts; packs go, rules come as text.
 pub enum LoadSource<'a> {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/load/types.rs:24
 Pack(PackBytes<'a>, PackDigest),  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/load/types.rs:29
-/// build 133's `LoadedRules` struct (types.rs): build 133's load answer, restored in part
+/// Build 133's load answer; kept as `LoadedRules` minus statistics.
 pub struct LoadedRules {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/load/types.rs:47
-/// build 133's `RefusedRule` struct (types.rs): build 133's load answer, restored in part
+/// Build 133's refused rule; kept as `RefusedRule`.
 pub struct RefusedRule {  @f0219b3b3:crates/ryo/crates/engine/src/domain/lowering/types.rs:150
-/// build 133's `LoadRefusal` enum (types.rs): build 133's load answer, restored in part
+/// Build 133's load refusals; replaced by `RuleRefusal`.
 pub enum LoadRefusal {  @f0219b3b3:crates/ryo/crates/engine/src/domain/lowering/types.rs:168
-/// build 133's `LoadError` enum (errors.rs): build 133's load answer, restored in part
+/// Build 133's whole-load error; gone, load is infallible.
 pub enum LoadError {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/load/errors.rs:30
-/// build 133's `Programs` struct (types.rs): build 133's load answer, restored in part
+/// Build 133's opaque prepared set; restored as `Programs`, built only by load.
 pub struct Programs(pub(crate) ProgramsEngine);  @f0219b3b3:crates/ryo/crates/engine/src/domain/programs/types.rs:27
 pub(crate) words: BaseWords,  @f0219b3b3:crates/ryo/crates/engine/src/domain/programs/types.rs:41
 ```
@@ -335,7 +335,9 @@ What load and bind do, in order, is section 5r's.
   anyway so the three handed interfaces are the edge's choice fixed at compile time, as the owner's rule asks.
 
 ### 5b. What a caller hands in
+
 `LoadRequest { packs, hosted, languages }`.
+
 - `PackSource { modules, rules }`: one module catalog and its rules. The tip groups by `Query.modules` and lowers a
   group together only if it has two or more rules and no observations (`check_session.rs:317`, `:327`); load forms
   packs the same way (M9). Rule ordinals (`ryo_operators::RuleOrdinal`) run across packs in order.
@@ -344,12 +346,14 @@ What load and bind do, in order, is section 5r's.
   mode): both decide how execute treats a rule's rows on a file, neither changes the program, so they go to execute's
   request and do not split one program into two.
 - `Parameter { name, value }`: an entry of the tip's `Parameters` (quoted below), the value operators' `PlanConstant`.
+
 ```text
-/// build 139's `Query` struct (query.rs): one rule as a request names it, which becomes `RuleSource`
+/// One rule as a request names it; becomes `RuleSource`.
 pub struct Query {  @2a207464c:crates/ryo/crates/executor/src/check_session/query.rs:40
-/// build 139's `Parameters` type (check_session.rs): a rule's parameter values, which become `Parameter` entries
+/// A rule's parameter values; become `Parameter` entries.
 pub type Parameters =  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:43
 ```
+
 - `observes: &[ryo_plan::ContextObservation]`: the producer is a rule of the same load; its text is carried and
   parsed again with the observing rule (M11), as the SDK does today: it copies the producer's text in
   (`text: Arc::from(source.query.as_ref()),  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/sdk_request.rs:44`,
@@ -364,10 +368,12 @@ pub type Parameters =  @2a207464c:crates/ryo/crates/executor/src/check_session.r
   advertise is an unknown, never an absence (`check_session.rs:662-663`).
 
 ### 5c. What a load answers
+
 `LoadedRules { programs, refused }` is B133's minus `matched` (statistics: no caller at main or the tip).
 `RuleRefusal` is the load-time half of the tip's refusal, with its sentences kept byte for byte:
+
 ```text
-/// build 139's `Refusal` enum (refusal.rs): its load-time half becomes `RuleRefusal`, sentences byte for byte
+/// Build 139's refusal; its load-time half becomes `RuleRefusal`, sentences byte for byte.
 pub enum Refusal {  @2a207464c:crates/ryo/crates/executor/src/check_session/refusal.rs:7
 Self::MissingParameter { name } => write!(f, "unplanned query no caller gives {name}"),  @2a207464c:crates/ryo/crates/executor/src/check_session/refusal.rs:41
 Self::UnknownKind { word, languages } => write!(f, "kind `{word}` names no kind of {languages}"),  @2a207464c:crates/ryo/crates/executor/src/check_session/refusal.rs:42
@@ -375,6 +381,7 @@ Self::UnknownRelation { name } => write!(f, "no reader declares file relation {n
 None => format!("unplanned query {reason}").into(),  @2a207464c:crates/ryo/crates/executor/src/lower.rs:179
 return Err(Refusal::Other(if unwritten.contains(alias.as_str()) { "missing query emit".into() } else { "unplanned query".to_owned() }));  @2a207464c:crates/ryo/crates/executor/src/lower.rs:183
 ```
+
 `RuleRefusal` is `Plan(ryo_plan::PlanError)`, `Operator(OperatorFault)`, `UnknownRelation { name }`,
 `ProjectFacts { name }`, `NoEngineSchema` and `Module(UnreadFragment)`. The first
 draft's `MissingParameter`, `NoEmit`, `UnknownKind`, `Unplanned` and `Unread` restated plan's `PlanError` (`Unplanned(
@@ -389,11 +396,11 @@ fault. `Provider` stays with execute (a per-file fault); `Other(String)` goes (e
 `Programs` and `BoundPrograms` are section 5r's. Each read is an index into a flat array, borrowed, no allocation.
 
 ```text
-/// build 133's `EnginePort` trait (interface.rs): build 133's engine port, quoted because its reads become `Programs` and `BoundPrograms` reads
+/// Build 133's engine port over prepared programs; its reads become `Programs` and `BoundPrograms` reads.
 pub trait EnginePort: Send + Sync + std::fmt::Debug {  @f0219b3b3:crates/ryo/crates/execution_runtime/src/outbound/engine/interface.rs:33
-/// build 133's `accepted` fn (interface.rs): build 133's engine port, quoted because its reads become `Programs` and `BoundPrograms` reads
+/// Build 133's accepted rules read; the accepted rules are those not in `refused`.
 fn accepted(&self, programs: &Programs) -> Vec<SelectedRuleOrdinal>;  @f0219b3b3:crates/ryo/crates/execution_runtime/src/outbound/engine/interface.rs:47
-/// build 133's `columns` fn (interface.rs): build 133's engine port, quoted because its reads become `Programs` and `BoundPrograms` reads
+/// Build 133's per-rule columns read; the emit node's shape is operators'.
 fn columns(&self, programs: &Programs) -> Vec<RuleColumns>;  @f0219b3b3:crates/ryo/crates/execution_runtime/src/outbound/engine/interface.rs:50
 ```
 
@@ -519,19 +526,19 @@ No bare primitive, `Option` or `Arc` is left in a public line.
 crates/domain/idiomatic-sh-ryo-programs/src/
 ├── lib.rs                        # mod load; mod bind; the flat pub use of the 27 listed items
 ├── load.rs                       pub mod interface; pub mod service; pub mod types; pub mod programs; #[cfg(test)] mod service_test;
-├── load/                         # the `load` folder
+├── load/                         # concept load: once per call, the call's rules lowered
 │   ├── interface.rs              # pub trait Load: Send + Sync { fn load(&self, LoadRequest<'_>) -> LoadedRules; }
 │   ├── service.rs                # pub struct LoadService<E>; pub trait LoadEnv { Parse, Lower, Instruments }; new; impl Load for it
 │   ├── service_test.rs           # the restated and missing load rows of section 6, the restated scenarios among them
 │   ├── types.rs                  # LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, RelationSupply, Supply,
 │   │                             DeclaredRelation, LoadedRules, RefusedRule, RuleRefusal
 │   ├── programs.rs               pub mod value; #[cfg(test)] mod value_test;
-│   └── programs/                 # the `programs` folder
+│   └── programs/                 # the load's value, read by every worker
 │       ├── value.rs              # pub struct Programs (private fields): accepted, cut, emit, symbols; Clone (shares), Debug;
 │       │                         pub(crate) construction for load
 │       └── value_test.rs         # Send + Sync assertion; Clone shares; nothing changes after load
 ├── bind.rs                       pub mod interface; pub mod service; pub mod types; pub mod bound_programs; #[cfg(test)] mod service_test;
-└── bind/                         # the `bind` folder
+└── bind/                         # concept bind: once per worker and language, the worker's rules bound
     ├── interface.rs              # pub trait Bind: Send + Sync { fn bind(&self, &Programs, BindRequest<'_>, &mut impl Intern) -> BoundPrograms; }
     ├── service.rs                # pub struct BindService<E>; pub trait BindEnv { Lower, Prepare, Instruments }; new; impl Bind for it; the
     │                             private binding of one rule and the reader-plan merge (the tip's bind, ReaderPlan)
@@ -539,7 +546,7 @@ crates/domain/idiomatic-sh-ryo-programs/src/
     ├── types.rs                  # BindRequest, BindLanguage, RuleReads, FilledRead, TreeNeed, InputSource, BoundEmit,
     │                             BoundCrossing, BoundKey, CrossingOutput
     ├── bound_programs.rs         pub mod value; #[cfg(test)] mod value_test;
-    └── bound_programs/           # the `bound_programs` folder
+    └── bound_programs/           # one worker's bound rules for one language
         ├── value.rs              # pub struct BoundPrograms (private fields): plan, emit, reads, input, crossings; Debug;
         │                         pub(crate) construction for bind
         └── value_test.rs         # two binds of one Programs give equal reads; nothing in Programs changes
@@ -573,40 +580,40 @@ and language, what build 139's visit makes before its first file. Both are domai
 owns the binding code, execute calls it once per worker".
 
 ```text
-/// `Load` trait: the current design, stated in this section
+/// Lowers a call's rules once per call; a bad rule is refused alone.
 pub trait Load: Send + Sync { fn load(&self, request: LoadRequest<'_>) -> LoadedRules; }            // load/interface.rs
-/// `Bind` trait: the current design, stated in this section
+/// Binds a worker's rules for one language at `open`, merging them into its own plan.
 pub trait Bind: Send + Sync {                                                                         // bind/interface.rs
-    /// `bind` fn: the current design, stated in this section
+    /// The bind call: Programs, language and rules, the worker's dictionary lent; out the bound plan.
     fn bind(&self, programs: &Programs, request: BindRequest<'_>, words: &mut impl Intern) -> BoundPrograms;
 }
-/// `BindRequest` struct: the current design, stated in this section
+/// What a worker hands bind: its language and the rules it needs.
 pub struct BindRequest<'a> { pub language: BindLanguage<'a>, pub rules: &'a [RuleOrdinal] }
-/// `BindLanguage` enum: the current design, stated in this section
+/// The language a binding is for: claimed by a language, or claimed by none.
 pub enum BindLanguage<'a> { Claimed(&'a LinkedLanguage), Unclaimed }
 impl Programs {                       // load/programs/value.rs: made at load, read by every worker, Clone shares
-    /// `cut` fn: the current design, stated in this section
+    /// A rule's cut, decided at load by plan.
     pub fn cut(&self, rule: RuleOrdinal) -> &RuleCut;        // plan's, at load (the tip's admission)
-    /// `emit` fn: the current design, stated in this section
+    /// A rule's findings step in its own plan.
     pub fn emit(&self, rule: RuleOrdinal) -> &PlanEmit;      // the rule's own plan's emit (the tip's per-query `emits`)
-    /// `symbols` fn: the current design, stated in this section
+    /// The words each worker's dictionary starts with (M12).
     pub fn symbols(&self) -> &FrozenDictionary;              // M12: the words each worker's dictionary is seeded with
 }
 impl BoundPrograms {                  // bind/bound_programs/value.rs: one worker, one language
-    /// `plan` fn: the current design, stated in this section
+    /// The worker's merged plan, prepared over its words.
     pub fn plan(&self) -> &PreparedProgram;                  // the merged reader plan, prepared over the worker's words
-    /// `emit` fn: the current design, stated in this section
+    /// A rule's emit node in that plan.
     pub fn emit(&self, rule: RuleOrdinal) -> &BoundEmit;     // its node in that plan
-    /// `reads` fn: the current design, stated in this section
+    /// What a rule reads in a file of this language, or why it is refused.
     pub fn reads(&self, rule: RuleOrdinal) -> Result<&RuleReads, &RuleRefusal>;
-    /// `input` fn: the current design, stated in this section
+    /// Where one input's rows come from.
     pub fn input(&self, input: RelationInput) -> InputSource;
-    /// `crossings` fn: the current design, stated in this section
+    /// What crosses for a rule, keys bound to the worker's words.
     pub fn crossings(&self, rule: RuleOrdinal) -> &[BoundCrossing];
 }
-/// `LoadService` struct: the current design, stated in this section
+/// Builds the load service over its environment: parser, lowering, kit.
 pub struct LoadService<E: LoadEnv>;   // LoadEnv { Parse, Lower, Instruments }; new(E::Parse, E::Lower, E::Instruments)
-/// `BindService` struct: the current design, stated in this section
+/// Builds the bind service over its environment: lowering, prepare, kit.
 pub struct BindService<E: BindEnv>;   // BindEnv { Lower, Prepare, Instruments }; new(E::Lower, E::Prepare, E::Instruments)
 //
 ```

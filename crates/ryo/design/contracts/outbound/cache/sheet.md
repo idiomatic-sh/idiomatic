@@ -35,46 +35,46 @@ test fake. The data its calls carry are in `ryo_values::domain::stores` (498 lin
 **The contract, verbatim** (doc comments omitted):
 
 ```text
-/// The trait `LintStorePort` (quoted from f4ae3bd802:interface.rs:27): the code this section cites as evidence.
+/// Main's lint-store port; `CachePort` takes its place with two calls and bytes under keys.
 pub trait LintStorePort: Send + Sync {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/interface.rs:27
-/// The function `keeps` (quoted from f4ae3bd802:interface.rs:29): the code this section cites as evidence.
+/// Main's "does this store keep anything" call; not built (F4): lint's kept-run adapter decides instead.
 fn keeps(&self) -> StoreKeeping;  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/interface.rs:29
-/// The function `stored` (quoted from f4ae3bd802:interface.rs:38): the code this section cites as evidence.
+/// Main's read of the whole store; becomes `CachePort::read`, answering a `Kept` value.
 fn stored(&self) -> Result<Arc<dyn ReadStore>, LintStoreError>;  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/interface.rs:38
-/// The trait `ReadStore` (quoted from f4ae3bd802:interface.rs:42): the code this section cites as evidence.
+/// Main's handle over the old engine's kept tables and words; dropped, since no table or word is kept.
 pub trait ReadStore: Send + Sync + std::fmt::Debug {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/interface.rs:42
-/// The function `tables` (quoted from f4ae3bd802:interface.rs:44): the code this section cites as evidence.
+/// Reads the kept tables; dropped with the old engine's store.
 fn tables(&self) -> Stored;  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/interface.rs:44
-/// The function `handed` (quoted from f4ae3bd802:interface.rs:52): the code this section cites as evidence.
+/// Reads the handed words; dropped, no word is kept.
 fn handed(&self, wanted: &BucketsWanted) -> Result<ReadHanded, LintStoreError>;  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/interface.rs:52
-/// The function `read_old` (quoted from f4ae3bd802:interface.rs:59): the code this section cites as evidence.
+/// Reads old rows; dropped, no table is kept.
 fn read_old(  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/interface.rs:59
-/// The function `begin_old_rows` (quoted from f4ae3bd802:interface.rs:71): the code this section cites as evidence.
+/// Starts an old-row batch; dropped with `OldRowBatch`.
 fn begin_old_rows(  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/interface.rs:71
-/// The function `stage_words` (quoted from f4ae3bd802:interface.rs:82): the code this section cites as evidence.
+/// Stages words for the next run; dropped, no word is kept.
 fn stage_words(  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/interface.rs:82
-/// The function `read_staged` (quoted from f4ae3bd802:interface.rs:92): the code this section cites as evidence.
+/// Reads staged words; dropped, no word is kept.
 fn read_staged(  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/interface.rs:92
-/// The function `keep` (quoted from f4ae3bd802:interface.rs:106): the code this section cites as evidence.
+/// Main's write of the whole store; becomes `CachePort::keep`, which writes nothing when unchanged.
 fn keep(&self, stored: Stored, kept: &KeptRows) -> Result<(), LintStoreError>;  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/interface.rs:106
-/// The trait `OldRowBatch` (quoted from f4ae3bd802:interface.rs:13): the code this section cites as evidence.
+/// Main's old-row batch reader; dropped, no table is kept.
 pub trait OldRowBatch: Send {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/interface.rs:13
-/// The struct `CacheDirectory` (quoted from f4ae3bd802:types.rs:5): the code this section cites as evidence.
+/// The store's directory as a named string; kept unchanged.
 pub struct CacheDirectory(pub Box<str>);  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/types.rs:5
-/// The struct `BuildIdentity` (quoted from f4ae3bd802:types.rs:9): the code this section cites as evidence.
+/// The build that wrote the store; kept, so another build's store reads empty.
 pub struct BuildIdentity(pub Box<str>);  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/types.rs:9
-/// The enum `StoreKeeping` (quoted from f4ae3bd802:types.rs:13): the code this section cites as evidence.
+/// Main's keeps-or-discards answer; not built (F4).
 pub enum StoreKeeping {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/types.rs:13
-/// The struct `Store` (quoted from f4ae3bd802:types.rs:22): the code this section cites as evidence.
+/// Main's directory and build pair; renamed `CacheLocation`.
 pub struct Store {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/types.rs:22
-/// The enum `LintStoreError` (quoted from f4ae3bd802:errors.rs:5): the code this section cites as evidence.
+/// Main's store error; becomes `CacheError { Unreadable, Unwritable }`.
 pub enum LintStoreError {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/errors.rs:5
 NothingRead,  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/errors.rs:24
-/// The function `postcard` (quoted from f4ae3bd802:factory.rs:8): the code this section cites as evidence.
+/// Main's postcard-table store factory; replaced by `file`, K's one-file form.
 pub fn postcard(  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/factory.rs:8
-/// The function `memory` (quoted from f4ae3bd802:factory.rs:16): the code this section cites as evidence.
+/// Main's in-process store factory; kept as `memory`.
 pub fn memory() -> impl crate::outbound::lint_store::interface::LintStorePort {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/factory.rs:16
-/// The function `discard` (quoted from f4ae3bd802:factory.rs:22): the code this section cites as evidence.
+/// Main's null store factory; kept as `discard`.
 pub fn discard() -> impl crate::outbound::lint_store::interface::LintStorePort {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/factory.rs:22
 ```
 
@@ -100,7 +100,7 @@ Listed::Stored(self.store.stored().map(Some).map_err(StoringError::from))  @f4ae
 and the SDK's public switch, which every host sets:
 
 ```text
-/// The enum `Cache` (quoted from f4ae3bd802:types.rs:94): the code this section cites as evidence.
+/// The SDK's cache switch on main; the SDK's `cache::none()` and `cache::at(path)` replace it (F5).
 pub enum Cache {  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:94
 ```
 
@@ -110,7 +110,7 @@ pub enum Cache {  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/ty
 **Proof.** 14 `#[test]` over 63 case rows. The port's contract is one case table every adapter runs:
 
 ```text
-/// The function `check` (quoted from f4ae3bd802:contract.rs:293): the code this section cites as evidence.
+/// Main's contract test over a fresh store; the draft's case table every store runs.
 pub fn check(fresh: &dyn Fn() -> Box<dyn LintStorePort>) {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/fixtures/contract.rs:293
 ```
 
@@ -166,17 +166,17 @@ opens the executor's own store, check_session/replay/stored; nothing opened core
 **What is public** (160 `pub` declarations in the four files, about 200 public fields). The centre:
 
 ```text
-/// The type alias `Key` (quoted from 2a207464c:stored.rs:16): the code this section cites as evidence.
+/// The tip's 32-byte key; `KeptKey` (16 bytes from `KeyWriter`) replaces it.
 pub type Key = [u8; 32];  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:16
-/// The function `key` (quoted from 2a207464c:stored.rs:35): the code this section cites as evidence.
+/// The tip's key maker over any `Hash`; `KeyWriter` replaces it with length-prefixed fields.
 pub fn key(value: impl Hash) -> Key {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:35
-/// The struct `Store` (quoted from 2a207464c:stored.rs:367): the code this section cites as evidence.
+/// The tip's whole-session store (53 public fields); dropped, decision 1.
 pub struct Store {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:367
-/// The function `open` (quoted from 2a207464c:stored.rs:442): the code this section cites as evidence.
+/// Opens the whole-session store; dropped with it.
 pub fn open(root: &Path, readers: &[impl session::source::Source]) -> Res<Self> {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:442
-/// The function `directory` (quoted from 2a207464c:stored.rs:445): the code this section cites as evidence.
+/// Opens it at a directory; dropped with it.
 pub fn directory(dir: PathBuf, readers: &[impl session::source::Source]) -> Res<Self> {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:445
-/// The function `publish` (quoted from 2a207464c:stored.rs:541): the code this section cites as evidence.
+/// Writes the whole-session store; dropped with it.
 pub fn publish(&mut self) -> Res<usize> {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:541
 ```
 
@@ -184,27 +184,27 @@ pub fn publish(&mut self) -> Res<usize> {  @2a207464c:crates/ryo/crates/executor
 (`stored.rs:442-1472`; the plan's "35"). Eleven take the driver's own types and cannot be separated from it as written:
 
 ```text
-/// The function `save` (quoted from 2a207464c:stored.rs:685): the code this section cites as evidence.
+/// Saves one request's receipt; dropped with the whole-session store.
 pub fn save(&mut self, id: Key, idx: usize, r: &super::Receipt<'_>) -> Option<Key> {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:685
-/// The function `decline` (quoted from 2a207464c:stored.rs:717): the code this section cites as evidence.
+/// Records a refused request; dropped with the whole-session store.
 pub fn decline(&mut self, id: Key, reason: &crate::check_session::refusal::Refusal) {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:717
-/// The function `prepare` (quoted from 2a207464c:stored.rs:780): the code this section cites as evidence.
+/// Binds a batch's plans; driver code, dropped with the store.
 pub fn prepare(&mut self, b: &Batch) {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:780
-/// The function `probe` (quoted from 2a207464c:stored.rs:865): the code this section cites as evidence.
+/// Probes a batch for kept answers; driver code, dropped with the store.
 pub fn probe(&mut self, b: &Batch) -> (Vec<usize>, Vec<PriorClosed>) {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:865
-/// The function `reuse_closed` (quoted from 2a207464c:stored.rs:919): the code this section cites as evidence.
+/// Reuses closed answers; driver code, dropped with the store.
 pub fn reuse_closed(&mut self, b: &mut Batch, candidates: Vec<PriorClosed>) {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:919
-/// The function `admit` (quoted from 2a207464c:stored.rs:982): the code this section cites as evidence.
+/// Admits rows into the store; driver code, dropped with the store.
 pub fn admit(  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:982
-/// The function `local` (quoted from 2a207464c:stored.rs:1238): the code this section cites as evidence.
+/// Reads a file-local answer; driver code, dropped with the store.
 pub fn local(  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:1238
-/// The function `closed` (quoted from 2a207464c:stored.rs:1371): the code this section cites as evidence.
+/// Reads closed answers; driver code, dropped with the store.
 pub fn closed(  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:1371
-/// The function `reuse_context` (quoted from 2a207464c:stored.rs:1409): the code this section cites as evidence.
+/// Reuses a project context; driver code, dropped with the store.
 pub fn reuse_context(&mut self, environment: Option<&project::Environment>, proof: Option<Proof>) -> bool {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:1409
-/// The function `remember_entries` (quoted from 2a207464c:stored.rs:1440): the code this section cites as evidence.
+/// Remembers project entries; driver code, dropped with the store.
 pub fn remember_entries(&mut self, environment: &project::Environment) {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:1440
-/// The function `population_proof` (quoted from 2a207464c:stored.rs:1472): the code this section cites as evidence.
+/// Proves a population is unchanged; driver code, dropped with the store.
 pub fn population_proof(&mut self, p: &Population, root: &str) -> Option<Proof> {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:1472
 ```
 
@@ -215,11 +215,11 @@ content hash, the file version key, the rule text key and the binding key match 
 `request_answers.rs:202-293`). The frontier blocks are restored into the driver's `World`:
 
 ```text
-/// The function `encode` (quoted from 2a207464c:stored_block.rs:41): the code this section cites as evidence.
+/// Encodes a frontier block; never kept (project decision 3).
 pub fn encode(block: &Block, world: &World) -> Vec<u8> {  @2a207464c:crates/ryo/crates/executor/src/check_session/stored_block.rs:41
-/// The function `restore` (quoted from 2a207464c:stored_block.rs:139): the code this section cites as evidence.
+/// Restores a frontier block; never kept.
 pub fn restore(bytes: BlockBytes, world: &mut World) -> Option<Rc<Block>> {  @2a207464c:crates/ryo/crates/executor/src/check_session/stored_block.rs:139
-/// The struct `Stamp` (quoted from 2a207464c:request_answers.rs:29): the code this section cites as evidence.
+/// The tip's file stamp; goes to corpus, which hands it to lint.
 pub struct Stamp {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs:29
 ```
 
@@ -236,16 +236,16 @@ sdk::Cache::At(path) => Some(path.as_path()),  @2a207464c:crates/ryo/crates/sdk/
 session.publish();  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:58
 self.store=directory.map(|p|replay::stored::Store::directory(p.to_owned(), &self.languages))  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:297
 let digest = replay::stored::key((&query, &parameters));  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:574
-/// The struct `CallCache` (quoted from 2a207464c:call_cache.rs:117): the code this section cites as evidence.
+/// The SDK's whole-call memo on the tip; its key digests become `KeyWriter`, the memo is lint's.
 pub(super) struct CallCache {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/call_cache.rs:117
-/// The function `query` (quoted from 2a207464c:call_cache.rs:216): the code this section cites as evidence.
+/// Digests a query into a key; becomes `KeyWriter`.
 pub(super) fn query(&mut self, query: &str) -> (Rc<str>, stored::Key) {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/call_cache.rs:216
 ```
 
 The public switch is unchanged from main:
 
 ```text
-/// The enum `Cache` (quoted from 2a207464c:types.rs:77): the code this section cites as evidence.
+/// The SDK's cache switch on the tip, with the session mode; the session mode is dropped (decision 1).
 pub enum Cache {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:77
 ```
 
@@ -256,38 +256,38 @@ against the 2.48 MB bar; one edit on Django 1,542 ms against the 177 ms bar.
 **Proof.** 7 inline tests in the store files:
 
 ```text
-/// The function `mapped_replay_copies_untouched_rows_into_a_changed_file_record` (quoted from 2a207464c:stored.rs:1519): the code this section cites as evidence.
+/// A whole-session store test; dropped with the store (decision 7).
 fn mapped_replay_copies_untouched_rows_into_a_changed_file_record() {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:1519
-/// The function `contextual_proofs_recheck_absence_and_reject_unknown_entries` (quoted from 2a207464c:stored.rs:1562): the code this section cites as evidence.
+/// A whole-session store test; dropped with the store.
 fn contextual_proofs_recheck_absence_and_reject_unknown_entries() {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:1562
-/// The function `answers_replay_after_publish_with_each_requests_inputs` (quoted from 2a207464c:stored.rs:1598): the code this section cites as evidence.
+/// A whole-session store test; dropped with the store.
 fn answers_replay_after_publish_with_each_requests_inputs() {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:1598
-/// The function `interleaved_requests_keep_their_own_effective_inputs` (quoted from 2a207464c:request_answers.rs:533): the code this section cites as evidence.
+/// A whole-session store test; dropped with the store.
 fn interleaved_requests_keep_their_own_effective_inputs() {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs:533
-/// The function `prior_leaf_proves_only_one_physical_change_in_the_same_scope` (quoted from 2a207464c:request_answers.rs:571): the code this section cites as evidence.
+/// A whole-session store test; dropped with the store.
 fn prior_leaf_proves_only_one_physical_change_in_the_same_scope() {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs:571
-/// The function `both_timestamps_must_precede_the_snapshot_tick` (quoted from 2a207464c:request_answers.rs:606): the code this section cites as evidence.
+/// The old store's stamp test; dropped, since the small store keeps no stamp.
 fn both_timestamps_must_precede_the_snapshot_tick() {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs:606
-/// The function `restored_rows_preserve_nulls_negative_one_and_multiplicity` (quoted from 2a207464c:request_answers.rs:624): the code this section cites as evidence.
+/// Kept rows keep nulls, -1 and multiplicity; restated in the contract case table.
 fn restored_rows_preserve_nulls_negative_one_and_multiplicity() {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs:624
 ```
 
 and 7 SDK tests through `Linter::lint` with `Cache::At`:
 
 ```text
-/// The function `cold_warm_and_edited_runs_answer_as_a_cold_run_over_the_same_files` (quoted from 2a207464c:lint_cache.rs:93): the code this section cites as evidence.
+/// SDK end-to-end: cold, warm and edited runs answer alike; held by edges/sdk.
 fn cold_warm_and_edited_runs_answer_as_a_cold_run_over_the_same_files() {  @2a207464c:crates/ryo/crates/sdk/tests/lint_cache.rs:93
-/// The function `a_lint_leaves_what_the_cache_keeps_on_disk_before_it_returns` (quoted from 2a207464c:lint_cache.rs:109): the code this section cites as evidence.
+/// SDK end-to-end: a keep is on disk before lint returns; held by edges/sdk.
 fn a_lint_leaves_what_the_cache_keeps_on_disk_before_it_returns() {  @2a207464c:crates/ryo/crates/sdk/tests/lint_cache.rs:109
-/// The function `a_file_that_cannot_be_read_is_unread_cold_and_warm_over_a_kept_cache` (quoted from 2a207464c:lint_cache.rs:124): the code this section cites as evidence.
+/// SDK end-to-end: an unreadable file stays unread warm and cold; held by edges/sdk.
 fn a_file_that_cannot_be_read_is_unread_cold_and_warm_over_a_kept_cache() {  @2a207464c:crates/ryo/crates/sdk/tests/lint_cache.rs:124
-/// The function `a_deleted_file_has_no_finding_in_the_next_run` (quoted from 2a207464c:lint_cache.rs:145): the code this section cites as evidence.
+/// SDK end-to-end: a deleted file has no finding next run; held by edges/sdk.
 fn a_deleted_file_has_no_finding_in_the_next_run() {  @2a207464c:crates/ryo/crates/sdk/tests/lint_cache.rs:145
-/// The function `a_refused_run_leaves_the_store_as_it_was` (quoted from 2a207464c:lint_cache.rs:156): the code this section cites as evidence.
+/// SDK end-to-end: a refused run leaves the store as it was; held by edges/sdk.
 fn a_refused_run_leaves_the_store_as_it_was() {  @2a207464c:crates/ryo/crates/sdk/tests/lint_cache.rs:156
-/// The function `a_damaged_store_answers_as_if_there_were_none` (quoted from 2a207464c:lint_cache.rs:169): the code this section cites as evidence.
+/// SDK end-to-end: a damaged store reads as none; held by edges/sdk and the contract.
 fn a_damaged_store_answers_as_if_there_were_none() {  @2a207464c:crates/ryo/crates/sdk/tests/lint_cache.rs:169
-/// The function `a_rule_that_needs_accepted_syntax_answers_alike_cold_and_warm` (quoted from 2a207464c:lint_cache.rs:212): the code this section cites as evidence.
+/// SDK end-to-end: syntax-gated rules answer alike cold and warm; held by edges/sdk.
 fn a_rule_that_needs_accepted_syntax_answers_alike_cold_and_warm() {  @2a207464c:crates/ryo/crates/sdk/tests/lint_cache.rs:212
 ```
 
@@ -304,21 +304,21 @@ findings of each file (what the old image kept), the whole-session store only un
 SDK, 762 lines, one inline test:
 
 ```text
-/// The function `execute` (quoted from ba657e79b:kept.rs:95): the code this section cites as evidence.
+/// K's lint call over the kept store; lint's part, not this crate's.
 pub(super) fn execute(  @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:95
 const SCOPES: usize = 8;  @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:29
-/// The function `plan` (quoted from ba657e79b:kept.rs:328): the code this section cites as evidence.
+/// K's plan of what to replay; lint's part.
 fn plan(request: &LintRequest, engine: &LinterLintEngine, directory: &Path, build: &Digest, store: &Store) -> Option<Plan> {  @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:328
 let scope: Key = hasher.finalize().as_bytes()[..16].try_into().ok()?;  @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:374
 hasher.update(&metadata.permissions().mode().to_le_bytes());  @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:392
-/// The function `dependencies_current` (quoted from ba657e79b:kept.rs:404): the code this section cites as evidence.
+/// K's check that project dependencies are unchanged; lint's part.
 fn dependencies_current(root: &Path, dependencies: &[ProjectDependency]) -> bool {  @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:404
-/// The function `build_identity` (quoted from ba657e79b:kept.rs:463): the code this section cites as evidence.
+/// K's build identity from version, size and time; the edge makes it from the build id instead (decision 2).
 fn build_identity() -> Digest {  @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:463
 hasher.update(&metadata.len().to_le_bytes());  @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:467
-/// The function `load` (quoted from ba657e79b:kept.rs:640): the code this section cites as evidence.
+/// K's read of the findings file; the file adapter's `read`.
 fn load(directory: &Path, build: &Digest) -> Option<Store> {  @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:640
-/// The function `publish` (quoted from ba657e79b:kept.rs:684): the code this section cites as evidence.
+/// K's atomic write of the findings file; the file adapter's `keep`.
 fn publish(directory: &Path, build: &Digest, store: &Store) -> std::io::Result<()> {  @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:684
 let not_file_local = super::session::take_not_file_local();  @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:138
 if !rest.is_empty() {  @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:122
@@ -337,15 +337,15 @@ lint call. The whole-session store remains as `Cache::Session` under `bench-hook
 four of them new:
 
 ```text
-/// The function `the_store_holds_the_findings_and_no_session` (quoted from ba657e79b:lint_cache.rs:214): the code this section cites as evidence.
+/// K's test that the store holds findings and no session; held by edges/sdk.
 fn the_store_holds_the_findings_and_no_session() {  @ba657e79b:crates/ryo/crates/sdk/tests/lint_cache.rs:214
-/// The function `a_finding_that_depends_on_another_files_content_is_never_replayed` (quoted from ba657e79b:lint_cache.rs:228): the code this section cites as evidence.
+/// K's test that cross-file findings are never replayed by file; held by edges/sdk.
 fn a_finding_that_depends_on_another_files_content_is_never_replayed() {  @ba657e79b:crates/ryo/crates/sdk/tests/lint_cache.rs:228
-/// The function `a_request_of_both_kinds_answers_as_a_cold_lint_after_an_edit` (quoted from ba657e79b:lint_cache.rs:246): the code this section cites as evidence.
+/// K's test that a mixed request answers as cold after an edit; held by edges/sdk.
 fn a_request_of_both_kinds_answers_as_a_cold_lint_after_an_edit() {  @ba657e79b:crates/ryo/crates/sdk/tests/lint_cache.rs:246
-/// The function `an_unchanged_rerun_evaluates_no_file_and_one_edit_evaluates_one` (quoted from ba657e79b:lint_cache.rs:267): the code this section cites as evidence.
+/// K's test that a rerun evaluates nothing and one edit one file; held by edges/sdk.
 fn an_unchanged_rerun_evaluates_no_file_and_one_edit_evaluates_one() {  @ba657e79b:crates/ryo/crates/sdk/tests/lint_cache.rs:267
-/// The function `a_record_is_current_only_while_the_files_the_project_read_observed_are_as_they_were` (quoted from ba657e79b:kept.rs:736): the code this section cites as evidence.
+/// K's test that a record is current only while observed files are unchanged; held by inbound/lint.
 fn a_record_is_current_only_while_the_files_the_project_read_observed_are_as_they_were() {  @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:736
 ```
 
@@ -401,13 +401,11 @@ The port is `ryo_cache::outbound::cache::interface::CachePort`, declared here an
 value.
 
 ```text
-/// The trait `CachePort`: the code this section cites as evidence.
+/// The port every store implements; lint holds it as `Arc<dyn CachePort>`.
 pub trait CachePort: Send + Sync {  @new
-/// The function `keeps`: the code this section cites as evidence.
-fn keeps(&self) -> CacheKeeping;  @new
-/// The function `read`: the code this section cites as evidence.
+/// Answers the whole store; empty when nothing, another build's or a damaged store is there.
 fn read(&self) -> Result<Kept, CacheError>;  @new
-/// The function `keep`: the code this section cites as evidence.
+/// Writes the whole store atomically; nothing when unchanged.
 fn keep(&self, kept: &Kept) -> Result<(), CacheError>;  @new
 ```
 
