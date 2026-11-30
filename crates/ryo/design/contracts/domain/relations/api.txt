@@ -425,8 +425,11 @@ pub struct ryo_relations::catalog::types::TreeColumn<C> { pub column: C, pub nod
 # (reader_run/packet.rs:72, pair_checks.rs:330). DOMAIN 28 Nov: they are methods of a unit service a caller holds as a type
 # parameter (never `dyn`), allocation-free and `#[inline]`, so the per-cell path folds as the free functions did (PATTERN.md 5, test 2).
 pub trait ryo_relations::terms::interface::Term: Copy  [main]
-# No service (a contract: PATTERN.md section 3). Behind the `fixtures` feature, not counted as surface: `row_writer::fixtures` (a sink that
-# keeps the rows in a list) and `row_writer::fixtures::contract` (the cases every writer runs).
+# No service (a contract: PATTERN.md section 3). Behind the `fixtures` feature, not counted as surface: `row_writer::fixtures` (`Written`, a
+# writer over ryo_table's fixture `CountingStore`: each row written through the relation's store writer, `TableWrite::row`, and read back
+# through `Written::read`, the store's reader, `TableRead`; no list of rows or cells) and `row_writer::fixtures::contract` (the cases every
+# writer runs). [changed: KIT-CELLS 30 Nov: owner "no exceptcion": was "a sink that keeps the rows in a list"; this crate's `fixtures`
+# feature forwards `idiomatic-sh-ryo-table/fixtures`]
 pub trait ryo_relations::row_writer::interface::RowWriter: Rows<Row> for every row type of the catalog  [main]
 pub trait ryo_relations::row_writer::interface::Rows<Row>  [main]
 pub fn ryo_relations::row_writer::interface::Rows::partial(&mut self, ryo_relations::ReportText<'_>, ryo_relations::Missing)  [main]

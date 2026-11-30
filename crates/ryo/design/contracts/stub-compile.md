@@ -500,3 +500,24 @@ Every changed line is tagged `[changed: NOCOPY 28 Nov: ..]` with its old text. `
 (`/workspaces/idiomatic-check-target/ryo-contract-stubs-nocopy`, deleted afterwards) with the command of section 1:
 **0 errors, 0 warnings**, 95 crates checked. The other layers are in tm-entries.md section 6 (Tastemaker), table 6e, store 6,
 execute 6n, project 6n and screen 6 (contract tests), and gate-nocopy.md (the gate).
+
+## Round KIT-CELLS (30 Nov): the language test kit holds no cells
+
+Owner, 30 Nov, on the kit's `Collect` holding cells copied out of a table as `CollectedWord(u64)`: "no exceptcion".
+outbound/language api.txt: `ryo_language::contract::Collect` is opaque over ryo_table's fixture `CountingStore`, a `Rows`
+writer per row type, read back through `Collect::read` -> `CollectedReader`/`CollectedColumn` (`TableRead`, `ColumnRead`);
+`CollectedWord`, `CollectedRow`, `Collect::rows` and `Collect::count` are under NO LONGER PUBLIC. `checks/stub-workspace.py`
+now gives a generic trait's parameters the impl's arguments when it copies a method (`impl Rows<SyntaxErrorRow> for
+Collect` gets `fn write(&mut self, SyntaxErrorRow)`; it wrote `Row`, E0425). Re-run: 31 crates, 1057 definitions, 368
+impls; the cold type-check of section 1 (32 packages, `-D warnings`) into a new, empty target directory
+(`/workspaces/idiomatic-check-target/ryo-contract-stubs-kitcells`, deleted afterwards): **0 errors, 0 warnings**, 97 crates
+checked.
+
+Follow-on, KIT-CELLS 30 Nov: domain/relations' `row_writer/fixtures.rs` is `Written`, a writer over ryo_table's fixture
+`CountingStore` read back through `Written::read` (no list of rows; off the listing, a comment changed); the languages' item
+tests (python `indent_region`, rust `mention`), python's `walked_rows` and fillers bench fill through the new kit line
+`ryo_language::contract::Collect::fill(&mut self, Relation) -> &mut dyn TableFill` and read back through `Collect::read`
+with `ryo_language`'s re-exports, so no language names ryo_table. Re-run: 31 crates, 1057 definitions, 368 impls; the cold
+type-check of section 1 (32 packages, `-D warnings`) into a new, empty target directory
+(`/workspaces/idiomatic-check-target/ryo-contract-stubs-kitcells2`, deleted afterwards): **0 errors, 0 warnings**, 97 crates
+checked.

@@ -103,7 +103,7 @@ macro each_relation!; macro relation_row!; ..   // + per relation: a unit type, 
 
 Private now: 52 lines leave the public surface (the 20 name constants, three cell constants, five collection macros and the 78 declaration macros as one line, with their re-exports), among them `relation_row!`. [changed: REVIEW 29 Nov: J3: was "29 items"] Each is listed with its reason under NO LONGER PUBLIC in api.txt.
 
-Why this shape: every filler writes typed rows once per row, statically (`W: RowWriter`); a list sink is the test fixture
+Why this shape: every filler writes typed rows once per row, statically (`W: RowWriter`); a list sink is the test fixture [changed: KIT-CELLS 30 Nov: owner "no exceptcion": the test fixture is `Written`, a writer over ryo_table's fixture `CountingStore`, read back through the table's readers; no list]
 and the contract's cases (`row_writer/fixtures/contract.rs`) hold every writer, the store's column writer included.
 
 ## The contract: what it promises

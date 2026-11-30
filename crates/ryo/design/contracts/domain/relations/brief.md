@@ -78,8 +78,10 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
      `idiomatic-sh-ryo-measure` (no feature: `CountingAllocator` is in the crate proper); `idiomatic-sh-ryo-table` with
      `features = ["fixtures"]` (the `CountingStore` the 79 item tests write through and read back); `divan = "=0.1.21"`.
      Stubs have no `fixtures` feature: leave it off the table stub while you build; bead .26 sets it when the crate joins.
-   - `[features]`: `fixtures = []` only (test-only: the row_writer sink and contract cases, `cases.rs`; listed by
-     `test-only-features`). No other feature.
+   - `[features]`: `fixtures = ["idiomatic-sh-ryo-table/fixtures"]` only (test-only: the row_writer fixture `Written`, which
+     writes through ryo_table's `CountingStore`, the contract cases, `cases.rs`; listed by `test-only-features`). Against the
+     stubs it is `fixtures = []` (the table stub has no `fixtures` feature); bead .26 adds the forward when the crate joins.
+     No other feature.
    - `[[test]] name = "allocations"` (path `tests/allocations.rs`); `[[bench]] name = "performance"`, `harness = false`.
    The src tree to create (sheet.md 5t; each directory's module file `<dir>.rs` beside it holds `mod` lines only):
    ```
@@ -239,7 +241,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | relations/relations/types.rs:275-288 | row_writer/interface.rs | path-only | `Rows<Row>`, the handle of RowWriter |
    | relations/relations/types.rs:290-301, :352-354 | row_writer/types.rs | path-only (2) | `Missing`, `RowKind`; `ReportText` |
    | relations/relations/constants.rs:189-190 | row_writer/constants.rs | signature | `UNLOCATED: ReportText<'static>` |
-   | (new) | row_writer/fixtures.rs | rewritten | a sink keeping rows in a list (fixtures feature) |
+   | (new) | row_writer/fixtures.rs | rewritten | `Written` (fixtures feature): a `RowWriter` over ryo_table's fixture `CountingStore`, one store table per relation written; each `Rows::write` hands `RelationsItem::words(row)` (a `[CellWord; N]` on the stack) to the relation's store writer (`TableWrite::row`); `Written::read(relation)` finishes that writer and lends the store's reader (`Tables::read`; `TableRead::rows`, `cell`, `column`); `partial`/`partial_at` keep each report once; no list of rows or cells (as outbound/language's `contract::Collect`) |
    | (new) | row_writer/fixtures/contract.rs | rewritten | the cases every RowWriter runs (outbound/language's filler writer among them) |
 
    Crate root and tests (8 rows)
@@ -310,7 +312,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    time, never `dyn` (`static-domain-interfaces`).
    b) This crate never builds or reaches for: a store, a scheduler, a clock, another crate's service, a global or `static`
       mutable, a singleton, an allocation on a row path. Rows go out only through the `RowWriter` a caller lends.
-   c) No config flags: no cargo feature except the test-only `fixtures` (row_writer sink, contract cases, `cases.rs`), no
+   c) No config flags: no cargo feature except the test-only `fixtures` (row_writer `Written`, contract cases, `cases.rs`), no
       environment read, no mode or boolean argument that picks an algorithm, no `cfg` switch outside tests and `fixtures`.
       Build 139's `includes_expansions: bool` is the named `Expansions { Included, Excluded }`; `covers_own_tree_for`
       answers `TreeCoverage` in place of `bool`. flags-audit.md: no row F1-F17 names domain/relations; its `row_writer`
@@ -373,7 +375,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | Keys derived from the form | `is_key_equals_the_thirteen_columns_it_replaces`, `a_keys_only_column_is_plain` (catalog/service_test.rs) | new (2) |
    | Form and tree reading | `every_form_names_its_one_extra_fact`, `tree_reading_names_the_six_relations_the_engine_reads_from_the_tree` (catalog/service_test.rs) | new (2) |
    | Symbol meaning corners | `symbol_meaning_names_every_corner` (terms/service_test.rs) | new |
-   | The RowWriter contract | `row_writer contract cases` (row_writer/fixtures/contract.rs; run by the fixture sink here and by outbound/language's filler writer) | new |
+   | The RowWriter contract | `row_writer contract cases` (row_writer/fixtures/contract.rs; run by `Written` here, its rows read back through `Written::read`, and by outbound/language's filler writer) | new |
    | No allocation per lookup | `columns_answer_a_static_slice` (tests/allocations.rs, alone in its process under `CountingAllocator`, over all 78) | new |
 
 6. HOLD THE PERFORMANCE

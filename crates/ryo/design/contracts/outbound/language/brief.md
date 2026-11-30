@@ -20,7 +20,7 @@ and the `I: Instruments` adapter.
 | Criterion | Measure | Pass | Checked by | When |
 |---|---|---|---|---|
 | Compiles clean | `cargo check --all-targets --all-features` | 0 errors, 0 warnings | Builder (item 9) | in the worktree, against the stubs |
-| Public interface equals api.txt | `cargo public-api --features fixtures -sss` through `checks/listing-diff.py` | prints nothing (863 listing lines) | Builder (item 9) | in the worktree |
+| Public interface equals api.txt | `cargo public-api --features fixtures -sss` through `checks/listing-diff.py` | prints nothing (875 listing lines) | Builder (item 9) | in the worktree |
 | Every tests.tsv test passes | `cargo test --features fixtures` | the 95 rows of tests.tsv, bdd and compile_fail included; none ignored; stub failures listed as STUB-GAP at the Builder step | Builder; Integrator for the full run | worktree; bead .26 |
 | Checklist A-N | item 8 | every line PASS or `n/a` with its reason | Builder and Integrator per row | before done |
 | Findings identical to build 139 | `price-line-run.py` on fastapi, dagster, hono, ripgrep, root; the twelve workloads (`short-check.sh`) | findings equal build 139's on all five or it stops; identical on all twelve | Integrator, gate | after the layer joins |
@@ -40,7 +40,7 @@ and the `I: Instruments` adapter.
 
 ## Before you start
 
-- Read: `api.txt` (863 listing lines: 605 USE CASES, 166 PORTS with the kit `contract`, 92 FACTORIES); `sheet.md` sections
+- Read: `api.txt` (875 listing lines: 617 USE CASES, 166 PORTS with the kit `contract`, 92 FACTORIES); `sheet.md` sections
   5a-5f (one per-file contract, one linked language, the author surface, the hot path, keys, what stops being public),
   5o and 5v (no Option), 5t (files), 5u (domain pattern), 6 (proof), 7 (perf gains), 9 (checks), 10 (decisions 12.1-12.9),
   "RECONCILE 29 Nov", "PROFILING 29 Nov"; `BUILD.md` step 3; `mechanisms.md` M13; `profiling-beads/12-language.md`;
@@ -62,7 +62,8 @@ and the `I: Instruments` adapter.
          idiomatic-sh-ryo-operators, idiomatic-sh-ryo-measure, thiserror, hashbrown, rustc-hash, sha2 (optional)
       [dev-dependencies] cargo_metadata, cucumber, tokio, trybuild, idiomatic-sh-ryo-measure with features ["fixtures"]
          (`RecordingInstruments`, `CountingAllocator`), divan, idiomatic-sh-ryo-language with features ["fixtures"]
-      [features] fixtures = ["dep:sha2"] only (test support: the kit `ryo_language::contract`, the fixture languages)
+      [features] fixtures = ["dep:sha2", "idiomatic-sh-ryo-table/fixtures"] only (test support: the kit `ryo_language::contract`,
+         whose `Collect` writes through ryo_table's fixture `CountingStore`; the fixture languages)
       [[test]] name = "bdd", harness = false; [[bench]] name = "performance", harness = false
       No outbound crate (no store), no SDK.
    The src tree (sheet 5t; every file named by its primitive):
@@ -118,7 +119,7 @@ idiomatic-sh-ryo-language/
    | inbound/use_cases/walk.rs, interface.rs, types.rs, errors.rs | L walk files signature; L/src/domain/fillers/types.rs:34-194 signature | `WalkUseCase: Fillers` keeps its 10 methods with no default body, walking into `ryo_tree::FileTreeWriter`; `WalkRequest` gains `notes`, `fields`, `naming: LanguageNaming`; `FillItem::fill` gains `&Demand`, rows through `&mut impl Rows<Row>`; `KEYS` goes (keys read from the catalog item); one `WalkError` with `Library { reason: ToolMessage }`; coverage answers `Coverage`; no Option |
    | inbound/use_cases/walk/service.rs | L/src/domain/fillers/types.rs:195-419 rewritten; S/resources/languages/macros/fills.rs rewritten | the fill macros and `fills!` without `KEYS` (each key clause checked against `RelationsItem::KEYS` by a const assertion) |
    | inbound/use_cases/walk/use_case.rs, use_case_test.rs, fixtures.rs, acceptance.* | rewritten / signature / path-only (8 scenarios); L parse/acceptance.{feature,rs} rewritten | walks into the caller's `FileTreeWriter`, no tree owned by the language; tests restated on the tree, the run's `Dictionary` and a `TableFill` double; parse's 2 scenarios restated on the walk |
-   | inbound/use_cases/walk/constants.rs, fixtures/contract.rs, fixtures/kit.rs, fixtures/kit/** | L parse/constants.rs path-only; one new; L parse/fixtures.rs, parse/fixtures/**, parse/collect.rs rewritten | the walk's contract cases the nine run; the kit's helpers under the walk, collecting through ryo_table's fixture `CountingStore` writer |
+   | inbound/use_cases/walk/constants.rs, fixtures/contract.rs, fixtures/kit.rs, fixtures/kit/** | L parse/constants.rs path-only; one new; L parse/fixtures.rs, parse/fixtures/**, parse/collect.rs rewritten | the walk's contract cases the nine run; the kit's helpers under the walk. `contract::Collect` (api.txt) holds no cells: each row goes to the relation's `CountingStore` writer (`TableWrite::row`) and comes back through `Collect::read` (`CollectedReader`, `CollectedColumn`: `TableRead`, `ColumnRead`); `Collect::fill(relation)` lends the relation's store writer as `&mut dyn TableFill`, so a language's test fills into the kit with no ryo_table dependency; no `words` list, `CollectedWord`, `CollectedRow`, `rows()` or `count()`, and no `chunks`/`to_vec` of cells in frozen, manifests, routes, walked or reading |
    | inbound/use_cases/project.rs and its files | L project files: 8 path-only, 5 signature (interface, types, service), 2 rewritten (S macros reads.rs, statements.rs) | `ProjectUseCase` with no default body; `file_rows(.., &mut dyn RowWriter)` kept (decision 12.5); `absence_of -> Option` becomes `coverage -> Coverage`; `reads!` (manifests arm) and its statements in project/service.rs |
    | inbound/use_cases/project/types.rs, service.rs | L/src/domain/answers/types.rs:18-31 signature, :151-183 path-only; L/src/domain/answers/service.rs:1-11 signature | `declared::Manifest` (the seal of `ManifestItem`), `Support<R>` and its private `Answer<R>`, `absent<T>(AbsenceCause) -> Support<T>` |
    | domain.rs, domain/connection.rs, connection/interface.rs | 3 new | concept mod lines; `Connection { fixed, syntax_error_rows, filled, filled_keyed }` public, `link`, `file_source` private |
@@ -153,7 +154,7 @@ idiomatic-sh-ryo-language/
    | L/src/domain/semantics/**, node_table/** | replaced by the batch render on `FactSource`; `NodeTable` is domain/tree's (12.2) |
    | M's 7 ui cases of the old reader contract | they hold the old reader contract |
 
-3. MATCH THE PUBLIC INTERFACE (api.txt, 863 lines)
+3. MATCH THE PUBLIC INTERFACE (api.txt, 875 lines)
    The built crate's generated listing (`--features fixtures`) must equal it.
    | Group | Lines | Items |
    |---|---|---|

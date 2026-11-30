@@ -729,9 +729,17 @@ def emit_impl(c, im):
         td = trait_def(c, im.trait)
         for m in im.methods: lines.append(impl_method_code(c, im, m, im.mod))
         if td is not None:
+            # KIT-CELLS 30 Nov: a generic trait's parameters take the impl's arguments in a copied method
+            # (`impl Rows<SyntaxErrorRow> for Collect` copies `fn write(&mut self, Row)` as `fn write(&mut self, SyntaxErrorRow)`)
+            params = [g.strip().split(":")[0].strip() for g in split_top(td.gen.strip()[1:-1], ",")] if td.gen and td.gen.strip().startswith("<") else []
+            am = re.search(r"<(.*)>$", re.match(PATH_RE, im.trait).group(0) + im.trait[len(re.match(PATH_RE, im.trait).group(0)):])
+            args = [x.strip() for x in split_top(am.group(1), ",")] if am else []
+            subst = {p_: a_ for p_, a_ in zip(params, args) if re.fullmatch(r"[A-Z][A-Za-z0-9_]*", p_)}
             for m in td.methods:
                 if m.name not in listed:
-                    lines.append(f"    {sig(rewrite_method(c, m), pub=False)} {body_for(c, rewrite_ret(c, m.ret), im.mod)}")
+                    text = f"    {sig(rewrite_method(c, m), pub=False)} {body_for(c, rewrite_ret(c, m.ret), im.mod)}"
+                    for p_, a_ in subst.items(): text = re.sub(rf"\b{p_}\b", a_, text)
+                    lines.append(text)
             for name, ty in td.consts:
                 if name not in {n for n, *_ in im.consts}:
                     lines.append(f"    const {name}: {rewrite(c, ty)} = {synth(c, ty)};")

@@ -16,7 +16,7 @@ DECIDED (owner, 29 Nov: "sure whatever those look fine"): every pick below is ac
 | 8 | symbols | Layout | One buffer |
 | 9 | lint | Rows/columns words in its listing | Kept (they are lint's report words) |
 | 10 | sdk / cli | Entry form | SDK plain functions; `languages.rs` folded into `linter`; cli spec 0.14.0 |
-| 11 | tests | The test kit | Allowed as the one exception |
+| 11 | tests | The test kit | Allowed as the one exception [changed: KIT-CELLS 30 Nov: owner "no exceptcion": no exception at all; the kit holds no cells (below)] |
 | 12 | benchmarks | Profile adapter | As main had it |
 | 13 | gate | Noise floor from the full spread of three passes, or from the medians | Medians |
 | 14 | programs / lint | "One admission" (requests checked once, not twice) | A later perf iteration: out of the drafts; start-up held at build 139 |
@@ -24,3 +24,5 @@ DECIDED (owner, 29 Nov: "sure whatever those look fine"): every pick below is ac
 Then: the owner audits the 22 summary.md pages (sheet beads .3 to .24 close on that) and lifts the build-139 freeze.
 
 APPLIED 29 Nov (bead ryo-fmx3.1.13.23.4): every pick is on the sheets, summaries, work orders and listings, tagged `[changed: PICKS 29 Nov: ..]`; each crate's decision reads "Accepted 29 Nov (owner: "sure whatever those look fine")"; DECISIONS.md has 0 open. Two picks changed after the owner's later words: operators 5.10 (pick 1's store half) has no exemption ("that should be DI'd in": `FileBuffers::store` is pub(crate); the buffers do the store's work), and pick 11 is option (b) ("more types should make you move faster": every kit type named). reconcile.md section 5 has the checks.
+
+CHANGED 30 Nov, pick 11 (owner, on the kit's `Collect` holding cells copied out of a table as `CollectedWord(u64)`, which `no-cell-copies` cannot see: "no exceptcion") [changed: KIT-CELLS 30 Nov: owner "no exceptcion"]: the kit writes what a language fills through ryo_table's fixture `CountingStore` (as the relations item tests do) and reads it back through `TableRead`; `CollectedWord`, `CollectedRow`, `Collect::rows`, `Collect::count` and the kit's `words` list go. On outbound/language (api.txt, sheet decision 11, summary, moves, tests, brief), languages (sheet 5v, python `file_rows_test.rs` moves and tests rows) and tm-entries.md 6a. The pick 11 text above is kept as it was decided.

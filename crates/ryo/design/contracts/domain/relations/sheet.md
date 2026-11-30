@@ -429,7 +429,7 @@ Applied from `domain-interfaces.md` section 4 and `PATTERN.md`; enforced by the 
   its path. The six list macros live in `catalog/service.rs`; `#[macro_export]` keeps them at the root. `relation_row!` builds
   each row's words through `CellsService`'s `to_bits`. [changed: REVIEW 29 Nov: D4, J3: the five list macros stay in `catalog/service.rs`; `relation_row!` is in `form/service.rs`; each item's `constants.rs` holds `name` and `column_name` only, `summary` gone with describe; 78 items]
 - **Proof added by the pattern.** `row_writer/fixtures/contract.rs` (the cases every writer runs, outbound/language's filler
-  writer among them) and `row_writer/fixtures.rs` (a sink keeping rows in a list), behind the `fixtures` feature; each
+  writer among them) and `row_writer/fixtures.rs` (a sink keeping rows in a list) [changed: KIT-CELLS 30 Nov: owner "no exceptcion": `row_writer/fixtures.rs` is `Written`, a `RowWriter` over ryo_table's fixture `CountingStore` (this crate's `fixtures` feature forwards `idiomatic-sh-ryo-table/fixtures`): one store table per relation written; its `Rows` impls hand `RelationsItem::words(row)` (the item's `[CellWord; N]`, on the stack) to the relation's store writer (`TableWrite::row`); `Written::read(relation)` finishes that writer and lends the store's reader (`Tables::read`; `TableRead::rows`, `cell`, `column`); `partial`/`partial_at` keep each report once; no list of rows or cells, as outbound/language's `contract::Collect`], behind the `fixtures` feature; each
   concept's `service_test.rs` carries the rows of section 6 for its methods (catalog 14, relations 8 split between `catalog/`
   and `description/`, terms 8, answers 1 into `terms/`).
 - **Nothing in a nu-hex folder.** No `domain/`, `inbound/`, `outbound/`, `use_cases/`: `no-hex-folders` refuses them, and the
@@ -598,7 +598,7 @@ and 4, 24, 45 added) plus 39, which the first draft paired with 44. For each, th
 each survives the draft:
 - per project row: `Collect::rows` reads `columns(relation).len()` (rows 4, 7, 23's project path). Today two heap
   allocations per row; under the draft a static slice, zero. The `&mut dyn RowWriter` call per row and the row copy in
-  `Collect::rows` remain, and are the language sheet's (adversarial-review.md, "Needs other sheets").
+  `Collect::rows` remain, and are the language sheet's (adversarial-review.md, "Needs other sheets"). [changed: KIT-CELLS 30 Nov: owner "no exceptcion": `Collect::rows` and its row copy are gone (outbound/language api.txt): the kit's `contract::Collect` writes each row into ryo_table's fixture `CountingStore` and reads it back through `TableRead`; the target's project path fills the store (application/project), not a `Collect`]
 - per file, per bound relation: `number_of`, `kinds`, `fact_form`, `node_extent`, `scope_of` (`match` over a closed
   enum, static answers; rows 12, 24, 39), plus `columns(..)[column]` per node column, allocation-free under the draft.
 - per cell: `term_text` (`packet.rs:72`), `unknown_reason` (`pair_checks.rs:330`) and `to_bits` inside each item's

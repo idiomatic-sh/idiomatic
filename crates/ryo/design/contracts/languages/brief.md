@@ -68,7 +68,10 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
   `[workspace]`), `idiomatic-sh-ryo-language` as an absolute path into `<out>`, build 139's lock beside it, resolved offline.
 - Ryo crates imported: `idiomatic-sh-ryo-language` only, every word through its re-exports (the kit is
   `ryo_language::Instruments`; `RecordingInstruments`, `CountingAllocator`, `reports_every_point` come through
-  `ryo_language`'s `fixtures`). No dev-dependency on measure. Outside crates: each language's parser libraries at build
+  `ryo_language`'s `fixtures`). No dev-dependency on measure, and none on ryo_table: a test fills a relation into the kit
+  through `ryo_language::contract::Collect::fill(relation)` (a `&mut dyn TableFill`) and reads it back through
+  `Collect::read` with `ryo_language`'s re-exports `TableRead`, `ColumnRead`, `RowNumber`, `ColumnNumber` (python's
+  `indent_region` and rust's `mention` service tests, python's `walked_rows` and its fillers bench). Outside crates: each language's parser libraries at build
   139's versions (its Cargo.toml at 2a207464c and build 139's lock):
   | Language | Outside crates |
   |---|---|
@@ -272,6 +275,8 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
    | html, json, markdown, toml, go, typescript, rust, python | the B133 syntax adapter `succeeds` rows (swc_html_parser, jsonc_parser, pulldown_cmark walk_test, toml_parser adapter_test and walk_test, tree_sitter_go, oxc_parser, ra_ap_syntax, ruff_python_parser and its annotation, declaration, future (+ `uninitialized_locals_have_no_outer_use`), lexical, options, scopes services); rust, toml, typescript `fake_test` `succeeds` |
    | python | `indent_region: region columns preserve identities and byte coordinates`; key_facts, shape_facts, model names `succeeds`; manifests analyzed_source, project_namespace_membership `succeeds`, `each_import_of_a_module_of_the_repository_is_a_row_to_its_file`; `a_file_read_alone_has_the_rows_it_has_in_the_whole_request`; `the_python_files_are_examined_when_a_relation_of_the_links_is_asked_for`; walk `succeeds`, `refuses`, and the groups `absent`, `fixed`, `growth`, `keys` (`use_case_test/<group>/test.rs`) |
    | rust | `mention: a_row_is_5_numbers_in_column_order` |
+   The `indent_region` and `mention` cases fill through `Collect::fill` and compare each cell read back through
+   `Collect::read` (`TableRead::cell`) with the rows of the relation's `expected.rs`; no cell array held.
 
 6. HOLD THE PERFORMANCE
    | Perf gain it carries | Where it lives | What in the interface it depends on |
