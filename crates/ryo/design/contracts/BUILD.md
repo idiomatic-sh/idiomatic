@@ -167,6 +167,48 @@ Owner, 30 Nov: "for the crates work, we want to use a github stacked PR. one pr 
   PRs are then closed as brought in through it. Agents never merge.
 - **A fix found later** goes onto the crate's own branch (and its PR), and .26 brings it into the integration branch again.
 
+## Passing the compiler, lints and checks
+
+Owner, 30 Nov: "we need a strategy for passing lints, compiler, etc". The rule: every check is the same one CI runs, with
+the same settings, from the first build; a failure is fixed in the code, never allowed away.
+
+| Check | Command | Builder (on stubs) | Integrator (each crate in, then each layer) | Settings come from |
+|---|---|---|---|---|
+| Toolchain | `rustup show` reads `rust-toolchain.toml` | 1.100.0, as build 139 | same | `rust-toolchain.toml` (MSRV 1.97, cargo-msrv at the gate) |
+| Format | `cargo fmt --all -- --check` | its crate | the workspace | `rustfmt` defaults, as build 139 |
+| Compiler | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features --offline` | its crate | the workspace | build 139's `[workspace.lints.rust]`: `unsafe_code` forbid, `dead_code`, `unused_must_use`, `unfulfilled_lint_expectations` deny, and the rest |
+| Clippy | `cargo clippy --all-targets --all-features --locked -- -D warnings` | its crate | the workspace | build 139's `[workspace.lints.clippy]`: pedantic in full; `unwrap_used`, `expect_used`, `as_conversions`, `wildcard_enum_match_arm`, `mod_module_files` deny |
+| Public interface | `cargo public-api` plus `checks/listing-diff.py` | its crate | each crate | `api.txt` |
+| Tests | `cargo nextest run` (or `cargo test`) behind the build lock | tests that reach no stub | full | `tests.tsv` |
+| Tastemaker | `tm check --format sarif` (the pinned build 139 `tm`) | its crate's entries | `crates/ryo` | `crates/ryo/tastemaker.toml` (landed in step 1) |
+| Unused dependencies | `cargo-machete` | its crate | the workspace | build 139's asymptote tool |
+| Licences, bans, sources | `cargo-deny check bans licenses sources` | n/a | the workspace | build 139's `deny.toml` |
+| SDK surface | `ci/scripts/checks/sdk_api.py` | n/a | when sdk is in | build 139's asymptote tool |
+| Everything CI runs | `asymptote check --hook pre-commit`, then the product's groups | n/a | after each layer, and at the gate | `crates/ryo/asymptote.toml` |
+
+**The settings travel with the builder.** A builder's crate is its own workspace root, so it would lose the workspace's
+lint tables. Its harness root therefore copies build 139's `[workspace.lints.rust]` and `[workspace.lints.clippy]`
+tables (`crates/ryo/Cargo.toml` at `2a207464c`, lines 80 onwards) and `rust-toolchain.toml`, and the crate's manifest
+says `[lints] workspace = true`. The crate then meets exactly the lints it will meet in the tree. The stubs carry no
+`[lints]` table, so the tables apply to the builder's crate only; the stubs themselves already compile with
+`-D warnings` (0 errors, 0 warnings, `stub-compile.md`). Run clippy with `-p <package>` so it reports the builder's crate.
+
+**When a check fails:**
+- Fix the code. No `#[allow]`, no `#[expect]` to silence a lint, no allowlist row, no baseline, no `--cap-lints`.
+- If the work order makes the failure unavoidable (a listed signature clippy rejects), stop on that item and write the
+  exact fix in `build-notes.md`; the PM changes the contract.
+- If a lint or Tastemaker rule is itself wrong, the rule is fixed (a new spec version), never worked around; that is
+  the PM's and the Tastemaker steward's, not the builder's.
+
+## Measuring a crate alone
+
+Each crate's `benches/performance.rs` runs on its own: it drives the crate's measured methods through the crate's own
+fixtures (its fakes of what it is handed), never through stubs, at N and 4N. Run against the stubs, it shows growth with
+input size and catches a regression between two commits of the same crate, and its Asymptote lock holds that number from
+then on. What it cannot show is "as fast as build 139": build 139 has no such crates to compare with. That comparison is
+made on the integration branch, with the instruction counts split by crate (`price-line-run.py`) and the bar-table
+windows against build 139's images.
+
 ## Step 1: prepare the branch (bead .1, brief `builds/1-prep-branch.txt`)
 
 1. Cut `claude/ryo-tree` from `2a207464c`, then merge main's 5 newer commits (`git log 2a207464c..main`).
