@@ -182,10 +182,10 @@ is one adapter of the one trait `Instruments`, picked by the edge; there is no k
    switch except `cfg(test)` module lines and `cfg(feature = "fixtures")` on the fixtures module. What is measured is
       the
    adapter an edge passes to `new`. Build 139 switches this replaces: the ledger's `configure` file switch
-   (`ryo_values::profile`, dormant), operators' `profile` cargo feature, the `RYO_INSTRUMENTS` tool list. flags-audit.md F1-F17
-      touch
-   no measure code (flags-audit.md section 3 keeps `fixtures`: a test double, no behaviour). Swappable parts it offers:
-   every `Instruments` adapter (`InstrumentsOff`, `RecordingInstruments`, `ryo_profile`'s ten).
+   (`ryo_values::profile`, dormant), operators' `profile` cargo feature, the `RYO_INSTRUMENTS` tool list.
+   flags-audit.md F1-F17 touch no measure code (flags-audit.md section 3 keeps `fixtures`: a test double, no
+   behaviour). Swappable parts it offers: every `Instruments` adapter (`InstrumentsOff`, `RecordingInstruments`,
+   `ryo_profile`'s ten).
 
    Measuring: this crate defines the trait and its Off; it has no service that does measured work, so it takes no
    instruments and has no points. Nothing here runs per cell, row, element or token.

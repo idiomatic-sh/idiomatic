@@ -207,7 +207,8 @@ Notes are given only where the table needs a reason.
   types once inside `load`; this is the 103 ms. Neither touches the other's listing, so each is measured alone on Python
   start-up (nf139 297.8-299.1 ms, gate-outcome.md).
 - **L3.** The plan and ryoql sheets list "the RUF100 room (ryoql, plan, programs)" as crossing. That room is now on the
-  listings: `RuleRole::Observed` (domain/plan/api.txt:73) and producers by ordinal (:55). The programs sheet puts M11 in `load/service.rs`, so the lever is now programs alone.
+  listings: `RuleRole::Observed` (domain/plan/api.txt:73) and producers by ordinal (:55). The programs sheet puts M11 in
+  `load/service.rs`, so the lever is now programs alone.
 - **L4.** The programs sheet places the per-worker merge in `bind/service.rs`. Moving the one `logical` call into
   `load` is a programs change. Plan's hash-consing (`SharedSteps`) is private to plan. The plan sheet's decision 3
   guard still holds: the cut stays per rule (`PlannedRule.cut`).
@@ -257,7 +258,8 @@ Notes are given only where the table needs a reason.
   decision 6(a)). Screen reads a step's meaning from operators' `StepSummary` (M39). So a new variant touches plan's
   lowering and, for a new argument shape, ryoql's grammar, both privately.
 - **L31-L35.** Each sits behind an opaque associated type (`Answers`, `Packed`) or a store call (`renumber`,
-  `write_retained`, `write_filled`, pools), which is what the table spike and the mechanism audit were for. The table sheet
+  `write_retained`, `write_filled`, pools), which is what the table spike and the mechanism audit were for. The table
+  sheet
   says it plainly: "a perf change lands in the store .. without touching this listing, which is the point of the crate".
 - **L39.** See section 11. It means keeping carried rows between runs: the 48.9 MB of fastapi's 53 MB whole-session
   store (project decision 3). The owner decided against that store (M26 KEEP: findings only, bead ryo-fmx3.1.11.14).
@@ -268,7 +270,8 @@ Notes are given only where the table needs a reason.
 ### 8.3 Not levers, and why
 
 - **In the build already, not future:**
-  - K, the findings-only kept store (M26), with 5b' (cross-file answers replayed on a full hit, part of the draft; not owed at the gate, since K's Django warm 87 ms is inside NF 6.67%);
+  - K, the findings-only kept store (M26), with 5b' (cross-file answers replayed on a full hit, part of the draft; not
+    owed at the gate, since K's Django warm 87 ms is inside NF 6.67%);
   - variant C's table (M25);
   - the whole-call memo dropped (M27);
   - the per-worker budget (row 54);
@@ -281,7 +284,8 @@ Notes are given only where the table needs a reason.
   - set-at-a-time engines;
   - keyed or demand-driven evaluation at run time;
   - batching across files;
-  - pushing whole inputs before a kernel (M7, which would lose lazy sources and the early exit of 263,799 empty selects).
+  - pushing whole inputs before a kernel (M7, which would lose lazy sources and the early exit of 263,799 empty
+    selects).
   
   Each would have been one crate under the drafts: execute, screen, plan and operators, according to the sheets' Aim 3
   paragraphs.

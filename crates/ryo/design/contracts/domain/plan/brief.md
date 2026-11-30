@@ -382,7 +382,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
 | D4 | no file over the length rule; no catch-all names | Tastemaker | Integrator (tm check) |
 | D5 | imports only allowed; IMPORTS = MAY IMPORT | the `cargo tree` line of item 9; `check-graph.py` | Integrator |
 | E1 | no open tm-violations row | V5, V19, V36, V44, V73, V76 FIXED | Builder |
-| E2 | crate-plan and its spec entry at the new path | tm-entries.md:75-76 | Builder |
+| E2 | crate-plan and its spec entry at the new path | tm-entries.md:132-133 | Builder |
 | E3 | rules with old paths re-pointed | fact-reads-through-lookup (70), relation-columns-by-name (74) | Integrator (tm check) |
 | E4 | new rules drafted | static-domain-interfaces, env-beside-struct, no-cell-copies (tm-entries.md 5c, 5d, 6a) | Builder |
 | F1 | every live gain names a listing item | item 7 table | Builder |

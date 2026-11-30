@@ -121,7 +121,7 @@ pub fn ryo_measure::fixtures::contract::tool_contract<K: Instruments>(K);
 
 ### 6.1 Verification: `checks/profiling.py`
 
-```
+```text
 usage: profiling.py static [FOLDER ...]         (default: every crate folder of the contracts that is not DROPPED)
        profiling.py outputs DIR [--crate LIB]   (DIR holds by-crate.json and, for a metered run, meter.txt with METER rows)
        profiling.py plant                       (the self-check: plants each failure class in memory; exit 1 unless each is reported)
@@ -129,40 +129,54 @@ usage: profiling.py static [FOLDER ...]         (default: every crate folder of 
 
 - Crates: the folders of check-graph.py's tree (`domain/*`, `application/*`, `outbound/*`, `inbound/*`, `edges/*`,
   `languages`) plus `benchmarks`, less a folder whose sheet.md starts `DROPPED` (inbound/describe). Engine crates: every
-  one but `domain/measure` (it defines the contract), `edges/sdk`, `edges/cli` (they compose it), `outbound/profile` (the real tools)
+  one but `domain/measure` (it defines the contract), `edges/sdk`, `edges/cli` (they compose it), `outbound/profile`
+  (the real tools)
   and `benchmarks` (the images).
 - `static` prints one line per failure, `<FOLDER> <N-line> <what>`, and checks:
   1. (N56) brief.md has a `<n>. PROFILE` item with the labels TAKES INSTRUMENTS, POINTS, NOT MEASURED AT A POINT,
      SWAPPABLE PARTS, OWNS, BENCH and a `DONE WHEN:` line, and each command line under it ends in an expected result
      (`prints`, `exits`, `writes`, `passes`).
-  2. (N49) engine crates: every FACTORIES line of api.txt that is `pub fn ..::<X>Service::new(..)` or `pub fn ..::<X>Impl::new(..)`
-     names `ryo_measure::` (`I: ryo_measure::instruments::interface::Instruments`, a bound in its where clause) or `E::Instruments`;
-     never `dyn ryo_measure`. Every `<Name>Env` trait of the crate has a `pub type ..Env::Instruments: ryo_measure::..Instruments` line.
+  2. (N49) engine crates: every FACTORIES line of api.txt that is `pub fn ..::<X>Service::new(..)` or `pub fn
+     ..::<X>Impl::new(..)`
+     names `ryo_measure::` (`I: ryo_measure::instruments::interface::Instruments`, a bound in its where clause) or
+     `E::Instruments`;
+     never `dyn ryo_measure`. Every `<Name>Env` trait of the crate has a `pub type ..Env::Instruments:
+     ryo_measure::..Instruments` line.
   3. (N50) engine crates whose POINTS line is not `none`: api.txt has `pub enum ryo_<x>::..::types::<Crate>Point` and
      `pub fn ..<Crate>Point::point(self) -> ryo_measure::instruments::types::PointName`; no api.txt line but a `types::`
      one constructs `PointName(`.
-  4. (N55) every POINTS entry marked `(per step)` has a LANDING GATE line naming it with "+0.2% instructions or less against
+  4. (N55) every POINTS entry marked `(per step)` has a LANDING GATE line naming it with "+0.2% instructions or less
+     against
      build 139 on fastapi and dagster, with InstrumentsOff".
   5. (N42) engine crates whose POINTS line is not `none`: tests.tsv has a row named `<crate>_enters_every_point`.
-  6. (N57) every crate that takes the instruments: the sheet's IMPORTS line names `measure`, and the brief's MAY IMPORT item
+  6. (N57) every crate that takes the instruments: the sheet's IMPORTS line names `measure`, and the brief's MAY IMPORT
+     item
      names `measure`; a language reaches it through `ryo_language`'s re-export, so its IMPORTS line is `language`.
-  7. (N53) engine crates: no api.txt item line, moves.tsv destination or note, or brief MAY IMPORT names `profile_tools`,
-     `idiomatic-sh-profile-tools`, `ryo_profile`, `idiomatic-sh-ryo-profile`, `Kit::all_on`, or a real tool type (outbound/profile,
+  7. (N53) engine crates: no api.txt item line, moves.tsv destination or note, or brief MAY IMPORT names
+     `profile_tools`,
+     `idiomatic-sh-profile-tools`, `ryo_profile`, `idiomatic-sh-ryo-profile`, `Kit::all_on`, or a real tool type
+     (outbound/profile,
      the tools' home, is not an engine crate for this check, as `benchmarks` was not).
   8. (N58) every crate: no api.txt item line (above `# NO LONGER PUBLIC`, tag dropped) names `ryo_operators::Profile`,
      `profile::interface::Profile`, `LedgerLines`, `LintRound`, `#[metered]`, `#[unmetered`, `ryo_measure::Meter`,
      `Timed<`, or an Env `::Profile` slot.
   9. (N12) lint-path briefs (lint, sdk, cli) carry the `PRICE_BY_CRATE=1` command.
   10. domain/measure: api.txt names no other `ryo_` library and its sheet's IMPORTS line is `none`.
-- `outputs` reads `by-crate.json` and prints `MISSING <measure> <lib>` for every per-crate measure (P6, P12-P16, P20-P22,
-  P29, P30, P39, P40, and through the crate's own profile P1, P2, P18, P19, P26-P28) whose kind lacks the lib or holds no
-  number (P17 may hold `unsupported`); for a metered run (`meter.txt`), `MISSING METER <lib> <tool>` for each of the eight
+- `outputs` reads `by-crate.json` and prints `MISSING <measure> <lib>` for every per-crate measure (P6, P12-P16,
+  P20-P22,
+  P29, P30, P39, P40, and through the crate's own profile P1, P2, P18, P19, P26-P28) whose kind lacks the lib or holds
+  no
+  number (P17 may hold `unsupported`); for a metered run (`meter.txt`), `MISSING METER <lib> <tool>` for each of the
+  eight
   tools that has no row for any point of the lib, and `MISSING KEY <point> <tool> <key>` for a clock row without `calls
   cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns`, an allocations row without `allocs alloc_bytes`, a
-  counts row without `calls rows_in rows_out`; `NONZERO P29 <lib>` / `NONZERO P30 <lib>` for a domain or application crate
-  with I/O calls. With `--crate` it checks that lib only. Exit 0 when nothing is printed, 1 otherwise, 2 when the input is
+  counts row without `calls rows_in rows_out`; `NONZERO P29 <lib>` / `NONZERO P30 <lib>` for a domain or application
+  crate
+  with I/O calls. With `--crate` it checks that lib only. Exit 0 when nothing is printed, 1 otherwise, 2 when the input
+  is
   missing or unreadable.
-- Self-check (`plant`): a `by-crate.json` with one crate removed from one kind prints one MISSING line; a brief without its
+- Self-check (`plant`): a `by-crate.json` with one crate removed from one kind prints one MISSING line; a brief without
+  its
   PROFILE item prints N55; a service `new` without the instruments prints N48; a `LintRound` line prints N57.
 
 ## 7. Behaviour
@@ -253,7 +267,8 @@ per crate through the crate's bench (M4) where the matrix says so. Today = build
 | P39 | build | Binary size per crate in each image | none (`cargo-bloat` not installed); `nm -S --size-sort -C` grouped by crate path | bytes | no | crate | benchmarks (M5) |
 | P40 | build | Compile time per crate | none (`compile-ms` above is RyoQL compile, not cargo) | s | no | crate | benchmarks (M5) |
 
-**39 measures** (P10 removed by O2; ids are stable). Not listed, on purpose: parity and the three scores (correctness, not performance; held by the gate's
+**39 measures** (P10 removed by O2; ids are stable). Not listed, on purpose: parity and the three scores (correctness,
+not performance; held by the gate's
 identity step); output bytes (a correctness check in `window-warm.py`).
 
 ### 8.3 Coverage matrix: measure x crate
@@ -262,7 +277,8 @@ Codes: `T` today per crate (build 139's code of this crate, through the crate ma
 after the rebuild as drafted (a brief or tests.tsv line), not today; `O` this crate produces the run-level figure;
 `W` today only inside a whole-run total; `n` not applicable (note); `·k` a gap, closed by mechanism Mk of section 4
 (a cell with `·` is not covered until Mk lands). Columns: tab tree sym rel ops rql plan prog (domain) | scr exe proj
-(application) | lang store cache corp sched (outbound) | L9 (the nine languages) | lint val (inbound) | sdk cli (edges) |
+(application) | lang store cache corp sched (outbound) | L9 (the nine languages) | lint val (inbound) | sdk cli (edges)
+|
 bm (tools/benchmarks). L9 `x/y`: python, typescript, rust first, then the other six.
 
 | Id | tab | tree | sym | rel | ops | rql | plan | prog | scr | exe | proj | lang | store | cache | corp | sched | L9 | lint | val | sdk | cli | bm |
@@ -309,7 +325,8 @@ bm (tools/benchmarks). L9 `x/y`: python, typescript, rust first, then the other 
 
 Notes on the matrix:
 
-- `n` in P7-P9 and P35 for symbols: every interface is crossed per token (`Intern`, `Lookup`; its CROSSED line is "per cell"),
+- `n` in P7-P9 and P35 for symbols: every interface is crossed per token (`Intern`, `Lookup`; its CROSSED line is "per
+  cell"),
   so no point goes inside it (REQ-PROF-03); its time is
   P6 and P13 by crate, at native speed. Off-CPU (P7) is zero for it by PATTERN.md (no I/O, no lock in a domain crate).
 
@@ -320,14 +337,17 @@ Notes on the matrix:
   lint).
 - `n` in P7-P9 and P35 for cli: no real adapter reaches the command line; its commands are measured at the SDK's
   and the engine crates' points and out of process.
-- `n` in P23 for relations, ryoql, plan, programs, validate, sdk, cli, bm: once per request or per worker, not on the per-file
+- `n` in P23 for relations, ryoql, plan, programs, validate, sdk, cli, bm: once per request or per worker, not on the
+  per-file
   path; their allocations are P21/P22. Symbols and screen run per file (`·6`). `n` in P24: the crate touches no cell
   (programs among them: it touches no cell and drafts no crossing test, programs brief.md item 3).
 - P13 `T` comes from the five gate workloads (fastapi, dagster, hono, ripgrep, root) through the crate map. **root runs
   Tastemaker on its pinned Ryo** (benchmarks sheet section 1), so after the rebuild root measures none of the new crates
-  until Tastemaker moves; cache (cold runs only), validate, cli, the six languages without a gate image, and the harness are
+  until Tastemaker moves; cache (cold runs only), validate, cli, the six languages without a gate image, and the harness
+  are
   `·4` (their own bench binary under Callgrind, and for cache a warm workload added to the profile set).
-- lint, sdk, cli: their briefs name the G1 cell but carry no `PRICE_BY_CRATE` DONE WHEN command (the other 17 do); section 9.4
+- lint, sdk, cli: their briefs name the G1 cell but carry no `PRICE_BY_CRATE` DONE WHEN command (the other 17 do);
+  section 9.4
   adds it.
 - P12, P14 `W`: the data exists (Callgrind traces, function level) and needs only the crate roll-up (M2).
 - P17 `·3e`: environment-limited. This host's PMU events are unsupported; P15/P16 (simulated, deterministic) are the
@@ -350,9 +370,12 @@ no crate is covered on every measure today; after M1-M6 every applicable cell is
 | M5 | Build profile: `benchmark-collector build-profile`: `cargo build --release --timings` (per-unit durations from the report's unit data), and `nm -S --size-sort -C` of each image grouped by crate path prefix | P39, P40 | zero: build-time only | benchmarks | none today |
 | M6 | One counting allocator: `ryo_measure::allocations::counting_allocator::value::CountingAllocator` (in ryo_measure proper, std only, not under `fixtures`), the one definition both the engine crates' allocation tests (a dev-dependency) and the `*_metered` images (their `#[global_allocator]`) install; the allocations slot's real adapter in ryo_profile (outbound/profile) reads its counts in the metered images | P23 (symbols, screen), P24 (tree), and the allocation keys at every point | zero: installed only by a metered image's or a test's `#[global_allocator]` | ryo_measure (the allocator); ryo_profile (the allocations adapter that reads it) | PATTERN.md section 8 layer 4; lint's `tests/allocation.rs` (`blocks-per-file-beyond-parser`) |
 
-Owner rules held: no mechanism adds a feature or a clock to an engine crate (the instruments are injected; M18's keys keep build
-139's names and meaning, read in the measuring images, section 1.7; M46 is dropped, O2); no point name or report names a language or a rule (point names are
-`<crate>.<concept>.<point>`; a language crate's own points are inside `languages/`, which L1 allows; no rule id is ever a
+Owner rules held: no mechanism adds a feature or a clock to an engine crate (the instruments are injected; M18's keys
+keep build
+139's names and meaning, read in the measuring images, section 1.7; M46 is dropped, O2); no point name or report names a
+language or a rule (point names are
+`<crate>.<concept>.<point>`; a language crate's own points are inside `languages/`, which L1 allows; no rule id is ever
+a
 point); every public item is a newtype or an enum (no `Option`, no bare primitive; `&'static str` sits inside
 `PointName`).
 
@@ -369,22 +392,29 @@ point); every public item is a newtype or an enum (no `Option`, no bare primitiv
 
 ### 9.2 Where the numbers come out
 
-- Metered images: the `*_metered` image writes its adapter's `lines()` itself, after the session report (flags-audit.md F1):
-  one row per point and tool, `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..` (the one METER row format: domain/measure's
+- Metered images: the `*_metered` image writes its adapter's `lines()` itself, after the session report (flags-audit.md
+  F1):
+  one row per point and tool, `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..` (the one METER row format:
+  domain/measure's
   `MeterLine`, profiling-beads/22-measure.md, `checks/profiling.py outputs`); the clock's keys `calls
   cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns`, the allocations' `allocs alloc_bytes`, the counts'
-  `calls rows_in rows_out`, the others' as their adapter documents. With `InstrumentsOff`, `lines()` is empty and nothing is
+  `calls rows_in rows_out`, the others' as their adapter documents. With `InstrumentsOff`, `lines()` is empty and
+  nothing is
   printed, so every gate image's stderr is build 139's. The counts' `calls rows_in rows_out` and the clock's `cpu_ns`
   are the old ledger's runs, input rows, output rows and CPU, so old STEP-COSTS reports compare.
-- The command line: the `ryo` binary prints no timings (no `--timings`); `ryo-profile` prints its adapter's `lines()` to stderr after the
-  run, the same METER rows, and nothing else: it reads no clock and keeps no view of its own (no tree, trace file or phase table
+- The command line: the `ryo` binary prints no timings (no `--timings`); `ryo-profile` prints its adapter's `lines()` to
+  stderr after the
+  run, the same METER rows, and nothing else: it reads no clock and keeps no view of its own (no tree, trace file or
+  phase table
   printer in the command line).
-- `benchmark-collector profile <target> --by-crate --observers <list>` (target `image:<vec|vec_ts|vec_rust|tm|ryo> <workload>`
+- `benchmark-collector profile <target> --by-crate --observers <list>` (target `image:<vec|vec_ts|vec_rust|tm|ryo>
+  <workload>`
   or `crate:<lib>`), writing per observer its raw output and one `by-crate.json`:
   `{"target": .., "kinds": {"<kind>": {"<lib>": {"value": <number>, "unit": "<unit>"}}}}`, kinds named by the measure
   ids of section 2 (`P13-instructions`, ...).
 - Asymptote: one operation template runs every crate's benches (`benchmark-collector bench crate:{crate}`), keyed
-  `{ tool = "performance/{crate}", benchmark = "<bench>", measure = "ns-per-element" | "ns-per-element-4n" | "growth-percent" }`,
+  `{ tool = "performance/{crate}", benchmark = "<bench>", measure = "ns-per-element" | "ns-per-element-4n" |
+  "growth-percent" }`,
   the fillers lock shape of benchmarks G11, so one lock family holds every crate.
 
 ### 9.3 Enforcement
@@ -399,7 +429,7 @@ point); every public item is a newtype or an enum (no `Option`, no bare primitiv
 
 ### 9.4 The PROFILE item every brief carries
 
-```
+```text
 <n>. PROFILE (profiling.md; PATTERN.md section 9; REVIEW-CHECKLIST.md N)
    TAKES INSTRUMENTS: <every service and use case whose `new` takes `I: ryo_measure::Instruments` (or `E::Instruments`)>
    POINTS: <the crate's `<Crate>Point` variants, each `<Variant>` = `<crate>.<concept>.<point>`, marked (per step) where it is crossed per step>
@@ -419,20 +449,26 @@ point); every public item is a newtype or an enum (no `Option`, no bare primitiv
 Lint-path crates (P13 `T`) also carry, where missing (lint, sdk, cli): `for p in fastapi dagster hono ripgrep; do
 PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py
 "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a CRATE <lib> line within +0.2% for each and no
-BREACH line`. Every DO NOT gains: "time, count or trace anything outside the injected instruments; import ryo_profile; build a
+BREACH line`. Every DO NOT gains: "time, count or trace anything outside the injected instruments; import ryo_profile;
+build a
 tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop".
 
-
-**Values per crate.** Each crate's TAKES INSTRUMENTS, POINTS, NOT MEASURED AT A POINT, SWAPPABLE PARTS, its constructors after and its landing-gate
+**Values per crate.** Each crate's TAKES INSTRUMENTS, POINTS, NOT MEASURED AT A POINT, SWAPPABLE PARTS, its constructors
+after and its landing-gate
 lines are locked in `profiling-beads/<bead>-<crate>.md` (beads ryo-fmx3.1.13.23.4.166.1 to .23, written by read-only
-researchers from build 139's code, with the dormant ledger's 48 call sites as the first points). Per crate, the specs keep: OWNS (build 139's run-level keys: execute P3
+researchers from build 139's code, with the dormant ledger's 48 call sites as the first points). Per crate, the specs
+keep: OWNS (build 139's run-level keys: execute P3
 `read_parse first second`, P25, P32, P33; project P3 `project`, P32 `visit_projects`; lint P3 `prep admission assembly`,
 P5, P11 `worker_cpu`, P32, P33; screen P32 keys; cache P5, P31; corpus P29; scheduler P11; sdk P3, P4, P5, P32, P33; cli
-P4; ryoql, plan, programs P38), the benches (table `tables/*`, `store_factory/open`; tree write and pre-order read; symbols
+P4; ryoql, plan, programs P38), the benches (table `tables/*`, `store_factory/open`; tree write and pre-order read;
+symbols
 `intern`, `find`, `freeze`, `seeded`; relations, operators `kernels`, `graphs` restored, ryoql, plan, programs, screen,
-execute, project, language, store `facts` restored, cache `lint_store` restored, corpus `inventory_and_read`, scheduler 64
-jobs, languages `provider` with python `fillers` registered (G11), lint, validate, sdk, cli one per command (O4), measure
-`all_off/enter_leave`), and the extra tests rows (`tree_reads_cross_no_owned_cell`, `intern_allocations_independent_of_n`,
+execute, project, language, store `facts` restored, cache `lint_store` restored, corpus `inventory_and_read`, scheduler
+64
+jobs, languages `provider` with python `fillers` registered (G11), lint, validate, sdk, cli one per command (O4),
+measure
+`all_off/enter_leave`), and the extra tests rows (`tree_reads_cross_no_owned_cell`,
+`intern_allocations_independent_of_n`,
 `screen_allocations_independent_of_n`; benchmarks `by_crate_lists_every_crate`,
 `observer_unsupported_is_recorded_not_numbered`, `metered_images_build`). Every crate's tests.tsv also gains
 `<crate>_enters_every_point` (N42).
@@ -456,12 +492,16 @@ jobs, languages `provider` with python `fillers` registered (G11), lint, validat
 
 - Each crate's points, swappable parts and constructors: locked per crate in profiling-beads/ by read-only researchers,
   applied by the per-crate pass; `profiling.py static` reports any crate not yet applied.
-- The cost of each real tool at a point was not measured (no timed runs); a thread CPU read is a system call on Linux, so a
+- The cost of each real tool at a point was not measured (no timed runs); a thread CPU read is a system call on Linux,
+  so a
   per-step point costs more than a per-file one. It changes only the metered images.
-- That `InstrumentsOff` vanishes after monomorphisation in every crate's hot path: G1 and G5 (gate-nocopy.md) prove it at the gate.
+- That `InstrumentsOff` vanishes after monomorphisation in every crate's hot path: G1 and G5 (gate-nocopy.md) prove it
+  at the gate.
 - Whether the build-139 images carry line tables good enough for P6/P20-P22 attribution: Callgrind's `fl=` lines work
   today (P13); perf and heaptrack symbolization through the same tables was not tried.
-- `ryo::node_counters` is absent from the build-139 `vec` image (present in `tm`); the harness reads it in process, so no
+- `ryo::node_counters` is absent from the build-139 `vec` image (present in `tm`); the harness reads it in process, so
+  no
   gate cell depends on the image carrying it. Not traced why the image lacks it.
-- P11's per-worker split assumes a point per job set in the scheduler; per-job busy time comes from the per-thread CPU at
+- P11's per-worker split assumes a point per job set in the scheduler; per-job busy time comes from the per-thread CPU
+  at
   exit (M3), not from points.

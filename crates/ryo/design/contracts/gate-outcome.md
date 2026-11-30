@@ -13,14 +13,18 @@
 ## 1. Purpose
 
 The rebuild must leave Ryo with a better performance profile across the board. Owner: "the outcome of this is that ryo
-has a better performance profile across the board". This page defines the gate every landing must pass (no bar cell worse
-than build 139 beyond its measured noise floor), the outcome the plan must show (named cells better than build 139 beyond
-that floor), the measured floors, and, per cell, build 139's figure, the best figure any build reached, and what the plan
+has a better performance profile across the board". This page defines the gate every landing must pass (no bar cell
+worse
+than build 139 beyond its measured noise floor), the outcome the plan must show (named cells better than build 139
+beyond
+that floor), the measured floors, and, per cell, build 139's figure, the best figure any build reached, and what the
+plan
 is expected to deliver.
 
 Build 139 is not the fastest build: joining three drivers lost Django 5.77 -> 7.80 s, pandas 7.01 -> 9.61, fastapi
 0.94 -> 1.85, dagster 11.00 -> 16.93, Django peak 272 -> 433 MiB, Python start-up 74 -> 296 ms, Django one edit
-177 -> 2,225 ms, and kept store 0.69 -> 290 MB (PLAN.md:854-858; perf-gains.tsv:7, row 6). So every cell also carries the
+177 -> 2,225 ms, and kept store 0.69 -> 290 MB (PLAN.md:854-858; perf-gains.tsv:7, row 6). So every cell also carries
+the
 best figure any build reached.
 
 ## 2. Scope
@@ -96,20 +100,25 @@ The judged and info metrics (`gate_rule.py`):
 - **Gate (the floor; a breach fails the landing).** Each bar cell must be no worse than build 139 beyond that cell's
   measured noise floor: `median(new) <= median(b139) x (1 + NF)`. Both medians come from the same quiet window, three
   passes each. The gate never compares against a recorded figure; the "build 139" column below is for orientation only.
-- **Noise floor NF, per cell: the spread of the medians.** In the nf139 window each of build 139's two copies of itself is
+- **Noise floor NF, per cell: the spread of the medians.** In the nf139 window each of build 139's two copies of itself
+  is
   the median of its three passes; NF is the gap between those two medians, over the smaller. One outlying pass cannot
   widen it.
   - A timing cell's NF (CPU, wall, start-up, warm, edit) is never below its passes' spread: NF = max(the gap of the
-    medians, the narrower nf139 copy's pass spread). The narrower copy is used so one outlying pass in one copy (clap cpu1
+    medians, the narrower nf139 copy's pass spread). The narrower copy is used so one outlying pass in one copy (clap
+    cpu1
     self 30.69%) still cannot widen the floor.
-  - Heap high water, RSS and store keep the gap; the one-worker heap is exact to the byte. Store size uses the byte gap of
+  - Heap high water, RSS and store keep the gap; the one-worker heap is exact to the byte. Store size uses the byte gap
+    of
     the medians, which is about 0 for a findings-only store.
-  - A window where build 139's pass spread on a cell is more than twice its nf139 pass spread (the larger copy's) gives no
+  - A window where build 139's pass spread on a cell is more than twice its nf139 pass spread (the larger copy's) gives
+    no
     verdict for that cell, and the window is re-run: the pass spread guards the window and never becomes the floor.
 - **Verdicts.** FAIL: `median(new) > median(b139) x (1 + NF)`. BETTER: `median(new) < median(b139) x (1 - NF)`. AT:
   otherwise. NO-VERDICT: the guard above. NO-FLOOR: the cell has no nf139 floor.
 - **Outcome (what the plan must show; not a landing failure).** A cell with an expected figure below build 139 must come
-  out better than build 139 by more than NF. A cell that does not is reported **OWED**, and a perf bead opens on the crate
+  out better than build 139 by more than NF. A cell that does not is reported **OWED**, and a perf bead opens on the
+  crate
   the "expected" cell names. A cell whose best measured figure the plan restores has that figure as its target.
 - **Lines this rule does not change.**
   - gate-nocopy.md G1: instructions per crate +0.2%; the measured spread is 0.036-0.140% (gate-repair.md:418-450).
@@ -160,7 +169,7 @@ Feature: The gate's verdict on one bar cell
 **Commands** (evidence repository `$E=/workspaces/ryo-poc-evidence/next`; paths from
 `build/ports/gate-paths.conf`; run through `bash -c`):
 
-```
+```bash
 source $E/build/ports/gate-paths.sh; R=$REFERENCE_IMAGES@$REFERENCE_REVISION
 W="bash $E/build/ports/wait-timing-window.sh gate && flock /workspaces/.tm-full.lock flock /workspaces/.quiet.lock taskset -c $PRICE_CPUS"
 # nf139: build 139 against itself, once (done: the floors in 8.5)
@@ -170,21 +179,27 @@ bash -c "$W python3 -IB $E/build/tm-int/scripts/gate-window.py gate<rev> b139=$R
 python3 -IB $E/build/tm-int/scripts/gate-compare.py gate<rev>      # exit 1: a cell FAILs; exit 2: no verdict, re-run the window
 ```
 
-- **The window** (`build/tm-int/scripts/gate-window.py`). Two arms, three passes each, in the order A B | B A | A B. Every run
+- **The window** (`build/tm-int/scripts/gate-window.py`). Two arms, three passes each, in the order A B | B A | A B.
+  Every run
   is pinned to `PRICE_CPUS` (4-9) and every answer is checked against the reference. One arm-pass measures every cell:
   - one-worker and ten-worker cold runs of the eight benches: CPU, wall and RSS;
   - the same runs under the heap observer;
   - zero-file start-up, the median of 5 runs;
   - warm, one edit and store size (`--retain-findings`, window-warm.py's series);
-  - the Tastemaker cells: the replay image's `tm --tm-batch` over the check's captured manifests at one and ten workers (CPU,
-    wall, the observer's heap) and its empty-manifest start-up; keeper-live.py's `tm check` and window-warm.py's Tastemaker series
+  - the Tastemaker cells: the replay image's `tm --tm-batch` over the check's captured manifests at one and ten workers
+    (CPU,
+    wall, the observer's heap) and its empty-manifest start-up; keeper-live.py's `tm check` and window-warm.py's
+    Tastemaker series
     are not run in this build ("The Tastemaker check row" below).
   - Records: `build/tm-int/runs/gate/<tag>/<label>-p<n>.json`.
-- **Ten workers.** The benches run with `RAYON_NUM_THREADS=10`, and the check with `TM_BENCH_WORKERS=10`. Both run on the same
+- **Ten workers.** The benches run with `RAYON_NUM_THREADS=10`, and the check with `TM_BENCH_WORKERS=10`. Both run on
+  the same
   6 pinned CPUs. These figures are not comparable with window-nine.sh's, which ran on 10 CPUs.
 - **Peak.** The judged peak is the observer's exact requested-heap high water (`heap1`, `heap10`; gate-paths.conf
-  `HEAP_OBSERVER`, the PEAK BAR NOTE of bead .137). Peak RSS (`rss1`, `rss10`) is printed as info and never fails a cell.
-- **The comparison** (`build/tm-int/scripts/gate-compare.py`; the rule itself is `gate_rule.py`). It is benchmarks/sheet.md
+  `HEAP_OBSERVER`, the PEAK BAR NOTE of bead .137). Peak RSS (`rss1`, `rss10`) is printed as info and never fails a
+  cell.
+- **The comparison** (`build/tm-int/scripts/gate-compare.py`; the rule itself is `gate_rule.py`). It is
+  benchmarks/sheet.md
   G13's "the one comparison that fails a cell", and it exits 1 on:
   - any judged cell worse than build 139 beyond its floor;
   - a judged cell missing, or with no floor;
@@ -193,7 +208,8 @@ python3 -IB $E/build/tm-int/scripts/gate-compare.py gate<rev>      # exit 1: a c
   - It exits 2 when a cell has no verdict.
   - `gate-compare.py floors` prints the floors table below.
   - Planted failure: `build/ports/gate-plants/plant-9-gate-compare.sh`.
-- `window-table.py` and `window-median.py` (old-bar tables, not the gate) mark cells by the same rule, using these floors. They
+- `window-table.py` and `window-median.py` (old-bar tables, not the gate) mark cells by the same rule, using these
+  floors. They
   no longer use +0.5%.
 - **Judged metrics:**
   - `cpu1`, `heap1`, `cpu10`, `wall10`, `heap10`;
@@ -208,50 +224,71 @@ Short keys used in the table:
 
 - **G**: `build/ports/stage2/gates.tsv:3` (build 139 landing; `pairs_quiet` NO except tm ten workers and
   start-up).
-- **PP**: `build/one-engine/runs/pairs-py-9139-<bench>-p{0,1,2}.json`, the three one-worker runs behind G. Pinned to core 6,
+- **PP**: `build/one-engine/runs/pairs-py-9139-<bench>-p{0,1,2}.json`, the three one-worker runs behind G. Pinned to
+  core 6,
   load 2.7-6.0.
 - **LP**: `build/tm-int/runs/op-landing-2a207464cebad3f30235abc5c9276de4bc6a1e9e-one-pair1.json`, behind G's tm columns.
-- **OS**: `build/tm-int/runs/op-stage2-2a207464c-warm.json`, window-warm.py on 2a207464c, the build 139 warm run. One run, one worker,
+- **OS**: `build/tm-int/runs/op-stage2-2a207464c-warm.json`, window-warm.py on 2a207464c, the build 139 warm run. One
+  run, one worker,
   core 2, load 3.4-6.9, so it is loaded: its Django warm of 118.2 ms is 1.7 times SC's.
 - **SC**: `build/ports/stage2/contracts/stub-compile.md:147-149`. window-warm.py on build 139, three repetitions, load
   4.1-4.6.
 - **T1**: `build/ports/stage2/trial-1/summary.txt:2-3`.
-- **W121**: `build/tm-int/WINDOW-RESULT-BUILD121.md`, the quiet window on build 121 (13684ed20), three passes. The ranges
+- **W121**: `build/tm-int/WINDOW-RESULT-BUILD121.md`, the quiet window on build 121 (13684ed20), three passes. The
+  ranges
   give the only measured quiet spread per cell type. The md rounds warm and edit to 1 ms; the raw figures are in
   `op-w121r{1,2,3}-warm.json`. Its "bar" is 5e10c3cbd (claude/tm-int, before the join; engine/STATE.md:7424) with the
   frozen c63 pack. Its ten-worker Python bar is the many-worker prototype pool-py (89d13a19e).
 - **W87**: the quiet window on build 87 (2a165ffde), `WINDOW-RESULT-BUILD121.md:39-47`, engine/STATE.md:9806-9820.
-- **R60**: redo-int round 60, head 263836c56 (`build/redo-int/TABLE.md:569`; absolute figures at `TABLE.md:65-72`). Pack c63,
+- **R60**: redo-int round 60, head 263836c56 (`build/redo-int/TABLE.md:569`; absolute figures at `TABLE.md:65-72`). Pack
+  c63,
   cases 12,702, three repeats, prototype harness.
 - **K**: the findings-only kept store, parked at ba657e79b (perf-gains.tsv:54, row 53; bead ryo-fmx3.1.11.14).
 - **PG n**: perf-gains.tsv row n.
 
-**Pack caveat for "best measured".** R60 and 5e10c3cbd read the frozen c63 pack. Build 139 and the new tree read the tree pack.
-Row 3 (Python relations made general, +12% fastapi, +16 to +27% dagster; bead ryo-fmx3.1.16.13) is not a work-order item.
+**Pack caveat for "best measured".** R60 and 5e10c3cbd read the frozen c63 pack. Build 139 and the new tree read the
+tree pack.
+Row 3 (Python relations made general, +12% fastapi, +16 to +27% dagster; bead ryo-fmx3.1.16.13) is not a work-order
+item.
 So no Python CPU cell can reach the c63 figures unless that bead closes.
 
 ### 8.3 The Tastemaker check row
 
 The Tastemaker product stays on build 139's Ryo through this build: bead .1 pins its
-Ryo dependencies (`crates/tastemaker/Cargo.toml:249-262` at 2a207464c) to git rev 2a207464c of github.com/idiomatic-sh/idiomatic,
-so it builds and runs unchanged while `crates/ryo` is replaced; moving it onto the new SDK is a later step, after this gate.
+Ryo dependencies (`crates/tastemaker/Cargo.toml:249-262` at 2a207464c) to git rev 2a207464c of
+github.com/idiomatic-sh/idiomatic,
+so it builds and runs unchanged while `crates/ryo` is replaced; moving it onto the new SDK is a later step, after this
+gate.
 
-- **The gate's Tastemaker cells come from the replay image.** The `tm` image of the new tree is the benchmarks work order's
-  replay image (`crates/tastemaker/benchmarks/project/live`, benchmarks DECISIONS.md 23.1): Tastemaker's captured calls replayed
-  as `Linter::lint` calls through the NEW SDK, linking the SDK and the nine languages and no Tastemaker product code. Its cells:
-  `tm --tm-batch` over the check's captured manifests, CPU and wall at one worker and ten-worker wall, the heap observer's high
-  water at one and ten workers, and start-up on an empty manifest, each against build 139's `tm --tm-batch` (the executor
-  replay) by the rule above; the identity receipts byte-equal (full.py, the probe of decision 23.1 first). G5 on `tm` is read
+- **The gate's Tastemaker cells come from the replay image.** The `tm` image of the new tree is the benchmarks work
+  order's
+  replay image (`crates/tastemaker/benchmarks/project/live`, benchmarks DECISIONS.md 23.1): Tastemaker's captured calls
+  replayed
+  as `Linter::lint` calls through the NEW SDK, linking the SDK and the nine languages and no Tastemaker product code.
+  Its cells:
+  `tm --tm-batch` over the check's captured manifests, CPU and wall at one worker and ten-worker wall, the heap
+  observer's high
+  water at one and ten workers, and start-up on an empty manifest, each against build 139's `tm --tm-batch` (the
+  executor
+  replay) by the rule above; the identity receipts byte-equal (full.py, the probe of decision 23.1 first). G5 on `tm` is
+  read
   on this image.
-- **Floors.** These replay cells have no nf139 floor in this file yet: nf139 measured the product's `tm check`. Before the gate,
-  build 139's replay image is run against itself the nf139 way (two copies, three passes each) and the floors are added to
+- **Floors.** These replay cells have no nf139 floor in this file yet: nf139 measured the product's `tm check`. Before
+  the gate,
+  build 139's replay image is run against itself the nf139 way (two copies, three passes each) and the floors are added
+  to
   "Noise floors measured"; a replay cell without its floor gives no verdict.
-- **Not run in this build:** the product's own `tm check` cells (keeper-live.py at one and ten workers, window-warm.py's warm
-  rerun, one edit and store size). Reason: they measure the Tastemaker product, which in this build is built on build 139's Ryo
-  (the pin), so both arms would run the old SDK and the cells could not show the new tree; the warm, one-edit and store cells
-  also need the product's kept cache, which the replay image does not have. They return when Tastemaker moves onto the new SDK.
+- **Not run in this build:** the product's own `tm check` cells (keeper-live.py at one and ten workers, window-warm.py's
+  warm
+  rerun, one edit and store size). Reason: they measure the Tastemaker product, which in this build is built on build
+  139's Ryo
+  (the pin), so both arms would run the old SDK and the cells could not show the new tree; the warm, one-edit and store
+  cells
+  also need the product's kept cache, which the replay image does not have. They return when Tastemaker moves onto the
+  new SDK.
   The table's "Tastemaker check (old SDK, pinned)" rows below are kept as the record and are no cell of this gate.
-- No improvement is expected or credited there. The double admission's 16.6% of call wall, row 10's +600 M instructions and
+- No improvement is expected or credited there. The double admission's 16.6% of call wall, row 10's +600 M instructions
+  and
   row 52's store are all measured on the product's check, so they show only when Tastemaker moves to the new Ryo; these
   figures become that step's expected cells.
 
@@ -325,7 +362,8 @@ so it builds and runs unchanged while `crates/ryo` is replaced; moving it onto t
 
 ### 8.5 Noise floors measured
 
-**How nf139 was run.** `gate-window.py nf139 b139=$R self=$R`, build 139's kept images against themselves (the same bytes:
+**How nf139 was run.** `gate-window.py nf139 b139=$R self=$R`, build 139's kept images against themselves (the same
+bytes:
 `2a207464c`, SHA256SUMS checked), with the packs committed at `2a207464c` (`tip-pack.sh`).
 
 - Timing: 08:15 to 09:12 UTC, 6 arm-passes of 9.6 min each.
@@ -335,13 +373,15 @@ so it builds and runs unchanged while `crates/ryo` is replaced; moving it onto t
 - Answers: every answer of the 6 × 143 cells was equal (benches against price.py's reference; the check against
   `live-reference-ryo.sarif`; the warm series against their cold output).
 - Records: `build/tm-int/runs/gate/nf139/{b139,self}-p{1,2,3}.json` and the log `build/tm-int/runs/gate/nf139.log`.
-- This table is `gate-compare.py floors nf139`. The NF column is the floor the gate uses: the gap of the medians (pick 13), raised
+- This table is `gate-compare.py floors nf139`. The NF column is the floor the gate uses: the gap of the medians (pick
+  13), raised
   on a timing cell to the narrower copy's pass spread, never widened by a gate window's own spread.
 
 **What the floors say:**
 
 - **One-worker heap high water is deterministic.** Both copies' medians are equal to the byte on every bench (the check
-  0.00%, hono 0.00%), so any growth of the one-worker requested heap fails the gate. At ten workers the gap of the medians
+  0.00%, hono 0.00%), so any growth of the one-worker requested heap fails the gate. At ten workers the gap of the
+  medians
   runs from 0.07% (pandas) to 1.98% (hono), median 0.52%.
 - **Median floor by metric**:
   - cpu1 1.55%, cpu10 1.52%, wall10 3.95%;
@@ -353,14 +393,19 @@ so it builds and runs unchanged while `crates/ryo` is replaced; moving it onto t
   dagster/cpu1 0.75%, dagster/cpu10 0.83%. No timing floor is 0.00% now.
 - **The widest judged cells:** pandas/warm_wall 28.35%, pandas/warm_cpu 28.32%, hono/edit_wall 25.57%, ripgrep/edit_wall
   25.49%, fastapi/warm_wall 21.43%, fastapi/warm_cpu 21.34%.
-- **Stores:** check 0 B, clap 0 B, dagster 119,097 B, django 21,172 B, fastapi 328 B, hono 0 B, pandas 257 B, ripgrep 0 B, vite 0 B.
-- **Against floors set by the largest pass spread.** Every floor is the same or narrower (the gap was already one of the three
+- **Stores:** check 0 B, clap 0 B, dagster 119,097 B, django 21,172 B, fastapi 328 B, hono 0 B, pandas 257 B, ripgrep 0
+  B, vite 0 B.
+- **Against floors set by the largest pass spread.** Every floor is the same or narrower (the gap was already one of the
+  three
   spreads): clap cpu1 30.69% -> 2.34%, fastapi wall10 23.60% -> 1.41%, hono edit wall 36.99% -> 5.26%. A tighter floor
-  makes the NO-VERDICT guard (a window's pass spread over twice nf139's) the main protection against a noisy window. A re-run
+  makes the NO-VERDICT guard (a window's pass spread over twice nf139's) the main protection against a noisy window. A
+  re-run
   of nf139 would replace these medians.
-- **Ten workers here are not window-nine's.** One worker is pinned to CPU 4 (gate-paths.conf `GATE_ONE_CPU`). Ten workers
+- **Ten workers here are not window-nine's.** One worker is pinned to CPU 4 (gate-paths.conf `GATE_ONE_CPU`). Ten
+  workers
   run on CPUs 0-9 (`GATE_TEN_CPUS`), since build 139 sizes its pool by its CPU set (lint_image `available_parallelism`;
-  check_session/worker.rs:78). `RAYON_NUM_THREADS` does not change the pool: a probe with it set to 1 and to 10 on CPUs 4-9 gave
+  check_session/worker.rs:78). `RAYON_NUM_THREADS` does not change the pool: a probe with it set to 1 and to 10 on CPUs
+  4-9 gave
   the same CPU, wall and threads. So no run of a 1- or 10-worker cell can be pinned to the six CPUs 4-9. The one-worker
   figures match G's one-core figures (fastapi 1.99 CPU-s and 267 MiB RSS, against G's 2.19 and 267.3).
 
@@ -513,7 +558,8 @@ so it builds and runs unchanged while `crates/ryo` is replaced; moving it onto t
 ### 8.6 Move-only: the expected column
 
 The rebuild moves build 139's mechanisms (mechanisms.md). Each expected claim was checked against its fate there,
-then against the measured floors above. An expected change inside its cell's floor is no outcome: the cell is held at build 139.
+then against the measured floors above. An expected change inside its cell's floor is no outcome: the cell is held at
+build 139.
 
 - **Later perf iterations, credited nowhere.** No expected cell rests on a later iteration:
   - row 13, the frozen prepared set (M8, M12, M14): every ten-worker cell, at b139;
@@ -525,8 +571,10 @@ then against the measured floors above. An expected change inside its cell's flo
   - variant C's table (M25 KEEP): -0.07% / -0.29% Ir, inside every CPU floor, so it shows in G1 only;
   - dropping the whole-call memo (M27 KEEP): the check only, pinned.
 - **One admission (bead ryo-fmx3.1.13.19): a later perf iteration** (decision 3). mechanisms.md M48 (REVERT): build
-  139's two admissions move as they are (lint's use case moves the SDK's `admit` and `epoch`; programs' `load` admits again),
-  and the lint and programs work orders no longer remove the second one. So no CPU or start-up cell is owed, and the plan's
+  139's two admissions move as they are (lint's use case moves the SDK's `admit` and `epoch`; programs' `load` admits
+  again),
+  and the lint and programs work orders no longer remove the second one. So no CPU or start-up cell is owed, and the
+  plan's
   outcome cells are K's alone.
 - **The one-worker CPU cells:** b139 (floors 0.75% dagster to 1.85% pandas: Django 1.30%, fastapi 1.67%).
 - **Python start-up:** b139 (nf139 297.8-299.1 ms; floors 2.21% dagster, 2.69% Django, 3.07% pandas,
@@ -535,10 +583,12 @@ then against the measured floors above. An expected change inside its cell's flo
   - Python one edit and store: far beyond the floors, so outcome cells.
   - pandas and fastapi warm: -34.2% and -32.1% against floors of 28.35% and 21.43%, so still outcome cells.
   - Django warm: K's 87 ms is +1.35% against nf139's 85.8 ms, inside its floor of 6.67% (CPU 7.20%).
-    - So on these figures K holds the cell at build 139, and 5b' is not owed for the gate. It stays in the draft as K's own
+    - So on these figures K holds the cell at build 139, and 5b' is not owed for the gate. It stays in the draft as K's
+      own
       part (outbound/cache/sheet.md 5b'), which takes the cross-file rules out of an unchanged rerun.
     - K's figures come from another window (bead ryo-fmx3.1.11.14), so only the gate decides.
-  - dagster warm and edit, and every TypeScript and Rust one-edit cell: "below" with no figure, so no outcome can be owed
+  - dagster warm and edit, and every TypeScript and Rust one-edit cell: "below" with no figure, so no outcome can be
+    owed
     until K is measured there.
 - **TypeScript and Rust start-up:** b139 (one admission is a later perf iteration, M48). nf139 puts these cells at
   21.7-27.4 ms.
@@ -562,7 +612,8 @@ then against the measured floors above. An expected change inside its cell's flo
 ### 8.8 Summary per bench (build 139 / best measured / expected with the plan)
 
 Build 139 is nf139's median: one worker on one pinned CPU, ten workers on ten. The peak is the heap
-observer's high water, with RSS in brackets. The best measured peaks are RSS. "In NF" means the expected change lies inside
+observer's high water, with RSS in brackets. The best measured peaks are RSS. "In NF" means the expected change lies
+inside
 the cell's noise floor, so the cell is held at build 139 and no outcome is owed. Every other cell is held to the floor.
 
 - **dagster:**
@@ -597,15 +648,21 @@ the cell's noise floor, so the cell is held at build 139 and no outcome is owed.
   - Edit 836 / 101 / 301 ms.
   - Start-up 298.5 / 71.9 / b139 (one admission later, M48).
   - Store 58.8 MB / 0.26 / 0.84 MB.
-- **hono:** CPU 0.749 / 0.714 / floor; wall 0.190 / 0.176 / b139; peak 94.2 (179.8) / 115.6 / floor; warm 7.0 / 4 / floor;
-  edit 56 / 24 / below (K, not measured); start-up 27.4 / 16.8 / b139 (one admission later); store 85,407 B / 0.031 MB / floor.
+- **hono:** CPU 0.749 / 0.714 / floor; wall 0.190 / 0.176 / b139; peak 94.2 (179.8) / 115.6 / floor; warm 7.0 / 4 /
+  floor;
+  edit 56 / 24 / below (K, not measured); start-up 27.4 / 16.8 / b139 (one admission later); store 85,407 B / 0.031 MB /
+  floor.
 - **vite:** CPU 1.327 / 1.269 / floor; wall 0.329 / 0.287 / b139; peak 97.6 / 121.6 / floor; warm 14.0 / 7 / floor;
-  edit 70 / 33 / below (K, not measured); start-up 27.4 / 16.8 / b139 (one admission later); store 298,822 B / 0.140 MB / floor.
+  edit 70 / 33 / below (K, not measured); start-up 27.4 / 16.8 / b139 (one admission later); store 298,822 B / 0.140 MB
+  / floor.
 - **ripgrep:** CPU 0.394 / 0.375 / floor; wall 0.118 / 0.125 / b139; peak 95.5 / 107.9 / floor; warm 4.9 / 3 / floor;
-  edit 59 / 15 / below (K, not measured); start-up 21.7 / 8.5 / b139 (one admission later); store 35,989 B / 0.007 MB / floor.
+  edit 59 / 15 / below (K, not measured); start-up 21.7 / 8.5 / b139 (one admission later); store 35,989 B / 0.007 MB /
+  floor.
 - **clap:** CPU 0.462 / 0.420 / floor; wall 0.129 / 0.124 / b139; peak 67.9 / 81.1 / floor; warm 5.6 / 3 / floor;
-  edit 55 / 17 / below (K, not measured); start-up 21.7 / 8.3 / b139 (one admission later); store 50,900 B / 0.013 MB / floor.
-- **Tastemaker check (pinned, old SDK):** the record of build 139's product check; no cell of this gate (the replay image's cells
+  edit 55 / 17 / below (K, not measured); start-up 21.7 / 8.3 / b139 (one admission later); store 50,900 B / 0.013 MB /
+  floor.
+- **Tastemaker check (pinned, old SDK):** the record of build 139's product check; no cell of this gate (the replay
+  image's cells
   stand for Tastemaker here, "The Tastemaker check row"):
   - CPU 21.476 / 20.611;
   - ten-worker wall 13.553 / 13.124;
@@ -617,7 +674,8 @@ the cell's noise floor, so the cell is held at build 139 and no outcome is owed.
 What the table says plainly:
 
 - The plan reaches the best measured figure on no CPU or peak cell.
-- It closes most of the store-size gap on Python (304 MB to 2.6 MB on Django) and most of the one-edit gap (2,313 to 475 ms on
+- It closes most of the store-size gap on Python (304 MB to 2.6 MB on Django) and most of the one-edit gap (2,313 to 475
+  ms on
   Django). The start-up gap (one admission, M48) and the ten-worker gap (row 13) are later perf iterations.
 
 - On the measured floors, the plan's outcome cells (better than build 139 beyond NF) are these:
@@ -625,8 +683,10 @@ What the table says plainly:
   - pandas and fastapi warm (K);
   - not any start-up or one-worker CPU cell: one admission is a later perf iteration (M48, decision 3);
   - Django warm is held at build 139: K's 87 ms is inside its floor of 6.67%.
-- The pre-join CPU, the Django peak and the c63 pack are not restored by any item in the plan. For "better across the board"
-  to hold beyond the floor, those three need items of their own: the join's loss split by crate (the command in 8.1), and
+- The pre-join CPU, the Django peak and the c63 pack are not restored by any item in the plan. For "better across the
+  board"
+  to hold beyond the floor, those three need items of their own: the join's loss split by crate (the command in 8.1),
+  and
   bead ryo-fmx3.1.16.13.
 
 ## 9. Dependency injection and measurement
@@ -640,13 +700,17 @@ Measuring costs nothing on a gate image (profiling.md):
 | The `*_metered` images | a real `ryo_profile` adapter in their `main` | no: they never stand for a bar cell |
 
 Every real tool is one adapter of `ryo_measure::Instruments` in `ryo_profile` (`InstrumentsClockAdapter`,
-`InstrumentsAllocationsAdapter`, `InstrumentsCountsAdapter`, `InstrumentsTraceAdapter`, `InstrumentsInstructionsAdapter`,
+`InstrumentsAllocationsAdapter`, `InstrumentsCountsAdapter`, `InstrumentsTraceAdapter`,
+`InstrumentsInstructionsAdapter`,
 `InstrumentsSamplesAdapter`, `InstrumentsHeapSnapshotAdapter`, `InstrumentsHardwareAdapter`,
 `InstrumentsRunCountersAdapter`, and `InstrumentsOnAdapter` for every tool). No cargo feature and no runtime tool list
-exist. No engine crate reads a clock: build 139's printed clock keys are `InstrumentsRunCountersAdapter`'s readings at the
-owners' points, read in the measuring images (profiling.md 1.7), so they are not gate cells; the judged cells (CPU, wall,
+exist. No engine crate reads a clock: build 139's printed clock keys are `InstrumentsRunCountersAdapter`'s readings at
+the
+owners' points, read in the measuring images (profiling.md 1.7), so they are not gate cells; the judged cells (CPU,
+wall,
 peak, start-up, warm, one edit) are unchanged. G1 (+0.2% instructions or less per crate) and G5 (0 real-tool symbols in
-`ryo`, `tm`, `vec`, `vec_ts`, `vec_rust`) prove a gate image runs build 139's code path; G6 proves the `ryo` binary links
+`ryo`, `tm`, `vec`, `vec_ts`, `vec_rust`) prove a gate image runs build 139's code path; G6 proves the `ryo` binary
+links
 no `ryo_profile` code.
 
 ## 10. Decisions

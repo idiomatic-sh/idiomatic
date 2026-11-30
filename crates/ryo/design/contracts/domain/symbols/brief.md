@@ -49,17 +49,26 @@ What you build: The run's text dictionary: every distinct text (a name, a string
 | S9 | Bar cells: one-worker CPU, ten-worker wall, peak heap at one and ten workers on the eight benches and the Tastemaker replay | `median(new) <= median(b139) x (1 + NF)` per cell (gate-outcome.md:40-41); values and floors in the table below | gate-window.py, three passes per arm in one quiet window | gate (bead .27) (gate) |
 | S10 | Per-step landing gate | n/a | none: the crate has no per-step point | - |
 | S11 | Expected improvements | held at build 139 beyond NF | none of its own in this build: row 13 (the frozen prepared set shared by every worker: ten-worker wall targets 0.276 / 0.842 / 1.090 / 1.668 s on fastapi / Django / pandas / dagster, fastapi prep 1.637 -> 0.351 CPU-s) is a later perf iteration (mechanisms.md M8, M12; gate-outcome.md:469); the ten-worker wall cells hold the bar and nothing is OWED here | gate (gate) |
-| S12 | Bench | NF | CPU, one worker (cpu1) | Wall, ten workers (wall10) (NF) |
-| S13 | --- | --- | --- | --- (---) |
-| S14 | fastapi | 1.67% | 1.990 CPU-s | 807.1 ms (3.95%) |
-| S15 | Django | 1.30% | 8.195 CPU-s | 1,898.9 ms (1.90%) |
-| S16 | pandas | 1.85% | 10.260 CPU-s | 2,141.9 ms (2.58%) |
-| S17 | dagster | 0.75% | 18.167 CPU-s | 4,385.3 ms (1.15%) |
-| S18 | hono | 1.55% | 0.749 CPU-s | 189.6 ms (5.32%) |
-| S19 | vite | 0.49% | 1.327 CPU-s | 328.7 ms (10.55%) |
-| S20 | ripgrep | 1.64% | 0.394 CPU-s | 117.7 ms (8.84%) |
-| S21 | clap | 2.34% | 0.462 CPU-s | 129.2 ms (16.36%) |
-| S22 | Tastemaker replay (`tm --tm-batch`) | measured before the gate (gate-outcome.md:124-126) | floor only | floor only (same) |
+
+A miss on any performance row is a perf bead on this crate.
+
+Bar cells this crate answers for (gate-outcome.md table :171-226 for the build 139 values, "Noise floors measured" :279-345 for
+NF; build 139 is re-measured in the gate's window, these figures are for orientation):
+
+| Bench | CPU, one worker (cpu1) | NF | Wall, ten workers (wall10) | NF | Heap, one worker (heap1) | NF | Heap, ten workers (heap10) | NF |
+|---|---|---|---|---|---|---|---|---|
+| fastapi | 1.990 CPU-s | 1.67% | 807.1 ms | 3.95% | 240.0 MiB | 0.00% | 704.8 MiB | 0.52% |
+| Django | 8.195 CPU-s | 1.30% | 1,898.9 ms | 1.90% | 386.1 MiB | 0.00% | 1,411.6 MiB | 1.18% |
+| pandas | 10.260 CPU-s | 1.85% | 2,141.9 ms | 2.58% | 361.3 MiB | 0.00% | 1,337.6 MiB | 0.07% |
+| dagster | 18.167 CPU-s | 0.75% | 4,385.3 ms | 1.15% | 419.3 MiB | 0.00% | 1,492.5 MiB | 0.19% |
+| hono | 0.749 CPU-s | 1.55% | 189.6 ms | 5.32% | 94.2 MiB | 0.00% | 305.9 MiB | 1.98% |
+| vite | 1.327 CPU-s | 0.49% | 328.7 ms | 10.55% | 97.6 MiB | 0.00% | 330.8 MiB | 1.24% |
+| ripgrep | 0.394 CPU-s | 1.64% | 117.7 ms | 8.84% | 95.5 MiB | 0.00% | 285.4 MiB | 1.50% |
+| clap | 0.462 CPU-s | 2.34% | 129.2 ms | 16.36% | 67.9 MiB | 0.00% | 249.5 MiB | 0.20% |
+| Tastemaker replay (`tm --tm-batch`) | floor only | measured before the gate (gate-outcome.md:124-126) | floor only | same | floor only | same | floor only | same |
+
+Rule for every cell: no cell worse than build 139 beyond that cell's measured noise floor; build 139 re-measured in the same
+window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay cell without its floor gives no verdict.
 
 ## 3. Steps
 

@@ -58,7 +58,8 @@ caller without the other, and inbound/lint needs one seam for the whole phase.
 | table, tree, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus, measure | rustc-hash =2.1.3 | inbound/lint (`project_population` per project, `receive` per file, `cross_file` per call); the edges compose it (edges/sdk, edges/cli) | file |
 
 inbound/lint hands `Handover::file()` to execute's `scan` as its `CrossFileSink`, calls `receive` after each `scan`, and
-calls `cross_file(run, handovers)` once per call with no store and no opener. `execute` is in the same layer; the import is allowed because there is no loop (decision 7). `plan` is imported only
+calls `cross_file(run, handovers)` once per call with no store and no opener. `execute` is in the same layer; the import
+   is allowed because there is no loop (decision 7). `plan` is imported only
 where `Programs` hands plan types; `corpus` only for `FileVersion`; `tree` only for `Locate`.
 
 ## 5. Contract

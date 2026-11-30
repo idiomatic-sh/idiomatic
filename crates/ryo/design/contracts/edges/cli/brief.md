@@ -329,6 +329,9 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
    | the build-script template | `build.rs` |
    | `edges-apart`, `distribution-wiring` | re-pointed to the new folder; the `command` spec on the commands |
    | `instruments-composed-at-edge` | only the `ryo-profile` binary names `ryo_profile` |
+   | `library-surface`, `import-directions` | no crate imports `ryo_cli`; only the listed items are public |
+   | `no-negated-feature-cfg`, `test-only-features` | the two test-support functions stay behind `fixtures`, out of the release binary |
+   | `no-language-names` | the nine languages are named in `src/languages.rs` alone |
    | `no-local-timing` | `crates/edges/idiomatic-sh-ryo/src/**/*.rs`, both binaries: no clock read, no `tracing` span of its own |
 
 ## 4. Checklist

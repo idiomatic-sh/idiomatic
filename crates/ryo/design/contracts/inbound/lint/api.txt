@@ -134,7 +134,7 @@ pub enum ryo_lint::Port::Memory
 pub enum ryo_lint::Port::Scheduler
 pub enum ryo_lint::Port::Store
 
-# the crate's point type and the parts it injects
+# the crate's measuring points (profiling-beads/18-lint.md)
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Lint
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Rows
@@ -226,55 +226,58 @@ pub enum ryo_lint::MemoryBudget
 pub enum ryo_lint::MemoryBudget::Bytes(core::num::NonZeroU64)
 pub enum ryo_lint::MemoryBudget::Machine
 
-# ryo_table::{Tables, ColumnName, CellKind, ByteSpan, RowCount}          domain/table (drafted; UNPROVEN)
-# ryo_symbols::Lookup                                                domain/symbols (drafted; private use: decoding Symbol cells through the answer words
-#                                                                            the store's `S::Answers` carries, mechanisms.md M2; F2)
-# ryo_relations::{HostedRelation, HostRelationName, HostColumnName, HostKind}   domain/relations (drafted; added to its listing in the review round, B1;
-#                                                                            the host names move there from the SDK)
-# ryo_operators::RuleOrdinal domain/operators (drafted; private use: the request-and-rule to ordinal map)
-# ryo_ryoql::{RyoQlQuery, RefusedQuery, ObservationName}                    domain/ryoql (drafted; `QueryBundle` renamed `RyoQlQuery`, `ObservationName` added, B1)
-# ryo_plan::RuleId                                                           domain/plan (drafted)
-# ryo_programs::Load (SYS: ParameterName is operators')                              domain/programs (drafted)
-# ryo_screen::{ScreenLanguage, RelationOffer, Offered}   application/screen
-# ryo_execute::{inbound::use_cases::scan::interface::ScanUseCase, ProviderFault, CrossFileSink, HostTables}                   application/execute (drafted; `CrossFileSink` private use: the port
-#                                                                            `scan` is handed, project's `FileHandover<S>`, )
-# ryo_cross_file::{inbound::use_cases::{project_population, receive, cross_file}::interface::*, ProjectInputs, ProjectPopulation, Handover, FileHandover}                    application/project (drafted; `Handover::file()` gives the
-#                                                                            `FileHandover<S>` that implements execute's `CrossFileSink<S>`)
-# ryo_language::{LanguagePort, FilePath, ProjectSearchScope, RootPath}   outbound/language (drafted); `LanguageName` is
-#                                                                            `ryo_relations::LanguageName` (relations api.txt:190), as the lines above write it
-# ryo_corpus::{outbound::corpus::interface::CorpusPort, FileSize, ExecutablePermission, CorpusListing, CorpusFile}   outbound/corpus (the corpus's own port, held directly; drafted;
-#                                                                            lint also passes `CorpusListing` to `inventory` per request)
-# ryo_table::{TableRead, ColumnRead}                                        domain/table (F2, M1: lint reads each file's `S::Answers` in place, one cursor
-#                                                                            per column and `at` per cell, as build 139's `Row::decode`; was `TableFill`, which lint never names)
-# ryo_cache::{outbound::cache::interface::CachePort, Kept, KeptKey, KeyWriter, RecordWriter, RecordReader, CacheKeeping, CacheError}   outbound/cache (pick 5: the cache's own port, held directly; was `inbound::use_cases::cache::interface::CacheUseCase` behind lint's `CachePort`; was `ryo_cache::CachePort`, lint's own `CachePort` since wraps cache's `CacheUseCase`; drafted; lint also uses its `Kept`, `KeptKey`, `KeyWriter`,
-#                                                                            `RecordWriter`, `RecordReader` privately: what a record says is lint's)
-# ryo_scheduler::{SchedulerPort, WorkerCount, inbound::use_cases::spread::interface::SpreadUseCase}                                outbound/scheduler (drafted; lint calls `run`, `spread` and `on_owner`: the
-#                                                                            call runs on the pool's owner thread to reach its thread-local session, mechanisms.md M19;
-#)
-# ryo_store::Stores                                                          outbound/store (drafted; named only by the edges, which pass `Stores::new()` to the scan's
-#                                                                            and the cross-file's `new`; lint never names it.
-#                                                                            edges that build the `stores` closure", which removed)
-
-# this crate IMPLEMENTS, privately: `ryo_language::FileProject` (lint's repository view over its corpus value: lint builds both `ScanFile.observe`
-#   and `ProjectInputs.observe`; corpus sheet 5b hands the bridge to execute, which never holds the corpus value).
-# this crate IMPLEMENTS, privately: `ryo_execute::HostTables` (one per request over its `HostRelation`s:
-#   `shapes()` from each `HostRelation.declaration`, kinds by relations' `Catalog::host_cell_kind`; `fill` as build 139's `bind_tables`, hosted.rs:91-130: Text
-#   through the lent dictionary, File by the path's place in the run, a row naming a file not in the run left out; widths and kinds checked at admission,
+# Named from other crates (never redefined here):
+# ryo_table::{Tables, ColumnName, CellKind, ByteSpan, RowCount}               domain/table (UNPROVEN)
+# ryo_table::{TableRead, ColumnRead}                                          domain/table: lint reads each file's `S::Answers` in place,
+#                                                                             one cursor per column and `at` per cell, as build 139's `Row::decode`
+# ryo_symbols::Lookup                                                         domain/symbols: private use, decoding Symbol cells through the
+#                                                                             answer words the store's `S::Answers` carries (mechanisms.md M2)
+# ryo_relations::{HostedRelation, HostRelationName, HostColumnName, HostKind}  domain/relations: the host names live there, not in the SDK
+# ryo_operators::RuleOrdinal                                                  domain/operators: private use, the request-and-rule to ordinal map
+# ryo_ryoql::{RyoQlQuery, RefusedQuery, ObservationName}                      domain/ryoql
+# ryo_plan::RuleId                                                            domain/plan
+# ryo_programs::Load                                                          domain/programs (`ParameterName` is operators')
+# ryo_screen::{ScreenLanguage, RelationOffer, Offered}                        application/screen: lint builds each language's `ScreenLanguage`
+#                                                                             for `ScanLanguage.screen`; execute prepares the screens per worker (M14)
+# ryo_execute::{inbound::use_cases::scan::interface::ScanUseCase, ProviderFault, CrossFileSink, HostTables}   application/execute:
+#                                                                             `CrossFileSink` private use: the port `scan` is handed, project's `FileHandover<S>`
+# ryo_cross_file::{inbound::use_cases::{project_population, receive, cross_file}::interface::*, ProjectInputs, ProjectPopulation,
+#   Handover, FileHandover}                                                   application/project: `Handover::file()` gives the
+#                                                                             `FileHandover<S>` that implements execute's `CrossFileSink<S>`
+# ryo_language::{LanguagePort, FilePath, ProjectSearchScope, RootPath}         outbound/language; `LanguageName` is
+#                                                                             `ryo_relations::LanguageName` (relations api.txt:190)
+# ryo_corpus::{outbound::corpus::interface::CorpusPort, FileSize, ExecutablePermission, CorpusListing, CorpusFile}   outbound/corpus:
+#                                                                             the corpus's own port, held directly; lint passes `CorpusListing`
+#                                                                             to `inventory` per request
+# ryo_cache::{outbound::cache::interface::CachePort, Kept, KeptKey, KeyWriter, RecordWriter, RecordReader, CacheKeeping, CacheError}
+#                                                                             outbound/cache: the cache's own port, held directly (no lint wrapper,
+#                                                                             no `CacheUseCase`); lint uses `Kept`, `KeptKey`, `KeyWriter`,
+#                                                                             `RecordWriter`, `RecordReader` privately: what a record says is lint's
+# ryo_scheduler::{SchedulerPort, WorkerCount, inbound::use_cases::spread::interface::SpreadUseCase}   outbound/scheduler: lint calls
+#                                                                             `run`, `spread` and `on_owner`; the owner-thread call reaches its
+#                                                                             thread-local session (mechanisms.md M19)
+# ryo_store::Stores                                                           outbound/store: named only by the edges, which pass
+#                                                                             `Stores::new(..)` to the scan's and the cross-file's `new`; lint never names it
+#
+# This crate IMPLEMENTS, privately: `ryo_language::FileProject` (lint's repository view over its corpus value: lint builds both
+#   `ScanFile.observe` and `ProjectInputs.observe`; corpus sheet 5b hands the bridge to execute, which never holds the corpus value);
+#   `ryo_execute::HostTables` (one per request over its `HostRelation`s: `shapes()` from each `HostRelation.declaration`, kinds by
+#   relations' `Catalog::host_cell_kind`; `fill` as build 139's `bind_tables`, hosted.rs:91-130: Text through the lent dictionary,
+#   File by the path's place in the run, a row naming a file not in the run left out; widths and kinds checked at admission,
 #   hosted.rs:62-120, so `fill` cannot fail); handed as `ScanInputs.hosted` and `CrossFileRequest.hosted` in `RequestPlace` order.
+# Build 139's session flushed the operators' `Profile` once per round (SDK lint/session/entry.rs:407); the ledger is dropped (O2),
+#   so lint calls no `Profile`.
 
-# this crate CALLED `ryo_operators::profile::interface::Profile`; gone
-#   (`flush` once per round, after the round's reports: SDK lint/session/entry.rs:407, moved to lint's use case).
-
-# the constructors that take the kit and the injected parts
+# the kit's slot in the environment
 pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::Instruments: ryo_measure::instruments::interface::Instruments
 
 # NO LONGER PUBLIC
-pub fn ryo_lint::print_measurement()  -- removed: (F1: the injected session-report adapter `check_session_line()` writes the same lines; no `bench-hooks`, no `MEASURED` static)
-pub struct ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> { pub languages: std::sync::Arc<dyn ryo_language::LanguagePort>, pub load: std::sync::Arc<dyn ryo_lint::LoadPort>, pub population: std::sync::Arc<dyn ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase<<E::Scan as ryo_execute::inbound::use_cases::scan::interface::ScanWorkers>::Store>>, pub scan: E::Scan, pub receive: E::Receive, pub cross_file: E::CrossFile, pub disk_corpus: Box<dyn Fn(&ryo_language::RootPath, Vec<ryo_corpus::CorpusFile>) -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> + Send + Sync>, pub given_corpus: Box<dyn Fn(Vec<ryo_corpus::CorpusFile>) -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> + Send + Sync>, pub globs: std::sync::Arc<dyn ryo_lint::PathGlobsPort>, pub cache: std::sync::Arc<dyn ryo_cache::outbound::cache::interface::CachePort>, pub refusal: std::sync::Arc<dyn ryo_lint::RefusalPort>, pub scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, pub spread: E::Spread, pub workers: ryo_scheduler::WorkerCount }  -- replaced in place by the line that takes the kit (profiling-beads/18)
-pub fn ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl::new(ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E>) -> Self where E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv  -- replaced in place by the line that takes the kit (profiling-beads/18)
-pub fn ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl::new(ryo_lint::inbound::use_cases::rows::use_case::RowsPorts<E>) -> Self where E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv  -- replaced in place by the line that takes the kit (profiling-beads/18)
-pub struct ryo_lint::LintRound { pub reports: Vec<Result<ryo_lint::LintReport, ryo_lint::LintError>>, pub ledger: ryo_operators::profile::types::LedgerLines }  -- O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; `lint` answers the reports again, as before pick 7
-pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::Profile: ryo_operators::Profile + Send + Sync  -- O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; `lint` answers the reports again, as before pick 7
+pub fn ryo_lint::print_measurement()  -- removed (flags-audit F1: the injected session-report adapter `check_session_line()` writes the same lines; no `bench-hooks`, no `MEASURED` static)
+pub struct ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> { pub languages: std::sync::Arc<dyn ryo_language::LanguagePort>, pub load: std::sync::Arc<dyn ryo_lint::LoadPort>, pub population: std::sync::Arc<dyn ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase<<E::Scan as ryo_execute::inbound::use_cases::scan::interface::ScanWorkers>::Store>>, pub scan: E::Scan, pub receive: E::Receive, pub cross_file: E::CrossFile, pub disk_corpus: Box<dyn Fn(&ryo_language::RootPath, Vec<ryo_corpus::CorpusFile>) -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> + Send + Sync>, pub given_corpus: Box<dyn Fn(Vec<ryo_corpus::CorpusFile>) -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> + Send + Sync>, pub globs: std::sync::Arc<dyn ryo_lint::PathGlobsPort>, pub cache: std::sync::Arc<dyn ryo_cache::outbound::cache::interface::CachePort>, pub refusal: std::sync::Arc<dyn ryo_lint::RefusalPort>, pub scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, pub spread: E::Spread, pub workers: ryo_scheduler::WorkerCount }  -- replaced by the generic form above, which takes the kit
+pub fn ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl::new(ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E>) -> Self where E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv  -- replaced by the generic form above, which takes the kit
+pub fn ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl::new(ryo_lint::inbound::use_cases::rows::use_case::RowsPorts<E>) -> Self where E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv  -- replaced by the generic form above, which takes the kit
+pub struct ryo_lint::LintRound { pub reports: Vec<Result<ryo_lint::LintReport, ryo_lint::LintError>>, pub ledger: ryo_operators::profile::types::LedgerLines }  -- O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; `lint` answers the reports again, as before pick 7
+pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::Profile: ryo_operators::Profile + Send + Sync  -- O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; `lint` answers the reports again, as before pick 7
 pub trait ryo_lint::PopulationPort<S: ryo_table::Tables>: Send + Sync  -- (owner: "sure whatever those look fine"; pick 4 (project 11.11): lint holds the cross-file population use case directly, over the scan's store (form C: crossed once per root), as it holds the cache's port (pick 5)): gone with its adapter `PopulationProjectAdapter`
 pub fn ryo_lint::PopulationPort::project_population<'a>(&'a self, &'a ryo_programs::Programs, ryo_cross_file::ProjectInputs<'a>) -> ryo_cross_file::ProjectPopulation<'a, S::Packed>  -- (owner: "sure whatever those look fine"; pick 4 (project 11.11): lint holds the cross-file population use case directly, over the scan's store (form C: crossed once per root), as it holds the cache's port (pick 5)): gone with its adapter `PopulationProjectAdapter`
 pub fn ryo_lint::outbound::population::factory::project<S: ryo_table::Tables + 'static>(Box<dyn ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase<S>>) -> impl ryo_lint::PopulationPort<S>  -- (owner: "sure whatever those look fine"; pick 4 (project 11.11): lint holds the cross-file population use case directly, over the scan's store (form C: crossed once per root), as it holds the cache's port (pick 5)): gone with its adapter `PopulationProjectAdapter`
@@ -290,7 +293,7 @@ pub fn ryo_lint::CorpusPort::observed(&self, &mut Vec<ryo_language::EntryObserva
 pub fn ryo_lint::CorpusPort::read(&self, &ryo_corpus::CorpusEntry) -> Result<ryo_corpus::FileVersion, ryo_corpus::CorpusError>  -- gone: lint holds `Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort>`, the corpus's port, with no forwarding adapter
 pub fn ryo_lint::CorpusPort::stat(&self, &ryo_language::FilePath) -> Result<ryo_corpus::PathStat, ryo_corpus::CorpusError>  -- gone: lint holds `Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort>`, the corpus's port, with no forwarding adapter
 pub fn ryo_lint::outbound::corpus::factory::corpus<C: ryo_corpus::inbound::use_cases::corpus::interface::CorpusUseCase + 'static>(C) -> impl ryo_lint::CorpusPort  -- gone: lint holds `Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort>`, the corpus's port, with no forwarding adapter
-# private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+# Private, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 # Items that left the public interface before the surface pass:
 # On main (f4ae3bd802): core's lint use case (21 items), core's open use case (6), core's row sink port (11), and the
 # SDK's lint entries:

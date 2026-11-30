@@ -9,7 +9,8 @@
 ## 1. Purpose
 
 Ryo does not do semantic analysis yet, but no contract may prevent it. Owner: "the point is to not box us out of it".
-This page holds the assessment of every crate against REVIEW-CHECKLIST.md section M, the three wording fixes it produced,
+This page holds the assessment of every crate against REVIEW-CHECKLIST.md section M, the three wording fixes it
+produced,
 and how a whole-program phase and a type-checker-backed relation would be added later without a contract change.
 
 ## 2. Scope
@@ -20,7 +21,8 @@ and how a whole-program phase and a type-checker-backed relation would be added 
 | How a pass before the per-file phase and a type-checker-backed relation would be added | Building any semantic analysis now |
 | Known limits of the contracts for semantic work | Gate figures for a future phase (an owner decision when someone wants it) |
 
-Line references are to the crate's own folder (`api.txt:N`, `summary.md` promise N, `sheet.md:N`) unless a crate is named.
+Line references are to the crate's own folder (`api.txt:N`, `summary.md` promise N, `sheet.md:N`) unless a crate is
+named.
 
 ## 3. Definitions
 
@@ -88,7 +90,8 @@ pub fn ryo_execute::CrossFileSink::notes(&mut self, ryo_relations::FileId, ryo_l
 
 ### 6.1 Assessment
 
-Result: 22 crates, 110 checks, 107 PASS, 3 FAIL. All three were fixed by a wording change on a summary page; no signature
+Result: 22 crates, 110 checks, 107 PASS, 3 FAIL. All three were fixed by a wording change on a summary page; no
+signature
 and no mechanism changed, and no owner question was needed.
 
 | Crate | M1 new relations | M2 not parser-only | M3 repository-wide | M4 phase before | M5 nothing dropped |
@@ -122,7 +125,8 @@ What runs today (moved from build 139):
 
 0. **`project_population`**, once per project before the first file: the languages' project readers read the manifests
    and the layout (`LanguagePort::project`, `ProjectToRead`) into project-scope relations. Execute lends each file its
-   slice (`ProjectTables::file_tables`) when `ProjectPopulation::per_file` answers `PerFile` (plan: `RuleSlice::Sliced`).
+   slice (`ProjectTables::file_tables`) when `ProjectPopulation::per_file` answers `PerFile` (plan:
+   `RuleSlice::Sliced`).
 1. **`scan`**, once per file: one walk; relations filled on demand; the file's notes sent to `CrossFileSink::notes`.
 2. **`cross_file`**, after the last file: the project readers see every file's notes together (`ProjectToRead.notes`)
    and write relations such as `source_dependency`; the `ProjectOnly` and `Split` rules run.
@@ -153,7 +157,8 @@ file's notes after them.
 | Project scope, in the project reader | A new relation (for example `call_target`, scope Project, notes Needed) is one item in relations and one `NotYetRead` line per language, filled by `ProjectUseCase::project` from every file's notes through `dyn RowWriter`. For a `Repository::Disk` request the checker may read below the root itself and lists what it read in `Resolved.consulted` (corpus promise 1). Rules read it per file when it is sliced, else in `cross_file`. |
 | From the host | Tastemaker runs any checker and passes rows as a `HostRelation` (lint api.txt:73). |
 
-In every route the walk, fill, screen, operators, store, symbols and table contracts, the catalog's shape, the cache (the
+In every route the walk, fill, screen, operators, store, symbols and table contracts, the catalog's shape, the cache
+(the
 scope-wide record holds a scope's dependencies) and the edges stay unchanged.
 
 ```gherkin

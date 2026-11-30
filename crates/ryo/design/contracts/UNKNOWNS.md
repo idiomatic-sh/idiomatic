@@ -101,6 +101,14 @@ A row settled in part ("FACT + MEASURE") counts once under FACT and once under M
 | S6 Costs only the built code shows | landing gate of each crate | open | Plan size per rule (`Cut.steps`, estimated 2.5 MB for 413 rules), the load's plan at start-up, parse share, two-probe symbol lookups, one witness program per language, one shared `Screens`, decoding answers in the worker, a validate call, corpus stats and project lookups, spawn cost per shard, `Rows::write` per file, interning into a worker's layer, cross-request repeats | No bar-table cell worse than build 139; start-up within its bar; each item a named line of the landing's per-crate report | Taken at each crate's landing (benchmarks decision 9) |
 | S7 Injection timing | integration lane | open | Form A against form C over 10 million cell reads (`di-prototype/crates/edge/src/bin/bench.rs`) | Confirms the table spike's `dyn` read cost (+0.28% fastapi, +0.67% dagster); the injection rule does not wait on it | Pending; the prototype's tests pass (5 of 5, `cargo check -D warnings` clean) |
 
+Inputs and tools of the open spikes:
+
+| Spike | Inputs | Tools |
+|---|---|---|
+| S1 | Branch `claude/spike-table-port` (`d98af47df8` variant C; `98fd2fdee9` with counters), worktree `/workspaces/ryo-spike-table`; build 139's kept images (`gate-paths.conf` `REFERENCE_IMAGES`, `REFERENCE_REVISION` `2a207464c`), control `CONTROL_IMAGES` `5e10c3cbd`; fastapi and dagster | `gate-paths.conf` (`PRICE_CPUS=4-9`, `PRICE_PASSES=3`), `one-engine/scripts/price-line-run.py` and `price.py` pairs, `price-root-split.py` per crate |
+| S6 | The built crates at each landing | `window-nine.sh`, `price-line-run.py`, `price-root-split.py` |
+| S7 | `di-prototype/` in an integration tree (the shell guard refuses `cargo run` for a builder) | `cargo run` in an integration lane |
+
 Settled by S2: U-operators-07, U-operators-08, U-operators-m02, U-operators-m03, U-operators-m05. Settled by S3: U-K04,
 U-project-01, U-screen-08, U-operators-09, U-plan-09, U-programs-08, U-relations-07, U-ryoql-07, U-symbols-05, U-cli-02,
 U-sdk-04, U-lint-10, U-validate-04, U-languages-09, U-corpus-07, U-language-05, U-language-10, U-language-12,

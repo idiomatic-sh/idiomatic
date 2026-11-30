@@ -16,7 +16,7 @@ Types borrowed from other sheets: `table` (`Shape`, `ColumnNumber`), `symbols` (
 (`Relation`, `RelationName`, `HostedRelation`), `operators` (`Prepare`, `PreparedProgram`, `RuleOrdinal`, `PlanNodeId`,
 `Demand`, `PlanConstant`, `OperatorFault`), `ryoql` (`Parse`, `QueryModuleCatalog`, `RuleText`, `ObservationName`).
 From `plan`: `Lower`, `RuleCut`, and `RuleId`, `RuleRole`, `ContextObservation`, `PlanError`. Lines naming
-`ryo_table` types are UNPROVEN: the table spike failed (COMMON item 2). One language's kind vocabulary is
+`ryo_table` types are UNPROVEN: the table spike failed. One language's kind vocabulary is
 `ryo_relations::KindVocabulary`, beside `KindVocabularies` (plan sheet 5d: plan, above relations, cannot define the
 element of a relations type; review B1 listed it under plan).
 
@@ -182,13 +182,13 @@ let program = self.batch.prepared_rule(query.clone(), &parameters);  @2a207464c:
 
 ## 4. What changed between them
 - **Removed:** main's `CompileRulesUseCase`, `PrepareUseCase`, `QueryLanguagePort` and the whole prepared program, at
-  `861c7de10e` (26 Nov: "the old executor goes: the execution use case, prepare, file_dag, ...") and `fd6122c42a`
-  (27 Nov: "... the compile use case, compile_rules, rule_compilation and the query-language port are deleted").
+  `861c7de10e` ("the old executor goes: the execution use case, prepare, file_dag, ...") and `fd6122c42a`
+  ("... the compile use case, compile_rules, rule_compilation and the query-language port are deleted").
   The 13 tests and 4 scenarios went with them. Build 133's `LoadUseCase` went with the engine crate at `04f8f4ec1b`
-  (27 Nov: "the engine crate, plan_codec and the vec lower/stage tool are deleted").
-- **Added on the tip:** the executor's own preparation, in steps: `24665d03e4` (23 Nov, "Bind executor steps directly
-  from the shared typed plan": perf row 25), `28017029a9` (25 Nov, "Lower the queries of a request that share a module
-  catalog together, once, and give each its step subset": row 8), `786a8a6ca2` (26 Nov, "the admission comes from the
+  ("the engine crate, plan_codec and the vec lower/stage tool are deleted").
+- **Added on the tip:** the executor's own preparation, in steps: `24665d03e4` ("Bind executor steps directly
+  from the shared typed plan": perf row 25), `28017029a9` ("Lower the queries of a request that share a module
+  catalog together, once, and give each its step subset": row 8), `786a8a6ca2` ("the admission comes from the
   executor's own lowering: typed refusals, one compile per query"), `04f8f4ec1b` (the lowering moved into
   query_language: row 1).
 - **Changed in kind:** main froze ONE program per request and shared it with every file (`Arc<PreparedProgram>`,
@@ -516,7 +516,7 @@ pub enum BindLanguage<'a> { Claimed(&'a LinkedLanguage), Unclaimed }
 impl Programs {                       // load/programs/value.rs: made at load, read by every worker, Clone shares
     pub fn cut(&self, rule: RuleOrdinal) -> &RuleCut;        // plan's, at load (the tip's admission)
     pub fn emit(&self, rule: RuleOrdinal) -> &PlanEmit;      // the rule's own plan's emit (the tip's per-query `emits`)
-    pub fn symbols(&self) -> &FrozenDictionary;              // MOVE M12: the words each worker's dictionary is seeded with
+    pub fn symbols(&self) -> &FrozenDictionary;              // M12: the words each worker's dictionary is seeded with
 }
 impl BoundPrograms {                  // bind/bound_programs/value.rs: one worker, one language
     pub fn plan(&self) -> &PreparedProgram;                  // the merged reader plan, prepared over the worker's words
@@ -607,7 +607,7 @@ caller's `ryo_programs::<Item>` path.
 | the binding's refusals: a project-scope relation and a declared relation no language declares refuse only their rule, with today's sentences ("{name} needs closed project facts", "no reader declares file relation {name}"); one worker's bound plan shares the equal steps of every rule it binds, across catalogs (the tip's `SharedSteps` merge) | none | **MISSING**: `bind/service_test.rs` (tests.tsv) |
 
 ## 7. Perf gains it carries
-From `perf-gains.tsv` (57 rows since the perf-gains review, ; read at 54, sources checked by agent H), every row whose crate column names programs:
+From `perf-gains.tsv`, every row whose crate column names programs:
 | Row | Gain (measured) | State | What in the draft keeps it |
 |---|---|---|---|
 | 1 | whole pack lowered in one call; partition indexes closed readers once (start-up 341.3 -> 317.9 ms) | live | `load` takes every pack of the call and calls plan's `lower` once; the cut is computed once inside it and read through `cut(rule)`, never per source or per file |
@@ -679,6 +679,10 @@ CROSSED: per request (load); per worker and language (bind)
    ten-worker cost (1.637 s against 0.351 s) and the reason the prepared set cannot be shared. What we get: `reads(rule,
    language)` made once; a worker binds nothing. **Recommend: at load, with the linked languages in the request.**
    Accepted (owner: accept all picks for now): reads are worked out per language at load, with the linked languages in the request.
+   Settled (mechanisms.md M8; owner: "take what we already learned and just put it into a sensible architecture"): reads and bindings are
+   worked out per worker at execute's `open`, as build 139's visit does (`check_session.rs:951-991`); this crate owns the
+   binding code (`bind`, the reader plan merge) and `Programs` holds the request's lowered programs. Binding once at load
+   (row 13's parked prototype: 1.637 against 0.351 s) is a later perf iteration; the pick above no longer holds.
 
 3. **One merged plan for the load, or a plan per rule.** Example: `lower.rs:194-203` splits the one lowered plan into
    renumbered per-query plans; `shared.rs:42-54` merges them back per visit. Why: split-then-merge costs start-up and
@@ -687,12 +691,18 @@ CROSSED: per request (load); per worker and language (bind)
    rule (plan sheet: `Cut` is per planned rule, its `steps` index the one plan). **Recommend: one merged plan.** The
    review (B4) settles the plan's side the same way: plan offers no per-rule subset and keeps `SharedSteps` private.
    Accepted (owner: accept all picks for now): one merged plan for the load.
+   Settled (mechanisms.md M9; owner: "take what we already learned and just put it into a sensible architecture"): plans split per query
+   at load (`lower.rs:194-203`) and merged per worker at `open` (`shared.rs:42-54`), as build 139 does; one merged plan is a
+   later perf iteration; the pick above no longer holds.
 
 4. **Observations name producers of the same load, without text.** Example: `lower.rs:101` pushes each producer's text
    into the observing rule's own pack, so RUF100 re-parses and re-lowers 410 rules (64 ms of Python start-up). The SDK
    already refuses a producer outside the request (`sdk_request.rs:25-27`). What we get: one parse and one lowering per
    text. **Recommend: yes.**
    Accepted (owner: accept all picks for now): an observing rule names the rules it observes by rule id, without their text, so each is parsed once.
+   Settled (mechanisms.md M11; owner: "take what we already learned and just put it into a sensible architecture"): an observing rule
+   carries its producers' text, parsed again, as build 139 does (`lower.rs:101`); naming them by id is a later perf
+   iteration (64 ms of start-up); the pick above no longer holds.
 
 5. **Who owns `LinkedLanguage`.** Example: the tip asks the reader per visit (`declarations`, `expands`, `available`,
    `numbered_projections`, `kinds`, `check_session.rs:620-652`); B133 took one `KindVocabulary`
@@ -706,6 +716,9 @@ CROSSED: per request (load); per worker and language (bind)
    the language sheet adds; outbound imports domain, so the direction holds). The other way, the connection stays
    the only description and load asks it per rule, is the per-visit asking this sheet removes (decision 2).**
    Accepted (owner: accept all picks for now): programs owns a language's load facts as data (`LinkedLanguage`, `Supply`); the language crate answers them once, when linked.
+   Settled (mechanisms.md M10; owner: "take what we already learned and just put it into a sensible architecture"): the language's load
+   facts are asked at execute's `open`, once per worker, with the binding (M8), as the visit asks them today;
+   `LinkedLanguage` stays the value that carries the answer; at load only its kinds and declarations are read.
 
 6. ** Host declarations when one call's requests differ.** Example: the tip keys `Admission` by host schema
    (`batch.rs:265-273`); lint makes one `LoadRequest` from every request of a call (lint sheet step 3), but
@@ -721,6 +734,9 @@ CROSSED: per request (load); per worker and language (bind)
    `lower` takes every pack of the load and returns one plan; fragment names are scoped by pack inside plan. The
    other way, one `Programs` per catalog, multiplies screens, buffers and ordinals per call.**
    Accepted (owner: accept all picks for now): one plan across module catalogs: plan lowers every pack of the load into one.
+   Settled (mechanisms.md M9; owner: "take what we already learned and just put it into a sensible architecture"): lowered per module
+   catalog, as build 139 does (`Schedule::prepare_many`); equal steps across catalogs as one node is a later perf
+   iteration; the pick above no longer holds.
 
 8. **Main's execution seam words and `PublicationUseCase` (UNKNOWNS.md U-OWN-03).** Example: main's seam re-exported
    `RuleIntentError`, `FileRuleIntent`, `RuleDemand` and rule spellings (@f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/execution/interface.rs)
@@ -750,7 +766,7 @@ CROSSED: per request (load); per worker and language (bind)
   visit, so a worker binds only the languages whose files it gets; execute's `open` must call `bind` the same way, once per
   worker for each language among its files (and once for unclaimed files when it has any), which execute's sheet states.
 - Quotes: all 99 `@rev:path:line` quotes in this sheet were re-checked by script against `git show "REV:PATH"`
-  (exact line text after trimming): 99 match, 0 differ ( 5 added by the adversarial review, checked by check-quotes.py). The first pass found 8 that failed: 7 inline quotes wrapped
+  (exact line text after trimming): 99 match, 0 differ (checked by check-quotes.py). The first pass found 8 that failed: 7 inline quotes wrapped
   over two lines (now one line each, in blocks) and 1 wrong path (`RefusedRule` is in B133's `domain/lowering/types.rs`,
   not `load/types.rs`, as the discovery notes had it); all fixed before the final pass. Inline `path:line` references
   in prose (no `@`) point at lines quoted in a block or were checked by hand one at a time (`check_session.rs:43, 662-663, 914, 991`,

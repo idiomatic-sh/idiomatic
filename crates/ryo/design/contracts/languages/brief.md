@@ -358,7 +358,7 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
          provider benches: the bench at N and 4N no worse than build 139's).
    MAY IMPORT: language (ryo_language) only; the kit is `ryo_language::Instruments`, and `RecordingInstruments`,
       `CountingAllocator` are its re-exports
-   DONE WHEN: (INTEGRATOR, bead .26, once benchmarks (.25) has joined; repeated in item 9)
+   DONE WHEN: (INTEGRATOR, bead .26, once benchmarks (.25) has joined; repeated in section 5)
       for L in css go html json markdown python rust toml typescript; do cargo bench -p idiomatic-sh-ryo-$L --bench
          provider -- --sample-count 3 || echo "FAIL $L"; done   prints the three growth measures for each bench and no
          FAIL line
@@ -460,10 +460,10 @@ Lines marked n/a: profiling.md section 3 gives `n` for the nine (L9).
 | D4 | no file over the length rule, no catch-all names | R2 splits the six files over 400 lines | Integrator (`tm check`) |
 | D5 | imports only what directions allow | `python3 $C/checks/check-graph.py`; IMPORTS `language` = MAY IMPORT | Builder |
 | E1 | no open tm-violations row | V89, V90, V91, V92 FIXED | Builder |
-| E2 | crate and spec entries exist at the new path | item 7 entries; `tm check` | Integrator |
+| E2 | crate and spec entries exist at the new path | section 3 item 8 entries; `tm check` | Integrator |
 | E3 | rules hard-coding old paths have new versions | `no-language-names`, the language spec 0.5.0, `language-depends-on-ryo-only` 0.3.0 | Builder |
 | E4 | new rules relied on are drafted | tm-entries.md languages block and section 10 | Builder |
-| F1 | every live gain names a listing item | item 6 table (rows 3, 4, 5, 12, 24, 31, 33, 39, 44, 45) | Builder |
+| F1 | every live gain names a listing item | section 3 item 7 table (rows 3, 4, 5, 12, 24, 31, 33, 39, 44, 45) | Builder |
 | F2 | hot data stays in the store | columns cross whole | Builder |
 | F3 | allocation tests where hot data is touched | allocation, steady fill, per-column crossing in all nine | Integrator |
 | F4 | PERF names cells, bar rule, G1, improvements | Success tables ("none of their own") | Builder |
@@ -473,8 +473,8 @@ Lines marked n/a: profiling.md section 3 gives `n` for the nine (L9).
 | H2 | each lever changeable inside one crate | row 3's fix, rows 31, 33, 44's python halves, row 45 | Builder |
 | I1 | no open choice; DONE WHEN lines are commands | `python3 $C/checks/check-workorders.py $C` prints nothing for languages | Builder |
 | I2 | moves.tsv covers every file | `python3 $C/checks/coverage.py` 0 failures (all 10,761 tip files) | Builder |
-| I3 | tests.tsv carries every old test or says why | item 5 | Builder |
-| I4 | DONE WHEN commands run as written, results stated | item 9; `$C`, `$E`, `$TREE`, `$IMAGES`, `$TAG` defined at the top | Builder |
+| I3 | tests.tsv carries every old test or says why | section 3 item 5 | Builder |
+| I4 | DONE WHEN commands run as written, results stated | section 5; `$C`, `$E`, `$TREE`, `$IMAGES`, `$TAG` defined at the top | Builder |
 | I5 | contracts compile together | stub workspace `cargo check` 0 errors 0 warnings | Builder |
 | J1 | quoted signatures match the code | `python3 $C/checks/check-quotes.py` | Builder |
 | J2 | no trait without a fate | `python3 $C/checks/check-ledger.py` | Builder |
@@ -484,7 +484,7 @@ Lines marked n/a: profiling.md section 3 gives `n` for the nine (L9).
 | K3 | composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace with `-D warnings` | Builder |
 | L1 | no language concept outside languages/ | `python3 $C/checks/leaks.py` 0 leaks (a language crate may name its language) | Builder |
 | L2 | no linter or benchmark rule concept | leaks.py; `indent-region`, `mention` moved whole into python and rust | Builder |
-| L3 | engine names no hard-coded relation or word | the LEAK grep of item 9 | Integrator |
+| L3 | engine names no hard-coded relation or word | the LEAK grep of section 5 | Integrator |
 | L4 | benchmark packs only under `languages/*/benchmarks/` | leaks.py, check-graph.py | Builder |
 | M1 | a semantic family can be added without changing the contract | a new fact is a catalog relation and a fill item | Builder |
 | M2 | no relation assumed filled by the parser | fills may use any library (typescript's `oxc_semantic`) | Builder |
@@ -502,7 +502,7 @@ Lines marked n/a: profiling.md section 3 gives `n` for the nine (L9).
 | N9 | latency P9 | outputs: p50/p90/p99/max | Integrator |
 | N10 | thread utilisation P11 | n/a: runs no workers of its own | - |
 | N11 | start-up by crate P12 | outputs `P12-startup-ir` (zero-file run profile) | Integrator |
-| N12 | instructions P13, G1, `PRICE_BY_CRATE=1` command | the price-root-split.py loop of item 9 | Integrator |
+| N12 | instructions P13, G1, `PRICE_BY_CRATE=1` command | the price-root-split.py loop of section 5 | Integrator |
 | N13 | inclusive instructions P14 | outputs `P14-inclusive` | Integrator |
 | N14 | cache misses P15 | outputs `P15-cache-misses` | Integrator |
 | N15 | branch misses P16 | outputs `P16-branch-misses` | Integrator |
@@ -543,8 +543,8 @@ Lines marked n/a: profiling.md section 3 gives `n` for the nine (L9).
 | N50 | typed points | no point type of its own; the `LanguagePoint` variants it enters named on the POINTS line | Builder |
 | N51 | no point in a per-element loop | NOT MEASURED AT A POINT lines | Builder |
 | N52 | every part worth swapping is injected | SWAPPABLE PARTS lines | Builder |
-| N53 | no engine crate names a real tool or times itself | no ryo_profile in any Cargo.toml; the `cargo tree` loop of item 9 | Integrator |
-| N54 | zero cost off: product and gate pass `InstrumentsOff` | the `nm` loop (G4, G5) of item 9 | Integrator |
+| N53 | no engine crate names a real tool or times itself | no ryo_profile in any Cargo.toml; the `cargo tree` loop of section 5 | Integrator |
+| N54 | zero cost off: product and gate pass `InstrumentsOff` | the `nm` loop (G4, G5) of section 5 | Integrator |
 | N55 | per-step points have landing-gate lines | LANDING GATE lines, each per-file point | Builder |
 | N56 | PROFILE item complete | `python3 $C/checks/profiling.py static languages` prints nothing | Builder |
 | N57 | IMPORTS names measure (a language: `language`) | sheet IMPORTS `language` = MAY IMPORT | Builder |
@@ -587,7 +587,7 @@ Lines marked n/a: profiling.md section 3 gives `n` for the nine (L9).
          exits 0 (step 1: findings identical to build 139, Ruff 412/413 and 411/413 on dagster, Oxlint 2,644/2,687,
          Clippy 1,015/1,015, Tastemaker 294/294)
       (cd crates/ryo && ../../target/release/tm check)   exits 0 with no finding under crates/languages/ (the entries of
-         item 7)
+         section 3 item 8)
       for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3
          $E/build/one-engine/scripts/price-root-split.py $TAG || echo "BREACH $p"; done   prints no BREACH line and
          every CRATE ryo_<language> line of at least 1% within +0.2% of build 139 (G1)

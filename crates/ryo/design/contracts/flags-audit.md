@@ -9,8 +9,10 @@
 ## 1. Purpose
 
 Behaviour is chosen by what is injected through `new`, never by a flag. Owner: "feature flags should be different
-adapters passed in", and "i dont want flags. i want different adapters". With that come the standing rules: one execution
-path and no fast path, no special cases for benchmarked rules, no exemptions. This page lists every flag and special case
+adapters passed in", and "i dont want flags. i want different adapters". With that come the standing rules: one
+execution
+path and no fast path, no special cases for benchmarked rules, no exemptions. This page lists every flag and special
+case
 found across the interfaces and contracts (F1 to F17), the design that replaces each, the test-only `fixtures` pattern
 that stays, and the values that look like switches but are data.
 
@@ -173,7 +175,8 @@ Every adapter above is called on every run in every build (one execution path); 
 
 ### 9.2 The design per finding
 
-**F1** (lint, SDK, images). At build 139: lint's Cargo row declares `bench-hooks`; `pub fn print_measurement()` exists only
+**F1** (lint, SDK, images). At build 139: lint's Cargo row declares `bench-hooks`; `pub fn print_measurement()` exists
+only
 under it; build 139's `session/measure.rs` (a `static MEASURED: Mutex<Measurement>`, `measure.rs:25`) moves to
 `lint/service.rs` "under bench-hooks" (lint moves.tsv:17); build 139 also changes the call path under the cfg
 (`session/entry.rs:104, :312-363, :376-411, :619-624`). The SDK forwards the feature and re-exports the function.
@@ -184,7 +187,8 @@ Design:
   `RoundTally` (lint `types.rs`) holds every CHECK_SESSION key lint already computes (calls, requests, failed_calls,
   programs, bindings, sources, reads, parses, distinct_pairs, skipped, evaluated, productive, empty, refused, the
   phase seconds from the summed `ScanCounters.clocks`, admission, bound_proofs, literal_positions, certified_pairs,
-  requirement_programs, requirement_bindings, visit_projects, the UNANSWERED reasons, reused_binding_entries, round sizes).
+  requirement_programs, requirement_bindings, visit_projects, the UNANSWERED reasons, reused_binding_entries, round
+  sizes).
 - Adapters (lint `outbound/session_report/adapters/`): `SessionReportOffAdapter` (factory `off()`, every method empty;
   the product, `query::run`, Tastemaker) and `CheckSessionLineAdapter` (factory `check_session_line()`; sums rounds
   and writes build 139's `UNANSWERED`, `ADMISSION_EPOCH`, `TM_ROUND_COUNTS`, `CHECK_SESSION live` lines, same keys and
@@ -193,7 +197,8 @@ Design:
   test `print_measurement_prints_every_check_session_key` reads.
 - `LintPorts` gains `session_report: Arc<dyn SessionReportPort>`; the SDK's `Linter::new` takes it as an argument (with
   F5's cache adapter) and re-exports both factories as `ryo::linter::report::{off, check_session_line}`.
-- Removed from: lint moves.tsv:3 "feature `bench-hooks` (print_measurement) and"; moves.tsv:4 "`pub fn print_measurement`
+- Removed from: lint moves.tsv:3 "feature `bench-hooks` (print_measurement) and"; moves.tsv:4 "`pub fn
+  print_measurement`
   under bench-hooks"; moves.tsv:17 "under bench-hooks" (destination becomes
   `src/outbound/session_report/adapters/check_session_line/adapter.rs`, no static); lint api.txt:227 (replace by the
   port, the two factories and `RoundTally`); lint sheet.md:415, :487 the `bench-hooks` clauses; SDK api.txt:123,
@@ -208,14 +213,16 @@ Design:
   injected `Instruments`); F1 moves only the reporting, not the clock source.
 
 **F2** (screen, execute). `ScreenUseCase::screen<F>(&self, &Screens, ScreenPass, &[RuleOrdinal], &F, &mut
-ScreenScratch, &mut [Verdict])` takes `ScreenPass { Checks, Contents }` and dispatches to the injected `Clauses::contents`
+ScreenScratch, &mut [Verdict])` takes `ScreenPass { Checks, Contents }` and dispatches to the injected
+`Clauses::contents`
 or `WitnessRun::checks`. Design: screen api.txt:50 becomes two lines, `ScreenUseCase::contents<F>(&self, &Screens,
 &[RuleOrdinal], &F, &mut ScreenScratch, &mut [Verdict])` and `ScreenUseCase::checks<F>(..)` (same arguments); delete
 api.txt:67-69 (`ScreenPass`); sheet.md:307, :535 and :595 name the two methods; execute sheet.md:1008 calls `contents`
 before the fill and `checks` after it. No adapter is needed: both always run, so they are two methods (decision 1).
 
 **F3** (lint, benchmark harness). Lint emits `tracing::event!(name: "run", target: "ryo::node_counters", ..)` in every
-build for one reader, the benchmark harness (`@139:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/writer.rs:24`,
+build for one reader, the benchmark harness
+(`@139:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/writer.rs:24`,
 `application/profile_evidence.rs:325`). Design: `RoundTally` (F1) carries `step_runs` and `nodes_made`; a third adapter
 of `SessionReportPort`, `NodeCountersEventAdapter` (factory `node_counters_event()`), emits the same event (target,
 name, fields) from `round`; tools/benchmark's local engine adapter composes it (benchmarks moves row for
@@ -232,10 +239,13 @@ whole). Lint calls both unconditionally. Delete cache api.txt:67 (`keeps`) and :
 sheet.md:283-288 and :416; lint sheet.md:277 and :596 say "the injected kept-run adapter". `ryo_cache::factory::discard`
 stays (a designed contract, the null `CachePort` its own tests use).
 
-**F5** (SDK). At build 139: `Linter::new(Languages, WorkerPool, Cache)` with `#[non_exhaustive] enum Cache { None, At(PathBuf) }`;
-`new` maps the variant to an adapter. Design: `Linter::new<C: ryo_lint::KeptRunPort + 'static>(Languages, WorkerPool, C)`
+**F5** (SDK). At build 139: `Linter::new(Languages, WorkerPool, Cache)` with `#[non_exhaustive] enum Cache { None,
+At(PathBuf) }`;
+`new` maps the variant to an adapter. Design: `Linter::new<C: ryo_lint::KeptRunPort + 'static>(Languages, WorkerPool,
+C)`
 takes F4's adapter (section 5.1); `ryo::linter::cache::off()` is F4's `off()` and `ryo::linter::cache::at(PathBuf)` is
-F4's `cached(ryo_cache::factory::file(CacheLocation { directory, build }, ..))`, the build identity taken there once. The
+F4's `cached(ryo_cache::factory::file(CacheLocation { directory, build }, ..))`, the build identity taken there once.
+The
 session-report adapter (F1) and the instruments go to `Linter::instrumented`. `query::run` uses `cache::off()`; the cli
 `sdk::cache::at(root.join(..))` (cli moves.tsv:158); the lint images map `--retain-findings` to
 `cache::at(root.join(".ryo_cache"))`, else `cache::off()` (benchmarks moves row for `lint_image/main.rs`). The SDK sheet
@@ -243,11 +253,14 @@ session-report adapter (F1) and the instruments go to `Linter::instrumented`. `q
 
 **F6** (cross_file, lint). `CrossFileRun.budget: &dyn Fn(RuleOrdinal) -> BudgetCheck` is behaviour handed in as request
 data; the lint path and the rows path differ only by the closure they pass. Design: new
-`ryo_cross_file::domain::budget::interface::RuleBudget: Send + Sync` with `fn check(&self, ryo_operators::RuleOrdinal) -> ryo_cross_file::BudgetCheck`;
-`CrossFileEnv::Budget: RuleBudget` (project api.txt:107 block); `CrossFileUseCaseImpl::new(.., E::Budget, ..)` (api.txt:103);
+`ryo_cross_file::domain::budget::interface::RuleBudget: Send + Sync` with `fn check(&self, ryo_operators::RuleOrdinal)
+-> ryo_cross_file::BudgetCheck`;
+`CrossFileEnv::Budget: RuleBudget` (project api.txt:107 block); `CrossFileUseCaseImpl::new(.., E::Budget, ..)`
+(api.txt:103);
 delete the `budget` field from api.txt:65. Adapters: `UnboundedBudget` (cross_file `domain/budget/service.rs`, always
 `Fits`; the lint edge composition) and `ResidentMemoryBudget<M: ryo_lint::MemoryPort>` (lint `outbound/budget/`, main's
-`within(memory.resident_bytes()?, ..)` from `@f4ae3bd802:crates/ryo/crates/core/src/application/cross_file/ordinary/service.rs:34`;
+`within(memory.resident_bytes()?, ..)` from
+`@f4ae3bd802:crates/ryo/crates/core/src/application/cross_file/ordinary/service.rs:34`;
 the rows edge composition). project moves.tsv:24 and sheet.md:802-807 name the trait.
 
 **F7** (lint). sheet.md:596: "if one is, the memo comes back inside lint (private)". Build 139's memo applies only when
@@ -256,31 +269,39 @@ shape. Change the sentence to: "if one is, the memo comes back as an injected `C
 `RecentCallsAdapter`), applied to every request whatever its corpus or cache".
 
 **F8** (cli). `static QUIET: AtomicBool` (`@139:crates/ryo/cli/src/output/progress.rs:16`) is set by `output.rs:256` and
-read by `progress.rs:29` and `dry_run.rs:31`; the draft keeps `layer<S>()` with no argument (cli moves.tsv:39, api.txt:213),
+read by `progress.rs:29` and `dry_run.rs:31`; the draft keeps `layer<S>()` with no argument (cli moves.tsv:39,
+api.txt:213),
 so the global survives. Design: moves.tsv:39 adds "the `QUIET` static goes"; api.txt:213 becomes
 `layer<S>(ryo_cli::output::Format) -> ProgressLine<impl Layer<S>>` (`Silent` for `Format::Quiet` or a non-terminal
 stderr); api.txt:206 becomes `planned(ryo_cli::output::Format, &dyn Display)`; moves.tsv:34 adds "no store into
 `progress::QUIET`".
 
 **F9** (cli). `Format { Json, Markdown, Quiet, Terminal }` is matched at five sites. Design: private trait
-`ryo_cli::output::render::interface::Render` (`fn answer(&self, &dyn Display) -> io::Result<()>`, `fn schema(&self) -> SchemaForm`,
+`ryo_cli::output::render::interface::Render` (`fn answer(&self, &dyn Display) -> io::Result<()>`, `fn schema(&self) ->
+SchemaForm`,
 `fn progress(&self) -> ProgressLine<..>`) with `TerminalRender` (pager and styles), `JsonRender`, `MarkdownRender`,
 `QuietRender`; the global flags pick one in `resources.rs`'s composition and every command takes `&dyn Render`.
-api.txt:185-189 list the four renders in place of `Format`'s variants; moves.tsv:34 says so. (F8 then takes `&dyn Render`.)
+api.txt:185-189 list the four renders in place of `Format`'s variants; moves.tsv:34 says so. (F8 then takes `&dyn
+Render`.)
 
 **F10** (cli).
 
-- The `ryo` binary has no `--timings`: no `Timings`, `TimingsArgs`, `TimingsTree`, `TimingsView` or its four adapters, no
-  `EventName`, no `src/timings.rs` or `src/timings/phases.rs`, no `Instant::now()` in `resources.rs`, no `tracing-chrome`
+- The `ryo` binary has no `--timings`: no `Timings`, `TimingsArgs`, `TimingsTree`, `TimingsView` or its four adapters,
+  no
+  `EventName`, no `src/timings.rs` or `src/timings/phases.rs`, no `Instant::now()` in `resources.rs`, no
+  `tracing-chrome`
   dependency, and their 14 tests (cli tests.tsv, dropped). It passes `InstrumentsOff` and prints no timings. What build
   139's `Timings::Off` branch also did, installing the progress line's subscriber (`timings.rs:92-99`), moves to the
   private `output::progress::install(&dyn Render)` (cli api.txt; moves.tsv), which reads no clock.
 - Timing a run is the `ryo-profile` binary: its `entry.rs` passes the adapter, chosen once at its edge
-  (`ryo_profile::outbound::instruments::factory::on()`, or the one adapter `--tool <name>` names, e.g. `--tool clock`), to
+  (`ryo_profile::outbound::instruments::factory::on()`, or the one adapter `--tool <name>` names, e.g. `--tool clock`),
+  to
   `resources::run`, and its output view prints that adapter's `lines()` after the run. It reads no clock of its own.
-- What each build 139 view becomes: `tree` (wall per crate, hex and port method, self time) is `ryo-profile --tool clock`
+- What each build 139 view becomes: `tree` (wall per crate, hex and port method, self time) is `ryo-profile --tool
+  clock`
   (thread CPU, wall and self time per point); `chrome` is `ryo-profile --tool trace` (one `tracing` span per point, in
-  `ryo_profile`); `phases` is `ryo-profile --tool run_counters` (build 139's printed run clocks). No view behaviour is kept
+  `ryo_profile`); `phases` is `ryo-profile --tool run_counters` (build 139's printed run clocks). No view behaviour is
+  kept
   in the command line; `ryo-profile`'s output prints the adapter's lines as they are, so nothing of the tree's printer
   (`TimingsTree::print`, its overlap arithmetic over its own `Instant` reads) is carried.
 - `no-local-timing` (tm-entries.md 10b) includes `crates/edges/idiomatic-sh-ryo/src/**/*.rs` again; only
@@ -288,8 +309,10 @@ api.txt:185-189 list the four renders in place of `Format`'s variants; moves.tsv
 
 **F11** (language kit). `routes_frozen` is carried "as the tip has it" (api.txt:832): it reads `RYO_ROUTES_RECORD` to
 switch from verifying to rewriting the frozen files, and `RYO_ROUTES_CORPUS`/`RYO_ROUTES_CORPUS_NAME` to add a corpus.
-Design: api.txt:832 stays verify-only; add `pub fn ryo_language::contract::record_routes(&LanguageConnection, ManifestDir, &LanguageName, ryo_language::contract::RecordReason)`
-and `pub fn ryo_language::contract::routes_corpus_frozen(&LanguageConnection, ManifestDir, &LanguageName, ryo_language::contract::CorpusRoots, ryo_language::contract::CorpusName)`;
+Design: api.txt:832 stays verify-only; add `pub fn ryo_language::contract::record_routes(&LanguageConnection,
+ManifestDir, &LanguageName, ryo_language::contract::RecordReason)`
+and `pub fn ryo_language::contract::routes_corpus_frozen(&LanguageConnection, ManifestDir, &LanguageName,
+ryo_language::contract::CorpusRoots, ryo_language::contract::CorpusName)`;
 moves.tsv:94 says no environment read. The recorder (`routes-rerecord.sh`) calls a new tools-workspace binary
 `tools/routes_record` (`routes-record <language> <reason> [<corpus roots> <name>]`) that calls `record_routes`.
 
@@ -299,22 +322,26 @@ moves.tsv:33 says "`fails: bool` becomes two fakes".
 
 **F13** (benchmark harness). `heap-profile = []` picks the system allocator (`lib.rs:11, :17`) and the cargo adapter
 passes `--features benchmark/heap-profile` (`adapter.rs:115`). A global allocator is static, so the choice is two
-binaries: `benchmark-collector` (shipping allocator) and `benchmark-collector-heap` (`src/bin/benchmark-collector-heap.rs`,
+binaries: `benchmark-collector` (shipping allocator) and `benchmark-collector-heap`
+(`src/bin/benchmark-collector-heap.rs`,
 system allocator); the cargo adapter builds the second by `--bin`. benchmarks moves.tsv:3 drops the feature, :482 the
 cfg, :573 the `--features` argument.
 
 **F14** (screen). moves.tsv:3's body still says "feature pair-diagnostics = [] (.. `VEC_PAIR_METER`, `VEC_PAIR_TRACE`,
 `VEC_PAIR_OMIT`, `VEC_PAIR_FULL`, `VEC_PAY_PREP` read inside the crate)" under a later `[changed]` that removes it;
 moves.tsv:40 does not name `pair_summary.rs:1771-1783` (`VEC_PAIR_METER`, the `PAYREGEX` print) as dropped; moves.tsv:49
-(`exact.rs` 713-1025, rewritten) does not name the three `pair-diagnostics` blocks at `exact.rs:776-784` (`VEC_PAY_PREP`,
+(`exact.rs` 713-1025, rewritten) does not name the three `pair-diagnostics` blocks at `exact.rs:776-784`
+(`VEC_PAY_PREP`,
 `PAYPROOF`), `:898-905` (`VEC_PAIR_TRACE`, `PROVEN`), `:906-921` (`VEC_EXACT_DIAG`, `PROOF`). Design: delete the stale
 clause from row 3's body; add "dropped" notes for those ranges to rows 40 and 49; brief.md:74's grep becomes
 `'pair-diagnostics|VEC_|PAYREGEX|PAYPROOF|PROVEN|thread_cpu|cpu_time|Instant::now|const PROFILE|Meter\b'`.
 
 **F15** (tm-entries). `test-only-features` (tm-entries.md:391) lists only measure, language, table, tree, relations,
 screen and scheduler, but the drafts also give `fixtures` to operators (brief.md:105), plan (:95), ryoql (:90), describe
-(:22), validate (:22), lint (:41), corpus (:57), the cli (api.txt:58-61) and the nine languages (languages/brief.md:78-79).
-Design: add `idiomatic-sh-ryo-{operators,plan,ryoql,describe,validate,lint,corpus}/fixtures`, `idiomatic-sh-ryo/fixtures`
+(:22), validate (:22), lint (:41), corpus (:57), the cli (api.txt:58-61) and the nine languages
+(languages/brief.md:78-79).
+Design: add `idiomatic-sh-ryo-{operators,plan,ryoql,describe,validate,lint,corpus}/fixtures`,
+`idiomatic-sh-ryo/fixtures`
 and `idiomatic-sh-ryo-{css,go,html,json,markdown,python,rust,toml,typescript}/fixtures` to `params.features`, and the
 same to the description.
 
@@ -354,29 +381,35 @@ tests. The pattern stays; F12, F15 and F16 adjust it.
 
 - Build 139 switches confirmed left behind: the `sw!` macro and `VEC_OLD_UNION`/`VEC_OLD_ANTIJOIN`/`VEC_OLD_SELECT`
   (operators moves.tsv:587, :642, :651, :682, :734; brief.md:111 greps them); `VEC_STEP_TIME` (operators moves.tsv:588;
-  execute moves.tsv:20; execute brief.md:84); `VEC_EMPTY_WHY` (operators moves.tsv:712); `VEC_NO_KNOWN` etc. were run-time
+  execute moves.tsv:20; execute brief.md:84); `VEC_EMPTY_WHY` (operators moves.tsv:712); `VEC_NO_KNOWN` etc. were
+  run-time
   ablation switches, the file-decided stop is now the injected `Stops` (operators api.txt:460); `RYO_X_FILLS` (language
   moves.tsv:50); `pair-diagnostics`, `VEC_PAIR_*`, `VEC_PAY_PREP` (screen moves.tsv:3, :44, :66, brief.md:74, :80; F14
   closes the remaining gaps); the whole-session replay and `TM_CHECK_SESSION=retained` (cache decision 1, cache
   sheet.md:496, :530); `RYO_PROBE_NO_SCREEN`/`RYO_PROBE_NO_WITNESSES` never reached build 139 (screen sheet.md:778).
 - `EnabledRule.syntax: SyntaxGate`, `.rows: RowKeeping` (execute api.txt:67, :86-91): each rule's own property
   (build 139's `Program.accepted_only`, `Query.every_row`), set when rules load.
-- `Rule.applicability: RuleApplicability`, `LintRequest.source_language: SourceLanguage`, `ParameterValue::Flag(FlagState)`
+- `Rule.applicability: RuleApplicability`, `LintRequest.source_language: SourceLanguage`,
+  `ParameterValue::Flag(FlagState)`
   (lint api.txt): what the rule or request says.
-- `Corpus::{Given, Disk}` (lint) and `CorpusListing::{Listed, Walked}` (corpus api.txt): the request's files; both corpus
+- `Corpus::{Given, Disk}` (lint) and `CorpusListing::{Listed, Walked}` (corpus api.txt): the request's files; both
+  corpus
   adapters (`factory::ignore`, `factory::memory`) are injected as factories (sdk sheet.md:428-430).
 - `MemoryBudget::{Bytes, Machine}` (lint): the budget value given to the `sysinfo` factory.
-- `WalkRequest.{naming, notes, fields}` (`LanguageNaming`, `NoteRequest`, `FieldRequest`; language api.txt:154): per-file
+- `WalkRequest.{naming, notes, fields}` (`LanguageNaming`, `NoteRequest`, `FieldRequest`; language api.txt:154):
+  per-file
   demand from the enabled rules and whether the request named the language.
 - Language facts answered by the language: `ProjectUse`, `FillCompleteness`, `TextCarriage`, `Coverage`, `Recognition`,
   `SourceWords` (language api.txt:156-206).
 - `ProjectPopulation::per_file -> ProjectReach`, `RequestProject`, `RequestFile` (project api.txt): computed from data.
 - `ScreenTarget::{Claimed, Unclaimed}`, `FileLanguage` (screen, execute): whether a language claims the file.
-- `Store::write` and `Store::write_retained` (store api.txt:116-117, M47): two methods for two table lifetimes, chosen at
+- `Store::write` and `Store::write_retained` (store api.txt:116-117, M47): two methods for two table lifetimes, chosen
+  at
   the seven sites build 139 uses `Table::retained`; the owner's rule is two methods for two cases.
 - `Expansions`, `TreeCoverage` (relations api.txt:52-53, :137-142): per-language data.
 - Operators' plan marks (`ExistsMark`, `ProbeMark`, `CountMark`, `Demand`, `EmptyWhen`): the planner's output; kernels
-  and stops are injected (`RunService::new(K, T, I)`, api.txt:460; `KernelsService::with(OperatorName, kernel)` swaps one).
+  and stops are injected (`RunService::new(K, T, I)`, api.txt:460; `KernelsService::with(OperatorName, kernel)` swaps
+  one).
 - The globset adapter's literal, prefix-range and scan choice (lint moves.tsv:144): decided inside one adapter by the
   patterns' shape, for every caller.
 - `ryo_python::linked_with_settings(PythonParserSettings, I)` and `PythonTargetVersion` (languages/api.txt:49-62): the

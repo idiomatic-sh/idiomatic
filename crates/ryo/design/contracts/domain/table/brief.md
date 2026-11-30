@@ -55,6 +55,9 @@ What you build: The table contract: the logical words every crate uses to read a
 | S16 | Expected improvement: no column copies | 119,471 `owned_column_into` calls and 2,007,200 copied cells on dagster go; not timed (gate-outcome.md:474) | dagster CPU cell and G3 | Integrator (gate) |
 | S17 | Per-step seams | - | n/a: no point in this crate, so no landing-gate line | - |
 
+Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 19.89, Django 8.89, pandas 10.93, tm one worker
+22.618, start-up 317.9 ms, peak 267.3 MiB on fastapi (gates.tsv:3; sheet.md section 8b).
+
 ## 3. Steps
 
 1. CREATE THE CRATE

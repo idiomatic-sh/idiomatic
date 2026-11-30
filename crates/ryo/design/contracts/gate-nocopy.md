@@ -12,7 +12,8 @@
 
 Hot data (table cells) is never copied outside the store, because the store is injected into every crate that reads it.
 Owner: "how can we promise this will actually be implemented like that". The design rule is `PATTERN.md` section 8; this
-page is its measurement gate (layer 5). It adds six lines (G1 to G6) to PLAN.md section 9's one gate, run on the new tree
+page is its measurement gate (layer 5). It adds six lines (G1 to G6) to PLAN.md section 9's one gate, run on the new
+tree
 before it lands.
 
 Status: drafted, not reviewed. The G1 and G3 scripts are written and self-checked on build 139 (gate-repair.md).
@@ -120,34 +121,46 @@ Every line is measured paired, build 139 beside the build under test, as below.
 
 ### 8.1 G1: instructions per crate
 
-1. **Traces.** `PRICE_COMPARE_TAG=<tag> python3 one-engine/scripts/price-line-run.py REV OUTDIR cg fastapi dagster hono ripgrep root`
+1. **Traces.** `PRICE_COMPARE_TAG=<tag> python3 one-engine/scripts/price-line-run.py REV OUTDIR cg fastapi dagster hono
+   ripgrep root`
    writes `one-engine/runs/price-line/<tag>/<project>/{old,entry}/trace.cg`, one worker each (`RAYON_NUM_THREADS=1`).
    Findings must equal the reference or the run stops. The base arm is `PRICE_BASE_IMAGES`, default `$REFERENCE_IMAGES`.
-   - Every bench's request and findings sit in one fixed folder (`<ryo-tm-map>/price-line-request`, the same path in every
+   - Every bench's request and findings sit in one fixed folder (`<ryo-tm-map>/price-line-request`, the same path in
+     every
      run and both arms, under a lock): path comparisons inside the image cost with the folder's name, and a random
      temporary name made two passes of build 139 differ by +0.97% in `std`.
-   - Every run is pinned to `PRICE_CPUS` (default `4-9`, 6 CPUs) and records it as `<arm>/cpus`. Build 139 sizes its plan
+   - Every run is pinned to `PRICE_CPUS` (default `4-9`, 6 CPUs) and records it as `<arm>/cpus`. Build 139 sizes its
+     plan
      work by the CPUs it may use (6 against 10 CPUs is +14% instructions). `price-root-split.py` (both modes) and
      `price-malloc-calls.py` refuse (exit 1, before comparing) a pair whose recorded sets differ or are not recorded
      (plant: `ports/gate-plants/plant-7-nocopy.sh` c).
-   - Each arm runs `PRICE_PASSES` times: pass 1 in `<arm>/`, pass n in `<arm>/pass-<n>/`, in the order A B, B A, A B (old
+   - Each arm runs `PRICE_PASSES` times: pass 1 in `<arm>/`, pass n in `<arm>/pass-<n>/`, in the order A B, B A, A B
+     (old
      first in odd passes, entry first in even ones, against an order effect; each pass records its place as
      `<pass>/order`). Steps 3, 4 and G3 compare the **median of the passes per arm**, per crate, for the total and for
-     allocator calls. An arm with another number of passes, or any pass on another CPU set, is refused (plant-7 c, d). The
+     allocator calls. An arm with another number of passes, or any pass on another CPU set, is refused (plant-7 c, d).
+     The
      rows of step 2 read pass 1. Two single passes of build 139 spread 0.109% in total, half the bar.
-2. **Split.** `MECH_PROJECT=<project> OUT_NAME=NOCOPY-SPLIT.md python3 one-engine/scripts/price-root-split.py <tag>` assigns
+2. **Split.** `MECH_PROJECT=<project> OUT_NAME=NOCOPY-SPLIT.md python3 one-engine/scripts/price-root-split.py <tag>`
+   assigns
    each function of both arms to a row; build 139's library names also match the new crates their files went to, read
    from the map of step 3 (gate-repair.md section 6 and "crate map from the work orders").
 3. **Per crate, by source file and line.**
-   1. Build the map: `build/ports/stage2/contracts/checks/crate-map-from-moves.py` reads every `moves.tsv` (`MOVES_ROOT`)
-      and writes `CRATE_MAP_FROM_MOVES`: each build-139 source file, and each line range where a work order splits a file,
+   1. Build the map: `build/ports/stage2/contracts/checks/crate-map-from-moves.py` reads every `moves.tsv`
+      (`MOVES_ROOT`)
+      and writes `CRATE_MAP_FROM_MOVES`: each build-139 source file, and each line range where a work order splits a
+      file,
       to its new crate (`(left behind)` for code the new tree does not carry), and each new crate's folder. Rerun it
       whenever a `moves.tsv` changes: the map records a digest of the work orders and the script refuses a stale one.
-   2. Run `PRICE_BY_CRATE=1 MECH_PROJECT=<project> python3 one-engine/scripts/price-root-split.py <tag>`. Each instruction
-      goes to the crate of its Callgrind source file (`fl=`, or the `fi=`/`fe=` of inlined code) and line. An instruction
-      with no row of its own (line 0; a line no row covers; another library's code inlined into a ryo function) goes with
+   2. Run `PRICE_BY_CRATE=1 MECH_PROJECT=<project> python3 one-engine/scripts/price-root-split.py <tag>`. Each
+      instruction
+      goes to the crate of its Callgrind source file (`fl=`, or the `fi=`/`fe=` of inlined code) and line. An
+      instruction
+      with no row of its own (line 0; a line no row covers; another library's code inlined into a ryo function) goes
+      with
       its function. A function that is not ours (std, hashbrown, ...) keeps the first segment of its name.
-   3. It prints `CRATE <name> b139= new= delta=` and `TOTAL ...`, writes `CRATE-SPLIT.md`, and exits 1 on a breach. Every
+   3. It prints `CRATE <name> b139= new= delta=` and `TOTAL ...`, writes `CRATE-SPLIT.md`, and exits 1 on a breach.
+      Every
       new crate is judged on its own, with no groups. It refuses a trace with an instruction on a line the map gives two
       crates.
 
@@ -159,14 +172,17 @@ Every line is measured paired, build 139 beside the build under test, as below.
    | `std` | Judged only inside the total: it is not our crate, and two passes of build 139 move it ±1.9% (build 139's `Environment::physical` keeps a path map whose comparisons depend on run order). |
    | `(left behind)`, `(unplaced by the work orders)` | Judged only inside the total. The new tree has no left-behind code, so the work that replaces it shows in the new crates that do it. |
 
-4. **Total.** The `totals` line of both traces, against the same +0.2% bar. The table spike's noise between two counts of
+4. **Total.** The `totals` line of both traces, against the same +0.2% bar. The table spike's noise between two counts
+   of
    one binary was 0.053% (spike-c.md), well inside it.
 
 ### 8.2 G2: peak memory
 
-1. Quick check before the window (one pass, not the gate): `ONE_PATH_IMAGES=<images> python3 one-engine/scripts/price.py gate <tag> <projects>`,
+1. Quick check before the window (one pass, not the gate): `ONE_PATH_IMAGES=<images> python3 one-engine/scripts/price.py
+   gate <tag> <projects>`,
    once per image set. It records `peak_mib` (`ru_maxrss`, one worker) in `one-engine/runs/<tag>-<project>-gate.json`.
-2. The gate figure, inside a quiet window: `codex/lane.sh window bash tm-int/scripts/window-nine.sh <tag> "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=OUTDIR@REV" cold`.
+2. The gate figure, inside a quiet window: `codex/lane.sh window bash tm-int/scripts/window-nine.sh <tag>
+   "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=OUTDIR@REV" cold`.
    Both image sets are measured in the same window (given one image set, `window-nine.sh` measures `b139` first and then
    that set). Records go to `tm-int/runs/op-<tag>-*.json` under `<tag>-b139` and `<tag>-new`.
 3. `tm-int/scripts/window-table.py <tag>-b139` and `<tag>-new` render the peak cells; the gate compares the two medians
@@ -176,12 +192,16 @@ Every line is measured paired, build 139 beside the build under test, as below.
 
 The same traces as G1, so no second run.
 
-1. Count the calls into the allocator's entry points, summed over every call edge of the trace: jemalloc's `_rjem_malloc`,
-   `_rjem_mallocx`, `_rjem_calloc`, `_rjem_realloc`, `_rjem_rallocx` (the images link jemalloc: `price-line-run.py` finds
-   `_rjem_mallctl`), and glibc's `malloc`, `calloc`, `realloc` for C code. An edge whose caller is itself an entry point is
+1. Count the calls into the allocator's entry points, summed over every call edge of the trace: jemalloc's
+   `_rjem_malloc`,
+   `_rjem_mallocx`, `_rjem_calloc`, `_rjem_realloc`, `_rjem_rallocx` (the images link jemalloc: `price-line-run.py`
+   finds
+   `_rjem_mallctl`), and glibc's `malloc`, `calloc`, `realloc` for C code. An edge whose caller is itself an entry point
+   is
    not counted again. The graph is `one-engine/scripts/price-callgraph.py`'s `graph(trace)`, whose
    `edges[(caller, callee)][0]` is the call count.
-2. Run `one-engine/scripts/price-malloc-calls.py <tag> <project>`. It prints `MALLOC <project> b139=<n> new=<n> delta=<%>`
+2. Run `one-engine/scripts/price-malloc-calls.py <tag> <project>`. It prints `MALLOC <project> b139=<n> new=<n>
+   delta=<%>`
    from the `old` and `entry` traces and exits 1 past +0.5%.
 3. Plant: a trace with one extra edge into `_rjem_malloc` must move the count by exactly that edge's calls.
 
@@ -190,23 +210,28 @@ the input. Peak (G2) catches the bytes.
 
 ### 8.4 G4: test-only code
 
-1. `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust} | grep -cE 'Crossings|CountingStore|CountingAllocator'` must print 0
+1. `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust} | grep -cE 'Crossings|CountingStore|CountingAllocator'` must print
+   0
    for each image.
-2. The store's `crossings` feature and the table's `fixtures` feature are `[dev-dependencies]` only (tm-entries.md 6c), so
+2. The store's `crossings` feature and the table's `fixtures` feature are `[dev-dependencies]` only (tm-entries.md 6c),
+   so
    a release build carries neither; this line proves it on the binary.
 
 ### 8.5 G5: real measuring tools
 
-1. `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust,ryo} | grep -cE 'ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsOnAdapter|InstrumentsClockAdapter|InstrumentsRunCountersAdapter|RecordingInstruments'`
+1. `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust,ryo} | grep -cE
+   'ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsOnAdapter|InstrumentsClockAdapter|InstrumentsRunCountersAdapter|RecordingInstruments'`
    must print 0 for each binary.
 2. Zero symbols are allowed: the product and every gate image compose `ryo_measure::InstrumentsOff`, so no real tool of
-   `ryo_profile` and no test recorder reaches a release image (profiling.md section 1). Build 139's printed clock keys are
+   `ryo_profile` and no test recorder reaches a release image (profiling.md section 1). Build 139's printed clock keys
+   are
    read in the measuring images instead (profiling.md 1.7).
 
 ### 8.6 G6: the `ryo` binary
 
 1. `cargo build -p idiomatic-sh-ryo --release --bins`.
-2. `nm --defined-only target/release/ryo | grep -cE 'ryo_profile|idiomatic_sh_ryo_profile|InstrumentsOnAdapter|InstrumentsClockAdapter|InstrumentsRunCountersAdapter'`
+2. `nm --defined-only target/release/ryo | grep -cE
+   'ryo_profile|idiomatic_sh_ryo_profile|InstrumentsOnAdapter|InstrumentsClockAdapter|InstrumentsRunCountersAdapter'`
    prints 0.
 3. The same over `target/release/ryo-profile` prints 1 or more (the planted case).
 4. `cargo metadata` shows no `profile` feature on `idiomatic-sh-ryo`.

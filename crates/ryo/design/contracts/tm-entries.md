@@ -17,12 +17,15 @@ The new tree is checked by Tastemaker only through entries that name its paths. 
 must be re-pointed, every new version of a shared definition (never an edit of an old one), and the new rules and specs,
 each a real Tastemaker asset.
 
-Folders follow PLAN section 4: `crates/{domain,application,outbound,languages,inbound,edges}/<package>`; the tools move to
+Folders follow PLAN section 4: `crates/{domain,application,outbound,languages,inbound,edges}/<package>`; the tools move
+to
 the repository's top-level `tools/` and its manifest. The entries are written from tm-rules.md (trunk 2a207464c) and the
-sheets' IMPORTS lines. The eight logic-only crates (table, tree, symbols, relations, operators, ryoql, plan, programs) get
+sheets' IMPORTS lines. The eight logic-only crates (table, tree, symbols, relations, operators, ryoql, plan, programs)
+get
 `crate-<name>`, their package allowlist and `domain-<name>` (the spec `idiomatic.arch/domain@0.1.0`, section 5.8; the
 pattern is `PATTERN.md`, each crate's concepts `domain-interfaces.md`); the other crates get `crate-<name>` and
-`nu-hex-<name>`. Every new definition (the path params of section 5.7, sections 5.8 and 5.9) is a real Tastemaker asset at
+`nu-hex-<name>`. Every new definition (the path params of section 5.7, sections 5.8 and 5.9) is a real Tastemaker asset
+at
 `tm-assets/`, proven by build 139's `tm validate` and run over the stub workspace.
 
 Subsection ids 5a-5d, 6a-6c, 9a-9e and 10a-10d are the ids other pages cite (for example "tm-entries.md 6c", "10b").
@@ -72,7 +75,6 @@ None.
 variables = { domain-libraries = ["ryo_measure", "ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs"], internal-packages = ["idiomatic-sh-benchmark", "idiomatic-sh-benchmark-contracts", "idiomatic-sh-ryo", "idiomatic-sh-ryo-measure", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-python-ruff-benchmark", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-rust-clippy-benchmark", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-validate"], domain-packages = ["idiomatic-sh-ryo-measure", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs"] }
 workspace = { name = "ryo", members = ["crates/domain/*", "crates/application/*", "crates/outbound/*", "crates/inbound/*", "crates/edges/*", "crates/languages/*"], rules-exclude = ["crates/languages/*/tests/fixtures/relations/*/input.*", "**/tests/fixtures/suite/**/*.*", "**/tests/fixtures/standard/**/*.*", "**/tests/fixtures/corpus/**/*.*", "crates/languages/idiomatic-sh-ryo-go/tests/fixtures/manifests/workspace/skip/**", "crates/languages/*/tests/fixtures/manifests/invalid-*/**"], dependencies = [{ package = "idiomatic.arch", path = "../../tastemaker" }, { package = "idiomatic.ryo", path = "tastemaker" }] }
 ```
-
 
 ### 5.5 One entry set per crate (23)
 
@@ -266,7 +268,9 @@ is added: `crate-describe`, `nu-hex-describe` and its package allowlist go; `idi
 { rule = "idiomatic.ryo/absence-cites-the-standard", include = ["crates/languages/*/src/inbound/use_cases/*/use_case.rs"] },  # re-point of line 68
 ```
 
-Each `crates/languages/<package>/tastemaker.toml` (nine, `closed = false`): `idiomatic.arch/no-library-types-at-boundary` `contracts = ["ryo_language::*"]` (was `["ryo::*"]`, V90); `source-import-allowlist` and `client-at-adapter` unchanged.
+Each `crates/languages/<package>/tastemaker.toml` (nine, `closed = false`):
+`idiomatic.arch/no-library-types-at-boundary` `contracts = ["ryo_language::*"]` (was `["ryo::*"]`, V90);
+`source-import-allowlist` and `client-at-adapter` unchanged.
 
 #### benchmarks (tools/, the repository's top-level `tastemaker.toml`)
 
@@ -327,9 +331,12 @@ Each `crates/languages/<package>/tastemaker.toml` (nine, `closed = false`): `idi
 
 ### 5.8 The domain spec
 
-Owner: "domain we can call "domain" spec?" / "ok domain works"; "sitting the logic behind an interface (trait) IS a good idea";
-"file names are design primitives". A new shared spec, never an edit: `tastemaker/specs/domain/0.1.0/spec.toml` at the repository
-root, placed by the eight `domain-<name>` entries of section 2. It places a new version of the concept spec (below), which places
+Owner: "domain we can call "domain" spec?" / "ok domain works"; "sitting the logic behind an interface (trait) IS a good
+idea";
+"file names are design primitives". A new shared spec, never an edit: `tastemaker/specs/domain/0.1.0/spec.toml` at the
+repository
+root, placed by the eight `domain-<name>` entries of section 2. It places a new version of the concept spec (below),
+which places
 collection 0.1.1 and item 0.1.1 unchanged. The pattern it enforces is `PATTERN.md`.
 
 #### 5a. `tastemaker/specs/domain/0.1.0/spec.toml`
@@ -361,9 +368,12 @@ item-trait = { type = "list<string>", description = "As the collection spec's: t
 domain-packages = { type = "list<string>", description = "The package names of the product's domain crates (Ryo: the `domain-packages` variable, section 1): the only internal packages a domain crate may depend on." }
 ```
 
-Scenarios the spec ships with (each a `[[scenarios]]` with its `given.files`, as nu-hex 0.3.7's): (1) a complete domain crate,
-one concept with interface, service, types, one value and its test: passes; (2) a contract concept listed in `contracts` with
-interface and `fixtures/contract.rs` and no service: passes; (3) the same concept not listed in `contracts`: refused (no service);
+Scenarios the spec ships with (each a `[[scenarios]]` with its `given.files`, as nu-hex 0.3.7's): (1) a complete domain
+crate,
+one concept with interface, service, types, one value and its test: passes; (2) a contract concept listed in `contracts`
+with
+interface and `fixtures/contract.rs` and no service: passes; (3) the same concept not listed in `contracts`: refused (no
+service);
 (4) a crate with `src/outbound/x/interface.rs`: refused (`no-hex-folders`); (5) a dependency on a package outside
 `domain-packages`: refused (`domain-dependencies`); (6) a concept without `interface.rs`: refused (concept 0.2.0); (7) a
 `<concept>.rs` holding a function: refused (`part-module`); (8) a `pub fn` in `service.rs` outside an impl: refused
@@ -384,17 +394,23 @@ interface and `fixtures/contract.rs` and no service: passes; (3) the same concep
 { rule = "idiomatic.arch/static-domain-interfaces", include = ["crates/**/src/**/*.rs", "crates/**/Cargo.toml"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "**/tests/**"], params = { domain-packages = { variable = "domain-packages" }, dyn-allowed = ["ryo_table::TableFill", "ryo_relations::RowWriter"] }, description = "No crate names a domain interface as `dyn` (in a type, a field, a `Box`, an `Arc` or a reference): callers take it as a generic parameter, so it costs nothing at run time. `TableFill` is the one object-safe sink, crossed once per filled column at the language boundary (table sheet 5s S1); `RowWriter` is crossed once per project row." },  #,
 ```
 
-New rule text (`tastemaker/rules/static-domain-interfaces/0.1.0/rule.toml`): a `dyn` path whose last segment is a trait declared in an
+New rule text (`tastemaker/rules/static-domain-interfaces/0.1.0/rule.toml`): a `dyn` path whose last segment is a trait
+declared in an
 `interface.rs` of a `domain-packages` crate is a finding unless `dyn-allowed` lists it.
 
 #### 5d. Where an environment trait sits
 
 PATTERN.md section 7, form B: once a service holds another crate's service or more than three collaborators, one trait
-`<Name>Env: Send + Sync` names them as associated types, and the struct takes one parameter `E: <Name>Env`. Six such traits are
-drafted. Three are on use cases: `ScanEnv` (execute), `CrossFileEnv` (cross_file) and `LintEnv` (lint), each in `use_case.rs`. Five are on domain services:
-`LoadEnv` and `BindEnv` (programs, `load/service.rs` and `bind/service.rs`), `LowerEnv` (plan), `SyntaxEnv` and `CheckEnv` (ryoql), each in `service.rs`. Until now no rule placed them.
-`use-case-ports` 0.2.0 admits a use case's env as its one parameter. `concept@0.2.0`'s `service-shape` refuses any trait in
-`service.rs`. One shared rule places both kinds. Every domain and nu-hex crate takes it, through the domain spec and nu-hex 0.4.0.
+`<Name>Env: Send + Sync` names them as associated types, and the struct takes one parameter `E: <Name>Env`. Six such
+traits are
+drafted. Three are on use cases: `ScanEnv` (execute), `CrossFileEnv` (cross_file) and `LintEnv` (lint), each in
+`use_case.rs`. Five are on domain services:
+`LoadEnv` and `BindEnv` (programs, `load/service.rs` and `bind/service.rs`), `LowerEnv` (plan), `SyntaxEnv` and
+`CheckEnv` (ryoql), each in `service.rs`. Until now no rule placed them.
+`use-case-ports` 0.2.0 admits a use case's env as its one parameter. `concept@0.2.0`'s `service-shape` refuses any trait
+in
+`service.rs`. One shared rule places both kinds. Every domain and nu-hex crate takes it, through the domain spec and
+nu-hex 0.4.0.
 
 ```toml
 { rule = "idiomatic.arch/env-beside-struct", include = ["src/**/*.rs"], description = "A trait whose name ends in `Env` sits in the file of the struct it parameterises (`use_case.rs` for a use case, `service.rs` for a concept's service): at most one per file, named `<Struct stem>Env` (`ScanUseCaseImpl` -> `ScanEnv`, `LoadService` -> `LoadEnv`), `Send + Sync`, with associated types only (no method, no const), and that struct has exactly one type parameter, bounded by it at its impls. No `*Env` trait anywhere else." }
@@ -402,46 +418,61 @@ drafted. Three are on use cases: `ScanEnv` (execute), `CrossFileEnv` (cross_file
 
 Rule text (`tastemaker/rules/env-beside-struct/0.1.0/rule.toml`), as RyoQL facts over the Rust provider:
 
-- (a) **Placement.** A finding for every `trait` whose name ends in `Env` that is declared outside a `use_case.rs` or `service.rs`.
+- (a) **Placement.** A finding for every `trait` whose name ends in `Env` that is declared outside a `use_case.rs` or
+  `service.rs`.
 - (b) **One per file.** A finding when such a file declares more than one such trait.
-- (c) **Shape.** A finding when the trait's name is not the file's one `*UseCaseImpl` or `*Service` struct with that suffix replaced by
+- (c) **Shape.** A finding when the trait's name is not the file's one `*UseCaseImpl` or `*Service` struct with that
+  suffix replaced by
   `Env`, when it is not bounded by `Send + Sync`, or when it declares a method or a const.
-- (d) **The struct's parameter.** A finding when that struct has a type parameter other than the one environment, or when one of its
+- (d) **The struct's parameter.** A finding when that struct has a type parameter other than the one environment, or
+  when one of its
   `impl` blocks does not bound that parameter by the trait.
 
 New versions it needs (never edits):
 
-- `idiomatic.arch/concept` 0.2.0 -> 0.2.1. `service-shape` 0.2.0 -> 0.2.1 admits in `service.rs` the one trait `env-beside-struct`
+- `idiomatic.arch/concept` 0.2.0 -> 0.2.1. `service-shape` 0.2.0 -> 0.2.1 admits in `service.rs` the one trait
+  `env-beside-struct`
   places, and nothing else changes. The domain spec 0.1.0 takes concept 0.2.1, and its `rules` list gains
   `env-beside-struct`, which includes `src/**/service.rs`.
 - `use-case/use-case-ports` 0.2.0 stays. Its admission of form B is checked by (d).
 
-made (`tm-assets/tastemaker/rules/env-beside-struct/0.1.0`). The entry includes `src/**/*.rs` (arm (a) fires only on a file the entry reads); arm (d) checks the one type parameter only, not each impl's bound (the stubs' `impl<E> X<E> { fn new(..) where E: XEnv }` and lint's unbounded `impl<E> Debug` are sound, and the compiler demands the bound where it is used); concept 0.2.1 is folded into 0.2.0 (never released). The domain spec and nu-hex 0.4.0 place it.
+made (`tm-assets/tastemaker/rules/env-beside-struct/0.1.0`). The entry includes `src/**/*.rs` (arm (a) fires only on a
+file the entry reads); arm (d) checks the one type parameter only, not each impl's bound (the stubs' `impl<E> X<E> { fn
+new(..) where E: XEnv }` and lint's unbounded `impl<E> Debug` are sound, and the compiler demands the bound where it is
+used); concept 0.2.1 is folded into 0.2.0 (never released). The domain spec and nu-hex 0.4.0 place it.
 
-Scenarios: (1) `src/load/service.rs` with `pub struct LoadService<E>`, `pub trait LoadEnv: Send + Sync { type Parse: Parse; .. }`
-and `impl<E: LoadEnv> Load for LoadService<E>`: passes. (2) The same trait in `src/load/types.rs`: refused (a). (3) Two `*Env`
-traits in one `use_case.rs`: refused (b). (4) `LoadEnv` with a method: refused (c). (5) `LoadService<E, X>`: refused (d).
+Scenarios: (1) `src/load/service.rs` with `pub struct LoadService<E>`, `pub trait LoadEnv: Send + Sync { type Parse:
+Parse; .. }`
+and `impl<E: LoadEnv> Load for LoadService<E>`: passes. (2) The same trait in `src/load/types.rs`: refused (a). (3) Two
+`*Env`
+traits in one `use_case.rs`: refused (b). (4) `LoadEnv` with a method: refused (c). (5) `LoadService<E, X>`: refused
+(d).
 
 ### 5.9 Hot data stays in the store
 
 Owner: hot data is never copied outside the store "bc we're DIing the store around"; "how can we promise this will
-actually be implemented like that". The rule is `PATTERN.md` section 8. Five layers hold it. This section drafts layer 3, the
+actually be implemented like that". The rule is `PATTERN.md` section 8. Five layers hold it. This section drafts layer
+3, the
 Tastemaker rules. Layer 1 is the shapes the compiler holds. Layer 2 is the api.txt gate
-(PLAN.md section 9: every crate's generated listing equals its `api.txt`). Layer 4 is the contract tests (table 6e, store 6,
+(PLAN.md section 9: every crate's generated listing equals its `api.txt`). Layer 4 is the contract tests (table 6e,
+store 6,
 execute 6n, project 6n, screen 6). Layer 5 is the measurement gate (`gate-nocopy.md`).
 
 Cheapest enforcement first (rust, then standard tools, then Tastemaker):
 
 - **The compiler** holds four shapes. `Tables::Reader<'t>: TableRead + Copy` borrows the table. `ColumnRead: Copy`.
   `PlanInputs::Input<'a>: TableRead + Copy`. `ScreenFile::Reader<'r>: TableRead + Copy`. A reader
-  or cursor with a buffer, a cache or drop glue fails E0204. No method outside table and store hands out `Vec<CellWord>`: the
+  or cursor with a buffer, a cache or drop glue fails E0204. No method outside table and store hands out
+  `Vec<CellWord>`: the
   stub check (stub-compile.md) type-checks the listings, and the api.txt gate holds the built crates to them.
-- **Clippy**, already denied by the workspace's `-D warnings`: `clone_on_copy` refuses `.clone()` on a reader or a cursor,
+- **Clippy**, already denied by the workspace's `-D warnings`: `clone_on_copy` refuses `.clone()` on a reader or a
+  cursor,
   since both are `Copy`. `redundant_clone` refuses a clone whose value is never used apart from the original.
 - **`idiomatic.arch/static-domain-interfaces`** (section 5c, unchanged) refuses `dyn TableRead`, `dyn ColumnRead` and
   `dyn Tables`. A boxed reader would be one allocation per reader, and a `dyn` read costs +0.28% (fastapi) and +0.67%
   (dagster) in the table spike. Only `&mut dyn TableFill` is admitted (once per filled column).
-- **Two new rules**, below. They cover what the compiler cannot see: a function that copies read cells into a container of
+- **Two new rules**, below. They cover what the compiler cannot see: a function that copies read cells into a container
+  of
   its own, and a test-only feature that leaks into a release build.
 
 #### 6a. Two workspace rules (lines of `crates/ryo/tastemaker.toml`, beside `static-domain-interfaces`)
@@ -451,23 +482,30 @@ Cheapest enforcement first (rust, then standard tools, then Tastemaker):
 { rule = "idiomatic.arch/test-only-features", include = ["crates/**/Cargo.toml"], params = { features = ["idiomatic-sh-ryo-measure/fixtures", "idiomatic-sh-ryo-language/fixtures", "idiomatic-sh-ryo-table/fixtures", "idiomatic-sh-ryo-tree/fixtures", "idiomatic-sh-ryo-relations/fixtures", "idiomatic-sh-ryo-screen/fixtures", "idiomatic-sh-ryo-scheduler/fixtures", "idiomatic-sh-ryo-profile/fixtures", "idiomatic-sh-ryo-operators/fixtures", "idiomatic-sh-ryo-plan/fixtures", "idiomatic-sh-ryo-ryoql/fixtures", "idiomatic-sh-ryo-validate/fixtures", "idiomatic-sh-ryo-lint/fixtures", "idiomatic-sh-ryo-corpus/fixtures", "idiomatic-sh-ryo/fixtures", "idiomatic-sh-ryo-css/fixtures", "idiomatic-sh-ryo-go/fixtures", "idiomatic-sh-ryo-html/fixtures", "idiomatic-sh-ryo-json/fixtures", "idiomatic-sh-ryo-markdown/fixtures", "idiomatic-sh-ryo-python/fixtures", "idiomatic-sh-ryo-rust/fixtures", "idiomatic-sh-ryo-toml/fixtures", "idiomatic-sh-ryo-typescript/fixtures"] }, description = "A crate enables a listed `fixtures` feature (measure's recording kit, the fixture stores and sinks of table, tree, relations, screen, scheduler, and language's re-export of measure's) only under `[dev-dependencies]`; no `[features]` table lists one in `default` or in a feature of a normal dependency, except a key that is itself listed, which may list the others (language's own `fixtures` forwarding `idiomatic-sh-ryo-measure/fixtures`). So a release build of any binary carries none." },  #  #  #: + idiomatic-sh-ryo-profile/fixtures (the `instruments` port's fake)
 ```
 
-Include globs for the new tree: every crate's `src/` (`crates/{domain,application,outbound,inbound,edges,languages}/*/src/**`
+Include globs for the new tree: every crate's `src/`
+(`crates/{domain,application,outbound,inbound,edges,languages}/*/src/**`
 matches `crates/**/src/**/*.rs`). Excluded: the two crates that own cells (`crates/domain/idiomatic-sh-ryo-table`,
-`crates/outbound/idiomatic-sh-ryo-store`); tests, which assert on cell lists; and fixtures, which are compiled only under the
-test-only `fixtures` feature. Placement: workspace rules, like `static-domain-interfaces`. They are not part of a crate spec,
+`crates/outbound/idiomatic-sh-ryo-store`); tests, which assert on cell lists; and fixtures, which are compiled only
+under the
+test-only `fixtures` feature. Placement: workspace rules, like `static-domain-interfaces`. They are not part of a crate
+spec,
 because the cell type is the product's (`params`), not the pattern's.
 
 #### 6b. `tastemaker/rules/no-cell-copies/0.1.0/rule.toml`, as RyoQL facts over the Rust provider
 
-Syntactic. The Rust provider has no type inference yet (semantic analysis is supported later), so every finding is read off
+Syntactic. The Rust provider has no type inference yet (semantic analysis is supported later), so every finding is read
+off
 paths, bindings and calls. Layer 4's counting allocator and crossing counters catch what syntax cannot.
 
-- (a) **No owned cell list in a type.** A finding for every type expression in a parameter, a return type, a struct or enum
+- (a) **No owned cell list in a type.** A finding for every type expression in a parameter, a return type, a struct or
+  enum
   field, a `static`, a `const` or a `type` alias that is `Vec<C>`, `VecDeque<C>`, `Box<[C]>`, `Rc<[C]>`, `Arc<[C]>`,
   `SmallVec<[C; _]>` or `[C; _]`, with C a path ending in a `cell-types` entry (`CellWord`, imported under any alias). A
   turbofish (`collect::<Vec<CellWord>>()`) counts as a type expression too.
-- (b) **A local cell list holds only cells the function makes, and ends in the store.** For every `let` whose annotation or
-  initializer names such a type (`Vec::<CellWord>::with_capacity(..)`, `let v: Vec<CellWord>`), or whose initializer calls a
+- (b) **A local cell list holds only cells the function makes, and ends in the store.** For every `let` whose annotation
+  or
+  initializer names such a type (`Vec::<CellWord>::with_capacity(..)`, `let v: Vec<CellWord>`), or whose initializer
+  calls a
   `fill-source` (`fill.take()`):
   - (b1) a finding when an expression pushed, extended, inserted or assigned into it contains a call to a `lent-calls`
     method (`cursor.at(r)`, `reader.cell(r, c)`). Moving read cells into a container is the copy.
@@ -479,15 +517,18 @@ paths, bindings and calls. Layer 4's counting allocator and crossing counters ca
   - a binding initialized by a `lent-calls` call (`let r = store.read(&t);` then `r.clone()`);
   - a field access of a `lent-types` value (`subjects.0.to_vec()`);
   - a direct `lent-calls` call (`reader.column(c).clone()`).
-  A `Tables::Table` handle is not lent. Its `clone` shares, and the table contract case `a_cloned_table_shares_its_cells`
+  A `Tables::Table` handle is not lent. Its `clone` shares, and the table contract case
+  `a_cloned_table_shares_its_cells`
   proves that.
 - (d) **No cell list from a reader by iteration.** A finding for a closure passed to `map`, `filter_map`, `flat_map` or
   `for_each` that calls a `lent-calls` method, when the chain ends in `collect`, `extend` or `push`. This is
   `(0..n).map(|r| cur.at(r)).collect::<Vec<_>>()` written without a type.
 
 Admitted: `Vec<RowNumber>` selection lists (`TableRead::matching`, gather's rows) hold row numbers, not cells. A single
-`CellWord` in a binding or a `Demand::Key`. `&[CellWord]` passed to a store sink. The fill path, `take()` then `push` then
-`column(v)`, which is (b) satisfied: the language fills the store's own spare and hands it back (table api.txt `TableFill::take`).
+`CellWord` in a binding or a `Demand::Key`. `&[CellWord]` passed to a store sink. The fill path, `take()` then `push`
+then
+`column(v)`, which is (b) satisfied: the language fills the store's own spare and hands it back (table api.txt
+`TableFill::take`).
 
 Scenarios:
 
@@ -504,7 +545,8 @@ Scenarios:
 
 #### 6c. `tastemaker/rules/test-only-features/0.1.0/rule.toml`, as facts over the TOML provider
 
-- (a) A finding for a dependency entry under `[dependencies]` or `[target.*.dependencies]` whose package is the part of a
+- (a) A finding for a dependency entry under `[dependencies]` or `[target.*.dependencies]` whose package is the part of
+  a
   `features` entry before the slash and whose `features` array names the part after it.
 - (b) A finding for a `[features]` key (including `default`) that lists a `features` entry, except in the package that
   entry names (`idiomatic-sh-ryo-store`'s own `crossings`), and except where that package's own feature lists
@@ -516,11 +558,18 @@ Scenarios:
   4. `crossings = ["idiomatic-sh-ryo-table/fixtures"]` in the store passes.
 
 New definitions this needs (never edits): `idiomatic.arch/no-cell-copies` 0.1.0 and `idiomatic.arch/test-only-features`
-0.1.0, each with its scenarios. No existing version changes. `static-domain-interfaces` 0.1.0 (section 5c) is reused unchanged.
+0.1.0, each with its scenarios. No existing version changes. `static-domain-interfaces` 0.1.0 (section 5c) is reused
+unchanged.
 
 ### 5.10 Assets proven with build 139's `tm`
 
-Every definition of sections 5, 5c, 5d and 6, and the path params of section 4, is a Tastemaker asset in the form `tastemaker/` holds at 2a207464c (`rule.toml` with its query, diagnostic and scenarios; `spec.toml` with its local rules and templates; a `CHANGELOG.md` per version that records each draft change and why). They sit at `tm-assets/tastemaker/`, ready to copy into the repository's `tastemaker/` beside the versions they follow (none is an edit). Worked in a scratch copy (`/workspaces/idiomatic-target/ryo-tm-drafts/`: `main/` is `idiomatic.arch` at 2a207464c plus these assets, `stubs-base/` the regenerated stub workspace laid out under `crates/<layer>/`), with build 139's `tm` (`/workspaces/ryo-reference-images/2a207464c/tm`, checksum verified); nothing was built.
+Every definition of sections 5, 5c, 5d and 6, and the path params of section 4, is a Tastemaker asset in the form
+`tastemaker/` holds at 2a207464c (`rule.toml` with its query, diagnostic and scenarios; `spec.toml` with its local rules
+and templates; a `CHANGELOG.md` per version that records each draft change and why). They sit at
+`tm-assets/tastemaker/`, ready to copy into the repository's `tastemaker/` beside the versions they follow (none is an
+edit). Worked in a scratch copy (`/workspaces/idiomatic-target/ryo-tm-drafts/`: `main/` is `idiomatic.arch` at 2a207464c
+plus these assets, `stubs-base/` the regenerated stub workspace laid out under `crates/<layer>/`), with build 139's `tm`
+(`/workspaces/ryo-reference-images/2a207464c/tm`, checksum verified); nothing was built.
 
 | asset | proof |
 |---|---|
@@ -536,30 +585,58 @@ Every definition of sections 5, 5c, 5d and 6, and the path params of section 4, 
 | `specs/nu-hex/0.4.0` | 0.3.7's 39 scenarios, the six with a concept rewritten to interface plus service |
 | `specs/idiomatic-rust/0.1.17`, `specs/idiomatic-project/0.3.6` | 0.1.16's and 0.3.5's scenarios with `cli` placed, plus one showing `{cli}` |
 
-Proofs (`tm-assets/proof/`): `validate.txt`, each version alone from an empty cache, then the whole package: 220 versions hold, 0 do not. `stubs-rules.txt`: the six rules over the stub workspace with the entries of `stubs-rules.tastemaker.toml` (the drafted entries, changed as below): 0 findings. `plants.txt` (`plant.sh`): one planted violation per refused arm, 28 findings, each where it was planted; the same cell copies planted in the store are not reported, nor the allowed `&mut dyn TableFill` and `&mut dyn RowWriter`. `stubs-specs.tsv`: the domain spec on the eight domain stubs and nu-hex 0.4.0 on the fifteen others, 485 findings by rule and class. Most are what the stubs leave out (tests, fixtures, derives, the crate spec's files). The rest are listed below.
+Proofs (`tm-assets/proof/`): `validate.txt`, each version alone from an empty cache, then the whole package: 220
+versions hold, 0 do not. `stubs-rules.txt`: the six rules over the stub workspace with the entries of
+`stubs-rules.tastemaker.toml` (the drafted entries, changed as below): 0 findings. `plants.txt` (`plant.sh`): one
+planted violation per refused arm, 28 findings, each where it was planted; the same cell copies planted in the store are
+not reported, nor the allowed `&mut dyn TableFill` and `&mut dyn RowWriter`. `stubs-specs.tsv`: the domain spec on the
+eight domain stubs and nu-hex 0.4.0 on the fifteen others, 485 findings by rule and class. Most are what the stubs leave
+out (tests, fixtures, derives, the crate spec's files). The rest are listed below.
 
 Draft changes forced by expressing or running them (each also in its CHANGELOG):
 
-1. static-domain-interfaces: the entry includes `crates/**/Cargo.toml`, since a domain package and its library name are read from the manifests. `dyn-allowed` adds `ryo_relations::RowWriter`: the stub run found the language crate's six project-row `dyn`s, which the owner kept (decision 6).
-2. test-only-features: arm (b)'s two exceptions are one. A `[features]` key that is itself listed may list the others; the store's `default = ["crossings"]` is still refused.
-3. kind-suffix 0.2.0: a handle is a trait another trait of the file names anywhere in its declaration. The concept's stem is checked with `pascal` of the directory; 0.1.0's text says this could not be compared.
-4. interface-shape 0.2.0: no default body at all. The value-trait arm reads the root only, and admits a root that bundles the file's handles (`RowWriter: Rows<A> + Rows<B>`) and a marker handle (`Term: Copy`).
+1. static-domain-interfaces: the entry includes `crates/**/Cargo.toml`, since a domain package and its library name are
+   read from the manifests. `dyn-allowed` adds `ryo_relations::RowWriter`: the stub run found the language crate's six
+   project-row `dyn`s, which the owner kept (decision 6).
+2. test-only-features: arm (b)'s two exceptions are one. A `[features]` key that is itself listed may list the others;
+   the store's `default = ["crossings"]` is still refused.
+3. kind-suffix 0.2.0: a handle is a trait another trait of the file names anywhere in its declaration. The concept's
+   stem is checked with `pascal` of the directory; 0.1.0's text says this could not be compared.
+4. interface-shape 0.2.0: no default body at all. The value-trait arm reads the root only, and admits a root that
+   bundles the file's handles (`RowWriter: Rows<A> + Rows<B>`) and a marker handle (`Term: Copy`).
 5. env-beside-struct: the entry includes `src/**/*.rs`. Arm (d) drops the per-impl bound check.
-6. no-cell-copies: params are method names and path globs (no type inference: `lent-methods`, `sink-methods`, `fill-methods`, `cell-types`, `lent-types`). An impl's associated type (`type Words = [CellWord; 2]` of the relation items) is not read: it is the relations contract, on the stack, bound for a sink.
-7. concept 0.2.0: 0.2.1 is folded in. New param `implements` (rows `{ concept, crate, interface }`; such a concept has no `interface.rs`). The interface template names no visibility.
-8. domain 0.1.0: `domain-dependencies` is `internal-package-allowlist@0.2.0` with `allowed-packages = domain-packages`, so the spec takes `internal-packages`. The `domain-root` template is dropped (the crate spec places `src/lib.rs`).
-9. nu-hex 0.4.0: concept rows go in their own param `concept-implements`, not `implements`. RyoQL's `rows` refuses rows with different keys in one list.
-10. idiomatic-rust 0.1.17 and idiomatic-project 0.3.6: `cli` is a new `string` param, and `apart` becomes a `string`. `no-public-options` 0.3.0 is not in 0.1.17.
+6. no-cell-copies: params are method names and path globs (no type inference: `lent-methods`, `sink-methods`,
+   `fill-methods`, `cell-types`, `lent-types`). An impl's associated type (`type Words = [CellWord; 2]` of the relation
+   items) is not read: it is the relations contract, on the stack, bound for a sink.
+7. concept 0.2.0: 0.2.1 is folded in. New param `implements` (rows `{ concept, crate, interface }`; such a concept has
+   no `interface.rs`). The interface template names no visibility.
+8. domain 0.1.0: `domain-dependencies` is `internal-package-allowlist@0.2.0` with `allowed-packages = domain-packages`,
+   so the spec takes `internal-packages`. The `domain-root` template is dropped (the crate spec places `src/lib.rs`).
+9. nu-hex 0.4.0: concept rows go in their own param `concept-implements`, not `implements`. RyoQL's `rows` refuses rows
+   with different keys in one list.
+10. idiomatic-rust 0.1.17 and idiomatic-project 0.3.6: `cli` is a new `string` param, and `apart` becomes a `string`.
+    `no-public-options` 0.3.0 is not in 0.1.17.
 
-Found on the stubs, for the sheets (not rule defects): `domain-table` must list `store_factory` in `contracts` (applied above). The relations sheet puts nine collection `macro_rules!` at the crate root, where PATTERN.md puts them in `service.rs`. The plan `lower/rule_id/errors.rs` lists a struct, not one enum. The relations collection interface imports `ryo_table::{CellWord, CellKind}`, which collection 0.1.1's import allowlist refuses. The corpus `path_globs.rs` module file holds `impl TryFrom for Glob`. The stub generator writes `impl <Interface> for <value>` into the value's `value.rs`, where PATTERN.md has `service.rs` (symbols `lookup`, `intern`; tree `tree_read`, `tree_write`).
+Found on the stubs, for the sheets (not rule defects): `domain-table` must list `store_factory` in `contracts` (applied
+above). The relations sheet puts nine collection `macro_rules!` at the crate root, where PATTERN.md puts them in
+`service.rs`. The plan `lower/rule_id/errors.rs` lists a struct, not one enum. The relations collection interface
+imports `ryo_table::{CellWord, CellKind}`, which collection 0.1.1's import allowlist refuses. The corpus `path_globs.rs`
+module file holds `impl TryFrom for Glob`. The stub generator writes `impl <Interface> for <value>` into the value's
+`value.rs`, where PATTERN.md has `service.rs` (symbols `lookup`, `intern`; tree `tree_read`, `tree_write`).
 
-Made (bead ryo-fmx3.1.13.23.4.138): see section 8. Still to make: `use-case-ports` 0.2.0 with a use-case spec 0.1.4 on `kind-suffix`/`interface-shape` 0.2.0. The stub run shows both are needed: use-case-ports 0.1.3 refuses execute's and lint's `E` and project's `F`, and execute's `ScanUseCase: ScanWorkers` reads as two interfaces under 0.1.0. Also `no-public-options` 0.3.0, and the `language` 0.5.0 and `contract` 0.8.0 specs of `idiomatic.ryo`.
+Made (bead ryo-fmx3.1.13.23.4.138): see section 8. Still to make: `use-case-ports` 0.2.0 with a use-case spec 0.1.4 on
+`kind-suffix`/`interface-shape` 0.2.0. The stub run shows both are needed: use-case-ports 0.1.3 refuses execute's and
+lint's `E` and project's `F`, and execute's `ScanUseCase: ScanWorkers` reads as two interfaces under 0.1.0. Also
+`no-public-options` 0.3.0, and the `language` 0.5.0 and `contract` 0.8.0 specs of `idiomatic.ryo`.
 
 ### 5.11 Assets proven with build 139's `tm` (the rest of section 4)
 
-The remaining definitions of section 4 are assets now, in the same form, proved with build 139's `tm` in the scratch copy
-(`/workspaces/idiomatic-target/ryo-tm-drafts/`: `main/` for `idiomatic.arch`, `ryo/` for `idiomatic.ryo` at 2a207464c laid
-out as the repository holds it, `crates/ryo/tastemaker/` beside `tastemaker/`). Each version alone from an empty cache, then
+The remaining definitions of section 4 are assets now, in the same form, proved with build 139's `tm` in the scratch
+copy
+(`/workspaces/idiomatic-target/ryo-tm-drafts/`: `main/` for `idiomatic.arch`, `ryo/` for `idiomatic.ryo` at 2a207464c
+laid
+out as the repository holds it, `crates/ryo/tastemaker/` beside `tastemaker/`). Each version alone from an empty cache,
+then
 the whole package: `tm-assets/proof/validate.txt`.
 
 | asset | where | proof |
@@ -576,22 +653,30 @@ the whole package: `tm-assets/proof/validate.txt`.
 
 On the stubs (the regenerated stub workspace laid out under `crates/<layer>/`): the six rules of section 6 and 5d, 0
 findings (`stubs-rules.txt`); `plant-new.sh` (`plants-new.txt`): `no-public-options` 0.3.0 over every source file and
-`use-case-ports` 0.2.0 through the nu-hex placements, 0 findings on the clean stubs (execute's and lint's `E: <Name>Env`,
-project's `F: ryo_table::StoreFactory` admitted), then 5 planted findings, each where planted (two public fields, a public
-return, a public trait method's parameter; a use case's field held as a parameter bounded by `LanguagePort`), the private and
-restricted functions not reported. `stubs-specs.tsv`: 501 findings, no PENDING, CONTRACT or ENTRY row left: the five that
+`use-case-ports` 0.2.0 through the nu-hex placements, 0 findings on the clean stubs (execute's and lint's `E:
+<Name>Env`,
+project's `F: ryo_table::StoreFactory` admitted), then 5 planted findings, each where planted (two public fields, a
+public
+return, a public trait method's parameter; a use case's field held as a parameter bounded by `LanguagePort`), the
+private and
+restricted functions not reported. `stubs-specs.tsv`: 501 findings, no PENDING, CONTRACT or ENTRY row left: the five
+that
 pointed at sheets are fixed there (`domain-table` lists `store_factory`; relations' collection macros sit in
 `catalog/service.rs` and each relation's in its `item.rs`, `#[macro_export]` still exporting the public one at the root;
 plan's `RuleIdSchemaError` is one enum `{ Blank }`; corpus' `TryFrom<GlobSchema> for Glob` sits in
-`path_globs/schemas.rs` by its listing's `[FILE ..]` tag, its input renamed `GlobSchema` for `schema-name`, and the corpus
+`path_globs/schemas.rs` by its listing's `[FILE ..]` tag, its input renamed `GlobSchema` for `schema-name`, and the
+corpus
 Files paragraph names full paths; relations names the table's types by their concept module for `collection` 0.1.2), and
-two more found on the way (operators' `profile` ledger, M46, is the interface `Profile` on `ProfileService`; the per-relation
-macros). One row is a rule's, not a sheet's: `plugin-schemas` reads a port by its `interface.rs`, and corpus' `path_globs/`
+two more found on the way (operators' `profile` ledger, M46, is the interface `Profile` on `ProfileService`; the
+per-relation
+macros). One row is a rule's, not a sheet's: `plugin-schemas` reads a port by its `interface.rs`, and corpus'
+`path_globs/`
 answers lint's `PathGlobsPort`, so its schemas.rs stands at no port; a nu-hex version admitting an adapter
 crate's own schemas, or `Glob` moving to lint's port, settles it.
 
 Product entries changed with them (sections 1 and 2): the variable `domain-libraries` and each nu-hex placement's
-`domain-libraries = { variable = "domain-libraries" }`. The stub generator (`checks/stub-workspace.py`) gained two notation
+`domain-libraries = { variable = "domain-libraries" }`. The stub generator (`checks/stub-workspace.py`) gained two
+notation
 supports: an impl line's `[FILE src/x/y.rs]` tag places the impl in that file, and a `macro` line's path places the
 `macro_rules!` in that module.
 
@@ -621,9 +706,7 @@ The crate reviews' "Needs other crates" lines for this file: edits in place, the
 | the review | `{ alias = "nu-hex-benchmark-contracts", spec = "idiomatic.arch/nu-hex", include = ["tools/benchmark_contracts"], params = { exposed = [], plugins = [], implemen..` | `{ alias = "nu-hex-benchmark-contracts", spec = "idiomatic.arch/nu-hex", include = ["tools/benchmark_contracts"], params = { exposed = [], plugins = [], implemen..` |
 | the review | `include = ["tools/benchmark/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-benchmark-contrac..` | `include = ["tools/benchmark/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-benchmark-contrac..` |
 | domain/tree item 1, domain/relations item 1, application/screen item 5, outbound/scheduler item 4 the review | `params = { features = ["idiomatic-sh-ryo-store/crossings", "idiomatic-sh-ryo-table/fixtures"] }` | `params = { features = ["idiomatic-sh-ryo-store/crossings", "idiomatic-sh-ryo-table/fixtures", "idiomatic-sh-ryo-tree/fixtures", "idiomatic-sh-ryo-relations/fixt..` |
-| the review (`BindEnv`); application/project's `CrossFileEnv` (operators' item 4, tree's item 3: five collaborators, form B) | `drafted. Two are on use cases:`ScanEnv` (execute) and `LintEnv` (lint), each in `use_case.rs`. Four are on domain services:
-`LoadEnv` (programs), `LowerEnv` (p..` | `drafted. Three are on use cases:`ScanEnv` (execute), `CrossFileEnv` (cross_file) and `LintEnv` (lint), each in `use_case.rs`. Five are on domain services:
-`Loa..` |
+| the crate reviews (`BindEnv`); application/project's `CrossFileEnv` (five collaborators, form B) | the 5d text: two environment traits on use cases, four on domain services | the 5d text: three on use cases (`ScanEnv` in execute, `CrossFileEnv` in cross_file, `LintEnv` in lint, each in `use_case.rs`) and five on domain services |
 | the review | `domain-relations` description: "`description/`, `terms/`, `cells/`, and the contract `row_writer/`" | "`description/` (its types in `description/types.rs`), `terms/`, `cells/`, the contract `row_writer/` and the crate-private `form/`" |
 
 #### 9b. The nine languages' `crate-<lang>` and `nu-hex-<lang>` entries, beside the `language` spec of section 2
@@ -665,7 +748,9 @@ The crate reviews' "Needs other crates" lines for this file: edits in place, the
 { alias = "crate-profile", spec = "idiomatic.arch/crate", include = ["crates/outbound/idiomatic-sh-ryo-profile"], params = { package = "idiomatic-sh-ryo-profile", library = "ryo_profile", binary = "absent", distribution = "crates-io" }, description = "The `profile` crate (outbound, published): every real measuring tool, one adapter of its `instruments` port (an `InstrumentsPort`, whose supertrait is `ryo_measure::Instruments`) per tool, and a tenth adapter, `InstrumentsOnAdapter` (`factory::on()`), every tool at once; a caller opts in, no default build links it." },  #   //  #
 ```
 
-DECIDED: profile_tools lives where main and the tip have it, a library of the harness at `tools/profile_tools` implementing no port; main's `ProfileToolsPort` and its `linux` adapter come back inside tools/benchmark (benchmarks decision 4).
+DECIDED: profile_tools lives where main and the tip have it, a library of the harness at `tools/profile_tools`
+implementing no port; main's `ProfileToolsPort` and its `linux` adapter come back inside tools/benchmark (benchmarks
+decision 4).
 
 #### 9d. Rules the reviewers drafted, placed (workspace lines of `crates/ryo/tastemaker.toml`, beside `static-domain-interfaces`)
 
@@ -677,8 +762,10 @@ DECIDED: profile_tools lives where main and the tip have it, a library of the ha
 
 - `lint-path-never-checks`: the review, as drafted in ryoql sheet 5t (intent, globs, planted fault).
 - `one-place-spreads-jobs`: the review, as drafted in scheduler sheet 5t.
-- `the-sdk-picks-nothing-below` 0.1.0: the review, as drafted in SDK sheet 5r; its rule text goes to `tm-assets/tastemaker/rules/the-sdk-picks-nothing-below/0.1.0/` when the assets are made (tm-rules.md lists it).
-- `use-case-ports`: its 0.2.0 generic form (section 4) admits `RowsUseCaseImpl<E>`'s `LintUseCaseImpl<E>` field as it admits `scan: E::Scan`; no change.
+- `the-sdk-picks-nothing-below` 0.1.0: the review, as drafted in SDK sheet 5r; its rule text goes to
+  `tm-assets/tastemaker/rules/the-sdk-picks-nothing-below/0.1.0/` when the assets are made (tm-rules.md lists it).
+- `use-case-ports`: its 0.2.0 generic form (section 4) admits `RowsUseCaseImpl<E>`'s `LintUseCaseImpl<E>` field as it
+  admits `scan: E::Scan`; no change.
 
 #### 9e. Placed drafts
 
@@ -687,12 +774,28 @@ DECIDED: profile_tools lives where main and the tip have it, a library of the ha
 
 ### 5.13 Profiling by the injected instruments
 
-`ryo_measure` holds one trait, `Instruments` (`enter`, `leave`, `outcome`), its newtypes and one Off, `InstrumentsOff`, which every default composition passes (the product, every gate image, `Linter::new`, the `ryo` binary). Every real tool is one adapter of the same trait in `ryo_profile` (`InstrumentsClockAdapter`, `InstrumentsAllocationsAdapter`, `InstrumentsCountsAdapter`, `InstrumentsTraceAdapter`, `InstrumentsInstructionsAdapter`, `InstrumentsSamplesAdapter`, `InstrumentsHeapSnapshotAdapter`, `InstrumentsHardwareAdapter`, `InstrumentsRunCountersAdapter`, and `InstrumentsOnAdapter` for every tool, built by `factory::on()`): what is measured is decided by the adapter an edge passes to `new`. No cargo feature and no runtime tool list anywhere; the command line package ships two binaries, `ryo` (passes `InstrumentsOff`, links no ryo_profile code) and `ryo-profile` (passes `factory::on()` or the one adapter `--tool <name>` names); the `*_metered` images pass an adapter in their `main`. Build 139's printed clock keys are `InstrumentsRunCountersAdapter`' readings at the owners' points (no engine crate reads a clock; execute's `ScanClocks`, scheduler's `ChildCpu`, project's `workers_cpu` are removed). G5 is checked per binary (0 tool symbols in `ryo`, `tm`, `vec`, `vec_ts`, `vec_rust`); G6 is "the `ryo` binary links no ryo_profile code"; `every-tool-has-off` is retired (one Off for the one trait). Text below that speaks of slots, a kit or a `profile` feature is the record. The rules `service-takes-instruments`, `instruments-composed-at-edge` (no engine crate, the SDK, no gate image and the `ryo` binary never name `ryo_profile`), `no-local-timing` and `measure-is-pure` keep their meaning with these names.
+`ryo_measure` holds one trait, `Instruments` (`enter`, `leave`, `outcome`), its newtypes and one Off, `InstrumentsOff`,
+which every default composition passes (the product, every gate image, `Linter::new`, the `ryo` binary). Every real tool
+is one adapter of the same trait in `ryo_profile` (`InstrumentsClockAdapter`, `InstrumentsAllocationsAdapter`,
+`InstrumentsCountsAdapter`, `InstrumentsTraceAdapter`, `InstrumentsInstructionsAdapter`, `InstrumentsSamplesAdapter`,
+`InstrumentsHeapSnapshotAdapter`, `InstrumentsHardwareAdapter`, `InstrumentsRunCountersAdapter`, and
+`InstrumentsOnAdapter` for every tool, built by `factory::on()`): what is measured is decided by the adapter an edge
+passes to `new`. No cargo feature and no runtime tool list anywhere; the command line package ships two binaries, `ryo`
+(passes `InstrumentsOff`, links no ryo_profile code) and `ryo-profile` (passes `factory::on()` or the one adapter
+`--tool <name>` names); the `*_metered` images pass an adapter in their `main`. Build 139's printed clock keys are
+`InstrumentsRunCountersAdapter`' readings at the owners' points (no engine crate reads a clock; execute's `ScanClocks`,
+scheduler's `ChildCpu`, project's `workers_cpu` are removed). G5 is checked per binary (0 tool symbols in `ryo`, `tm`,
+`vec`, `vec_ts`, `vec_rust`); G6 is "the `ryo` binary links no ryo_profile code"; `every-tool-has-off` is retired (one
+Off for the one trait). Text below that speaks of slots, a kit or a `profile` feature is the record. The rules
+`service-takes-instruments`, `instruments-composed-at-edge` (no engine crate, the SDK, no gate image and the `ryo`
+binary never name `ryo_profile`), `no-local-timing` and `measure-is-pure` keep their meaning with these names.
 
 Owner: "B"; "the way that we inject tools, we should have a data structure which holds all of our tools and we inject
-that. That way we are necessarily including all of our tools in every single instance of it."; "Yes and then this needs to
+that. That way we are necessarily including all of our tools in every single instance of it."; "Yes and then this needs
+to
 be enforced for Tastemaker". Edits in place: section 1's `domain-libraries` gains `ryo_measure` and `internal-packages`
-gains `idiomatic-sh-ryo-measure`; 6a's `test-only-features` gains `idiomatic-sh-ryo-measure/fixtures`. The five rules below hold profiling.
+gains `idiomatic-sh-ryo-measure`; 6a's `test-only-features` gains `idiomatic-sh-ryo-measure/fixtures`. The five rules
+below hold profiling.
 
 #### 10a. domain/measure (crate number 24)
 
@@ -712,16 +815,24 @@ gains `idiomatic-sh-ryo-measure`; 6a's `test-only-features` gains `idiomatic-sh-
 { alias = "no-local-timing", rule = "idiomatic.arch/client-at-adapter", include = ["crates/{domain,application,inbound}/**/src/**/*.rs", "crates/outbound/idiomatic-sh-ryo-{language,store,cache,corpus,scheduler}/src/**/*.rs", "crates/languages/**/src/**/*.rs", "crates/edges/idiomatic-sh-ryo-sdk/src/**/*.rs", "crates/edges/idiomatic-sh-ryo/src/**/*.rs"], params = { libraries = ["std::time::Instant", "std::time::SystemTime", "cpu_time::*", "tracing::span", "tracing::info_span", "crabgrind::*", "perf_event::*"] }, description = "The rule's scope is the engine crates: every domain, application and inbound crate, the nine languages, the outbound crates language, store, cache, corpus and scheduler, the SDK edge and the command line edge (both binaries, `ryo` and `ryo-profile`); their tests and fixtures are inside it like any source (owner: \"No, no exception\"). One crate is outside it, and nothing else: `idiomatic-sh-ryo-profile`, the one crate whose purpose is to read clocks (every real measuring tool, which only an edge that opts in links). The command line has no `--timings` view: timing a run is the `ryo-profile` binary passing a `ryo_profile` adapter, whose lines it prints. No crate in scope calls a clock, an allocator counter, a tracing span or a profiler itself; it measures only through the injected `ryo_measure::Instruments`." },  #  #: the command line edge `idiomatic-sh-ryo` is back inside the `include` (its `--timings`, `TimingsView` and every `Instant` and `tracing` span read in it are gone, F10); only `idiomatic-sh-ryo-profile` stays outside; was outside, with "and the command line edge `idiomatic-sh-ryo`, whose `--timings` view (F10) is the user's own timing output, read from `std::time::Instant` and `tracing` spans" in the description
 ```
 
-`service-takes-instruments`, `instruments-composed-at-edge` and `every-tool-has-off` are new rules (RyoQL facts over the Rust
-provider, as `no-cell-copies` in 6b); their texts go to `tm-assets/tastemaker/rules/<name>/0.1.0/` with a planted scenario each
-when the assets are made. `measure-is-pure` and `no-local-timing` reuse existing rules (`internal-package-allowlist`, here with
+`service-takes-instruments`, `instruments-composed-at-edge` and `every-tool-has-off` are new rules (RyoQL facts over the
+Rust
+provider, as `no-cell-copies` in 6b); their texts go to `tm-assets/tastemaker/rules/<name>/0.1.0/` with a planted
+scenario each
+when the assets are made. `measure-is-pure` and `no-local-timing` reuse existing rules (`internal-package-allowlist`,
+here with
 an `external-packages` list, which that rule needs as a new parameter; `client-at-adapter`). O8, decided
-by the coordinator: build 139's printed clocks (M18 `ScanClocks`, M33 `spread`'s `child_cpu`, the `CHECK_SESSION live` phase
-keys) read the kit's ninth slot, `RunCounters`; its real adapter `InstrumentsRunCountersAdapter` is the scheduler's outbound adapter
+by the coordinator: build 139's printed clocks (M18 `ScanClocks`, M33 `spread`'s `child_cpu`, the `CHECK_SESSION live`
+phase
+keys) read the kit's ninth slot, `RunCounters`; its real adapter `InstrumentsRunCountersAdapter` is the scheduler's
+outbound adapter
 (`client-at-adapter` names an outside clock only in an adapter), and the product and gate images compose it in
-`ryo_scheduler::GateKit`, so `no-local-timing` holds with no exception. The store's `crossings` feature is gone (settlement 5:
-its crossing test counts through `RecordingInstruments::enters`), so 6a's list no longer names it. The counting allocator is
-`ryo_measure::allocations::counting_allocator::value::CountingAllocator`, in ryo_measure proper (std only; not under `fixtures`), so the metered
+`ryo_scheduler::GateKit`, so `no-local-timing` holds with no exception. The store's `crossings` feature is gone
+(settlement 5:
+its crossing test counts through `RecordingInstruments::enters`), so 6a's list no longer names it. The counting
+allocator is
+`ryo_measure::allocations::counting_allocator::value::CountingAllocator`, in ryo_measure proper (std only; not under
+`fixtures`), so the metered
 images and the engine crates' allocation tests take the one definition without a test-only feature.
 
 #### 10c. Which rules hold which crate
@@ -750,14 +861,19 @@ fifteen others: no exposed port, no plugin, no use case implementing another cra
 ```
 
 CLOSED: the open item was that api.txt placed the ten adapters at
-`src/<tool>/service.rs` and `meter/types.rs`, as a domain crate places concepts, which nu-hex 0.4.0 does not place (concepts
+`src/<tool>/service.rs` and `meter/types.rs`, as a domain crate places concepts, which nu-hex 0.4.0 does not place
+(concepts
 only under `src/domain/`; an outside client only beneath an outbound port's `adapters/`, `client-at-adapter`, which
-`no-local-timing` reads, 10b; a port needs an interface of its own). The crate's paths moved: every real tool is an adapter
+`no-local-timing` reads, 10b; a port needs an interface of its own). The crate's paths moved: every real tool is an
+adapter
 of one port of its own, `instruments`, whose interface `InstrumentsPort: ryo_measure::Instruments` adds the one method
-`lines` (the rows each adapter answered inherently); the all-at-once composite is an application service. Checked against
+`lines` (the rows each adapter answered inherently); the all-at-once composite is an application service. Checked
+against
 nu-hex 0.4.0 (port 0.3.4, adapter 0.4.0, application-service 0.1.2). the all-at-once composite is the
-tenth adapter `on/InstrumentsOnAdapter`, and each tool's code is written once in the port's crate-private `tools/<tool>/service.rs`;
-no application layer (the table's namespaces, port, adapters and tools rows are the layout now; its application row is the
+tenth adapter `on/InstrumentsOnAdapter`, and each tool's code is written once in the port's crate-private
+`tools/<tool>/service.rs`;
+no application layer (the table's namespaces, port, adapters and tools rows are the layout now; its application row is
+the
 record).
 
 | Part | File | Holds | Rules it meets |
@@ -774,19 +890,26 @@ record).
 
 `no-local-timing` as written above excluded no adapter, so the adapters' outside clients (cpu-time, tracing, crabgrind,
 perf-event2, tikv-jemalloc-ctl) would have been reported wherever they sat; its entry (10b) now excludes this crate's
-`src/outbound/instruments/adapters/**` only, as 10c always said ("an outside clock only in an adapter, here"). Not run: `tm
-check` over a built crate (the crate is not built; the check above reads the spec and rule texts against the drafted tree,
+`src/outbound/instruments/adapters/**` only, as 10c always said ("an outside clock only in an adapter, here"). Not run:
+`tm
+check` over a built crate (the crate is not built; the check above reads the spec and rule texts against the drafted
+tree,
 profile sheet section 5t).
 
 OPEN for the tm-steward:
 
-1. nu-hex 0.4.0's `library-only` condition selects a root that declares `pub mod domain;` or `pub mod application;`; this
-   crate's root is `pub mod outbound;` alone, so `src/inbound.rs` is required (count 1). The condition needs to read a root
+1. nu-hex 0.4.0's `library-only` condition selects a root that declares `pub mod domain;` or `pub mod application;`;
+   this
+   crate's root is `pub mod outbound;` alone, so `src/inbound.rs` is required (count 1). The condition needs to read a
+   root
    whose only public module is `outbound` too (a library of adapters with no use case).
-2. port 0.3.4 places no `tools.rs` or `tools/<tool>/service.rs` and `tools/<tool>/service.rs`: it needs templates for a port's crate-private shared code (files
-   `tools/{tool}.rs` and `tools/{tool}/service.rs`, `pub(crate)` items only, named in the port module beside `adapters`), so every adapter of a port can
+2. port 0.3.4 places no `tools.rs` or `tools/<tool>/service.rs` and `tools/<tool>/service.rs`: it needs templates for a
+   port's crate-private shared code (files
+   `tools/{tool}.rs` and `tools/{tool}/service.rs`, `pub(crate)` items only, named in the port module beside
+   `adapters`), so every adapter of a port can
    wrap one implementation of each tool without one adapter holding another.
-3. nu-hex's `io-at-boundary` entry excludes `**/adapters/**` only; `tools/samples/service.rs` opens perf's control FIFO (`std::fs`),
+3. nu-hex's `io-at-boundary` entry excludes `**/adapters/**` only; `tools/samples/service.rs` opens perf's control FIFO
+   (`std::fs`),
    so the same change places `tools/` on the boundary (`**/tools/**` beside `**/adapters/**`).
 
 ## 6. Requirements

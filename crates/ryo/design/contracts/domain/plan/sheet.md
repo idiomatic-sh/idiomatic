@@ -622,7 +622,7 @@ The stubs' Tastemaker results are in tm-assets/proof/stubs-specs.tsv.
 | `RuleRole::Observed` gives the same marks as today's retain | none | **MISSING**: one case per pass with a producer |
 
 ## 7. Perf gains it carries
-From `contracts/perf-gains.tsv` (57 rows since the perf-gains review, ; read at 54); the rows whose crate column names `domain/plan`. Figures are the TSV's.
+From `contracts/perf-gains.tsv`, the rows whose crate column names `domain/plan`. Figures are the TSV's.
 
 | Row | Gain (measured) | What in the draft keeps it |
 |---|---|---|

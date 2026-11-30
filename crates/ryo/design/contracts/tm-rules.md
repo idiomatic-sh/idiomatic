@@ -10,24 +10,52 @@
 ## 1. Purpose
 
 Every drafted crate must pass the Tastemaker rules that reach Ryo. This page enumerates them as they stand on the trunk
-(2a207464c): every standalone rule entry, the nine languages' own entries, every spec placement, each spec's rules, where
+(2a207464c): every standalone rule entry, the nine languages' own entries, every spec placement, each spec's rules,
+where
 each spec is placed today, and which entries must be re-pointed or need a new version for the new tree.
 
 Summary:
-1. `crates/ryo/tastemaker.toml` holds 48 rule entries (28 distinct rules), 32 spec entries and 26 template entries; each of the nine `languages/<lang>/tastemaker.toml` adds 3 rule entries (27 in all, 3 distinct rules).
-2. The 32 spec entries place 11 specs directly (`crate` x13, `nu-hex` x10, `idiomatic-rust`, `idiomatic-project`, `cli`, `sdk`, `pipeline`, `distribution`, ryo `language`, `provider-imports`, `benchmark-collector`); those place 13 more (`use-case`, `port`, `adapter`, `concept`, `collection`, `item`, `application-service`, `command`, `entry`, ryo `contract`, `benchmark`, `benchmark-linter`, `collector-execution`): 24 specs, 404 rule rows.
-3. In all 252 distinct rule ids reach Ryo (a shared rule placed by several specs is counted once; spec-local rules such as `language/adapter-name` count on their own).
-4. Layout and naming: 53 rules (file roles, kind suffixes, module files, file length, catch-all names, collections, workspace membership).
-5. Imports and layers: 37 rules (`layer-order`, `layer-matrix`, `import-directions`, the 14 internal-package and 5 local-dependency allowlists, `library-surface`, client and I/O at the adapter).
-6. Public types and signatures: 35 rules (the seven `no-bare-*`, `no-public-options`, `no-sync-in-public-api`, `no-reexports`, `public-fields`, `plain-port-types`, `validation-at-edges`).
-7. Traits and ports: 29 rules (`no-default-trait-methods`, `interface-shape`, `use-case-methods`, `use-case-ports`, `extension-point-ports`, `interface-present-unless-item-trait`, port contracts and fakes). Tests and fixtures: 35 rules (case tables, BDD pairs, item contracts and fixtures, benches). Code hygiene and runtime discipline: 33.
-8. Ryo-specific: 30 rules (the 14 standalone `idiomatic.ryo/*` rules, the ryo specs' own rules, and the arch rules written for Ryo: `operator-meaning-once`, `catalog-lists-every-item`, `grammar-lists-every-parser`, `no-language-names`).
-9. RE-POINT: 43 of the 48 rule entries and 31 of the 32 spec entries name a path that will not exist in the new tree (`crates/{core,execution,execution_domain,executor,matching,values,query_language,language,relations,sdk,benchmark,benchmark_contracts}`, `cli/`, `languages/*`, `distribution`); on the new tree they match nothing and pass silently. The `internal-packages` variable lists 7 packages that go (core, execution, execution-domain, executor, matching, query_language, values) and none of the 17 new ones.
-10. NEW VERSION: 7 shared rule rows hard-code `cli/` or `languages/**` (`io-at-boundary`, `no-temp-in-use-cases`, `repeated-string-literals`, `pub-item-unreferenced-elsewhere` x2, `one-type-per-name`, `readme-blocks-executed`), and the ryo `language` spec hard-codes `ryo::languages::Parse`/`Project` and the SDK as a language's only dependency; all need new versions, never edits.
+1. `crates/ryo/tastemaker.toml` holds 48 rule entries (28 distinct rules), 32 spec entries and 26 template entries; each
+   of the nine `languages/<lang>/tastemaker.toml` adds 3 rule entries (27 in all, 3 distinct rules).
+2. The 32 spec entries place 11 specs directly (`crate` x13, `nu-hex` x10, `idiomatic-rust`, `idiomatic-project`, `cli`,
+   `sdk`, `pipeline`, `distribution`, ryo `language`, `provider-imports`, `benchmark-collector`); those place 13 more
+   (`use-case`, `port`, `adapter`, `concept`, `collection`, `item`, `application-service`, `command`, `entry`, ryo
+   `contract`, `benchmark`, `benchmark-linter`, `collector-execution`): 24 specs, 404 rule rows.
+3. In all 252 distinct rule ids reach Ryo (a shared rule placed by several specs is counted once; spec-local rules such
+   as `language/adapter-name` count on their own).
+4. Layout and naming: 53 rules (file roles, kind suffixes, module files, file length, catch-all names, collections,
+   workspace membership).
+5. Imports and layers: 37 rules (`layer-order`, `layer-matrix`, `import-directions`, the 14 internal-package and 5
+   local-dependency allowlists, `library-surface`, client and I/O at the adapter).
+6. Public types and signatures: 35 rules (the seven `no-bare-*`, `no-public-options`, `no-sync-in-public-api`,
+   `no-reexports`, `public-fields`, `plain-port-types`, `validation-at-edges`).
+7. Traits and ports: 29 rules (`no-default-trait-methods`, `interface-shape`, `use-case-methods`, `use-case-ports`,
+   `extension-point-ports`, `interface-present-unless-item-trait`, port contracts and fakes). Tests and fixtures: 35
+   rules (case tables, BDD pairs, item contracts and fixtures, benches). Code hygiene and runtime discipline: 33.
+8. Ryo-specific: 30 rules (the 14 standalone `idiomatic.ryo/*` rules, the ryo specs' own rules, and the arch rules
+   written for Ryo: `operator-meaning-once`, `catalog-lists-every-item`, `grammar-lists-every-parser`,
+   `no-language-names`).
+9. RE-POINT: 43 of the 48 rule entries and 31 of the 32 spec entries name a path that will not exist in the new tree
+   (`crates/{core,execution,execution_domain,executor,matching,values,query_language,language,relations,sdk,benchmark,benchmark_contracts}`,
+   `cli/`, `languages/*`, `distribution`); on the new tree they match nothing and pass silently. The `internal-packages`
+   variable lists 7 packages that go (core, execution, execution-domain, executor, matching, query_language, values) and
+   none of the 17 new ones.
+10. NEW VERSION: 7 shared rule rows hard-code `cli/` or `languages/**` (`io-at-boundary`, `no-temp-in-use-cases`,
+    `repeated-string-literals`, `pub-item-unreferenced-elsewhere` x2, `one-type-per-name`, `readme-blocks-executed`),
+    and the ryo `language` spec hard-codes `ryo::languages::Parse`/`Project` and the SDK as a language's only
+    dependency; all need new versions, never edits.
 
-Where the text lives. Shared (`idiomatic.arch`) definitions: `tastemaker/{rules,specs}/<name>/<version>/{rule,spec}.toml` at the repository root (the `../../tastemaker` dependency of `crates/ryo/tastemaker.toml`). Ryo's own (`idiomatic.ryo`): `crates/ryo/tastemaker/{rules,specs}/...`. Every query is also mirrored, by name and hash, under `crates/tastemaker/benchmarks/check/tests/fixtures/rules/<ns>-[<spec>-]<rule>-<hash>/query.ryoql` (cited in each row as `query:`). `/workspaces/idiomatic-internal` HEAD holds only older versions: `crates/ryo/tastemaker/specs/contract/0.1.0` and `language/0.1.0` (the trunk has 0.7.1 and 0.4.18), and shared specs one to four minor versions behind; this file follows the trunk.
+Where the text lives. Shared (`idiomatic.arch`) definitions:
+`tastemaker/{rules,specs}/<name>/<version>/{rule,spec}.toml` at the repository root (the `../../tastemaker` dependency
+of `crates/ryo/tastemaker.toml`). Ryo's own (`idiomatic.ryo`): `crates/ryo/tastemaker/{rules,specs}/...`. Every query is
+also mirrored, by name and hash, under
+`crates/tastemaker/benchmarks/check/tests/fixtures/rules/<ns>-[<spec>-]<rule>-<hash>/query.ryoql` (cited in each row as
+`query:`). `/workspaces/idiomatic-internal` HEAD holds only older versions: `crates/ryo/tastemaker/specs/contract/0.1.0`
+and `language/0.1.0` (the trunk has 0.7.1 and 0.4.18), and shared specs one to four minor versions behind; this file
+follows the trunk.
 
-Flags: **RE-POINT** = the entry's include, params or variable names a crate or folder that will not exist in the new tree; **NEW VERSION** = a shared definition hard-codes such a path.
+Flags: **RE-POINT** = the entry's include, params or variable names a crate or folder that will not exist in the new
+tree; **NEW VERSION** = a shared definition hard-codes such a path.
 
 ## 2. Scope
 
@@ -122,7 +150,12 @@ None.
 
 ### 5.5 The nine languages' own `tastemaker.toml` (`crates/ryo/languages/<lang>/tastemaker.toml`, `closed = false`)
 
-Each holds the same three rules: `idiomatic.ryo/source-import-allowlist` over `tastemaker.toml` and `src/tastemaker.toml` (the `src/tastemaker.toml` `imports-allow` must list exactly the `libraries` and `domain-libraries`); `idiomatic.arch/client-at-adapter` over `**` minus tests and fixtures (the parser libraries only in the syntax adapter); `idiomatic.arch/no-library-types-at-boundary` over `src/**/*.rs` with `contracts = ["ryo::*"]` (no library type crosses a contract). **RE-POINT**: `contracts = ["ryo::*"]` names the SDK; the draft has languages import `ryo_language`.
+Each holds the same three rules: `idiomatic.ryo/source-import-allowlist` over `tastemaker.toml` and
+`src/tastemaker.toml` (the `src/tastemaker.toml` `imports-allow` must list exactly the `libraries` and
+`domain-libraries`); `idiomatic.arch/client-at-adapter` over `**` minus tests and fixtures (the parser libraries only in
+the syntax adapter); `idiomatic.arch/no-library-types-at-boundary` over `src/**/*.rs` with `contracts = ["ryo::*"]` (no
+library type crosses a contract). **RE-POINT**: `contracts = ["ryo::*"]` names the SDK; the draft has languages import
+`ryo_language`.
 
 | language | rules | libraries | domain-libraries |
 |---|---|---|---|
@@ -173,15 +206,23 @@ Each holds the same three rules: `idiomatic.ryo/source-import-allowlist` over `t
 | 190 | crate-benchmark-contracts | `idiomatic.arch/crate` | `crates/benchmark_contracts` | `{"binary": "absent", "distribution": "absent", "library": "benchmark_contracts", "package": "idiomatic-sh-benchmark-contracts"}` | RE-POINT | A crate: its package files, named for its product and folder, its library root, its README and its bench (split by workload when it grows, ... |
 | 191 | nu-hex-benchmark-contracts | `idiomatic.arch/nu-hex` | `crates/benchmark_contracts` | `{"exposed": "[]", "implements": "[]", "item-trait": "[]", "plugins": "[]"}` | RE-POINT | Domain owns core concepts, invariants, algorithms and data models, independent of I/O and workflow. |
 
-Templates (26 entries, lines 77-102) are files, not rules; the ones that name old paths and must be re-pointed: `build-script` `cli/build.rs`; `compile-fail`, `ui-case`, `ui-stderr`, `ui-pass`, `allocation-test` under `crates/language/tests/`; the four `sdk-*` under `crates/sdk/tests/`; `lint-allocation-test` `crates/core/tests/allocation.rs`; `public-api` `crates/sdk/api.txt`; `benchmark-doc-page` `crates/benchmark/docs/`.
+Templates (26 entries, lines 77-102) are files, not rules; the ones that name old paths and must be re-pointed:
+`build-script` `cli/build.rs`; `compile-fail`, `ui-case`, `ui-stderr`, `ui-pass`, `allocation-test` under
+`crates/language/tests/`; the four `sdk-*` under `crates/sdk/tests/`; `lint-allocation-test`
+`crates/core/tests/allocation.rs`; `public-api` `crates/sdk/api.txt`; `benchmark-doc-page` `crates/benchmark/docs/`.
 
 ### 5.7 One table per spec
 
-Within a spec a rule placed twice is one row (its second include after "also"). Part rules repeat across the part specs (`hollow-artifacts`, `validation-at-edges`, `no-runtime-fixtures`, `factory-calls`, `test-shape`, `test-runners-match-rows`, `case-expectation`, `unit-cases`, `proof-beside`, `no-inherent-impls`, `hollow-types`, `public-fields`, `no-domain-aliases`, `error-name`): they are listed in every spec that places them, because the include differs.
+Within a spec a rule placed twice is one row (its second include after "also"). Part rules repeat across the part specs
+(`hollow-artifacts`, `validation-at-edges`, `no-runtime-fixtures`, `factory-calls`, `test-shape`,
+`test-runners-match-rows`, `case-expectation`, `unit-cases`, `proof-beside`, `no-inherent-impls`, `hollow-types`,
+`public-fields`, `no-domain-aliases`, `error-name`): they are listed in every spec that places them, because the include
+differs.
 
 #### `idiomatic.arch/crate` 0.13.2
 
-Source: `tastemaker/specs/crate/0.13.2/spec.toml`. A crate: its package files, named for its product and folder, its library root, its README and its bench (split by workload when it grows, S2), and the test support its unit tests share.
+Source: `tastemaker/specs/crate/0.13.2/spec.toml`. A crate: its package files, named for its product and folder, its
+library root, its README and its bench (split by workload when it grows, S2), and the test support its unit tests share.
 Templates: 18.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -203,8 +244,11 @@ Templates: 18.
 
 #### `idiomatic.arch/nu-hex` 0.3.7
 
-Source: `tastemaker/specs/nu-hex/0.3.7/spec.toml`. Domain owns core concepts, invariants, algorithms and data models, independent of I/O and workflow.
-Places: `idiomatic.arch/application-service@0.1.2` at `src/application/{application}`; `idiomatic.arch/use-case@0.1.3` at `src/inbound/use_cases/{use-case}`; `idiomatic.arch/port@0.3.4` at `src/outbound/{port}`; `idiomatic.arch/concept@0.1.3` at `src/domain/{concept}`. Templates: 9.
+Source: `tastemaker/specs/nu-hex/0.3.7/spec.toml`. Domain owns core concepts, invariants, algorithms and data models,
+independent of I/O and workflow.
+Places: `idiomatic.arch/application-service@0.1.2` at `src/application/{application}`; `idiomatic.arch/use-case@0.1.3`
+at `src/inbound/use_cases/{use-case}`; `idiomatic.arch/port@0.3.4` at `src/outbound/{port}`;
+`idiomatic.arch/concept@0.1.3` at `src/domain/{concept}`. Templates: 9.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
 |---|---|---|---|---|---|
@@ -223,7 +267,8 @@ Places: `idiomatic.arch/application-service@0.1.2` at `src/application/{applicat
 
 #### `idiomatic.arch/use-case` 0.1.3
 
-Source: `tastemaker/specs/use-case/0.1.3/spec.toml`. One use case of a core: the interface an edge calls, the body that holds its injected ports and explicitly owned invocation state, its test, and the plain types and errors it has.
+Source: `tastemaker/specs/use-case/0.1.3/spec.toml`. One use case of a core: the interface an edge calls, the body that
+holds its injected ports and explicitly owned invocation state, its test, and the plain types and errors it has.
 Templates: 17.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -257,7 +302,8 @@ Templates: 17.
 
 #### `idiomatic.arch/port` 0.3.4
 
-Source: `tastemaker/specs/port/0.3.4/spec.toml`. One outbound port of a core: the trait the core's use cases call, its contract every implementation runs, and its plain types, errors and schemas.
+Source: `tastemaker/specs/port/0.3.4/spec.toml`. One outbound port of a core: the trait the core's use cases call, its
+contract every implementation runs, and its plain types, errors and schemas.
 Places: `idiomatic.arch/adapter@0.4.0` at `adapters/{implementation}`. Templates: 16.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -290,7 +336,8 @@ Places: `idiomatic.arch/adapter@0.4.0` at `adapters/{implementation}`. Templates
 
 #### `idiomatic.arch/adapter` 0.4.0
 
-Source: `tastemaker/specs/adapter/0.4.0/spec.toml`. One adapter: an implementation of one outbound port of a core, its test running the core's contract, and its settings, schemas, types and errors.
+Source: `tastemaker/specs/adapter/0.4.0/spec.toml`. One adapter: an implementation of one outbound port of a core, its
+test running the core's contract, and its settings, schemas, types and errors.
 Templates: 15.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -397,7 +444,8 @@ Places: `idiomatic.arch/collection@0.1.1` at `collections/{collection}`. Templat
 
 #### `idiomatic.arch/application-service` 0.1.2
 
-Source: `tastemaker/specs/application-service/0.1.2/spec.toml`. An optional cohesive application operation and its related structures, over injected outbound contracts and pure domain functions.
+Source: `tastemaker/specs/application-service/0.1.2/spec.toml`. An optional cohesive application operation and its
+related structures, over injected outbound contracts and pure domain functions.
 Templates: 25.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -422,7 +470,8 @@ Templates: 25.
 
 #### `idiomatic.arch/idiomatic-rust` 0.1.16
 
-Source: `tastemaker/specs/idiomatic-rust/0.1.16/spec.toml`. The Rust policy rules every product that writes Rust places once: how code is written, whatever its shape.
+Source: `tastemaker/specs/idiomatic-rust/0.1.16/spec.toml`. The Rust policy rules every product that writes Rust places
+once: how code is written, whatever its shape.
 Templates: 0.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -528,7 +577,9 @@ Templates: 0.
 
 #### `idiomatic.arch/idiomatic-project` 0.3.5
 
-Source: `tastemaker/specs/idiomatic-project/0.3.5/spec.toml`. The rules every product of the monorepo is held to whatever language it is written in: the length of a file, the names of directories, the product's Cargo workspace, and the formats of its data.
+Source: `tastemaker/specs/idiomatic-project/0.3.5/spec.toml`. The rules every product of the monorepo is held to
+whatever language it is written in: the length of a file, the names of directories, the product's Cargo workspace, and
+the formats of its data.
 Templates: 0.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -550,7 +601,8 @@ Templates: 0.
 
 #### `idiomatic.arch/sdk` 0.1.3
 
-Source: `tastemaker/specs/sdk/0.1.3/spec.toml`. A product's SDK crate, applied beside its `crate` entry: the resources and verbs a user of the product calls, mirroring the command line.
+Source: `tastemaker/specs/sdk/0.1.3/spec.toml`. A product's SDK crate, applied beside its `crate` entry: the resources
+and verbs a user of the product calls, mirroring the command line.
 Places: `idiomatic.arch/entry@0.1.2` at `src/resources/{resource}/{entry}`. Templates: 11.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -565,7 +617,8 @@ Places: `idiomatic.arch/entry@0.1.2` at `src/resources/{resource}/{entry}`. Temp
 
 #### `idiomatic.arch/entry` 0.1.2
 
-Source: `tastemaker/specs/entry/0.1.2/spec.toml`. One entry of an SDK: the public function a user calls, its test, its composition and connections and its schemas.
+Source: `tastemaker/specs/entry/0.1.2/spec.toml`. One entry of an SDK: the public function a user calls, its test, its
+composition and connections and its schemas.
 Templates: 11.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -587,7 +640,9 @@ Templates: 11.
 
 #### `idiomatic.arch/cli` 0.12.3
 
-Source: `tastemaker/specs/cli/0.12.3/spec.toml`. A command line crate, applied beside its `crate` entry: main on the allocator ruff and uv ship (jemalloc, mimalloc on Windows), the command tree (the root that lists the resources, a module file per resource and one per command), the `Outcome` every command returns, the `Edge` every command takes, ...
+Source: `tastemaker/specs/cli/0.12.3/spec.toml`. A command line crate, applied beside its `crate` entry: main on the
+allocator ruff and uv ship (jemalloc, mimalloc on Windows), the command tree (the root that lists the resources, a
+module file per resource and one per command), the `Outcome` every command returns, the `Edge` every command takes, ...
 Places: `idiomatic.arch/command@0.2.1` at `src/resources/{resource}/{command}`. Templates: 38.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -601,7 +656,8 @@ Places: `idiomatic.arch/command@0.2.1` at `src/resources/{resource}/{command}`. 
 
 #### `idiomatic.arch/command` 0.2.1
 
-Source: `tastemaker/specs/command/0.2.1/spec.toml`. One command of a command line: its arguments and thin run, its test, its composition and connections and its schemas.
+Source: `tastemaker/specs/command/0.2.1/spec.toml`. One command of a command line: its arguments and thin run, its test,
+its composition and connections and its schemas.
 Templates: 8.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -623,7 +679,8 @@ Templates: 8.
 
 #### `idiomatic.arch/pipeline` 0.1.0
 
-Source: `tastemaker/specs/pipeline/0.1.0/spec.toml`. Structural test wiring beside a pipeline use case; executable product tests prove lifecycle behavior.
+Source: `tastemaker/specs/pipeline/0.1.0/spec.toml`. Structural test wiring beside a pipeline use case; executable
+product tests prove lifecycle behavior.
 Templates: 0.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -633,7 +690,10 @@ Templates: 0.
 
 #### `idiomatic.arch/distribution` 0.3.5
 
-Source: `tastemaker/specs/distribution/0.3.5/spec.toml`. A product's `distribution` directory, beside its command line crate: the root of the `distribution` test target that crate's manifest declares, the check that holds a build's findings on real projects to the expected ones, the `distribution` bench that runs those projects through that check as it ...
+Source: `tastemaker/specs/distribution/0.3.5/spec.toml`. A product's `distribution` directory, beside its command line
+crate: the root of the `distribution` test target that crate's manifest declares, the check that holds a build's
+findings on real projects to the expected ones, the `distribution` bench that runs those projects through that check as
+it ...
 Templates: 36.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -644,8 +704,11 @@ Templates: 36.
 
 #### `idiomatic.ryo/language` 0.4.18
 
-Source: `crates/ryo/tastemaker/specs/language/0.4.18/spec.toml`. A language: the crate that fulfils ryo's concepts for one language, applied beside its `crate` and `nu-hex` entries.
-Places: `idiomatic.ryo/benchmark@0.2.7` at `benchmarks`; `idiomatic.ryo/contract@0.7.1` at `src/inbound/contracts/parse`; `idiomatic.ryo/contract@0.7.1` at `src/inbound/contracts/project`; `idiomatic.arch/concept@0.1.3` at `src/domain/{concept}`. Templates: 87.
+Source: `crates/ryo/tastemaker/specs/language/0.4.18/spec.toml`. A language: the crate that fulfils ryo's concepts for
+one language, applied beside its `crate` and `nu-hex` entries.
+Places: `idiomatic.ryo/benchmark@0.2.7` at `benchmarks`; `idiomatic.ryo/contract@0.7.1` at
+`src/inbound/contracts/parse`; `idiomatic.ryo/contract@0.7.1` at `src/inbound/contracts/project`;
+`idiomatic.arch/concept@0.1.3` at `src/domain/{concept}`. Templates: 87.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
 |---|---|---|---|---|---|
@@ -709,7 +772,8 @@ Places: `idiomatic.ryo/benchmark@0.2.7` at `benchmarks`; `idiomatic.ryo/contract
 
 #### `idiomatic.ryo/contract` 0.7.1
 
-Source: `crates/ryo/tastemaker/specs/contract/0.7.1/spec.toml`. One contract a language fulfils: the struct implementing a trait the engine declares, and its test.
+Source: `crates/ryo/tastemaker/specs/contract/0.7.1/spec.toml`. One contract a language fulfils: the struct implementing
+a trait the engine declares, and its test.
 Templates: 18.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -738,8 +802,10 @@ Templates: 0.
 
 #### `idiomatic.ryo/benchmark` 0.2.7
 
-Source: `crates/ryo/tastemaker/specs/benchmark/0.2.7/spec.toml`. A language's comparative lint benchmark: shared project inputs and local linter integrations.
-Places: `idiomatic.ryo/benchmark-linter@0.2.5` at `linters/{linter}`; `idiomatic.arch/adapter@0.4.0` at `linters/{linter}`. Templates: 5.
+Source: `crates/ryo/tastemaker/specs/benchmark/0.2.7/spec.toml`. A language's comparative lint benchmark: shared project
+inputs and local linter integrations.
+Places: `idiomatic.ryo/benchmark-linter@0.2.5` at `linters/{linter}`; `idiomatic.arch/adapter@0.4.0` at
+`linters/{linter}`. Templates: 5.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
 |---|---|---|---|---|---|
@@ -747,7 +813,8 @@ Places: `idiomatic.ryo/benchmark-linter@0.2.5` at `linters/{linter}`; `idiomatic
 
 #### `idiomatic.ryo/benchmark-linter` 0.2.5
 
-Source: `crates/ryo/tastemaker/specs/benchmark-linter/0.2.5/spec.toml`. The language-local artifacts and entry points of one benchmark linter.
+Source: `crates/ryo/tastemaker/specs/benchmark-linter/0.2.5/spec.toml`. The language-local artifacts and entry points of
+one benchmark linter.
 Templates: 280.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -759,7 +826,8 @@ Templates: 280.
 
 #### `idiomatic.ryo/benchmark-collector` 0.1.1
 
-Source: `crates/ryo/tastemaker/specs/benchmark-collector/0.1.1/spec.toml`. An isolated resource collector binary and its built-process regression target.
+Source: `crates/ryo/tastemaker/specs/benchmark-collector/0.1.1/spec.toml`. An isolated resource collector binary and its
+built-process regression target.
 Places: `idiomatic.ryo/collector-execution@0.1.1` at `src/outbound/execution/adapters`. Templates: 1.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -769,7 +837,8 @@ Places: `idiomatic.ryo/collector-execution@0.1.1` at `src/outbound/execution/ada
 
 #### `idiomatic.ryo/collector-execution` 0.1.1
 
-Source: `crates/ryo/tastemaker/specs/collector-execution/0.1.1/spec.toml`. The collector adapter's production module has an explicit Cargo-owned adjacent test root.
+Source: `crates/ryo/tastemaker/specs/collector-execution/0.1.1/spec.toml`. The collector adapter's production module has
+an explicit Cargo-owned adjacent test root.
 Templates: 4.
 
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
@@ -777,12 +846,24 @@ Templates: 4.
 
 ### 5.8 Where each spec is placed in Ryo today
 
-- `crate`: `crates/{executor, matching, execution_domain, benchmark, core, query_language, language, relations, values, sdk, execution, benchmark_contracts}` and `cli` (13). **RE-POINT** all; none of the 22 drafted crates has an entry.
-- `nu-hex`: `crates/{execution_domain, matching, benchmark, core, query_language, language, relations, values, execution, benchmark_contracts}` (10). No `nu-hex` entry for `executor`, `sdk` or `cli`. **RE-POINT** all.
-- `use-case`, `port`, `concept`, `application-service`: placed by each `nu-hex` at `src/inbound/use_cases/{use-case}`, `src/outbound/{port}`, `src/domain/{concept}`, `src/application/{application}`; `adapter` by each port at `adapters/{implementation}`; `collection` by each concept at `collections/{collection}`; `item` by each collection at `{item}`.
-- `idiomatic-rust` and `idiomatic-project`: the whole product (`.`). Params to re-point: `internal-crates = ["ryo_execution_domain"]`, `allowed-paths` (`cli/src/**`, `cli/build.rs`), `apart = "languages"`, the 35 `test-contracts` paths (`ryo::linter::*`, `ryo::query::*`, ...).
-- `cli` and `command`: `cli` (commands at `src/resources/{resource}/{command}`). `sdk` and `entry`: `crates/sdk` (entries at `src/resources/{resource}/{entry}`), with a 463-item `reexports` list naming `ryo_language::...` and `ryo_relations::...` paths. `pipeline`: `crates/core/src/inbound/use_cases/lint`. `distribution`: `distribution`.
-- ryo `language` (placing `contract` x2 at `src/inbound/contracts/{parse,project}`, `concept`, `benchmark`): `languages/{lang}`; ryo `provider-imports`: `languages/{lang}/{src,tests,benchmarks/provider}`; ryo `benchmark-collector` (placing `collector-execution`): `crates/benchmark`. **RE-POINT** all; the draft merges Parse into `WalkUseCase`, so the `contract/parse` placement and its `trait` param need a new `language` version.
+- `crate`: `crates/{executor, matching, execution_domain, benchmark, core, query_language, language, relations, values,
+  sdk, execution, benchmark_contracts}` and `cli` (13). **RE-POINT** all; none of the 22 drafted crates has an entry.
+- `nu-hex`: `crates/{execution_domain, matching, benchmark, core, query_language, language, relations, values,
+  execution, benchmark_contracts}` (10). No `nu-hex` entry for `executor`, `sdk` or `cli`. **RE-POINT** all.
+- `use-case`, `port`, `concept`, `application-service`: placed by each `nu-hex` at `src/inbound/use_cases/{use-case}`,
+  `src/outbound/{port}`, `src/domain/{concept}`, `src/application/{application}`; `adapter` by each port at
+  `adapters/{implementation}`; `collection` by each concept at `collections/{collection}`; `item` by each collection at
+  `{item}`.
+- `idiomatic-rust` and `idiomatic-project`: the whole product (`.`). Params to re-point: `internal-crates =
+  ["ryo_execution_domain"]`, `allowed-paths` (`cli/src/**`, `cli/build.rs`), `apart = "languages"`, the 35
+  `test-contracts` paths (`ryo::linter::*`, `ryo::query::*`, ...).
+- `cli` and `command`: `cli` (commands at `src/resources/{resource}/{command}`). `sdk` and `entry`: `crates/sdk`
+  (entries at `src/resources/{resource}/{entry}`), with a 463-item `reexports` list naming `ryo_language::...` and
+  `ryo_relations::...` paths. `pipeline`: `crates/core/src/inbound/use_cases/lint`. `distribution`: `distribution`.
+- ryo `language` (placing `contract` x2 at `src/inbound/contracts/{parse,project}`, `concept`, `benchmark`):
+  `languages/{lang}`; ryo `provider-imports`: `languages/{lang}/{src,tests,benchmarks/provider}`; ryo
+  `benchmark-collector` (placing `collector-execution`): `crates/benchmark`. **RE-POINT** all; the draft merges Parse
+  into `WalkUseCase`, so the `contract/parse` placement and its `trait` param need a new `language` version.
 
 ### 5.9 Rules the crate reviews drafted, placed in tm-entries.md section 9d
 

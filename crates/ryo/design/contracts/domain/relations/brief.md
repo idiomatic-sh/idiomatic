@@ -1,44 +1,84 @@
 # Build domain/relations
 
 BEAD: ryo-fmx3.1.13.23.5.7            WORKTREE: /workspaces/ryo-build/relations
-CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations      (package idiomatic-sh-ryo-relations, library ryo_relations)
+BRANCH: claude/ryo-tree-relations            PR BASE: claude/ryo-tree-profile
+CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations  (library ryo_relations)
 
-Names used on this page: `$SHEETS` = `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts` (the contracts folder),
+## 0. Beads
+
+| Bead | What it tracks | State |
+|---|---|---|
+| ryo-fmx3.1.13.23.5.7 | this build (the BEAD line above) | open |
+| ryo-fmx3.1.13.23.4.171.8 | the spec this build follows (spec.md section 0) | open |
+| ryo-fmx3.1.16.13 | row 3's regression (relations made general), not restored here | open |
+| none yet | any follow-up found while building (one per item in build-notes.md) | none |
+
+## 1. Inputs
+
+The relation catalog: which relations exist (78), their columns, what each column holds, how each relation's rows come
+   about
+(its form, extent, size, keys, scope), down to the typed cells its rows are written in. It is pure data and compile-time
+code and runs nothing. Four concepts behind interfaces (`Catalog`, `Description`, `Terms`, `Cells`) and one contract
+(`RowWriter`, the typed row sink a language writes); a crate-private concept `form/` holds the form, key and extent
+   code.
+Callers (every language, outbound/language, operators, plan, programs, ryoql, screen, execute, project, lint, validate)
+hold the four field-less unit services (`CatalogService`, `DescriptionService`, `TermsService`, `CellsService`, built by
+`Default`) as generic parameters, composed at the edges. Nothing is handed in through `new`, and it takes no measuring
+   kit.
+
+Names used on this page: `$SHEETS` = `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts` (the contracts
+   folder),
 `$E` = `/workspaces/ryo-poc-evidence/next` (the evidence repository). Paths in moves.tsv are in
 `/workspaces/idiomatic-public-benchmark` at the named revision; read them with
 `git -C /workspaces/idiomatic-public-benchmark show "REV:PATH"`. In the tables below `relations/` means
 `crates/ryo/crates/relations/src/domain/` and `values/` means `crates/ryo/crates/values/src/domain/` at that revision.
 
-## What you are building
+| File | What it gives you |
+|---|---|
+| spec.md | what the crate is: contract, requirements, behaviour, decisions |
+| api.txt | the exact public interface: 400 public lines (343 USE CASES, 33 PORTS, 24 FACTORIES), then NO LONGER PUBLIC with its 52 `SURFACE private` lines and 3 dropped lines |
+| moves.tsv | every file or range to move, from where, and how it changes (467 rows) |
+| tests.tsv | every test that must pass (123 rows) |
+| sheet.md | the evidence: 5b (changed lines), 5c (lines kept for speed), 5d (restored from main), 5f (no `Option`), 5g (domain pattern), 5t (Tastemaker and the Files tree), 5L (leaks), 6 (proof), 7 (perf gains), 8 (benchmarks), 9 (checks), 10 (decisions), Profiling |
+| ../../BUILD.md | the shared rules, the stubs (step 3: how they are made and what you may touch), the lint settings, the PR stack |
 
-The relation catalog: which relations exist (78), their columns, what each column holds, how each relation's rows come about
-(its form, extent, size, keys, scope), down to the typed cells its rows are written in. It is pure data and compile-time
-code and runs nothing. Four concepts behind interfaces (`Catalog`, `Description`, `Terms`, `Cells`) and one contract
-(`RowWriter`, the typed row sink a language writes); a crate-private concept `form/` holds the form, key and extent code.
-Callers (every language, outbound/language, operators, plan, programs, ryoql, screen, execute, project, lint, validate)
-hold the four field-less unit services (`CatalogService`, `DescriptionService`, `TermsService`, `CellsService`, built by
-`Default`) as generic parameters, composed at the edges. Nothing is handed in through `new`, and it takes no measuring kit.
+| Dependency kind | Crates |
+|---|---|
+| Ryo crates imported | `idiomatic-sh-ryo-table`, `idiomatic-sh-ryo-tree` (generated stubs, BUILD.md step 3) |
+| Outside crates | `strum` =0.27.2 with `derive` (build 139's workspace pin) |
+| Dev | `idiomatic-sh-ryo-measure` (stub, no feature), `idiomatic-sh-ryo-table` (its `fixtures` feature at join), `divan` =0.1.21 |
 
-## Success: the crate passes when every row holds
+Decisions this build follows (spec.md section 10; DECISIONS.md section 4):
 
-| Criterion | Measure | Pass | Checked by | When |
+- DECISIONS.md 4.1 (sheet decision 1): the 12 layout words and `NameText` move down; `Symbol`, `NO_SYMBOL`, `TextHash`,
+  `Rows`, `RowWriter` stay.
+- DECISIONS.md 4.2 (sheet decision 2): form, extent, size, keys stay here; `is_key` derived from the form, never `KEYS`.
+- DECISIONS.md 4.3 (sheet decision 4): restore `capability_relation` and `is_declaring` from main with the round-trip
+  row.
+- mechanisms.md M8: `Relation` values are resolved at each worker's binding, as build 139.
+- describe is dropped: the moves.tsv, tests.tsv and api.txt lines marked `dropped` are the instruction.
+
+## 2. Success criteria
+
+| ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
-| Compiles clean | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`, clippy `-D warnings` | exit 0, no warning | Builder (item 9) | against stubs |
-| Public interface equals api.txt | `cargo public-api -sss` through `checks/listing-diff.py ryo_relations` | prints nothing (400 public lines) | Builder (item 9) | against stubs |
-| Every tests.tsv test passes | the 123 rows of tests.tsv, nextest with `--features fixtures` and doc tests | all pass, none ignored; against stubs a stub `todo!()` failure is listed STUB-GAP | Builder; Integrator for the full run | stubs; at join |
-| Checklist A to N all PASS | item 8 below | every applicable line PASS | Builder and Integrator per row | before done; at join |
-| Findings identical to build 139 | the 12 workloads and the identity step of `short-check.sh` | identical (BUILD.md:56) | Integrator after the domain layer joins, gate | per layer |
-| Instructions in ryo_relations (G1) | Callgrind exclusive Ir by crate on fastapi, dagster, hono, ripgrep, root, median of 3 passes | no more than +0.2% against build 139 when the crate is at least 1% of build 139's total on that bench; below that floor it is judged inside the total (gate-nocopy.md:13, :68) | Integrator (`PRICE_BY_CRATE=1`, item 9) | at join, gate |
-| Program total instructions (G1) | the `totals` line of both traces, same five workloads | no more than +0.2% (gate-nocopy.md:13, step 4) | Integrator, gate | gate |
-| Allocator calls (G3) | Callgrind calls into the allocator, same five workloads | no more than build 139 +0.5% per workload (gate-nocopy.md:15, :94) | Integrator (`price-malloc-calls.py`), gate | gate |
-| Bar cells: peak heap at one and ten workers on the eight benches and the Tastemaker replay | gate-window.py, three passes per arm in one quiet window | `median(new) <= median(b139) x (1 + NF)` per cell (gate-outcome.md:40-41); values and floors in the table below | gate (bead .27) | gate |
-| No run-time cost added | every lookup a compile-time `match` on a unit service; `columns(..)` a static slice (zero allocations per project row, two today) | `columns_answer_a_static_slice` passes; G1 and G3 hold | Integrator | at join |
-| Per-step landing gate | none: the crate has no per-step point | n/a | - | - |
-| Expected improvements | none of its own (gate-outcome.md); row 3's regression (open ryo-fmx3.1.16.13) is not restored here | held at build 139 beyond NF | gate | gate |
+| S1 | compiles clean | exit 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`, clippy `-D warnings` (section 5) | Builder (against stubs) |
+| S2 | public interface equals api.txt | prints nothing (400 public lines) | `cargo public-api -sss` through `checks/listing-diff.py ryo_relations` (section 5) | Builder (against stubs) |
+| S3 | every tests.tsv test passes | the 123 rows, nextest with `--features fixtures` and doc tests, all pass, none ignored; against stubs a stub `todo!()` failure is listed STUB-GAP | section 5 | Builder; Integrator for the full run at join |
+| S4 | checklist A to N | every applicable line PASS | section 4 | Builder and Integrator per row |
+| S5 | findings identical to build 139 | identical on the 12 workloads and the identity step of `short-check.sh` (BUILD.md:56) | `bash $E/build/ports/short-check.sh <rev>` | Integrator after the domain layer joins, gate |
+| S6 | instructions in ryo_relations (G1) | no more than +0.2% against build 139 when the crate is at least 1% of build 139's total on that bench; below that floor it is judged inside the total (gate-nocopy.md:13, :68); Callgrind exclusive Ir by crate on fastapi, dagster, hono, ripgrep, root, median of 3 passes | `PRICE_BY_CRATE=1` (section 5) | Integrator, gate |
+| S7 | program total instructions (G1) | no more than +0.2% on the `totals` line of both traces, same five workloads (gate-nocopy.md:13, step 4) | same run | Integrator, gate |
+| S8 | allocator calls (G3) | no more than build 139 +0.5% per workload (gate-nocopy.md:15, :94) | `price-malloc-calls.py` | Integrator, gate |
+| S9 | bar cells: peak heap at one and ten workers on the eight benches and the Tastemaker replay | `median(new) <= median(b139) x (1 + NF)` per cell (gate-outcome.md:40-41); values and floors in the table below | gate-window.py, three passes per arm in one quiet window | gate (bead .27) |
+| S10 | no run-time cost added | every lookup a compile-time `match` on a unit service; `columns(..)` a static slice (zero allocations per project row, two at build 139); `columns_answer_a_static_slice` passes; G1 and G3 hold | `cargo nextest run -p idiomatic-sh-ryo-relations --features fixtures` | Integrator at join |
+| S11 | per-step landing gate | n/a: the crate has no per-step point | n/a | n/a |
+| S12 | expected improvements | none of its own (gate-outcome.md); row 3's regression (open ryo-fmx3.1.16.13) is not restored here; held at build 139 beyond NF | gate | gate |
 
 A miss on any performance row is a perf bead on this crate.
 
-Peak cells this crate answers for (gate-outcome.md table :171-226 for the build 139 values, "Noise floors measured" :279-345
+Peak cells this crate answers for (gate-outcome.md table :171-226 for the build 139 values, "Noise floors measured"
+   :279-345
 for NF; build 139 is re-measured in the gate's window, these figures are for orientation):
 
 | Bench | Heap, one worker (heap1) | NF | Heap, ten workers (heap10) | NF |
@@ -53,20 +93,12 @@ for NF; build 139 is re-measured in the gate's window, these figures are for ori
 | clap | 67.9 MiB | 0.00% | 249.5 MiB | 0.20% |
 | Tastemaker replay (`tm --tm-batch`) | floor only | measured before the gate (gate-outcome.md:124-126) | floor only | same |
 
-Rule for every cell: no cell worse than build 139 beyond that cell's measured noise floor; build 139 re-measured in the same
-window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expected improvement that does not show is OWED.
+Rule for every cell: no cell worse than build 139 beyond that cell's measured noise floor; build 139 re-measured in
+   the same
+window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expected improvement that does not show is
+   OWED.
 
-## Before you start
-
-- Read: api.txt (the interface you must produce: 400 public lines: 343 USE CASES, 33 PORTS, 24 FACTORIES; then NO LONGER
-  PUBLIC with its 52 `SURFACE private` lines and 3 dropped lines).
-- Read in sheet.md: 5b (changed lines), 5c (`[perf]` lines kept), 5d (restored from main), 5f (no `Option`), 5g (domain
-  pattern), 5t (Tastemaker and the Files tree), 5L (leaks), 6 (proof), 7 (perf gains), 8 (benchmarks), 9 (checks),
-  10 (decisions), PROFILING 29 Nov.
-- Read BUILD.md step 3 (how the stubs are made and what you may touch).
-- Your dependencies are the generated stubs (BUILD.md step 3). Ryo crates imported: `idiomatic-sh-ryo-table`,
-  `idiomatic-sh-ryo-tree`. Outside crates: `strum` =0.27.2 with `derive` (build 139's workspace pin). Dev only:
-  `idiomatic-sh-ryo-measure` (stub, no feature), `idiomatic-sh-ryo-table` (its `fixtures` feature at join), `divan` =0.1.21.
+## 3. Steps
 
 1. CREATE THE CRATE
    Cargo.toml (moves.tsv row for `Cargo.toml`, signature):
@@ -77,15 +109,19 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    - `[dev-dependencies]`: `idiomatic-sh-ryo-relations = { path = ".", features = ["fixtures"] }` (as build 139);
      `idiomatic-sh-ryo-measure` (no feature: `CountingAllocator` is in the crate proper); `idiomatic-sh-ryo-table` with
      `features = ["fixtures"]` (the `CountingStore` the 79 item tests write through and read back); `divan = "=0.1.21"`.
-     Stubs have no `fixtures` feature: leave it off the table stub while you build; bead .26 sets it when the crate joins.
-   - `[features]`: `fixtures = ["idiomatic-sh-ryo-table/fixtures"]` only (test-only: the row_writer fixture `Written`, which
-     writes through ryo_table's `CountingStore`, the contract cases, `cases.rs`; listed by `test-only-features`). Against the
-     stubs it is `fixtures = []` (the table stub has no `fixtures` feature); bead .26 adds the forward when the crate joins.
+     Stubs have no `fixtures` feature: leave it off the table stub while you build; bead .26 sets it when the crate
+        joins.
+   - `[features]`: `fixtures = ["idiomatic-sh-ryo-table/fixtures"]` only (test-only: the row_writer fixture `Written`,
+     which
+     writes through ryo_table's `CountingStore`, the contract cases, `cases.rs`; listed by `test-only-features`).
+        Against the
+     stubs it is `fixtures = []` (the table stub has no `fixtures` feature); bead .26 adds the forward when the crate
+        joins.
      No other feature.
    - `[[test]] name = "allocations"` (path `tests/allocations.rs`); `[[bench]] name = "performance"`, `harness = false`.
    The src tree to create (sheet.md 5t; each directory's module file `<dir>.rs` beside it holds `mod` lines only):
 
-   ```
+   ```text
    crates/ryo/crates/domain/idiomatic-sh-ryo-relations/
    ├── Cargo.toml, README.md, LICENSE
    ├── benches/performance.rs                 divan, harness = false (item 6b)
@@ -135,7 +171,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
 
 2. MOVE THE CODE (moves.tsv, 467 rows)
    Counts by kind: 197 path-only + 180 signature + 39 rewritten (23 of them new files with no source) + 3 restored-main
-   - 48 left-behind = 467. By concept: catalog 339, form 7, description 15, terms 21, cells 21, row_writer 8, crate root and
+   plus 48 left-behind = 467. By concept: catalog 339, form 7, description 15, terms 21, cells 21, row_writer 8, crate
+      root and
    tests 8, left behind 48.
 
    `catalog/collections/relations/` (the 78 items: 312 rows, plus `interface.rs`)
@@ -286,35 +323,31 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | values/hosted/types.rs:25-27, :40-42, :44-51 (3) | `ColumnLabel`, `HostName`, `HostColumn`: hosted-declaration words no use case or port names |
    | values/hosted/types.rs:29-38, :68-71 (2) | `HostRelation`, `HostRow`: defined anew by inbound/lint/api.txt:70-71 |
    | values/hosted/types.rs:73-75, :77-79 (2) | `HostIdentity`, `HostIdentityText`: the kept cache's `KeyWriter` |
-   Also leaving with them: to table `Offset, Position, Half, Count, Span, CellKind, NameText`; to tree `Extent, KindBits,
-   Flags, FieldId, PropertyId, NodeColumn, ChildOrdinal, TOKEN, NO_FIELD, IMPLIED, KIND_LIMIT`; to language`Bytes,
-   NameNote, kinds!`; gone:`Bits (CellWord), Words, FactColumn, ColumnsView`, the old fixtures.rs.
 
-3. MATCH THE PUBLIC INTERFACE (api.txt, 400 lines)
+   Also leaving with them: to table `Offset, Position, Half, Count, Span, CellKind, NameText`; to tree `Extent,
+      KindBits,
+   Flags, FieldId, PropertyId, NodeColumn, ChildOrdinal, TOKEN, NO_FIELD, IMPLIED, KIND_LIMIT`; to language `Bytes,
+   NameNote, kinds!`; gone: `Bits (CellWord), Words, FactColumn, ColumnsView`, the old fixtures.rs.
+
+3. MATCH THE INTERFACE (api.txt, 400 lines)
 
    | Section | Lines | What |
    |---|---|---|
    | USE CASES | 343 | traits `Catalog` (19 methods), `Description` (9), `Terms` (8), `Cells` (7); the types they reach (`Relation`, `Column`, `FactForm`, the lookups, the typed cells, the vocabularies, the shared names, `HostedRelation` and `HostedColumn` with `impl Clone`); `each_relation!`; the 78 item modules re-exported as `<module>`; flat root re-exports |
    | PORTS | 33 | `RelationsItem` (sealed, its associated types and consts), `TreeColumn<C>`, `Term`, `RowWriter`, `Rows<Row>` (`write`, `partial`, `partial_at`), `Missing`, `RowKind` |
    | FACTORIES | 24 | `CatalogService`, `DescriptionService`, `TermsService`, `CellsService`, each with its trait impl, Clone, Copy, Default and root re-export |
-   Must NOT be public (pub(crate); the 52 `SURFACE private` lines): the 20 name constants `BOOLEAN` .. `UNPARSED` and their
+
+   Must NOT be public (pub(crate); the 52 `SURFACE private` lines): the 20 name constants `BOOLEAN` .. `UNPARSED` and
+      their
    re-exports, `DIAGNOSTIC_BASE`, `CROSS_FILE`, `CROSS_PLACE` and their re-exports, the five collection macros
-   (`baseline_relations!`, `kept_relations!`, `optional_relations!`, `relation_names!`, `relation_row!`), the 78 declaration
+   (`baseline_relations!`, `kept_relations!`, `optional_relations!`, `relation_names!`, `relation_row!`), the 78
+      declaration
    macros; the whole crate-private concept `form/`. Dropped (not built): `Description::summary`, `Holds`, each item's
    `summary()`. Test support behind `fixtures` (`cases.rs`, `row_writer::fixtures`) is not counted as surface.
    Every lookup is total; no public call answers `Option` (`RelationLookup`, `ColumnLookup`, `KindColumn`,
    `RelationPromise`, `SymbolMeaning`; extent and size ride in `FactForm`). No public free function: each is a method.
-   Decisions this build follows:
 
-   - DECISIONS.md 4.1 (sheet decision 1): the 12 layout words and `NameText` move down; `Symbol`, `NO_SYMBOL`, `TextHash`,
-     `Rows`, `RowWriter` stay.
-   - DECISIONS.md 4.2 (sheet decision 2): form, extent, size, keys stay here; `is_key` derived from the form, never `KEYS`.
-   - DECISIONS.md 4.3 (sheet decision 4): restore `capability_relation` and `is_declaring` from main with the round-trip row.
-   - mechanisms.md M8: `Relation` values are resolved at each worker's binding, as build 139.
-   - describe is dropped: the moves.tsv, tests.tsv and api.txt lines marked `dropped` are the instruction.
-
-4. DEPENDENCY INJECTION AND NO FLAGS
-   a) Constructors and factories
+4. WIRE ITS DEPENDENCIES
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
@@ -322,57 +355,20 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | `DescriptionService::default()` | nothing | the edges; callers hold `D: Description` (screen's `class_of`, project's `needs_notes`) |
    | `TermsService::default()` | nothing | the edges; callers hold `T: Terms` (execute, screen, languages) |
    | `CellsService::default()` | nothing | the edges; callers hold `C: Cells` (languages, outbound/language, execute) |
-   No `I: Instruments` anywhere (see d). Every caller is generic over the trait or over `I: RelationsItem`, fixed at compile
-   time, never `dyn` (`static-domain-interfaces`).
-   b) This crate never builds or reaches for: a store, a scheduler, a clock, another crate's service, a global or `static`
-      mutable, a singleton, an allocation on a row path. Rows go out only through the `RowWriter` a caller lends.
-   c) No config flags: no cargo feature except the test-only `fixtures` (row_writer `Written`, contract cases, `cases.rs`), no
-      environment read, no mode or boolean argument that picks an algorithm, no `cfg` switch outside tests and `fixtures`.
-      Build 139's `includes_expansions: bool` is the named `Expansions { Included, Excluded }`; `covers_own_tree_for`
-      answers `TreeCoverage` in place of `bool`. flags-audit.md: no row F1-F17 names domain/relations; its `row_writer`
-      fixtures and `cases.rs` under `cfg(test, fixtures)` are kept as the standard test-only pattern (flags-audit.md
-      section 3, F15). Swappable parts: none (every call answers one catalog element).
-   d) Measuring: no point in this crate; the callers place the points (`declared_terms` and `words_of` are named at their
-      callers' points: profiling-beads/10-execute.md, 12-language.md). Default compositions pass `InstrumentsOff`.
 
-   1. PROFILE (item 4 d; profiling.md, PATTERN.md section 9, locked spec profiling-beads/4-relations.md)
-      TAKES INSTRUMENTS: none: **takes no `I: Instruments`.** The catalog is pure data and compile-time code: every method
-         answers one element of the closed catalog (a relation, a column, a cell kind, a term, a cell) with one `match`
-         arm, a shift or a static slice, so the call is a few instructions that inline into the caller (no point on a
-         per-element, per-row or per-cell call). The two calls that walk a list (`declared_terms`, `words_of`) run once per
-         run or per word block, inside a caller that holds the kit. A kit held by a `Copy + Default` unit service that never
-         calls it is a hollow field. Below the callers' points `ryo_relations` is measured out of process by crate
-         (Callgrind `CRATE ryo_relations`).
-      POINTS: none (no point of its own; see TAKES INSTRUMENTS)
-      NOT MEASURED AT A POINT: each place below is per cell, per row or per element; measured out of process by crate
-         `Catalog::name`, `columns`, `kind`, `kinds` (per relation or column, generated per item): none: per-element
-         `Catalog::all`, `relation_named`, `column_named` (lookup by name): none: per-element
-         `Catalog::is_key`, `number_of`, `relation_of`, `host_cell_kind`, `kind_column`: none: per-element
-         `Catalog::scope_of`, `fact_form`, `key_columns`: none: per-element
-         `Catalog::effective_extent`, `covers_own_tree_for`: none: per-element
-         `Description::class_of`, `folder_of`, `promise_of`, `provenance_of`, `is_declaring`, `kind_name`: none: per-element
-         `Description::vocabulary_of`: none: per-element
-         `Description::needs_notes`, `capability_relation`: none: per-element
-         `Terms::is_term`, `symbol_meaning` (a Symbol cell's meaning): none: per-cell
-         `Terms::term_symbol`, `unknown_symbol`, `owner_of`, `reason_name`: none: per-element
-         `Cells::to_bits`, `from_bits` (a typed cell to its word and back): none: per-cell
-         `Cells::node_id`, `node_file`, `node_position`, `diagnostic_id`: none: per-cell
-         `Cells::location`: none: per-cell
-         `RowWriter` / `Rows<Row>` (the typed row sink a language writes): none: per-row
-         `RelationsItem` (one catalog item per relation, sealed): none: per-element
-         `Term` (the handle of `Terms`): none: per-element
-         swap the catalog: none: per-element
-      SWAPPABLE PARTS: none
-      OWNS: none
-      BENCH: benches/performance.rs (divan, harness = false) through the four unit services built by `Default` and the
-         crate's `fixtures`: one bench per method of `Catalog`, `Description`, `Terms` and `Cells`, each at N and 4N printing
-         ns-per-element, ns-per-element-4n, growth-percent
-      LANDING GATE: none (no per-step point)
-      MAY IMPORT gains: nothing in [dependencies]; dev only: idiomatic-sh-ryo-measure (CountingAllocator, no feature)
-      DONE WHEN: (run by the integrator once benchmarks (.25) has joined; listed again in item 9's INTEGRATOR half)
-         cargo bench -p idiomatic-sh-ryo-relations --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-         benchmark-collector profile crate:ryo_relations --by-crate --observers all --out /tmp/ryo_relations-profile   exits 0 and writes /tmp/ryo_relations-profile/by-crate.json
-         python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/relations && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_relations-profile --crate ryo_relations   prints nothing
+   No `I: Instruments` anywhere (see Measuring below). Every caller is generic over the trait or over `I:
+      RelationsItem`, fixed at compile
+   time, never `dyn` (`static-domain-interfaces`).
+   Never built by the crate itself: a store, a scheduler, a clock, another crate's service, a global or `static`
+   mutable, a singleton, an allocation on a row path. Rows go out only through the `RowWriter` a caller lends.
+   No flags: no cargo feature except the test-only `fixtures` (row_writer `Written`, contract cases, `cases.rs`), no
+   environment read, no mode or boolean argument that picks an algorithm, no `cfg` switch outside tests and `fixtures`.
+   Build 139's `includes_expansions: bool` is the named `Expansions { Included, Excluded }`; `covers_own_tree_for`
+   answers `TreeCoverage` in place of `bool`. flags-audit.md: no row F1-F17 names domain/relations; its `row_writer`
+   fixtures and `cases.rs` under `cfg(test, fixtures)` are kept as the standard test-only pattern (flags-audit.md
+   section 3, F15). Swappable parts: none (every call answers one catalog element).
+   Measuring: no point in this crate; the callers place the points (`declared_terms` and `words_of` are named at their
+   callers' points: profiling-beads/10-execute.md, 12-language.md). Default compositions pass `InstrumentsOff`.
 
 5. WRITE THE TESTS (tests.tsv, 123 rows)
    Counts: 32 carried + 84 restated + 7 new = 123.
@@ -394,7 +390,56 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | The RowWriter contract | `row_writer contract cases` (row_writer/fixtures/contract.rs; run by `Written` here, its rows read back through `Written::read`, and by outbound/language's filler writer) | new |
    | No allocation per lookup | `columns_answer_a_static_slice` (tests/allocations.rs, alone in its process under `CountingAllocator`, over all 78) | new |
 
-6. HOLD THE PERFORMANCE
+6. PROFILE
+   TAKES INSTRUMENTS: none: **takes no `I: Instruments`.** The catalog is pure data and compile-time code: every method
+      answers one element of the closed catalog (a relation, a column, a cell kind, a term, a cell) with one `match`
+      arm, a shift or a static slice, so the call is a few instructions that inline into the caller (no point on a
+      per-element, per-row or per-cell call). The two calls that walk a list (`declared_terms`, `words_of`) run once per
+      run or per word block, inside a caller that holds the kit. A kit held by a `Copy + Default` unit service that
+         never
+      calls it is a hollow field. Below the callers' points `ryo_relations` is measured out of process by crate
+      (Callgrind `CRATE ryo_relations`).
+   POINTS: none (no point of its own; see TAKES INSTRUMENTS)
+   NOT MEASURED AT A POINT: each place below is per cell, per row or per element; measured out of process by crate
+      `Catalog::name`, `columns`, `kind`, `kinds` (per relation or column, generated per item): none: per-element
+      `Catalog::all`, `relation_named`, `column_named` (lookup by name): none: per-element
+      `Catalog::is_key`, `number_of`, `relation_of`, `host_cell_kind`, `kind_column`: none: per-element
+      `Catalog::scope_of`, `fact_form`, `key_columns`: none: per-element
+      `Catalog::effective_extent`, `covers_own_tree_for`: none: per-element
+      `Description::class_of`, `folder_of`, `promise_of`, `provenance_of`, `is_declaring`, `kind_name`: none:
+         per-element
+      `Description::vocabulary_of`: none: per-element
+      `Description::needs_notes`, `capability_relation`: none: per-element
+      `Terms::is_term`, `symbol_meaning` (a Symbol cell's meaning): none: per-cell
+      `Terms::term_symbol`, `unknown_symbol`, `owner_of`, `reason_name`: none: per-element
+      `Cells::to_bits`, `from_bits` (a typed cell to its word and back): none: per-cell
+      `Cells::node_id`, `node_file`, `node_position`, `diagnostic_id`: none: per-cell
+      `Cells::location`: none: per-cell
+      `RowWriter` / `Rows<Row>` (the typed row sink a language writes): none: per-row
+      `RelationsItem` (one catalog item per relation, sealed): none: per-element
+      `Term` (the handle of `Terms`): none: per-element
+      swap the catalog: none: per-element
+   SWAPPABLE PARTS: none
+   OWNS: none
+   BENCH: benches/performance.rs (divan, harness = false) through the four unit services built by `Default` and the
+      crate's `fixtures`: one bench per method of `Catalog`, `Description`, `Terms` and `Cells`, each at N and 4N
+         printing
+      ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE: none (no per-step point)
+   MAY IMPORT: table, tree (no measure in [dependencies]); dev only: idiomatic-sh-ryo-measure (CountingAllocator, no
+      feature)
+   DONE WHEN: (run by the integrator once benchmarks (.25) has joined; listed again in item 9's INTEGRATOR half)
+      cargo bench -p idiomatic-sh-ryo-relations --bench performance -- --sample-count 3
+         exits 0 and prints the three growth measures for each bench
+      benchmark-collector profile crate:ryo_relations --by-crate --observers all --out /tmp/ryo_relations-profile
+         exits 0 and writes /tmp/ryo_relations-profile/by-crate.json
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
+         domain/relations && python3 \
+         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
+         /tmp/ryo_relations-profile --crate ryo_relations
+         prints nothing
+
+7. HOLD THE PERFORMANCE
    No perf gain's code lives here; the catalog holds the declarations these rows depend on (sheet.md section 7):
 
    | Perf gain it carries (perf row, what it is) | Where it lives in this crate | What in the interface it depends on |
@@ -408,12 +453,14 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | 39 (live): tree relations read in place as columns | `FactForm::NodeTable`, `NodeColumn` | `fact_form`, `NODE_COLUMNS` |
    | 44 (live): facts written as columns of a catalog relation | `FactForm::Filled` with `FilledKey` | `fact_form`, `key_columns` |
    | 56 (live): rule text over `token_link`, `annotation_evaluation` | those two items, declared once | their items, `columns`, `FactForm::Filled` |
+
    It must add no run-time cost: every lookup a compile-time `match` on a unit service held generically; `columns(..)` a
    static slice (two allocations per project row today, zero after); `symbol_meaning`, `is_term`, `to_bits` `#[inline]`
    and allocation-free. Room kept for later gains: `SIZE` (in `FORM`), `KEYS`, `is_key`, `key_columns`, `declared_terms`
    stay even without a caller.
    Mechanisms it must not change (mechanisms.md): M8 (`Relation` values resolved at each worker's binding).
    How each perf criterion is measured:
+
    | Criterion | Command and workload | Who |
    |---|---|---|
    | G1 per crate and total | `PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $E/build/one-engine/scripts/price-root-split.py <tag>` for fastapi, dagster, hono, ripgrep, root (item 9) | Integrator |
@@ -422,7 +469,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | No allocation per lookup | `cargo nextest run -p idiomatic-sh-ryo-relations --features fixtures` (tests/allocations.rs) | Integrator |
    | Growth per method | `cargo bench -p idiomatic-sh-ryo-relations --bench performance -- --sample-count 3` | Integrator |
 
-6b. THE BENCHMARKS THAT PROVE IT
+   The benchmarks that prove it:
 
    | Benchmark | What it proves for this crate | Command | Pass | Builder or Integrator |
    |---|---|---|---|---|
@@ -434,173 +481,223 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | Bar-table window (`window-nine.sh`: quiet-nine) | the heap1, heap10 cells above | `for r in 1 2 3; do bash $E/build/codex/lane.sh window bash $E/build/tm-int/scripts/window-nine.sh gate<rev>r$r "b139=$REFERENCE_IMAGES@2a207464c,new=<images>@<rev>"; done` | every cell at build 139 or better beyond its NF | gate |
    | Price line by crate (Callgrind) | G1 for `ryo_relations` and the total, G3 | item 9 INTEGRATOR `PRICE_BY_CRATE=1` line; `price-malloc-calls.py` | within +0.2% / +0.5% | Integrator, gate |
    | Allocation test | `columns(..)` allocates nothing over all 78 relations | `cargo nextest run -p idiomatic-sh-ryo-relations --features fixtures` | `columns_answer_a_static_slice` passes | Integrator |
+
    No benchmark names the catalog itself; the lint images, the Tastemaker check and the `benchmark` crate name no
    `ryo_relations` item.
 
-1. TASTEMAKER ENTRIES
-   - `crate-relations` (`idiomatic.arch/crate`, package idiomatic-sh-ryo-relations, library ryo_relations; tm-entries.md:49)
-   - `domain-relations` (`idiomatic.arch/domain@0.1.0`, `contracts = ["row_writer"]`; names the crate-private `form/`; tm-entries.md:50); it replaces `nu-hex-relations`
-   - `internal-package-allowlist` for relations' Cargo.toml, `allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-measure"]` (tm-entries.md:51)
-   - `catalog-lists-every-item` (re-point of line 72: collection `catalog/collections/relations.rs`, catalog `catalog/service.rs`, except `interface`; tm-entries.md:52)
-   - `grammar-lists-every-parser` (relations words at `catalog/constants.rs`; line 73)
-   - workspace rules `no-default-trait-methods` (includes relations), `static-domain-interfaces`, `no-cell-copies`
-   - `test-only-features` lists `idiomatic-sh-ryo-relations/fixtures` (tm-entries.md:391)
-   - profiling rules `instruments-composed-at-edge`, `no-local-timing`; `service-takes-instruments` holds with nothing to check (tm-entries.md:679)
+8. TASTEMAKER
 
-2. CHECKLIST: verify every line before you say done
+   | Entry | What it holds |
+   |---|---|
+   | `crate-relations` | (`idiomatic.arch/crate`, package idiomatic-sh-ryo-relations, library ryo_relations; tm-entries.md:49) |
+   | `domain-relations` | (`idiomatic.arch/domain@0.1.0`, `contracts = ["row_writer"]`; names the crate-private `form/`; tm-entries.md:50); it replaces `nu-hex-relations` |
+   | `internal-package-allowlist` for relations' Cargo.toml, `allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-measure"]` | (tm-entries.md:51) |
+   | `catalog-lists-every-item` | (re-point of line 72: collection `catalog/collections/relations.rs`, catalog `catalog/service.rs`, except `interface`; tm-entries.md:52) |
+   | `grammar-lists-every-parser` | (relations words at `catalog/constants.rs`; line 73) |
+   | workspace rules `no-default-trait-methods` | (includes relations), `static-domain-interfaces`, `no-cell-copies` |
+   | `test-only-features` lists `idiomatic-sh-ryo-relations/fixtures` | (tm-entries.md:391) |
+   | profiling rules `instruments-composed-at-edge`, `no-local-timing`; `service-takes-instruments` holds with nothing to check | (tm-entries.md:679) |
 
-   | # | Check (shortened) | How you verify it for this crate | Who |
-   |---|---|---|---|
-   | A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | `grep -n '^# \(USE CASES\|PORTS\|FACTORIES\|NO LONGER PUBLIC\)' $SHEETS/domain/relations/api.txt` shows the four in order | Builder |
-   | A2 | one trait per concept, named for its directory | `Catalog`, `Description`, `Terms`, `Cells` in their interface.rs; `RowWriter` in row_writer/interface.rs | Builder |
-   | A3 | each port declared by its user or a shared crate the sheet names | `RelationsItem`, `Term`, `RowWriter`, `Rows` (api.txt:407-452) implemented by the languages and outbound/language, declared here | Builder (read) |
-   | A4 | everything to implement a port is public | listing-diff clean: the ports' associated types, consts and types are on the listing | Builder |
-   | A5 | everything else private, with a reason | the 52 `SURFACE private` items are `pub(crate)`; `form/` is `pub(crate)` throughout | Builder |
-   | A6 | one factory per adapter, only edges call factories | one unit service per concept (`Default`), composed at the edges | Integrator (`tm check` `factory-calls`) |
-   | A7 | built public API equals api.txt line for line | item 9 BUILDER `cargo public-api` + `listing-diff.py` prints nothing | Builder |
-   | B1 | no public `Option` | listing-diff clean; the named answers of item 3 | Builder |
-   | B2 | no bare primitives in public signatures | listing-diff clean (api.txt passes check-plain.py) | Builder |
-   | B3 | one definition per concept | listing-diff clean; `HostRelationName` defined here only, the SDK names it | Builder |
-   | B4 | every enum lists its variants, every struct its fields | listing-diff clean | Builder |
-   | B5 | no layout word in a signature | no `FactColumn`, `ColumnsView`, `Bits`, `Words` (item 9 `git grep` line) | Builder |
-   | C1 | long-lived dependencies injected through `new` | callers hold `R: Catalog` (and the others) as type parameters, built at the edge | Builder (read) |
-   | C2 | no method takes or returns a store type | n/a: no store type anywhere in the crate | - |
-   | C3 | methods take only what they act on | each call takes the relation, column, term or cell it answers (api.txt:47-300) | Builder |
-   | C4 | injected types generic; one environment trait past three dependencies | n/a: unit services with no collaborators | - |
-   | C5 | `dyn` only where crossed once per call or file, never on a domain trait | `grep -rn 'dyn ' src` prints nothing | Builder |
-   | C6 | only edges name concrete implementations | names no concrete collaborator | Builder |
-   | C7 | a fixture can implement each use case in a few lines; a test drives the crate | row_writer fixture sink and its contract cases (tests.tsv row_writer contract) | Builder |
-   | D1 | spec matches namespace (`domain`) | tm-entries.md:50 `idiomatic.arch/domain@0.1.0` | Integrator (`tm check`) |
-   | D2 | every file a concept directory plus a primitive name | `find src -name '*.rs'` equals item 1's tree | Builder |
-   | D3 | each concept one trait in interface.rs, implemented in service.rs, no I/O | catalog, description, terms, cells each interface.rs + service.rs; form/ crate-private; `grep -rn 'std::fs\|std::io' src` prints nothing | Builder |
-   | D4 | no file over the length rule, no catch-all names | `wc -l src/catalog/service.rs src/catalog/types.rs src/form/service.rs` each under 400; Integrator's `tm check` | Builder; Integrator |
-   | D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | Cargo.toml `[dependencies]` holds table, tree, strum only; sheet IMPORTS: table, tree | Builder; Integrator `cargo tree` |
-   | E1 | no open row in tm-violations.md | every row for relations is FIXED (tm-violations.md) | Builder (read) |
-   | E2 | `crate-relations` and its spec entry exist at the new path | tm-entries.md:49-50 | Builder (read) |
-   | E3 | any rule hard-coding an old path has its new version | `catalog-lists-every-item` re-pointed (tm-entries.md:52), `grammar-lists-every-parser` line 73 | Builder (read) |
-   | E4 | new rules relied on are drafted | `test-only-features` lists relations/fixtures (tm-entries.md:391); `static-domain-interfaces`, `no-cell-copies` drafted | Builder (read) |
-   | F1 | every live gain names a listing item that keeps it | item 6 table, rows 3, 4, 7, 12, 24, 31, 39, 44, 56 | Builder |
-   | F2 | hot data stays in the store; no per-cell crossing or `dyn` | every lookup a compile-time match; `columns` a static slice | Builder |
-   | F3 | allocation and crossing tests where the crate touches hot data | `columns_answer_a_static_slice` in tests/allocations.rs | Builder writes, Integrator runs |
-   | F4 | PERF names the gate cells, the bar-cell rule, G1 +0.2%, every improvement | Success table and peak table above | Builder (read) |
-   | G1 | every benchmark reaching this crate still builds and measures the same | item 6b: python `fillers` and the growth harness keep their names | Integrator |
-   | G2 | stderr keys and tracing events the gate reads still produced | n/a: OWNS none; the crate produces no stderr key or event | - |
-   | H1 | "Owns" is one thing | sheet.md:21 "The relation catalog: what each relation declares, down to the typed cells its rows are written in." | Builder (read) |
-   | H2 | each perf lever changeable inside this crate alone | sheet.md section 7, Aim 3 | Builder (read) |
-   | I1 | no open choice; every DONE WHEN line a command | `python3 $SHEETS/checks/check-workorders.py $SHEETS \| grep domain/relations` prints nothing | Builder |
-   | I2 | moves.tsv covers every file; sources real | every one of the 467 rows done as item 2; `git mv` for path-only rows | Builder |
-   | I3 | tests.tsv carries every old test or says why; contract tests for each port's adapters | item 5: 123 rows (item 9 MISSING loop); RowWriter contract cases for outbound/language's writer | Builder |
-   | I4 | every DONE WHEN command runs as written with its expected result | item 9; `$SHEETS` defined at the top | Builder |
-   | I5 | contracts still compile together | the crate builds against the stub workspace with `-Dwarnings` (item 9) | Builder |
-   | J1 | quoted signatures match the code at their revision | read each moves.tsv source at its revision before moving | Builder |
-   | J2 | ledger has no trait without a fate | ledger.tsv rows for the relations traits have fates (check-ledger.py passes) | Builder (read) |
-   | J3 | the summary matches the listing | summary.md:28-108 against the built listing (Description without `summary`, `tree_reading`, `Cells`) | Builder (read) |
-   | K1 | dataflow.dot nodes match the listing | dataflow.dot:347-360 | Builder (read) |
-   | K2 | dataflow.py passes | `python3 $SHEETS/checks/dataflow.py $SHEETS` prints no line for relations | Integrator |
-   | K3 | the composition probe type-checks | `idiomatic-sh-ryo-probe` cold check, 0 errors 0 warnings | Integrator |
-   | L1 | no language concept | `python3 $SHEETS/checks/leaks.py $SHEETS` prints no line for relations; the two one-language items of moves.tsv rows 244-247 and 280-283 absent | Builder |
-   | L2 | no linter or rule concept | same `leaks.py` run | Builder |
-   | L3 | every relation, kind, word named comes from a language | one-language relations left for their languages; `tree_reading` replaces name matches (sheet.md 5L) | Builder |
-   | L4 | benchmark packs only under tools/ and languages/*/benchmarks/ | the crate reads no pack (`leaks.py`, `check-graph.py`) | Builder |
-   | M1 | a new semantic relation family needs no contract change | a semantic family is additive catalog items | Builder (read) |
-   | M2 | nothing assumes a parser fills a relation | `FactForm::Filled`: any filler, a type checker included | Builder (read) |
-   | M3 | repository-wide answers can reach rules | `scope_of` declares project-wide relations (`RowScope`) | Builder (read) |
-   | M4 | a whole-program phase first could be added | no method assumes the per-file phase | Builder (read) |
-   | M5 | nothing semantic folded or dropped | nothing folded | Builder (read) |
-   | N1 | wall time (P1) in the crate's profile | PROFILE DONE WHEN: `benchmark-collector profile` then `profiling.py outputs` prints nothing | Integrator |
-   | N2 | CPU time (P2) in the crate's profile | same commands | Integrator |
-   | N3 | phase clocks | n/a: no phase clock in this crate | - |
-   | N4 | start-up | n/a: not a start-up owner | - |
-   | N5 | warm and one edit | n/a: does not own them | - |
-   | N6 | CPU samples (P6) by crate | `profiling.py outputs /tmp/ryo_relations-profile --crate ryo_relations` prints nothing | Integrator |
-   | N7 | off-CPU per point | n/a: no point; every catalog call answers one element (profiling.md:242) | - |
-   | N8 | call time per point | n/a: no point (profiling.md:243) | - |
-   | N9 | latency distribution per point | n/a: no point (profiling.md:244) | - |
-   | N10 | thread utilisation | n/a: runs no workers | - |
-   | N11 | start-up by crate (P12) | `profiling.py outputs` prints no MISSING line for ryo_relations | Integrator |
-   | N12 | instructions (P13) within +0.2% (G1); the `PRICE_BY_CRATE=1` command carried | item 9 INTEGRATOR price line | Integrator |
-   | N13 | inclusive instructions (P14) | `profiling.py outputs` (no point rows owed) | Integrator |
-   | N14 | simulated cache misses (P15) | `profiling.py outputs` | Integrator |
-   | N15 | branch mispredictions (P16) | `profiling.py outputs` | Integrator |
-   | N16 | hardware counters (P17), or `unsupported` | `profiling.py outputs` | Integrator |
-   | N17 | peak RSS (P18) | `profiling.py outputs` (the profile runs the crate's bench) | Integrator |
-   | N18 | peak heap (P19) | `profiling.py outputs` | Integrator |
-   | N19 | heap at peak by crate (P20) | `profiling.py outputs` | Integrator |
-   | N20 | allocator calls (P21), G3 +0.5% | `profiling.py outputs`; `price-malloc-calls.py` | Integrator |
-   | N21 | allocated bytes (P22) | `profiling.py outputs` | Integrator |
-   | N22 | allocations independent of N on the per-file path | n/a: not on the per-file path (profiling.md section 3 P23 `n`); F3's `columns_answer_a_static_slice` still holds | - |
-   | N23 | cell crossings | n/a: touches no stored cell | - |
-   | N24 | retained bytes | n/a: keeps no answers past the run | - |
-   | N25 | page faults (P26) | `profiling.py outputs` (bench) | Integrator |
-   | N26 | context switches (P27) | `profiling.py outputs` (bench) | Integrator |
-   | N27 | CPU migrations (P28) | `profiling.py outputs` (bench) | Integrator |
-   | N28 | system calls by crate, 0 for domain | `profiling.py outputs` (NO_IO lists it: 0) | Integrator |
-   | N29 | file bytes by crate, 0 for no I/O | `profiling.py outputs` (0) | Integrator |
-   | N30 | kept-store size | n/a: keeps no records | - |
-   | N31 | session counters | n/a: feeds no session counter | - |
-   | N32 | node counters | n/a: counts no node runs | - |
-   | N33 | rows in and out per point | n/a: makes no rows at a point | - |
-   | N34 | outcomes per point | n/a: no point; `relation_named`'s answer is per name at load (profiling.md:269) | - |
-   | N35 | growth: N and 4N, three measures, Asymptote lock | BENCH line; `cargo bench ... --sample-count 3` prints the three per bench | Builder writes, Integrator runs |
-   | N36 | micro-bench covers every public method | benches/performance.rs has one bench per method of `Catalog`, `Description`, `Terms`, `Cells` | Builder |
-   | N37 | per-rule compile and case times | n/a: compiles no rules | - |
-   | N38 | binary size by crate (P39) | `profiling.py outputs` | Integrator |
-   | N39 | compile time by crate (P40) | `profiling.py outputs` | Integrator |
-   | N40 | tool: clock | n/a: no point drives a slot | - |
-   | N41 | tool: allocations | n/a: no point | - |
-   | N42 | tool: counts; `<crate>_enters_every_point` | n/a: no point, so no such test owed | - |
-   | N43 | tool: trace | n/a: no point | - |
-   | N44 | tool: instructions | n/a: no point | - |
-   | N45 | tool: samples | n/a: no point | - |
-   | N46 | tool: heap | n/a: no point | - |
-   | N47 | tool: hardware | n/a: no point | - |
-   | N48 | run counters only through the kit | n/a: reads no run counter (OWNS none) | - |
-   | N49 | every crossed constructor takes the kit | n/a: four field-less unit services, each crossed per element (api.txt:453-477) | - |
-   | N50 | typed points enum | n/a: POINTS none, so no `RelationsPoint`; no `PointName(` in src | - |
-   | N51 | no point in a per-cell, per-row, per-element or per-token loop | NOT MEASURED AT A POINT lines in item 4; `grep -rn 'ryo_measure' src` prints nothing | Builder |
-   | N52 | every part worth swapping injected | SWAPPABLE PARTS none equals profiling-beads/4-relations.md | Builder (read) |
-   | N53 | only edges pick the tools | `grep -rn 'ryo_profile\|profile_tools' .` in the crate prints nothing; the allocation test uses ryo_measure's `CountingAllocator` | Builder |
-   | N54 | zero cost off | the crate composes nothing; G1, G4, G5 on the images | Integrator, gate |
-   | N55 | per-step point landing-gate line | n/a: no per-step point | - |
-   | N56 | brief has its PROFILE item with every label and DONE WHEN | `python3 $SHEETS/checks/profiling.py static domain/relations` prints nothing | Builder |
-   | N57 | a crate taking the kit names `measure` in IMPORTS and MAY IMPORT | n/a: takes no kit; measure is a dev-dependency only | - |
-   | N58 | no withdrawn profiling design | `profiling.py static` silent | Builder |
-   | N59 | the crate appears in every per-crate measure | `profiling.py outputs` prints no `MISSING <measure> ryo_relations` | Integrator |
+## 4. Checklist
 
-3. DONE WHEN:
+C = the contracts folder (`$SHEETS`).
+
+| # | Check (shortened) | How you verify it for this crate | Who |
+|---|---|---|---|
+| A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | `grep -n '^# \(USE CASES\|PORTS\|FACTORIES\|NO LONGER PUBLIC\)' $SHEETS/domain/relations/api.txt` shows the four in order | Builder |
+| A2 | one trait per concept, named for its directory | `Catalog`, `Description`, `Terms`, `Cells` in their interface.rs; `RowWriter` in row_writer/interface.rs | Builder |
+| A3 | each port declared by its user or a shared crate the sheet names | `RelationsItem`, `Term`, `RowWriter`, `Rows` (api.txt:407-452) implemented by the languages and outbound/language, declared here | Builder (read) |
+| A4 | everything to implement a port is public | listing-diff clean: the ports' associated types, consts and types are on the listing | Builder |
+| A5 | everything else private, with a reason | the 52 `SURFACE private` items are `pub(crate)`; `form/` is `pub(crate)` throughout | Builder |
+| A6 | one factory per adapter, only edges call factories | one unit service per concept (`Default`), composed at the edges | Integrator (`tm check` `factory-calls`) |
+| A7 | built public API equals api.txt line for line | item 9 BUILDER `cargo public-api` + `listing-diff.py` prints nothing | Builder |
+| B1 | no public `Option` | listing-diff clean; the named answers of item 3 | Builder |
+| B2 | no bare primitives in public signatures | listing-diff clean (api.txt passes check-plain.py) | Builder |
+| B3 | one definition per concept | listing-diff clean; `HostRelationName` defined here only, the SDK names it | Builder |
+| B4 | every enum lists its variants, every struct its fields | listing-diff clean | Builder |
+| B5 | no layout word in a signature | no `FactColumn`, `ColumnsView`, `Bits`, `Words` (item 9 `git grep` line) | Builder |
+| C1 | long-lived dependencies injected through `new` | callers hold `R: Catalog` (and the others) as type parameters, built at the edge | Builder (read) |
+| C2 | no method takes or returns a store type | n/a: no store type anywhere in the crate | - |
+| C3 | methods take only what they act on | each call takes the relation, column, term or cell it answers (api.txt:47-300) | Builder |
+| C4 | injected types generic; one environment trait past three dependencies | n/a: unit services with no collaborators | - |
+| C5 | `dyn` only where crossed once per call or file, never on a domain trait | `grep -rn 'dyn ' src` prints nothing | Builder |
+| C6 | only edges name concrete implementations | names no concrete collaborator | Builder |
+| C7 | a fixture can implement each use case in a few lines; a test drives the crate | row_writer fixture sink and its contract cases (tests.tsv row_writer contract) | Builder |
+| D1 | spec matches namespace (`domain`) | tm-entries.md:50 `idiomatic.arch/domain@0.1.0` | Integrator (`tm check`) |
+| D2 | every file a concept directory plus a primitive name | `find src -name '*.rs'` equals item 1's tree | Builder |
+| D3 | each concept one trait in interface.rs, implemented in service.rs, no I/O | catalog, description, terms, cells each interface.rs + service.rs; form/ crate-private; `grep -rn 'std::fs\|std::io' src` prints nothing | Builder |
+| D4 | no file over the length rule, no catch-all names | `wc -l src/catalog/service.rs src/catalog/types.rs src/form/service.rs` each under 400; Integrator's `tm check` | Builder; Integrator |
+| D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | Cargo.toml `[dependencies]` holds table, tree, strum only; sheet IMPORTS: table, tree | Builder; Integrator `cargo tree` |
+| E1 | no open row in tm-violations.md | every row for relations is FIXED (tm-violations.md) | Builder (read) |
+| E2 | `crate-relations` and its spec entry exist at the new path | tm-entries.md:49-50 | Builder (read) |
+| E3 | any rule hard-coding an old path has its new version | `catalog-lists-every-item` re-pointed (tm-entries.md:52), `grammar-lists-every-parser` line 73 | Builder (read) |
+| E4 | new rules relied on are drafted | `test-only-features` lists relations/fixtures (tm-entries.md:391); `static-domain-interfaces`, `no-cell-copies` drafted | Builder (read) |
+| F1 | every live gain names a listing item that keeps it | item 6 table, rows 3, 4, 7, 12, 24, 31, 39, 44, 56 | Builder |
+| F2 | hot data stays in the store; no per-cell crossing or `dyn` | every lookup a compile-time match; `columns` a static slice | Builder |
+| F3 | allocation and crossing tests where the crate touches hot data | `columns_answer_a_static_slice` in tests/allocations.rs | Builder writes, Integrator runs |
+| F4 | PERF names the gate cells, the bar-cell rule, G1 +0.2%, every improvement | Success table and peak table above | Builder (read) |
+| G1 | every benchmark reaching this crate still builds and measures the same | item 6b: python `fillers` and the growth harness keep their names | Integrator |
+| G2 | stderr keys and tracing events the gate reads still produced | n/a: OWNS none; the crate produces no stderr key or event | - |
+| H1 | "Owns" is one thing | sheet.md:21 "The relation catalog: what each relation declares, down to the typed cells its rows are written in." | Builder (read) |
+| H2 | each perf lever changeable inside this crate alone | sheet.md section 7, Aim 3 | Builder (read) |
+| I1 | no open choice; every DONE WHEN line a command | `python3 $SHEETS/checks/check-workorders.py $SHEETS \| grep domain/relations` prints nothing | Builder |
+| I2 | moves.tsv covers every file; sources real | every one of the 467 rows done as item 2; `git mv` for path-only rows | Builder |
+| I3 | tests.tsv carries every old test or says why; contract tests for each port's adapters | item 5: 123 rows (item 9 MISSING loop); RowWriter contract cases for outbound/language's writer | Builder |
+| I4 | every DONE WHEN command runs as written with its expected result | item 9; `$SHEETS` defined at the top | Builder |
+| I5 | contracts still compile together | the crate builds against the stub workspace with `-Dwarnings` (item 9) | Builder |
+| J1 | quoted signatures match the code at their revision | read each moves.tsv source at its revision before moving | Builder |
+| J2 | ledger has no trait without a fate | ledger.tsv rows for the relations traits have fates (check-ledger.py passes) | Builder (read) |
+| J3 | the spec matches the listing | spec.md section 5 against the built listing (Description without `summary`, `tree_reading`, `Cells`) | Builder (read) |
+| K1 | dataflow.dot nodes match the listing | dataflow.dot:347-360 | Builder (read) |
+| K2 | dataflow.py passes | `python3 $SHEETS/checks/dataflow.py $SHEETS` prints no line for relations | Integrator |
+| K3 | the composition probe type-checks | `idiomatic-sh-ryo-probe` cold check, 0 errors 0 warnings | Integrator |
+| L1 | no language concept | `python3 $SHEETS/checks/leaks.py $SHEETS` prints no line for relations; the two one-language items of moves.tsv rows 244-247 and 280-283 absent | Builder |
+| L2 | no linter or rule concept | same `leaks.py` run | Builder |
+| L3 | every relation, kind, word named comes from a language | one-language relations left for their languages; `tree_reading` replaces name matches (sheet.md 5L) | Builder |
+| L4 | benchmark packs only under tools/ and languages/*/benchmarks/ | the crate reads no pack (`leaks.py`, `check-graph.py`) | Builder |
+| M1 | a new semantic relation family needs no contract change | a semantic family is additive catalog items | Builder (read) |
+| M2 | nothing assumes a parser fills a relation | `FactForm::Filled`: any filler, a type checker included | Builder (read) |
+| M3 | repository-wide answers can reach rules | `scope_of` declares project-wide relations (`RowScope`) | Builder (read) |
+| M4 | a whole-program phase first could be added | no method assumes the per-file phase | Builder (read) |
+| M5 | nothing semantic folded or dropped | nothing folded | Builder (read) |
+| N1 | wall time (P1) in the crate's profile | PROFILE DONE WHEN: `benchmark-collector profile` then `profiling.py outputs` prints nothing | Integrator |
+| N2 | CPU time (P2) in the crate's profile | same commands | Integrator |
+| N3 | phase clocks | n/a: no phase clock in this crate | - |
+| N4 | start-up | n/a: not a start-up owner | - |
+| N5 | warm and one edit | n/a: does not own them | - |
+| N6 | CPU samples (P6) by crate | `profiling.py outputs /tmp/ryo_relations-profile --crate ryo_relations` prints nothing | Integrator |
+| N7 | off-CPU per point | n/a: no point; every catalog call answers one element (profiling.md:242) | - |
+| N8 | call time per point | n/a: no point (profiling.md:243) | - |
+| N9 | latency distribution per point | n/a: no point (profiling.md:244) | - |
+| N10 | thread utilisation | n/a: runs no workers | - |
+| N11 | start-up by crate (P12) | `profiling.py outputs` prints no MISSING line for ryo_relations | Integrator |
+| N12 | instructions (P13) within +0.2% (G1); the `PRICE_BY_CRATE=1` command carried | item 9 INTEGRATOR price line | Integrator |
+| N13 | inclusive instructions (P14) | `profiling.py outputs` (no point rows owed) | Integrator |
+| N14 | simulated cache misses (P15) | `profiling.py outputs` | Integrator |
+| N15 | branch mispredictions (P16) | `profiling.py outputs` | Integrator |
+| N16 | hardware counters (P17), or `unsupported` | `profiling.py outputs` | Integrator |
+| N17 | peak RSS (P18) | `profiling.py outputs` (the profile runs the crate's bench) | Integrator |
+| N18 | peak heap (P19) | `profiling.py outputs` | Integrator |
+| N19 | heap at peak by crate (P20) | `profiling.py outputs` | Integrator |
+| N20 | allocator calls (P21), G3 +0.5% | `profiling.py outputs`; `price-malloc-calls.py` | Integrator |
+| N21 | allocated bytes (P22) | `profiling.py outputs` | Integrator |
+| N22 | allocations independent of N on the per-file path | n/a: not on the per-file path (profiling.md section 3 P23 `n`); F3's `columns_answer_a_static_slice` still holds | - |
+| N23 | cell crossings | n/a: touches no stored cell | - |
+| N24 | retained bytes | n/a: keeps no answers past the run | - |
+| N25 | page faults (P26) | `profiling.py outputs` (bench) | Integrator |
+| N26 | context switches (P27) | `profiling.py outputs` (bench) | Integrator |
+| N27 | CPU migrations (P28) | `profiling.py outputs` (bench) | Integrator |
+| N28 | system calls by crate, 0 for domain | `profiling.py outputs` (NO_IO lists it: 0) | Integrator |
+| N29 | file bytes by crate, 0 for no I/O | `profiling.py outputs` (0) | Integrator |
+| N30 | kept-store size | n/a: keeps no records | - |
+| N31 | session counters | n/a: feeds no session counter | - |
+| N32 | node counters | n/a: counts no node runs | - |
+| N33 | rows in and out per point | n/a: makes no rows at a point | - |
+| N34 | outcomes per point | n/a: no point; `relation_named`'s answer is per name at load (profiling.md:269) | - |
+| N35 | growth: N and 4N, three measures, Asymptote lock | BENCH line; `cargo bench ... --sample-count 3` prints the three per bench | Builder writes, Integrator runs |
+| N36 | micro-bench covers every public method | benches/performance.rs has one bench per method of `Catalog`, `Description`, `Terms`, `Cells` | Builder |
+| N37 | per-rule compile and case times | n/a: compiles no rules | - |
+| N38 | binary size by crate (P39) | `profiling.py outputs` | Integrator |
+| N39 | compile time by crate (P40) | `profiling.py outputs` | Integrator |
+| N40 | tool: clock | n/a: no point drives a slot | - |
+| N41 | tool: allocations | n/a: no point | - |
+| N42 | tool: counts; `<crate>_enters_every_point` | n/a: no point, so no such test owed | - |
+| N43 | tool: trace | n/a: no point | - |
+| N44 | tool: instructions | n/a: no point | - |
+| N45 | tool: samples | n/a: no point | - |
+| N46 | tool: heap | n/a: no point | - |
+| N47 | tool: hardware | n/a: no point | - |
+| N48 | run counters only through the kit | n/a: reads no run counter (OWNS none) | - |
+| N49 | every crossed constructor takes the kit | n/a: four field-less unit services, each crossed per element (api.txt:453-477) | - |
+| N50 | typed points enum | n/a: POINTS none, so no `RelationsPoint`; no `PointName(` in src | - |
+| N51 | no point in a per-cell, per-row, per-element or per-token loop | NOT MEASURED AT A POINT lines in item 4; `grep -rn 'ryo_measure' src` prints nothing | Builder |
+| N52 | every part worth swapping injected | SWAPPABLE PARTS none equals profiling-beads/4-relations.md | Builder (read) |
+| N53 | only edges pick the tools | `grep -rn 'ryo_profile\|profile_tools' .` in the crate prints nothing; the allocation test uses ryo_measure's `CountingAllocator` | Builder |
+| N54 | zero cost off | the crate composes nothing; G1, G4, G5 on the images | Integrator, gate |
+| N55 | per-step point landing-gate line | n/a: no per-step point | - |
+| N56 | brief has its PROFILE item with every label and DONE WHEN | `python3 $SHEETS/checks/profiling.py static domain/relations` prints nothing | Builder |
+| N57 | a crate taking the kit names `measure` in IMPORTS and MAY IMPORT | n/a: takes no kit; measure is a dev-dependency only | - |
+| N58 | no withdrawn profiling design | `profiling.py static` silent | Builder |
+| N59 | the crate appears in every per-crate measure | `profiling.py outputs` prints no `MISSING <measure> ryo_relations` | Integrator |
+
+## 5. Done when
+
+9. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-relations --all-targets --all-features --offline   exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-relations -sss > /tmp/ryo_relations.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_relations /tmp/ryo_relations.api   prints nothing
-      cargo nextest run -p idiomatic-sh-ryo-relations --features fixtures --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-      cargo test --doc -p idiomatic-sh-ryo-relations --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()`, and build-notes.md lists it by name as STUB-GAP
-      tail -n +3 $SHEETS/domain/relations/tests.tsv | cut -f3 | sed 's/^[a-z_]*: //' | grep -v ' (' | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-relations || echo "MISSING $n"; done   prints nothing
+      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-relations --all-targets --all-features --offline
+         exits 0 with no warning
+      cargo public-api -p idiomatic-sh-ryo-relations -sss > /tmp/ryo_relations.api && python3 \
+         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_relations \
+         /tmp/ryo_relations.api
+         prints nothing
+      cargo nextest run -p idiomatic-sh-ryo-relations --features fixtures --no-fail-fast
+         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
+         `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
+      cargo test --doc -p idiomatic-sh-ryo-relations --no-fail-fast
+         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
+         `todo!()`, and build-notes.md lists it by name as STUB-GAP
+      tail -n +3 $SHEETS/domain/relations/tests.tsv | cut -f3 | sed 's/^[a-z_]*: //' | grep -v ' (' | while read \
+         n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-relations || echo "MISSING $n"; done
+         prints nothing
       cargo clippy -p idiomatic-sh-ryo-relations --all-targets --features fixtures -- -D warnings   passes
-      ls crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations | grep -c '\.rs$'   prints 79 (78 item module files + interface.rs)
-      git grep -n -E 'pub struct (Bits|FactColumn|ColumnsView|Words)\b|const EXTENT|const SIZE|fn (node_extent|relation_size|term_text|unknown_reason|optional_capability)\b' -- crates/ryo/crates/domain/idiomatic-sh-ryo-relations   prints nothing
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/relations   prints nothing
-   INTEGRATOR (bead .26 runs these when the crate joins; not yours: they need real dependencies, the tree-built tm or images):
-      cargo nextest run -p idiomatic-sh-ryo-relations --features fixtures   passes (79 item rows, the service rows, tests/ui, tests/allocations.rs)
+      ls crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations | grep -c '\.rs$'
+         prints 79 (78 item module files + interface.rs)
+      git grep -n -E 'pub struct (Bits|FactColumn|ColumnsView|Words)\b|const EXTENT|const SIZE|fn \
+         (node_extent|relation_size|term_text|unknown_reason|optional_capability)\b' -- \
+         crates/ryo/crates/domain/idiomatic-sh-ryo-relations
+         prints nothing
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
+         domain/relations
+         prints nothing
+   INTEGRATOR (bead .26 runs these when the crate joins; they need real dependencies, the tree-built tm or images):
+      cargo nextest run -p idiomatic-sh-ryo-relations --features fixtures
+         passes (79 item rows, the service rows, tests/ui, tests/allocations.rs)
       cargo test --doc -p idiomatic-sh-ryo-relations   passes
-      cargo tree -p idiomatic-sh-ryo-relations -e normal --depth 1   lists idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree, strum only
+      cargo tree -p idiomatic-sh-ryo-relations -e normal --depth 1
+         lists idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree, strum only
       (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-relations
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py $(git rev-parse HEAD) || echo "BREACH $p"; done   prints no BREACH line (the script exits 1 when `ryo_relations`, any crate of at least 1% of build 139's total, or the total is past +0.2%; below that floor `ryo_relations` is judged inside the total; run after gate-nocopy.md G1 step 1 has traced HEAD)
-      for p in fastapi dagster hono ripgrep root; do python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py $(git rev-parse HEAD) $p || echo "BREACH $p"; done   prints MALLOC delta no more than +0.5% on each and no BREACH line
-      cargo bench -p idiomatic-sh-ryo-relations --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_relations --by-crate --observers all --out /tmp/ryo_relations-profile   exits 0 and writes /tmp/ryo_relations-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_relations-profile --crate ryo_relations   prints nothing
+      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 \
+         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py $(git rev-parse HEAD) || echo \
+         "BREACH $p"; done
+         prints no BREACH line (the script exits 1 when `ryo_relations`, any crate of at least 1% of build 139's
+         total, or the total is past +0.2%; below that floor `ryo_relations` is judged inside the total; run after
+         gate-nocopy.md G1 step 1 has traced HEAD)
+      for p in fastapi dagster hono ripgrep root; do python3 \
+         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py $(git rev-parse HEAD) $p || \
+         echo "BREACH $p"; done
+         prints MALLOC delta no more than +0.5% on each and no BREACH line
+      cargo bench -p idiomatic-sh-ryo-relations --bench performance -- --sample-count 3
+         exits 0 and prints the three growth measures for each bench
+      benchmark-collector profile crate:ryo_relations --by-crate --observers all --out /tmp/ryo_relations-profile
+         exits 0 and writes /tmp/ryo_relations-profile/by-crate.json
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
+         /tmp/ryo_relations-profile --crate ryo_relations
+         prints nothing
 
-4. DO NOT
+## 6. If the work order is wrong
 
-- Add a public item not on api.txt.
-- Read `KEYS` in `is_key`.
-- Answer `Option` from any public call.
-- Make a catalog call `dyn`.
-- Let any function allocate per call on a row path.
-- Drop a `[perf]` declaration (`FORM`, `NODE_COLUMNS`, `KEYS`, `key_columns`, `declared_terms`) for having no caller.
-- Keep a public free function (every one is a method).
-- Build `Description::summary`, `Holds` or an item's `summary()` (describe is dropped).
-- Carry the two one-language relation items of moves.tsv rows 244-247 and 280-283 (they belong to their languages).
-- Remove a contract.
-- Time, count or trace anything; import `ryo_measure` in `[dependencies]` or `ryo_profile` anywhere; build a kit or a tool.
-- Put a point inside a per-cell, per-row, per-element or per-token loop.
-- Touch any file outside this crate's folder and the files moves.tsv names.
+1. Stop on that item only.
+2. Write the exact fix (file, line, replacement text) in `build-notes.md` beside this brief.
+3. Carry on with the rest. The PM folds the fix into the contracts; never edit them yourself.
+
+## 7. Do not
+
+10. DO NOT:
+
+| Rule |
+|---|
+| add anything that is not on the sheet; remove no contract |
+| use `Option` in a public signature, a bare primitive, or any `#[allow]`, `#[expect]` or allowlist entry |
+| read a clock, an environment variable or a cargo feature to change behaviour |
+| touch another crate, the workspace manifest or lock, `main`, CI, or the contracts; touch no file outside this crate's folder and the files moves.tsv names |
+| add a public item not on api.txt |
+| read `KEYS` in `is_key` |
+| answer `Option` from any public call |
+| make a catalog call `dyn` |
+| let any function allocate per call on a row path |
+| drop a declaration kept for build 139's speed (`FORM`, `NODE_COLUMNS`, `KEYS`, `key_columns`, `declared_terms`) for having no caller |
+| keep a public free function (every one is a method) |
+| build `Description::summary`, `Holds` or an item's `summary()` (describe is dropped) |
+| carry the two one-language relation items of moves.tsv rows 244-247 and 280-283 (they belong to their languages) |
+| time, count or trace anything; import `ryo_measure` in `[dependencies]` or `ryo_profile` anywhere; build a kit or a tool |
+| put a point inside a per-cell, per-row, per-element or per-token loop |

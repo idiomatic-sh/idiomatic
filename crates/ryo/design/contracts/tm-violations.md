@@ -11,7 +11,8 @@
 ## 1. Purpose
 
 Every drafted crate must pass every Tastemaker rule that applies to Ryo. This page records the audit of the 23 drafted
-listings against the rules enumerated in tm-rules.md: the 92 violations found, how each was resolved, whether every crate
+listings against the rules enumerated in tm-rules.md: the 92 violations found, how each was resolved, whether every
+crate
 has its Tastemaker entries, and the bare primitives the rules allow but the owner's rule still removes. Every row is
 resolved: none is pending.
 
@@ -152,7 +153,6 @@ Rows sharing a reason and a fix name a group:
 | G7 | validation-at-edges | a `TryFrom` or fallible constructor is written only in a `schemas.rs` | place them in the part's `schemas.rs` (which also makes their bare `&str` allowed) |
 | G8 | no-inherent-impls (types.rs); value-companions | a type with inherent methods cannot sit in a part's `types.rs`; it must be a behaviour value (`types/<name>/value.rs` with its implementation and proof) or an adapter | place each as a behaviour value, or move the method to a service function |
 
-
 | # | crate | where (listing line at the audit) | the item | rule | why and fix | outcome |
 |---|---|---|---|---|---|---|
 | V1 | application/execute | api.txt 39, 58, 64, 69, 78 | `ProjectTablesPort::file_tables` (tuple); `EnabledRule` (bool); `ScanFile` (bool); `ScanScratch::parts` (tuple); `FileAnswers` (tuple) | no-bare-bool x2, no-bare-tuples x3 | G1 | FIXED: execute api.txt (`RelationTable<S>`, `SyntaxGate`, `RowKeeping`, `naming: ryo_language::LanguageNaming`, `ScratchParts`, `RuleOutcome<S>`); sheet 5t |
@@ -280,8 +280,10 @@ entry matches nothing and passes silently. The new tree needs the entries below;
 | languages | line 22 names the language crate instead of the SDK; `collection-members` item traits change | `language` 186, `provider-imports` 185, allowlist 22, `extension-point-ports` 38, `item-contract` 61, `item-fixtures` 62, `absence-cites-the-standard` 68, the nine local manifests | RE-POINT to `crates/languages/*`; new versions of the `language` and `contract` specs |
 | benchmarks (tools/) | `crate-benchmark`, `nu-hex-benchmark`, `benchmark-collector`, `crate-benchmark-contracts`, `nu-hex-benchmark-contracts`, `benchmark-doc-page` | all at `crates/benchmark*` | moving to the repository's top-level `tools/` puts them outside the product (`workspace-membership`); their entries move to the top-level manifest |
 
-Also re-written before the new tree is checked at all (tm-entries.md sections 1 and 3): `workspace.members` (line 9); the
-`internal-packages` variable (line 8: drop core, execution, execution-domain, executor, matching, query_language, values;
+Also re-written before the new tree is checked at all (tm-entries.md sections 1 and 3): `workspace.members` (line 9);
+the
+`internal-packages` variable (line 8: drop core, execution, execution-domain, executor, matching, query_language,
+values;
 add the new packages); the two `layer-order` entries (35-36: layers are ranked by manifest directory name, and no new
 directory name is in any set); the 14 internal-package and 5 local-dependency allowlists; `library-surface` (16-17, the
 execution seam is gone); `no-negated-feature-cfg` (43); `idiomatic-rust` `internal-crates` (only `ryo_execution_domain`
