@@ -59,81 +59,129 @@ languages, the engine and the conformance kit must read one contract and one lin
 | table, tree, symbols, relations, operators, measure | thiserror =2.0.20, hashbrown =0.17.1, rustc-hash =2.1.3, sha2 =0.10.9 (`fixtures` only) | the nine languages (through 78 re-exports; they import this crate alone); application/project, inbound/lint, inbound/validate (through `LanguagePort`); the edges compose `factory::linked` | file |
 
 No `store` import: the tree is a domain crate (decision 2), so this crate has no outbound-to-outbound edge (decision 7).
+Callers read: inbound/lint maps `coverage` (`Absent(_)` absent, `Absent(NotYetRead)` not available) and `SourceWords`;
+outbound/corpus implements `FileProject::search_scope -> &ProjectSearchScope`; the languages whose walks declare no words
+answer `SourceWords::Undeclared`. The author library's values get build 139's producers: `Default` for `Elements`,
+`RetainedKeyIndex` and `ShapeIndex`, and `Trees::lossless(&mut TableBuilder, Offset) -> Lossless` on `TreesService`.
+The crate re-exports `ryo_symbols::{Intern, Lookup}` and `ryo_relations::{Catalog, CatalogService, Cells, CellsService,
+Terms, TermsService}` for the nine.
 
 ## 5. Contract
 
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
-// ryo_language::inbound::use_cases::walk::interface: what a language implements, through link!
+/// What a language implements per file, linked through `link!`; named by its full path
+/// (`ryo_language::inbound::use_cases::walk::interface`), with a fixtures/contract.rs beside it.
 pub trait WalkUseCase: Fillers {
+    /// The walk's own scratch, made once per worker and reused across files so a walk allocates as its parser does.
     type Scratch: Default + Send + 'static;
+    /// Answers whether this language reads `path` (by name or by detection). Asked once per path at load.
     fn recognizes(&self, path: SourcePath<'_>, naming: LanguageNaming) -> Recognition;
+    /// The words the language declares (`Declared`, with its identifier test and columns) or `Undeclared`.
     fn source_words(&self) -> SourceWords;
+    /// The directories the language never walks.
     fn skips(&self) -> &'static [SkippedDirectory];
+    /// The optional capabilities it answers; no default body, so no promise is made silently.
     fn capabilities(&self) -> &'static [ryo_relations::OptionalCapability];
+    /// Whether the language reads the project (perf row 4: the environment only for languages that use it).
     fn uses_project(&self) -> ProjectUse;
+    /// The file-scope relations it declares by name ("named" relations, kept as a designed contract).
     fn named_declarations(&self) -> &'static [FileRelation];
+    /// Whether a relation includes macro or template expansions.
     fn includes_expansions(&self, relation: ryo_relations::Relation) -> ryo_relations::Expansions;
+    /// The reasons it may give for a name it cannot resolve.
     fn unknown_reasons(&self) -> &'static [ryo_relations::UnknownName];
+    /// What identifies the parser's configuration, so a cached walk is reused only under the same one.
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_>;
-    /// Once per file: parse it, write its tree into the writer, lend the file to `visit`.
-    fn walk(&self, request: WalkRequest<'_>, needs: RelationNeeds<'_>, tree: &mut ryo_tree::FileTreeWriter<'_>,
-        scratch: &mut Self::Scratch, visit: &mut dyn FileVisit) -> Result<(), WalkError>;
+    /// Parses one file, writes its tree into `tree` in one pass and lends the walked file to `visit`. Returns
+    /// `WalkError::Library { reason }` when the parser fails, `Unsupported` when it cannot read the file.
+    /// Called once per file.
+    fn walk(&self, request: WalkRequest<'_>, needs: RelationNeeds<'_>, tree: &mut ryo_tree::FileTreeWriter<'_>, scratch: &mut Self::Scratch, visit: &mut dyn FileVisit) -> Result<(), WalkError>;
 }
+/// The per-relation fills of a language: one function per catalog relation, generated, so a fact the language
+/// holds is a relation it fills and nothing language-specific enters the contract.
 pub trait Fillers: Send + Sync + 'static {
+    /// The language's per-file state, built by the walk and lent for the visit; every fill reads it.
     type File<'f>: Send where Self: 'f;
-    /// One per catalog relation, generated: at most once per relation per file.
-    fn <relation>(file: &mut Self::File<'_>, words: &mut ryo_symbols::Dictionary, demand: &ryo_operators::Demand,
-        rows: &mut impl ryo_relations::Rows<Row>) -> Fill;
+    /// Writes one relation's rows for the file, only the columns `demand` names, into `rows` (generic, so a row
+    /// costs no indirect call); returns `Written(extent)` or `Absent(cause)`. At most once per relation per file.
+    fn <relation>(file: &mut Self::File<'_>, words: &mut ryo_symbols::Dictionary, demand: &ryo_operators::Demand, rows: &mut impl ryo_relations::Rows<Row>) -> Fill;
+    /// Answers, before any file, whether the language fills `relation`, never does, or another part does.
     fn coverage(relation: ryo_relations::Relation) -> Coverage;
+    /// The kinds and fields the language's trees use.
     fn vocabulary() -> WalkVocabulary;
+    /// Whether a kind's tokens carry their text.
     fn spells(kind: ryo_tree::KindBits) -> TextCarriage;
+    /// Whether the walk read the whole file.
     fn completeness(file: &Self::File<'_>) -> FileCompleteness;
+    /// Whether every fill of this file was complete.
     fn fills_are_complete(file: &mut Self::File<'_>) -> FillCompleteness;
-    fn named(file: &mut Self::File<'_>, request: NamedRequest<'_, '_>, out: &mut dyn ryo_table::TableFill)
-        -> Result<FileRows, WalkError>;
+    /// Writes a named file-scope relation into `out`; returns `Complete` or `Partial(message)`, or a walk error.
+    fn named(file: &mut Self::File<'_>, request: NamedRequest<'_, '_>, out: &mut dyn ryo_table::TableFill) -> Result<FileRows, WalkError>;
+    /// Writes the file's notes (what other files need of it) into `out`.
     fn notes(file: &mut Self::File<'_>, tree: &ryo_tree::FileTree, bytes: ByteSlice<'_>, out: &mut Bytes);
-    fn render(file: &mut Self::File<'_>, requests: ryo_operators::RenderRequests<'_>,
-        words: &mut ryo_symbols::Dictionary) -> Result<ryo_operators::RenderOutcomes, WalkError>;
+    /// Renders the requested texts for findings; returns the outcomes or a walk error.
+    fn render(file: &mut Self::File<'_>, requests: ryo_operators::RenderRequests<'_>, words: &mut ryo_symbols::Dictionary) -> Result<ryo_operators::RenderOutcomes, WalkError>;
 }
-// ryo_language::inbound::use_cases::project::interface
+/// What a language with manifests implements: reading the repository's project files.
+/// At `ryo_language::inbound::use_cases::project::interface`, with a fixtures/contract.rs beside it.
 pub trait ProjectUseCase: Send + Sync {
+    /// What the language derives from its manifests, kept for the run.
     type Derived: Send + Sync + 'static;
+    /// The manifest file names it reads.
     fn manifests(&self) -> &'static [ManifestName];
+    /// A file's primary role (source, test, ...), from its path.
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole;
+    /// Resolves the project once per request; returns what it derived or a `ProjectError`.
     fn resolve(&self, request: &ProjectRequest) -> Result<Resolved<Self::Derived>, ProjectError>;
+    /// Writes the project's entries (what the disk must be asked) into `out`.
     fn project_entries(&self, request: &ProjectRequest, out: &mut ProjectEntries);
+    /// Writes one project file's entries into `out`.
     fn file_entries(&self, request: &ProjectRequest, file: FileId, bytes: &Bytes, out: &mut ProjectEntries);
-    fn file_rows(&self, request: &ProjectRequest, file: FileId, bytes: &Bytes, observed: &ObservedEntries,
-        symbols: &mut Symbols, rows: &mut dyn ryo_relations::RowWriter) -> Result<Resolved, ProjectError>;
+    /// Writes one project file's rows through `rows` (`dyn`, decision 6); returns what it resolved or an error.
+    /// Called once per project file.
+    fn file_rows(&self, request: &ProjectRequest, file: FileId, bytes: &Bytes, observed: &ObservedEntries, symbols: &mut Symbols, rows: &mut dyn ryo_relations::RowWriter) -> Result<Resolved, ProjectError>;
+    /// One per manifest relation, generated: the reader of that manifest, or that the language has none.
     fn <manifest relation>(&self) -> Support<ManifestReader<Item, Self::Derived>>;
 }
-// what the engine calls: the erased twins and the per-file view
+/// What the engine calls: the erased twin of the walk, so nine languages sit in one run-time list.
 pub trait WalkEngine: Send + Sync {
+    /// The language's answer for `relation`, known before any file.
     fn coverage(&self, relation: ryo_relations::Relation) -> Coverage;
+    /// The kinds and fields its trees use.
     fn vocabulary(&self) -> WalkVocabulary;
-    fn open(&self) -> Box<dyn NumberedReader + '_>; // once per worker
-    /* recognizes, source_words, skips, capabilities, uses_project, named_declarations, projections,
-       includes_expansions, unknown_reasons, configuration_identity, spells, kind_count */
+    /// Makes one reader per worker, whose per-file words sit over the language's base of fixed names.
+    fn open(&self) -> Box<dyn NumberedReader + '_>;
+    // and, as on WalkUseCase: recognizes, source_words, skips, capabilities, uses_project, named_declarations,
+    // projections, includes_expansions, unknown_reasons, configuration_identity, spells, kind_count
 }
+/// One worker's reader of a language.
 pub trait NumberedReader {
-    fn visit(&mut self, request: WalkRequest<'_>, needs: RelationNeeds<'_>, named: &[&FileRelation],
-        project: &dyn FileProject, tree: &mut ryo_tree::FileTree, symbols: &mut Symbols,
-        consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols)) -> Result<(), WalkError>;
+    /// Walks one file into the caller's `tree`, then lends the walked file (`NumberedFile`, with its own words and
+    /// its `FactSource`) to `consume`. Returns a `WalkError` when the walk fails. Called once per file, one `dyn` call.
+    fn visit(&mut self, request: WalkRequest<'_>, needs: RelationNeeds<'_>, named: &[&FileRelation], project: &dyn FileProject, tree: &mut ryo_tree::FileTree, symbols: &mut Symbols, consume: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols)) -> Result<(), WalkError>;
 }
+/// The lent per-file view the engine fills from, for the whole visit (perf row 12: fill on first use).
 pub trait FactSource {
-    fn fill(&mut self, relation: ryo_relations::Relation, demand: &ryo_operators::Demand,
-        words: &mut ryo_symbols::Dictionary, out: &mut dyn ryo_table::TableFill) -> FactAnswer;
+    /// Fills one relation: each column handed whole to `out` from its pooled spare, only the demanded ones
+    /// written; returns `Answered(extent)`, `Partial(rows)` or `Refused(cause)`. At most once per relation per file.
+    fn fill(&mut self, relation: ryo_relations::Relation, demand: &ryo_operators::Demand, words: &mut ryo_symbols::Dictionary, out: &mut dyn ryo_table::TableFill) -> FactAnswer;
+    /// Writes a named file-scope relation into `out`.
     fn named(&mut self, request: NamedRequest<'_, '_>, out: &mut dyn ryo_table::TableFill) -> Result<FileRows, WalkError>;
-    fn render(&mut self, requests: ryo_operators::RenderRequests<'_>, words: &mut ryo_symbols::Dictionary)
-        -> Result<ryo_operators::RenderOutcomes, WalkError>;
+    /// Renders the requested texts for findings.
+    fn render(&mut self, requests: ryo_operators::RenderRequests<'_>, words: &mut ryo_symbols::Dictionary) -> Result<ryo_operators::RenderOutcomes, WalkError>;
+    /// Writes the file's notes into `out`.
     fn notes(&mut self, tree: &ryo_tree::FileTree, bytes: ByteSlice<'_>, out: &mut Bytes);
+    /// Whether the walk read the whole file.
     fn completeness(&self) -> FileCompleteness;
+    /// Whether every fill of this file was complete.
     fn fills_are_complete(&mut self) -> FillCompleteness;
 }
-pub trait ProjectEngine: Send + Sync { /* coverage, manifest_names, primary_role, project, project_entries,
-                                          file_entries, file_rows */ }
+/// The erased twin of the project read; `LinkedProject` is its one implementation.
+pub trait ProjectEngine: Send + Sync {
+    // coverage, manifest_names, primary_role, project, project_entries, file_entries, file_rows (api.txt)
+}
 ```
 
 The author library's 14 concept traits (`Builders`, `Decoded`, `ElementReads`, `ExpansionMarks`, `Files`, `Flow`,
@@ -143,90 +191,196 @@ in api.txt; each is implemented by its unit service, made by `Default`.
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-// the outbound port application/project, inbound/lint and inbound/validate hold; one adapter: factory::linked
+/// The outbound port application/project, inbound/lint and inbound/validate hold; its one adapter is
+/// `factory::linked`.
 pub trait LanguagePort: Send + Sync {
+    /// Every linked language.
     fn connections(&self) -> &[LanguageConnection];
+    /// The node kinds every linked language declares, for the plan's kind check.
     fn kind_vocabularies(&self) -> ryo_relations::KindVocabularies;
+    /// The linked languages' names.
     fn linked(&self) -> LinkedNames;
-    fn project(&self, project: &ProjectToRead<'_>, symbols: &mut Symbols, rows: &mut dyn ryo_relations::RowWriter)
-        -> Result<ProjectAnswer, LanguageError>;
+    /// Reads one project through the languages that use it, writing rows through `rows`; returns the answer or a
+    /// `LanguageError`. Called once per project.
+    fn project(&self, project: &ProjectToRead<'_>, symbols: &mut Symbols, rows: &mut dyn ryo_relations::RowWriter) -> Result<ProjectAnswer, LanguageError>;
+    /// The project's entries every language asks of the disk.
     fn project_entries(&self, project: &ProjectToRead<'_>) -> ProjectEntries;
+    /// Whether some language reads `path` as a manifest.
     fn reads_manifest(&self, path: &FilePath) -> ManifestReading;
+    /// The reasons the languages may give for an unresolved name.
     fn unknown_reasons(&self) -> UnknownReasons;
 }
-// collection members a language declares
+/// A relation a language fills, as a collection member (`collection-members`).
 pub trait FillItem {
+    /// The catalog relation it fills.
     type Relation: ryo_relations::RelationsItem;
+    /// The walk whose per-file state it reads.
     type Walk: Fillers;
-    fn fill(file: &mut <Self::Walk as Fillers>::File<'_>, words: &mut ryo_symbols::Dictionary,
-        demand: &ryo_operators::Demand, rows: &mut impl ryo_relations::Rows<<Self::Relation as RelationsItem>::Row>);
+    /// Writes the relation's rows for one file, honouring `demand`.
+    fn fill(file: &mut <Self::Walk as Fillers>::File<'_>, words: &mut ryo_symbols::Dictionary, demand: &ryo_operators::Demand, rows: &mut impl ryo_relations::Rows<<Self::Relation as RelationsItem>::Row>);
 }
-pub trait KeyedFillItem: FillItem { /* fill_key(file, words, Column, CellWord, rows) */ }
+/// A relation a language can also fill for one key; key bodies are not required (decision 3).
+pub trait KeyedFillItem: FillItem {
+    // fill_key(file, words, Column, CellWord, rows): the rows whose key column equals the cell
+}
+/// A manifest a language reads, as a collection member.
 pub trait ManifestItem: declared::Manifest {
+    /// The relation the manifest's rows fill.
     type Relation: ryo_relations::RelationsItem;
+    /// What the language derives from it.
     type Derived: Send + Sync + 'static;
-    const READER: ManifestReader<Self::Relation, Self::Derived>;
+    // const READER: ManifestReader<Self::Relation, Self::Derived>: the manifest's reader
 }
 ```
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
+/// Builds the one `LanguagePort` adapter over the linked languages and the kit. Called once by the edge.
 pub fn factory::linked<I: Instruments>(languages: Languages, instruments: I) -> impl LanguagePort;
-impl<W: WalkUseCase, I: Instruments> NumberedWalk<W, I> { pub fn new(walk: W, instruments: I) -> Self; } // a WalkEngine
-impl<P: ProjectUseCase, I: Instruments> LinkedProject<P, I> { pub fn new(project: P, instruments: I) -> Self; } // the ProjectEngine
+impl<W: WalkUseCase, I: Instruments> NumberedWalk<W, I> {
+    /// Wraps a language's walk as the `WalkEngine` the engine calls; `link!` hands it the kit.
+    pub fn new(walk: W, instruments: I) -> Self;
+}
+impl<P: ProjectUseCase, I: Instruments> LinkedProject<P, I> {
+    /// Wraps a language's project read as the one `ProjectEngine`; `link!` hands it the kit.
+    pub fn new(project: P, instruments: I) -> Self;
+}
 impl LanguageConnection {
-    pub fn new<W: WalkEngine + 'static, P: ProjectEngine + 'static>(name: ryo_relations::LanguageName,
-        build: LanguageBuild, walk: W, project: P) -> LanguageConnection; // link! calls it
+    /// Builds the one value a linked language is, from its name, build and two engines; `link!` calls it.
+    pub fn new<W: WalkEngine + 'static, P: ProjectEngine + 'static>(name: ryo_relations::LanguageName, build: LanguageBuild, walk: W, project: P) -> LanguageConnection;
 }
-pub trait Connection { // ConnectionService, made by Default; the nine and the fills! expansion call it
+/// The calls the nine languages and the `fills!` expansion make; `ConnectionService` (made by `Default`).
+pub trait Connection {
+    /// A fixed name's id: its place after the empty text in the file's own words (M13).
     fn fixed(&self, words: &ryo_symbols::Dictionary, word: FixedWord) -> ryo_symbols::TextId;
-    fn syntax_error_rows(&self, tree: &ryo_tree::FileTree, file: FileId, words: &mut ryo_symbols::Dictionary,
-        rows: &mut impl ryo_relations::Rows<SyntaxErrorRow>);
-    fn filled<I: FillItem>(&self /* , .. */) -> Fill;
-    fn filled_keyed<I: KeyedFillItem>(&self /* , .. */) -> Fill;
+    /// Writes the tree's syntax errors as rows of the syntax-error relation.
+    fn syntax_error_rows(&self, tree: &ryo_tree::FileTree, file: FileId, words: &mut ryo_symbols::Dictionary, rows: &mut impl ryo_relations::Rows<SyntaxErrorRow>);
+    /// Runs one `FillItem` and answers its `Fill`.
+    fn filled<I: FillItem>(&self /* , file, words, demand, rows */) -> Fill;
+    /// Runs one `KeyedFillItem` for a key and answers its `Fill`.
+    fn filled_keyed<I: KeyedFillItem>(&self /* , file, words, demand, rows */) -> Fill;
 }
-pub use ryo_measure::instruments::interface::Instruments; // so the nine import this crate alone
-pub use ryo_measure::instruments::service::InstrumentsOff;
+// Re-exported so the nine import this crate alone: ryo_measure's `Instruments` and `InstrumentsOff`.
 ```
 
 ### 5.4 Key types
 
 ```rust
+/// The linked languages, plain data the factory takes.
 pub struct Languages(pub Vec<LanguageConnection>);
-impl LanguageConnection { // Clone; shares its engines
+impl LanguageConnection {
+    /// The language's name.
     pub fn name(&self) -> &ryo_relations::LanguageName;
+    /// The language crate's build.
     pub fn build(&self) -> &LanguageBuild;
+    /// The walk engine; a clone shares it.
     pub fn walk(&self) -> &dyn WalkEngine;
+    /// The project engine; a clone shares it.
     pub fn project(&self) -> &dyn ProjectEngine;
 }
+/// One walked file, lent to `consume`.
 pub struct NumberedFile<'a> {
+    /// The file's tree, written by the walk.
     pub tree: &'a ryo_tree::FileTree,
+    /// The file's symbols.
     pub words: &'a [ryo_relations::Symbol],
-    pub fact_words: &'a mut ryo_symbols::Dictionary, // the file's own words, cleared per file
+    /// The file's own words, cleared per file by the reader (M13); handed to `fill`, `named` and `render`.
+    pub fact_words: &'a mut ryo_symbols::Dictionary,
+    /// The field names of its tree.
     pub fields: &'a FieldNames,
+    /// Whether the walk read the whole file.
     pub completeness: FileCompleteness,
-    /* notes, facts: &'a mut dyn FactSource */
+    // notes and facts (`&'a mut dyn FactSource`) as api.txt lists them
 }
-pub enum Coverage { Answers, Absent(ryo_relations::AbsenceCause), Elsewhere }
-pub enum Fill { Written(FillExtent), Absent(ryo_relations::AbsenceCause) }
-pub enum FillExtent { Asked, Whole }
-pub enum FactAnswer { Answered(FillExtent), Partial(PartialRows), Refused(ryo_relations::AbsenceCause) }
-pub enum FileRows { Complete, Partial(ToolMessage) }
-pub enum SourceWords { Declared { identifier: &'static dyn IdentifierTest, columns: &'static [DeclaredColumn] }, Undeclared }
-pub enum FillCompleteness { Complete, Incomplete }
-pub enum WalkError { Library { reason: ToolMessage }, Unsupported }
-pub enum LanguagePoint { Vocabulary, Open, Walk, /* .. */ Fill(Relation), Projection(Relation), /* .. */ ProjectSpread }
+/// Whether a language answers a relation.
+pub enum Coverage {
+    /// It fills the relation.
+    Answers,
+    /// It never does, and why.
+    Absent(ryo_relations::AbsenceCause),
+    /// Another part answers it (the project read, the host).
+    Elsewhere,
+}
+/// What one generated fill function did.
+pub enum Fill {
+    /// It wrote rows, asked columns or the whole relation.
+    Written(FillExtent),
+    /// It wrote nothing, and why.
+    Absent(ryo_relations::AbsenceCause),
+}
+/// How much of a relation a fill wrote.
+pub enum FillExtent {
+    /// The demanded columns only.
+    Asked,
+    /// Every column.
+    Whole,
+}
+/// What `FactSource::fill` answers the engine.
+pub enum FactAnswer {
+    /// Filled, with its extent.
+    Answered(FillExtent),
+    /// Filled in part, with the rows that are known.
+    Partial(PartialRows),
+    /// Refused, and why.
+    Refused(ryo_relations::AbsenceCause),
+}
+/// What a named fill says of a file-scope relation.
+pub enum FileRows {
+    /// Every row is there.
+    Complete,
+    /// Some rows are missing; the tool's message says why.
+    Partial(ToolMessage),
+}
+/// The words a language declares.
+pub enum SourceWords {
+    /// Declared: the identifier test (a value trait) and the declared columns.
+    Declared {
+        /// Tells an identifier from other text.
+        identifier: &'static dyn IdentifierTest,
+        /// The columns whose cells are source words.
+        columns: &'static [DeclaredColumn],
+    },
+    /// The language declares none.
+    Undeclared,
+}
+/// Whether every fill of a file was complete.
+pub enum FillCompleteness {
+    /// All fills complete.
+    Complete,
+    /// At least one was not.
+    Incomplete,
+}
+/// Why a walk failed.
+pub enum WalkError {
+    /// The parser library failed; its reason is kept.
+    Library {
+        /// The library's message.
+        reason: ToolMessage,
+    },
+    /// The language cannot read this file.
+    Unsupported,
+}
+/// The crate's 22 measuring points, each with a stable name through `From<LanguagePoint> for PointName`.
+pub enum LanguagePoint {
+    /// `language.walk`: one file's walk.
+    Walk,
+    /// `language.fill.<relation>`: one relation's fill.
+    Fill(Relation),
+    // and Vocabulary, Open, WalkSyntax, WalkTree, WalkModel, WalkRecognize, Consume, TokenWords, Notes, Named,
+    // Render, Projection(Relation), Project, ProjectEntries, ProjectResolve, ProjectFileRows, ProjectFileEntries,
+    // ProjectContext, ProjectManifest, ProjectSpread
+}
 ```
 
 Every two-way answer is a two-variant enum (`Expansions`, `LanguageNaming`, `ProjectUse`, `FillCompleteness`,
 `TextCarriage`, `WordForm`); no public line carries `Option`. The author library's former `Option` answers are named
 enums (`DecodedText`, `FirstToken`, `KeyWordPush`, `ShapeClass`, `PreparedShapes`, `PlaceLookup`, `SymbolText`).
-`impl Rows<Row>` is generic, not `dyn`, so a row costs no indirect call. The conformance kit is listed whole behind
-`fixtures`, every primitive and `Option` given a named type (`NodePlace`, `ExpectedName`, `ExpectedReason`,
-`ExpectedPath`, `ExpectedSpan`, `ExpectedFlag`, `WalkSource`, `FixtureShape`, `FixtureOracle`, ...); the kit holds no
-cells: `contract::Collect` writes through ryo_table's fixture `CountingStore` and reads back through `Collect::read`
-(`CollectedReader`: `TableRead`, `ColumnRead`). `LanguagePoint` has 22 points and its `From<LanguagePoint> for PointName`.
+The conformance kit is listed whole behind `fixtures`, every primitive and `Option` given a named type (`NodePlace`,
+`ExpectedName`, `ExpectedReason`, `ExpectedPath`, `ExpectedSpan`, `ExpectedFlag`, `WalkSource`, `FixtureShape`,
+`FixtureOracle`, ...); the kit holds no cells: `contract::Collect` writes through ryo_table's fixture `CountingStore`
+and reads back through `Collect::read` (`CollectedReader`: `TableRead`, `ColumnRead`), and `TableRead`, `ColumnRead`,
+`RowNumber`, `ColumnNumber` are re-exported for the nine.
 
 ## 6. Requirements
 

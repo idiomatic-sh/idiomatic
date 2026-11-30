@@ -76,7 +76,7 @@ is `@new` and the word collides; see Not checked.
 ### 5a. What is handed in: the store's contract
 
 ```
-pub trait Tables {                                                     @new (was `Tables`)
+pub trait Tables {                                                     @new
     type Table: Clone;                               // ADV: opaque, a shared handle; a clone never copies cells
     type Reader<'t>: TableRead + Copy where Self: 't; // ADV: + Copy
     type Prepared;                                   // ADV: the spike's D2
@@ -156,7 +156,7 @@ columns and tables, -14 to -17%) kept behind one call — see section 7.
 ```
 pub trait TableRead {                                                  @new
     type Cursor<'c>: ColumnRead where Self: 'c;                 // ADV: the spike's D1; renamed
-    fn column(&self, column: ColumnNumber) -> Self::Cursor<'_>; // ADV: once per column per set (`Cursor`, was `Column`)
+    fn column(&self, column: ColumnNumber) -> Self::Cursor<'_>; // ADV: once per column per set (the cursor)
     fn kind(&self, column: ColumnNumber) -> CellKind;           // ADV: replaces shape()
     fn rows(&self) -> RowCount;
     fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord;
@@ -192,7 +192,7 @@ Each line against what exists:
   column number is checked once, by name, at prep (**ADV:** `column_number`, `Shape::column_number`, section 5e; the first draft said "at
   `write`", which returns no `Result`) and not per cell; and without `Value`, the 16-byte tagged cell
   (`pub enum Value {` `@f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:176`, with
-  `const _:  = assert!(size_of::<Value>() == 16, "a cell is sixteen bytes");` at
+  `const _: () = assert!(size_of::<Value>() == 16, "a cell is sixteen bytes");` at
   `@f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:194`). A caller reads a `CellWord` and
   the column's `CellKind` from the shape. Rationale: the tip already works in words, not tagged cells
   (`pub cols: Vec<Vec<u64>>,` `@2a207464c:crates/ryo/crates/executor/src/finish.rs:151`), and AWB measured
@@ -496,7 +496,7 @@ The tip's executor has 49 `#[test]` in 21 files, and the two that are actually a
 ```
 The second is the one test on either side that states the property `TableRead` needs: a lent column and an
 owned column answer the same cell for every row. It must be carried, restated against `TableRead::cell` and
-`ColumnRead::at` (was `column_into`).
+`ColumnRead::at`.
 
 ### 6c. The proof that is really about tables, and lives elsewhere (main)
 main's operators crate is the only place a table is tested as a table, and every one of those tests names
@@ -527,7 +527,7 @@ main's operators crate is the only place a table is tested as a table, and every
 |---|---|---|
 | `the_cell_at_a_column_is_the_value_there` | `@f4ae3bd802:.../rows/service_test.rs:18` | **carried**, restated against `TableRead::cell` (no `Result`: the "refused" twin moves to `write`) |
 | `a_column_past_the_row_is_refused` | `@f4ae3bd802:.../rows/service_test.rs:24` | **restated** (**ADV**) as a `Shape::column_number` refusal (`TableError::NoSuchColumn { name }`) at prep, since `cell` no longer returns a `Result` and `write` returns none |
-| `file_columns_match_owned_cells_in_the_executor_namespace` | `@2a207464c:.../finish/fact_view.rs:193` | **carried**, restated: a lent reader and an owned reader answer the same `cell` and the same cursor `at` for every row (was `column_into`) |
+| `file_columns_match_owned_cells_in_the_executor_namespace` | `@2a207464c:.../finish/fact_view.rs:193` | **carried**, restated: a lent reader and an owned reader answer the same `cell` and the same cursor `at` for every row |
 | `reserved_cells_are_not_file_dictionary_offsets` | `@2a207464c:.../finish/fact_view.rs:181` | stays with the store (it is about the word namespace, not the table contract) |
 | `allocations_do_not_grow_with_rows_or_the_graph` | `@f4ae3bd802:crates/ryo/crates/operators/tests/allocation.rs:19` | **restated** against `Tables::release` + `write`: a port contract test (`fixtures/contract.rs`) every store adapter runs, with `dhat` alone in its process. Without it, gain 37 has no gate |
 | the 35 operator seam tests | main `operators/.../run/use_case_test*` | belong to the operators sheet, but each must be rewritten generic over `S: Tables` — they construct `Table { kinds, cells, count }` literals today |
@@ -616,10 +616,10 @@ interface, and the code of every gain below lives in the store, operators, the l
 | 23 | live; project, store, operators, plan | 132.153 -> 120.127 CPU-s, peak 9,487.7 -> 1,874.2 MiB; then project 29.306 -> 3.565 | "shared project populations" | `Tables::population(&[&Packed]) -> Table`: build 139's `Population` over the packed pieces in file order, read in place, a piece shared and never copied (dataflow.md D2, M5); the lever (when and how the population is built) is the store's and project's  |
 | 22 | live; store, operators, symbols | set-ups 557,238 -> 24,973 (-5.645 CPU-s); regex calls 325.3 M -> 8.7 M (-2.338 CPU-s) | "a file's columns and indexes are set up once and shared by every program on it" | `matching` lets the store build one column's index once and keep it with the table; the shape (`Shape`) is read, not copied. The symbol half is the dictionary's (symbols sheet) |
 | 25 | live; programs, store | start-up django 166.1 -> 77.6 ms, hono 37.3 -> 12.5; fastapi 0.97 -> 0.86 CPU-s | "provider columns lent without a copy" | a language fills through `TableFill::column`; **ADV:** the column crosses by value (`Vec<CellWord>`), so no copy per column remains. UNPROVEN: no spike variant routes a fill ([lent_constructor] NOT TESTED) |
-| 30 | live; operators | fixed cost a call -8.0 to -17.7%; second half -5.0 to +1.0% | "a join reads the language's base view in place (columns lent without a copy)" | the join reads through `TableRead` (`column` cursor, `matching`; was `column_into`) of whatever reader the store hands, a filled table included; no copy into a computed table first, nor into the caller's buffer |
+| 30 | live; operators | fixed cost a call -8.0 to -17.7%; second half -5.0 to +1.0% | "a join reads the language's base view in place (columns lent without a copy)" | the join reads through `TableRead` (`column` cursor, `matching`) of whatever reader the store hands, a filled table included; no copy into a computed table first, nor into the caller's buffer |
 | 32 | live; operators, programs | cold-list django 2.144 -> 0.961 s, then 0.419 -> 0.137 s; rows entered 369.5 M -> 0.25 M | "a row-id list borrows the language's own index" | `matching(column, key, into)` answers the rows of a key from the store's index, written into the caller's reused `Vec<RowNumber>`; the borrow itself is the store's |
 | 37 | live; store, sdk, cli | jemalloc -14 to -17%; second-half allocations -67 to -73% | "tables released on the worker that made them (per-worker pools)" | `Tables::release`; the pool and its size classes are the store's. **ADV:** `write(&Prepared, RowCount)` carries the room each site passes today (`empty_rows(.., n)`), columns taken at `write`; the spike's guessed room cost +0.16 B. `Table: Clone` keeps the table pool (`recycle::rc`) inside the store. Variant C measures it |
-| 39 | live; language, symbols | django 16.29 -> 13.93 CPU-s; native_get 229.2 M -> 12.5 M calls | "a language's reads cross as whole columns, one call per column" | `TableRead::column` (read: a `Copy` cursor, one call per column; was `column_into`, the lent column's one-pass translation now the store's inside) and `TableFill::column` (fill), one call per column; no per-row `dyn` now that `TableFill::row` is gone |
+| 39 | live; language, symbols | django 16.29 -> 13.93 CPU-s; native_get 229.2 M -> 12.5 M calls | "a language's reads cross as whole columns, one call per column" | `TableRead::column` (read: a `Copy` cursor, one call per column, the lent column's one-pass translation now the store's inside) and `TableFill::column` (fill), one call per column; no per-row `dyn` now that `TableFill::row` is gone |
 | 54 | live; store, scheduler | ten workers, peak down 7 to 10% (fastapi 997 -> 933 MiB, dagster 3,140 -> 2,829; the one-worker 1,257.5 -> 480.1 MiB is row 7's, perf-gains review) | "the store's pool budget is divided among the active workers" | nothing here: the share is the store's (`Stores::worker`), the count the scheduler's. Recorded so the row has a line on every sheet it touches |
 | 42 (**ADV**) | live; operators | django 32.68 -> 24.82 CPU-s | "a kernel prepared once per step (n-ary union, antijoin)" | the antijoin's `knock` is generic over `R: TableRead` with cursors (spike B: antijoin_kernel 0.74 -> 0.69 B against the control); its output is one `gather` into a writer of the step's `Prepared` shape with the kept count as room, or the left shared (`Table: Clone`). Union is `append` plus `distinct`, not exercised by any spike ([union] NOT TESTED, 0.98% of dagster) |
 | 43 (**ADV**) | live; operators | django select 17.30 -> 16.73 s | "select prepared once per plan node" | `filter` reads a computed table by cursor (spike B: select_kernel 2.454 B, equal to the control); ksel_one projects with one `gather` and dedups with one `distinct` (the spike's dedup by `cell` cost +0.17 B); the step's `Prepared` shape and width are made at prep |

@@ -110,12 +110,12 @@ by passing one of these adapters).
                ├── interface.rs        # InstrumentsPort: an Instruments that answers its METER rows
                ├── types.rs            # MeterLines, MeterLine: the rows an edge prints
                ├── factory.rs          # clock() .. run_counters(), on(): one builder per adapter, called only by edges
-               ├── tools.rs            # `pub(crate) mod clock; .. pub(crate) mod run_counters;`
+               ├── tools.rs            # pub(crate) mod lines only, one per tool, clock to run_counters
                ├── tools/              # each tool's measuring code once; the only files that name an outside crate
                │   ├── clock.rs        # `pub(crate) mod service;` (and so for each of the nine tools)
                │   └── clock/          # one folder per tool: clock, allocations, counts, trace, instructions, samples, heap_snapshot, hardware, run_counters
                │       └── service.rs  # <Tool>Readings (per-thread state) and enter, leave, lines (counts adds outcome)
-               ├── adapters.rs         # `pub(crate) mod clock; .. pub(crate) mod run_counters; pub(crate) mod on;`
+               ├── adapters.rs         # pub(crate) mod lines only, one per tool and on
                ├── adapters/           # one thin adapter per tool and `on`, each built by its factory
                │   ├── clock.rs        # `pub(crate) mod adapter; #[cfg(test)] mod adapter_test;` (and so for each folder)
                │   ├── clock/          # InstrumentsClockAdapter: thread CPU and wall, latency histogram

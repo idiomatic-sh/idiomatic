@@ -147,8 +147,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
        │   ├── types.rs              # PlanInput, StepScope, TreeForm, ... Gate, StepSummary, SubjectScope, InputSet, NodeTotal
        │   ├── logical_program.rs, logical_program/{value.rs, value_test.rs}     # `LogicalProgram` and its tests
        │   ├── prepared_program.rs, prepared_program/{value.rs, value_test.rs}   # `PreparedProgram` and its tests
-       │   └── collections.rs, collections/rewrites.rs, collections/rewrites/{interface.rs, <rewrite>.rs,
-       │       <rewrite>/{item.rs, item_test.rs}}   # `RewritesItem` and the 4 plan-time rewrites (crate-private)
+       │   └── collections.rs, collections/rewrites/   # `RewritesItem` and the 4 plan-time rewrites (crate-private):
+       │                             # collections/rewrites.rs, {interface.rs, <rewrite>.rs, <rewrite>/{item.rs, item_test.rs}}
        ├── run.rs                    # mod lines of the run concept
        ├── run/                      # the second call: one node for one file
        │   ├── interface.rs          # `Run`; its handles `PlanInputs`, `Resources`
@@ -166,16 +166,17 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
        │   │                         # `OperatorCall` and the arguments
        │   ├── shared_rows.rs, shared_rows/{value.rs, value_test.rs}   # `SharedRows` and its tests
        │   ├── shared_items.rs, shared_items/{value.rs, value_test.rs} # `SharedItems` and its tests
-       │   └── collections.rs, collections/operators.rs, collections/operators/{interface.rs, <op>.rs,
-       │       <op>/{item.rs, item_test.rs}}   # 34 item directories; constants.rs only in base and capture
+       │   └── collections.rs, collections/operators/   # `OperatorsItem` and the 34 item directories; constants.rs
+       │                             # only in base and capture: collections/operators.rs, {interface.rs, <op>.rs,
+       │                             # <op>/{item.rs, item_test.rs}}
        ├── kernels.rs                # mod lines of the kernels concept
        ├── kernels/                  # the 34 kernels, injected so one can be swapped
        │   ├── interface.rs          # `Kernels<S> { kernel }`, its handle `KernelPrepare { prepare }`
        │   ├── service.rs            # `KernelsService<I>`, new, with: the generated match over OperatorCall (build 139's
        │   │                         # Exec::step)
        │   ├── service_test.rs       # `swapped_kernel_answers_its_operator`
-       │   └── {prepared_step, kernel_run, swapped}.rs and {prepared_step, kernel_run, swapped}/{value.rs, value_test.rs}
-       │                             # `PreparedStep`, `KernelRun`, `Swapped<K, X>` and their tests
+       │   └── {prepared_step, kernel_run, swapped}.rs and {..}/{value.rs, value_test.rs}   # `PreparedStep`,
+       │                             # `KernelRun`, `Swapped<K, X>` and their tests
        ├── stops.rs, stops/{interface.rs, service.rs, service_test.rs, types.rs}   # `Stops<S>`, `StopsService<I>`, `StopAnswer`
        ├── compare.rs                # mod lines of the compare concept
        └── compare/                  # functions and patterns bound at prepare
@@ -183,8 +184,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
            ├── service_test.rs, service_test/{comparators,matching,numbers}/test.rs   # comparison tests by topic
            ├── shared_expression.rs, shared_expression/{value.rs, value_test.rs}   # `SharedExpression` and its tests
            ├── bound_comparison.rs, bound_comparison/{value.rs, value_test.rs}     # `BoundComparison` and its tests
-           └── collections.rs, collections/functions.rs, collections/functions/{interface.rs, <fn>.rs,
-               <fn>/{item.rs, item_test.rs}}   # `FunctionsItem` and the 14 function items
+           └── collections.rs, collections/functions/   # `FunctionsItem` and the 14 function items:
+                                     # collections/functions.rs, {interface.rs, <fn>.rs, <fn>/{item.rs, item_test.rs}}
    ```
 
    The 34 operators (`<op>`): antijoin as_of axis base capture closure cycles difference extend fits_rendered follow

@@ -148,14 +148,35 @@ listed item); `src/instruments.rs` (mod lines); `src/instruments/interface.rs` (
 
 ### 5t. Tastemaker (tm-entries.md section 10)
 
-**Files (PROFILING 29 Nov).**
-- `Cargo.toml` (no dependencies), `src/lib.rs` (the `pub mod` lines and the flat `pub use`).
-- `src/instruments.rs`, `src/instruments/interface.rs`, `src/instruments/service.rs`, `src/instruments/types.rs`, `src/instruments/kit.rs`, `src/instruments/kit/value.rs`, `src/instruments/kit/value_test.rs`.
-- `src/clock.rs`, `src/clock/interface.rs`, `src/clock/service.rs`; the same three for `allocations`, `counts`, `trace`, `instructions`, `samples`, `heap`, `hardware`.
-- `src/run_counters.rs`, `src/run_counters/interface.rs`, `src/run_counters/service.rs`, `src/run_counters/types.rs`.
-- `src/allocations/types.rs`, `src/allocations/counting_allocator.rs`, `src/allocations/counting_allocator/value.rs`, `src/allocations/counting_allocator/value_test.rs` [changed: RECHECK-SHARED 29 Nov: O3: the allocator in the crate proper].
-- `src/fixtures.rs`, `src/fixtures/recording_instruments.rs`, `src/fixtures/recording_instruments/service.rs`, `src/fixtures/recording_instruments/types.rs`, `src/fixtures/ticking_run_counters.rs`, `src/fixtures/ticking_run_counters/service.rs`, `src/fixtures/contract.rs`. [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [changed: SIMPLER 29 Nov: owner "simplify it"]
-- `benches/performance.rs`.
+**Files.** The concept tree (PATTERN.md sections 2 and 3); each directory's module file `<dir>.rs` holds `mod` lines
+only. Beside `src/`: `Cargo.toml` (no dependencies), `benches/performance.rs`, `tests/allocation.rs`, `tests/listing.rs`,
+`tests/tastemaker.rs`.
+
+```text
+src/
+├── lib.rs                          # the `pub mod` lines and the flat `pub use` of every listed item
+├── instruments.rs                  # mod lines of instruments/
+├── instruments/                    # the measuring contract
+│   ├── interface.rs                # the trait Instruments: enter, leave, outcome
+│   ├── service.rs                  # InstrumentsOff, the one Off every default composition passes
+│   ├── service_test.rs             # the Off is zero-sized and keeps the tool contract
+│   └── types.rs                    # PointName, RowsIn, RowsOut, OutcomeName, Unmeasured
+├── allocations.rs                  # mod lines of allocations/
+├── allocations/                    # the one counting allocator and its counts
+│   ├── types.rs                    # AllocationCounts, AllocationCalls, AllocationBytes
+│   ├── counting_allocator.rs       # mod lines: value, value_test
+│   └── counting_allocator/         # the allocator value
+│       ├── value.rs                # CountingAllocator, the crate's one unsafe impl GlobalAlloc
+│       └── value_test.rs           # counts direct alloc and dealloc calls
+├── fixtures.rs                     # mod lines, behind the test-only fixtures feature
+└── fixtures/                       # test support, never in a release image
+    ├── contract.rs                 # reports_every_point, tool_contract: the cases every adapter runs
+    ├── recording_instruments.rs    # mod lines: service, types, service_test
+    └── recording_instruments/      # the recording test double
+        ├── service.rs              # RecordingInstruments: records every enter, leave and outcome
+        ├── service_test.rs         # records in order, counts enters, the checks fail where they must
+        └── types.rs                # RecordedEvents, RecordedEvent, EnterCount
+```
 
 **Entries.** `crate-measure`, `domain-measure`, `internal-package-allowlist` (allowed-packages = []); the workspace rules
 `measure-is-pure` holds this crate (`every-tool-has-off` is retired); `test-only-features` gains `idiomatic-sh-ryo-measure/fixtures`.

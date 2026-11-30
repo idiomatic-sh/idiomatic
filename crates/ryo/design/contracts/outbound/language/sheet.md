@@ -304,16 +304,12 @@ relations holds; symbols' `Intern`, `Lookup`, `TextId`, `TextBytes`, without whi
 - ADV, whose dictionary. The first draft kept `NumberedFile.fact_words: &mut Dictionary`, the reader's own words, which
   it clears for every file (`clear_words(fact_words);`  `@2a207464c:crates/ryo/crates/language/src/inbound/use_cases/walk/numbered.rs:128`).
   Ids from a layer cleared per file mean nothing after the file, so the run would keep translating them: the cost row
-  39's word cache exists for, which 5d claimed gone. `fact_words` goes: the caller's per-worker layer (the run's) is
-  the one passed to `fill`, `named` and `render`, and the language clears no dictionary. F1: reverted by mechanisms.md M13 (owner: "take what we already learned and just put it into a sensible architecture"): `fact_words` is back on `NumberedFile`, the reader's per-file words over its language's base, cleared per file as numbered.rs:128 does, and the caller hands them to `fill`, `named` and `render` as check_session.rs:1223 does; the store translates a lent Symbol column once per column through the word cache (row 39), as build 139 does
+  39's word cache exists for, which 5d claimed gone. Drafted (mechanisms.md M13): `fact_words` stays on `NumberedFile`, the reader's per-file words over its language's base, cleared per file as numbered.rs:128 does, and the caller hands them to `fill`, `named` and `render` as check_session.rs:1223 does; the store translates a lent Symbol column once per column through the word cache (row 39), as build 139 does
 - ADV, fixed names. A filler's fixed name is answered with no lookup, as place + 1 in the language's own words
   (`CellWord(u64::from(place.0).saturating_add(1))`  `@2a207464c:crates/ryo/crates/language/src/domain/facts/service.rs:33`;
   python calls `Some(handle) => Symbol(u32::try_from(facts::fixed(words, handle).0).unwrap_or(u32::MAX)),`
-  `@2a207464c:crates/ryo/languages/python/src/domain/model/names/service.rs:218`). In one run dictionary for nine
-  languages, place + 1 holds for one language at most, and the draft had no line for `fixed` at all. Drafted:
-  `WalkEngine::fixed_ids(&self, &mut Dictionary) -> FixedIds`, called once per language before the run's dictionary is
-  frozen (the language reserves its own names); `FixedIds(Box<[TextId]>)`, the same in every worker (row 13's frozen
-  prepared set); lent per file as `WalkRequest.fixed`; `ryo_language::fixed(&FixedIds, FixedWord) -> TextId`, one index. F1: reverted by mechanisms.md M13: with one dictionary per language's files again, place + 1 holds for each language in its own words, as at the tip; `Connection::fixed(&self, &Dictionary, FixedWord) -> TextId` answers it, `NumberedWalk::new` builds the base (the empty text, then `vocabulary().fixed`, checked) and `WalkEngine::fixed_ids`, `FixedIds` and `WalkRequest.fixed` go (api.txt NO LONGER PUBLIC)
+  `@2a207464c:crates/ryo/languages/python/src/domain/model/names/service.rs:218`). Drafted (mechanisms.md M13):
+  with one dictionary per language's files again, place + 1 holds for each language in its own words, as at the tip; `Connection::fixed(&self, &Dictionary, FixedWord) -> TextId` answers it, `NumberedWalk::new` builds the base (the empty text, then `vocabulary().fixed`, checked) and `WalkEngine::fixed_ids`, `FixedIds` and `WalkRequest.fixed` go (api.txt NO LONGER PUBLIC)
 - ADV, tree calls with no line. The walkers and fillers write and read the tree with calls neither `TreeRead`/
   `TreeWrite` nor `ryo_tree::FileTree`/`FileTreeWriter` list: at the tip `is_token` (31 call lines in the nine),
   `decoded_of` (11), `ordinal_of` (7), `set_syntax_acceptance` (6), `own_end`, `embed`, `decoded_token` (3 each),
@@ -590,7 +586,7 @@ Owner: "we need to prove the data flow before we commit." `checks/dataflow.py` (
 | a parser failure is answered `Library`, not `Unsupported` | — | **MISSING** (the bug at `numbered.rs:141`) |
 | a fill under `Demand::Columns` writes only those columns; under `Exists` at most one row | — | **MISSING** (new with decision 4) |
 | ADV: a fill allocates no column in steady state (the restored allocation test, run on two files: the second fill's columns come from the sink's pool) | — | **MISSING** (guards rows 25 and 37 against the by-value `TableFill::column`) |
-| ADV: `fixed(&FixedIds, w)` is the id `intern` gives the same name, in every worker, for two languages linked together | — | **MISSING** (replaces the place + 1 doctest at facts/service.rs:96-108) F1 (M13): now `a_fixed_word_is_its_place_in_each_languages_own_words`: the tip's doctest restated on each reader's `fact_words` (tests.tsv) |
+| a fixed word is its place in each language's own words, for two languages linked together | the place + 1 doctest at facts/service.rs:96-108 | **restated** as `a_fixed_word_is_its_place_in_each_languages_own_words` on each reader's `fact_words` (tests.tsv) |
 | the growth harness runs for all nine languages | — | not checked (section 11) |
 
 ## 7. Perf gains it carries
@@ -602,10 +598,10 @@ and are listed because the brief asks for every row naming language):
 | 4 | project environment only for languages that use it (+25% CPU, +70 MiB without) | `WalkEngine::uses_project()`, declared once at link time, read before any file; the duplicate on `FileRelations` goes |
 | 5 | one numbered column visit for all nine (Go 15.78 -> 14.40, hono 1.38 -> 1.29) | `NumberedReader::visit` once per file, one hand-off shape for all nine; columns cross through `TableFill::column`, never a row writer across the boundary. ADV: the per-row `dyn` inside the nine (their helpers' `&mut dyn Rows`) stays until the languages sheet makes them generic |
 | 12 | fill on first use (not measured) | `NumberedFile.facts: &mut dyn FactSource` lent for the whole visit; `fill` called per relation when a step first reads it, at most once per relation per file (ADV: stated); `fills_are_complete` kept |
-| 24 | one provider call per file (dagster 13.18 -> 12.33) | one `visit` per file; every relation filled from the same lent view (`Fillers::File`). F1: kept by `TableFill::take` and `column` (table S1, settled; 5s): the fill takes each column from the store's spare, so the AT RISK note below is closed ADV: AT RISK as drafted: by-value columns with no pooled buffer allocate per column per fill where today's `spare` buffers allocate nothing (5d); kept only with the sink's pooled column (Needs other sheets: domain/table) |
+| 24 | one provider call per file (dagster 13.18 -> 12.33) | one `visit` per file; every relation filled from the same lent view (`Fillers::File`); kept by `TableFill::take` and `column` (table S1; 5s): the fill takes each column from the store's spare, so no column allocates per fill |
 | 31 | binding rules and import sorting read provider facts (nine rules 1.82 -> 0.87 s) | `Fillers` has one function per `Filled` relation of the catalog, generated (`each_relation!`): a fact the language holds is a relation it fills; nothing language-specific in the contract |
 | 33 | child ids placed by parent; model and fact columns deferred (first half 1.83 -> 0.70) | `walk` writes the tree in one pass through `TreeWrite` (`enter_node`/`token`/`leave_node`); fact and model columns are built only inside a fill (the per-file view's model "built on first need") |
-| 39 | native reads as columns; text cells to symbol ids through a word cache (Django 16.29 -> 13.93) | whole columns, one `TableFill::column` call each; texts interned into the run's one `Dictionary` layer (symbols decision 3), which removes the per-file translation the cache exists for. ADV: true only because `NumberedFile.fact_words` (a layer the reader cleared per file) is gone and fixed names are run ids (`FixedIds`); as first drafted the translation stayed. Not measured: interning into the worker's whole layer instead of a small per-file one may cost more per lookup mechanisms.md M13 reverted the one-dictionary interning: the language keeps its per-file `FileWords` and the store's lent-column read translates through the word cache, as `fact_view` does  F1: the listing item that keeps it is `NumberedFile.fact_words` (the reader's per-file words, cleared per file) with `Connection::fixed` as place + 1 in them; `FixedIds` went with decision 3 (A) |
+| 39 | native reads as columns; text cells to symbol ids through a word cache (Django 16.29 -> 13.93) | whole columns, one `TableFill::column` call each; each file's words stay the reader's per-file words (`NumberedFile.fact_words`, cleared per file, build 139's `FileWords`), and the store's lent-column read translates them through the word cache once per column, as `fact_view` does (mechanisms.md M13); a fixed name is its place + 1 in those words (`Connection::fixed`) |
 | 44 | facts as columns; one parse per file (Django 32.46 -> 28.08) | one `visit` per file holds the parse; `fill` writes columns |
 | 45 | 21 rules as per-candidate checks (19.93 -> 15.00) | nothing here forces a whole-file form; the contract is neutral to rule text |
 
@@ -644,7 +640,7 @@ CROSSED: per file
   the `node_table` readers handing out `&[u16]`. Kept and logical: `Relation`,
   `Column`, `CellWord`, `ryo_tree::FileTree` as an opaque type.
 - **How often it is crossed.** Per request: the metadata (`recognizes`, `skips`, `vocabulary`, `coverage`, ...),
-  once at load. Per worker: `open` (F1, M13: `fixed_ids` gone; `open` makes the reader's per-file words over the language's base). **Per file: `NumberedReader::visit`,
+  once at load. Per worker: `open` (M13: `open` makes the reader's per-file words over the language's base). **Per file: `NumberedReader::visit`,
   one `dyn` call** (and its callback); per relation within a file (a set): `FactSource::fill`, one `dyn` call, and per
   column one `TableFill::column` call plus, once the table sheet adds it, one call for the pooled buffer (ADV). Per
   row: nothing crosses; rows are written inside the language through a generic writer (inside the nine, once their
@@ -772,7 +768,6 @@ we get with (a): one per-file entry for the engine and the kit alike. **My pick:
 - ADV: the 136 absent first names were matched by name only; owner renames (`CatalogRelation`, `Span`, `FieldId`,
   `Bits`, the SDK's aliases) are listed in api.txt 4b, and the 80-relation family is taken to cover the relation, row
   and column names. Paths inside tests, fixtures and benches were counted with the rest. matched set-wise against the code: every `ryo::languages` name the nine languages use is on this listing, its family line (api.txt:361) or domain/tree (languages sheet section 11), so no used name is absent; names no language uses need no line.
-- ADV: `fixed_ids` assumes symbols decision 3 (A); who calls it at load (application/execute) is that sheet's line. F1: moot: `fixed_ids` goes with M13
 - The store listing gives `FileTreeWriter::finished`; the table listing's `TreeWrite` has no such call. The walk here
   calls the store's concrete method, so it holds either way; not compiled.
 - The cost of one copy per column in `TableFill::column` against today's lent `FilledColumns` buffers (the executor

@@ -61,57 +61,104 @@ its point type (section 5.4).
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-// domain/table's factory contract. The edge injects Stores at `new` into scan, cross-file and operators.
-// Stores: Send + Sync + Clone; a clone shares the one run budget.
+/// The store as domain/table's factory: the edge injects `Stores` at `new` into scan, cross-file and operators, which
+/// open one worker store per job. `Stores` is Send + Sync + Clone; a clone shares the one run budget.
 impl<P: ColumnPool, I: Instruments> StoreFactory for Stores<P, I> {
+    /// The worker's store type.
     type Store = Store<P, I>;
-    fn worker(&self, share: WorkerShare) -> Store<P, I>;   // once per job per worker, on its thread
+    /// Opens a worker's store on its thread with its share of the pool (the workers active in the job). Never fails.
+    /// Called once per job per worker.
+    fn worker(&self, share: WorkerShare) -> Store<P, I>;
 }
 
-// A worker's memory pool for tables. Dropping it gives the share back. Not Send.
+/// A worker's tables: its share of the pool, given back on drop. Not Send: tables live on the worker that made them.
 impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
-    // Table = WorkerTable<P, I>, Reader<'t> = WorkerReader<'t, P, I>, Prepared = PreparedShape,
-    // Writer = WorkerWriter<P, I>, Packed = PackedTable, Answers = AnswerRows
-    fn prepare(&mut self, shape: &Shape) -> PreparedShape;                          // once per step
-    fn write(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter<P, I>;           // columns from the pool
-    fn write_retained(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter<P, I>;  // kept past its step
-    fn write_filled(&mut self, shape: &PreparedShape, room: RowCount, words: &WordMap)
-        -> WorkerWriter<P, I>;                                                      // a filled table, the file's word map
-    fn read<'t>(&self, table: &'t WorkerTable<P, I>) -> WorkerReader<'t, P, I>;     // a pointer copy
-    fn distinct(&mut self, table: WorkerTable<P, I>) -> WorkerTable<P, I>;          // repeated rows dropped
-    fn release(&mut self, table: WorkerTable<P, I>);                                // columns back to the pool
-    fn pack(&mut self, table: &WorkerTable<P, I>) -> PackedTable;                   // once per file per crossing
+    /// A table on this worker.
+    type Table = WorkerTable<P, I>;
+    /// A Copy reader over one table.
+    type Reader<'t> = WorkerReader<'t, P, I>;
+    /// A step's shared shape.
+    type Prepared = PreparedShape;
+    /// A table being written.
+    type Writer = WorkerWriter<P, I>;
+    /// The sendable form of a table.
+    type Packed = PackedTable;
+    /// The packed rows a rule reports.
+    type Answers = AnswerRows;
+    /// Shares a step's shape (names and kinds) by every table of the step; once per step.
+    fn prepare(&mut self, shape: &Shape) -> PreparedShape;
+    /// Starts a table whose columns come from the pool by size class, with the room the caller passes; once per table.
+    fn write(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter<P, I>;
+    /// Starts a table kept past its step: exact room, not pooled (build 139's `Table::retained`, seven sites).
+    fn write_retained(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter<P, I>;
+    /// Starts a filled table with the file's word map, so a lent Symbol column is translated once through the cache.
+    fn write_filled(&mut self, shape: &PreparedShape, room: RowCount, words: &WordMap) -> WorkerWriter<P, I>;
+    /// Lends a Copy reader over a table: a pointer copy that builds nothing.
+    fn read<'t>(&self, table: &'t WorkerTable<P, I>) -> WorkerReader<'t, P, I>;
+    /// Drops repeated rows; the same table back when no row repeats. Once per table.
+    fn distinct(&mut self, table: WorkerTable<P, I>) -> WorkerTable<P, I>;
+    /// Gives a table's columns back to this worker's pool. Once per table.
+    fn release(&mut self, table: WorkerTable<P, I>);
+    /// Packs a table into its sendable form (build 139's `World::carry`); once per file per crossing.
+    fn pack(&mut self, table: &WorkerTable<P, I>) -> PackedTable;
+    /// Re-numbers a packed block's file and symbol cells (build 139's `CarriedBlock::receive`); once per block at the
+    /// coordinator.
     fn renumber(&mut self, packed: PackedTable, files: FileRenumbering<'_>, words: WordRenumbering<'_>)
-        -> PackedTable;                                                             // once per block, at the coordinator
-    fn population(&mut self, pieces: &[&PackedTable]) -> WorkerTable<P, I>;         // the pieces read as one table
-    fn answers(&mut self, located: &WorkerTable<P, I>) -> AnswerRows;               // once per rule per file
+        -> PackedTable;
+    /// Reads every file's packed pieces as one table, in place; once per cross-file run.
+    fn population(&mut self, pieces: &[&PackedTable]) -> WorkerTable<P, I>;
+    /// Packs a located table into the answer rows lint decodes; once per rule per file.
+    fn answers(&mut self, located: &WorkerTable<P, I>) -> AnswerRows;
 }
 
+/// Reads one table cell by cell; the store's one reader for computed and filled tables.
 impl TableRead for WorkerReader<'_, P, I> {
+    /// Answers the table's row count.
     fn rows(&self) -> RowCount;
+    /// Answers a column's cell kind.
     fn kind(&self, column: ColumnNumber) -> CellKind;
+    /// Answers one cell.
     fn cell(&self, row: RowNumber, column: ColumnNumber) -> CellWord;
+    /// Answers a Copy cursor over one column, matched once per column.
     fn column(&self, column: ColumnNumber) -> WorkerColumn<'_>;
+    /// Fills `rows` with the rows whose cell equals `word`, through the column's index (built on first use, kept).
     fn matching(&self, column: ColumnNumber, word: CellWord, rows: &mut Vec<RowNumber>);
 }
-impl TableRead for PackedTable { /* read in place, on any thread */ }
-impl TableRead for AnswerRows { /* read in place, on any thread */ }
-impl ColumnRead for WorkerColumn<'_> { fn at(&self, row: RowNumber) -> CellWord; }
+/// Reads a packed table in place, on any thread.
+impl TableRead for PackedTable {}
+/// Reads answer rows in place, on any thread.
+impl TableRead for AnswerRows {}
+/// Reads one column's cells.
+impl ColumnRead for WorkerColumn<'_> {
+    /// Answers the cell at a row.
+    fn at(&self, row: RowNumber) -> CellWord;
+}
+/// Writes a computed table.
 impl TableWrite for WorkerWriter<P, I> {
+    /// Appends one row.
     fn row(&mut self, cells: &[CellWord]);
+    /// Appends one column.
     fn column(&mut self, cells: &[CellWord]);
+    /// Copies the chosen rows and columns of another table.
     fn gather(&mut self, from: &impl TableRead, rows: &[RowNumber], columns: &[ColumnNumber]);
+    /// Appends every row of another table.
     fn append(&mut self, from: &impl TableRead);
+    /// Answers the finished table.
     fn finish(self) -> WorkerTable<P, I>;
 }
+/// Lets a language fill a table column by column with no copy.
 impl TableFill for WorkerWriter<P, I> {
+    /// Answers the next spare column of this shape, cleared, room kept.
     fn take(&mut self) -> Vec<CellWord>;
+    /// Adopts a filled column by value.
     fn column(&mut self, cells: Vec<CellWord>);
 }
 
-// The one port this crate declares: the column pool, injected through Stores::new.
+/// The one port this crate declares: the column pool, injected through `Stores::new` so a pool policy can be swapped.
 pub trait ColumnPool: Clone + Send + Sync {
+    /// Answers a cleared column with room for the rows asked, from its size class.
     fn take(&self, room: RowCount) -> Vec<CellWord>;
+    /// Gives a column back to its size class, under the 1/16 cap and the worker's share.
     fn give(&self, column: Vec<CellWord>);
 }
 ```
@@ -119,33 +166,87 @@ pub trait ColumnPool: Clone + Send + Sync {
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
+/// Builds the run's store factory once; the pool and the measuring adapter are injected, never built here.
 impl<P: ColumnPool, I: Instruments> Stores<P, I> {
-    pub fn new(pool: P, instruments: I) -> Stores<P, I>;   // once per run, by the SDK and the command line only
+    /// Takes the column pool and the measuring adapter; never fails. Called once per run by the SDK and the command line.
+    pub fn new(pool: P, instruments: I) -> Stores<P, I>;
 }
+/// Build 139's thread-local size-class pool, the one `ColumnPool` the edges pass.
 impl ColumnPoolService {
-    pub fn new() -> Self;   // zero-sized; build 139's thread-local size-class pool
+    /// Answers the zero-sized pool; its state is thread-local.
+    pub fn new() -> Self;
 }
 ```
 
 ### 5.4 Key types
 
 ```rust
-pub struct Stores<P, I>;        // Send + Sync + Clone
-pub struct Store<P, I>;         // not Send; Drop gives the share back
-pub struct PreparedShape;       // not Send
-pub struct WorkerTable<P, I>;   // not Send; Clone shares, never copies cells; Drop returns columns to the pool
-pub struct WorkerReader<'t, P, I>;   // Copy
-pub struct WorkerColumn<'c>;         // Copy
+/// The run's store factory: Send + Sync + Clone.
+pub struct Stores<P, I>;
+/// A worker's store: not Send; dropping it gives the share back.
+pub struct Store<P, I>;
+/// A step's shared shape: not Send.
+pub struct PreparedShape;
+/// A table on its worker: not Send; a clone shares, never copies cells; drop returns columns to the pool.
+pub struct WorkerTable<P, I>;
+/// A Copy reader: one pointer to the table.
+pub struct WorkerReader<'t, P, I>;
+/// A Copy column cursor.
+pub struct WorkerColumn<'c>;
+/// A table being written or filled.
 pub struct WorkerWriter<P, I>;
-pub struct PackedTable;         // Send + Sync: the one form that crosses the scheduler
+/// A table's sendable form: Send + Sync, the one form that crosses the scheduler.
+pub struct PackedTable;
+/// The packed rows a rule reports for a file.
 pub struct AnswerRows;
-
+/// The crate's measuring points; each converts to its stable name (`store.<area>.<name>`).
 pub enum StorePoint {
-    FactoryWorker, TablesPrepare, TablesWrite, TablesWriteRetained, TablesWriteFilled, TablesDistinct,
-    TablesRelease, TablesPack, TablesRenumber, TablesPopulation, TablesAnswers, ReaderTranslate, ReaderIndex,
-    PopulationPostings, PopulationFull, WriterColumn, WriterGather, WriterAppend, WriterFinish, FillTake,
-    FillColumn, PoolTake,
+    /// `store.factory.worker`
+    FactoryWorker,
+    /// `store.tables.prepare`, per step
+    TablesPrepare,
+    /// `store.tables.write`
+    TablesWrite,
+    /// `store.tables.write_retained`
+    TablesWriteRetained,
+    /// `store.tables.write_filled`
+    TablesWriteFilled,
+    /// `store.tables.distinct`
+    TablesDistinct,
+    /// `store.tables.release`
+    TablesRelease,
+    /// `store.tables.pack`
+    TablesPack,
+    /// `store.tables.renumber`
+    TablesRenumber,
+    /// `store.tables.population`
+    TablesPopulation,
+    /// `store.tables.answers`
+    TablesAnswers,
+    /// `store.reader.translate`
+    ReaderTranslate,
+    /// `store.reader.index`
+    ReaderIndex,
+    /// `store.population.postings`
+    PopulationPostings,
+    /// `store.population.full`
+    PopulationFull,
+    /// `store.writer.column`
+    WriterColumn,
+    /// `store.writer.gather`
+    WriterGather,
+    /// `store.writer.append`
+    WriterAppend,
+    /// `store.writer.finish`
+    WriterFinish,
+    /// `store.fill.take`
+    FillTake,
+    /// `store.fill.column`
+    FillColumn,
+    /// `store.pool.take`; its rows out say pool hit or miss
+    PoolTake,
 }
+/// Turns a point into the name the measuring adapter records.
 impl From<StorePoint> for PointName;
 ```
 

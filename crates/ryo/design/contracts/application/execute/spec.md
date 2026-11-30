@@ -59,122 +59,297 @@ fill-on-first-use cache, and calls `ryo_relations::Terms` and `ryo_tree::Locate`
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
+/// Scans one file version, so a request's rules run over each file once and its answers are handed up once.
 pub trait ScanUseCase: ScanWorkers + Send + Sync {
-    /// Once per file version: screen it, run the rules that survive, return its counts.
-    fn scan<X: CrossFileSink<Self::Store>>(&self, file: ScanFile<'_>, scratch: &mut ScanScratch<'_, Self::Store>,
-                                           findings: &mut FileAnswers<Self::Store>, cross_file: &mut X)
-                                           -> Result<ScanCounters, ScanError>;
+    /// Screens the `file`, fills its facts on first use, runs the rules that survive and writes one outcome per enabled rule into `findings`; what crosses files goes to `cross_file` during the same read. Uses the worker's `scratch`. Returns the file's counts, or `ScanError` when the file was not delivered, the language's walk failed, or a project table was refused. Called by lint once per file version.
+    fn scan<X: CrossFileSink<Self::Store>>(&self, file: ScanFile<'_>, scratch: &mut ScanScratch<'_, Self::Store>, findings: &mut FileAnswers<Self::Store>, cross_file: &mut X) -> Result<ScanCounters, ScanError>;
 }
 
+/// The worker handle of the scan, so set-up happens once per call and once per worker, never per file.
 pub trait ScanWorkers {
+    /// The worker's store type, fixed by the injected factory; static, so the hot path makes no indirect call.
     type Store: Tables;
+    /// What every worker of one call reads; `Sync`, so it is shared across workers.
     type Shared<'p>: Sync;
-    /// Once per call, before the jobs spread.
+    /// Takes the request's `inputs` once per call, before the jobs spread; binds nothing.
     fn share<'p>(&self, inputs: ScanInputs<'p>) -> Self::Shared<'p>;
-    /// Once per worker, on its thread.
+    /// Opens one worker on its thread: makes its store from the factory, binds its programs, merges its reader plan, seeds its dictionary, prepares its screens and writes the request's host tables. Returns the worker's scratch.
     fn open<'s, 'p>(&self, shared: &'s Self::Shared<'p>, share: WorkerShare) -> ScanScratch<'s, Self::Store>;
 }
 
 impl<'p, S: Tables> ScanScratch<'p, S> {
+    /// Ends the worker on the thread that opened it and gives the pool's share back.
     pub fn close(self);
-    pub fn symbols(&self) -> &Dictionary;      // the worker's dictionary, for decoding answer words
+    /// The worker's dictionary, so lint can decode answer words; the store is never lent.
+    pub fn symbols(&self) -> &Dictionary;
+    /// The worker's counters build 139 printed per worker.
     pub fn open_counters(&self) -> OpenCounters;
 }
-impl<S: Tables> FileAnswers<S> { pub fn clear(&mut self); }
+impl<S: Tables> FileAnswers<S> {
+    /// Drops every outcome of the previous file, so the value is reused per worker.
+    pub fn clear(&mut self);
+}
 ```
 
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-/// The swappable screening pass: contents screen, fill, checks screen, publish of `Answered`.
+/// The swappable screening pass (contents screen, fill, checks screen, publish of `Answered`), so the screening can be tried in another form without touching the use case.
 pub trait ScreeningPass<S: Tables>: Send + Sync {
+    /// Screens one file in the worker's scratch and returns what survived. Called once per file by `scan`.
     fn pass(&self, file: &ScanFile<'_>, scratch: &mut ScanScratch<'_, S>) -> ScreenedFile;
 }
 
-/// A file's share of the cross-file data; project implements it.
+/// A file's share of the cross-file data, so project builds that data once. Implemented by project.
 pub trait ProjectTables: Sync {
-    fn file_tables(&self, file: FileId, notes: &Bytes, language: FileLanguage, wanted: &[Relation],
-                   words: &mut Dictionary, fills: &mut [&mut dyn TableFill])
-                   -> Result<Vec<PartialRead>, FileRefusal>;
+    /// Writes the `wanted` project relations of `file` into the lent `fills` (writers of the worker's store), numbering Symbol cells in the lent `words`; `notes` are the bytes also sent to `CrossFileSink::notes`. Returns the partial reads, or a `FileRefusal`. Called once per file, only when a rule reads a project relation.
+    fn file_tables(&self, file: FileId, notes: &Bytes, language: FileLanguage, wanted: &[Relation], words: &mut Dictionary, fills: &mut [&mut dyn TableFill]) -> Result<Vec<PartialRead>, FileRefusal>;
 }
 
-/// Where a file's cross-file contributions go; project implements it.
+/// Where a file's cross-file contributions go, so the cross-file phase gets them during the same read. Implemented by project.
 pub trait CrossFileSink<S: Tables> {
+    /// The packed rows of one crossing of `file`, with the partial reads they depend on.
     fn rows(&mut self, file: FileId, crossing: CrossingOutput, rows: S::Packed, partial: &[PartialRead]);
+    /// Proved: `file` has no rows for this crossing.
     fn none(&mut self, file: FileId, crossing: CrossingOutput, partial: &[PartialRead]);
+    /// The language's project notes for `file`.
     fn notes(&mut self, file: FileId, notes: Bytes);
+    /// A manifest's text (a package or project manifest) found in `file`.
     fn manifest(&mut self, file: FileId, text: ManifestText);
 }
 
-/// Each request's host tables; lint implements it; `open` writes them.
+/// Each request's host tables as cells, so `open` writes them into the worker's store. Implemented by lint.
 pub trait HostTables: Sync {
+    /// The declared host relations, in order.
     fn shapes(&self) -> &[Shape];
+    /// Writes one host relation's rows into the lent writer, numbering text in the lent dictionary.
     fn fill(&self, relation: HostedNumber, words: &mut Dictionary, fill: &mut dyn TableFill);
 }
 
-pub struct PartialRead { pub relation: Relation, pub cause: PartialCause, pub lacking: Missing }
+/// A relation read only in part, carried with every answer that depends on it, so nothing partial passes as whole.
+pub struct PartialRead {
+    /// The relation read in part.
+    pub relation: Relation,
+    /// Why it was read in part.
+    pub cause: PartialCause,
+    /// What is missing from it.
+    pub lacking: Missing,
+}
+/// The reason text of a partial read.
 pub struct PartialCause(pub Box<str>);
+/// What the screening pass hands back for one file; opaque.
+pub struct ScreenedFile { /* private */ }
 ```
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
+/// The scan's collaborators, named once by the edge (form B: more than three collaborators).
 pub trait ScanEnv: Send + Sync {
+    /// The store factory; `open` makes each worker's store from it.
     type Stores: StoreFactory + Send;
+    /// The screening pass.
     type ScreeningPass: ScreeningPass<<Self::Stores as StoreFactory>::Store>;
+    /// The operators' run over the worker's store.
     type Run: Run<<Self::Stores as StoreFactory>::Store> + Send + Sync;
+    /// Programs' binder, called once per worker per language at `open`.
     type Bind: Bind;
+    /// Screen's preparer, called once per worker per language at `open`.
     type PrepareScreens: PrepareScreensUseCase;
+    /// Tree's locate, for the places of rows found while the tree is lent.
     type Locate: Locate;
+    /// The measuring kit (`InstrumentsOff` in default and gate builds).
     type Instruments: Instruments;
 }
 impl<E: ScanEnv> ScanUseCaseImpl<E> {
-    pub fn new(pass: E::ScreeningPass, run: E::Run, stores: E::Stores, bind: E::Bind,
-               prepare: E::PrepareScreens, locate: E::Locate, kit: E::Instruments) -> Self;
+    /// Builds the scan from its seven collaborators. Called once by the edge that composes the crate.
+    pub fn new(pass: E::ScreeningPass, run: E::Run, stores: E::Stores, bind: E::Bind, prepare: E::PrepareScreens, locate: E::Locate, kit: E::Instruments) -> Self;
 }
-impl<Sc: ScreenUseCase, I: Instruments> ScreeningPassService<Sc, I> { pub fn new(screen: Sc, kit: I) -> Self; }
+impl<Sc: ScreenUseCase, I: Instruments> ScreeningPassService<Sc, I> {
+    /// Builds the crate's own screening pass over screen's `ScreenUseCase` and the kit.
+    pub fn new(screen: Sc, kit: I) -> Self;
+}
 ```
 
 ### 5.4 Key types
 
 ```rust
-pub struct ScanInputs<'p> { pub programs: &'p Programs, pub rules: &'p [RuleOrdinal],
-                            pub languages: &'p [ScanLanguage<'p>], pub paths: &'p [SourcePath<'p>],
-                            pub hosted: &'p [&'p dyn HostTables] }
-pub struct ScanLanguage<'p> { pub connection: &'p LanguageConnection, pub linked: &'p LinkedLanguage,
-                              pub screen: &'p ScreenLanguage<'p> }
-pub struct ScanFile<'f> { pub file: FileId, pub path: SourcePath<'f>, pub language: FileLanguage,
-                          pub read: Result<&'f FileVersion, &'f CorpusError>, pub rules: EnabledRules<'f>,
-                          pub naming: LanguageNaming, pub observe: &'f dyn FileProject,
-                          pub project_tables: &'f dyn ProjectTables }
-pub enum FileLanguage { Claimed(LanguageNumber), Unclaimed }
+/// What one call scans, handed once to `share`.
+pub struct ScanInputs<'p> {
+    /// The loaded programs of the request.
+    pub programs: &'p Programs,
+    /// The rules of the request.
+    pub rules: &'p [RuleOrdinal],
+    /// The languages of the run, in `LanguageNumber` order.
+    pub languages: &'p [ScanLanguage<'p>],
+    /// The run's paths; a hosted File cell is numbered by its path's place here.
+    pub paths: &'p [SourcePath<'p>],
+    /// Each request's host tables.
+    pub hosted: &'p [&'p dyn HostTables],
+}
+
+/// One language of the run.
+pub struct ScanLanguage<'p> {
+    /// The language's connection.
+    pub connection: &'p LanguageConnection,
+    /// The language as programs linked it.
+    pub linked: &'p LinkedLanguage,
+    /// What the language tells the screen.
+    pub screen: &'p ScreenLanguage<'p>,
+}
+
+/// One file version to scan; every part is always handed, a part the file does not need is not called.
+pub struct ScanFile<'f> {
+    /// The run's id of the file.
+    pub file: FileId,
+    /// The file's path.
+    pub path: SourcePath<'f>,
+    /// Which language claims the file.
+    pub language: FileLanguage,
+    /// The corpus's read of the file: its version (bytes and permission) or why it could not be read.
+    pub read: Result<&'f FileVersion, &'f CorpusError>,
+    /// The rules enabled for this file.
+    pub rules: EnabledRules<'f>,
+    /// How the language names things in this file.
+    pub naming: LanguageNaming,
+    /// The repository view, called only by a language that reads the repository.
+    pub observe: &'f dyn FileProject,
+    /// The file's share of the cross-file data, called only for project relations.
+    pub project_tables: &'f dyn ProjectTables,
+}
+
+/// Which language claims a file.
+pub enum FileLanguage {
+    /// A language, by its place in `ScanInputs.languages`.
+    Claimed(LanguageNumber),
+    /// No language: only path and host rules run.
+    Unclaimed,
+}
+/// A language's place in `ScanInputs.languages`.
 pub struct LanguageNumber(pub u32);
+/// The rules lint enables for one file.
 pub struct EnabledRules<'f>(pub &'f [EnabledRule]);
-pub struct EnabledRule { pub rule: RuleOrdinal, pub syntax: SyntaxGate, pub rows: RowKeeping, pub request: RequestPlace }
-pub enum SyntaxGate { AcceptedOnly, AnySyntax }
-pub enum RowKeeping { EveryRow, OnePerKey }
+
+/// One rule enabled for one file, with its own properties set at load (data, not switches).
+pub struct EnabledRule {
+    /// The rule.
+    pub rule: RuleOrdinal,
+    /// Whether it runs on a file whose syntax was rejected.
+    pub syntax: SyntaxGate,
+    /// Whether it keeps every row or one per key.
+    pub rows: RowKeeping,
+    /// Which request it answers.
+    pub request: RequestPlace,
+}
+/// Whether a rule runs on rejected syntax.
+pub enum SyntaxGate {
+    /// Only on accepted syntax.
+    AcceptedOnly,
+    /// On any syntax.
+    AnySyntax,
+}
+/// How many rows a rule keeps.
+pub enum RowKeeping {
+    /// Every row.
+    EveryRow,
+    /// One row per key.
+    OnePerKey,
+}
+/// A request's place in the call.
 pub struct RequestPlace(pub u32);
 
-pub struct FileAnswers<S: Tables> { pub rules: Vec<RuleOutcome<S>> }
-pub struct RuleOutcome<S: Tables> { pub rule: RuleOrdinal, pub answer: RuleAnswer<S> }
+/// One file's findings: one outcome per enabled rule, the file's own findings only.
+pub struct FileAnswers<S: Tables> {
+    /// The outcomes, in rule order.
+    pub rules: Vec<RuleOutcome<S>>,
+}
+/// One rule's outcome on one file.
+pub struct RuleOutcome<S: Tables> {
+    /// The rule.
+    pub rule: RuleOrdinal,
+    /// Its answer.
+    pub answer: RuleAnswer<S>,
+}
+/// A rule's answer on one file.
 pub enum RuleAnswer<S: Tables> {
+    /// No rows, with the partial reads the emptiness depends on.
     Empty { partial: Vec<PartialRead> },
+    /// The store's packed answer rows, made once per rule per file, with their partial reads.
     Rows { rows: S::Answers, partial: Vec<PartialRead> },
+    /// The rule could not answer in this file.
     Refused(FileRefusal),
 }
-pub struct ScanCounters { pub skipped: RuleCount, pub certified: RuleCount, pub evaluated: RuleCount,
-                          pub productive: RuleCount, pub empty: RuleCount, pub refused: RuleCount,
-                          pub step_runs: StepCount, pub nodes_made: StepCount, pub distinct_pairs: Count,
-                          pub literal_positions: Count, pub visit_projects: Count }
-pub struct OpenCounters { pub requirement_bindings: Count, pub requirement_programs: Count }
+
+/// One file's counts, summed by lint under build 139's names.
+pub struct ScanCounters {
+    /// Rules the screen skipped.
+    pub skipped: RuleCount,
+    /// Rules the screen answered.
+    pub certified: RuleCount,
+    /// Rules evaluated.
+    pub evaluated: RuleCount,
+    /// Evaluated rules that found rows.
+    pub productive: RuleCount,
+    /// Evaluated rules that found none.
+    pub empty: RuleCount,
+    /// Rules refused.
+    pub refused: RuleCount,
+    /// Operator step runs (the `ryo::node_counters` `runs` field).
+    pub step_runs: StepCount,
+    /// Nodes made (the `nodes` field).
+    pub nodes_made: StepCount,
+    /// Distinct (rule, file) pairs.
+    pub distinct_pairs: Count,
+    /// Literal positions.
+    pub literal_positions: Count,
+    /// Project visits.
+    pub visit_projects: Count,
+}
+/// One worker's counters.
+pub struct OpenCounters {
+    /// Requirement bindings made.
+    pub requirement_bindings: Count,
+    /// Requirement programs made.
+    pub requirement_programs: Count,
+}
+/// A number of rules.
 pub struct RuleCount(pub u64);
 
-pub enum ScanError { NotDelivered, Walk(WalkError), ProjectTables(FileRefusal) }
-pub enum FileRefusal {
-    InputWithheld { file: FileId }, OverBudget, IncompleteFill, Operator(OperatorFault),
-    Provider { relation: Relation, fault: ProviderFault }, Relation { relation: RelationName, cause: PartialCause },
+/// Why a file could not be scanned at all.
+pub enum ScanError {
+    /// The file was not delivered.
+    NotDelivered,
+    /// The language's walk failed.
+    Walk(WalkError),
+    /// A project table was refused.
+    ProjectTables(FileRefusal),
 }
-pub enum ProviderFault { FileNotVisited, NodeOfAnotherFile, NodeOutsideTable, SpanOutsideFile }
+/// Why one rule could not answer in one file.
+pub enum FileRefusal {
+    /// A carried input from another file was withheld.
+    InputWithheld { file: FileId },
+    /// The cross-file budget was exceeded.
+    OverBudget,
+    /// A fill did not complete.
+    IncompleteFill,
+    /// An operator failed.
+    Operator(OperatorFault),
+    /// The provider of a relation broke its contract.
+    Provider { relation: Relation, fault: ProviderFault },
+    /// A relation could not be read.
+    Relation { relation: RelationName, cause: PartialCause },
+}
+/// How a provider broke its contract.
+pub enum ProviderFault {
+    /// The file was not visited.
+    FileNotVisited,
+    /// A node of another file was handed in.
+    NodeOfAnotherFile,
+    /// A node outside the table was handed in.
+    NodeOutsideTable,
+    /// A span outside the file was handed in.
+    SpanOutsideFile,
+}
 ```
 
 The store type is fixed when the edge builds the use case, by the factory it injects; it stays a type, never a `dyn`

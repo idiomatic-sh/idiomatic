@@ -10,6 +10,15 @@ This page is the brief for the whole build: what the builders and the integrator
 Everything they build was scoped and agreed beforehand; builders design nothing. Each crate's own brief
 (`<folder>/<crate>/brief.md`) holds that crate's specifics.
 
+**Paths.** Commands on this page and in every crate brief use these variables:
+
+| Variable | Path | What lives there |
+|---|---|---|
+| `$C` | `/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts` (in the product tree: `crates/ryo/design/contracts`) | The contracts: every spec, brief, listing, work order and `checks/` script |
+| `$S` | `/workspaces/ryo-poc-evidence/next/build/one-engine/scripts` | Instruction pricing: `price.py`, `price-root-split.py`, `price-line-run.py`, `price-malloc-calls.py`, `three-scores.py` |
+| `$G` | `/workspaces/ryo-poc-evidence/next/build/tm-int/scripts` | The bar-table windows and their comparison: `window-nine.sh`, `window-warm.py`, `gate-compare.py` |
+| `$P` | `/workspaces/ryo-poc-evidence/next/build/ports` | The gate: `short-check.sh`, `images.sh`, `gate-paths.conf`, `landing/landing-gate.sh` |
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -72,11 +81,11 @@ The build passes when every row holds.
 
 | Criterion | Pass | Checked by | Source |
 |---|---|---|---|
-| Same answers | findings identical to build 139 on all 12 workloads | `build/ports/short-check.sh` | gate-outcome.md |
-| Parity | Ruff 12,770 cases, Oxlint 2,644, Clippy 1,015: unchanged | `three-scores.py` | benchmarks/spec.md |
-| Every bar cell (CPU on one worker, wall on ten, peak, start-up, warm, one edit, store) | `median(new) <= median(build 139) x (1 + NF)`, both in the same quiet window, three passes each | `window-nine.sh`, `gate-compare.py` | gate-outcome.md "The rule", "Noise floors measured" |
-| Instructions | no more than +0.2% per crate and in total against build 139 (G1) | `price.py`, `price-root-split.py` | gate-nocopy.md |
-| Allocator calls | no more than +0.5% (G3) | `price-malloc-calls.py` | gate-nocopy.md |
+| Same answers | findings identical to build 139 on all 12 workloads | `$P/short-check.sh` | gate-outcome.md |
+| Parity | Ruff 12,770 cases, Oxlint 2,644, Clippy 1,015: unchanged | `$S/three-scores.py` | benchmarks/spec.md |
+| Every bar cell (CPU on one worker, wall on ten, peak, start-up, warm, one edit, store) | `median(new) <= median(build 139) x (1 + NF)`, both in the same quiet window, three passes each | `$G/window-nine.sh`, `$G/gate-compare.py` | gate-outcome.md "The rule", "Noise floors measured" |
+| Instructions | no more than +0.2% per crate and in total against build 139 (G1) | `$S/price.py`, `$S/price-root-split.py` | gate-nocopy.md |
+| Allocator calls | no more than +0.5% (G3) | `$S/price-malloc-calls.py` | gate-nocopy.md |
 | No profiling in default builds | 0 real-tool symbols in `ryo`, `tm`, `vec`, `vec_ts`, `vec_rust` (G5); `ryo` links no `ryo_profile` (G6) | `nm` over each binary | gate-nocopy.md |
 | Every crate | its brief's BUILDER and INTEGRATOR halves pass; its checklist A to N all PASS | each crate's brief.md | REVIEW-CHECKLIST.md |
 | Tastemaker | its test suite passes on build 139's Ryo throughout | the Tastemaker workspace tests (step 4) | this page |
@@ -102,7 +111,7 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
       `{ git = "https://github.com/idiomatic-sh/idiomatic", rev = "2a207464cebad3f30235abc5c9276de4bc6a1e9e" }`.
       Re-resolve `crates/tastemaker/Cargo.lock` for that source only. Branch `claude/keep/build-139` keeps this commit
       fetchable after the perf branch is squashed.
-   3. Copy the Tastemaker assets: `C/tm-assets/tastemaker/` into `tastemaker/`, and `C/tm-assets/crates/ryo/tastemaker/`
+   3. Copy the Tastemaker assets: `$C/tm-assets/tastemaker/` into `tastemaker/`, and `$C/tm-assets/crates/ryo/tastemaker/`
       into `crates/ryo/tastemaker/`. New version folders only; a frozen version is never edited.
    4. Land the rewritten `crates/ryo/tastemaker.toml` (tm-entries.md sections 1-3, 9, 10) and re-resolve its lock, so
       every builder's branch has its crate's Tastemaker entries. No crate builder edits either file. Their two rows, in
@@ -117,7 +126,7 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
       1. Add Vale to the repository's tools: `"vale": {"package": "vale", "version": "3.28.1.0"}` in `TOOLS` of
          `tools/install.py`.
       2. Add markdownlint: `"markdownlint-cli2": "0.24.1"` in `NODE_TOOLS` of `tools/install.py`.
-      3. Copy `C/.vale.ini` and `C/.vale/styles/Ryo/` into `crates/ryo/design/contracts/` (they travel with the
+      3. Copy `$C/.vale.ini` and `$C/.vale/styles/Ryo/` into `crates/ryo/design/contracts/` (they travel with the
          contracts folder, as does its own `asymptote.toml`).
       4. Add an Asymptote tool to the lint group of `crates/ryo/asymptote.toml` that runs
          `asymptote check --root design/contracts --groups docs,contracts`, so CI runs Vale, markdownlint, the template
@@ -145,7 +154,7 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
 
       ```text
       git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock
-      STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>   # 32 packages
+      STUB_LOCK=<scratch>/Cargo.lock python3 $C/checks/stub-workspace.py $C <out>   # 32 packages
       ```
 
    4. The builder's crate is its own workspace root (an empty `[workspace]` table), with each Ryo dependency as an
@@ -350,45 +359,62 @@ still passes.
 
 ## 5. Done when
 
-1. DONE WHEN:
-   BUILDER (each crate, in its worktree, against the stubs; enforced by `checks/check-workorders.py`):
-      the BUILDER half of the crate's brief: `cargo check -D warnings --all-targets`, `cargo public-api` plus
-      `listing-diff.py`, clippy, source checks on its own folder, and every test that touches no stub (the rest listed
-      as STUB-GAP in `build-notes.md`)   every command prints its expected result
-   PREP (step 1):
-      `git log --oneline 2a207464c..claude/ryo-tree`   lists main's 5 commits
-      `cargo tree --manifest-path crates/tastemaker/Cargo.toml -i idiomatic-sh-ryo-sdk`   shows the git source at
-      `2a207464c`
-      `tm` builds from the tree (the `tm` every later `tm check` uses)   the copied assets validate: 220 versions hold
-      `asymptote check --root crates/ryo/design/contracts --groups docs,contracts`   passes; the Asymptote lint group of
-      `crates/ryo/asymptote.toml` runs it
-   PREP (step 2):
-      the four tests of step 2, run by name   all pass
-      `grep -n 'join("crates/ryo")' crates/tastemaker/cli/tests/replay/scaffold.rs`   prints nothing
-   INTEGRATOR (after each layer, before the next comes in):
-      `RUSTFLAGS='-D warnings' cargo check` of the joined packages   0 errors, 0 warnings
-      `python3 C/checks/listing-diff.py` for each joined crate   prints nothing
-      each joined crate's INTEGRATOR half (the full test run, `tm check`, `cargo tree`, benches, allocation tests,
-      symbol checks, price lines, images, the profile commands)   passes
-      `build/ports/short-check.sh` (from the first layer that can build an image)   findings on the 12 workloads
-      identical to build 139's
-      `cargo test --manifest-path crates/tastemaker/Cargo.toml --workspace`   passes (Tastemaker on build 139's Ryo)
-   INTEGRATOR (at the end):
-      `git ls-files` over every old crate folder   prints 0 files
-   GATE (step 5):
-      every row of section 2   holds
+9. DONE WHEN:
+
+### Builder checks (each crate, in its worktree, against the stubs)
+
+Each crate's brief lists its own builder checks (its section 5); `checks/check-workorders.py` enforces the split
+between builder and integrator checks. Every test that touches a stub is listed as STUB-GAP in `build-notes.md`.
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p <pkg> --all-targets --offline` | exits 0 |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing |
+| B3 | clippy passes with the workspace lints | `cargo clippy -p <pkg> --all-targets --locked -- -D warnings` | exits 0 |
+| B4 | every test that touches no stub passes | `cargo test -p <pkg> --no-fail-fast` | none fail outside a stub |
+
+```bash
+# B2: list the built crate's public items and compare them with api.txt.
+cargo public-api -p <pkg> -sss > /tmp/<lib>.api && python3 $C/checks/listing-diff.py <lib> /tmp/<lib>.api
+```
+
+### Prep checks (steps 1 and 2)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| P1 | main's newer commits are on the branch | `git log --oneline 2a207464c..claude/ryo-tree` | lists main's 5 commits |
+| P2 | Tastemaker runs on build 139's Ryo | `cargo tree --manifest-path crates/tastemaker/Cargo.toml -i idiomatic-sh-ryo-sdk` | shows the git source at `2a207464c` |
+| P3 | the copied Tastemaker assets are valid | `tm` built from the tree, then its asset validation | 220 versions hold |
+| P4 | the contract docs pass their checks in CI | `asymptote check --root crates/ryo/design/contracts --groups docs,contracts` | passes; the lint group of `crates/ryo/asymptote.toml` runs it |
+| P5 | build 139's failing tests pass | the four tests of step 2, run by name | all pass |
+| P6 | the scaffold test no longer copies the live tree | `grep -n 'join("crates/ryo")' crates/tastemaker/cli/tests/replay/scaffold.rs` | prints nothing |
+
+### Integrator checks (after each layer, before the next comes in)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | the joined packages compile | `RUSTFLAGS='-D warnings' cargo check -p <each joined package>` | 0 errors, 0 warnings |
+| I2 | each joined crate's interface equals its api.txt | `python3 $C/checks/listing-diff.py <lib> <listing>` per joined crate | prints nothing |
+| I3 | each joined crate holds its own bar | each joined crate's integrator checks (full tests, `tm check`, `cargo tree`, benches, allocation tests, symbol checks, price lines, images, profile commands) | every row passes |
+| I4 | the engine still gives build 139's answers | `$P/short-check.sh` (from the first layer that can build an image) | findings on the 12 workloads identical to build 139's |
+| I5 | Tastemaker on build 139's Ryo still passes | `cargo test --manifest-path crates/tastemaker/Cargo.toml --workspace` | exits 0 |
+| I6 | every old crate is gone (at the end) | `git ls-files crates/ryo/crates/{core,execution,execution_domain,executor,matching,query_language,values,engine}` | prints nothing |
+
+### Gate checks (step 5)
+
+Every row of section 2 holds, each with the command named there.
 
 ## 6. If the work order is wrong
 
 1. Stop on that item only.
-2. Write the exact fix (file, line, replacement text) in `C/<folder>/<crate>/build-notes.md`.
+2. Write the exact fix (file, line, replacement text) in `$C/<folder>/<crate>/build-notes.md`.
 3. Carry on with the rest. The PM folds the fix into the contracts; builders never edit them.
 4. If a lint or Tastemaker rule is itself wrong, the PM and the Tastemaker steward fix the rule (a new spec version); it
    is never worked around.
 
 ## 7. Do not
 
- 1. DO NOT:
+10. DO NOT:
 
 | Rule |
 |---|

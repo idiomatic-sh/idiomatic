@@ -1,51 +1,37 @@
 # idiomatic-sh-ryo-cache  library ryo_cache
 #
-# The drafted public interface of outbound/cache, one public item per line, grouped and sorted within each group.
-# Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
-# The quotes behind every tag are in sheet.md, sections 2 to 5, each with @<rev>:<path>:<line>. "K" below is the third
-# side the brief names: ba657e79b (branch claude/kept-cache-findings-only), crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs.
-# Paths are written flat (ryo_cache::Item), as the other listings write theirs; the built crate keeps its nu-hex modules
-# (outbound/cache/{interface, types, errors, factory, adapters/{file, memory, discard}}, domain/{keys, records}).
+# The public interface of outbound/cache, one public item per line, grouped and sorted within each group. Compared with
+# the built crate by `cargo public-api -sss` through listing-diff.py. Machine tags: `[derives: ..]`. No line carries
+# `-- SURFACE private:`.
+# The quotes behind each line are in sheet.md, sections 2 to 5, each with @<rev>:<path>:<line>. "K" below is
+# ba657e79b (branch claude/kept-cache-findings-only), crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs.
+# The built crate keeps its nu-hex modules (outbound/cache/{interface, types, errors, factory, adapters/{file, memory,
+# discard}}, domain/records); the flat `pub use` re-exports every PORTS type not under `outbound::cache::interface`.
 # Owns: what a run keeps for the next run. It knows a kept record only as bytes under a key: it does not know a rule, a
-# file, a finding, a plan or a table, so no plan and no cross-file column can cross it as a typed value (sheet decision 4).
+# file, a finding, a plan or a table, so no plan and no cross-file column can cross it as a typed value (spec decision 4).
 # What a record says, which rules may be replayed and which file a key names are inbound/lint's; reading the corpus's
 # files and stamps is outbound/corpus's. The cache reads and writes its own directory and nothing else.
-# STATUS: drafted 28 Nov; reviewed in review.md, not agreed. Revised after review.md (28 Nov): the full-scope-hit replay
-# of the cross-file rules (`KeptScope.whole`, sheet 5b') is part of the draft (B6); no line changed shape. No line names a table type, so the table spike does not gate it.
-# Adversarial review (28 Nov, adversarial-review.md): one line added (the `Box` forwarding impl, so an edge that picks
-# `discard` or `file` at run time has one type for lint's generic `Ca`); `keep`, `Kept` and `KeptKey` annotations state
-# the no-write on an unchanged snapshot and the derives a map key needs. Changed lines carry "ADV:".
-# IMPORTS: measure (the injected kit). Outside: blake3.  [changed: RECHECK 29 Nov: J3, N57: was "no Ryo crate", stale since PROFILING 29 Nov (sheet.md section 9 IMPORTS: measure)]
-# REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.154, REVIEW-CHECKLIST.md; review.md beside this listing): the contract sits beside the use case
-# (A2, use-case-methods); `CacheDirectory` listed under USE CASES (A2); the `Box` impl's reason restated (lint holds `Arc<dyn ryo_lint::CachePort>`).
-# Decided 29 Nov (PICKS, owner: "sure whatever those look fine"; summary decisions 8 and 9): the cache declares `CachePort` and lint uses it; the key and record builders stay public. Was open: where the cache's three calls are declared (nu-hex layers, A3), and whether the key and record
-# codecs count as reachable from the use case (A2).
-# COUNT: 44 public items (1 trait and its 3 methods, 7 impls: the `Box` forwarding impl and `KeptKey`'s 6 derives, 15 structs,
-# 3 enums, 12 inherent functions, 3 factory functions) plus 6 enum variants = 50 listing lines: 45 USE CASES, 0 PORTS, 5 FACTORIES.
-# [changed: REVIEW 29 Nov: A1, J3: was "34 public items (.. 11 structs ..) .. = 40 listing lines", which missed the 6 DATAFLOW impl lines
-# and counted 11 of the 15 structs; `CacheDirectory` moves from FACTORIES to USE CASES (A2: `CacheError` reaches it)]
-# [changed: RECHECK 29 Nov: A1, J3: after PICKS 29 Nov (pick 5: the trait and what it reaches are PORTS) and PROFILING 29 Nov
-# (`CachePoint`, its 7 variants and 6 impls, listed under USE CASES), the listing has 64 public lines: 14 USE CASES, 45 PORTS,
-# 5 FACTORIES; was "45 USE CASES, 0 PORTS, 5 FACTORIES" (50)]
-# OWNER 28 Nov (no Option): `Kept::scope -> Option` became `Kept::find -> ScopeLookup { Found, Missing }`; `RecordReader::number`
-# and `bytes -> Option` became `-> Result<_, RecordTruncated>`. No public line returns or holds an `Option`.
+# A full scope hit replays the cross-file rules (`KeptScope.whole`, sheet 5b'). The `Box` forwarding impl lets an edge
+# that picks `discard` or `file` at run time pass one value. `keep` writes nothing for an unchanged snapshot; `KeptKey`
+# carries the derives a map key needs. IMPORTS: measure (the measuring adapter). Outside: blake3.
+# The cache declares `CachePort` and lint uses it directly (spec decision 8); the key and record builders stay public
+# (decision 9: checklist A2 counts the one builder and reader of a reachable type as reachable).
+# No public line returns or holds an `Option`: `Kept::find -> ScopeLookup { Found, Missing }`; `RecordReader::number`
+# and `bytes -> Result<_, RecordTruncated>`. No bare integer, byte slice or text in a public line (`KeyField`,
+# `RecordBytes`, `RecordNumber`, `CacheFailure`, `CacheDirectory`); the three factories sit at
+# `ryo_cache::outbound::cache::factory::*`. Corpus hands `Stamp`; this crate makes the content digest.
 # Main has 21 public items for the concept (26 with variants) plus the 24 data types of ryo_values::domain::stores its
 # calls carry; the tip has 160 public declarations in four files and no trait; K has 1 (sheet section 5g).
-# System review (28 Nov): who hashes is settled once (corpus decision 3): corpus hands `Stamp`, this crate makes the content digest; the stamp-and-observation types stay here (the NO LONGER PUBLIC line says so).
-# TM 28 Nov (bead .104): no bare integer, byte slice or text in a public line (`KeyField`, `RecordBytes`, `RecordNumber`, `CacheFailure`, `CacheDirectory`); the three factories at `ryo_cache::outbound::cache::factory::*` (factory-calls: no flat factory); `Kept`, `KeyWriter`, `RecordReader`, `RecordWriter` behaviour values. Files: sheet section 5t.
-
-# ---- what an edge hands in: the one port every adapter implements (crossed once per lint call) ----
-# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
-# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
-# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
-# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
-# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
-# under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
+#
+# Sections (owner: "the ONLY contracts that we should see are the use cases"): the USE CASES section is the contract the
+# crate offers; the PORTS section is the contract it declares or implements, with everything an implementer must build;
+# the FACTORIES section is not a contract: the wiring an edge calls. The NO LONGER PUBLIC section lists what is not
+# public, with the reason after `  -- `.
 
 # USE CASES
-# none: this crate offers no use case; its one port, `CachePort` below, is what lint holds  [changed: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 5, cache 14.8): the cache declares the one port and lint uses it directly, as the scheduler does; no use case, no forwarding adapter in lint; was `CacheUseCase` and the values it reaches]
+# none: this crate offers no use case; its one port, `CachePort` below, is what lint holds
 
-# PROFILING 29 Nov (profiling-beads): the crate's point type and the parts it injects
+# The crate's measuring points
 pub enum ryo_cache::CachePoint
 pub ryo_cache::CachePoint::Read
 pub ryo_cache::CachePoint::ReadIo
@@ -111,16 +97,15 @@ pub struct ryo_cache::BuildIdentity(pub Box<str>)  [derives: Clone, Debug, Parti
 pub struct ryo_cache::CacheLocation { pub directory: ryo_cache::CacheDirectory, pub build: ryo_cache::BuildIdentity }
 
 # NO LONGER PUBLIC
-pub ryo_cache::CachePoint::Keeps  -- removed: FLAGS 29 Nov (F4: the point of the removed `keeps`)
-pub enum ryo_cache::CacheKeeping  -- removed: FLAGS 29 Nov (F4: with `keeps`)
-pub enum ryo_cache::CacheKeeping::Keeps  -- removed: FLAGS 29 Nov (F4: with `keeps`)
-pub enum ryo_cache::CacheKeeping::Discards  -- removed: FLAGS 29 Nov (F4: with `keeps`)
-pub fn ryo_cache::outbound::cache::interface::CachePort::keeps(&self) -> ryo_cache::CacheKeeping  -- removed: FLAGS 29 Nov (F4: lint never asks; the kept-run adapter it is handed decides)
-pub fn ryo_cache::outbound::cache::factory::discard() -> impl ryo_cache::outbound::cache::interface::CachePort  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/14); was tagged
-pub fn ryo_cache::outbound::cache::factory::file(ryo_cache::CacheLocation) -> impl ryo_cache::outbound::cache::interface::CachePort  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/14); was tagged
-pub fn ryo_cache::outbound::cache::factory::memory() -> impl ryo_cache::outbound::cache::interface::CachePort  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/14); was tagged
-# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
-# Before 28 Nov (surface): items that left the public interface earlier.
+pub ryo_cache::CachePoint::Keeps  -- not built (flag F4: the point of the removed `keeps`)
+pub enum ryo_cache::CacheKeeping  -- not built (flag F4: with `keeps`)
+pub enum ryo_cache::CacheKeeping::Keeps  -- not built (flag F4: with `keeps`)
+pub enum ryo_cache::CacheKeeping::Discards  -- not built (flag F4: with `keeps`)
+pub fn ryo_cache::outbound::cache::interface::CachePort::keeps(&self) -> ryo_cache::CacheKeeping  -- not built (flag F4: lint never asks; the kept-run adapter it is handed decides)
+pub fn ryo_cache::outbound::cache::factory::discard() -> impl ryo_cache::outbound::cache::interface::CachePort  -- public in the form that takes the measuring adapter
+pub fn ryo_cache::outbound::cache::factory::file(ryo_cache::CacheLocation) -> impl ryo_cache::outbound::cache::interface::CachePort  -- public in the form that takes the measuring adapter
+pub fn ryo_cache::outbound::cache::factory::memory() -> impl ryo_cache::outbound::cache::interface::CachePort  -- public in the form that takes the measuring adapter
+# Items of main, build 139 and K that are not public here, with their fates:
 # On main (f4ae3bd802), core's lint_store has 21 public items (26 with variants); all leave core. Carried, renamed or
 # narrowed (lines above): LintStorePort, keeps, ReadStore::keep, StoreKeeping (+2 variants), LintStoreError (+2 of its 3
 # variants), Store, CacheDirectory, BuildIdentity, memory, discard, postcard. Gone:
@@ -142,7 +127,7 @@ pub fn ryo_executor::check_session::replay::stored::Store::{prepare, probe, reus
 pub fn ryo_executor::check_session::replay::stored::Store::{open, directory, publish, request_inputs, bind_work, offer, truncate_work, bind_version, inventory, contract_file, lookup, lookup_in, lookup_for, packet, put, record, group, changed_record, same_frontier, program_inputs, remember_program_inputs, environment_proof}  -- the other 22: `read`/`keep` and private adapter work
 pub type ryo_executor::check_session::replay::stored::Key = [u8; 32]  -- `KeptKey`
 pub fn ryo_executor::check_session::replay::stored::key(value: impl Hash) -> Key  -- `KeyWriter`
-pub struct ryo_executor::check_session::replay::stored::request_answers::{Stamp, SavedStamp, FileObservation, Observations, InputScope, RequestInputs}  -- SYS 28 Nov (corpus decision 3, settled once): only `Stamp` goes to outbound/corpus; the content digest is this crate's (`KeyWriter`, made once per file version, only for a file whose stamp moved); `SavedStamp`, `FileObservation`, `Observations`, `InputScope`, `RequestInputs` stay here with the whole-session store (decision 1)
+pub struct ryo_executor::check_session::replay::stored::request_answers::{Stamp, SavedStamp, FileObservation, Observations, InputScope, RequestInputs}  -- (corpus decision 3) only `Stamp` goes to outbound/corpus; the content digest is this crate's (`KeyWriter`, made once per file version, only for a file whose stamp moved); `SavedStamp`, `FileObservation`, `Observations`, `InputScope`, `RequestInputs` stay here with the whole-session store (decision 1)
 pub struct ryo_executor::check_session::replay::stored::request_answers::{Record, Packet, Schema, PackedRow, Rows} / enum PackedValue / fn pack_rows, unpack_rows  -- a request's packed answer rows: what a record says is lint's
 pub fn ryo_executor::check_session::stored_block::{encode, pack_column, restore} / enum Column, Word, WordId / struct Header  -- frontier column blocks: never kept (application/project decision 3)
 pub struct ryo_executor::check_session::replay::stored::shards::{Shards, Packets, Records, MappedRecord}  -- the adapter's private file form

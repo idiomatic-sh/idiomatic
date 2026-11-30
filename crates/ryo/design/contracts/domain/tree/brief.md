@@ -14,11 +14,18 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree      (package idiomatic-sh
 
 ## 1. Inputs
 
-C = `$SHEETS` = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts. Your files: C/domain/tree/{api.txt, moves.tsv,
+C = `$SHEETS` = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts. Your files: C/domain/tree/{api.txt,
+   moves.tsv,
 tests.tsv, sheet.md}. Paths in moves.tsv are in /workspaces/idiomatic-public-benchmark at the named revision, read with
 `git -C /workspaces/idiomatic-public-benchmark show "REV:PATH"`.
 
-What you build: One file's syntax tree. The crate owns build 139's node table, renamed: `FileTree` (the tree, read through `TreeRead` and its supertrait `TreeText`) and `FileTreeWriter` (written in one pass through `TreeWrite`), plus `Locate`, which turns a byte offset into a line and character column. A language's walk writes the tree; the screen, operators, execute, relations and the language read it, always generic over `impl TreeRead`/`impl TreeWrite`, never `dyn`. `FileTree` and `FileTreeWriter` are values made by `FileTree::default` and `writer`; they take nothing. `LocateService<I>` is the one service: it is handed the `I: Instruments` adapter through `new` and is composed by execute (`ScanEnv::Locate`) and project's cross-file run.
+What you build: One file's syntax tree. The crate owns build 139's node table, renamed: `FileTree` (the tree, read
+   through `TreeRead` and its supertrait `TreeText`) and `FileTreeWriter` (written in one pass through `TreeWrite`),
+   plus `Locate`, which turns a byte offset into a line and character column. A language's walk writes the tree; the
+   screen, operators, execute, relations and the language read it, always generic over `impl TreeRead`/`impl TreeWrite`,
+   never `dyn`. `FileTree` and `FileTreeWriter` are values made by `FileTree::default` and `writer`; they take nothing.
+   `LocateService<I>` is the one service: it is handed the `I: Instruments` adapter through `new` and is composed by
+   execute (`ScanEnv::Locate`) and project's cross-file run.
 
 | File | What it gives you |
 |---|---|
@@ -29,10 +36,12 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 | sheet.md | the evidence: build 139 and main quotes, the Files list (section 5t) |
 | ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 
-- Your dependencies are the generated stubs (BUILD.md step 3). Ryo crates you import: idiomatic-sh-ryo-table (`Position`,
+- Your dependencies are the generated stubs (BUILD.md step 3). Ryo crates you import: idiomatic-sh-ryo-table
+  (`Position`,
   `Offset`, `ByteSpan`, `Count`, `NameText` only), idiomatic-sh-ryo-measure (`LocateService<I>`'s kit). Outside: memchr
   =2.8.3 (build 139's workspace version). Dev: idiomatic-sh-ryo-measure with `features = ["fixtures"]`, divan =0.1.21
-  (build 139's lock). No libtest-mimic: `CountingAllocator::counts` reads only the calling thread, so the allocation tests
+  (build 139's lock). No libtest-mimic: `CountingAllocator::counts` reads only the calling thread, so the allocation
+     tests
   are ordinary `#[test]` functions under the default harness. The stubs have no `fixtures` feature: leave it off the
   stub dev-dependency (BUILD.md step 3), so `tree_enters_every_point` is a STUB-GAP until bead .26.
 
@@ -59,7 +68,8 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 ## 3. Steps
 
 1. CREATE THE CRATE
-   Cargo.toml: package idiomatic-sh-ryo-tree, lib ryo_tree. `[dependencies]`: idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure,
+   Cargo.toml: package idiomatic-sh-ryo-tree, lib ryo_tree. `[dependencies]`: idiomatic-sh-ryo-table,
+      idiomatic-sh-ryo-measure,
    memchr =2.8.3. `[dev-dependencies]`: idiomatic-sh-ryo-measure with `features = ["fixtures"]` (`CountingAllocator`,
    `RecordingInstruments`), divan =0.1.21. `[features]`: `fixtures = []` (the recording `TreeWrite`), nothing else.
    No `[[test]]` table (both test files are ordinary targets). `[[bench]] name = "performance", harness = false`.
@@ -177,23 +187,33 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    - L/node_table/types.rs:158-174: a second `ByteSpan` (ryo_table's `ByteSpan` is the one).
    - 2a207464c:relations/src/domain/relations/types.rs:370-373 `FieldId` (`FieldCode` is the one).
    - L/node_table.rs (module file; the language leaves whole).
-   - 2a207464c:core/src/domain/finish.rs (module file; `locate.rs` replaces it), finish/constants.rs and finish/errors.rs (comments only).
-   - L/elements/types.rs: the 18 element-table builder words (`Numbers` :18-24, `WrittenColumn` :33-41, `KindSum` :90-93,
-     `NodeAccess` :110-117, `NativeColumns` :119-126, `NativeReader` :128-133, `Elements` :135-160, `TableState` :162-168,
+   - 2a207464c:core/src/domain/finish.rs (module file; `locate.rs` replaces it), finish/constants.rs and
+     finish/errors.rs (comments only).
+   - L/elements/types.rs: the 18 element-table builder words (`Numbers` :18-24, `WrittenColumn` :33-41, `KindSum`
+     :90-93,
+     `NodeAccess` :110-117, `NativeColumns` :119-126, `NativeReader` :128-133, `Elements` :135-160, `TableState`
+        :162-168,
      `ElementsEngine` :170-215, `LanguageScratch` :231-233, `TableBuilder` :242-249 (defined anew by outbound/language),
-     `BuilderEngine` :268-287, `Completion` :303-310, `CompletionEngine` :312-323, `Tree` :339-349 (defined anew as `FileTree`),
-     `TableWriting` :351-358, `SourceOrder` :373-381, `CompletionRequirement` :383-391): the tree is built by `FileTreeWriter`'s one pass.
+     `BuilderEngine` :268-287, `Completion` :303-310, `CompletionEngine` :312-323, `Tree` :339-349 (defined anew as
+        `FileTree`),
+     `TableWriting` :351-358, `SourceOrder` :373-381, `CompletionRequirement` :383-391): the tree is built by
+        `FileTreeWriter`'s one pass.
 
 3. MATCH THE PUBLIC INTERFACE (api.txt, 198 lines)
-   USE CASES (194 lines): `TreeRead` (17 reads) with its supertrait `TreeText` (6 reads), `TreeWrite` (12 writes), `Locate`
-   (`place_of`, `next_file`); the values `FileTree` (`Default`, `writer`, `structured_writer`, `kind_codes`), `FileTreeWriter`
-   (`finished`, `classify_written_fields`), `KindsPresent`; the words (`KindSet`, `NodeColumn`, `ElementForm`, `TokenText`,
+   USE CASES (194 lines): `TreeRead` (17 reads) with its supertrait `TreeText` (6 reads), `TreeWrite` (12 writes),
+      `Locate`
+   (`place_of`, `next_file`); the values `FileTree` (`Default`, `writer`, `structured_writer`, `kind_codes`),
+      `FileTreeWriter`
+   (`finished`, `classify_written_fields`), `KindsPresent`; the words (`KindSet`, `NodeColumn`, `ElementForm`,
+      `TokenText`,
    `PropertyText`, `Diagnostic*`, `Embedded*`, `Place`, `Line`, `LineColumn`, `PlaceBytes`, `TreePoint` with `NextFile`,
    `LineStarts` and its `From<TreePoint> for PointName`, ..), the constants and the root re-exports.
    PORTS (0 lines): none.
-   FACTORIES (4 lines): `LocateService<I>`, `impl<I: Instruments> Locate for LocateService<I>`, `LocateService::new(I)`, its re-export.
+   FACTORIES (4 lines): `LocateService<I>`, `impl<I: Instruments> Locate for LocateService<I>`, `LocateService::new(I)`,
+      its re-export.
    Must NOT be public: `ElementSets` (pub(crate)); `field_codes`, `parent_ids`, `starts`, `ends`, `classify_fields`;
-   `PresenceWord`; `LineStarts`; `LocateService`'s `Default` (replaced by `new(I)`); no raw `&[u16]`/`&[u32]` column (only
+   `PresenceWord`; `LineStarts`; `LocateService`'s `Default` (replaced by `new(I)`); no raw `&[u16]`/`&[u32]` column
+      (only
    `kind_codes -> &[KindBits]`); no `errors.rs` (nothing fails).
 
 4. WIRE ITS DEPENDENCIES (no flags)
@@ -208,18 +228,29 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 
    Every `TreeRead`/`TreeWrite` caller is generic (`impl TreeRead`, `ryo_screen::ScreenFile::Tree: TreeRead`, operators'
    `PlanInputs::Tree`) or names `FileTree`; never `dyn`.
-   b) This crate must NEVER build or reach for: a store, a scheduler, a clock, a tool or a kit (the adapter is handed in), a
-      global or static, another crate's service. A reused `FileTree` keeps its columns across files: never reallocate them per file.
-   c) NO CONFIG FLAGS: no cargo feature except the test-only `fixtures`; no environment read; no mode or boolean argument (`is_token
-      -> bool` became `form_of -> ElementForm`); no cfg switch except `cfg(test)` and `cfg(feature = "fixtures")` module lines.
-      Build 139 flags in this code: none (flags-audit.md F1-F17 name no tree code; section 3 keeps `fixtures`: the recording
-      `TreeWrite`, no behaviour). Swappable parts instead: the tree as a whole (a second `TreeRead`/`TreeWrite` backend, for
+   b) This crate must NEVER build or reach for: a store, a scheduler, a clock, a tool or a kit (the adapter is handed
+      in), a
+      global or static, another crate's service. A reused `FileTree` keeps its columns across files: never reallocate
+         them per file.
+   c) NO CONFIG FLAGS: no cargo feature except the test-only `fixtures`; no environment read; no mode or boolean
+      argument (`is_token
+      -> bool` became `form_of -> ElementForm`); no cfg switch except `cfg(test)` and `cfg(feature = "fixtures")` module
+         lines.
+      Build 139 flags in this code: none (flags-audit.md F1-F17 name no tree code; section 3 keeps `fixtures`: the
+         recording
+      `TreeWrite`, no behaviour). Swappable parts instead: the tree as a whole (a second `TreeRead`/`TreeWrite` backend,
+         for
       example kinds present only) is already generic at every reader; `Locate` is injected as a service.
-   d) Measuring: two points, both in `LocateService`, both once per file: `tree.locate.next_file` (`TreePoint::NextFile`) and
-      `tree.locate.line_starts` (`TreePoint::LineStarts`, the line-start fill on a file's first `place_of`). `FileTree` and
-      `FileTreeWriter` take no instruments: every `TreeRead` and `TreeWrite` call is per element and `place_of` is per finding
-      row; the calls made once per file or worker (`default`, `writer`, `finished`, `classify_written_fields`) are measured at the
-      calling service's point. Deliberately no point at the places under NOT MEASURED AT A POINT below; they are measured out of
+   d) Measuring: two points, both in `LocateService`, both once per file: `tree.locate.next_file`
+      (`TreePoint::NextFile`) and
+      `tree.locate.line_starts` (`TreePoint::LineStarts`, the line-start fill on a file's first `place_of`). `FileTree`
+         and
+      `FileTreeWriter` take no instruments: every `TreeRead` and `TreeWrite` call is per element and `place_of` is per
+         finding
+      row; the calls made once per file or worker (`default`, `writer`, `finished`, `classify_written_fields`) are
+         measured at the
+      calling service's point. Deliberately no point at the places under NOT MEASURED AT A POINT below; they are
+         measured out of
       process by crate. Item 6 PROFILE is the form checks/profiling.py reads.
 
 5. WRITE THE TESTS (tests.tsv, 23 rows)
@@ -242,12 +273,15 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 
 6. PROFILE
    TAKES INSTRUMENTS: `LocateService::new` (`I: ryo_measure::instruments::interface::Instruments`, generic): `Locate` is
-         crossed per file (`next_file`, the line-start fill); `FileTree`, `FileTreeWriter` take none (per-element values,
+         crossed per file (`next_file`, the line-start fill); `FileTree`, `FileTreeWriter` take none (per-element
+            values,
          measured at the calling service's point)
-   POINTS: `tree.locate.next_file` (`NextFile`); `tree.locate.line_starts` (`LineStarts`): both once per file, in `LocateService`; outcomes: none
+   POINTS: `tree.locate.next_file` (`NextFile`); `tree.locate.line_starts` (`LineStarts`): both once per file, in
+      `LocateService`; outcomes: none
          (`place_of`'s `Place::Missing` is per row)
    NOT MEASURED AT A POINT: each place below is per element or per row; measured out of process by crate
-      `TreeRead` on `FileTree` (`kind_of`, `parent_of`, `span_of`, `children_of`, `form_of`, `decoded_of`, `property_of`, `ordinal_of`, ..): per-element
+      `TreeRead` on `FileTree` (`kind_of`, `parent_of`, `span_of`, `children_of`, `form_of`, `decoded_of`,
+         `property_of`, `ordinal_of`, ..): per-element
       `TreeWrite` on `FileTreeWriter` (`enter_node`, `token`, `leave_node`, `enter_implied_node`, ..): per-element
       `starting_at` / `ending_at` and the start/end probes: per-row
       the probes' build, once per file version (lazily inside the first keyed read): per-row
@@ -255,19 +289,29 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
       `ElementSets` (private, one cache line per element): per-element
       `Locate::place_of` (`FindingCoordinates::at`): per-row; the search after the fill carries no point
    SWAPPABLE PARTS: the tree (a second `TreeRead`/`TreeWrite` backend): already generic at every reader
-         (`ryo_screen::ScreenFile::Tree: ryo_tree::TreeRead`, operators' `PlanInputs::Tree`); `Locate` injected as `LocateService<I>`
+         (`ryo_screen::ScreenFile::Tree: ryo_tree::TreeRead`, operators' `PlanInputs::Tree`); `Locate` injected as
+            `LocateService<I>`
    OWNS: none
    BENCH: benches/performance.rs (divan, harness = false) through the public constructors only (`FileTree::default`,
-         `FileTree::writer` and its real `FileTreeWriter`, `LocateService::new(InstrumentsOff::new())`; no `fixtures`): `tree/write`, `tree/read`, one bench
+         `FileTree::writer` and its real `FileTreeWriter`, `LocateService::new(InstrumentsOff::new())`; no `fixtures`):
+            `tree/write`, `tree/read`, one bench
          per method of `TreeRead` (`tree_read/<method>`, 23), `TreeWrite` (`tree_write/<method>`, 12) and `Locate`
-         (`locate/place_of`, `locate/next_file`), each at N and 4N elements printing ns-per-element, ns-per-element-4n, growth-percent
+         (`locate/place_of`, `locate/next_file`), each at N and 4N elements printing ns-per-element, ns-per-element-4n,
+            growth-percent
    LANDING GATE: none (no per-step point)
-   MAY IMPORT: table (idiomatic-sh-ryo-table), measure (idiomatic-sh-ryo-measure, `LocateService<I>`'s kit); outside memchr;
-         and for tests idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator), divan
+   MAY IMPORT: table (idiomatic-sh-ryo-table), measure (idiomatic-sh-ryo-measure, `LocateService<I>`'s kit); outside
+      memchr;
+         and for tests idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator),
+            divan
    DONE WHEN:
-   cargo bench -p idiomatic-sh-ryo-tree --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-   benchmark-collector profile crate:ryo_tree --by-crate --observers all --out /tmp/ryo_tree-profile   exits 0 and writes /tmp/ryo_tree-profile/by-crate.json
-   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/tree && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_tree-profile --crate ryo_tree   prints nothing
+   cargo bench -p idiomatic-sh-ryo-tree --bench performance -- --sample-count 3
+      exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_tree --by-crate --observers all --out /tmp/ryo_tree-profile
+      exits 0 and writes /tmp/ryo_tree-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/tree && \
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
+      /tmp/ryo_tree-profile --crate ryo_tree
+      prints nothing
 
 7. HOLD THE PERFORMANCE
 
@@ -276,7 +320,8 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | 33: the tree writer takes nodes in one pass (first half django 1.826 -> 0.703, dagster 3.878 -> 1.560) | tree_write/service.rs, numbering/service.rs | `TreeWrite` (`enter_node`, `token`, `leave_node`), the tip's calls unchanged, implemented by `FileTreeWriter` |
    | 22 (tree half): start and end probes once per file version (set-ups 557,238 -> 24,973, -5.645 CPU-s) | tree_read/file_tree/value.rs, tree_read/service.rs | `starting_at`, `ending_at` read the probes built inside `FileTree`; the column-index half is the store's (`matching`) |
 
-   Every call static, never `dyn`. Mechanisms it must not change: none of mechanisms.md belongs to it; build 139's node table
+   Every call static, never `dyn`. Mechanisms it must not change: none of mechanisms.md belongs to it; build 139's node
+      table
    and its one-pass writer move unchanged (BUILD.md "Move, don't redesign").
    How each perf criterion is measured:
 
@@ -316,7 +361,8 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 
 ## 4. Checklist
 
-   C = the contracts folder; scripts run from C. Reasons and verifications from recheck/domain-tree.md (after shared fixes).
+   C = the contracts folder; scripts run from C. Reasons and verifications from recheck/domain-tree.md (after shared
+      fixes).
 
    | Line | This crate's pass condition | How to verify | Who |
    |---|---|---|---|
@@ -440,26 +486,53 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 
 9. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-tree --all-targets --all-features --offline   exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-tree -sss > /tmp/ryo_tree.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_tree /tmp/ryo_tree.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
-      cargo nextest run -p idiomatic-sh-ryo-tree --features fixtures --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-      cargo test --doc -p idiomatic-sh-ryo-tree --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()`, and build-notes.md lists it by name as STUB-GAP
-      tail -n +3 $SHEETS/domain/tree/tests.tsv | awk -F'\t' '$3 !~ / / {print $3}' | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-tree || echo "MISSING $n"; done   prints nothing
+      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-tree --all-targets --all-features --offline
+         exits 0 with no warning
+      cargo public-api -p idiomatic-sh-ryo-tree -sss > /tmp/ryo_tree.api && python3 \
+         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_tree \
+         /tmp/ryo_tree.api
+         prints nothing (rustdoc JSON of the crate may stand in for the text)
+      cargo nextest run -p idiomatic-sh-ryo-tree --features fixtures --no-fail-fast
+         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
+         `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
+      cargo test --doc -p idiomatic-sh-ryo-tree --no-fail-fast
+         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
+         `todo!()`, and build-notes.md lists it by name as STUB-GAP
+      tail -n +3 $SHEETS/domain/tree/tests.tsv | awk -F'\t' '$3 !~ / / {print $3}' | while read n; do grep -rqF "$n" \
+         crates/ryo/crates/domain/idiomatic-sh-ryo-tree || echo "MISSING $n"; done
+         prints nothing
       cargo clippy -p idiomatic-sh-ryo-tree --all-targets --features fixtures -- -D warnings   passes
-      find crates/ryo/crates/domain/idiomatic-sh-ryo-tree/src -name '*.rs' -exec awk 'END { if (NR > 400) print FILENAME }' {} \;   prints nothing (every file under the 400-line budget)
-      git grep -n -e 'tastemaker: ignore' -e 'tm: ignore' -- crates/ryo/crates/domain/idiomatic-sh-ryo-tree   prints nothing
+      find crates/ryo/crates/domain/idiomatic-sh-ryo-tree/src -name '*.rs' -exec awk 'END { if (NR > 400) print \
+         FILENAME }' {} \;
+         prints nothing (every file under the 400-line budget)
+      git grep -n -e 'tastemaker: ignore' -e 'tm: ignore' -- crates/ryo/crates/domain/idiomatic-sh-ryo-tree
+         prints nothing
    INTEGRATOR (bead .26 runs these when the crate joins; not yours):
       cargo nextest run -p idiomatic-sh-ryo-tree --features fixtures   passes
       cargo test --doc -p idiomatic-sh-ryo-tree   passes
-      cargo tree -p idiomatic-sh-ryo-tree -e normal --depth 1   lists idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure and memchr only
+      cargo tree -p idiomatic-sh-ryo-tree -e normal --depth 1
+         lists idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure and memchr only
       (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-tree
       git grep -n -E 'NodeTable(Builder)?\b|node_table::' -- crates/ryo   prints nothing
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py $GATE_TAG || echo "BREACH $p"; done   prints no BREACH line, and each run's `CRATE ryo_tree` line shows delta no more than +0.2% or `below floor` ($GATE_TAG: the tag of the integrator's price-line-run, gate-nocopy.md G1 step 1)
-      for p in fastapi dagster hono ripgrep root; do python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py $GATE_TAG $p || echo "BREACH $p"; done   prints no BREACH line (G3: allocator calls no more than +0.5%)
-      bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh   prints findings identical to build 139 on all 12 workloads
-      cargo bench -p idiomatic-sh-ryo-tree --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_tree --by-crate --observers all --out /tmp/ryo_tree-profile   exits 0 and writes /tmp/ryo_tree-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/tree && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_tree-profile --crate ryo_tree   prints nothing
+      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 \
+         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py $GATE_TAG || echo "BREACH $p"; \
+         done
+         prints no BREACH line, and each run's `CRATE ryo_tree` line shows delta no more than +0.2% or `below floor`
+         ($GATE_TAG: the tag of the integrator's price-line-run, gate-nocopy.md G1 step 1)
+      for p in fastapi dagster hono ripgrep root; do python3 \
+         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py $GATE_TAG $p || echo "BREACH \
+         $p"; done
+         prints no BREACH line (G3: allocator calls no more than +0.5%)
+      bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh
+         prints findings identical to build 139 on all 12 workloads
+      cargo bench -p idiomatic-sh-ryo-tree --bench performance -- --sample-count 3
+         exits 0 and prints the three growth measures for each bench
+      benchmark-collector profile crate:ryo_tree --by-crate --observers all --out /tmp/ryo_tree-profile
+         exits 0 and writes /tmp/ryo_tree-profile/by-crate.json
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/tree && \
+         python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
+         /tmp/ryo_tree-profile --crate ryo_tree
+         prints nothing
 
 ## 6. If the work order is wrong
 
@@ -484,4 +557,5 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 | Remove a contract. |
 | Touch any file outside this crate's folder, the files moves.tsv names and build-notes.md; never edit a contracts page. |
 
-Decisions this build follows: none open (spec.md section 10: decisions 1-6 made; decision 6 carries `ElementSets`, private).
+Decisions this build follows: none open (spec.md section 10: decisions 1-6 made; decision 6 carries `ElementSets`,
+   private).

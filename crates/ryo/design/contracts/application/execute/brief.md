@@ -76,73 +76,89 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 ## 3. Steps
 
 1. CREATE THE CRATE
-   Cargo.toml:
-      [package] name = "idiomatic-sh-ryo-execute"; [lib] name = "ryo_execute"; [lints] workspace = true (the executor's
-         own
-      narrower lint table is not carried)
-      [dependencies] exactly: idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree, idiomatic-sh-ryo-symbols,
-         idiomatic-sh-ryo-relations,
-         idiomatic-sh-ryo-operators, idiomatic-sh-ryo-plan, idiomatic-sh-ryo-programs, idiomatic-sh-ryo-screen,
-         idiomatic-sh-ryo-language, idiomatic-sh-ryo-corpus, idiomatic-sh-ryo-measure, rustc-hash
-      `plan` only for `StepCount`; `tree` only for the reused `FileTree` and `Locate` (the one locate code)
-      [dev-dependencies] idiomatic-sh-ryo-table with features ["fixtures"]; idiomatic-sh-ryo-measure with features
-         ["fixtures"]
-         (`RecordingInstruments`, `CountingAllocator`); divan
-      [features] fixtures = [] only (test-only; gates `scan/fixtures`)
-      [[bench]] name = "performance", harness = false
-      Nothing else: no store, project, scheduler, cache, ryoql, cpu-time, rayon, serde, core, execution_domain,
-         matching,
-      query_language, values, bumpalo, postcard.
-   The src tree (sheet 5t; every file named by its primitive):
+   Cargo.toml: [package] name = "idiomatic-sh-ryo-execute"; [lib] name = "ryo_execute"; [lints] workspace = true (the
+   executor's own narrower lint table is not carried) [dependencies] exactly: idiomatic-sh-ryo-table,
+   idiomatic-sh-ryo-tree, idiomatic-sh-ryo-symbols, idiomatic-sh-ryo-relations, idiomatic-sh-ryo-operators,
+   idiomatic-sh-ryo-plan, idiomatic-sh-ryo-programs, idiomatic-sh-ryo-screen, idiomatic-sh-ryo-language,
+   idiomatic-sh-ryo-corpus, idiomatic-sh-ryo-measure, rustc-hash `plan` only for `StepCount`; `tree` only for the
+   reused `FileTree` and `Locate` (the one locate code) [dev-dependencies] idiomatic-sh-ryo-table with features
+   ["fixtures"]; idiomatic-sh-ryo-measure with features ["fixtures"] (`RecordingInstruments`, `CountingAllocator`);
+   divan [features] fixtures = [] only (test-only; gates `scan/fixtures`) [[bench]] name = "performance", harness =
+   false Nothing else: no store, project, scheduler, cache, ryoql, cpu-time, rayon, serde, core, execution_domain,
+   matching, query_language, values, bumpalo, postcard. The tree (sheet 5t; every file named by its primitive):
 
    ```text
    idiomatic-sh-ryo-execute/
-     Cargo.toml  LICENSE
-     benches/performance.rs
-     tests/allocations.rs  tests/crossings.rs  tests/screen_file.rs  tests/points.rs
-     src/lib.rs                                   pub mod inbound; pub mod domain; flat pub use of api.txt's types and errors
-     src/inbound.rs                               pub mod use_cases;
-     src/inbound/use_cases.rs                     pub mod scan;
-     src/inbound/use_cases/scan.rs                mod lines only
-     src/inbound/use_cases/scan/interface.rs      ScanUseCase, ScanWorkers
-     src/inbound/use_cases/scan/use_case.rs       ScanUseCaseImpl<E>, ScanEnv (form B, beside the struct)
-     src/inbound/use_cases/scan/use_case_test.rs  + use_case_test/<group>.rs and use_case_test/<group>/test.rs per group of item 5
-     src/inbound/use_cases/scan/types.rs          ProjectTables, CrossFileSink, HostTables, ScanInputs, ScanLanguage, EnabledRule(s),
-                                               FileLanguage, LanguageNumber, RequestPlace, ScanFile, SyntaxGate, RowKeeping,
-                                               ScanCounters, RuleCount, OpenCounters
-     src/inbound/use_cases/scan/errors.rs         ScanError
-     src/inbound/use_cases/scan/acceptance.feature  acceptance.rs
-     src/inbound/use_cases/scan/fixtures.rs       pub mod fake; pub mod contract;
-     src/inbound/use_cases/scan/fixtures/fake.rs  fixtures/contract.rs
-     src/domain.rs                                pub mod scanning; and the five private concepts
-     src/domain/scanning.rs                       mod lines only
-     src/domain/scanning/interface.rs             Scanning { reads, answer, publish } (crate-private)
-     src/domain/scanning/service.rs  service_test.rs   ScanningService; PlanInputs, Resources, ScreenFile impls for FileInputs
-     src/domain/scanning/types.rs                 RuleAnswer, RuleOutcome, PartialRead, PartialCause, ProviderFault, ExecutePoint
-     src/domain/scanning/constants.rs             UNKNOWN_BECAUSE, UNKNOWN_IN, REPOSITORY; the OutcomeName constants
-     src/domain/scanning/errors.rs                FileRefusal
-     src/domain/scanning/scan_scratch.rs  scan_scratch/value.rs  scan_scratch/value_test.rs     ScanScratch
-     src/domain/scanning/file_answers.rs  file_answers/value.rs  file_answers/value_test.rs     FileAnswers
-     src/domain/scanning/file_inputs.rs   file_inputs/value.rs   file_inputs/value_test.rs      FileInputs (crate-private)
-     src/domain/scanning/file_columns.rs  file_columns/value.rs                                  the file's columns (crate-private)
-     src/domain/screening_pass.rs  screening_pass/interface.rs  screening_pass/service.rs  screening_pass/service_test.rs
-     src/domain/screening_pass/fixtures/contract.rs
-     src/domain/carrying.rs  carrying/interface.rs  carrying/service.rs  carrying/service_test.rs
-     src/domain/crossing_origins.rs  crossing_origins/interface.rs  crossing_origins/service.rs  crossing_origins/service_test.rs
-     src/domain/completeness.rs  completeness/interface.rs  completeness/service.rs  completeness/service_test.rs
-     src/domain/completeness/relation_read.rs  relation_read/value.rs  relation_read/value_test.rs
-     src/domain/file_relations.rs  file_relations/interface.rs  file_relations/service.rs  file_relations/service_test.rs
+   ├── Cargo.toml                      # the manifest above
+   ├── LICENSE                         # the licence, as is
+   ├── benches/                        # benchmarks only; never built into the product
+   │   └── performance.rs              # share, open, scan and the screening pass at N and 4N (item 6 BENCH)
+   ├── tests/                          # integration tests over the fixtures
+   │   ├── allocations.rs              # scan allocates nothing per cell (CountingAllocator as global allocator)
+   │   ├── crossings.rs                # crossings equal the cells read
+   │   ├── screen_file.rs              # screen's ScreenFile contract run against FileInputs
+   │   └── points.rs                   # every point entered and left
+   └── src/                            # the crate's code, laid out by concept
+       ├── lib.rs                      # pub mod inbound; pub mod domain; flat pub use of api.txt's types and errors
+       ├── inbound.rs                  # pub mod use_cases;
+       ├── inbound/                    # the use case this crate offers
+       │   ├── use_cases.rs            # pub mod scan;
+       │   └── use_cases/                # one folder per use case
+       │       ├── scan.rs             # mod lines only
+       │       └── scan/               # the one use case: scan one file
+       │           ├── interface.rs    # ScanUseCase, ScanWorkers
+       │           ├── use_case.rs     # ScanUseCaseImpl<E>, ScanEnv (form B, beside the struct)
+       │           ├── use_case_test.rs # plus use_case_test/<group>.rs and use_case_test/<group>/test.rs per group of item 5
+       │           ├── types.rs        # ProjectTables, CrossFileSink, HostTables, ScanInputs, ScanLanguage, EnabledRule(s),
+       │           │                   # FileLanguage, LanguageNumber, RequestPlace, ScanFile, SyntaxGate, RowKeeping,
+       │           │                   # ScanCounters, RuleCount, OpenCounters
+       │           ├── errors.rs       # ScanError
+       │           ├── acceptance.feature # the six scenarios tests.tsv names
+       │           ├── acceptance.rs   # their runner over ScanUseCaseImpl::<TestEnv>
+       │           ├── fixtures.rs     # pub mod fake; pub mod contract;
+       │           └── fixtures/       # test-only fakes and contract cases (feature `fixtures`)
+       │               ├── fake.rs     # a recording CrossFileSink, fixed ProjectTables, recording HostTables
+       │               └── contract.rs # the cases every implementer of those ports runs
+       ├── domain.rs                   # pub mod scanning; and the five private concepts
+       └── domain/                     # the concepts the use case composes
+           ├── scanning.rs             # mod lines only
+           ├── scanning/               # the per-file scan's own concept
+           │   ├── interface.rs        # Scanning { reads, answer, publish } (crate-private)
+           │   ├── service.rs          # ScanningService; the PlanInputs, Resources, ScreenFile impls for FileInputs
+           │   ├── service_test.rs     # its tests
+           │   ├── types.rs            # RuleAnswer, RuleOutcome, PartialRead, PartialCause, ProviderFault, ExecutePoint
+           │   ├── constants.rs        # UNKNOWN_BECAUSE, UNKNOWN_IN, REPOSITORY; the OutcomeName constants
+           │   ├── errors.rs           # FileRefusal
+           │   ├── scan_scratch.rs     # mod lines
+           │   ├── scan_scratch/       # ScanScratch: value.rs, value_test.rs
+           │   ├── file_answers.rs     # mod lines
+           │   ├── file_answers/       # FileAnswers: value.rs, value_test.rs
+           │   ├── file_inputs.rs      # mod lines
+           │   ├── file_inputs/        # FileInputs (crate-private): value.rs, value_test.rs
+           │   ├── file_columns.rs     # mod lines
+           │   └── file_columns/       # the file's columns (crate-private): value.rs
+           ├── screening_pass.rs       # mod lines
+           ├── screening_pass/         # the public port ScreeningPass: interface.rs, service.rs, service_test.rs,
+           │                           # fixtures/contract.rs
+           ├── carrying.rs             # mod lines
+           ├── carrying/               # what crosses files: interface.rs, service.rs, service_test.rs
+           ├── crossing_origins.rs     # mod lines
+           ├── crossing_origins/       # the per-file half of the carry: interface.rs, service.rs, service_test.rs
+           ├── completeness.rs         # mod lines
+           ├── completeness/           # partial reads that matter: interface.rs, service.rs, service_test.rs,
+           │                           # relation_read.rs, relation_read/{value.rs, value_test.rs}
+           ├── file_relations.rs       # mod lines
+           └── file_relations/         # one frame per file: interface.rs, service.rs, service_test.rs
    ```
 
    Each private concept: `<concept>.rs` (mod lines), `interface.rs` (one `pub(crate)` trait named for the directory),
    `service.rs` (its `<Dir>Service`, the build 139 code moved as it is). `ScreeningPass` alone is `pub` (a PORT).
+
 2. MOVE THE CODE (moves.tsv, 126 rows)
-   Counts by kind: 70 rewritten + 29 left-behind + 13 path-only + 8 restored-133 + 6 signature = 126.
-   Revisions: X = 2a207464c:crates/ryo/crates/executor/src (build 139), E = f0219b3b3:crates/ryo/crates/engine/src
-      (133),
-   V = 2a207464c:crates/ryo/crates/values/src, D = 2a207464c:crates/ryo/crates/execution_domain/src. Destinations are
-      under
-   src/ unless shown. "new" rows (source `-`) are files this crate creates.
+   Counts by kind: 70 rewritten + 29 left-behind + 13 path-only + 8 restored-133 + 6 signature = 126. Revisions: X =
+   2a207464c:crates/ryo/crates/executor/src (build 139), E = f0219b3b3:crates/ryo/crates/engine/src (133), V =
+   2a207464c:crates/ryo/crates/values/src, D = 2a207464c:crates/ryo/crates/execution_domain/src. Destinations are
+   under src/ unless shown. "new" rows (source `-`) are files this crate creates.
 
    | Destination | Source -> kind | What changes |
    |---|---|---|
@@ -200,18 +216,14 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | X/languages.rs | execute names ryo_language, ryo_tree, ryo_relations directly |
 
    Also left (named in moves.tsv rows above as other crates' code): finish/{known,frame,emptyprop,lazy_view}.rs to
-      domain/operators
-   (`Run::run`); finish/answer.rs `Words`/`Row`/`RestoredRows`/decode to outbound/store `AnswerRows` (M1);
-      frontier.rs:186-555,
-   project.rs, finish/session.rs:1-284 to application/project; check_session.rs:56-143, 548-705 (`Program`) to
-      domain/programs;
-   check_session.rs:706-839, host_columns.rs:12-16 (std::fs) to outbound/corpus (FileVersion carries bytes and
-      permission).
+   domain/operators (`Run::run`); finish/answer.rs `Words`/`Row`/`RestoredRows`/decode to outbound/store `AnswerRows`
+   (M1); frontier.rs:186-555, project.rs, finish/session.rs:1-284 to application/project; check_session.rs:56-143,
+   548-705 (`Program`) to domain/programs; check_session.rs:706-839, host_columns.rs:12-16 (std::fs) to
+   outbound/corpus (FileVersion carries bytes and permission).
 
 3. MATCH THE INTERFACE (api.txt, 85 lines)
-   The built crate's generated listing must equal the three sections of api.txt with the tags removed (derive-generated
-      impls
-   are omitted; `[derives: ..]` lines become `#[derive(..)]`).
+   The built crate's generated listing must equal the three sections of api.txt with the tags removed
+   (derive-generated impls are omitted; `[derives: ..]` lines become `#[derive(..)]`).
 
    | Group | Lines | Items |
    |---|---|---|
@@ -220,17 +232,14 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | FACTORIES (not a contract) | 17 | the two `impl`s for `ScanUseCaseImpl<E>`, its `Store` and `Shared` types; `ScanEnv` with `Stores`, `Run`, `Bind`, `PrepareScreens`, `Locate`, `Instruments`, `ScreeningPass`; `ScanUseCaseImpl::new` (seven collaborators); `ScreeningPassService<Sc, I>`, its `new(Sc, I)` and its `ScreeningPass` impl |
 
    What `open` does: binds through `E::Bind` once per language of `ScanInputs.languages`
-      (`BindLanguage::Claimed(linked)`) and once
-   for unclaimed files (`BindLanguage::Unclaimed`), over `ScanInputs.rules`, interning into the worker's dictionary, and
-      reads the
-   worker's `BoundPrograms` (`reads`, `input`, `emit`, `crossings`, `plan`) wherever the sheet says
-      `Programs::reads`/`input`/
-   `emit`/`crossings`/`plan`.
-   Must NOT be public (NO LONGER PUBLIC): `ExecutePoint` (27 variants) and its `From<ExecutePoint> for PointName` stay
-      `pub(crate)`
-   in scanning/types.rs; `ScanClocks`, `ThreadSeconds`, `ScanEnv::{Screen, Profile}`, the six-argument `new`,
-   `ScanScratch::{store, parts, open}`, `ScratchParts`, `RelationTable`, `ScanUseCase::{open, close}` are removed; every
-   main, 133 and executor item listed there stays gone. The five unit services and `FileInputs` are crate-private.
+   (`BindLanguage::Claimed(linked)`) and once for unclaimed files (`BindLanguage::Unclaimed`), over
+   `ScanInputs.rules`, interning into the worker's dictionary, and reads the worker's `BoundPrograms` (`reads`,
+   `input`, `emit`, `crossings`, `plan`) wherever the sheet says `Programs::reads`/`input`/
+   `emit`/`crossings`/`plan`. Must NOT be public (NO LONGER PUBLIC): `ExecutePoint` (27 variants) and its
+   `From<ExecutePoint> for PointName` stay `pub(crate)` in scanning/types.rs; `ScanClocks`, `ThreadSeconds`,
+   `ScanEnv::{Screen, Profile}`, the six-argument `new`, `ScanScratch::{store, parts, open}`, `ScratchParts`,
+   `RelationTable`, `ScanUseCase::{open, close}` are removed; every main, 133 and executor item listed there stays
+   gone. The five unit services and `FileInputs` are crate-private.
 
 4. WIRE ITS DEPENDENCIES
    Constructors:
@@ -242,18 +251,14 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | `ScanWorkers::share(inputs)` / `open(&shared, WorkerShare)` | per call / per worker; `open` makes the worker's store from the injected factory | inbound/lint |
 
    Form B: one environment trait `ScanEnv` (seven collaborators, more than three). Every collaborator is a generic
-      parameter;
-   `dyn` only on `&mut dyn TableFill` (per filled column), `&dyn ProjectTables`, `&dyn HostTables`, `&dyn FileProject`
-   (once per call or file).
-   Never built or reached for here: a store (made only by `E::Stores::worker(share)` in `open`, owned by the buffers), a
-   store type by name, a scheduler or thread, a clock, a cache, the disk (`std::fs`), another crate's service (the five
-      unit
-   services take no kit and are not handed one), a global, static or singleton, an `Instruments` adapter or a real tool.
-   No method takes a store, a factory or a dictionary as an argument; the dictionary and store writers are lent within
-      one
-   call and never kept (PATTERN.md section 7; `check-di.py` passes as written).
-   No flags. No cargo feature but the test-only `fixtures`; no environment read; no mode or boolean argument that
-   picks an algorithm; no `cfg` switch.
+   parameter; `dyn` only on `&mut dyn TableFill` (per filled column), `&dyn ProjectTables`, `&dyn HostTables`, `&dyn
+   FileProject` (once per call or file). Never built or reached for here: a store (made only by
+   `E::Stores::worker(share)` in `open`, owned by the buffers), a store type by name, a scheduler or thread, a clock,
+   a cache, the disk (`std::fs`), another crate's service (the five unit services take no kit and are not handed
+   one), a global, static or singleton, an `Instruments` adapter or a real tool. No method takes a store, a factory
+   or a dictionary as an argument; the dictionary and store writers are lent within one call and never kept
+   (PATTERN.md section 7; `check-di.py` passes as written). No flags. No cargo feature but the test-only `fixtures`;
+   no environment read; no mode or boolean argument that picks an algorithm; no `cfg` switch.
 
    | Build 139 flag in this code | Replaced by |
    |---|---|
@@ -264,31 +269,22 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | `TM_CORPUS_INVENTORIES`, `TM_CORPUS_PROJECTS` (replay.rs) | left behind with replay.rs (inbound/lint, edges/cli) |
    | build 139's keep switch and parse cache (row 9) | gone: no keep flag and no cache in any signature |
 
-   Data, not switches (kept): `EnabledRule.syntax: SyntaxGate`, `.rows: RowKeeping` (each rule's own property, set at
-      load);
-   `FileLanguage::{Claimed, Unclaimed}`. Swappable part taken instead: `ScreeningPass` (through `ScanEnv`).
+   Kept as data, not switches: `EnabledRule.syntax: SyntaxGate`, `.rows: RowKeeping` (each rule's own property, set
+   at load); `FileLanguage::{Claimed, Unclaimed}`. Swappable part taken instead: `ScreeningPass` (through `ScanEnv`).
    Measuring: default compositions pass `InstrumentsOff`; item 6 lists the points.
 
 5. WRITE THE TESTS (tests.tsv, 175 rows)
-   Counts: 135 restated, 15 carried, 25 new = 175.
-   Where the restated tests come from: main's boundary suite by group, run through `scan`; main's execution use case
-      (here only
-   the empty request, `capability` and `dispatch`; the 48 that prove an operator's meaning are domain/operators',
-      `edge_columns`
-   and `errored_rule` are inbound/lint's, project_input and manifest application/project's, file analysis replay
-      outbound/cache's,
-   program/preparation and request_identity domain/programs'); core's file analysis; file-pass; fact-lookup; rendering;
-      133's
-   scan tests and six scenarios (133's operator-meaning, keyed-fill, tree, field and work-allowance scenarios are not
-      carried).
-   Carried (15): 5 provider-fault, 4 fill, 3 answer and row-keeping, the trust rows (`succeeds`), the relation-read
-      case, and
-   screen's `ScreenFile` contract run against `FileInputs`. New (25): 7 seam tests, 3 NOCOPY tests, the 2 cell-namespace
-      tests,
-   the value tests, the contract cases, the points test, the two checks rows. The relation-read case goes in
-   src/domain/completeness/relation_read/value_test.rs.
-   Fakes: every port has a few-line fixture (scan/fixtures/fake.rs); the contract cases are in scan/fixtures/contract.rs
-      and
+   Counts: 135 restated, 15 carried, 25 new = 175. Where the restated tests come from: main's boundary suite by
+   group, run through `scan`; main's execution use case (here only the empty request, `capability` and `dispatch`;
+   the 48 that prove an operator's meaning are domain/operators', `edge_columns` and `errored_rule` are
+   inbound/lint's, project_input and manifest application/project's, file analysis replay outbound/cache's,
+   program/preparation and request_identity domain/programs'); core's file analysis; file-pass; fact-lookup;
+   rendering; 133's scan tests and six scenarios (133's operator-meaning, keyed-fill, tree, field and work-allowance
+   scenarios are not carried). Carried (15): 5 provider-fault, 4 fill, 3 answer and row-keeping, the trust rows
+   (`succeeds`), the relation-read case, and screen's `ScreenFile` contract run against `FileInputs`. New (25): 7
+   seam tests, 3 NOCOPY tests, the 2 cell-namespace tests, the value tests, the contract cases, the points test, the
+   two checks rows. The relation-read case goes in the domain's completeness/relation_read/value_test.rs. Fakes:
+   every port has a few-line fixture (scan/fixtures/fake.rs); the contract cases are in scan/fixtures/contract.rs and
    domain/screening_pass/fixtures/contract.rs.
 
    | Test | File | Kind | Proves |
@@ -544,7 +540,7 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 
 7. HOLD THE PERFORMANCE
    Live rows 6, 7, 9, 12, 18, 20, 22, 24, 37, 38, 39, 41, 49, 50, 51, 54; at risk 8, 13 (perf-gains.tsv; sheet.md
-      section 7).
+   section 7).
 
    | Perf gain it carries (perf row, what it is) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
@@ -566,28 +562,19 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | 50, 51 file versions shared; absence known from the read | `ScanFile.read` is the corpus's `FileVersion` or `CorpusError`; no disk read here | `ScanFile.read` |
    | 54 `PoolBudget::for_workers` | the store's constructor, not here | `ScanEnv::Stores` |
 
-   Rules: no lowering in `open` or `scan`; no binding, merging or screen preparation in `scan` (they are `open`'s, once
-      per worker:
-   M8, M14); one lend per file; one fill per relation per file; one frame per file; one `FileBuffers`, one seeded
-      dictionary
-   (M12), one set of prepared shapes per worker; answers one packed answer-rows value (M1) per rule, not one store table
-      per rule.
-   Mechanisms you must not change (mechanisms.md): M1 answers are the store's packed answer rows; M8 `open` binds the
-      worker's
-   programs and merges its reader plan once per worker; M12 one seeded dictionary per worker; M14 screens prepared once
-      per worker;
-   M15 the screen runs twice (`contents`, `checks`) with the fill between; M16 the screen reads a store-table copy; M18
-      build 139's
-   per-file phase clocks, now read by `InstrumentsRunCountersAdapter` at execute's points (never a clock in this crate).
-   Counters kept with build 139's names and meaning: `CHECK_SESSION live` keys `skipped`, `evaluated`, `productive`,
-      `empty`,
-   `refused`, `certified_pairs` (`certified`), `distinct_pairs`, `literal_positions`, `visit_projects` per file in
-      `ScanCounters`;
-   `bound_proofs` (a `InstrumentsRunCountersAdapter` reading); `requirement_bindings`, `requirement_programs` per worker
-      in
-   `ScanScratch::open_counters` (lint prints them). The `ryo::node_counters` event keeps target and fields `runs`,
-      `nodes`.
-   How each perf criterion of section 2 is measured:
+   Rules: no lowering in `open` or `scan`; no binding, merging or screen preparation in `scan` (they are `open`'s,
+   once per worker: M8, M14); one lend per file; one fill per relation per file; one frame per file; one
+   `FileBuffers`, one seeded dictionary (M12), one set of prepared shapes per worker; answers one packed answer-rows
+   value (M1) per rule, not one store table per rule. Mechanisms you must not change (mechanisms.md): M1 answers are
+   the store's packed answer rows; M8 `open` binds the worker's programs and merges its reader plan once per worker;
+   M12 one seeded dictionary per worker; M14 screens prepared once per worker; M15 the screen runs twice (`contents`,
+   `checks`) with the fill between; M16 the screen reads a store-table copy; M18 build 139's per-file phase clocks,
+   now read by `InstrumentsRunCountersAdapter` at execute's points (never a clock in this crate). Counters kept with
+   build 139's names and meaning: `CHECK_SESSION live` keys `skipped`, `evaluated`, `productive`, `empty`, `refused`,
+   `certified_pairs` (`certified`), `distinct_pairs`, `literal_positions`, `visit_projects` per file in
+   `ScanCounters`; `bound_proofs` (a `InstrumentsRunCountersAdapter` reading); `requirement_bindings`,
+   `requirement_programs` per worker in `ScanScratch::open_counters` (lint prints them). The `ryo::node_counters`
+   event keeps target and fields `runs`, `nodes`. How each perf criterion of section 2 is measured:
 
    | Criterion | Command and workload | Who |
    |---|---|---|

@@ -374,7 +374,7 @@ Feature: One store per worker
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| none in this crate | the store is built by outbound/store (`Stores`, implementing `StoreFactory`) | the edges hand the factory to execute (`ScanEnv::Stores`), project (`CrossFileUseCaseImpl<F>`) and operators (`FileBuffers::open`) |
+| none in this crate | the store is built by outbound/store (`Stores`, implementing `StoreFactory` as `Stores::worker(WorkerShare)`; `impl ryo_table::Tables for Store`) | the edges hand the factory to execute (`ScanEnv::Stores`), project (`CrossFileUseCaseImpl<F>`) and operators (`FileBuffers::open`) |
 | `Shape::from(Vec<ShapeColumn>)` (value) | the step's columns | plan, at prep |
 | `WordMap::new` (value) | the base renumbering, the count of own words | execute, once per file |
 

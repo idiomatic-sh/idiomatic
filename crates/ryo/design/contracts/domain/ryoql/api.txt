@@ -4,8 +4,8 @@
 # each quote with @<rev>:<path>:<line>); spec.md states the contract.
 # Three concepts, each an interface and its service: `syntax/` (Syntax, SyntaxService), `parse/` (Parse, ParseService<S, I>),
 # `check/` (Check, CheckService<E>). Each line's path shows its concept directory and primitive file
-# (`ryo_ryoql::check::interface::Check`, `ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery`); src/lib.rs re-exports every
-# listed item flat, so signatures name them `ryo_ryoql::Name`. There is no describe concept and no grammar description;
+# (`ryo_ryoql::check::interface::Check`, `ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery`).
+# src/lib.rs re-exports every listed item flat, so signatures name them `ryo_ryoql::Name`. There is no describe concept and no grammar description;
 # the crate-private GRAMMAR rows (12 lines, under NO LONGER PUBLIC) stay for grammar-lists-every-parser and the examples test.
 # Owns: RyoQL text in, checked query out: the syntax, the parse and the front checks. It does NOT lower to the plan, run
 # the typed checks that need an input's columns, judge the plan, or check kinds against languages: those are domain/plan's.

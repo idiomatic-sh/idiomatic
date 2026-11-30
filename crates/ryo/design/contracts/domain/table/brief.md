@@ -14,11 +14,19 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table      (package idiomatic-s
 
 ## 1. Inputs
 
-C = `$SHEETS` = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts. Your files: C/domain/table/{api.txt, moves.tsv,
+C = `$SHEETS` = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts. Your files: C/domain/table/{api.txt,
+   moves.tsv,
 tests.tsv, sheet.md}. Paths in moves.tsv are in /workspaces/idiomatic-public-benchmark at the named revision, read with
 `git -C /workspaces/idiomatic-public-benchmark show "REV:PATH"`.
 
-What you build: The table contract: the logical words every crate uses to read and write a table of cells, with no layout in any signature (no `cols`, `cells`, `Vec<Vec<..>>`). It has two contract concepts and no service: `tables/` (`Tables` with its handles `TableRead`, `ColumnRead`, `TableWrite`, `TableFill`, the cell and row words, `Shape`, `WordMap`) and `store_factory/` (`StoreFactory`, `WorkerShare`). outbound/store implements both; operators, execute and project are generic over `S: Tables` and are handed a `StoreFactory` through their `new`. Build 139's mechanisms move behind it unchanged: packed answer rows (`Answers`), the hand-over (`Packed`, `pack`, `renumber`), populations, and `write_retained`. The crate imports nothing and takes no instruments: its contract calls are measured at the store's points.
+What you build: The table contract: the logical words every crate uses to read and write a table of cells, with no
+   layout in any signature (no `cols`, `cells`, `Vec<Vec<..>>`). It has two contract concepts and no service: `tables/`
+   (`Tables` with its handles `TableRead`, `ColumnRead`, `TableWrite`, `TableFill`, the cell and row words, `Shape`,
+   `WordMap`) and `store_factory/` (`StoreFactory`, `WorkerShare`). outbound/store implements both; operators, execute
+   and project are generic over `S: Tables` and are handed a `StoreFactory` through their `new`. Build 139's mechanisms
+   move behind it unchanged: packed answer rows (`Answers`), the hand-over (`Packed`, `pack`, `renumber`), populations,
+   and `write_retained`. The crate imports nothing and takes no instruments: its contract calls are measured at the
+   store's points.
 
 | File | What it gives you |
 |---|---|
@@ -29,7 +37,8 @@ What you build: The table contract: the logical words every crate uses to read a
 | sheet.md | the evidence: build 139 and main quotes, the Files list (section 5t) |
 | ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 
-- Your dependencies are the generated stubs (BUILD.md step 3). This crate imports no Ryo crate and no outside crate (std only).
+- Your dependencies are the generated stubs (BUILD.md step 3). This crate imports no Ryo crate and no outside crate (std
+  only).
   Dev-dependencies: idiomatic-sh-ryo-measure (stub path; `CountingAllocator`, no feature), divan =0.1.21 (build 139's
   workspace version).
 
@@ -55,7 +64,8 @@ What you build: The table contract: the logical words every crate uses to read a
 | S16 | Expected improvement: no column copies | 119,471 `owned_column_into` calls and 2,007,200 copied cells on dagster go; not timed (gate-outcome.md:474) | dagster CPU cell and G3 | Integrator (gate) |
 | S17 | Per-step seams | - | n/a: no point in this crate, so no landing-gate line | - |
 
-Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 19.89, Django 8.89, pandas 10.93, tm one worker
+Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 19.89, Django 8.89, pandas 10.93, tm one
+   worker
 22.618, start-up 317.9 ms, peak 267.3 MiB on fastapi (gates.tsv:3; sheet.md section 8b).
 
 ## 3. Steps
@@ -142,27 +152,33 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | store_factory | new | T/src/store_factory/fixtures/contract.rs | rewritten | `each_worker_store_runs_the_table_cases` |
    | crate | new | T/src/lib.rs, T/Cargo.toml, T/README.md | rewritten (3 rows) | mod lines and flat `pub use`; manifest as item 1; the Owns sentence |
    | bench | new | T/benches/performance.rs | rewritten | divan: `shape/from`, `shape/columns`, `word_map/new`, `word_map/own` at N and 4N columns or words |
-
    | tables | new | T/src/tables/word_map.rs | rewritten | module file: `pub mod value; #[cfg(test)] mod value_test;` |
    | tables | new (from 2a207464c:executor/src/reader_run/packet.rs:104-120, moved by application/execute) | T/src/tables/word_map/value.rs | rewritten | `WordMap { base: Vec<CellWord>, own: Vec<CellWord>, base_count: Count }`, fields private, std only: `base` is the base words' run numbers indexed by base word; `own` is each own word's run number indexed by file word minus the base count (build 139's own words run contiguously from the base, packet.rs:113-116); `new(WordRenumbering<'_>, Count)` copies the renumbering and keeps the count; `own(&mut self, file_word, run_word)` sets that word's slot, growing `own` to reach it |
    | tables | new | T/src/tables/word_map/value_test.rs | rewritten | `a_word_map_answers_base_and_own_words` |
 
    LEFT BEHIND (12 rows; the layout and its pool are outbound/store's work order):
-   - 2a207464c:values/src/domain/rows/types.rs:1-4 `RowIndex` (`RowNumber` comes from variant C) and :8-17 `Table { kinds, cells, count }` (layout).
-   - 2a207464c:values/src/domain/rows/service.rs:4-7 `column_in` (a slice helper) and :11-15 `push_row` (`TableWrite::row`, the store's).
+   - 2a207464c:values/src/domain/rows/types.rs:1-4 `RowIndex` (`RowNumber` comes from variant C) and :8-17 `Table {
+     kinds, cells, count }` (layout).
+   - 2a207464c:values/src/domain/rows/service.rs:4-7 `column_in` (a slice helper) and :11-15 `push_row`
+     (`TableWrite::row`, the store's).
    - 2a207464c:values/src/domain/rows.rs (module file; values dissolves).
-   - 2a207464c:executor/src/finish.rs:100-141,145-147,154,164,169-171,185,187-191,216,292: `Ty`, `ty_of`, `V`, `Ty2`, `NULL`, `NULL_V`,
+   - 2a207464c:executor/src/finish.rs:100-141,145-147,154,164,169-171,185,187-191,216,292: `Ty`, `ty_of`, `V`, `Ty2`,
+     `NULL`, `NULL_V`,
      `Names`, `Tys`, `Table`, the pools, `PoolBudget`, `CLASSES`, `take_col`, `Drop for Table`, `impl Table`.
-   - values' crate shell: Cargo.toml, README.md, src/cases.rs, src/cases_test.rs, src/domain.rs, src/lib.rs (each word went to the crate whose row names it).
+   - values' crate shell: Cargo.toml, README.md, src/cases.rs, src/cases_test.rs, src/domain.rs, src/lib.rs (each word
+     went to the crate whose row names it).
    - Not moved by any table row: `finish::distinct`, fact_view.rs:1-175, `recycle::rc` (the store's).
 
 3. MATCH THE PUBLIC INTERFACE (api.txt, 93 lines)
    USE CASES (14 lines): the words other crates' use cases name: `ByteSpan`, `Half`, `NameText`, `Offset`, `Position`,
    `FileRenumbering`, `WordRenumbering` and their root re-exports.
-   PORTS (79 lines): `Tables` (`Table: Clone`, `Reader<'t>: TableRead + Copy`, `Prepared`, `Writer: TableWrite + TableFill`,
+   PORTS (79 lines): `Tables` (`Table: Clone`, `Reader<'t>: TableRead + Copy`, `Prepared`, `Writer: TableWrite +
+      TableFill`,
    `Packed: TableRead + Send + Sync + 'static`, `Answers`; `prepare`, `read`, `write`, `write_retained`, `write_filled`,
-   `distinct`, `release`, `pack`, `renumber`, `population`, `answers`); `TableRead` (`Cursor<'c>`, `column`, `kind`, `rows`,
-   `cell`, `matching`); `ColumnRead: Copy` (`at`); `TableWrite` (`Table`, `row`, `column`, `gather`, `append`, `finish`);
+   `distinct`, `release`, `pack`, `renumber`, `population`, `answers`); `TableRead` (`Cursor<'c>`, `column`, `kind`,
+      `rows`,
+   `cell`, `matching`); `ColumnRead: Copy` (`at`); `TableWrite` (`Table`, `row`, `column`, `gather`, `append`,
+      `finish`);
    `TableFill` (`column`, `take`); `StoreFactory: Sync` (`Store`, `worker`); `WorkerShare`; `WordMap` (`new`, `own`);
    `Shape` (`Clone`, `From<Vec<ShapeColumn>>`, `columns`); `CellKind` (six variants); `CellWord`, `ColumnName`,
    `ColumnNumber`, `Count`, `RowCount`, `RowNumber`, `ShapeColumn`; the root re-exports.
@@ -180,24 +196,34 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | `WordMap::new(WordRenumbering, Count)` (value) | the file's word renumbering and its count | the store, once per file (`write_filled`) |
    | `CountingStore` (fixtures) | nothing | tests only |
 
-   Callers are generic over `S: Tables`; `TableRead` keeps its GAT (not object-safe) on purpose: a `dyn` on the per-cell reads
+   Callers are generic over `S: Tables`; `TableRead` keeps its GAT (not object-safe) on purpose: a `dyn` on the per-cell
+      reads
    would add about +0.7% on dagster (sheet.md section 9, spike.md:112). The one `dyn` is `TableFill`, crossed once per
    column of a fill.
-   b) This crate must NEVER build or reach for: a store, a pool, a layout (`Vec<Vec<..>>`), the scheduler, a clock, a global or
-      static, another crate's service. The store is handed in as `StoreFactory`; per-worker state is made from it into the
+   b) This crate must NEVER build or reach for: a store, a pool, a layout (`Vec<Vec<..>>`), the scheduler, a clock, a
+      global or
+      static, another crate's service. The store is handed in as `StoreFactory`; per-worker state is made from it into
+         the
       worker's scratch (PATTERN.md section 7; check-di.py prints nothing).
-   c) NO CONFIG FLAGS: no cargo feature except the test-only `fixtures`; no environment read; no mode or boolean argument; no
-      cfg switch except `cfg(test)` and `cfg(feature = "fixtures")` module lines. Build 139 flags in this code: none (flags-audit.md
-      F1-F17 name no table code; section 3 keeps `fixtures`: the `tables` and `store_factory` fixture adapters, no behaviour).
+   c) NO CONFIG FLAGS: no cargo feature except the test-only `fixtures`; no environment read; no mode or boolean
+      argument; no
+      cfg switch except `cfg(test)` and `cfg(feature = "fixtures")` module lines. Build 139 flags in this code: none
+         (flags-audit.md
+      F1-F17 name no table code; section 3 keeps `fixtures`: the `tables` and `store_factory` fixture adapters, no
+         behaviour).
       Swappable part instead: the whole store, injected as `StoreFactory` at `new`; a second store is a second
       `StoreFactory` at the edge.
-   d) Measuring: none here. The crate holds no code that runs per file, step, worker or request (contract concepts and two
-      values), so it takes no `I: Instruments` and places no point. Every contract call is measured by its implementer at the
-      store's `StorePoint`s. Deliberately no point at the per-cell, per-row and per-token calls listed under NOT MEASURED AT A
+   d) Measuring: none here. The crate holds no code that runs per file, step, worker or request (contract concepts and
+      two
+      values), so it takes no `I: Instruments` and places no point. Every contract call is measured by its implementer
+         at the
+      store's `StorePoint`s. Deliberately no point at the per-cell, per-row and per-token calls listed under NOT
+         MEASURED AT A
       POINT below; they are measured out of process by crate. Item 6 PROFILE is the form checks/profiling.py reads.
 
 5. WRITE THE TESTS (tests.tsv, 26 rows)
-   carried 0, restated 5, new 21. 24 rows live in this crate; one is run by outbound/store, one by Tastemaker. The store's
+   carried 0, restated 5, new 21. 24 rows live in this crate; one is run by outbound/store, one by Tastemaker. The
+      store's
    adapter runs every case of both `fixtures/contract.rs` files.
 
    | Proves | Tests | File |
@@ -217,7 +243,8 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | the store is injected at `new` | `tastemaker: store-injected-at-new` | Tastemaker (pre-commit) |
 
 6. PROFILE
-   TAKES INSTRUMENTS: none: it holds no code that runs (contract concepts, no `service.rs`); every point of the table contract
+   TAKES INSTRUMENTS: none: it holds no code that runs (contract concepts, no `service.rs`); every point of the table
+      contract
          is placed by its implementer inside `ryo_store`, named by `StorePoint`.
    POINTS: none (no point of its own; see TAKES INSTRUMENTS)
    NOT MEASURED AT A POINT: each place below is per cell, per row or per token; measured out of process by crate
@@ -229,19 +256,28 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
       `TableRead::matching`: per-row
       `TableWrite::row`: per-row
       `WordMap::own` (one file word): per-token
-   SWAPPABLE PARTS: the store as a whole (columnar, packed): already injected as `StoreFactory` at `new`; a second store is a
+   SWAPPABLE PARTS: the store as a whole (columnar, packed): already injected as `StoreFactory` at `new`; a second store
+      is a
          second `StoreFactory` at the edge
    OWNS: none (the `Crossings` counters stay test-only)
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public values: `shape/from`, `shape/columns`,
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public values: `shape/from`,
+      `shape/columns`,
          `word_map/new`, `word_map/own`, each at N and 4N columns or words, printing ns-per-element, ns-per-element-4n,
-         growth-percent; the contract's calls (`tables/*`, `store_factory/worker`) are benched by the store's bench through `Stores`
+         growth-percent; the contract's calls (`tables/*`, `store_factory/worker`) are benched by the store's bench
+            through `Stores`
    LANDING GATE: none (no per-step point)
-   MAY IMPORT: nothing in [dependencies] (the crate takes no kit); dev only: idiomatic-sh-ryo-measure (`CountingAllocator`, no
+   MAY IMPORT: nothing in [dependencies] (the crate takes no kit); dev only: idiomatic-sh-ryo-measure
+      (`CountingAllocator`, no
          feature), divan
    DONE WHEN:
-   cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-   benchmark-collector profile crate:ryo_table --by-crate --observers all --out /tmp/ryo_table-profile   exits 0 and writes /tmp/ryo_table-profile/by-crate.json
-   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/table && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_table-profile --crate ryo_table   prints nothing
+   cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3
+      exits 0 and prints the three growth measures for each bench
+   benchmark-collector profile crate:ryo_table --by-crate --observers all --out /tmp/ryo_table-profile
+      exits 0 and writes /tmp/ryo_table-profile/by-crate.json
+   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/table && \
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
+      /tmp/ryo_table-profile --crate ryo_table
+      prints nothing
 
 7. HOLD THE PERFORMANCE
    No code of this crate carries a gain; the listing is what these rows depend on (sheet.md section 7; perf-gains.tsv):
@@ -261,10 +297,13 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | 54: per-worker pool budget | store_factory/interface.rs | nothing here but `WorkerShare`: the share is the store's, the count the scheduler's |
    | spike C2 finding: `Shape` shared | tables/shape/value.rs | one `Rc`, `Clone` a reference count, `prepare` keeps a clone (sheet.md section 7) |
 
-   Mechanisms it must not change (mechanisms.md): M1 (packed answer rows), M3 and M4 (`pack` is `World::carry`, `renumber` is
-   `CarriedBlock::receive`, no `lend`), M5 (populations), M6 REMOVED (no `column_into`: the keyed antijoin reads its keys by
+   Mechanisms it must not change (mechanisms.md): M1 (packed answer rows), M3 and M4 (`pack` is `World::carry`,
+      `renumber` is
+   `CarriedBlock::receive`, no `lend`), M5 (populations), M6 REMOVED (no `column_into`: the keyed antijoin reads its
+      keys by
    cursor), M25 KEEP (variant C: `Reader<'t>: TableRead + Copy`, `ColumnRead: Copy`, `prepare` once per step,
-   `write(&Prepared, RowCount)`, `distinct` in the store), M47 (`write_retained` is build 139's `Table::retained`: exact room,
+   `write(&Prepared, RowCount)`, `distinct` in the store), M47 (`write_retained` is build 139's `Table::retained`: exact
+      room,
    no pool).
    How each perf criterion is measured:
 
@@ -423,11 +462,21 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
 
 9. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-table --all-targets --all-features --offline   exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-table -sss > /tmp/ryo_table.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_table /tmp/ryo_table.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
-      cargo nextest run -p idiomatic-sh-ryo-table --features fixtures --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-      cargo test --doc -p idiomatic-sh-ryo-table --features fixtures --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()`, and build-notes.md lists it by name as STUB-GAP
-      tail -n +3 $SHEETS/domain/table/tests.tsv | awk -F'\t' '$4 ~ /idiomatic-sh-ryo-table/ {print $3}' | while read n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-table || echo "MISSING $n"; done   prints nothing
+      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-table --all-targets --all-features --offline
+         exits 0 with no warning
+      cargo public-api -p idiomatic-sh-ryo-table -sss > /tmp/ryo_table.api && python3 \
+         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_table \
+         /tmp/ryo_table.api
+         prints nothing (rustdoc JSON of the crate may stand in for the text)
+      cargo nextest run -p idiomatic-sh-ryo-table --features fixtures --no-fail-fast
+         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
+         `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
+      cargo test --doc -p idiomatic-sh-ryo-table --features fixtures --no-fail-fast
+         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
+         `todo!()`, and build-notes.md lists it by name as STUB-GAP
+      tail -n +3 $SHEETS/domain/table/tests.tsv | awk -F'\t' '$4 ~ /idiomatic-sh-ryo-table/ {print $3}' | while read \
+         n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-table || echo "MISSING $n"; done
+         prints nothing
       cargo clippy -p idiomatic-sh-ryo-table --all-targets --features fixtures -- -D warnings   passes
    INTEGRATOR (bead .26 runs these when the crate joins; not yours):
       cargo nextest run -p idiomatic-sh-ryo-table --features fixtures   passes
@@ -435,13 +484,27 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
       cargo tree -p idiomatic-sh-ryo-table -e normal --depth 1   lists no dependency
       (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-table
       git grep -n -E 'pub struct (RowIndex|FactColumn|ColumnsView)\b|fn lend' -- crates/ryo/crates   prints nothing
-      for i in tm vec vec_ts vec_rust; do nm --defined-only "$OUTDIR/$i" | grep -cE 'Crossings|CountingStore|CountingAllocator'; done   prints 0 four times (G4; OUTDIR is the image folder the gate's `price-line-run.py REV OUTDIR ..` built, gate-nocopy.md step 1)
-      cd /workspaces/ryo-poc-evidence/next/build && for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 one-engine/scripts/price-root-split.py "$PRICE_COMPARE_TAG" || echo "BREACH $p"; done   prints no BREACH line: every CRATE line at least 1% of build 139's total, ryo_table included, within +0.2% (G1; PRICE_COMPARE_TAG is the gate's price-line run tag)
-      cd /workspaces/ryo-poc-evidence/next/build && for p in fastapi dagster hono ripgrep root; do python3 one-engine/scripts/price-malloc-calls.py "$PRICE_COMPARE_TAG" $p || echo "BREACH $p"; done   prints no BREACH line (G3: allocator calls no more than +0.5%)
-      bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh   prints findings identical to build 139 on all 12 workloads
-      cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_table --by-crate --observers all --out /tmp/ryo_table-profile   exits 0 and writes /tmp/ryo_table-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/table && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_table-profile --crate ryo_table   prints nothing
+      for i in tm vec vec_ts vec_rust; do nm --defined-only "$OUTDIR/$i" | grep -cE \
+         'Crossings|CountingStore|CountingAllocator'; done
+         prints 0 four times (G4; OUTDIR is the image folder the gate's `price-line-run.py REV OUTDIR ..` built,
+         gate-nocopy.md step 1)
+      cd /workspaces/ryo-poc-evidence/next/build && for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 \
+         MECH_PROJECT=$p python3 one-engine/scripts/price-root-split.py "$PRICE_COMPARE_TAG" || echo "BREACH $p"; done
+         prints no BREACH line: every CRATE line at least 1% of build 139's total, ryo_table included, within +0.2% (G1;
+         PRICE_COMPARE_TAG is the gate's price-line run tag)
+      cd /workspaces/ryo-poc-evidence/next/build && for p in fastapi dagster hono ripgrep root; do python3 \
+         one-engine/scripts/price-malloc-calls.py "$PRICE_COMPARE_TAG" $p || echo "BREACH $p"; done
+         prints no BREACH line (G3: allocator calls no more than +0.5%)
+      bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh
+         prints findings identical to build 139 on all 12 workloads
+      cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3
+         exits 0 and prints the three growth measures for each bench
+      benchmark-collector profile crate:ryo_table --by-crate --observers all --out /tmp/ryo_table-profile
+         exits 0 and writes /tmp/ryo_table-profile/by-crate.json
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/table \
+         && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
+         /tmp/ryo_table-profile --crate ryo_table
+         prints nothing
 
 ## 6. If the work order is wrong
 
@@ -466,4 +529,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
 | Remove a contract. |
 | Touch any file outside this crate's folder, the files moves.tsv names and build-notes.md; never edit a contracts page. |
 
-Decisions this build follows (DECISIONS.md 1.1, 1.2): logical words only, no layout in the interface; table is its own crate in domain. Pick 6: `Tables::write_filled(&mut self, &Self::Prepared, RowCount, &WordMap) -> Self::Writer` and the value `WordMap` (`new`, `own`): the store translates a lent Symbol column through the file's map, as build 139's `fact_view` does. `Tables::renumber` takes `FileRenumbering<'_>` and `WordRenumbering<'_>`.
+Decisions this build follows (DECISIONS.md 1.1, 1.2): logical words only, no layout in the interface; table is its own
+   crate in domain. Pick 6: `Tables::write_filled(&mut self, &Self::Prepared, RowCount, &WordMap) -> Self::Writer` and
+   the value `WordMap` (`new`, `own`): the store translates a lent Symbol column through the file's map, as build 139's
+   `fact_view` does. `Tables::renumber` takes `FileRenumbering<'_>` and `WordRenumbering<'_>`.

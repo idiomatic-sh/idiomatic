@@ -107,34 +107,147 @@ change, not the bar); 7 generic ports, form B; 8 the four unfilled report counts
    Source tree (every file named by its primitive; sheet 5t Files):
 
    ```text
-   Cargo.toml  LICENSE
-   src/lib.rs                    pub mod inbound; pub mod outbound; mod domain; flat re-exports (api.txt)
-   src/cases.rs                  #[cfg(test)] mod cases;  (+ cases_test.rs)
-   src/inbound.rs  src/inbound/use_cases.rs  src/inbound/use_cases/{lint.rs, rows.rs}
-   src/inbound/use_cases/lint/   interface.rs use_case.rs types.rs errors.rs service.rs service_test.rs
-                                 use_case_test.rs use_case_test/{guards,inapplicable_identity,lifecycle,refusals,rules,runs,open}/test.rs (+ fixtures.rs where listed)
-                                 acceptance.feature acceptance.rs fixtures.rs
-                                 fixtures/{contract,cache,corpus,engine,given,lifecycle,lookups,measures,operators,runs,scenario,skips,stores,worlds}.rs
-                                 host_tables/value.rs   (RequestHosts, private)
-   src/inbound/use_cases/rows/   interface.rs use_case.rs types.rs use_case_test.rs
-   src/domain.rs                 mod admit; mod route; mod decode;
-   src/domain/{admit,route,decode}.rs, each dir: interface.rs service.rs service_test.rs   (each service.rs <= 400 lines)
-   src/outbound.rs               memory, load, path_globs, session_report, kept_run, budget
-   src/outbound/memory/          interface.rs types.rs errors.rs factory.rs adapters.rs adapters/sysinfo.rs
-                                 adapters/sysinfo/{adapter,adapter_test}.rs fixtures.rs fixtures/{fake,fake_test,contract}.rs
-   src/outbound/load/            interface.rs factory.rs adapters.rs adapters/programs.rs adapters/programs/{adapter,adapter_test}.rs
-                                 fixtures.rs fixtures/{fake,contract}.rs
-   src/outbound/path_globs/      interface.rs types.rs errors.rs schemas.rs schemas_test.rs factory.rs adapters.rs
-                                 adapters/globset.rs adapters/globset/{adapter,adapter_test}.rs fixtures.rs fixtures/{fake,fake_test,contract}.rs
-   src/outbound/session_report/  interface.rs types.rs (RoundTally) factory.rs adapters.rs adapters/{off,check_session_line,node_counters_event}.rs
-                                 adapters/{off,check_session_line,node_counters_event}/adapter.rs fixtures.rs fixtures/fake.rs (RecordingSessionReport)
-   src/outbound/kept_run/        interface.rs types.rs (ScopeInputs, KeptRound) factory.rs adapters.rs adapters/{off,cached}.rs adapters/{off,cached}/adapter.rs
-   src/outbound/budget/          factory.rs adapters.rs adapters/resident_memory.rs adapters/resident_memory/adapter.rs
-   tests/allocation.rs tests/bdd.rs tests/points.rs tests/measurement.rs tests/fixtures/operators/<30 operators>/{expected.rs,input.ryoql}
-   benches/performance.rs benches/performance/lint/bench.rs
+   idiomatic-sh-ryo-lint/
+   ├── Cargo.toml                                               # the manifest of this item
+   ├── LICENSE                                                  # carried
+   ├── src                                                      # the library's source
+   │   ├── lib.rs                                               # pub mod inbound; pub mod outbound; mod domain; the flat re-exports of api.txt
+   │   ├── cases.rs                                             # #[cfg(test)] mod cases; the shared case runner
+   │   ├── cases_test.rs                                        # its own test
+   │   ├── inbound.rs                                           # mod lines only
+   │   ├── inbound                                              # the use cases the crate offers
+   │   │   ├── use_cases.rs                                     # mod lines only
+   │   │   └── use_cases                                        # one folder per use case
+   │   │       ├── lint.rs                                      # mod lines only
+   │   │       ├── lint                                         # the lint use case
+   │   │       │   ├── interface.rs                             # LintUseCase
+   │   │       │   ├── use_case.rs                              # LintUseCaseImpl, LintPorts, LintEnv
+   │   │       │   ├── types.rs                                 # the request, report and point types
+   │   │       │   ├── errors.rs                                # LintError
+   │   │       │   ├── service.rs                               # the run's steps
+   │   │       │   ├── service_test.rs                          # its tests
+   │   │       │   ├── use_case_test.rs                         # mod lines for the test groups
+   │   │       │   ├── use_case_test                            # the restated test groups
+   │   │       │   │   ├── guards                               # a test group
+   │   │       │   │   │   └── test.rs                          # main's guard tests, restated
+   │   │       │   │   ├── inapplicable_identity                # a test group
+   │   │       │   │   │   └── test.rs                          # restated
+   │   │       │   │   ├── lifecycle                            # a test group
+   │   │       │   │   │   └── test.rs                          # restated
+   │   │       │   │   ├── refusals                             # a test group
+   │   │       │   │   │   └── test.rs                          # restated
+   │   │       │   │   ├── rules                                # a test group
+   │   │       │   │   │   └── test.rs                          # restated
+   │   │       │   │   ├── runs                                 # a test group
+   │   │       │   │   │   └── test.rs                          # restated
+   │   │       │   │   └── open                                 # a test group
+   │   │       │   │       └── test.rs                          # open's 3 tests, restated
+   │   │       │   ├── acceptance.feature                       # main's 4 scenario examples
+   │   │       │   ├── acceptance.rs                            # their runner
+   │   │       │   ├── fixtures.rs                              # mod lines only
+   │   │       │   ├── fixtures                                 # the lint fixtures
+   │   │       │   │   └── {contract,cache,corpus,engine,given,lifecycle,lookups,measures,operators,runs,scenario,skips,stores,worlds}.rs # the contract every implementor runs and the test fixtures
+   │   │       │   └── host_tables                              # the request's host tables
+   │   │       │       └── value.rs                             # RequestHosts, private: execute's HostTables
+   │   │       ├── rows.rs                                      # mod lines only
+   │   │       └── rows                                         # the rows use case
+   │   │           ├── interface.rs                             # RowsUseCase
+   │   │           ├── use_case.rs                              # RowsUseCaseImpl, RowsPorts
+   │   │           ├── types.rs                                 # the table types
+   │   │           └── use_case_test.rs                         # rows checks memory before reading
+   │   ├── domain.rs                                            # mod admit; mod route; mod decode;
+   │   ├── domain                                               # the run's steps
+   │   │   ├── {admit,route,decode}.rs                          # mod lines only
+   │   │   └── {admit,route,decode}                             # one folder per step: admit, route, decode
+   │   │       ├── interface.rs                                 # each step's trait
+   │   │       ├── service.rs                                   # each step, 400 lines or fewer
+   │   │       └── service_test.rs                              # its tests
+   │   ├── outbound.rs                                          # memory, load, path_globs, session_report, kept_run, budget
+   │   └── outbound                                             # the ports the crate needs, each with its adapters
+   │       ├── memory                                           # the memory port
+   │       │   ├── interface.rs                                 # MemoryPort
+   │       │   ├── types.rs                                     # MemoryBytes, MemoryBudget
+   │       │   ├── errors.rs                                    # MemoryError
+   │       │   ├── factory.rs                                   # sysinfo(MemoryBudget)
+   │       │   ├── adapters.rs                                  # mod lines only
+   │       │   ├── adapters                                     # its adapters
+   │       │   │   ├── sysinfo.rs                               # mod lines only
+   │       │   │   └── sysinfo                                  # the sysinfo adapter
+   │       │   │       └── {adapter,adapter_test}.rs            # the sysinfo adapter and its contract test
+   │       │   ├── fixtures.rs                                  # mod lines only
+   │       │   └── fixtures                                     # its fake and contract
+   │       │       └── {fake,fake_test,contract}.rs             # the fake, its test, the port contract
+   │       ├── load                                             # the load port
+   │       │   ├── interface.rs                                 # LoadPort
+   │       │   ├── factory.rs                                   # programs(L)
+   │       │   ├── adapters.rs                                  # mod lines only
+   │       │   ├── adapters                                     # its adapters
+   │       │   │   ├── programs.rs                              # mod lines only
+   │       │   │   └── programs                                 # the programs adapter
+   │       │   │       └── {adapter,adapter_test}.rs            # passes Load::load through; its contract test
+   │       │   ├── fixtures.rs                                  # mod lines only
+   │       │   └── fixtures                                     # its fake and contract
+   │       │       └── {fake,contract}.rs                       # the fake and the port contract
+   │       ├── path_globs                                       # the path globs
+   │       │   ├── interface.rs                                 # PathGlobsPort
+   │       │   ├── types.rs                                     # Glob, PathGlobs, ListedNumber
+   │       │   ├── errors.rs                                    # PathGlobsError
+   │       │   ├── schemas.rs                                   # GlobSchema and TryFrom<GlobSchema> for Glob
+   │       │   ├── schemas_test.rs                              # its tests
+   │       │   ├── factory.rs                                   # globset()
+   │       │   ├── adapters.rs                                  # mod lines only
+   │       │   ├── adapters                                     # its adapters
+   │       │   │   ├── globset.rs                               # mod lines only
+   │       │   │   └── globset                                  # the globset adapter
+   │       │   │       └── {adapter,adapter_test}.rs            # build 139's PathFilter; its contract test
+   │       │   ├── fixtures.rs                                  # mod lines only
+   │       │   └── fixtures                                     # its fake and contract
+   │       │       └── {fake,fake_test,contract}.rs             # the fake, its test, the port contract
+   │       ├── session_report                                   # the session-report port
+   │       │   ├── interface.rs                                 # SessionReportPort
+   │       │   ├── types.rs                                     # RoundTally
+   │       │   ├── factory.rs                                   # off, check_session_line, node_counters_event
+   │       │   ├── adapters.rs                                  # mod lines only
+   │       │   ├── adapters                                     # its adapters
+   │       │   │   ├── {off,check_session_line,node_counters_event}.rs # mod lines only
+   │       │   │   └── {off,check_session_line,node_counters_event} # one folder per adapter
+   │       │   │       └── adapter.rs                           # the three adapters
+   │       │   ├── fixtures.rs                                  # mod lines only
+   │       │   └── fixtures                                     # its recording fake
+   │       │       └── fake.rs                                  # RecordingSessionReport
+   │       ├── kept_run                                         # the kept-run port
+   │       │   ├── interface.rs                                 # KeptRunPort
+   │       │   ├── types.rs                                     # ScopeInputs, KeptRound
+   │       │   ├── factory.rs                                   # off, cached(C)
+   │       │   ├── adapters.rs                                  # mod lines only
+   │       │   └── adapters                                     # its adapters
+   │       │       ├── {off,cached}.rs                          # mod lines only
+   │       │       └── {off,cached}                             # one folder per adapter
+   │       │           └── adapter.rs                           # the two adapters
+   │       └── budget                                           # project's rule budget for rows
+   │           ├── factory.rs                                   # resident_memory(M)
+   │           ├── adapters.rs                                  # mod lines only
+   │           └── adapters                                     # its adapter
+   │               ├── resident_memory.rs                       # mod lines only
+   │               └── resident_memory                          # the resident-memory adapter
+   │                   └── adapter.rs                           # project's RuleBudget over the memory port
+   ├── tests                                                    # integration tests
+   │   ├── allocation.rs                                        # the whole-path allocation test, restored
+   │   ├── bdd.rs                                               # the scenario runner
+   │   ├── points.rs                                            # lint_enters_every_point
+   │   ├── measurement.rs                                       # the session-report keys
+   │   └── fixtures                                             # the operator cases
+   │       └── operators                                        # one folder per operator
+   │           └── <30 operators>                               # one case
+   │               └── {expected.rs,input.ryoql}                # one case per operator
+   └── benches                                                  # the PROFILE bench
+       ├── performance.rs                                       # the divan main
+       └── performance                                          # one folder per measured use case
+           └── lint                                             # the lint bench
+               └── bench.rs                                     # lint/lint and rows/rows at N and 4N
    ```
 
-   Module files `<dir>.rs` hold only `mod` lines.
+   Module files `<dir>.rs` hold only `mod` lines. Each test group has a `fixtures.rs` where tests.tsv lists one.
 
 2. MOVE THE CODE (moves.tsv, 270 rows)
 

@@ -436,6 +436,6 @@ calling service's point.
 
 | Item | Owner | Why it is open |
 |---|---|---|
-| Send + Sync of `FileTree` and `FileTreeWriter` | builder (bead ryo-fmx3.1.13.23.5.5) | held by a compile-time assertion the build adds (test `file_tree_and_writer_are_send_and_sync`) |
+| Send + Sync of `FileTree` and `FileTreeWriter` (`FileTree: Send + Sync`) | builder (bead ryo-fmx3.1.13.23.5.5) | held by a compile-time assertion the build adds (test `file_tree_and_writer_are_send_and_sync`) |
 | main's `Elements` compared by name only | none | main's 36 functions were a per-element model of the old reader; the listing is the tip's (mechanisms.md M43) |
 | the 21 `is_token` and 7 `kind_codes` call sites | builder | counted, not read; each becomes `form_of(..) == ElementForm::Token` or a `KindBits` column |

@@ -48,7 +48,7 @@ $EVIDENCE = /workspaces/ryo-poc-evidence/next. The scripts the commands below ru
 Your dependencies are the generated stubs (BUILD.md step 3):
 
 1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
-2. `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`
+2. `STUB_LOCK=<scratch>/Cargo.lock python3 $C/checks/stub-workspace.py C <out>`
 3. Make the crate its own workspace root, each Ryo dependency an absolute path into `<out>`, build 139's lock beside it,
    offline. Stubs have no `fixtures` feature.
 
@@ -320,10 +320,10 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
          prints 0 (G5, G6), and the same over target/release/ryo-profile prints 1 or more
       benchmark-collector profile crate:ryo_cli --by-crate --observers all --out /tmp/ryo_cli-profile   exits 0 and
          writes /tmp/ryo_cli-profile/by-crate.json
-      python3 C/checks/profiling.py static edges/cli && python3 C/checks/profiling.py outputs /tmp/ryo_cli-profile \
+      python3 $C/checks/profiling.py static edges/cli && python3 $C/checks/profiling.py outputs /tmp/ryo_cli-profile \
          --crate ryo_cli   prints nothing
       for p in fastapi dagster hono ripgrep; do PRICE_BY_CRATE=1 MECH_PROJECT=$p \
-         python3 $EVIDENCE/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" \
+         python3 $S/price-root-split.py "$(git rev-parse --short=9 HEAD)" \
          || echo "BREACH $p"; done   prints a CRATE ryo_cli line within +0.2% for each and no BREACH line
 
 7. HOLD THE PERFORMANCE
@@ -341,7 +341,7 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
 
    | Criterion | Command and workload | Who |
    |---|---|---|
-   | G1 crate and total | `PRICE_COMPARE_TAG=<tag> python3 $EVIDENCE/build/one-engine/scripts/price-line-run.py <rev> <images> cg fastapi dagster hono ripgrep root`, then the `PRICE_BY_CRATE=1` loop | Integrator |
+   | G1 crate and total | `PRICE_COMPARE_TAG=<tag> python3 $S/price-line-run.py <rev> <images> cg fastapi dagster hono ripgrep root`, then the `PRICE_BY_CRATE=1` loop | Integrator |
    | G3 | `price-malloc-calls.py <tag> <project>` | Integrator |
    | G5, G6 | the `cargo build ... && nm` line and the `cargo metadata` line of section 5 | Integrator |
    | start-up cells | `gate-window.py gate<rev> b139=$R new=<images>@<rev>`, `gate-compare.py gate<rev>` (gate-outcome.md:71-78); the zero-file start-up is the median of 5 runs | Integrator (gate .27) |
@@ -499,54 +499,71 @@ N40-N47, N50, N55).
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo --all-targets --all-features --offline   exits 0 with no
-         warning
-      cargo public-api -p idiomatic-sh-ryo --features fixtures -sss > /tmp/ryo_cli.api && \
-         python3 C/checks/listing-diff.py ryo_cli /tmp/ryo_cli.api   prints nothing and exits 0
-      cargo clippy -p idiomatic-sh-ryo --all-targets --all-features --offline -- -D warnings   exits 0 with no warning
-      cargo test -p idiomatic-sh-ryo --all-features --lib --bins --tests --no-fail-fast   every test that reaches no
-         stub body passes, none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as
-         STUB-GAP
-      cargo test -p idiomatic-sh-ryo --test smoke --no-run   exits 0 (main's 3 smoke tests build; they run at release,
-         decision 8)
-      git grep -nE -e 'ryo_sdk|ryo_core|ryo_values|linked_sdk|linked_connections|RowSinkPort|static QUIET' \
-         -e 'phase-diagnostic|feature = "profile"|mod timings|std::time::Instant|SystemTime|cpu_time' \
-         -e 'tracing_chrome|info_span|tracing::span' \
-         -- crates/ryo/crates/edges/idiomatic-sh-ryo/src   prints nothing
-      git grep -n 'ryo_profile' -- crates/ryo/crates/edges/idiomatic-sh-ryo/src \
-         ':!crates/ryo/crates/edges/idiomatic-sh-ryo/src/bin/ryo_profile'   prints nothing
-      git diff --no-index --exit-code \
-         <(git show 2a207464c:crates/ryo/cli/src/resources/query/run/command_test/frozen/index.txt) \
-         crates/ryo/crates/edges/idiomatic-sh-ryo/src/resources/query/run/command_test/frozen/index.txt   exits 0
-      python3 C/checks/profiling.py static edges/cli   prints nothing
-   INTEGRATOR (bead .26 runs these when the crate joins; not yours):
-      cargo test -p idiomatic-sh-ryo --all-features --lib --bins --tests --no-fail-fast   exits 0; its `test result:`
-         lines sum to 114 passed, 0 failed, 0 ignored, each default row of tests.tsv among the names
-         (`ryo_profile_binary_prints_meter_rows` and `ryo_binary_links_no_profile_code` included)
-      cargo tree -p idiomatic-sh-ryo -e normal --depth 1 --prefix none | grep -c idiomatic-sh-ryo-sdk   prints 0
-      (cd crates/ryo && ../../target/release/tm check)   exits 0 with no finding under
-         crates/ryo/crates/edges/idiomatic-sh-ryo (edges-apart, cli, command, allowlist)
-      cargo bench -p idiomatic-sh-ryo --bench performance -- --sample-count 3   exits 0 and prints the three growth
-         measures for each bench
-      cargo metadata --format-version 1 --no-deps \
-         --manifest-path crates/ryo/crates/edges/idiomatic-sh-ryo/Cargo.toml \
-         | jq -c '.packages[] | select(.name == "idiomatic-sh-ryo")
-            | [(.features | has("profile")), [.targets[] | select(.kind | index("bin")) | .name]]' \
-         prints [false,["ryo","ryo-profile"]]
-      cargo build -p idiomatic-sh-ryo --release --bins && nm --defined-only target/release/ryo \
-         | grep -cE -e 'ryo_profile|idiomatic_sh_ryo_profile|InstrumentsOnAdapter|InstrumentsClockAdapter' \
-            -e 'InstrumentsRunCountersAdapter|RecordingInstruments|Crossings|CountingStore|CountingAllocator' \
-         prints 0 (G4, G5, G6), and the profile half of the pattern over target/release/ryo-profile prints 1 or more
-      benchmark-collector profile crate:ryo_cli --by-crate --observers all --out /tmp/ryo_cli-profile   exits 0 and
-         writes /tmp/ryo_cli-profile/by-crate.json
-      python3 C/checks/profiling.py outputs /tmp/ryo_cli-profile --crate ryo_cli   prints nothing
-      for p in fastapi dagster hono ripgrep; do PRICE_BY_CRATE=1 MECH_PROJECT=$p \
-         python3 $EVIDENCE/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" \
-         || echo "BREACH $p"; done   prints a CRATE ryo_cli line within +0.2% for each and no BREACH line
-      for p in fastapi dagster hono ripgrep; do \
-         python3 $EVIDENCE/build/one-engine/scripts/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p \
-         || echo "BREACH $p"; done   prints MALLOC lines within +0.5% and no BREACH line
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo --all-targets --all-features --offline` | exits 0 with no warning |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing and exits 0 |
+| B3 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo --all-targets --all-features --offline -- -D warnings` | exits 0 with no warning |
+| B4 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo --all-features --lib --bins --tests --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
+| B5 | main's 3 smoke tests build (they run at release, decision 8) | `cargo test -p idiomatic-sh-ryo --test smoke --no-run` | exits 0 |
+| B6 | no SDK, old crate, flag, clock or timing span in the crate | see B6 below | prints nothing |
+| B7 | `ryo_profile` is named only by the `ryo-profile` binary | see B7 below | prints nothing |
+| B8 | the frozen answers' index is build 139's | see B8 below | exits 0 |
+| B9 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static edges/cli` | prints nothing |
+
+```bash
+# B2: list the built crate's public items (with the test-only fixtures feature) and compare them with api.txt.
+cargo public-api -p idiomatic-sh-ryo --features fixtures -sss > /tmp/ryo_cli.api && \
+  python3 $C/checks/listing-diff.py ryo_cli /tmp/ryo_cli.api
+# B6: the crate names no SDK or old crate, no second language list, no QUIET static, no profile feature, no clock.
+git grep -nE -e 'ryo_sdk|ryo_core|ryo_values|linked_sdk|linked_connections|RowSinkPort|static QUIET' \
+  -e 'phase-diagnostic|feature = "profile"|mod timings|std::time::Instant|SystemTime|cpu_time' \
+  -e 'tracing_chrome|info_span|tracing::span' -- crates/ryo/crates/edges/idiomatic-sh-ryo/src
+# B7: ryo_profile appears only under src/bin/ryo_profile.
+git grep -n 'ryo_profile' -- crates/ryo/crates/edges/idiomatic-sh-ryo/src \
+  ':!crates/ryo/crates/edges/idiomatic-sh-ryo/src/bin/ryo_profile'
+# B8: the 45 frozen answers' index is byte-identical to build 139's.
+git diff --no-index --exit-code \
+  <(git show 2a207464c:crates/ryo/cli/src/resources/query/run/command_test/frozen/index.txt) \
+  crates/ryo/crates/edges/idiomatic-sh-ryo/src/resources/query/run/command_test/frozen/index.txt
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | every default tests.tsv row passes against the real crates | `cargo test -p idiomatic-sh-ryo --all-features --lib --bins --tests --no-fail-fast` | exits 0; `test result:` lines sum to 114 passed, 0 failed, 0 ignored, each default row among the names (`ryo_profile_binary_prints_meter_rows` and `ryo_binary_links_no_profile_code` included) |
+| I2 | the program does not depend on the SDK | `cargo tree -p idiomatic-sh-ryo -e normal --depth 1 --prefix none \| grep -c idiomatic-sh-ryo-sdk` | prints 0 |
+| I3 | Tastemaker passes on the crate (edges-apart, cli, command, allowlist) | `(cd crates/ryo && ../../target/release/tm check)` | exits 0 with no finding under crates/ryo/crates/edges/idiomatic-sh-ryo |
+| I4 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I5 | no profiling feature; two binaries | see I5 below | prints `[false,["ryo","ryo-profile"]]` |
+| I6 | the release `ryo` links no profile or test-only code (G4, G5, G6) | see I6 below | prints 0, and the profile half of the pattern over target/release/ryo-profile prints 1 or more |
+| I7 | the crate appears in every per-crate measure | `benchmark-collector profile crate:ryo_cli --by-crate --observers all --out /tmp/ryo_cli-profile` | exits 0 and writes /tmp/ryo_cli-profile/by-crate.json |
+| I8 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/ryo_cli-profile --crate ryo_cli` | prints nothing |
+| I9 | instructions within +0.2% of build 139 (gate G1) | see I9 below | prints a CRATE ryo_cli line within +0.2% for each and no BREACH line |
+| I10 | allocator calls within +0.5% of build 139 (gate G3) | see I10 below | prints MALLOC lines within +0.5% and no BREACH line |
+
+```bash
+# I5: the package has no profile feature and builds exactly the two binaries.
+cargo metadata --format-version 1 --no-deps --manifest-path crates/ryo/crates/edges/idiomatic-sh-ryo/Cargo.toml \
+  | jq -c '.packages[] | select(.name == "idiomatic-sh-ryo")
+      | [(.features | has("profile")), [.targets[] | select(.kind | index("bin")) | .name]]'
+# I6: count profile and test-only symbols in the release ryo (0), then in ryo-profile (1 or more for the profile half).
+cargo build -p idiomatic-sh-ryo --release --bins && nm --defined-only target/release/ryo \
+  | grep -cE -e 'ryo_profile|idiomatic_sh_ryo_profile|InstrumentsOnAdapter|InstrumentsClockAdapter' \
+    -e 'InstrumentsRunCountersAdapter|RecordingInstruments|Crossings|CountingStore|CountingAllocator'
+# I9: instruction counts by crate on each gate workload, compared with build 139.
+for p in fastapi dagster hono ripgrep; do
+  PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"
+done
+# I10: allocator calls on each gate workload, compared with build 139.
+for p in fastapi dagster hono ripgrep; do
+  python3 $S/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"
+done
+```
 
 ## 6. If the work order is wrong
 

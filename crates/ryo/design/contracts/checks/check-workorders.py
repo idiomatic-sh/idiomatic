@@ -22,10 +22,12 @@ needs what a stub worktree lacks (`tm check`, `cargo tree`, `cargo bench`, `nm`,
 window or landing-gate script)."""
 import glob, os, re, sys
 
-ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-COMMANDS = {"cargo", "git", "tm", "bash", "sh", "python3", "python", "tail", "head", "grep", "rg", "find", "ls", "nm",
-            "strace", "diff", "cmp", "test", "for", "while", "if", "!", "env", "wc", "jq", "awk", "sed", "uv", "npm",
-            "hyperfine", "asymptote", "ryo", "benchmark-collector", "cd", "make", "cat", "sort", "comm", "xargs"}
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import done_when
+from done_when import is_command
+
+ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
+ROOT = ARGS[0] if ARGS else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OPEN = [
     (re.compile(r"blocked on owner", re.I), "BLOCKED ON OWNER"),
     (re.compile(r"builder decides", re.I), "\"builder decides\""),
@@ -35,21 +37,8 @@ OPEN = [
 ]
 EITHER = re.compile(r"\beither\b(?!\s+way)[^.;]*?\bor\b", re.I)
 ITEM = re.compile(r"^\s*(\d+)\.\s+([A-Z]{2,}(?:[ /][A-Z]{2,})*)\b")
-SETTING = re.compile(r"^[A-Z_][A-Z0-9_]*=\S*$")
 HALF = re.compile(r"^(BUILDER|INTEGRATOR) \(")
 STUBLESS = re.compile(r"\btm check\b|cargo (tree|bench)\b|\bnm --|benchmark-collector|price-|images\.sh|window-|landing-gate")
-
-
-def is_command(text):
-    words = text.split()
-    while words and SETTING.match(words[0]):
-        words = words[1:]
-    if not words:
-        return False
-    w = words[0]
-    if w in COMMANDS or w.startswith("(cd") or w.startswith("./") or w.startswith("$"):
-        return True
-    return "/" in w and re.search(r"\.(sh|py)$", w) is not None
 
 
 def close_done(rel, start, halves, out):
@@ -63,10 +52,13 @@ def close_done(rel, start, halves, out):
         out.append(f"{rel}:{start}: the BUILDER half has no command")
 
 
-def check(path, rel, out):
+def check(text, rel, out):
+    table = done_when.parse(text)
+    if table is not None:  # the table form (templates/brief.md section 5)
+        for n, what in done_when.problems(table, STUBLESS):
+            out.append(f"{rel}:{n}: {what}")
     section, done_indent, half, halves, start = "", None, None, {}, None
-    with open(path) as fh:
-        lines = fh.read().split("\n")
+    lines = text.split("\n")
     for n, line in enumerate(lines, 1):
         m = ITEM.match(line)
         if m:
@@ -75,7 +67,9 @@ def check(path, rel, out):
                 start = None
             section = m.group(2).strip()
             done_indent, half, halves = None, None, {}
-            if section == "DONE WHEN":
+            if section == "DONE WHEN" and table is not None:
+                section = "DONE WHEN TABLE"  # read by done_when above; only the open-choice scan runs on it
+            elif section == "DONE WHEN":
                 start = n
                 rest = line.split("DONE WHEN", 1)[1].strip()
                 rest = re.sub(r"^\([^()]*\)\s*:?$", "", rest).lstrip(":").strip()  # "(C = <dir>):" names a path
@@ -108,7 +102,59 @@ def check(path, rel, out):
     close_done(rel, start, halves, out)
 
 
+def plant():
+    """A known-good brief of each form prints nothing; one fault of each class, planted in memory, prints a line."""
+    with open(os.path.join(ROOT, "templates", "brief.md")) as fh:
+        new = done_when.sample_brief(fh.read())
+    with open(os.path.join(ROOT, "domain", "table", "brief.md")) as fh:
+        old = fh.read()
+    b2 = "# B2: list the built crate's public items and compare them with api.txt.\n"
+    b3 = "`cargo test -p pkg --no-fail-fast`"
+    faults = {
+        "table form: no Integrator table": new.replace("### Integrator checks", "### Integrator steps"),
+        "table form: no Builder table": new.replace("### Builder checks", "### Builder steps"),
+        "table form: a Builder table with no row": "\n".join(
+            l for l in new.split("\n") if not l.startswith(("| B1 ", "| B2 ", "| B3 "))),
+        "table form: a row without an ID": new.replace("| B1 |", "|  |", 1),
+        "table form: a row with an empty Proves": new.replace("| B3 | every test that touches no stub passes |", "| B3 |  |"),
+        "table form: a row with an empty Passes when": new.replace("| none fail outside a stub |", "|  |"),
+        "table form: `see B2 below` with no block": new.replace(b2, "# B9: another block.\n"),
+        "table form: a block whose first line is not a command": new.replace(
+            b2 + "cargo public-api", b2 + "at the gate: cargo public-api"),
+        "table form: a Command cell that is prose": new.replace(b3, "run the tests"),
+        "table form: a backticked command that is not a command": new.replace(b3, "`the tests -p pkg`"),
+        "table form: a builder check a stub worktree cannot run": new.replace(b3, "`cargo bench -p pkg`"),
+        "table form: an Integrator ID in the Builder table": new.replace("| B3 |", "| I9 |"),
+        "table form: an ID twice": new.replace("| B3 |", "| B1 |"),
+        "table form: an open choice in a row": new.replace("| none fail outside a stub |", "| choose a pass |"),
+        "old form: no INTEGRATOR half": old.replace("INTEGRATOR (", "AFTERWARDS ("),
+        "old form: a DONE WHEN line that is not a command": old.replace(
+            "      RUSTFLAGS=-Dwarnings", "      at the gate: RUSTFLAGS=-Dwarnings", 1),
+    }
+    missed = []
+    for what, text in (("table form (templates/brief.md filled)", new), ("old form (domain/table/brief.md)", old)):
+        out = []
+        check(text, "plant/good", out)
+        print(f"plant: known-good {what}: {'clean' if not out else 'PRINTED'}")
+        for line in out:
+            print(f"    {line}")
+            missed.append(f"known-good {what} printed: {line}")
+    for what, text in faults.items():
+        out = []
+        check(text, "plant/bad", out)
+        print(f"plant: {what}: {'CAUGHT' if out else 'MISSED'}")
+        for line in out:
+            print(f"    {line}")
+        if not out:
+            missed.append(what)
+    for m in missed:
+        print(f"plant not caught: {m}")
+    return 1 if missed else 0
+
+
 def main():
+    if "--plant" in sys.argv:
+        return plant()
     out = []
     briefs = sorted(glob.glob(os.path.join(ROOT, "*", "*", "brief.md")) + glob.glob(os.path.join(ROOT, "*", "brief.md")))
     for path in briefs:
@@ -116,9 +162,10 @@ def main():
         if rel.startswith(("briefs/", "di-prototype/", "templates/")):  # templates/brief.md is the blank form
             continue
         with open(path) as fh:
-            if fh.readline().startswith("DROPPED"):  # not built (inbound/describe: "crate? delete both.")
-                continue
-        check(path, rel, out)
+            text = fh.read()
+        if text.startswith("DROPPED"):  # not built (inbound/describe: "crate? delete both.")
+            continue
+        check(text, rel, out)
     for line in out:
         print(line)
     return 1 if out else 0

@@ -491,7 +491,7 @@ flowchart LR
 | check | result |
 |---|---|
 | composition | pass |
-| cycle | 2 failures |
+| cycle | pass |
 | unimplemented | pass |
 | unreached | pass |
 | no producer | pass |
@@ -720,5 +720,4 @@ lint's
 
 | Item | Owner | Why it is open |
 |---|---|---|
-| cycle: InstrumentsFake (profile) implements Instruments (measure), which profile does not import | contracts | a failing check |
-| cycle: InstrumentsPort (profile) extends Instruments (measure), which profile does not import | contracts | a failing check |
+| None. | | |

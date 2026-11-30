@@ -363,6 +363,11 @@ layout word.
 No bare primitive, `Option` or `Arc` is left in a public line.
 
 - `FrozenDictionary::same -> BodyMatch { Shared, Separate }` in place of `bool` (`no-bare-bool`, V9).
+- Rules that hold the crate (`domain-symbols`, spec `idiomatic.arch/domain@0.1.0`): `concept@0.2.0` (each concept a
+  directory with `interface.rs` and `service.rs`, values at `<value>/value.rs`), `kind-suffix` 0.2.0, `interface-shape`
+  0.2.0, `service-shape` 0.2.0, `domain-dependencies` (no Ryo crate), `no-hex-folders`, `root-declares`, `io-at-boundary`,
+  `orphan-rust-files`, `no-default-trait-methods`, `no-runtime-fixtures`, `hollow-artifacts`; the workspace rule
+  `static-domain-interfaces`; `crate-symbols`. Callers write `ryo_symbols::Lookup` and `ryo_symbols::Intern`.
 - Rows V22, V28, V39, V40, V53, V54, V83 of tm-violations.md: resolved by the domain pattern (domain-interfaces.md
   section 9): `Lookup` and `Intern` are concept interfaces (no `*UseCase`, several methods allowed), the values implement
   them in their concepts' `service.rs`, and the values keep their methods in `value.rs`.
@@ -553,7 +558,8 @@ Swappable parts: the dictionary's layout (a per-file arena, a frozen base with a
   quoted in a code block or were checked by hand one at a time (`relations/.../types.rs:119`, `facts/types.rs:179`,
   `sdk/api.txt:132,411`, `tastemaker.toml:124,134`, `cold_text.rs:68`, `check_session.rs:845`, `reader.rs:34`).
   `api.txt` carries no quotes; its lines rest on the quotes here.
-- How the tip runs file workers was traced: per-file work is spread over one `Run` per worker: each shard makes its own
+- One `Run` per check session (`pub run: Run` in `World`, `X/check_session.rs:845`). How the tip runs file workers was
+  traced: per-file work is spread over one `Run` per worker: each shard makes its own
   `World` (seeded by `declare_words`) and `ReaderState` and runs `visit` over its files
   (`@2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:137-165`), and `visit` binds every program it
   needs (`@2a207464c:crates/ryo/crates/executor/src/check_session.rs:951-991`), so every worker prepares every program

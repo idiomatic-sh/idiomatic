@@ -93,8 +93,7 @@ pub trait CrossFileUseCase: Send + Sync {
     /// each carried table after its last reader and locates the rows. Takes the run (programs and requests) and
     /// the hand-overs; returns one answer per (request, rule) and each request's unread files, or
     /// `CrossFileError::WorkersFailed` when a job's worker fails. Called once per call, after the last file.
-    fn cross_file<P: ryo_execute::ProjectTables + ?Sized>(&self, run: CrossFileRun<'_, P>,
-        handed: Handovers<Self::Store>) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>;
+    fn cross_file<P: ryo_execute::ProjectTables + ?Sized>(&self, run: CrossFileRun<'_, P>, handed: Handovers<Self::Store>) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>;
 }
 ```
 
@@ -135,8 +134,7 @@ pub trait CrossFileEnv: Send + Sync {
 impl<E: CrossFileEnv> CrossFileUseCaseImpl<E> {
     /// Builds the cross-file use case from the language port (crossed once per project) and the environment's
     /// collaborators. Called once by the edge that composes lint.
-    pub fn new(language: Arc<dyn ryo_language::LanguagePort>, stores: E::Stores, locate: E::Locate,
-        spread: E::Spread, budget: E::Budget, kit: E::Instruments) -> Self;
+    pub fn new(language: Arc<dyn ryo_language::LanguagePort>, stores: E::Stores, locate: E::Locate, spread: E::Spread, budget: E::Budget, kit: E::Instruments) -> Self;
 }
 impl<F: ryo_table::StoreFactory + Send, I: Instruments> ProjectPopulationUseCaseImpl<F, I> {
     /// Builds the project read from the language port, the store factory it reads into and the kit (form A).

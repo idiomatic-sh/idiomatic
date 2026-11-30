@@ -226,11 +226,8 @@ Self::Memory => Box::new(memory(files.to_vec(), GivenProjectInventory::default()
 ```
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
-A7: today api.txt has **52 public lines** (47 USE CASES, 0 PORTS, 5 FACTORIES), the path globs gone to lint (5df); the counts below are the record before `api.txt` beside this sheet: **44 public items** (2 traits, 8 methods, 22 types, 5 impls, 3 factories, 4 fixtures;
-19 enum variants on their own lines), against 38 on main and 35 + about 14 on the tip. Of its 63 lines: 24 `[main]`,
-24 ``, 11 ``, 4 `[perf]` (42 items and 57 lines before the owner's no-Option pass, section 5f, which added
-`StampedEntry` and `FileOrigin`; 52 lines and 36 items before the adversarial review: it added `CorpusAdapter` and its impl,
-three `impl` lines of `Glob` and `GlobSchemaError`, and `PathGlobsFake`, and withdrew `CorpusInput::Missing`).
+`api.txt` beside this sheet has **66 public lines** (13 USE CASES: `CorpusPoint`; 47 PORTS: `CorpusPort` and the values
+it reaches; 6 FACTORIES), against 38 public items on main and 35 + about 14 on the tip. The path globs are lint's (5df).
 
 ### 5a. The claim it starts from, checked
 Appendix A 3.14 drafts `CorpusPort { inventory, read -> FileVersion, stat, observe_entry }`,
@@ -241,7 +238,8 @@ Appendix A 3.14 drafts `CorpusPort { inventory, read -> FileVersion, stat, obser
   hash (`check_session.rs:783`, `:799`). Decision 3.
 - `GlobsUseCase { compile, parse }` is not enough for its one real caller: the tip's selection is `CallCache::files` over a
   sorted listing, and its speed is the listing search, not the compile. `select` is added; the trait is named
-  `PathGlobsUseCase` so it is not read as the text globs operators owns (`Function::GlobAny`). Decision 2.
+  `PathGlobsUseCase` so it is not read as the text globs operators owns (`Function::GlobAny`). Decision 2; it is lint's
+  `PathGlobsPort` now (5df).
 - Appendix A puts the executor's `versions` and the store's stamps behind the port. Checked: the disk part goes behind it;
   the slot grouping inside `versions` (`aliases`, `FilePrograms::admit`, the `environment.id` in the key) is execute's,
   because it is about which answers a version serves, not about files.
@@ -256,10 +254,10 @@ pub trait CorpusPort: Send + Sync {                                        @main
     fn observed(&self, into: &mut Vec<EntryObservation>);                  // tip's Environment::observed
 }
 ```
-- `read` returns `FileVersion { bytes: Arc<[u8]>, stamp: Stamp }` (`@new`). Main filled a caller buffer
+- `read` returns `FileVersion { bytes: FileBytes, stamp: Stamp }`, the bytes shared behind `FileBytes`'s private `Arc<[u8]>`. Main filled a caller buffer
   (`interface.rs:25`), which forces a copy into an owned buffer whenever bytes outlive the visit; the tip's whole run holds
   `Arc<[u8]>` (`check_session.rs:744`, `:789`) and keeps it past the visit for a pending closed reader. Given files are
-  `CorpusFile { bytes: Arc<[u8]> }` and are handed out by `Arc::clone`, as `Source::provided` is today. The stamp is
+  `CorpusFile { bytes: FileBytes }` and are handed out by `FileBytes` clones of one buffer, as `Source::provided` is today. The stamp is
   the read's one `fstat` on the open file (which `std::fs::read` already makes on the tip), so the store can keep it
   without a second stat; for a listed file it is the only stamp there is.
 - `inventory` takes the listing (main fixed it in the factory). A walked entry carries the walk's `Stamp` (identity,
@@ -268,7 +266,7 @@ pub trait CorpusPort: Send + Sync {                                        @main
   a listed file before reading it (the SDK passes a listed corpus through untouched, `walk.rs:28`; a lone file is read with
   no stat, `check_session.rs:744`; the shard-weight stat only runs with more than one worker, `worker.rs:81`, `:117`), and
   main's `fn listed(` (one parallel stat per named file) would add one stat per listed file per request on the one-worker
-  Tastemaker cell, undoing row 51. Absence comes from the read: `CorpusError::Missing { path, reason }` (`@new`), told
+  Tastemaker cell, undoing row 51. Absence comes from the read: `CorpusError::Missing { path, reason }`, told
   apart from `Unreadable`, where main folded "not found" into `Unreadable`; `reason` is the host's text, which the tip keeps
   (`ReadFailed { reason, missing }`) and prints in a refusal (`batch.rs:740`). So: `is_absent` (`:209`),
   `closed_workers.rs:33`, the executable stat (`host_columns.rs:15`, now `FileVersion.stamp.executable`) and the refusal's
@@ -282,7 +280,7 @@ pub trait CorpusPort: Send + Sync {                                        @main
   and the disk memo is one `Mutex` per environment (`project.rs:591`), cleared once per call (`entry.rs:375`). With the
   listing an argument, the corpus value is that root id: lint makes one per distinct (root, given files) per call and asks
   each request's `inventory(listing)` of it; its memo lives one call, which replaces the epoch counter. Made per request,
-  as lint's factory first said, the memo would be per request and a file version shared by several requests (row 50) would
+  the memo would be per request and a file version shared by several requests (row 50) would
   have no single observing authority (decision 6).
 - `observe_entry` takes a `SourcePath<'_>` and returns the `ObservedEntryState`: the language's
   `FileProject::entry(&self, &Path) -> ObservedEntryState` calls it per lookup, and main's `&FilePath -> EntryObservation`
@@ -294,63 +292,34 @@ pub trait CorpusPort: Send + Sync {                                        @main
   `Given` authority is the memory adapter (`GivenProjectInventory`'s completeness claim decides `Missing` against
   `Unknown`; its default, `Partial`, answers as the tip's `Authority::Given`), `Disk` is the ignore adapter. `Scoped {
   roots }` is not the corpus's: the roots are a language request's search scope (`ryo_language::ProjectSearchScope`).
-- `factory::ignore` and `factory::memory` return one opaque `CorpusAdapter` (either adapter inside), because lint holds one
-  corpus type `Co` (lint api.txt:39) and a `Given` request needs the memory adapter while a disk request needs the ignore
-  adapter; two `impl CorpusPort` types cannot come out of one closure (main hid this behind `Arc<dyn CorpusPort>`,
-  sdk `composition.rs:141`). One match per call, per file at most.
+- `factory::ignore` and `factory::memory` return `impl CorpusPort` over the private `CorpusIgnoreAdapter` and
+  `CorpusMemoryAdapter`; lint holds the port as `Box<dyn CorpusPort>` (form C: one call per root and per file), so a given
+  request and a disk request share one holder type (main hid this behind `Arc<dyn CorpusPort>`, sdk `composition.rs:141`).
 - The `impl FileProject for Environment` cannot move here: `FileProject` is outbound/language's trait and language must not
   depend on corpus. The bridge, about 20 lines over `CorpusPort::observe_entry` and the request's supplied paths, goes to
   application/execute, which imports both. The project sheet's decision 4 says "Environment and Authority to
   outbound/corpus"; this sheet takes their disk part and their memo, and hands the bridge to execute (decision 1).
-  no Option (reconcile, for project's `ProjectInputs.observe` and execute's `ScanFile.observe`, both now
+  No Option, for project's `ProjectInputs.observe` and execute's `ScanFile.observe`, both now
   always given): every request has a corpus value (lint makes one per root and given files, with `disk_corpus` or
   `given_corpus`), so the bridge over it is the request's `FileProject` in every case. The tip's fallback when no
   `Environment` was built, the bare `Authority` (`project.rs:54-57`), is that same value: `Given` the memory adapter,
   `Disk` the ignore adapter; no second, memo-less `FileProject` is offered, and none is `Option`.
 
 ### 5c. Path globs
+The path globs are lint's (5df): inbound/lint's sheet holds `PathGlobsPort` (`compile`, `parse`, `select`), `Glob`,
+`GlobSchema` and `PathGlobsError`. Quoted for them, one per line:
 ```
-pub trait PathGlobsUseCase: Send + Sync {                                  // changed: MatchingPort + 3 matching methods
-    fn compile(&self, globs: &[Glob]) -> Result<PathGlobs, GlobSchemaError>;
-    fn parse(&self, glob: &Glob) -> Result<(), GlobSchemaError>;
-    fn select(&self, listing: &[FilePath], all_of: &[&PathGlobs], none_of: &PathGlobs, into: &mut Vec<ListedNumber>);
-}
+pub struct GlobSchemaError {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/schemas.rs:22
+impl TryFrom<&str> for Glob {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/schemas.rs:40
+pub struct Glob(pub(super) Box<str>);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:37
 ```
-- `PathGlobs` is opaque and concrete: the tip's `PathFilter { Literals, Patterns { set, prefixes } }` (`call_cache.rs:13`).
-  Main's `GlobsMatcher { matches: Arc<dyn Matching> }` (`types.rs:121`, `:123`) made every path a `dyn` call; it goes.
-- `select` is `CallCache::files` (`call_cache.rs:161`) without its memo: `listing` is sorted and unique (the caller
-  interns it, as `CallCache::inventory` does), `all_of` are the request's and the rule's include sets, `none_of` the rule's
-  exclude set; it writes the places of the chosen files as `ListedNumber(u32)` (`@new`), so no path is copied. Literal sets
-  probe the listing by binary search (`call_cache.rs:185`); prefixed patterns search ranges of it when that costs fewer
-  comparisons than a scan (`call_cache.rs:55`); otherwise it scans. The memo of selections (`selections`, keyed by the four
-  interned ids) stays with the caller, inbound/lint, which owns the call cache. An empty `all_of` set admits every
-  path and an empty `none_of` set none, as the tip's `matches(path, empty_matches)` (`call_cache.rs:77`).
-- `Glob` keeps the tip's `AsRef<str>` and `Display` (`types.rs:39`, `:45`) and `GlobSchemaError` its message
-  (`schemas.rs:21`): the compile, lint's keys and Tastemaker's messages read them.
-- `GlobSchemaError { glob, reason }` is main's `MatchingError::BadGlob`; `InvalidRegex` cannot come from a path glob.
-  **Revised after review.md (B1).** The SDK re-exports `ryo::linter::GlobSchemaError` from this crate (sdk api.txt:87)
-  and no listing defined it. It is the tip SDK's public error of `Glob::try_from`:
-  ```
-  pub struct GlobSchemaError {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/schemas.rs:22
-  impl TryFrom<&str> for Glob {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/schemas.rs:40
-  pub struct Glob(pub(super) Box<str>);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:37
-  ```
-  Its `{ glob, reason }` is the first draft's `GlobError`, both being `MatchingError::BadGlob`, so they are one type:
-  `GlobSchemaError` (the name users already have) is the error of `Glob::try_from` and of `PathGlobsUseCase::{compile,
-  parse}`, with `Box<str>` fields. `Glob` takes the SDK's shape, its field private, so the only way to make one is
-  `TryFrom<&str>`, which refuses a bad glob where it is made (the sdk sheet's decision 5 and its two carried refusal
-  tests). `ExecutablePermission`, which review B1 also lists under corpus, was already defined here (`[main]`); the SDK
-  names it through lint (section 11).
-- `globset` becomes this crate's dependency and leaves the SDK; `ryo_matching` loses its three path methods (the operators
-  sheet takes the other eight). One implementation remains.
 
 ### 5d. How it is built
-`factory::ignore(root, beside, skipped)` is main's (`factory.rs:9`) without the listing; `factory::memory(files,
-inventory)` is main's, restored (`factory.rs:20`), with its files indexed by path (main scanned the list on every `read` and
-`stat`); both return `CorpusAdapter`, and a given file's stamp is made once, when the value is made (main hashed the bytes on
-every `inventory` and `stat`). `factory::globset()` is execution's, moved, returning `impl PathGlobsUseCase`. Callers are
-generic over `C: CorpusPort` and `P: PathGlobsUseCase`, never `dyn`. Only an edge calls a factory; the SDK and the command
-line hand inbound/lint a closure that makes the corpus.
+`factory::ignore(root, beside, skipped, I)` is main's (`factory.rs:9`) without the listing; `factory::memory(files,
+inventory, I)` is main's, restored (`factory.rs:20`), with its files indexed by path (main scanned the list on every `read`
+and `stat`); both return `impl CorpusPort`, and a given file's stamp is made once, when the value is made (main hashed the
+bytes on every `inventory` and `stat`). Callers hold `Box<dyn CorpusPort>`. Only an edge calls a factory; the SDK and the
+command line hand inbound/lint a closure that makes the corpus.
 
 ### 5f. No Option (owner)
 Owner: "every time that you find an optional tease it apart fo more specific methods. optional should not be a configuration ocnern like that" / "optional is moronic". The draft had two `Option`s in its public lines; each is now a type that names its cases.
@@ -379,14 +348,14 @@ pub fn older_than(self, second: i64) -> bool {  @2a207464c:crates/ryo/crates/exe
 ### 5e. What stops being public, and the counts
 | Side | Public items in the concept | Stop being public / leave |
 |---|---|---|
-| main `f4ae3bd802` | 38 (11 + 6 + 21) | 19 named in api.txt's `# NO LONGER PUBLIC` (`FileBytes`, `GlobsMatcher`, `Matching`, `MatchCandidate`, `Hits`, `PlatformPath`, `NativeSeparator`, `with_separator`, `input_path`, `separator`, `FileNumber`, `SourceView`, `MatchingPort`, `answer`, the 3 matching methods with their 3 types, `Scenario`, `CASES`); `MatchingFake` is restored as `PathGlobsFake` |
+| main `f4ae3bd802` | 38 (11 + 6 + 21) | 19 named in api.txt's `# NO LONGER PUBLIC` (`FileBytes`, `GlobsMatcher`, `Matching`, `MatchCandidate`, `Hits`, `PlatformPath`, `NativeSeparator`, `with_separator`, `input_path`, `separator`, `FileNumber`, `SourceView`, `MatchingPort`, `answer`, the 3 matching methods with their 3 types, `Scenario`, `CASES`); `MatchingFake` is restored in lint as `PathGlobsFake` |
 | tip `2a207464c` | 35 + about 14 in the executor | the executor's 14 (`versions`, `Version`, `ReadFailed`, `Source::is_absent`, three `SEEN_*`, `Authority` with `disk`/`with_roots`/`observe`, `Environment` with `new`/`observed`/`physical`, the store's `Stamp`, `host_columns::executable`) leave the executor; the SDK's `PathFilter` was never public |
-| drafted | 44 (42 before the no-Option pass, 36 before the adversarial review) | |
+| drafted | 66 public lines (api.txt) | |
 
 `FileNumber` is named by nothing outside `values` at the tip (word grep); `SourceView` serves findings' line starts (core's
 `finish`, lint's `coordinates`), not files; both leave this concept.
 
-Quoted for the adversarial review's changes in this section, one per line:
+Quoted in this section, one per line:
 ```
 if !matches!(request.corpus, Corpus::Walked) {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/walk.rs:28
 if count <= 1  @2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:81
@@ -409,58 +378,45 @@ for group in by_path.values() {  @2a207464c:crates/ryo/crates/executor/src/check
 Every line obeys the rules of tm-rules.md that reach this crate (`crate-corpus`, `nu-hex-corpus`, `idiomatic-rust`; tm-entries.md):
 rows V13, V26, V41, V63, V64, V67 (corpus' part) and V75 FIXED.
 
-- **Path globs are a port** (V26, V41, V64): `PathGlobsPort` (`compile`, `parse`, `select`, unchanged) with one adapter,
-  `PathGlobsGlobsetAdapter` in `src/outbound/path_globs/adapters/globset/adapter.rs`, built by `ryo_corpus::outbound::path_globs::factory::globset()`; its contract
-  sits beside the port (`ryo_corpus::outbound::path_globs::fixtures::contract::check`, was `ryo_corpus::fixtures::globs::check`). A port may offer several calls;
-  lint holds it as `Arc<dyn PathGlobsPort>`.
 - **Two corpus adapters** (V63): `CorpusIgnoreAdapter` and `CorpusMemoryAdapter`, pub(crate); `ryo_corpus::outbound::corpus::factory::ignore(..)` and
-  `ryo_corpus::outbound::corpus::factory::memory(..)` return `impl CorpusPort`; the public `CorpusAdapter` goes. No flat factory (`factory-calls`, V67).
-- **`PathGlobsError`** in the port's `errors.rs` (one enum, `PathGlobsError::Refused { glob: GlobSchema, reason: GlobRefusal }`), since a
-  `<Name>SchemaError` name is written only in a `schemas.rs` (`schema-confined`) and the port's calls return it.
-- **`TryFrom<GlobSchema> for Glob`** in `src/outbound/path_globs/schemas.rs` (`validation-at-edges`, V75); `AsRef<str>` goes.
+  `ryo_corpus::outbound::corpus::factory::memory(..)` return `impl CorpusPort`; no public adapter type. No flat factory (`factory-calls`, V67).
 - **No bare text, integer or `Arc`** (V13; errors too, owner): `CorpusError` names the `FilePath` and an `InputReadFailure`;
   `FileIdentity { device: DeviceNumber, inode: InodeNumber }`; `CorpusFile.bytes` and `FileVersion.bytes` are `FileBytes`, which keeps the
   tip's sharing behind a private field (perf row 50) and lends `bytes() -> ByteSlice`.
 
-**Files (; full paths, so the stub layout places each type where named, and the `TryFrom` in `schemas.rs` by its listing's `[FILE ..]` tag; stubs-specs.tsv).**
-D2, D4, A2: this list now matches moves.tsv; it named `outbound/corpus/interface.rs` (`CorpusPort`), "the two ports" in lib.rs, `ListedNumber` (lint's) and the contract under `outbound/corpus/fixtures/`
-- `src/lib.rs`: `pub mod outbound; #[cfg(test)] mod cases;` and the flat re-exports of the types, the errors and `FileBytes`; `src/cases.rs` (the case harness). no `inbound` module: the use case's files (`src/inbound.rs`, `src/inbound/use_cases.rs`, `src/inbound/use_cases/corpus.rs`, `.../corpus/interface.rs`, `.../corpus/fixtures.rs`, `.../corpus/fixtures/contract.rs`) become the port's, below
-- `src/outbound.rs`, `src/outbound/corpus.rs` (`pub mod interface; pub mod types; pub mod errors; pub mod factory; pub mod adapters; #[cfg(any(test, feature = "fixtures"))] pub mod fixtures;`) + `interface`: the port `CorpusPort` sits here, as on main (f4ae3bd802:crates/ryo/crates/core/src/outbound/corpus/interface.rs:10), `src/outbound/corpus/interface.rs` (`CorpusPort`), `src/outbound/corpus/fixtures.rs` (`pub mod contract; pub mod fake;`), `src/outbound/corpus/fixtures/contract.rs` (`check`: the cases every implementer of the port runs), `src/outbound/corpus/types.rs` (`CorpusEntry`, `CorpusFile`, `CorpusInput`, `CorpusInventory`,
+**Files (full paths, so the stub layout places each type where named; stubs-specs.tsv).**
+- `src/lib.rs`: `pub mod outbound; #[cfg(test)] mod cases;` and the flat re-exports of the types, the errors and `FileBytes`; `src/cases.rs` (the case harness). No `inbound` module.
+- `src/outbound.rs`, `src/outbound/corpus.rs` (`pub mod interface; pub mod types; pub mod errors; pub mod factory; pub mod adapters; #[cfg(any(test, feature = "fixtures"))] pub mod fixtures;`) + `interface`: `src/outbound/corpus/interface.rs` (`CorpusPort`), `src/outbound/corpus/fixtures.rs` (`pub mod contract; pub mod fake;`), `src/outbound/corpus/fixtures/contract.rs` (`check`: the cases every implementer of the port runs), `src/outbound/corpus/types.rs` (`CorpusEntry`, `CorpusFile`, `CorpusInput`, `CorpusInventory`,
   `CorpusListing`, `ExecutablePermission`, `FileIdentity`, `DeviceNumber`, `InodeNumber`, `FileOrigin`, `FileSize`, `FileVersion`, `InputReadFailure`,
-  `Nanoseconds`, `PathStat`, `SkippedDirectories`, `Stamp`, `StampedEntry`, and `CorpusPoint` D2: 's point type), behaviour value `corpus/types/file_bytes.rs` +
+  `Nanoseconds`, `PathStat`, `SkippedDirectories`, `Stamp`, `StampedEntry`, and `CorpusPoint`, the crate's point type), behaviour value `corpus/types/file_bytes.rs` +
   `file_bytes/value.rs` + `file_bytes/value_test.rs` (`FileBytes`), `corpus/errors.rs` (`CorpusError`), `corpus/factory.rs` (`ignore`, `memory`),
   `corpus/adapters.rs`, `corpus/adapters/{ignore,memory}.rs`, `corpus/adapters/{ignore,memory}/adapter.rs` + `adapter_test.rs` + `constants.rs`,
   `corpus/adapters/ignore/types.rs` (`BytesRead`, `Stability`, the private `PlatformPath`, and two trait impls that keep adapter.rs under the
   400-line `file-length` budget: `impl From<&std::fs::Metadata> for Stamp` and `impl From<PlatformPath<'_>> for FilePath`),
   `corpus/adapters/ignore/fixtures.rs` + `fixtures/**` (test repositories), `corpus/fixtures.rs` (`pub mod fake;`), `corpus/fixtures/fake.rs` (`CorpusFake`) + `fake_test.rs`.
-- `benches/performance.rs`, `benches/performance/corpus/bench.rs`; `tests/points.rs` (`corpus_enters_every_point`, `a_listed_inventory_enters_no_walk_point`), `tests/allocation.rs` (`inventory_and_read_allocations_per_file_do_not_grow_with_n`) D2: the test files tests.tsv names
-- this bullet is lint's now (its sheet's Files paragraph, section 5df); kept as the record `path_globs.rs`, `path_globs/interface.rs` (the port), `path_globs/types.rs` (the glob types),
-  `path_globs/errors.rs`, `path_globs/schemas.rs` + `schemas_test.rs` (the conversion), `path_globs/factory.rs`
-  (globset), `path_globs/adapters.rs`, `path_globs/adapters/globset/adapter.rs` + `adapter_test.rs`, `path_globs/fixtures/fake.rs` (the fake),
-  `path_globs/fixtures/contract.rs` (the cases).
+- `benches/performance.rs`, `benches/performance/corpus/bench.rs`; `tests/points.rs` (`corpus_enters_every_point`, `a_listed_inventory_enters_no_walk_point`), `tests/allocation.rs` (`inventory_and_read_allocations_per_file_do_not_grow_with_n`)
 
-**Surface.** A1, A7: today 52 public lines (47 USE CASES, 0 PORTS, 5 FACTORIES): took the path globs to lint, and the review moved `check` beside the use case and `ExecutablePermission`, `FileBytes` to USE CASES; the paragraph below is the record Owner: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 71 before, 71 after (53 USE CASES, 2 PORTS, 16 FACTORIES). 0 lines are listed private, each with its reason. Moved: `CorpusPort` and `PathGlobsPort` leave this crate for their one user. Lint declares `ryo_lint::CorpusPort` and `ryo_lint::PathGlobsPort` (same calls), each with an adapter over this crate. This crate offers them as its use cases: `ryo_corpus::inbound::use_cases::corpus::interface::CorpusUseCase` and `..::path_globs::interface::PathGlobsUseCase`. The factories (`ignore`, `memory`, `globset`) answer them. The contract cases (`fixtures::contract::check`) take them, and the fakes stay behind `fixtures`. `FileBytes::bytes` stays: lint reads the bytes a read answers. Nothing goes private.
+**Surface.** api.txt has three sections: 66 public lines (13 USE CASES: `CorpusPoint`; 47 PORTS: `CorpusPort`, its contract
+and the values it reaches; 6 FACTORIES). The adapters are private and the factories return `impl CorpusPort`; the fake
+stays behind `fixtures`. `FileBytes::bytes` stays public: lint reads the bytes a read answers.
 
 ### 5T2. Tastemaker on the stubs
 
-- `TryFrom<GlobSchema> for Glob` sits in `path_globs/schemas.rs` (`validation-at-edges`), placed by its listing line's `[FILE ..]` tag;
-  its input is renamed `GlobSchema` (was `GlobText`) for `schema-name` (a schemas.rs converts from a `<Name>Schema` or `&str`). The
-  Files paragraph names full paths, so the stub layout places each type in the file named. Open, a rule's not this sheet's:
-  `plugin-schemas` reads a port by its `interface.rs`, and `path_globs/` here answers lint's `PathGlobsPort`.
-  settled: the path globs move whole to lint, where `schemas.rs` stands at the port's `interface.rs` and lint's entry lists `path_globs` in `plugins` (section 5df)
+The Files paragraph names full paths, so the stub layout places each type in the file named. Nothing of the path globs is
+here (5df).
 
 ### 5df. Data flow
 
-Owner: "we need to prove the data flow before we commit." `checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) found what this section changes; each api.txt line is tagged `..`. Build 139's mechanisms are moved, not redesigned.
+Owner: "we need to prove the data flow before we commit." `checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) found what this section changes. Build 139's mechanisms are moved, not redesigned.
 
 - **The path globs leave for lint** (dataflow.md D19; the Tastemaker finding `plugin-schemas`: `src/outbound/path_globs/schemas.rs`
-  stood at no port of this crate once moved `PathGlobsPort` to lint). The schema alone cannot move:
+  stood at no port of this crate once `PathGlobsPort` moved to lint). The schema alone cannot move:
   `TryFrom<GlobSchema> for Glob` sits with `Glob`, whose field is private, and `Glob` with the calls that compile it,
   which this crate cannot keep without naming lint (a cycle). So `PathGlobsUseCase` (and its `Box<P>` forwarding),
   `Glob`, `GlobSchema`, `GlobRefusal`, `PathGlobs`, `ListedNumber`, `PathGlobsError`, `factory::globset()`, the globs
   fake and contract go to lint's `src/outbound/path_globs/` (api.txt, NO LONGER PUBLIC, one line each; moves.tsv and
   tests.tsv rows moved to lint's work order; decision 2's one implementation and decision 4's globs fake hold there).
-  `globset` leaves this crate's dependencies. This crate keeps the files: the corpus use case, its two adapters, fake and contract.
+  `globset` leaves this crate's dependencies. This crate keeps the files: the corpus port, its two adapters, fake and contract.
 
 ## 6. Proof it brings
 | Proof | Source | Fate |
@@ -536,14 +492,14 @@ corpus: sdk::Corpus::Listed(request.files.into_iter().map(sdk::RelativePath).col
 
 ## 9. Checks
 IMPORTS: language, measure
-IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)
+The crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/15-corpus.md; PATTERN.md section 9).
 CROSSED: per file
-- **Imports.** D5: and `measure`, the injected kit (the IMPORTS line above) `language` only, for `FilePath`, `RootPath`, `EntryObservation`, `ObservedEntryState` and
+- **Imports.** `measure`, the injected kit, and `language`, for `FilePath`, `RootPath`, `EntryObservation`, `ObservedEntryState` and
   `GivenProjectInventory` (main's corpus already imports them from `ryo_language`). outbound/language's drafted
   `IMPORTS: table, symbols, relations, operators, store` does not name corpus, so there is no cycle. This is an
   outbound -> outbound import: Appendix A section 2 and `checks/check-graph.py` allow it; the plan's section 4 and the common
   brief (8.1) say "outbound and languages import domain" only. Review B10 asks the owner to ratify "same-layer imports
-  allowed when acyclic" or remove the edge; the draft follows the ratification (decision 1).
+  allowed when acyclic"; the owner accepted it (decision 1).
 - **No layout word, no I/O type** in a signature (`std::fs::Metadata`, `std::io::Error` stay inside the adapters; errors are
   text). `std::sync::Arc<[u8]>` in `FileVersion` and `CorpusFile` is a sharing decision the whole run already makes, not a
   table layout.
@@ -551,8 +507,7 @@ CROSSED: per file
   request (Walked or Listed; a listed one makes no syscall). `read`: once per file version, inside the worker that scans it
   (as the tip reads inside `visit`, `check_session.rs:996`). `stat`: per path the store checks on a warm run, and per member
   when one path is seen under several values or files are sharded. `observe_entry`: per project lookup, memoised, no
-  allocation. `select`: once per distinct (listing, include, exclude) per request, memoised by lint. Never per row or per
-  cell. Generic over the adapter type (`CorpusAdapter` matches once per call).
+  allocation. Never per row or per cell. Held as `Box<dyn CorpusPort>`: one `dyn` call per root and per file.
 - **Enforcement.** Cargo: only an edge depends on `ryo_corpus`'s factories; the executor and lint lose `std::fs` reads of
   source files, held by nu-hex's `idiomatic.arch/io-at-boundary` (tm-rules.md:162: no file system outside `**/adapters/**`)
   and the work order's `git grep`.
@@ -621,7 +576,7 @@ corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/co
 
 7. **One use case with five calls, or five use cases?** Example: `CorpusUseCase { inventory, read, stat,
    observe_entry, observed }`; REVIEW-CHECKLIST A2 says one method per use case, and Tastemaker `use-case-methods` admits
-   several only for a use case with its `fixtures/contract.rs` beside it (now so: `src/inbound/use_cases/corpus/fixtures/contract.rs`).
+   several only for a use case with its `fixtures/contract.rs` beside it (here: `src/outbound/corpus/fixtures/contract.rs`, beside the port).
    Why: `observe_entry` and `observed` share one memo, and every call shares the value made once per root per call (decision 6,
    build 139's `Environment`, M35); five use cases would be five values or one value behind five traits. (A) one contract use
    case with its contract beside it (drafted). (B) five one-method use cases built by one factory each over a shared inner value.
@@ -666,14 +621,14 @@ corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/co
   does not take them: `Stamp` is data, and whether a stamp may vouch for a later run is a keeping policy, the cache's. Not
   agreed between the two sheets.
 - **`check-types.py`** (run after the adversarial review): 578 types, none defined twice, no name of this listing
-  defined nowhere (the opaque adapter is `CorpusAdapter`, because `Corpus` is lint's request enum). `check-quotes.py`
+  defined nowhere. `check-quotes.py`
   0 failures, `check-graph.py` 0 failures.
 
 ## Reconciled with the other crates (reconcile.md)
 
-Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change.
+Applied to this crate from the other crates' "Needs other crates" lists; the lines above and the listing (api.txt) carry each.
 
-- tm-entries.md: `crate-corpus` drops "and path globs"; tm-violations.md's corpus row is "present". perf-gains rows 10, 50, 51 name `CorpusUseCase::read` (through `ryo_lint::CorpusPort`) and `Stamp.origin`'s `FileOrigin::Disk { identity }`. execute's tests.tsv carries the counting test of build 139's `versions` grouping (item 3). benchmarks' sheet: `ignore(root, beside, skipped)`, `inventory(listing)`, `FileVersion.bytes: FileBytes`. mechanisms.md M35 aligned (the memo here, the `FileProject` bridge execute's). Section 5t's two module files now list their mod lines as code. DECIDED (owner: "sure whatever those look fine"; was WAITING) 14.8 (the adapters answering this crate's own use case, item 7) and 15.7.
+- tm-entries.md: `crate-corpus` drops "and path globs"; tm-violations.md's corpus row is "present". perf-gains rows 10, 50, 51 name `CorpusPort::read` and `Stamp.origin`'s `FileOrigin::Disk { identity }`. execute's tests.tsv carries the counting test of build 139's `versions` grouping (item 3). benchmarks' sheet: `ignore(root, beside, skipped)`, `inventory(listing)`, `FileVersion.bytes: FileBytes`. mechanisms.md M35 aligned (the memo here, the `FileProject` bridge execute's). Section 5t's two module files list their mod lines as code. Decided: 14.8 and 15.7.
 
 ## The cache's layering fix applied to corpus (pick 5)
 

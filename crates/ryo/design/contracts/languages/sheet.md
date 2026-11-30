@@ -259,7 +259,8 @@ and rust's `capabilities` lists differ. The engine reads the parse copy only for
 (1,456 sites), `ryo::{fills, reads, link}!` -> `ryo_language::{fills, reads, link}!`; the walk writes the tree (`ryo_tree::FileTree`)
 through `ryo_tree::TreeWrite` where it writes `NodeTableBuilder` today (each language's 1 to 2 crate-internal writer traits
 keep their shape, their sink changes); a filler's rows go to `&mut impl Rows<Row>` instead of `&mut dyn Rows<Row>`;
-`FileWords` becomes the run's `Dictionary` layer (the symbols sheet's decision 3).
+`FileWords` becomes the file's own `Dictionary` (a `FrozenDictionary::layer` over the language's base; the symbols
+sheet's decision 3, M13).
 The 47 crate-internal traits stay crate-internal (the ledger's fate: carried).
 
 - **Not generated: 45 hand-written lines change.** Each language implements `Fillers` by hand, through local
@@ -300,8 +301,8 @@ The 47 crate-internal traits stay crate-internal (the ledger's fate: carried).
   ```
 
 - **Fixed names and texts.** `facts::fixed(words, handle)` (python `model/names`) becomes
-  `ryo_language::fixed(fixed, handle)` with the `&FixedIds` the request lends (`WalkRequest.fixed`), which python's
-  `PythonFile` keeps. `facts::text` becomes `Lookup::text`, which answers bytes: typescript's
+  `ConnectionService.fixed(..)` (`use ryo_language::Connection`) over the per-file `Dictionary`, where `fixed` is place + 1
+  in those words; python's `PythonFile` keeps the dictionary. `facts::text` becomes `Lookup::text`, which answers bytes: typescript's
   `Interner::text_of`/`push_name` and python's `name_word` and `keyed_rows` compare and build names as bytes; a `from_utf8`
   per name would be a per-cell cost today's code does not pay:
 
@@ -315,9 +316,9 @@ ryo_language::contract::Fixtures` (the kit moves from the SDK's `languages::cont
 5c); `fixtures::walk() -> impl ryo_language::WalkUseCase` in every language, which replaces the three public `walk()` and the
 `fixtures::contracts::parse() -> impl languages::Parse` of go, rust and python. Python's walk fixtures keep their names; the
 four that take `&NodeTable` take the tree (`ryo_tree::FileTree`).
-A walk now needs the language's fixed ids (`WalkRequest.fixed: &FixedIds`), and a `Dictionary` is made only by
-`FrozenDictionary::layer`: `walk_words` answers `(Dictionary, FixedIds)`, reserving the language's checked fixed names in
-a fresh layer as `base_words` does today; `walked` and `walked_structured` take `&FixedIds`; `walked_rows` asks with
+A `Dictionary` is made only by `FrozenDictionary::layer`: `walk_words` answers `WalkWords { words: Dictionary }`,
+reserving the language's checked fixed names in a fresh layer as `base_words` does today; `walked` and `walked_structured`
+take the per-file `&mut Dictionary`; `walked_rows` asks with
 `Demand::Columns` of every catalog column (there is no `Whole`) into the kit's `contract::Collect` (`Collect::fill(relation)`, its `CountingStore` writer lent as `&mut dyn TableFill`), read back through `Collect::read` (`TableRead::cell`) and decoded into `Seen` (no-cell-copies has no fixture exemption; owner: "No, no exception"). They need three
 re-exports and the tree's `ordinal_of`, `own_end`, `kinds_present` (Needs other sheets):
 
@@ -527,7 +528,7 @@ typescript syntax adapters generic (crate-internal traits), and the 45 `Rows` li
 | Oxlint (`LG/typescript/benchmarks/linters/oxlint`) | `let languages = ryo::linter::Languages(vec![ryo_typescript::linked()]);`  `@2a207464c:crates/ryo/languages/typescript/benchmarks/linters/oxlint/composition/commands.rs:66` | `ryo_typescript::linked()`, unchanged |
 | lint images `vec`, `vec_ts`, `vec_rust` | `provider::linked()` | unchanged |
 | Tastemaker benchmark project and `tm` | `ryo_<language>::linked()` | unchanged |
-| go provider bench | `linked.parse_engine()` then the numbered visit | `linked.walk().open()` (`WalkEngine::open`); the visit also takes a `FileTree`, and its request the language's `FixedIds` (from `WalkEngine::fixed_ids` over a `Dictionary` the bench makes from `FrozenDictionary`, a re-export the language listing lacks) |
+| go provider bench | `linked.parse_engine()` then the numbered visit | `linked.walk().open()` (`WalkEngine::open`); the visit also takes a `FileTree`, and its request the per-file `Dictionary` the bench makes from `FrozenDictionary` (a re-export of the language listing) |
 | python `fillers` and `manifest_reading` (not built at the tip) | `ryo_python::walk()`, `NodeTable`, `FilledColumns`, `Wanted` | built again under a `[[bench]]`, through `fixtures::walk()`; `NodeTable` -> the tree (`ryo_tree::FileTree`), `FilledColumns` -> the kit (`ryo_language::contract::Collect::fill(relation)`, its `CountingStore` writer lent as `&mut dyn TableFill`), the rows read back through `Collect::read` (`TableRead::cell`, `column`), `Wanted` -> `Demand` (outbound/language 8); no-cell-copies has no fixture or test exemption (owner: "No, no exception"); a language depends on `ryo_language` alone |
 | the provider bench of the other eight (deleted) | (main: `linked().parse_engine()`) | restored as go's is, one per language through `linked().walk()` (decision 3) |
 The rule packs and case suites of the three linter benchmarks live in the language folders and move with them unchanged.
@@ -638,7 +639,7 @@ the work order do not carry empty files. **My pick:** yes, listed `left-behind` 
 
 ## Reconciled with the other crates (reconcile.md)
 
-Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change.
+Applied to this crate from the other crates' "Needs other crates" lists; the lines above and the listing (api.txt) carry each.
 
 - The listing's CALLS name `Connection`; call sites are `ConnectionService.syntax_error_rows(..)`, `.fixed(..)`, `CheckedNames::try_from(..)`; python's fixtures take the per-file `Dictionary`, no `FixedIds`; the header's dictionary line follows M13 (outbound/language's item 2, symbols' item 5). Relations now leaves behind `collections/relations/indent_region.rs` and `mention.rs`; this crate's own module files declare each relation with their `mod` lines (relations' item 4). tm-entries.md 9b: the nine `crate-<lang>` and `nu-hex-<lang>` entries.
 

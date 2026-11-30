@@ -47,8 +47,8 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
 2. `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`
 3. Make the crate its own workspace root (an empty `[workspace]` table), each Ryo dependency an absolute path into
-   `<out>`,
-   build 139's lock beside it, resolved offline. Stubs have no `fixtures` feature: leave it off stub dev-dependencies.
+   `<out>`, build 139's lock beside it, resolved offline. Stubs have no `fixtures` feature: leave it off stub
+   dev-dependencies.
 
 ## 2. Success criteria
 
@@ -78,10 +78,10 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 ## 3. Steps
 
 1. CREATE THE CRATE
-   Cargo.toml (moves.tsv row 1). MAY IMPORT: the Ryo crates table, tree, symbols, relations, operators, plan, programs,
-   language (exactly these 8) and measure (idiomatic-sh-ryo-measure, the injected adapter); outside crates at build
-   139's versions: regex =1.13.1, smallvec =1.16.3, rustc-hash =2.1.3, bumpalo =3.20.3. Never execute, project,
-   matching (the compiled glob comes from operators' `PreparedProgram::call`) or execution_domain.
+   Cargo.toml (moves.tsv row 1). MAY IMPORT: the Ryo crates table, tree, symbols, relations, operators, plan,
+   programs, language (exactly these 8) and measure (idiomatic-sh-ryo-measure, the injected adapter); outside crates
+   at build 139's versions: regex =1.13.1, smallvec =1.16.3, rustc-hash =2.1.3, bumpalo =3.20.3. Never execute,
+   project, matching (the compiled glob comes from operators' `PreparedProgram::call`) or execution_domain.
 
    ```toml
    [dependencies]       ryo_table, ryo_tree, ryo_symbols, ryo_relations, ryo_operators, ryo_plan, ryo_programs, ryo_language, ryo_measure
@@ -163,8 +163,8 @@ Your dependencies are the generated stubs (BUILD.md step 3):
                                        # logic, axes, rows, text, fact}/item.rs
    ```
 
-   Each concept under domain/ other than screening holds interface.rs (one trait) and service.rs, plus service_test.rs,
-   types.rs, constants.rs and values as sheet 5x and moves.tsv send them.
+   Each concept under domain/ other than screening holds interface.rs (one trait) and service.rs, plus
+   service_test.rs, types.rs, constants.rs and values as sheet 5x and moves.tsv send them.
 
    Rules for the tree:
    1. No error type and no errors.rs: neither use case can fail.
@@ -189,8 +189,8 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    | the fourteen concepts of sheet 5x | 53 | pair_summary.rs 154-239, 240-529, 530-745, 746-1055, 1056-1334, 1622-1892; pair_summary/{compact, cost 1-107, 108-206, 207-323, exact 63-314, 315-587, 588-712 + 1026-1061, 713-1025, groups, paths, patterns, precheck, project, regexes}.rs; pair_checks.rs 1-171, 377-618, 619-668, 669-764, 765-850, 851-908, 909-1022, 1023-1121, 1122-1162, 1163-1330, 1331-1378; pair_checks/{counts, witness}.rs; pair_skip.rs 1-251, 252-372, 373-422, 528-610; 16 new (the interfaces, optimize/service.rs, passes/interface.rs) | 35 rewritten, 16 new, 2 path-only (the witness tests to evaluate/service_test.rs, the four content-screen tests to clauses/service_test.rs) | summarize, atoms, filters, selections, witness_program, optimize + passes, price (arrange; `Meter`, `Sample` and the switch-reading `omitted` dropped), projections, predicates, guards, certify (behind `Verdict::Answered`), evaluate + six domain families (`nodes_miss` split by its `Domain` arms, each under 120 lines), witness_run, clauses; `allowed` (pair_checks.rs:1062) read by cursor, not collected; pair_summary.rs:1771-1783 (`VEC_PAIR_METER`, the `PAYREGEX` print) and exact.rs:776-784, :898-905, :906-921 (`VEC_PAY_PREP`/`PAYPROOF`, `VEC_PAIR_TRACE`/`PROVEN`, `VEC_EXACT_DIAG`/`PROOF`) dropped |
    | tests/ | 3 | new tests/allocations.rs, parity.rs, crossings.rs | 3 new | the reader `facts` lends is over execute's store-table copy (M16); the screen never changes a finding; crossings equal the cells read |
 
-   Rows: 5 + 11 + 10 + 22 + 53 + 3 = 104 moved, 4 left behind = 108. The dropped `pair-diagnostics` blocks are named in
-   moves.tsv rows 3, 40 and 49.
+   Rows: 5 + 11 + 10 + 22 + 53 + 3 = 104 moved, 4 left behind = 108. The dropped `pair-diagnostics` blocks are named
+   in moves.tsv rows 3, 40 and 49.
 
    Left behind (4 rows), and code that is not this crate's:
 
@@ -205,7 +205,8 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    | project.rs:134-158 (`witness_columns`) | application/project's; rows through execute's `ScreenFile::facts` |
 
 3. MATCH THE INTERFACE (api.txt, 102 lines)
-   The 102 non-comment lines before `# NO LONGER PUBLIC` (44 USE CASES, 40 PORTS, 18 FACTORIES) are the built listing.
+   The 102 non-comment lines before `# NO LONGER PUBLIC` (44 USE CASES, 40 PORTS, 18 FACTORIES) are the built
+   listing.
 
    | Group | Items |
    |---|---|
@@ -237,8 +238,8 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    5. a clock (`thread_cpu`, `cpu_time`, `Instant::now`), a `Meter`, a `const PROFILE`;
    6. a global, static, `RefCell`, `Rc` or `Mutex` (PATTERN.md section 7; `checks/check-di.py` passes as written).
 
-   No flags: no cargo feature but the test-only `fixtures`; no environment read; no mode or boolean argument that picks
-   an algorithm; no cfg switch (cfg(test) only). Build 139's flags in this code and what replaces them:
+   No flags: no cargo feature but the test-only `fixtures`; no environment read; no mode or boolean argument that
+   picks an algorithm; no cfg switch (cfg(test) only). Build 139's flags in this code and what replaces them:
 
    | Build 139 flag | Where | Replaced by |
    |---|---|---|
@@ -248,14 +249,13 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    | `Meter`, `Sample`, `phase(..)` clock, `const PROFILE` | cost.rs 207-323, pair_summary.rs, pair_checks.rs | dropped; points through the injected adapter |
 
    Swappable parts instead: `Price` (preparation's arrange), `Clauses` (the contents pass), `WitnessRun` (the checks
-      pass).
-   Measuring: 14 points through the injected adapter; six are per step (per file) and have landing-gate lines; none sits
-   inside a per-element or per-token loop. Default compositions pass `ryo_measure::InstrumentsOff`.
+   pass). Measuring: 14 points through the injected adapter; six are per step (per file) and have landing-gate lines;
+   none sits inside a per-element or per-token loop. Default compositions pass `ryo_measure::InstrumentsOff`.
 
 5. WRITE THE TESTS (tests.tsv, 30 rows)
    7 carried, 23 new = 30 (29 in this crate; row 26 is the listing check run by listing-diff.py). Main's gating test
-      goes
-   to application/execute (decision 5). Row numbers count the header of tests.tsv as row 1, so the tests are rows 2-31.
+   goes to application/execute (decision 5). Row numbers count the header of tests.tsv as row 1, so the tests are
+   rows 2-31.
 
    | Test (tests.tsv row) | Proves | Kind |
    |---|---|---|
@@ -311,7 +311,8 @@ Your dependencies are the generated stubs (BUILD.md step 3):
       The two injected per-file seams (`Clauses::contents`, `WitnessRun::checks`, generic, never `dyn`): +0.2%
          instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
    MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, language, measure
-      (idiomatic-sh-ryo-measure); for tests idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
+      (idiomatic-sh-ryo-measure); for tests idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments,
+         CountingAllocator)
    DONE WHEN: (Integrator, after benchmarks (bead .25) joins; the same three lines are in item 9 INTEGRATOR)
       cargo bench -p idiomatic-sh-ryo-screen --bench performance -- --sample-count 3
          exits 0 and prints the three growth measures for each bench
@@ -343,10 +344,9 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    `certified` stay (execute times and counts them); `literal_positions` and `requirement_programs` are read from
    this crate (`ScreenScratch::literal_positions`, `Screens::requirement_programs`) into execute's counters.
 
-   Mechanisms it must not change (mechanisms.md): M14 (prepare per worker, once per language, at execute's `open`); M15
-   (two calls per file, `contents` before execute's fill, `checks` after); M16 (`facts` reads execute's store-table
-      copy,
-   lent, never copied here).
+   Mechanisms it must not change (mechanisms.md): M14 (prepare per worker, once per language, at execute's `open`);
+   M15 (two calls per file, `contents` before execute's fill, `checks` after); M16 (`facts` reads execute's
+   store-table copy, lent, never copied here).
 
    | Benchmark | Proves | Command | Who |
    |---|---|---|---|
@@ -359,7 +359,8 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    | allocator calls | G3 | the price-malloc-calls loop of item 9: within +0.5% | Integrator |
    | allocation tests | per-file allocations constant at N and 4N; fact cells read in place; crossings equal the cells read | `cargo test -p idiomatic-sh-ryo-screen --features fixtures --test allocations --test crossings`: passes | Builder (where no stub is reached), Integrator |
 
-   The lint images (`vec`, `vec_ts`, `vec_rust`, `tm`) run the screen end to end through the SDK and name nothing here.
+   The lint images (`vec`, `vec_ts`, `vec_rust`, `tm`) run the screen end to end through the SDK and name nothing
+   here.
 
 8. TASTEMAKER (tm-entries.md)
 
@@ -592,5 +593,4 @@ Decisions this page applies (spec.md section 10; DECISIONS.md 9.1 to 9.7):
 5. Rule applicability stays in execute: none here.
 6. Same-layer imports when acyclic: execute imports this crate; nothing to build here.
 7. `prepare_screens` takes the worker's `BoundPrograms` and lent dictionary and interns the clause words into it; it
-   calls
-   `ryo_relations::Description::class_of` to skip engine relations, as build 139's check_session/pairs.rs:87.
+   calls `ryo_relations::Description::class_of` to skip engine relations, as build 139's check_session/pairs.rs:87.
