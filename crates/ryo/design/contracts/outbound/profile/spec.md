@@ -186,7 +186,9 @@ Feature: each adapter keeps the contract
 | G6: ryo_profile code in the `ryo` binary | none | 0 |
 | G1, G3, bar cells, landing-gate lines | n/a: absent from every gate image | the `*_metered` images never stand for a bar cell |
 
-The cost of each real tool at a point is not judged: it changes only the measuring images (profiling.md section 9).
+The cost of each real tool at a point (what a `ryo-profile` run adds) is measured by the crate's own bench,
+`benches/performance.rs`, and its run profile (`benchmark-collector profile crate:ryo_profile`); it is not a gate
+cell, since it changes only the measuring images (profiling.md section 9).
 
 ## 9. Dependency injection and measurement
 
@@ -226,5 +228,5 @@ The cost of each real tool at a point is not judged: it changes only the measuri
 | Item | Owner | Why it is open |
 |---|---|---|
 | `tm check` against the three spec changes tm-entries.md 10d lists for this layout (`tools/` placement, `library-only` on a root of `pub mod outbound;`, `io-at-boundary` for `tools/samples/service.rs`, which opens perf's control FIFO) | the tm-steward | the specs are not released |
-| the real cost of each tool at a point | none | not judged; no timed runs |
+| each tool's cost at a point, as the bench measures it | the build (Integrator I6 to I8) | no timed run yet |
 | whether `tikv-jemalloc-ctl` and the Callgrind client requests publish cleanly for every target the command line ships to | the build | a default install never builds them |

@@ -150,8 +150,10 @@ None. It is never linked into a default build, so it costs the product nothing (
 
 ## 8. Benchmarks that cover it
 
-None of its own: it measures; the `*_metered` images and `benchmark-collector profile` exercise it. The cost of each
-real tool at a point is not judged (it changes only the measuring images; profiling.md section 9).
+`benches/performance.rs` (divan): each adapter's enter and leave over N and 4N points through the public factories, so the
+cost of each real tool at a point (what a `ryo-profile` run adds) is measured where the crate is measured alone; the crate's
+run profile comes from `benchmark-collector profile crate:ryo_profile` over that bench. The `*_metered` images also
+exercise the adapters. The cost is not a gate cell: it changes only the measuring images (profiling.md section 9).
 
 Profiling: composes nothing and takes no kit; it is the kit's real tools. No point (a point inside a tool would measure
 the measuring).
@@ -184,6 +186,6 @@ CROSSED: per point (each adapter's `enter`/`leave`, in a measuring composition o
 - `tm check` against the TM gaps tm-entries.md 10d lists for this layout (the port spec places no `tools/`; nu-hex's
   `library-only` condition does not read a root of `pub mod outbound;` alone; `io-at-boundary` excludes `**/adapters/**`
   only, and `tools/samples/service.rs` opens perf's control FIFO); open for the tm-steward.
-- The real cost of each tool at a point (no timed runs).
+- Each tool's cost at a point: measured by the bench at the build, no timed run yet.
 - Whether `tikv-jemalloc-ctl` and the Callgrind client requests publish cleanly for every target the command line ships
   to; the `ryo-profile` binary is off by default, so a default install never builds them.

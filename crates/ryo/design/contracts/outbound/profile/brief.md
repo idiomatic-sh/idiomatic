@@ -79,7 +79,7 @@ by passing one of these adapters).
 | S10 | G3 allocator calls | n/a: absent from every gate image (G5) | n/a | n/a |
 | S11 | bar-table cells | n/a: the `*_metered` images, which pass these adapters, never stand for a bar cell (gate-outcome.md:32-33) | n/a | n/a |
 | S12 | per-step seams | n/a: no point of its own | n/a | n/a |
-| S13 | cost of each real tool at a point | not judged: it changes only the measuring images (sheet.md section 8; profiling.md section 9) | n/a | n/a |
+| S13 | cost of each real tool at a point (what a `ryo-profile` run adds) | measured by the crate's bench and its run profile; not a gate cell: it changes only the measuring images (profiling.md section 9) | I6, I7, I8 | Integrator |
 | S14 | expected improvements | none of its own | n/a | n/a |
 
 ## 3. Steps
@@ -90,7 +90,8 @@ by passing one of these adapters).
    metadata as the other published Ryo crates).
    - `[dependencies]`: idiomatic-sh-ryo-measure; cpu-time =1.0.0, tracing =0.1.44, tikv-jemalloc-ctl =0.6.1,
      crabgrind =0.6.0, perf-event2 =0.7.4. No other Ryo crate.
-   - `[dev-dependencies]`: idiomatic-sh-ryo-measure with `features = ["fixtures"]`.
+   - `[dev-dependencies]`: idiomatic-sh-ryo-measure with `features = ["fixtures"]`, `divan =0.1.21`.
+   - `[[bench]] name = "performance"`, `harness = false`.
    - `[features]`: `fixtures = []` only, test support: it gates the port's fake (`#[cfg(any(test, feature =
      "fixtures"))]`)
      and selects no tool.
@@ -100,6 +101,8 @@ by passing one of these adapters).
    ```text
    idiomatic-sh-ryo-profile/
    ├── Cargo.toml                      # manifest: measure and the five tool clients; one feature, fixtures (test support)
+   ├── benches/                        # benchmarks only; never built into the product
+   │   └── performance.rs              # each adapter's own enter and leave cost at N and 4N points: what a ryo-profile run adds
    └── src/                            # the crate's code: one outbound port, nothing else
        ├── lib.rs                      # `pub mod outbound;` only, no re-export
        ├── outbound.rs                 # `pub mod instruments;` only
@@ -151,6 +154,7 @@ by passing one of these adapters).
    | Source (rev:path:lines) | Destination (under src/ unless noted) | Change | What changes |
    |---|---|---|---|
    | - | Cargo.toml (crate root) | new | as item 1 |
+   | - | benches/performance.rs (crate root) | new | the divan bench of item 6 (BENCH): each adapter's enter and leave over N and 4N points through the public factories; moves.tsv gains its row when the PM folds this brief in |
    | - | lib.rs, outbound.rs | new | `mod` lines only, no re-export |
    | - | outbound/instruments.rs | new | the port's module file, as the tree |
    | - | outbound/instruments/interface.rs | new | `pub trait InstrumentsPort: ryo_measure::Instruments { fn lines(&self) -> MeterLines; }` |
@@ -257,13 +261,13 @@ by passing one of these adapters).
    SWAPPABLE PARTS: none: each adapter is itself what an edge passes.
    OWNS: the printing of build 139's clock keys (`InstrumentsRunCountersAdapter`'s `CHECK_SESSION clocks` line), read at
       the owners' points (execute, project, scheduler, lint).
-   BENCH: none of its own: it runs only where an edge passes it (the `*_metered` images, the `ryo-profile` binary,
-      `benchmark-collector profile`).
+   BENCH: benches/performance.rs (divan, harness = false) through the public factories (`clock()` .. `run_counters()`,
+      `on()`): each adapter's enter and leave over N and 4N points, printing ns-per-element, ns-per-element-4n,
+      growth-percent; it measures what a `ryo-profile` run adds.
    LANDING GATE: none (no per-step point).
    MAY IMPORT: measure (idiomatic-sh-ryo-measure). Outside: cpu-time, tracing, tikv-jemalloc-ctl, crabgrind,
-      perf-event2,
-      each in its tool module only. Dev: idiomatic-sh-ryo-measure with features ["fixtures"].
-   DONE WHEN: B3, B5
+      perf-event2, each in its tool module only. Dev: idiomatic-sh-ryo-measure with features ["fixtures"].
+   DONE WHEN: B3, B5, I6, I7, I8
 
 7. HOLD THE PERFORMANCE
 
@@ -284,7 +288,8 @@ by passing one of these adapters).
 
    | Benchmark | Proves | Command | Who |
    |---|---|---|---|
-   | `benches/performance.rs` | n/a: none of its own (sheet.md section 8); the cost of a tool at a point is not judged | n/a | n/a |
+   | `benches/performance.rs` (divan) | each adapter's own cost at a point, flat from N to 4N: what a `ryo-profile` run adds | I6 of section 5 | Builder compiles (`cargo check --all-targets`), Integrator runs |
+   | `benchmark-collector profile crate:ryo_profile` over the crate's bench | the crate in every per-crate measure (N59) | I7, I8 of section 5 | Integrator |
    | the adapters' contract tests | each adapter is a whole `Instruments` and writes parseable METER rows; passes the 12 rows | the test line of section 5 | Builder (stub-free), Integrator |
    | `benchmark-collector profile` over a `*_metered` image | the adapters run where an edge passes them (benchmarks' work order runs it) | benchmarks' brief | Integrator (with bead .25) |
    | G5/G6 symbol check | absent from every default binary; prints 0 | section 5 `nm` line | Integrator |
@@ -361,7 +366,7 @@ by passing one of these adapters).
 | M3 | repository-wide answers reachable | n/a | - |
 | M4 | an earlier phase could be added | adapters measure any point of any phase | Builder |
 | M5 | nothing semantic folded | n/a | - |
-| N1-N2 | wall and CPU time | n/a: no bench of its own; out of every default build | - |
+| N1-N2 | wall and CPU time | outputs `P1-wall`, `P2-cpu` of the crate's run profile (I7, I8) | Integrator |
 | N3 | phase clocks | `InstrumentsRunCountersAdapter` prints them under build 139's names in the measuring images (OWNS) | Builder (test), Integrator (images) |
 | N4-N5 | start-up, warm and one edit | n/a: owns neither | - |
 | N6 | CPU samples | n/a: absent from the run profile's images | - |
@@ -371,10 +376,10 @@ by passing one of these adapters).
 | N16 | hardware counters | `InstrumentsHardwareAdapter` writes cycles and IPC, or `unsupported`; `observer_unsupported_is_recorded_not_numbered` | Builder |
 | N17-N21 | RSS, heap, allocator calls, bytes by crate | n/a: absent from the gate images | - |
 | N22-N24 | allocations vs N, cell crossings, retained bytes | n/a: not on the per-file path, touches no cell, keeps nothing | - |
-| N25-N27 | faults, switches, migrations | n/a: no bench of its own | - |
+| N25-N27 | faults, switches, migrations | outputs of the crate's run profile (I7, I8) | Integrator |
 | N28-N29 | system calls, file bytes by crate | n/a: absent from the gate images | - |
 | N30-N34 | store size, session, node counters, rows, outcomes | n/a: no point; `InstrumentsCountsAdapter` writes rows and outcomes for other crates | - |
-| N35-N36 | growth, micro-bench | n/a: BENCH none of its own | - |
+| N35-N36 | growth, micro-bench | benches/performance.rs prints the three growth measures at N and 4N for every adapter (I6) | Integrator |
 | N37 | rule compile times | n/a | - |
 | N38-N39 | binary size, compile time by crate | n/a: in no default image | - |
 | N40-N47 | each tool drives the crate's points | the tool itself lives here: one adapter per tool (clock, allocations, counts, trace, instructions, samples, heap snapshot, hardware), each with its contract test | Builder |
@@ -388,7 +393,7 @@ by passing one of these adapters).
 | N56 | PROFILE item complete | section 3 item 6 PROFILE; `profiling.py static outbound/profile` prints nothing | Builder |
 | N57 | IMPORTS names measure | sheet IMPORTS measure; MAY IMPORT measure | Builder |
 | N58 | no withdrawn profiling design | `profiling.py static` | Builder |
-| N59 | appears in every per-crate measure | n/a: in no measured default image | - |
+| N59 | appears in every per-crate measure | `profiling.py outputs /tmp/ryo_profile-profile --crate ryo_profile` prints no `MISSING` line (I8) | Integrator |
 
 Grouped rows count each line: N1-N2 (2), N4-N5 (2), N7-N9 (3), N11-N15 (5), N17-N21 (5), N22-N24 (3), N25-N27 (3),
 N28-N29 (2), N30-N34 (5), N35-N36 (2), N38-N39 (2), N40-N47 (8), N50-N51 (2).
@@ -425,6 +430,9 @@ cargo metadata --format-version 1 --no-deps --manifest-path crates/ryo/crates/ou
 | I3 | no tool symbol in a default binary (G5, G6) | see I3 below | prints 0 (OUTDIR is the image directory of `one-engine/scripts/build.sh REV OUTDIR`, gate-nocopy.md:26) |
 | I4 | the Tastemaker entries hold | `tm check crates/ryo` | passes crate-profile, nu-hex-profile (once the three spec changes of tm-entries.md 10d are released), instruments-composed-at-edge, no-local-timing and test-only-features with no new violation |
 | I5 | the PROFILE item and the listing still agree | `python3 $C/checks/profiling.py static outbound/profile` | prints nothing |
+| I6 | each adapter's own cost grows linearly from N to 4N points | `cargo bench -p idiomatic-sh-ryo-profile --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I7 | the run profile covers the crate, through its own bench target | `benchmark-collector profile crate:ryo_profile --by-crate --observers all --out /tmp/ryo_profile-profile` | exits 0 and writes /tmp/ryo_profile-profile/by-crate.json |
+| I8 | every per-crate measure names the crate | `python3 $C/checks/profiling.py outputs /tmp/ryo_profile-profile --crate ryo_profile` | prints nothing |
 
 ```bash
 # I2: exactly one idiomatic-sh-ryo- crate among the direct dependencies.
