@@ -120,3 +120,9 @@ reads the tree form in sheet section 5t.
 "Keep the 5t Files paragraph" means keep its paths and its place, not its history: remove dated `[changed: ..]` notes in it,
 write it in tree form with a `# what and why` comment per entry, and make it match the current files (it drives the stub
 generator and check-files.py; rerun both).
+
+## DONE WHEN AS TABLES (scripts ready)
+check-workorders.py, profiling.py and templates.py read the table form (checks/done_when.py). Convert section 5 of every
+brief to templates/brief.md's form now: `### Builder checks` and `### Integrator checks` tables (ID, Proves, Command,
+Passes when), paths as $C and $S (BUILD.md "Paths"), long commands in a fenced bash block keyed `# <ID>:`; the PROFILE
+item's `DONE WHEN:` lists the check IDs. edges/cli/brief.md is a converted example.

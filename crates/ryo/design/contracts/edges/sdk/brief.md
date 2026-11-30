@@ -529,55 +529,56 @@ Verify every line before you say done.
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-sdk --all-targets --all-features --offline   exits 0 with no
-         warning
-      cargo public-api -p idiomatic-sh-ryo-sdk --all-features -sss > /tmp/ryo.api && python3
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo /tmp/ryo.api   prints
-         nothing (rustdoc JSON of the crate may stand in for the text)
-      cargo public-api -p idiomatic-sh-ryo-sdk --all-features -ss | diff -
-         crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/api.txt   prints nothing
-      cargo public-api -p idiomatic-sh-ryo-sdk --all-features -ss | grep -c
-         'print_measurement\|Cache::None\|Linter::ledger'   prints 0 (F1, F5: `report::check_session_line` and
-         `cache::{off, at}` stand in their place)
-      cargo clippy -p idiomatic-sh-ryo-sdk --all-targets --all-features --offline -- -D warnings   exits 0 with no
-         warning
-      cargo test -p idiomatic-sh-ryo-sdk --no-fail-fast   every test that reaches no stub body passes, none ignored;
-         each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP
-      git grep -nE
-         'ryo_executor|ryo_core|ryo_values|ryo_execution|ryo_matching|ryo_query_language|rayon::|rayon_core|thread_local|OnceLock|LazyLock|global_allocator|static
-         mut|on_owner|impl Drop for Linter|mod schemas|bench-hooks' -- crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/src
-         ':!*_test.rs'   prints nothing
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static edges/sdk
-         prints nothing
-   INTEGRATOR (bead .26 runs these when the crate joins; not yours):
-      cargo test -p idiomatic-sh-ryo-sdk   passes the 92 tests of tests.tsv whose destination is in this crate, by name
-         (among them `validate_accepts_each_operator_example`, validate's 17 operator examples, and
-         `sdk_enters_every_point`), 0 failed, 0 ignored
-      cargo tree -p idiomatic-sh-ryo-sdk -e normal --depth 1 --prefix none   prints idiomatic-sh-ryo-sdk and then
-         exactly the 18 Ryo crates of section 1 and thiserror, nothing else
-      (cd crates/ryo && ../../target/release/tm check)   exits 0 with no finding under crates/edges/idiomatic-sh-ryo-sdk
-      bash $EVIDENCE/build/ports/images.sh $(git rev-parse HEAD) /workspaces/idiomatic-target/sdk-landing-images && bash
-         $EVIDENCE/build/ports/landing/landing-gate.sh $(git rev-parse HEAD) $(git rev-parse --show-toplevel)
-         /workspaces/idiomatic-target/sdk-landing-images   prints "landing-gate: PASS" (the tm image is the benchmark's
-         replay image over this SDK)
-      nm --defined-only /workspaces/idiomatic-target/sdk-landing-images/tm
-         /workspaces/idiomatic-target/sdk-landing-images/vec /workspaces/idiomatic-target/sdk-landing-images/vec_ts
-         /workspaces/idiomatic-target/sdk-landing-images/vec_rust | grep -cE
-         'Crossings|CountingStore|CountingAllocator|ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsRunCountersAdapter|RecordingInstruments'
-         prints 0 (G4, G5)
-      cargo bench -p idiomatic-sh-ryo-sdk --bench performance -- --sample-count 3   exits 0 and prints the three growth
-         measures for each bench
-      benchmark-collector profile crate:ryo --by-crate --observers all --out /tmp/ryo-profile   exits 0 and writes
-         /tmp/ryo-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs
-         /tmp/ryo-profile --crate ryo   prints nothing
-      for p in fastapi dagster hono ripgrep; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9
-         HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo line within +0.2% for each and no BREACH line
-      for p in fastapi dagster hono ripgrep root; do python3 $EVIDENCE/build/one-engine/scripts/price-malloc-calls.py
-         "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"; done   prints MALLOC lines within +0.5% and no BREACH
-         line
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-sdk --all-targets --all-features --offline` | exits 0 with no warning |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B3 | the committed api.txt equals the built listing | see B3 below | prints nothing |
+| B4 | the flags F1 and F5 are gone from the public interface | see B4 below | prints 0 (F1, F5: `report::check_session_line` and `cache::{off, at}` stand in their place) |
+| B5 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-sdk --all-targets --all-features --offline -- -D warnings` | exits 0 with no warning |
+| B6 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-sdk --no-fail-fast` | every test that reaches no stub body passes, none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
+| B7 | no old crate, flag or global remains in the source | see B7 below | prints nothing |
+| B8 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static edges/sdk` | prints nothing |
+
+```bash
+# B2: the public interface equals api.txt.
+cargo public-api -p idiomatic-sh-ryo-sdk --all-features -sss > /tmp/ryo.api && python3 $C/checks/listing-diff.py ryo /tmp/ryo.api
+# B3: the committed api.txt equals the built listing.
+cargo public-api -p idiomatic-sh-ryo-sdk --all-features -ss | diff - crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/api.txt
+# B4: the flags F1 and F5 are gone from the public interface.
+cargo public-api -p idiomatic-sh-ryo-sdk --all-features -ss | grep -c 'print_measurement\|Cache::None\|Linter::ledger'
+# B7: no old crate, flag or global remains in the source.
+git grep -nE 'ryo_executor|ryo_core|ryo_values|ryo_execution|ryo_matching|ryo_query_language|rayon::|rayon_core|thread_local|OnceLock|LazyLock|global_allocator|static mut|on_owner|impl Drop for Linter|mod schemas|bench-hooks' -- crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/src ':!*_test.rs'
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | every tests.tsv test passes against the real crates | `cargo test -p idiomatic-sh-ryo-sdk` | passes the 92 tests of tests.tsv whose destination is in this crate, by name (among them `validate_accepts_each_operator_example`, validate's 17 operator examples, and `sdk_enters_every_point`), 0 failed, 0 ignored |
+| I2 | the crate depends on exactly its listed crates | `cargo tree -p idiomatic-sh-ryo-sdk -e normal --depth 1 --prefix none` | prints idiomatic-sh-ryo-sdk and then exactly the 18 Ryo crates of "Before you start" and thiserror, nothing else |
+| I3 | Tastemaker passes on the crate | `(cd crates/ryo && ../../target/release/tm check)` | exits 0 with no finding under crates/edges/idiomatic-sh-ryo-sdk |
+| I4 | the images build and the landing gate passes (12 workloads, identity receipts through the SDK replay) | see I4 below | prints "landing-gate: PASS" (the tm image is the benchmark's replay image over this SDK) |
+| I5 | the images link no test-only or profile code (G4, G5) | see I5 below | prints 0 (G4, G5) |
+| I6 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-sdk --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I7 | the crate appears in every per-crate measure | `benchmark-collector profile crate:ryo --by-crate --observers all --out /tmp/ryo-profile` | exits 0 and writes /tmp/ryo-profile/by-crate.json |
+| I8 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/ryo-profile --crate ryo` | prints nothing |
+| I9 | instructions within +0.2% of build 139 (gate G1) | see I9 below | prints a CRATE ryo line within +0.2% for each and no BREACH line |
+| I10 | allocator calls within +0.5% of build 139 (gate G3) | see I10 below | prints MALLOC lines within +0.5% and no BREACH line |
+
+```bash
+# I4: the images build and the landing gate passes (12 workloads, identity receipts through the SDK replay).
+bash $EVIDENCE/build/ports/images.sh $(git rev-parse HEAD) /workspaces/idiomatic-target/sdk-landing-images && bash $EVIDENCE/build/ports/landing/landing-gate.sh $(git rev-parse HEAD) $(git rev-parse --show-toplevel) /workspaces/idiomatic-target/sdk-landing-images
+# I5: the images link no test-only or profile code (G4, G5).
+nm --defined-only /workspaces/idiomatic-target/sdk-landing-images/tm /workspaces/idiomatic-target/sdk-landing-images/vec /workspaces/idiomatic-target/sdk-landing-images/vec_ts /workspaces/idiomatic-target/sdk-landing-images/vec_rust | grep -cE 'Crossings|CountingStore|CountingAllocator|ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsRunCountersAdapter|RecordingInstruments'
+# I9: instructions within +0.2% of build 139 (gate G1).
+for p in fastapi dagster hono ripgrep; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done
+# I10: allocator calls within +0.5% of build 139 (gate G3).
+for p in fastapi dagster hono ripgrep root; do python3 $S/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"; done
+```
 
 ## 6. If the work order is wrong
 

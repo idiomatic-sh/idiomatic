@@ -632,53 +632,53 @@ Verify every line before you say done.
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-lint --all-targets --all-features --offline   exits 0 with no
-         warning
-      cargo public-api -p idiomatic-sh-ryo-lint -sss > /tmp/ryo_lint.api && python3
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_lint
-         /tmp/ryo_lint.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
-      cargo clippy -p idiomatic-sh-ryo-lint --all-targets --all-features --offline -- -D warnings   exits 0 with no
-         warning
-      cargo test -p idiomatic-sh-ryo-lint --features fixtures --no-fail-fast   every test that reaches no stub body
-         passes, none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP
-      git grep -nE 'RefCell<HashMap|completed_calls|ryo_executor|ryo_core|ryo_values|bench-hooks|static
-         MEASURED|print_measurement' -- crates/ryo/crates/inbound/idiomatic-sh-ryo-lint/src   prints nothing
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static inbound/lint
-         prints nothing
-   INTEGRATOR (bead .26 runs these when the crate joins; not yours):
-      cargo test -p idiomatic-sh-ryo-lint --features fixtures   passes the 158 tests of tests.tsv whose destination is
-         in this crate and whose fate is not dropped (161 rows less the bench row and the 2 dropped screens contract
-         rows), by name, 0 ignored
-      cargo test -p idiomatic-sh-ryo-sdk --test lint --test lint_cache --test lint_host --test lint_parse --test
-         lint_provider --test lint_refusals --test lint_unadvertised --test lint_unread   passes the 42 (with the
-         edges/sdk build)
-      cargo tree -p idiomatic-sh-ryo-lint -e normal --depth 1 --prefix none   lists exactly the 16 Ryo crates of section
-         1, globset, sysinfo, thiserror
-      (cd crates/ryo && ../../target/release/tm check)   exits 0 with no finding under
-         crates/inbound/idiomatic-sh-ryo-lint
-      git grep -n -E 'globset' -- 'crates/ryo/crates/*/*/Cargo.toml' | grep -v idiomatic-sh-ryo-lint/   prints nothing
-         (one path-glob implementation)
-      bash $EVIDENCE/build/ports/landing/landing-gate.sh HEAD $TREE $IMAGES   prints "step 1 exit 0" .. "step 5 exit 0"
-         and exits 0 (findings identical, three scores, timing pairs, package tests)
-      bash $EVIDENCE/build/ports/short-check.sh HEAD --images $IMAGES   exits 0 with every step PASS (the 12 workloads
-         equal to build 139's)
-      bash -c 'eval "$(bash $EVIDENCE/build/tm-int/scripts/tip-pack.sh HEAD)" && bash $EVIDENCE/build/codex/lane.sh
-         window python3 $EVIDENCE/build/tm-int/scripts/window-warm.py lint-warm $IMAGES django'   prints the Django warm
-         and one-edit medians of three passes no worse than build 139's, re-measured in the same window, beyond NF (85.8
-         ms NF 6.67%; 2,313.2 ms NF 6.05%)
-      cargo bench -p idiomatic-sh-ryo-lint --bench performance -- --sample-count 3   exits 0 and prints the three growth
-         measures for each bench
-      benchmark-collector profile crate:ryo_lint --by-crate --observers all --out /tmp/ryo_lint-profile   exits 0 and
-         writes /tmp/ryo_lint-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs
-         /tmp/ryo_lint-profile --crate ryo_lint   prints nothing
-      for p in fastapi dagster hono ripgrep; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9
-         HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo_lint line within +0.2% for each and no BREACH line
-      for p in fastapi dagster hono ripgrep root; do python3 $EVIDENCE/build/one-engine/scripts/price-malloc-calls.py
-         "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"; done   prints MALLOC lines within +0.5% and no BREACH
-         line
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-lint --all-targets --all-features --offline` | exits 0 with no warning |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B3 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-lint --all-targets --all-features --offline -- -D warnings` | exits 0 with no warning |
+| B4 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-lint --features fixtures --no-fail-fast` | every test that reaches no stub body passes, none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
+| B5 | no old crate, flag or global remains in the source | see B5 below | prints nothing |
+| B6 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static inbound/lint` | prints nothing |
+
+```bash
+# B2: the public interface equals api.txt.
+cargo public-api -p idiomatic-sh-ryo-lint -sss > /tmp/ryo_lint.api && python3 $C/checks/listing-diff.py ryo_lint /tmp/ryo_lint.api
+# B5: no old crate, flag or global remains in the source.
+git grep -nE 'RefCell<HashMap|completed_calls|ryo_executor|ryo_core|ryo_values|bench-hooks|static MEASURED|print_measurement' -- crates/ryo/crates/inbound/idiomatic-sh-ryo-lint/src
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | every tests.tsv test passes against the real crates | `cargo test -p idiomatic-sh-ryo-lint --features fixtures` | passes the 158 tests of tests.tsv whose destination is in this crate and whose fate is not dropped (161 rows less the bench row and the 2 dropped screens contract rows), by name, 0 ignored |
+| I2 | the SDK's 42 end-to-end lint tests pass | see I2 below | passes the 42 (with the edges/sdk build) |
+| I3 | the crate depends on exactly its listed crates | `cargo tree -p idiomatic-sh-ryo-lint -e normal --depth 1 --prefix none` | lists exactly the 16 Ryo crates of "Before you start", globset, sysinfo, thiserror |
+| I4 | Tastemaker passes on the crate | `(cd crates/ryo && ../../target/release/tm check)` | exits 0 with no finding under crates/inbound/idiomatic-sh-ryo-lint |
+| I5 | there is one path-glob implementation | `git grep -n -E 'globset' -- 'crates/ryo/crates/*/*/Cargo.toml' \| grep -v idiomatic-sh-ryo-lint/` | prints nothing (one path-glob implementation) |
+| I6 | findings identical, three scores, timing pairs and package tests | `bash $EVIDENCE/build/ports/landing/landing-gate.sh HEAD $TREE $IMAGES` | prints "step 1 exit 0" .. "step 5 exit 0" and exits 0 (findings identical, three scores, timing pairs, package tests) |
+| I7 | the 12 workloads equal build 139's | `bash $EVIDENCE/build/ports/short-check.sh HEAD --images $IMAGES` | exits 0 with every step PASS (the 12 workloads equal to build 139's) |
+| I8 | the Django warm rerun and one edit are no worse than build 139's | see I8 below | prints the Django warm and one-edit medians of three passes no worse than build 139's, re-measured in the same window, beyond NF (85.8 ms NF 6.67%; 2,313.2 ms NF 6.05%) |
+| I9 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-lint --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I10 | the crate appears in every per-crate measure | `benchmark-collector profile crate:ryo_lint --by-crate --observers all --out /tmp/ryo_lint-profile` | exits 0 and writes /tmp/ryo_lint-profile/by-crate.json |
+| I11 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/ryo_lint-profile --crate ryo_lint` | prints nothing |
+| I12 | instructions within +0.2% of build 139 (gate G1) | see I12 below | prints a CRATE ryo_lint line within +0.2% for each and no BREACH line |
+| I13 | allocator calls within +0.5% of build 139 (gate G3) | see I13 below | prints MALLOC lines within +0.5% and no BREACH line |
+
+```bash
+# I2: the SDK's 42 end-to-end lint tests pass.
+cargo test -p idiomatic-sh-ryo-sdk --test lint --test lint_cache --test lint_host --test lint_parse --test lint_provider --test lint_refusals --test lint_unadvertised --test lint_unread
+# I8: the Django warm rerun and one edit are no worse than build 139's.
+bash -c 'eval "$(bash $EVIDENCE/build/tm-int/scripts/tip-pack.sh HEAD)" && bash $EVIDENCE/build/codex/lane.sh window python3 $EVIDENCE/build/tm-int/scripts/window-warm.py lint-warm $IMAGES django'
+# I12: instructions within +0.2% of build 139 (gate G1).
+for p in fastapi dagster hono ripgrep; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done
+# I13: allocator calls within +0.5% of build 139 (gate G3).
+for p in fastapi dagster hono ripgrep root; do python3 $S/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"; done
+```
 
 ## 6. If the work order is wrong
 

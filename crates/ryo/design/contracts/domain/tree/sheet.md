@@ -290,72 +290,71 @@ No bare primitive, `Option` or `Arc` is in a public line; no signature changed.
 - tm-entries.md: `domain-tree` names the concepts and `test-only-features` lists `idiomatic-sh-ryo-tree/fixtures`;
   domain-interfaces.md section 2 has `locate/` and `TreeRead::ordinal_of`.
 
-**Files (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107).** The concept tree; every file named only by its primitive
-(PATTERN.md section 2), the module file `<dir>.rs` beside each directory holding only `mod` lines:
-```
+**Files.** The concept tree; every file named only by its primitive (PATTERN.md section 2), the module file `<dir>.rs`
+beside each directory holding only `mod` lines:
+```text
 crates/domain/idiomatic-sh-ryo-tree/src/
-├── lib.rs                        mod tree_read; mod tree_text; mod tree_write; mod numbering; mod locate; the flat `pub use` of the listing's 36 names and locate's 8
-├── tree_read.rs
-├── tree_read/
-│   ├── interface.rs              pub trait TreeRead: TreeText (17 reads), each read's doc comment and example on its declaration (about 330 lines)
-│   ├── service.rs                impl TreeRead for FileTree (17 reads; about 140 lines, no ignore)
-│   ├── service_test.rs           the tip's 11 case rows; the tree-index test (starting_at, ending_at, parent probe)
-│   ├── types.rs                  ChildOrdinal, Diagnostic, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, ElementForm,
-│   │                             ElementOrigin, EmbeddedMapping, EmbeddedRoot, EmbeddedSource, EmbeddedSpan, EmbeddedText,
-│   │                             Expanded, ExpansionId, Extent, FieldCode, Flags, Implied, KindBits, KindSet, NodeColumn,
-│   │                             PropertyId, PropertyText, SyntaxAcceptance, TokenText, TreeImpact
-│   ├── constants.rs              IMPLIED, KIND_LIMIT, NO_FIELD, TOKEN
-│   ├── file_tree.rs
-│   ├── file_tree/
-│   │   ├── value.rs              FileTree: Default, writer, structured_writer, kind_codes; Send + Sync assertion (FileTree and
-│   │   │                         FileTreeWriter); the E0603 compile_fail doctest (the engine out of reach)
-│   │   └── value_test.rs         a_second_file_leaves_nothing_of_the_first
-│   ├── kinds_present.rs
-│   └── kinds_present/
-│       ├── value.rs              KindsPresent
-│       └── value_test.rs         kinds_present_holds_each_written_kind_only
-├── tree_text.rs                  [changed: RECHECK-SHARED 29 Nov: D4: concept `tree_text/`]
-├── tree_text/
-│   ├── interface.rs              pub trait TreeText (6 reads: decoded_of, property_of, diagnostics, embedded_segments, acceptance_of,
-│   │                             syntax_error_count), each read's doc comment and example on its declaration (about 120 lines)
-│   └── service.rs                impl TreeText for FileTree; the private `text_of` (about 110 lines)
-├── numbering.rs                  [changed: RECHECK-SHARED 29 Nov: D4: crate-private concept `numbering/`]
-├── numbering/
-│   ├── interface.rs              pub(crate) trait Numbering: the writer's numbering helpers (in_set, structure_of, mapped, numbered,
-│   │                             listed, presence, placed) as one interface
-│   └── service.rs                NumberingService, impl Numbering (the tip's node_table/service.rs:112-276, about 170 lines)
-├── locate.rs                     [changed: CONSIST 28 Nov: concept `locate/`, section 5x]
-├── locate/
-│   ├── interface.rs              pub trait Locate { place_of, next_file }
-│   ├── service.rs                LocateService<I> (the kit; line starts, filled on the first place of a file); impl Locate; its points [changed: RECHECK-SHARED 29 Nov: N49]
-│   ├── service_test.rs           the tip's finding_columns_count_characters_and_accept_an_eof_span
-│   └── types.rs                  Place, Line, LineColumn (moved from lint), PlaceBytes, TreePoint [changed: RECHECK-SHARED 29 Nov: N49, N50]
-├── tree_write.rs
-└── tree_write/
-    ├── interface.rs              pub trait TreeWrite (12 writes), each write's doc comment and example on its declaration (about 260 lines)
-    ├── service.rs                impl TreeWrite for FileTreeWriter<'_>, over `NumberingService` (about 340 lines, no ignore)
-    ├── service_test.rs           form_of answers as is_token did (two nodes, one token: Node, Node, Token)
-    ├── fixtures.rs               a recording TreeWrite for a walk's test (`fixtures` feature)
-    ├── file_tree_writer.rs
-    └── file_tree_writer/
-        ├── value.rs              FileTreeWriter: finished, classify_written_fields
-        └── value_test.rs         finished_answers_the_tree_it_wrote
+├── lib.rs                        # mod tree_read; mod tree_text; mod tree_write; mod numbering; mod locate; the flat `pub use` of the listing's 36 names and locate's 8
+├── tree_read.rs                  # mod lines for the tree_read directory
+├── tree_read/                    # the `tree_read` concept or value
+│   ├── interface.rs              # pub trait TreeRead: TreeText (17 reads), each read's doc comment and example on its declaration (about 330 lines)
+│   ├── service.rs                # impl TreeRead for FileTree (17 reads; about 140 lines, no ignore)
+│   ├── service_test.rs           # the tip's 11 case rows; the tree-index test (starting_at, ending_at, parent probe)
+│   ├── types.rs                  # ChildOrdinal, Diagnostic, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, ElementForm,
+│   # │                             ElementOrigin, EmbeddedMapping, EmbeddedRoot, EmbeddedSource, EmbeddedSpan, EmbeddedText,
+│   # │                             Expanded, ExpansionId, Extent, FieldCode, Flags, Implied, KindBits, KindSet, NodeColumn,
+│   # │                             PropertyId, PropertyText, SyntaxAcceptance, TokenText, TreeImpact
+│   ├── constants.rs              # IMPLIED, KIND_LIMIT, NO_FIELD, TOKEN
+│   ├── file_tree.rs              # mod lines for the file_tree directory
+│   ├── file_tree/                # the `file_tree` concept or value
+│   │   ├── value.rs              # FileTree: Default, writer, structured_writer, kind_codes; Send + Sync assertion (FileTree and
+│   # │   │                         FileTreeWriter); the E0603 compile_fail doctest (the engine out of reach)
+│   │   └── value_test.rs         # a_second_file_leaves_nothing_of_the_first
+│   ├── kinds_present.rs          # mod lines for the kinds_present directory
+│   └── kinds_present/            # the `kinds_present` concept or value
+│       ├── value.rs              # KindsPresent
+│       └── value_test.rs         # kinds_present_holds_each_written_kind_only
+├── tree_text.rs                  # mod lines for the tree_text directory
+├── tree_text/                    # the `tree_text` concept or value
+│   ├── interface.rs              # pub trait TreeText (6 reads: decoded_of, property_of, diagnostics, embedded_segments, acceptance_of,
+│   # │                             syntax_error_count), each read's doc comment and example on its declaration (about 120 lines)
+│   └── service.rs                # impl TreeText for FileTree; the private `text_of` (about 110 lines)
+├── numbering.rs                  # mod lines for the numbering directory
+├── numbering/                    # the `numbering` concept or value
+│   ├── interface.rs              # pub(crate) trait Numbering: the writer's numbering helpers (in_set, structure_of, mapped, numbered,
+│   # │                             listed, presence, placed) as one interface
+│   └── service.rs                # NumberingService, impl Numbering (the tip's node_table/service.rs:112-276, about 170 lines)
+├── locate.rs                     # mod lines for the locate directory
+├── locate/                       # the `locate` concept or value
+│   ├── interface.rs              # pub trait Locate { place_of, next_file }
+│   ├── service.rs                # LocateService<I> (the kit; line starts, filled on the first place of a file); impl Locate; its points
+│   ├── service_test.rs           # the tip's finding_columns_count_characters_and_accept_an_eof_span
+│   └── types.rs                  # Place, Line, LineColumn (moved from lint), PlaceBytes, TreePoint
+├── tree_write.rs                 # mod lines for the tree_write directory
+└── tree_write/                   # the `tree_write` concept or value
+    ├── interface.rs              # pub trait TreeWrite (12 writes), each write's doc comment and example on its declaration (about 260 lines)
+    ├── service.rs                # impl TreeWrite for FileTreeWriter<'_>, over `NumberingService` (about 340 lines, no ignore)
+    ├── service_test.rs           # form_of answers as is_token did (two nodes, one token: Node, Node, Token)
+    ├── fixtures.rs               # a recording TreeWrite for a walk's test (`fixtures` feature)
+    ├── file_tree_writer.rs       # mod lines for the file_tree_writer directory
+    └── file_tree_writer/         # the `file_tree_writer` concept or value
+        ├── value.rs              # FileTreeWriter: finished, classify_written_fields
+        └── value_test.rs         # finished_answers_the_tree_it_wrote
 ```
-No `inbound/`, `outbound/`, `application/` or `domain/` folder (`no-hex-folders`); no `errors.rs` (nothing fails).
-Outside src: the crate's tests folder holds the allocations binary (an ordinary test target, the default harness; GAPS 29 Nov: gap 2),
-`ryo_measure::allocations::counting_allocator::value::CountingAllocator` as `#[global_allocator]` (settlement 4; was `dhat::Alloc`, RECHECK  [changed: RECHECK-SHARED 29 Nov: O3: the counting allocator is in ryo_measure proper (`allocations::counting_allocator::value`), not under `fixtures`]
-29 Nov: N53), two `#[test]` functions, each counting its own thread through `CountingAllocator::counts` (main's, at N and 4N elements, reported as `allocation::language::reading_allocates_as_the_parser_library_does`, and `tree_reads_cross_no_owned_cell`, RECHECK
-29 Nov: N22, N23); the crate's divan bench is `benches/performance.rs` (moves.tsv); [changed: GAPS 29 Nov: gap 2: libtest-mimic is not in build 139's lock and is not needed: CountingAllocator::counts reads the calling thread's own calls (domain/measure api.txt), so each #[test] counts only itself and the default libtest harness serves, as table's tests/allocations.rs; the binary is a test target of its own, harness on];
-moves.tsv row 43, tests.tsv). [changed: REVIEW 29 Nov: I3, F3, D4: the allocation test was in `file_tree/value_test.rs`, where a
-global allocator counts every unit test running beside it; each value_test.rs names its test; the two service.rs files
-carry the file-length ignore the tip's `node_table/service.rs` carries (service.rs:1), each one concept moved whole] [changed: RECHECK-SHARED 29 Nov: D4 (owner: "No, no exception"): no file-length ignore; the files are
-split by concept instead: `tree_text/` takes the six text and file-level reads (`TreeRead`'s supertrait `TreeText`, so every caller
-bounded by `TreeRead`, the screen's `ScreenFile::Tree` and operators' `PlanInputs::Tree`, keeps every read with no change), each
-trait method's doc comment and example sits on its declaration in `interface.rs` (the tip's 413 + 240 doc lines leave the two
-service files), and the writer's numbering helpers (node_table/service.rs:112-276) are the crate-private concept `numbering/`, as
-relations' `form/`. Every file is under 400 lines (counted from the tip's ranges: tree_read/interface.rs about 330, tree_read/service.rs
-about 140, tree_text/ about 120 and 110, tree_write/interface.rs about 260, tree_write/service.rs about 340, numbering/service.rs
-about 170)]
+No `inbound/`, `outbound/`, `application/` or `domain/` folder (`no-hex-folders`); no `errors.rs` (nothing fails); no
+file-length ignore (owner: "No, no exception"): the files are split by concept. Every file is under 400 lines, counted
+from the tip's ranges: tree_read/interface.rs about 330, tree_read/service.rs about 140, tree_text/ about 120 and 110,
+tree_write/interface.rs about 260, tree_write/service.rs about 340, numbering/service.rs about 170. Each trait method's
+doc comment and example sits on its declaration in `interface.rs` (the tip's 413 + 240 doc lines leave the two service
+files); the writer's numbering helpers (node_table/service.rs:112-276) are the crate-private concept `numbering/`, as
+relations' `form/`.
+Outside src: the crate's tests folder holds the allocations binary (an ordinary test target, the default harness;
+moves.tsv row 43, tests.tsv) with `ryo_measure::allocations::counting_allocator::value::CountingAllocator` as
+`#[global_allocator]` (settlement 4) and two `#[test]` functions, each counting its own thread through
+`CountingAllocator::counts`: main's, at N and 4N elements, reported as
+`allocation::language::reading_allocates_as_the_parser_library_does`, and `tree_reads_cross_no_owned_cell`. No
+libtest-mimic: `CountingAllocator::counts` reads the calling thread's own calls, so each test counts only itself. The
+crate's divan bench is `benches/performance.rs` (moves.tsv).
 
 ### 5w. Enum variants listed
 

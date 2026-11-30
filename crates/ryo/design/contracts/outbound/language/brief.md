@@ -117,15 +117,15 @@ Decisions already made (spec.md section 10; build as written):
    ├── Cargo.toml                                 # the manifest of this step: exact dependencies, `fixtures` only
    ├── LICENSE                                    # the crate's licence, as at build 139
    ├── README.md                                  # the crate's readme, as at build 139
-   ├── benches/
+   ├── benches/                                   # the crate's benches
    │   └── performance.rs                         # the divan bench: every measured method at N and 4N
-   ├── tests/
+   ├── tests/                                     # the integration tests
    │   ├── bdd.rs                                 # runs the walk and project acceptance features
    │   ├── compile_fail.rs                        # runs the ui cases
    │   ├── allocation.rs                          # a walk allocates as the parser library does; a second fill no column
    │   ├── points.rs                              # the services enter every point over `RecordingInstruments`
    │   └── ui/                                    # *.rs + .stderr: the 8 fail_/pass_ cases, the SDK's 14, decision 12.3's case
-   └── src/
+   └── src/                                       # the crate's source
        ├── lib.rs                                 # pub mod inbound, outbound, domain; the kit behind fixtures; the 78 re-exports
        ├── cases.rs                               # the case harness, #[cfg(test)]
        ├── inbound.rs                             # pub mod use_cases
@@ -428,8 +428,8 @@ Decisions already made (spec.md section 10; build as written):
    (one column...
       `a_fill_writes_only_the_demanded_columns`, `a_fixed_word_is_its_place_in_each_languages_own_words`,
       `a_fill_crosses_once_per_column`
-   File `src/outbound/language/fixtures/contract.rs` (new, 1): LanguagePort cases run over linked(Languages) and the
-   fake: conne...
+   File `src/outbound/language/fixtures/contract.rs` (new, 1): LanguagePort cases run over linked(Languages) and
+   the fake: conne...
       `the_language_port_contract`
    File `src/outbound/language/adapters/linked/adapter_test.rs` (new, 1): the contract over linked(Languages) of the
    fixture lan...
@@ -578,7 +578,7 @@ Decisions already made (spec.md section 10; build as written):
       idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
    DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool
       inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
-   DONE WHEN: I12, I13, I14 (section 5; the Integrator runs them after benchmarks (.25) joins)
+   DONE WHEN: I12, I13, I14
 
 7. HOLD THE PERFORMANCE
    Rows 3, 4, 5, 12, 24, 31, 33, 39, 44, 45 (perf-gains.tsv; sheet.md section 7; rows 3, 31, 33, 45 name

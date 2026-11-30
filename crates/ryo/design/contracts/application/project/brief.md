@@ -298,8 +298,7 @@ Decisions already made (spec.md section 10; build as written):
    HostTables`,
    `&(dyn FileProject + Sync)`, and `P: ?Sized` for the project tables (generic, statically dispatched in lint).
    b) Never built or reached for here: a store (made only from the injected factory, per job with its `WorkerShare`), a
-   store
-   type by name, a scheduler or a thread or rayon (the scheduler comes in through `SpreadService`), a memory reading
+   store type by name, a scheduler or a thread or rayon (the scheduler comes in through `SpreadService`), a memory reading
    (the budget
    comes in), a clock, a cache, the disk or an `Environment` (`std::fs`), another crate's service, a global, static or
    singleton,
@@ -427,8 +426,8 @@ Decisions already made (spec.md section 10; build as written):
    File `src/inbound/use_cases/receive/use_case_test.rs` (restated, 2): a manifest file reaches the hand-over through
    `CrossFile`...
       `manifest::succeeds`, `manifest::refuses`
-   File `src/inbound/use_cases/cross_file/use_case_test/cross_file/test.rs` (restated, 14): main's cross-file
-   application: publi...
+   File `src/inbound/use_cases/cross_file/use_case_test/cross_file/test.rs` (restated, 14): main's
+   cross-file application: publi...
       `publication::succeeds`, `cross_file::succeeds`, `cross_file::refuses`, `budget::succeeds`, `fed::succeeds`,
       `generation::succeeds`, `partials::succeeds`, `population::succeeds`, `root_set::succeeds`,
       `single_rule::succeeds`,
@@ -567,7 +566,7 @@ Decisions already made (spec.md section 10; build as written):
    DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool
       inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop; hand the adapter to a
       crate-private service
-   DONE WHEN: I7, I8, I9 (section 5; the Integrator runs them after benchmarks (.25) joins)
+   DONE WHEN: I7, I8, I9
 
 7. HOLD THE PERFORMANCE
    Rows 4, 7, 23 (perf-gains.tsv; sheet.md section 7), and 18, 1, 13, 2, 14, 53 touched.

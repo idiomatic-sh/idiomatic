@@ -372,49 +372,48 @@ No bare primitive, `Option` or `Arc` is left in a public line (owner: "no public
 - `Shape.columns: Vec<ShapeColumn>` with `ShapeColumn { name, kind }` in place of `Vec<(ColumnName, CellKind)>` (`no-bare-tuples`, V10); same order; a caller writes `ShapeColumn { name, kind }` where it wrote `(name, kind)`.
 - Rows V55 (`TablePort` has no adapter in its own crate) and V60 (its four handle traits beside it) of tm-violations.md: resolved by the domain pattern (section 5u): `TablePort` is `Tables`, an interface of the contract concept `tables/`, not a port; the four handles are its handles under `kind-suffix` 0.2.0 and `interface-shape` 0.2.0.
 
-**Files (DOMAIN 28 Nov).** The concept tree (PATTERN.md; domain-interfaces.md section 1); every file is named by its
-primitive, the concept and the value are directories, and each module file beside one holds `mod` lines only:
-```
+**Files.** The concept tree (PATTERN.md; domain-interfaces.md section 1); every file is named by its primitive, the
+concept and the value are directories, and each module file beside one holds `mod` lines only:
+```text
 crates/domain/idiomatic-sh-ryo-table/src/
-├── lib.rs                     `pub mod tables; pub mod store_factory;` and the flat `pub use` of the 21 names on api.txt's USE CASES and PORTS sections
-├── store_factory.rs           `pub mod interface; pub mod types;` `#[cfg(feature = "fixtures")] pub mod fixtures;` (DI 28 Nov, section 5j)
-├── store_factory/             contract concept: outbound/store's `Stores` implements `StoreFactory`; no service.rs
-│   ├── interface.rs           StoreFactory (`type Store: Tables`, `worker`)
-│   ├── types.rs               WorkerShare
-│   ├── fixtures.rs            `pub mod contract;` only
-│   └── fixtures/
-│       └── contract.rs        the case every factory runs: `each_worker_store_runs_the_table_cases` (section 6e)
-├── tables.rs                  `pub mod interface; pub mod types; mod errors; pub mod shape;` `#[cfg(feature = "fixtures")] pub mod fixtures;`
-└── tables/                    contract concept: outbound/store's `Store` implements `Tables`; no service.rs
-    ├── interface.rs           Tables; its handles TableRead, ColumnRead, TableWrite, TableFill (no default bodies)
-    ├── types.rs               ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, Half, NameText, Offset,
-    │                          Position, RowCount, RowNumber, ShapeColumn
-    ├── errors.rs              TableError (`pub(crate)`)
-    ├── shape.rs               `pub mod value;` `#[cfg(test)] mod value_test;`
-    ├── shape/
-    │   ├── value.rs           Shape: `From<Vec<ShapeColumn>>`, `columns`, `column_number` (`pub(crate)`)
-    │   └── value_test.rs      main's `a_column_past_the_row_is_refused`, restated by name (section 6d)
-    ├── word_map.rs            `pub mod value;` `#[cfg(test)] mod value_test;`   [new: PICKS 29 Nov: pick 6 (store 13.8): the word map is the store's one call]
-    ├── word_map/
-    │   ├── value.rs           WordMap: `new`, `own` (the maps build 139's packet makes once per file, packet.rs:104-120)
-    │   └── value_test.rs      a map made from base and own words answers each word's run number
-    ├── fixtures.rs            `pub mod contract; pub mod crossings; pub mod store;` only
-    └── fixtures/
-        ├── contract.rs        the cases every store runs (sections 6d, 6e; tests.tsv rows naming contract.rs)
-        ├── crossings.rs       Crossings, the spike C counters renamed (section 6e)
-        └── store.rs           CountingStore: the one fixture store, one `Vec<CellWord>` per column, implements `Tables` and `StoreFactory`
+├── lib.rs                     # `pub mod tables; pub mod store_factory;` and the flat `pub use` of the 21 names on api.txt's USE CASES and PORTS sections
+├── store_factory.rs           # `pub mod interface; pub mod types;` `#[cfg(feature = "fixtures")] pub mod fixtures;` (section 5j)
+├── store_factory/             # contract concept: outbound/store's `Stores` implements `StoreFactory`; no service.rs
+│   ├── interface.rs           # StoreFactory (`type Store: Tables`, `worker`)
+│   ├── types.rs               # WorkerShare
+│   ├── fixtures.rs            # `pub mod contract;` only
+│   └── fixtures/                 # the `fixtures` concept or value
+│       └── contract.rs        # the case every factory runs: `each_worker_store_runs_the_table_cases` (section 6e)
+├── tables.rs                  # `pub mod interface; pub mod types; mod errors; pub mod shape;` `#[cfg(feature = "fixtures")] pub mod fixtures;`
+└── tables/                    # contract concept: outbound/store's `Store` implements `Tables`; no service.rs
+    ├── interface.rs           # Tables; its handles TableRead, ColumnRead, TableWrite, TableFill (no default bodies)
+    ├── types.rs               # ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, Half, NameText, Offset,
+    # │                          Position, RowCount, RowNumber, ShapeColumn
+    ├── errors.rs              # TableError (`pub(crate)`)
+    ├── shape.rs               # `pub mod value;` `#[cfg(test)] mod value_test;`
+    ├── shape/                    # the `shape` concept or value
+    │   ├── value.rs           # Shape: `From<Vec<ShapeColumn>>`, `columns`, `column_number` (`pub(crate)`)
+    │   └── value_test.rs      # main's `a_column_past_the_row_is_refused`, restated by name (section 6d)
+    ├── word_map.rs            # `pub mod value;` `#[cfg(test)] mod value_test;`
+    ├── word_map/                 # the `word_map` concept or value
+    │   ├── value.rs           # WordMap: `new`, `own` (the maps build 139's packet makes once per file, packet.rs:104-120)
+    │   └── value_test.rs      # a map made from base and own words answers each word's run number
+    ├── fixtures.rs            # `pub mod contract; pub mod crossings; pub mod store;` only
+    └── fixtures/                 # the `fixtures` concept or value
+        ├── contract.rs        # the cases every store runs (sections 6d, 6e; tests.tsv rows naming contract.rs)
+        ├── crossings.rs       # Crossings, the spike C counters renamed (section 6e)
+        └── store.rs           # CountingStore: the one fixture store, one `Vec<CellWord>` per column, implements `Tables` and `StoreFactory`
 ```
 Outside src: the crate's tests folder holds the allocations binary (moves.tsv row 30; tests.tsv), which declares
-`ryo_measure::allocations::counting_allocator::value::CountingAllocator` (the one counting allocator, settlement 4; a dev-dependency) and  [changed: RECHECK-SHARED 29 Nov: O3: the counting allocator is in ryo_measure proper (`allocations::counting_allocator::value`), not under `fixtures`]
-runs every case of both contract case files over `CountingStore`; `benches/performance.rs` is the crate's bench (moves.tsv row 34;
-brief item 9). [changed: RECHECK 29 Nov: N53, N36: `fixtures/allocations.rs` gone (a second counting allocator beside ryo_measure's);
-the bench added]
-[changed: REVIEW 29 Nov: D2, D3: the tree now equals moves.tsv: `store_factory/` is a contract concept and so has `fixtures.rs` +
-`fixtures/contract.rs` (tm-entries.md `domain-table` lists it in `contracts`; `concept@0.2.0` `is-contract` requires both); the three
-fixture files moves.tsv rows 33-35 make are listed; `fixtures.rs` holds `mod` lines only, so the reference store and `CountingStore`
-are one fixture (`fixtures/store.rs`), not two; `errors` is a private module as moves.tsv row 23 says; 21 names re-exported, not 22]
-Placed by the `domain-table` entry (`idiomatic.arch/domain@0.1.0`, `contracts = ["tables"]` (DI 28 Nov: and `"store_factory"`), `item-trait = []`; tm-entries.md
-sections 2 and 5), not by nu-hex: no `inbound/`, `outbound/`, `application/` or `domain/` folder.
+`ryo_measure::allocations::counting_allocator::value::CountingAllocator` (the one counting allocator, settlement 4; a
+dev-dependency) and runs every case of both contract case files over `CountingStore`; `benches/performance.rs` is the
+crate's bench (moves.tsv row 34; brief item 6). The tree equals moves.tsv: `store_factory/` is a contract concept and so
+has `fixtures.rs` + `fixtures/contract.rs` (tm-entries.md `domain-table` lists it in `contracts`; `concept@0.2.0`
+`is-contract` requires both); `fixtures.rs` holds `mod` lines only, so the reference store and `CountingStore` are one
+fixture (`fixtures/store.rs`); `errors` is a private module (moves.tsv row 23); 21 names are re-exported.
+Placed by the `domain-table` entry (`idiomatic.arch/domain@0.1.0`, `contracts = ["tables", "store_factory"]`,
+`item-trait = []`; tm-entries.md sections 2 and 5), not by nu-hex: no `inbound/`, `outbound/`, `application/` or
+`domain/` folder.
 
 ### 5u. Domain pattern (bead ryo-fmx3.1.13.23.4.107)
 The crate is one contract concept, `tables/` (domain-interfaces.md section 1; PATTERN.md). Each change on the listing, and why:

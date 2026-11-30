@@ -306,7 +306,7 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    LANDING GATE: none (no per-step point)
    MAY IMPORT: table, relations, operators, measure (the injected adapter); dev: measure with ["fixtures"]
       (RecordingInstruments, CountingAllocator); every one as package idiomatic-sh-ryo-<name>
-   DONE WHEN: (Integrator, after benchmarks (.25) joins; the same three lines are in section 5 INTEGRATOR)
+   DONE WHEN: (Integrator, after benchmarks (.25) joins; the same three lines are section 5's I11, I12, I13)
       cargo bench -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3   exits 0 and prints the three
          growth measures for each bench
       benchmark-collector profile crate:ryo_ryoql --by-crate --observers all --out /tmp/ryo_ryoql-profile   exits 0
@@ -499,63 +499,67 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-ryoql --all-targets --all-features --offline   exits 0 with
-         no warning
-      cargo public-api -p idiomatic-sh-ryo-ryoql -sss > /tmp/ryo_ryoql.api && python3
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_ryoql
-         /tmp/ryo_ryoql.api   prints nothing (rustdoc JSON of the crate may stand in for the text; listing-diff.py
-         normalises paths, whitespace and notations)
-      cargo test -p idiomatic-sh-ryo-ryoql --features fixtures --no-fail-fast   every test that reaches no generated
-         stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub
-         workspace), and build-notes.md lists it by name as STUB-GAP
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/ryoql
-         prints nothing
-   INTEGRATOR (bead .26, per layer, once this crate joins; not yours: real dependencies, tm, images):
-      cargo test -p idiomatic-sh-ryo-ryoql --features fixtures   the rows of tests.tsv whose destination is in this
-         crate pass, by name; none ignored
-      cargo tree -p idiomatic-sh-ryo-ryoql --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u
-         prints exactly measure, operators, relations, ryoql, table
-      git grep -n -E
-         'lower_with_observations|LoweringError|Checked::|Deferred|lowering_builder|keeper::|CatalogPort|winnow\(\)'
-         -- crates/ryo   prints nothing
-      git grep -n -E 'ryo_values::domain::(plans|written_rows|lineage|plan_orders)' -- crates/ryo   prints nothing
-      cd /tmp && rm -rf ryo_plan_oracle && mkdir ryo_plan_oracle && cd - && cp
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/validate-oracle/oracle-span.tsv
-         /tmp/ryo_plan_oracle/oracle-old.tsv && sed 's/ryo_sdk::/ryo::/g'
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/validate-oracle/zz_validate_oracle.rs >
-         crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs &&
-         ORACLE_OUT=/tmp/ryo_plan_oracle/oracle-new.tsv cargo test -p idiomatic-sh-ryo-sdk --test zz_validate_oracle
-         dump; rm crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs; cd /tmp/ryo_plan_oracle &&
-         python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/validate-oracle/classify.py   prints `same` for
-         every row but at most 707 `(a) computed -> keeper/other refusal` (decision A's 694 mutant + 13 plan rows) and
-         the 20 `unplanned query` rows of validate decision 2 (design-ryoql-lowering.md section 3); the harness file
-         is removed (the same command as plan's brief: both regenerate one oracle)
-      tm check crates/ryo   passes the step 8 entries with no new violation
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9
-         HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo_ryoql line and the total within +0.2% of build 139 for
-         each project and no BREACH line (gate-nocopy.md G1)
-      for p in fastapi dagster hono ripgrep root; do python3
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py "$(git rev-parse --short=9
-         HEAD)" $p || echo "BREACH $p"; done   prints MALLOC no more than +0.5% on each and no BREACH line
-         (gate-nocopy.md G3)
-      bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD)
-         /workspaces/idiomatic-target/ryoql-landing-images && bash
-         /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash
-         /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh gate-ryoql
-         "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/ryoql-landing-images@$(git
-         rev-parse HEAD)" startup && python3 /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-table.py
-         gate-ryoql-new   prints Python, TypeScript and Rust zero-file start-up at build 139 (gate-ryoql-b139, same
-         window, medians of three) or better beyond nf139's noise floor (gate-outcome.md)
-      bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)   prints PASS for every
-         step and exits 0 (the twelve workloads equal build 139's)
-      cargo bench -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3   exits 0 and prints the three
-         growth measures for each bench
-      benchmark-collector profile crate:ryo_ryoql --by-crate --observers all --out /tmp/ryo_ryoql-profile   exits 0
-         and writes /tmp/ryo_ryoql-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs
-         /tmp/ryo_ryoql-profile --crate ryo_ryoql   prints nothing
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-ryoql --all-targets --all-features --offline` | exits 0 with no warning |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text; listing-diff.py normalises paths, whitespace and notations) |
+| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-ryoql --features fixtures --no-fail-fast` | none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
+| B4 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static domain/ryoql` | prints nothing |
+
+```bash
+# B2: list the built crate's public items and compare them with api.txt.
+cargo public-api -p idiomatic-sh-ryo-ryoql -sss > /tmp/ryo_ryoql.api && \
+  python3 $C/checks/listing-diff.py ryo_ryoql /tmp/ryo_ryoql.api
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | every tests.tsv row whose destination is this crate passes against the real crates | `cargo test -p idiomatic-sh-ryo-ryoql --features fixtures` | the rows pass by name; none ignored |
+| I2 | the crate imports exactly what its sheet says | `cargo tree -p idiomatic-sh-ryo-ryoql --edges normal --depth 1 \| grep -o 'idiomatic-sh-ryo-[a-z_-]*' \| sort -u` | prints exactly measure, operators, relations, ryoql, table |
+| I3 | nothing of the older lowering or the catalog port is left | see I3 below | prints nothing |
+| I4 | nothing names the deleted values modules | `git grep -n -E 'ryo_values::domain::(plans\|written_rows\|lineage\|plan_orders)' -- crates/ryo` | prints nothing |
+| I5 | the front answers are unchanged (span oracle and validate contract) | see I5 below | prints `same` for every row but at most 707 `(a) computed -> keeper/other refusal` (decision A's 694 mutant + 13 plan rows) and the 20 `unplanned query` rows of validate decision 2 (design-ryoql-lowering.md section 3); the harness file is removed (the same command as plan's brief: both regenerate one oracle) |
+| I6 | Tastemaker passes on the crate | `tm check crates/ryo` | passes the step 8 entries with no new violation |
+| I7 | instructions within +0.2% of build 139 (gate G1) | see I7 below | prints a CRATE ryo_ryoql line and the total within +0.2% of build 139 for each project and no BREACH line (gate-nocopy.md G1) |
+| I8 | allocator calls within +0.5% of build 139 (gate G3) | see I8 below | prints MALLOC no more than +0.5% on each and no BREACH line (gate-nocopy.md G3) |
+| I9 | zero-file start-up holds build 139 | see I9 below | prints Python, TypeScript and Rust zero-file start-up at build 139 (gate-ryoql-b139, same window, medians of three) or better beyond nf139's noise floor (gate-outcome.md) |
+| I10 | findings identical to build 139 on the twelve workloads | `bash $P/short-check.sh $(git rev-parse HEAD)` | prints PASS for every step and exits 0 |
+| I11 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I12 | the crate appears in every per-crate measure | `benchmark-collector profile crate:ryo_ryoql --by-crate --observers all --out /tmp/ryo_ryoql-profile` | exits 0 and writes /tmp/ryo_ryoql-profile/by-crate.json |
+| I13 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/ryo_ryoql-profile --crate ryo_ryoql` | prints nothing |
+
+```bash
+# I3: no older-lowering name, catalog port or winnow factory anywhere in the product tree.
+git grep -n -E \
+  'lower_with_observations|LoweringError|Checked::|Deferred|lowering_builder|keeper::|CatalogPort|winnow\(\)' -- crates/ryo
+# I5: regenerate the span oracle through the SDK and classify each answer against the frozen one.
+cd /tmp && rm -rf ryo_plan_oracle && mkdir ryo_plan_oracle && cd - && \
+  cp $P/stage2/validate-oracle/oracle-span.tsv /tmp/ryo_plan_oracle/oracle-old.tsv && \
+  sed 's/ryo_sdk::/ryo::/g' $P/stage2/validate-oracle/zz_validate_oracle.rs \
+    > crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs && \
+  ORACLE_OUT=/tmp/ryo_plan_oracle/oracle-new.tsv cargo test -p idiomatic-sh-ryo-sdk --test zz_validate_oracle dump; \
+  rm crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs; \
+  cd /tmp/ryo_plan_oracle && python3 $P/stage2/validate-oracle/classify.py
+# I7: instruction counts by crate on each gate workload, compared with build 139.
+for p in fastapi dagster hono ripgrep root; do
+  PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"
+done
+# I8: allocator calls on each gate workload, compared with build 139.
+for p in fastapi dagster hono ripgrep root; do
+  python3 $S/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"
+done
+# I9: build the images, measure zero-file start-up beside build 139 in one window, and compare.
+bash $P/images.sh $(git rev-parse HEAD) /workspaces/idiomatic-target/ryoql-landing-images && \
+  bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash $G/window-nine.sh gate-ryoql \
+    "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/ryoql-landing-images@$(git rev-parse HEAD)" \
+    startup && \
+  python3 $G/window-table.py gate-ryoql-new
+```
 
 ## 6. If the work order is wrong
 

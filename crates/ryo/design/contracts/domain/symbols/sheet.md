@@ -372,37 +372,37 @@ No bare primitive, `Option` or `Arc` is left in a public line.
   section 9): `Lookup` and `Intern` are concept interfaces (no `*UseCase`, several methods allowed), the values implement
   them in their concepts' `service.rs`, and the values keep their methods in `value.rs`.
 
-**Files (DOMAIN 28 Nov, PATTERN.md section 3).** Two concepts; every file named by its primitive; placed by
-`domain-symbols` (`idiomatic.arch/domain@0.1.0`, `contracts = []`, `item-trait = []`).
-```
+**Files** (PATTERN.md section 3). Two concepts; every file named by its primitive; placed by `domain-symbols`
+(`idiomatic.arch/domain@0.1.0`, `contracts = []`, `item-trait = []`).
+```text
 crates/domain/idiomatic-sh-ryo-symbols/src/
 ├── lib.rs                       # mod lookup; mod intern; the flat pub use of the listing's nine names
 ├── lookup.rs                    # pub mod interface; pub mod service; pub mod types; pub mod frozen_dictionary; #[cfg(test)] mod service_test;
-├── lookup/
+├── lookup/                       # the `lookup` concept or value
 │   ├── interface.rs             # pub trait Lookup { count, find, text }
 │   ├── service.rs               # impl Lookup for FrozenDictionary; impl Lookup for Dictionary
 │   ├── service_test.rs          # the Lookup cases of section 6, run against both values
 │   ├── types.rs                 # TextId, TextBytes, TextCount, TextLookup, BodyMatch
 │   ├── frozen_dictionary.rs     # pub mod value; #[cfg(test)] mod value_test;
-│   └── frozen_dictionary/
+│   └── frozen_dictionary/        # the `frozen_dictionary` concept or value
 │       ├── value.rs             # pub struct FrozenDictionary { .. }: layer, same; Clone, Default
 │       └── value_test.rs        # same: Shared for clones, Separate for equal freezes; Send + Sync assertion
 ├── intern.rs                    # pub mod interface; pub mod service; pub mod dictionary; #[cfg(test)] mod service_test;
-└── intern/
+└── intern/                       # the `intern` concept or value
     ├── interface.rs             # pub trait Intern: Lookup { intern, reserve }
     ├── service.rs               # impl Intern for Dictionary
     ├── service_test.rs          # one text one id; reserve never found by intern; low ids equal across layers; a foreign id panics
     ├── dictionary.rs            # pub mod value; #[cfg(test)] mod value_test;
-    └── dictionary/
-        ├── value.rs             # pub struct Dictionary { .. }: base, clear, freeze, seeded, share [REVIEW 29 Nov: seeded, share added]
+    └── dictionary/               # the `dictionary` concept or value
+        ├── value.rs             # pub struct Dictionary { .. }: base, clear, freeze, seeded, share
         └── value_test.rs        # clear voids own ids; freeze keeps reserved words reserved; seeded copies share's words and reserved marks; Send assertion
 ```
 No `constants.rs` (no literal: the width is `u32` in the newtypes), no `errors.rs` (no failure: api.txt "failures"), no
 `fixtures.rs` (a caller's fixture is the real value, `FrozenDictionary::default().layer()` and a few interns: pure and
 cheap, PATTERN.md test 3). The layout (`hashbrown::HashTable`, the byte buffer) is private to the two `value.rs` files.
-Outside src: `tests/allocations.rs` (the allocation binary, ryo_measure's `CountingAllocator` as its global allocator, one test
-alone in its process: `intern_allocations_independent_of_n`; moves.tsv's last row) and `benches/performance.rs` (brief item 9).
-[changed: RECHECK 29 Nov: N22, N36]
+Outside src: `tests/allocations.rs` (the allocation binary, ryo_measure's `CountingAllocator` as its global allocator, one
+test alone in its process: `intern_allocations_independent_of_n`; moves.tsv's last row) and `benches/performance.rs`
+(brief item 6).
 
 **Surface.** Owner: "the ONLY contracts that we should see are the use cases". The listing has 39 public lines, 0
 private: USE CASES 39, PORTS 0, FACTORIES 0. `Lookup` and `Intern` with their types; the values that implement them,
