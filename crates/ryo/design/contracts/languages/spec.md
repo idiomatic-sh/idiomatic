@@ -1,0 +1,287 @@
+# languages: Technical Requirements
+
+## 0. Beads
+
+| Bead | What it tracks | State |
+|---|---|---|
+| ryo-fmx3.1.13.23.4.171.22 | the spec work for these crates (drafting, review, owner audit) | open |
+| ryo-fmx3.1.13.23.5.20 | the crates' build | open |
+
+## 1. Purpose
+
+`languages` is nine crates, one per language: python, typescript, rust, go, html, css, markdown, json and toml (package
+`idiomatic-sh-ryo-<lang>`, library `ryo_<lang>`). Each owns the facts of its one language: how its files are recognised,
+parsed by its parser library, walked into the tree, filled into the catalog's relations, and how its manifests are read.
+Each implements outbound/language's two use cases, `WalkUseCase` and `ProjectUseCase`, once and privately; an edge reaches
+a language only through `linked(I)`. They are separate crates so that each language is one thing with its own parser
+dependencies, and so that a language change (a fill, a walker, a rule pack in its benchmark folder) lands inside one crate
+alone. A language depends on `ryo_language` alone and never names the SDK, the linter or the query engine.
+
+## 2. Scope
+
+| In | Out |
+|---|---|
+| recognising a language's files and parsing them with its parser library | the walk and project contracts themselves, `link!`, `fills!`, `reads!`, the conformance kit (outbound/language) |
+| writing the tree through `ryo_tree::TreeWrite` and the store's inherent writer calls | the tree, `FileTree`, `KindSet`, the tree calls (domain/tree) |
+| filling the catalog's relations through `Fillers` and `FillItem` | the catalog's shared relations (domain/relations) |
+| reading manifests (python, typescript, rust, go) through `ProjectUseCase` | scheduling files and running rules (application/execute, inbound/lint) |
+| the two relations one language alone fills: python's `indent-region`, rust's `mention` (named relations) | the run's dictionary (domain/symbols) |
+| composing its own parser, manifest readers, notes codec, module context (python) and job scheduler (rust) inside `linked` | building a measuring adapter or naming a real tool (edges, outbound/profile) |
+| test support behind `fixtures`: `fixtures::walk`, `fixtures::expected`, the project fixtures, the case harness `cases` | collecting the nine into the list the lint crate takes (the edges) |
+| restoring the allocation test and the provider bench in all nine | the linter benchmarks' harness code (benchmarks) |
+
+## 3. Definitions
+
+| Term | Meaning |
+|---|---|
+| the walk | a language's implementation of `WalkUseCase` with `Fillers`: one pass per file that writes the tree and fills relations on demand. |
+| the project reader | a language's implementation of `ProjectUseCase`: reads manifests and answers repository-wide facts. |
+| `ParseContract` | build 139's third per-file contract in each language; it only wrapped the walk again and drifted from it. It is dropped. |
+| `linked` | the one constructor of a language: `linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection`, made by `ryo_language::link!`. |
+| `NumberedWalk` | outbound/language's wrapper that hands the engine the numbered column visit; `link!` wraps each walk in it once. |
+| fill | one `Fillers::<relation>` call that writes a relation's columns for one file. |
+| named relation | a relation one language alone declares (`WalkUseCase::named_declarations`) and fills (`Fillers::named`). |
+| frozen routes | each language's `tests/routes` tables: row counts and digests of every relation it fills, recorded at build 139. |
+| conformance | each language's catalog rows compared with its hand-written `expected.rs` fixtures (python 53, typescript 35, rust 26, go 23, html 12, markdown 12, json 11, toml 11, css 10). |
+| husk | a file holding only a comment; 96 of them (43 tests) are not carried. |
+| the kit | the injected measuring adapter `I: ryo_language::Instruments` (the re-export of `ryo_measure::Instruments`); `InstrumentsOff` in the product. |
+| build 139 | the perf branch tip, commit 2a207464c, the reference the gate compares against. |
+| B133 | commit f0219b3b3, cited for tests and benches that existed only there. |
+
+## 4. Context
+
+| Imports (Ryo crates) | Outside crates | Called by | Crossed per |
+|---|---|---|---|
+| language (every relations, table, symbols, operators, tree and measure name through `ryo_language`'s re-exports) | each language's parser libraries at build 139's versions (python ruff_python_parser; typescript oxc; rust ra_ap_syntax; go tree-sitter-go; html swc_html_parser; css cssparser; markdown pulldown-cmark; json jsonc-parser; toml toml_parser; full list in brief.md section 3 item 1) | edges/sdk, edges/cli, the lint images, the three linter benchmarks, Tastemaker | file |
+
+## 5. Contract
+
+### 5.1 Use cases (what the crate offers)
+
+```rust
+// none of its own: each language implements outbound/language's two use cases, privately
+impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase for PythonWalk<WalkPorts<I>> { /* with Fillers, through ryo_language::fills! */ }
+impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase for ProjectContract { /* manifest-form ryo_language::reads! */ }
+```
+
+### 5.2 Ports (what the crate needs or implements)
+
+```rust
+// none declared publicly. Each language implements, privately:
+//   ryo_language::IdentifierTest (python, rust, typescript), ryo_language::FillItem, ryo_language::KeyedFillItem,
+//   ryo_language::ManifestItem, ryo_language::declared::Manifest, ryo_language::ExpectedRow (its fixtures).
+// Each calls, privately, the author library (Builders, Decoded, ElementReads, ExpansionMarks, Files, Flow, Keys, Names,
+//   Notes, ProjectContext, Shapes, SymbolTable, Targets, Trees, Connection) and ryo_tree::tree_write::interface::TreeWrite.
+// Crate-internal ports stay crate-internal: SyntaxPort (all nine), NotesPort, ManifestReadingPort, rust's JobSchedulingPort, ..
+```
+
+### 5.3 Factories (how an edge builds it)
+
+```rust
+// all nine: ryo_css, ryo_go, ryo_html, ryo_json, ryo_markdown, ryo_python, ryo_rust, ryo_toml, ryo_typescript
+pub fn linked<I: ryo_language::Instruments>(instruments: I) -> ryo_language::LanguageConnection;
+// python only: the Ruff benchmark picks the Python version it parses
+pub fn linked_with_settings<I: ryo_language::Instruments>(
+    settings: ryo_python::settings::parser_settings::value::PythonParserSettings, instruments: I,
+) -> ryo_language::LanguageConnection;
+
+// behind the `fixtures` feature, all nine
+pub mod fixtures {
+    pub fn expected() -> ryo_language::contract::Fixtures;
+    pub fn walk<I: ryo_language::Instruments>(instruments: I)
+        -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase;
+}
+// python, behind `fixtures`
+pub fn fixtures::walk_with_settings<I: ryo_language::Instruments>(PythonParserSettings, I)
+    -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase;
+pub fn fixtures::contracts::{pep621, pip, pipenv, poetry, uv}<I: ryo_language::Instruments>(I)
+    -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase;   // five functions
+// rust, behind `fixtures`
+pub fn fixtures::contracts::project<I: ryo_language::Instruments>(I)
+    -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase;
+```
+
+### 5.4 Key types
+
+```rust
+// python only
+pub mod settings {
+    pub mod types {
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum PythonTargetVersion { Py37, Py38, Py39, Py310, Py311, Py312, Py313, Py314, Py315, #[default] Latest }
+    }
+    pub mod parser_settings { pub mod value {
+        pub struct PythonParserSettings { /* private field */ }
+        impl PythonParserSettings { pub fn new(version: super::super::types::PythonTargetVersion) -> Self; }
+    } }
+}
+// 53 public lines in all: python 19, rust 6, the other seven 4 each; every other item is private (api.txt, NO LONGER PUBLIC)
+```
+
+## 6. Requirements
+
+| ID | Requirement | Verified by |
+|---|---|---|
+| REQ-LANGUAGES-1 | A language MUST be reached only through `linked(I)` (python also `linked_with_settings(PythonParserSettings, I)`); `walk()` MUST NOT be on the product surface. | listing check (api.txt); `git grep 'pub fn walk(_with_settings)?\('` prints nothing; Tastemaker `idiomatic.ryo/language (one way in)` |
+| REQ-LANGUAGES-2 | Each language MUST implement the walk and the project reader once, as outbound/language's `WalkUseCase` and `ProjectUseCase`; `ParseContract` MUST NOT exist. | tests `walk_contract_cases`, `project_contract_cases`; conformance and frozen routes |
+| REQ-LANGUAGES-3 | A language MUST import `ryo_language` alone among Ryo crates and MUST NOT name the SDK, the linter or the query engine. | `cargo tree` prints `idiomatic-sh-ryo-<lang>` and `idiomatic-sh-ryo-language` only; Tastemaker `language-dependencies` |
+| REQ-LANGUAGES-4 | Rows and the tree MUST be written through generic and concrete calls: no `&mut dyn Rows` in a fill path (the 45 hand-written lines become generic), one `dyn` call per file and one per column. | test `a_fill_crosses_once_per_column_and_never_per_row`, `a_second_files_fill_allocates_no_column`, `allocation (allocations_of_linked)` |
+| REQ-LANGUAGES-5 | What each language fills MUST NOT change: the same facts and rows as build 139; `indent-region` and `mention` are filled by python and rust as named relations with the same rows. | conformance, frozen routes, the `indent_region` and `mention` service tests; gate findings and parity |
+
+## 7. Behaviour
+
+```gherkin
+Feature: link a language
+
+  Scenario: an edge links a language
+    Given the measuring adapter InstrumentsOff
+    When the edge calls ryo_go::linked(instruments)
+    Then it gets a LanguageConnection whose walk is wrapped once in NumberedWalk
+    And no second walk is built
+
+  Scenario: a caller picks the Python version
+    Given PythonParserSettings::new(PythonTargetVersion::Py312)
+    When it calls ryo_python::linked_with_settings(settings, instruments)
+    Then the connection parses Python 3.12
+    And ryo_python::linked(instruments) is the same as linked_with_settings with the default settings (Latest)
+
+Feature: walk a file
+
+  Scenario: python uses the project
+    Given the python walk
+    When the engine asks uses_project
+    Then the answer is true
+    And the other eight answer false
+
+  Scenario: the rows are unchanged
+    Given a language's conformance fixtures and frozen routes recorded at build 139
+    When the language's walk fills every relation it declares
+    Then every row equals its expected.rs row
+    And every frozen count and digest is unchanged
+
+  Scenario: a relation only one language fills
+    Given the python walk
+    When the engine asks named_declarations
+    Then the answer is [INDENT_REGION]
+    And Fillers::named fills indent-region with the rows build 139 filled
+    And a language without a named relation answers Err(WalkError::Unsupported) from named
+
+  Scenario: no per-row crossing
+    Given a fill of one relation over one file
+    When it writes N rows
+    Then the fill crosses into the table once per column and never per row
+    And a second file's fill allocates no new column
+
+Feature: test support
+
+  Scenario: a fixture walk
+    Given the fixtures feature
+    When a test calls ryo_css::fixtures::walk(InstrumentsOff::new())
+    Then it gets the css walk with its type fixed at build time
+
+  Scenario: a python fixture declares no target version
+    Given a text fixture with no target version
+    When configuration::select reads it
+    Then it answers a ConfiguredFixture built with the default settings
+```
+
+## 8. Performance
+
+| Gain it carries | Where it lives | What in the contract it depends on |
+|---|---|---|
+| row 3: python fills read `Demand`, so python can fill only the columns a rule reads (open loss: fastapi +12%, dagster +16 to +27%) | python's fills | `FactSource::fill(.., &Demand, ..)`, `FillItem::fill(.., &Demand, ..)`; the demand is tested once per fill, never per row |
+| row 4: the project environment only for a language that uses it (+25% CPU without) | python's walk answers `uses_project` `true` | the walk's metadata |
+| row 5: the nine on the numbered column visit (Go 15.78 -> 14.40 CPU-s; hono 1.38 -> 1.29 s) | each walk, wrapped once by `link!` in `NumberedWalk` | `WalkUseCase`; generic `Rows` |
+| row 12: fill on first use, per relation | each `Fillers::<relation>` called at most once per relation per file | `FactSource::fill` |
+| row 24: one provider call per file (dagster 13.18 -> 12.33) | each language's `Fillers::File` view, built once per file and lent to every fill | `FileTree` is `Sync` |
+| rows 31 and 44: binding and name fills; one parse per file (nine rules 1.82 -> 0.87 s; Django 32.46 -> 28.08) | python `domain/binding_facts`, its helpers made generic | generic `Rows` |
+| row 33: child ids placed by parent; one-pass walker (first half 1.83 -> 0.70) | python `adapters/ruff_python_parser/writer/service.rs`, through the tree writer's inherent calls `set_syntax_acceptance`, `diagnose_with_metadata`, `embed`, never `dyn` | the tree's writer |
+| row 39: native reads as columns; texts to symbol ids (Django 16.29 -> 13.93) | fills write whole columns into the worker's dictionary | Django instructions at build 139's or better |
+| row 45: 21 rules as per-candidate checks (19.93 -> 15.00) | rule text in `python/benchmarks/linters/ruff/rules/` | untouched |
+| row 56: rule text over relations every language fills (`token_link`, `annotation_evaluation`) | those fills' columns, unchanged | the catalog relations |
+
+| Mechanism it must not change | Why |
+|---|---|
+| M10: the language facts a load needs | the plan reads them at load |
+| M13: a language's words and the run's (REVERT) | the per-file `Dictionary` layer over the language's base |
+| M42: the per-file walk (RELOCATE) | one walk per file; the second contract goes |
+| M43: the tree's home (RELOCATE) | the tree is domain/tree's |
+
+| Gate cell it answers for | Build 139 | Pass rule |
+|---|---|---|
+| G1 instructions of each `ryo_<lang>` crate of at least 1% of the total | measured beside the new tree on fastapi, dagster, hono, ripgrep, root | +0.2% or less |
+| G1 program total | the same five | +0.2% or less |
+| G3 allocator calls | the same five | +0.5% or less |
+| bar cells: dagster, Django, pandas, fastapi (python); hono, vite (typescript); ripgrep, clap (rust): CPU one worker, peak one worker, ten-worker wall | nf139 medians | `median(new) <= median(b139) x (1 + NF)` |
+| Django instructions (row 39) | build 139's total | at build 139's or better |
+| landing-gate lines (per-file walk points) | build 139 with InstrumentsOff | +0.2% instructions or less (brief.md section 3 item 6) |
+| findings and parity | Ruff 412/413 and 411/413 on dagster, Oxlint 2,644/2,687, Clippy 1,015/1,015, Tastemaker 294/294 | identical |
+
+go, html, css, markdown, json and toml have no bar cell: their files run only in their provider benches, which must stay
+no worse than build 139's at N and 4N.
+
+## 9. Dependency injection and measurement
+
+| Constructor | Takes (each collaborator and its trait) | Composed by |
+|---|---|---|
+| `ryo_<lang>::linked` (all nine) | `I: ryo_language::Instruments`, passed to `link!`; inside, the language builds its `SyntaxPort` (held in `WalkPorts`, one `dyn` call per file) | edges/sdk, edges/cli, the lint images, the linter benchmarks, Tastemaker |
+| `ryo_python::linked_with_settings` | `PythonParserSettings`, `I: ryo_language::Instruments` | the Ruff benchmark |
+| python, inside `linked` | `ProjectContract::new(adapters, notes, module_context, instruments)`: manifest readers, notes codec, module context | itself |
+| rust, inside `linked` | `ProjectContract::new(.., scheduler: Arc<dyn JobSchedulingPort>, instruments)`: its job scheduler on the caller's pool | itself |
+| `fixtures::walk`, python `walk_with_settings` and `contracts::*`, rust `contracts::project` | `I: ryo_language::Instruments` | tests and provider benches |
+
+| Never builds or reaches for itself | Handed in instead |
+|---|---|
+| the SDK, the linter, the query engine, any Ryo crate but `ryo_language` | not used |
+| a store, dictionary or tree other than the ones `ryo_language` lends per file | through the walk request |
+| a clock, allocator counter, tracing span or measuring adapter | `I` through `linked` |
+| a global or static | not used |
+
+| No flags: build 139 behaviour switch | Replaced by |
+|---|---|
+| F11: `RYO_ROUTES_RECORD`, `RYO_ROUTES_CORPUS`, `RYO_ROUTES_CORPUS_NAME` read by the kit's `routes_frozen` | `routes_frozen` verifies only; `record_routes` and `routes_corpus_frozen` are called by the `tools/routes_record` binary (outbound/language) |
+| F17: the cli's nine per-language cargo features | the `ryo` composition passes all nine `linked(..)` connections (edges/cli) |
+| `ParseContract`, a second walk beside the walk | one walk, one project reader |
+| `walk()` on the product surface | `fixtures::walk()` behind `fixtures` |
+| python's `uses_project`: `true` in the parse copy, `false` in the walk | the walk answers `true` |
+| the only feature | the test-only `fixtures` (flags-audit F15) |
+
+`PythonParserSettings` and `PythonTargetVersion` are data handed to the constructor, not switches.
+
+| Measuring point | Where | Rows in / out |
+|---|---|---|
+| `language.walk.syntax` (`LanguagePoint::WalkSyntax`) | all nine, around the parse and tree write in the walk | out: elements written (python, typescript) |
+| `language.walk.model` (`WalkModel`) | python, around string annotations read as type expressions | in: strings examined |
+| `language.walk.recognize` (`WalkRecognize`) | typescript, around the embedded script search | no |
+| `language.walk.tree` (`WalkTree`) | rust (tape replayed into the tree), go (field roles classified) | out: elements written / classified |
+| `language.project.manifest` (`ProjectManifest`) | python, around the manifest readers | out: manifests read |
+| `language.project.context` (`ProjectContext`) | python, around the module context below the root | out: files consulted |
+| `language.project.spread` (`ProjectSpread`) | rust, around the project jobs spread on the caller's pool | in: jobs |
+
+The point names are `ryo_language`'s; no language has a point type of its own. Every per-file, per-fill and per-project
+point is placed once by `ryo_language` for all nine.
+
+Places with deliberately no point: each tree element written inside the syntax adapter (per element); one
+`Fillers::<relation>` row (per row); recognising a path (per element); python, one file's note decoded (per element); rust,
+one project job (per element). These are measured out of process by crate.
+
+## 10. Decisions
+
+| # | Decision | Outcome | State | Why |
+|---|---|---|---|---|
+| 1 | Move all nine onto the one contract, dropping `ParseContract`? | Yes: all nine move in the same landing as outbound/language | Accepted | go builds its walk twice and python's two copies disagree on `uses_project`; one contract, never two |
+| 2 | Take `walk()` off the product surface and give every language `fixtures::walk()`? | Yes | Accepted | one way to link a language; the growth harness and fill bench run for all nine through the same test-support call |
+| 3 | Restore the allocation test and the per-language provider bench in all nine? | Yes, re-pointed at the walk as go's is, plus python's `fillers`/`manifest_reading` and typescript's `embedded`/`manifest_reading` workloads | Accepted | they held the contract, not the old reader; the language spec requires the allocation test |
+| 4 | One dependency: how does a language reach the words it writes? | `ryo_language` re-exports them, so the nine import it alone | Accepted | five fewer edges to hold; the outbound/language listing has the re-export section (its 4b, decision 8) |
+| 5 | Delete the 96 comment-only files during the move? | Yes: listed `left-behind` in moves.tsv with the reason | Accepted | they hold no code, two are misnamed as the home of measured gains; no hollow artifacts |
+
+## 11. Open items and not checked
+
+| Item | Owner | Why it is open |
+|---|---|---|
+| perf row 3's loss (fastapi +12%, dagster +16 to +27%) | ryo-fmx3.1.16.13 | the fix (python fills read `Demand`) lands inside python alone, outside this build |
+| whether `conformance`, `routes` and `numbered` pass at build 139 in each language; rust's open conformance item on token kinds | the build | no Cargo run at drafting |
+| whether the kit carries the language's name into a point, so `language.walk.syntax` splits by language | domain/measure | without it the split is by crate, out of process |
+| python's `language.walk.syntax` holds the nested `language.consume`; self time by subtraction | the build | not tried |
+| the six languages without a gate image | the build | measured only through their provider bench; no instruction count taken |
+| `tm check` and a compile of the draft lines | the build | not run at drafting |

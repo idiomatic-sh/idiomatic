@@ -1,0 +1,21 @@
+// markdownlint for the contract docs (owner, 30 Nov: "you can also add markdownlint"). Pinned: markdownlint-cli2 0.24.1.
+{
+  "config": {
+    "default": true,
+    // Pages wrap prose at 120 characters; tables, code and long links may not wrap.
+    "MD013": { "line_length": 120, "tables": false, "code_blocks": false, "headings": false },
+    // Templates and specs repeat section names (e.g. "Rows in / out") under different headings.
+    "MD024": { "siblings_only": true },
+    // Brief headers carry BEAD/WORKTREE lines before the first heading is fine; the title is the first heading.
+    "MD041": false,
+    // HTML comments carry template instructions.
+    "MD033": false,
+    // Tables use the compact `|---|` separator row.
+    "MD060": false
+  },
+  "globs": ["templates/*.md", "*/*/spec.md", "*/*/brief.md", "languages/*.md", "benchmarks/brief.md", "benchmarks/spec.md",
+            "BUILD.md", "START.md", "PATTERN.md", "REVIEW-CHECKLIST.md", "profiling.md", "flags-audit.md", "gate-outcome.md",
+            "gate-nocopy.md", "levers.md", "mechanisms.md", "tm-entries.md", "shared-vocabulary.md", "domain-interfaces.md",
+            "semantic.md"],
+  "ignores": ["inbound/describe/**"]
+}

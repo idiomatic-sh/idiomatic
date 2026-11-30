@@ -48,7 +48,7 @@ A quoted line is quoted from its listing without its tag, cited as `<crate dir>/
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| every crate's api.txt and sheet (Aim 3, sections 5b', 7, 11 of the cache sheet) | perf-gains.tsv; the plan's section 10.4; the stage 3 beads | the PM and builders choosing perf work | lever |
+| every crate's api.txt and sheet (Aim 3, sections 5b', 7, 11 of the cache sheet) | perf-gains.tsv; the plan's section 10.4; the stage 3 beads | the PM and builders picking perf work | lever |
 
 Sources: mechanisms.md (REVERT rows marked "later perf iteration"); gate-outcome.md (best figure ever against build 139,
 the join loss, the rule-pack caveat); perf-gains.tsv (parked rows 13 and 53; lost rows 15, 26, 27, 34, 46-48; the "not
@@ -195,7 +195,7 @@ room) are not crossing levers under the drafts: they cross only through calls al
 | L41 | one Python file in many versions read once | .16.9 | the project environment keyed by content, not by version | execute (its `FileProject` bridge over corpus's memo) | none | ONE-CRATE |
 | L42 | session without a thread-local or the owner thread | M19 | a lock in place of `on_owner` | lint | none: `SchedulerPort::on_owner` (outbound/scheduler/api.txt:50) stays listed, unused | ONE-CRATE |
 | L43 | decoding answers | 10.4 (2-3%) | lint's decode of `AnswerRows` (M44) | lint | none | ONE-CRATE |
-| L44 | the 25 Nov join loss, its CPU and peak half | gate-outcome.md (Django 5.77 -> 7.80 s, peak 272 -> 433 MiB; no split on record); ryo-wmbk | unknown until split | candidates: execute (the per-file driver, `check_session.rs`, 145 commits), lint, programs | unknown | SPLIT FIRST |
+| L44 | the three-driver join loss, its CPU and peak half | gate-outcome.md (Django 5.77 -> 7.80 s, peak 272 -> 433 MiB; no split on record); ryo-wmbk | unknown until split | candidates: execute (the per-file driver, `check_session.rs`, 145 commits), lint, programs | unknown | SPLIT FIRST |
 | L45 | `query run`, one large query | .16.12 (2.18 -> 2.66 CPU-s, 87 -> 115 MB) | unknown: in read, parse or evaluation of the function relation | candidates: execute, operators, languages/rust | unknown | SPLIT FIRST |
 
 ### 8.2 Per-lever notes

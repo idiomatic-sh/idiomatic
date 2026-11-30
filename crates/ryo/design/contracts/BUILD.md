@@ -108,6 +108,13 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
 2a207464c	crates/ryo/tastemaker.toml		crates/ryo/tastemaker.toml	rewritten	the product's Tastemaker entries, rewritten to tm-entries.md (every crate's lines, the re-points of its section 3)
 2a207464c	crates/ryo/tastemaker.lock		crates/ryo/tastemaker.lock	rewritten	re-resolved by tm for the new definition versions (tm-entries.md section 4)
       ```
+   5. Enforce the contract docs' prose in CI:
+      1. Add Vale to the repository's tools: `"vale": {"package": "vale", "version": "3.28.1.0"}` in `TOOLS` of
+         `tools/install.py`.
+      2. Copy `C/.vale.ini` and `C/.vale/styles/Ryo/` into `crates/ryo/design/contracts/` (they travel with the contracts
+         folder).
+      3. Add an Asymptote tool to the lint group of `crates/ryo/asymptote.toml` that runs
+         `python3 design/contracts/checks/prose.py`.
 2. FIX BUILD 139'S FAILING TESTS (ryo-fmx3.1.13.23.5.2; brief `builds/2-prep-tests.txt`)
 
    | Test | Where |
@@ -328,6 +335,7 @@ still passes.
       `git log --oneline 2a207464c..claude/ryo-tree`   lists main's 5 commits
       `cargo tree --manifest-path crates/tastemaker/Cargo.toml -i idiomatic-sh-ryo-sdk`   shows the git source at `2a207464c`
       `tm` builds from the tree (the `tm` every later `tm check` uses)   the copied assets validate: 220 versions hold
+      `python3 crates/ryo/design/contracts/checks/prose.py`   prints nothing; the Asymptote lint group runs it
    PREP (step 2):
       the four tests of step 2, run by name   all pass
       `grep -n 'join("crates/ryo")' crates/tastemaker/cli/tests/replay/scaffold.rs`   prints nothing
@@ -358,7 +366,7 @@ still passes.
 |---|
 | redesign: build 139's mechanism goes behind the contract unchanged; changes are later perf work |
 | add anything that is not on the sheet; remove no contract |
-| use `Option` in a public signature, a bare primitive, or any exemption (`#[allow]`, `#[expect]`, allowlist row, baseline, `--cap-lints`) |
+| use `Option` in a public signature or a bare primitive; silence a lint or check (`#[allow]`, `#[expect]`, a list of excused items, a baseline, `--cap-lints`): fix the code |
 | read a clock, an environment variable or a cargo feature to change behaviour; behaviour is the adapter passed through `new` |
 | build a dependency inside a crate: dependencies go in through `new`; every measured service takes `I: Instruments`, and default compositions pass `InstrumentsOff` |
 | name a file other than by its role (`interface.rs`, `service.rs`, `types.rs`, `value.rs`; PATTERN.md section 2) |

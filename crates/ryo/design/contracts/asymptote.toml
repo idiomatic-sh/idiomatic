@@ -1,0 +1,33 @@
+# The contract docs' checks, run by asymptote (owner, 30 Nov: "run both via asymptote runner").
+# asymptote check --root . --groups docs     (prose, markdown, templates)
+# asymptote check --root . --groups contracts (every structural check of the sheets, listings and work orders)
+
+[[tools]]
+id = "vale"
+group = "docs"
+# Prose rules (.vale/styles/Ryo): no history, no dates, no open choices, no exemptions.
+run = ["python3", "checks/prose.py"]
+timeout-seconds = 300
+inputs = ["."]
+
+[[tools]]
+id = "markdownlint"
+group = "docs"
+run = ["markdownlint-cli2"]
+timeout-seconds = 300
+inputs = ["."]
+
+[[tools]]
+id = "templates"
+group = "docs"
+# Every crate's spec.md and brief.md follow templates/ exactly: no snowflakes.
+run = ["python3", "checks/templates.py", "--strict"]
+timeout-seconds = 120
+inputs = ["."]
+
+[[tools]]
+id = "contract-checks"
+group = "contracts"
+run = ["bash", "-c", "set -e; for f in checks/check-*.py checks/leaks.py checks/dataflow.py checks/coverage.py checks/tests-coverage.py; do python3 \"$f\"; done; python3 checks/profiling.py static"]
+timeout-seconds = 900
+inputs = ["."]

@@ -431,13 +431,10 @@ digraph dataflow {
   n0 -> n229 [label="implements", style=dashed];
   n0 -> n263 [label="implements", style=dashed];
   n0 -> n270 [label="implements", style=dashed];
-  n0 -> n277 [label="implements", style=dashed];
   n0 -> n15 [label="calls\npasses Kept, CacheError", style=solid];
   n0 -> n141 [label="calls\npasses LintRequest, LintReport, LintError", style=solid];
   n0 -> n145 [label="calls\npasses RunRequest, RunReport, LintError", style=solid];
-  n0 -> n174 [label="calls\npasses PointName, RowsIn, RowsOut, OutcomeName", style=solid];
   n0 -> n273 [label="calls\npasses JobNumber, JobCount, SchedulerError", style=solid];
-  n0 -> n277 [label="calls\npasses WorkersAsked, WorkerCount", style=solid];
   n0 -> n343 [label="calls\npasses ValidateRequest, ValidateReport, ValidateError", style=solid];
   n16 -> n35 [label="implements", style=dashed];
   n16 -> n57 [label="implements", style=dashed];
@@ -448,11 +445,9 @@ digraph dataflow {
   n16 -> n229 [label="implements", style=dashed];
   n16 -> n263 [label="implements", style=dashed];
   n16 -> n270 [label="implements", style=dashed];
-  n16 -> n277 [label="implements", style=dashed];
   n16 -> n83 [label="calls\npasses LanguageConnection, KindVocabularies, LinkedNames, ProjectToRead ..", style=solid];
   n16 -> n141 [label="calls\npasses LintRequest, LintReport, LintError", style=solid];
   n16 -> n145 [label="calls\npasses RunRequest, RunReport, LintError", style=solid];
-  n16 -> n174 [label="calls\npasses PointName, RowsIn, RowsOut, OutcomeName", style=solid];
   n16 -> n248 [label="calls\npasses FileId, ChildOrdinal, NodeId, CellKind ..", style=solid];
   n16 -> n273 [label="calls\npasses JobNumber, JobCount, SchedulerError", style=solid];
   n16 -> n277 [label="calls\npasses WorkersAsked, WorkerCount", style=solid];

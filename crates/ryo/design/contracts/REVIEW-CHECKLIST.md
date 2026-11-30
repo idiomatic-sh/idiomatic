@@ -98,7 +98,7 @@ Why: "it makes testing so much easier" (PATTERN.md rule 3, section 7).
 | ID | Requirement | Verified by |
 |---|---|---|
 | C1 | Long-lived dependencies (factories, catalogs, scheduler, cache, corpus) are injected once, through `new` | Read |
-| C2 | No method of a use case or port takes or returns the worker's store or a store type (a `Tables`-bound parameter, `Self::Store`, `ryo_store::Store`, `StoreFactory`, `ryo_store::Stores`); only `new` and factory functions take a store factory, and none takes a worker store, so per-worker state is made from the injected factory into the worker's scratch. No exemption: the buffers own the worker's store privately and do its work for their callers (`FileBuffers::{prepare, write, read, answers, pack, population, release}`; operators 5.10; owner, 29 Nov: "that should be DI'd in") | Script: `checks/check-di.py` |
+| C2 | No method of a use case or port takes or returns the worker's store or a store type (a `Tables`-bound parameter, `Self::Store`, `ryo_store::Store`, `StoreFactory`, `ryo_store::Stores`); only `new` and factory functions take a store factory, and none takes a worker store, so per-worker state is made from the injected factory into the worker's scratch. This holds for every crate: the buffers own the worker's store privately and do its work for their callers (`FileBuffers::{prepare, write, read, answers, pack, population, release}`; operators decision 5.10) | Script: `checks/check-di.py` |
 | C3 | Methods take only what they act on (a file, a request, a rule), plus the worker's dictionary and store writers lent within one call and never kept (PATTERN.md section 7) | Read |
 | C4 | Injected types are generic parameters, and a service with more than three dependencies, or holding another crate's service, has exactly one environment trait | Read |
 | C5 | `dyn` appears only where crossed once per call or per file, and never on a domain trait (except the fill sink) | Tastemaker `static-domain-interfaces` |
@@ -161,7 +161,7 @@ Why: "when we build we just follow instructions".
 
 | ID | Requirement | Verified by |
 |---|---|---|
-| I1 | The work order holds no open choice (no BLOCKED ON OWNER, "builder decides", "TBD", "to be decided", "choose", or an open "either ... or") and every DONE WHEN line starts with a command | Script: `checks/check-workorders.py` |
+| I1 | The work order holds no open choice: nothing left blocked on the owner, nothing left for the builder to settle, no open alternative (the exact phrases are the ones `checks/check-workorders.py` rejects) and every DONE WHEN line starts with a command | Script: `checks/check-workorders.py` |
 | I2 | `moves.tsv` covers every file of the crate's concept, each source path and range real at its revision | Script: `coverage.py` |
 | I3 | `tests.tsv` carries every test of the old code or says why not; contract tests for each port's adapters | Read |
 | I4 | Every DONE WHEN command runs as written: its arguments are paths, flags and values, not prose, and its expected result is stated after it | Read (I1's script judges only the first word) |
@@ -276,7 +276,7 @@ profiling.md section 3 gives `n` for the crate and its note's reason holds.
 | N50 | Typed points: the listing has the crate's `<Crate>Point` enum (types.rs) and its `From<<Crate>Point> for PointName`; the brief's POINTS line names each with its stable name; no `PointName(` outside types.rs. An edge's `<Crate>Point` is private (`pub(crate)`), named on its brief's POINTS line, not on its listing | Script: `profiling.py static` |
 | N51 | No point inside a per-cell, per-row, per-element or per-token loop; the brief's NOT MEASURED AT A POINT line names each such place, one per line, measured out of process instead | Read + Script: `profiling.py static` |
 | N52 | Every part worth swapping on its own is injected through `new`, generic (the brief's SWAPPABLE PARTS line, from the crate's locked spec in profiling-beads/); a private part is per cell, per row, per element or per token and says so on one line | Read: profiling-beads/<bead>-<crate>.md against the listing |
-| N53 | Only edges choose tools: no engine crate names `ryo_profile`, `profile_tools` or a real tool, and no product or gate composition holds a real tool (run counters included); only the `ryo-profile` binary, the `*_metered` images and an SDK user's `Linter::instrumented` compose `ryo_profile`'s adapters; no engine crate calls a clock, an allocator counter, a tracing span or a profiler itself | Tastemaker `instruments-composed-at-edge`, `no-local-timing` + Script: `profiling.py static` |
+| N53 | Only edges pick tools: no engine crate names `ryo_profile`, `profile_tools` or a real tool, and no product or gate composition holds a real tool (run counters included); only the `ryo-profile` binary, the `*_metered` images and an SDK user's `Linter::instrumented` compose `ryo_profile`'s adapters; no engine crate calls a clock, an allocator counter, a tracing span or a profiler itself | Tastemaker `instruments-composed-at-edge`, `no-local-timing` + Script: `profiling.py static` |
 | N54 | Zero cost off: the product and every gate image compose `ryo_measure::InstrumentsOff` (every tool off, run counters included); G1 (+0.2% instructions per crate against build 139), G4 (test-only symbols) and G5 (0 real-tool symbols: `ryo_profile`, `idiomatic_sh_ryo_profile`, `profile_tools`, `InstrumentsRunCountersAdapter`, `RecordingInstruments` in `tm`, `vec`, `vec_ts`, `vec_rust` and the default `ryo`); G6 (the `ryo` binary links no `ryo_profile` code); no METER line on a gate image's stderr | Script: G5 (`nm`) + `price-root-split.py` |
 | N55 | Each per-step point (a kernel run, about 1 µs) has the brief's landing-gate line "+0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff" | Script: `profiling.py static` |
 | N56 | The work order states it: brief.md has its `PROFILE` item with TAKES INSTRUMENTS, POINTS, NOT MEASURED AT A POINT, SWAPPABLE PARTS, OWNS, BENCH and its DONE WHEN commands, each with its expected result | Script: `profiling.py static` + `check-workorders.py` |
@@ -321,7 +321,7 @@ Sections 6.C (injection) and 6.N (measurement) hold each crate to PATTERN.md sec
 | # | Decision | Outcome | State | Why |
 |---|---|---|---|---|
 | 1 | One method per use case? (A2) | Several methods per use case are allowed, each with its contract cases | Accepted | PENDING.md pick 3 |
-| 2 | May any check grant an exemption from injection? (C2) | No: the buffers do the store's work | Accepted | "that should be DI'd in" |
+| 2 | Does the store getter stay outside injection? (C2) | No: the buffers do the store's work | Accepted | "that should be DI'd in" |
 
 ## 11. Open items and not checked
 

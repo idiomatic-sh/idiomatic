@@ -1,51 +1,38 @@
 # idiomatic-sh-ryo  library ryo_cli
 #
-# The drafted public interface of edges/cli (folder today crates/ryo/cli; package idiomatic-sh-ryo; binary `ryo`), one
-# public item per line, grouped and sorted within each group. Each line ends with two spaces and one tag: [main], [perf],
-# [133], [changed: <what>] or [new]. The quotes behind the tags are in sheet.md sections 2 to 5, each with @REV:PATH:LINE.
-# Paths are written with their real modules, NOT flat: the module paths are fixed by the shared Tastemaker spec
-# `idiomatic.arch/cli` (0.13.0 on main, 0.12.3 on the tip) and the `command` spec, whose templates every product's command
-# line follows (the command-line and command-tree contract tests name `ryo_cli::resources::command()`), so the path is
-# part of the contract (sheet decision 3). check-types.py counts only flat names; the 26 type names defined here were
-# checked by grep against every other api.txt on 28 Nov: none is defined elsewhere.
-# The draft follows main's cli spec 0.13.0: the owner removed the `commands` bench there ("owner, option 1", spec
-# CHANGELOG); the tip still carries it under 0.12.3. Sheet section 8.
-# DROPPED 29 Nov (owner: "crate? delete both."): the operator and relation commands and their four describe remedies go
-# (27 private lines, under NO LONGER PUBLIC); two commands remain, `query run|validate`. There was no `query describe` command.
+# The public interface of edges/cli (package idiomatic-sh-ryo; library ryo_cli; binaries `ryo` and `ryo-profile`), one item
+# per line, grouped and sorted within each group. The quotes behind the lines are in sheet.md sections 2 to 5, each with
+# @REV:PATH:LINE. Paths are the real module paths, not flat: the shared Tastemaker specs `idiomatic.arch/cli` (0.14.0, Ryo's
+# command line only; sheet decision 9) and `command` fix them, and the generated command-line and command-tree contract tests
+# name `ryo_cli::resources::command()`. check-types.py counts only flat names; none of the type names defined here is defined
+# in another api.txt.
 # Owns: one `ryo` command line turned into one call of an inbound use case, its answer printed in the chosen format.
-# No other crate may import ryo_cli (Tastemaker rule import-directions forbids `ryo_cli::*`); its public items exist for
-# its own binary and its own integration tests.
-# No layout word appears in any signature. No line names a ryo_table type.
-# STATUS: drafted 28 Nov; re-reviewed 29 Nov (review.md beside this listing); not agreed. Revised after review.md (28 Nov): `query run` prints the finished
-# `ryo_lint::RunReport` that `LintUseCase::rows` (now `RowsUseCase::rows`, REVIEW 29 Nov) answers and reads `ryo_lint::RowLimit::DEFAULT` (B8); it asks validate
-# to word an `Unrunnable` rule (review B); `query validate` hands validate the language port (review B).
-# Adversarial review (28 Nov): `query run` composes `ryo_cache::discard()` (not `memory()`), one `Arc` scheduler shared
-# by lint and project, `Stores::new()` with each job's active workers, ryoql's check for validate only; an `Unrunnable`
-# id is the query's place from 1; `LintError`'s remedy keeps one wildcard arm (sheet decision 6). Lines marked ADV.
-# COUNT: 59 public items (2 traits, 31 functions, 26 structs and enums) and 24 public modules, as on the tip less
-# `linked_connections` and `linked_sdk` and plus `linked` and `output::progress::ProgressLine` (OWNER 28 Nov no Option); main had 58 items and 24 modules, the tip 59 and 24 (sheet
-# sections 2 and 3). Tags: 8 [changed] lines (edge_at, resources::run, Edge, query run's run, three Remedy impls,
-# progress::layer), 4 [new] (`linked`, `ProgressLine` and its two variants), every other line [perf] (identical on main where main has it). Every composition.rs changes privately.
-# [changed: REVIEW 29 Nov: J3, A7: the count above is the record before SURFACE 28 Nov. Now: 5 public lines (`pub mod resources`,
-# `resources::command`, `resources::run`, and behind `fixtures` `linked` and `resources::store_directory`), 99 lines private under
-# SURFACE (each `pub(crate)`), 27 lines dropped with describe, 3 dropped by TM 28 Nov.]
-# REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.160, review.md beside this listing): no public line changes. The private compositions
-# follow the listings as re-reviewed: `query run` builds lint's `RowsUseCaseImpl` and calls `RowsUseCase::rows(request)` (lint
-# split `rows` from `LintUseCase`, the memory port at `new`); the worker count comes from scheduler's `WorkersToStartUseCaseImpl`
-# (the free `workers_to_start` is gone); the one scheduler is an `Arc<dyn SchedulerPort>` cloned by `Arc::clone` (scheduler has no
-# `impl for Arc<P>`); the load is `LoadService::new(parse, lower)` (PROFILING 29 Nov, O2) (programs: `Prepare` left the load);
-# `SyntaxService::new(OperatorCatalogService::new())`; only validate's `Refused` becomes `LintError::Rule`. Sheet section 5r.
-# TM 28 Nov (bead .104): no bare primitive in any public line of the command line (owner: no exemption for the command line; `allowed-paths` no longer names it): `run` takes the `RootPath` it was started in, `Edge.store` is a `CacheDirectory`, an exit code is an `ExitStatus`, a remedy's text a `RemedyText`, dry runs a `DryRun` enum, event names `EventName`; `cases::selects(bool)` goes (callers write `Selection`). The compositions name use-case structs and factories by their full paths (sheet section 5t). Files: sheet section 5t.
+# No other crate may import ryo_cli (Tastemaker rule import-directions forbids `ryo_cli::*`); its public items exist for its
+# own binaries and its own integration tests. No layout word appears in any signature. No line names a ryo_table type.
+# Two commands: `query run` and `query validate`. `query run` composes lint's `RowsUseCaseImpl` and validate's
+# `ValidateUseCaseImpl` itself (no SDK), prints the finished `ryo_lint::RunReport` that `RowsUseCase::rows` answers and reads
+# its `--limit` default from `ryo_lint::RowLimit::DEFAULT`; it composes `ryo_cache::discard()`, one `Arc<dyn SchedulerPort>`
+# shared by lint and cross-file, and one `Stores` handed to the scan and the cross-file use case; an `Unrunnable` rule id is
+# the query's place from 1, and only validate's `Refused` becomes `LintError::Rule`; `query validate` hands validate the
+# language port; `LintError`'s remedy keeps one wildcard arm (sheet decision 6).
+# COUNT: 5 public lines (`pub mod resources`, `resources::command`, `resources::run`, and behind the test-only `fixtures`
+# feature `linked` and `resources::store_directory`). Under NO LONGER PUBLIC: 100 lines private (`  -- SURFACE private:`,
+# each written `pub(crate)`), 27 dropped with the operator and relation commands, 27 removed with `--timings` and the
+# `QUIET` static, 3 dropped for a bare type or a second language list.
+# No bare primitive in any public line, the command line included: `run` takes the `RootPath` it was started in,
+# `Edge.store` is a `CacheDirectory`, an exit code is an `ExitStatus`, a remedy's text a `RemedyText`, dry runs a `DryRun`
+# enum; a case table writes `Selection` itself. The compositions name use-case structs and factories by their full paths.
+# Files: sheet section 5t.
 
 # ---- the binary's entry and the command tree (spec templates `commands`, `cli-main`) ----
-# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
-# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
-# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
-# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
-# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
-# under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
+# The public lines are in three sections. USE CASES is the contract the crate offers (owner: "the ONLY contracts that we
+# should see are the use cases"); PORTS is the contract it needs or implements; FACTORIES is not a contract: the wiring an
+# edge calls. Everything else is private, listed under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the
+# stub generator writes each as `pub(crate)`).
 
 # USE CASES
+# `run` is generic over the instruments adapter, which each binary's `main` passes (`ryo`: `InstrumentsOff::new()`;
+# `ryo-profile`: `ryo_profile::outbound::instruments::factory::on()` or one tool's adapter).
 pub mod ryo_cli::resources
 pub fn ryo_cli::resources::command() -> clap::Command
 pub fn ryo_cli::resources::run<I: ryo_measure::instruments::interface::Instruments>(ryo_language::RootPath, ryo_scheduler::WorkerCount, I) -> std::process::ExitCode
@@ -54,77 +41,63 @@ pub fn ryo_cli::resources::run<I: ryo_measure::instruments::interface::Instrumen
 # none: this crate needs no port
 
 # FACTORIES (not a contract)
-# No adapter factory: an edge builds nothing here. REVIEW 29 Nov (A4, A5): the wiring the crate's own integration tests call, public
-# only behind the test-only `fixtures` feature (test-only-features; G4: absent from the release image), because the replay suite
-# (`tests/fixtures/replay/base.rs`, `tests/replay/languages.rs`) is a separate test target that a `pub(crate)` item cannot reach.
+# No adapter factory: an edge builds nothing here. The two lines below are the wiring the crate's own integration tests call,
+# public only behind the test-only `fixtures` feature (test-only-features; G4: absent from the release image), because the
+# replay suite (`tests/fixtures/replay/base.rs`, `tests/replay/languages.rs`) is a separate test target that a `pub(crate)`
+# item cannot reach. `linked` is the one list of the languages this build links (decision 4). `store_directory` is the store
+# directory `edge_at` writes into `Edge.store`, from the one private constant (`.ryo_cache`, 2a207464c resources.rs:54).
 pub fn ryo_cli::linked() -> ryo_language::Languages
 pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory
 
-# ryo_language::{RootPath, Languages, LanguageConnection}                     outbound/language (drafted)
-# TM 28 Nov: compositions name use-case structs by their full paths and factories at `<crate>::outbound::<port>::factory::<adapter>`.
-# ryo_corpus::{SkippedDirectories, CorpusListing, CorpusFile, outbound::corpus::factory::{ignore, memory}}; ryo_lint::outbound::path_globs::factory::globset (DATAFLOW 29 Nov: moved from corpus)
-#                                                                             outbound/corpus (`ignore` in the per-request corpus factory of `LintPorts`)
-# ryo_scheduler::{WorkerCount, WorkersAsked, SchedulerPort, outbound::scheduler::factory::rayon}   outbound/scheduler (one pool, `Arc<dyn SchedulerPort>`)
-#   with `ryo_scheduler::inbound::use_cases::workers_to_start::{interface::WorkersToStartUseCase, use_case::WorkersToStartUseCaseImpl}`
-#   [changed: REVIEW 29 Nov: K1, K2: was the free `workers_to_start`, which scheduler's REVIEW 29 Nov made a use case over the machine's count at `new`]
-# ryo_cache::{CacheDirectory, outbound::cache::factory::discard}            outbound/cache (`query run` keeps nothing; PICKS 29 Nov, pick 5: handed straight to `LintPorts.cache` as the cache's own `CachePort`)
-# ryo_store::{Stores, Store}                                                  outbound/store (`Stores::new(kit.clone())` handed to the scan's and the cross-file's `new`, DI 28 Nov; no `worker` call here)  [changed: RECHECK-SHARED 29 Nov: N52, N49: the store takes its column pool, `Stores::new(ColumnPoolService::new(), kit.clone())`; `LocateService::new(kit.clone())` takes the kit (`Locate` is crossed per file)]
-#   [changed: RECHECK 29 Nov: K1, J3: was `Stores::new()`; the store's factory takes the kit since PROFILING 29 Nov (outbound/store api.txt:160)]
+# What the private compositions name, with the crate that owns each:
+# ryo_language::{RootPath, Languages, LanguageConnection, LanguagePort, outbound::language::factory::linked}   outbound/language
+# ryo_corpus::{SkippedDirectories, CorpusListing, CorpusFile, outbound::corpus::factory::{ignore, memory}}     outbound/corpus (the two corpus factories of `LintPorts`, each the corpus's own `CorpusPort`)
+# ryo_scheduler::{WorkerCount, WorkersAsked, SchedulerPort, outbound::scheduler::factory::rayon}               outbound/scheduler (one pool, `Arc<dyn SchedulerPort>`)
+#   and `ryo_scheduler::inbound::use_cases::workers_to_start::{interface::WorkersToStartUseCase, use_case::WorkersToStartUseCaseImpl}`
+#   (a use case over the machine's count at `new`)
+# ryo_cache::{CacheDirectory, outbound::cache::factory::discard}            outbound/cache (`query run` keeps nothing; the cache's own `CachePort`, handed straight to `LintPorts.cache`)
+# ryo_store::{Stores, Store}                                                 outbound/store (`Stores::new(ColumnPoolService::new(), kit.clone())` handed to the scan's and the cross-file's `new`; no `worker` call here)
 # ryo_lint::{inbound::use_cases::lint::{interface::LintUseCase, use_case::{LintUseCaseImpl, LintPorts}}, LoadPort, PopulationPort, RefusalPort, Refusal,
-#            outbound::{load::factory::programs, population::factory::project, memory::factory::sysinfo},
+#            outbound::{load::factory::programs, population::factory::project, memory::factory::sysinfo, path_globs::factory::globset},
 #            RunRequest, RunReport, Heading, Row, RowLimit, Slot, Cell, Unread, LintError, MemoryBudget}   inbound/lint
-#   with `ryo_lint::inbound::use_cases::rows::{interface::RowsUseCase, use_case::{RowsUseCaseImpl, RowsPorts}}` and
-#   no lint wrapper: cache's and corpus' factories return their own ports, held directly (PICKS 29 Nov pick 5; FIXES 29 Nov for corpus; was `ryo_lint::outbound::{cache::factory::cache, corpus::factory::corpus}`)
-#   [changed: REVIEW 29 Nov: K1, K2: lint's REVIEW 29 Nov split `rows` out of `LintUseCase`; `query run` builds
-#   `RowsUseCaseImpl::new(RowsPorts { lint: LintPorts<CliLint>, memory: Arc::new(sysinfo(budget)) })` and calls `rows(request)` once]
+#   with `ryo_lint::inbound::use_cases::rows::{interface::RowsUseCase, use_case::{RowsUseCaseImpl, RowsPorts}}`; `query run` builds
+#   `RowsUseCaseImpl::new(RowsPorts { lint: LintPorts<CliLint>, memory: Arc::new(sysinfo(budget)) })` and calls `rows(request)` once;
+#   no lint wrapper: cache's and corpus' factories return their own ports, held directly
 # ryo_validate::{inbound::use_cases::validate::{interface::ValidateUseCase, use_case::{ValidateUseCaseImpl, ValidatePorts}}, CheckPort, JudgePort,
 #               outbound::{check::factory::ryoql, judge::factory::plan}, ValidateRequest, ValidateReport, ValidateError}   inbound/validate
-# ryo_language::{LanguagePort, outbound::language::factory::linked}; ryo_operators::OperatorCatalogService   composed by query validate
-# ryo_programs::LoadService; ryo_ryoql::{CheckService, ParseService, SyntaxService}; ryo_relations::CatalogService (unit value);
-# ryo_plan::LowerService; ryo_operators::{RunService, CompareService}   (DOMAIN 28 Nov: the domain pattern's `<Dir>Service`s,
-#   each `new()` but relations' unit `CatalogService`; was `*UseCaseImpl`, `syntax::winnow`, `catalog::language`)
-#   [changed: REVIEW 29 Nov: C4, K1: `PrepareService` left the load (programs REVIEW 29 Nov: `LoadService::new(E::Parse, E::Lower, E::Profile)`);
-#   the load took operators' `ProfileService::new()` until PROFILING 29 Nov (O2: dropped); `SyntaxService::new(E::Operators)` takes `OperatorCatalogService::new()`]
+# ryo_programs::{LoadService, BindService}; ryo_ryoql::{CheckService, ParseService, SyntaxService}; ryo_relations::CatalogService (unit value);
+# ryo_plan::LowerService; ryo_operators::{OperatorCatalogService, RunService, CompareService}: the domain pattern's `<Dir>Service`s,
+#   each `new()` but relations' unit `CatalogService`; the load is `LoadService::new(parse, lower, kit)`;
+#   `SyntaxService::new(E::Operators)` takes `OperatorCatalogService::new()`
 # ryo_screen::inbound::use_cases::{prepare_screens::use_case::PrepareScreensUseCaseImpl, screen::use_case::ScreenUseCaseImpl};
 # ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl; ryo_cross_file::inbound::use_cases::*::use_case::*   (composed by query run only)
-# ryo_relations::{Cells, CellsService, Locatedness, UNLOCATED}; ryo_table::ByteSpan      domain/relations, domain/table (private use in output;
-#   DOMAIN 28 Nov: `location` is `Cells::location` on `CellsService`)
-# the nine languages' `linked() -> ryo_language::LanguageConnection`          languages sheet (drafted)
-
-# PICKS 29 Nov (dataflow.md D14, accepted 29 Nov, owner: sure.): this crate CALLS, privately: `ryo_relations::cells::interface::Cells` (`Cells::location`, in output).
-# REVIEW 29 Nov (K1): `query run` CALLS `ryo_lint::inbound::use_cases::rows::interface::RowsUseCase` and `ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase`;
-#   `query run` and `query validate` call `ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase` (sheet section 5r).
-# DATAFLOW (REVIEW 29 Nov: K1): this crate IMPLEMENTS, privately: `ryo_ryoql::syntax::service::SyntaxEnv`, `ryo_ryoql::check::service::CheckEnv`,
+# ryo_relations::{Cells, CellsService, Locatedness, UNLOCATED}; ryo_table::ByteSpan      domain/relations, domain/table (private use in output:
+#   `Cells::location` on `CellsService`)
+# the nine languages' `linked() -> ryo_language::LanguageConnection`          languages
+#
+# This crate CALLS, privately: `ryo_relations::cells::interface::Cells` (`Cells::location`, in output);
+#   `ryo_lint::inbound::use_cases::rows::interface::RowsUseCase` and `ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase`
+#   (`query run`); `ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase` (`query run` and `query validate`) (sheet section 5r).
+# This crate IMPLEMENTS, privately: `ryo_ryoql::syntax::service::SyntaxEnv`, `ryo_ryoql::check::service::CheckEnv`,
 #   `ryo_plan::lower::service::LowerEnv`, `ryo_programs::load::service::LoadEnv`, `ryo_execute::inbound::use_cases::scan::use_case::ScanEnv`,
-#   `ryo_lint::inbound::use_cases::lint::use_case::LintEnv` (its six private marker types `Cli*`, sheet section 5r)
-# RECONCILE 29 Nov (programs', operators', tree's, scheduler's, SDK's REVIEW 29 Nov): this crate IMPLEMENTS, privately: `ryo_programs::bind::service::BindEnv`,
+#   `ryo_lint::inbound::use_cases::lint::use_case::LintEnv` (its six private marker types `Cli*`, sheet section 5r), `ryo_programs::bind::service::BindEnv`,
 #   `ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv` (one marker type each) and `ryo_lint::RefusalPort` (`CliRefusal`, over its
-#   `ValidateUseCaseImpl`); the compositions add `BindService::new(LowerService, PrepareService)` (to execute's `ScanUseCaseImpl::new`),
-#   `PrepareScreensUseCaseImpl::new()` (to execute's, no longer through lint's `ScreensPort`), (PROFILING 29 Nov, O2: no `ProfileService` any more)
-#   `LocateService::default()` (to execute and cross-file) and `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` (to lint);  [changed: RECHECK-SHARED 29 Nov: N52, N49: the store takes its column pool, `Stores::new(ColumnPoolService::new(), kit.clone())`; `LocateService::new(kit.clone())` takes the kit (`Locate` is crossed per file)]
-#   it CALLS `ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase` where it called the free `workers_to_start`.
-# PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166; profiling.md section 1): the composition makes one kit, `InstrumentsOff::new()` in the release [changed: SIMPLER 29 Nov: owner "simplify it"]
-#   `ryo` and the real tools of `ryo_profile` in a metered build, hands a clone to every service's `new`, and prints the kit's  [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that": the real tools are `ryo_profile`'s (outbound/profile), was tools/profile_tools]
-#   METER rows after a run: it CALLS `ryo_measure::instruments::interface::Instruments` (`lines`).
-#   [changed: RECHECK 29 Nov: N48, N53, J3: the lines above are the morning's; as settled (settlement 6, O8; sheet section PROFILING 29 Nov) the composition
-#   makes `ryo_measure::InstrumentsOff` in every build, the release `ryo` included, hands a clone to every service's `new`, has no metered build  [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8: was `ryo_scheduler::GateKit` (every slot Off but RunCounters, O8); now `AllOff` in the product and every gate image, build 139's clock keys read in the measuring images (profiling.md 1.7)] [changed: SIMPLER 29 Nov: owner "simplify it"]
-#   and calls no `lines`: it names `ryo_measure::instruments::interface::Instruments` only as the bound of the services it composes]
-# [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]: the default build makes `InstrumentsOff`; the one cargo feature `profile` (off by default) adds the optional [changed: SIMPLER 29 Nov: owner "simplify it"]
-#   dependency idiomatic-sh-ryo-profile and the global the `ryo-profile` binary flag, which composes `ryo_profile::outbound::instruments::factory::on()` [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"] [changed: ON-ADAPTER 29 Nov: owner "simplify it": was `InstrumentsOnService`, an application service over nine adapters]
-#   and writes its METER rows; its items are private (src/profile.rs, src/profile/service.rs), so no line here; the listing is read
-#   without `profile`.
-# [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]: no cargo feature. The package ships two `[[bin]]`s: `ryo` (src/main.rs: passes `ryo_measure::InstrumentsOff::new()` to
-#   `resources::run`; never names ryo_profile, so no profile code is linked: G6) and `ryo-profile` (src/bin/ryo_profile/entry.rs (`[[bin]] name = "ryo-profile"`, its path set; an edge `entry`): passes
-#   `ryo_profile::outbound::instruments::factory::on()`, or the one tool adapter `--tool <clock|allocations|counts|trace|instructions|samples|heap|hardware|run_counters>` [changed: ON-ADAPTER 29 Nov: owner "simplify it": was `InstrumentsOnService`, an application service over nine adapters]
-#   names, chosen in its `main`, and prints that adapter's `lines()` after the run). idiomatic-sh-ryo-profile is a normal dependency of
-#   the package, used by the `ryo-profile` binary alone; the library names only `Instruments`. The four lines above are superseded.
-# [changed: NO-TIMINGS-FLAG 30 Nov: owner "i dont want flags. i want different adapters"]: the `ryo` binary has no `--timings`: `ryo_cli::timings` and its `TimingsView` adapters, `TimingsTree`, `EventName`, every
-#   `Instant` read and `tracing` span of timings go (removed below); `ryo` passes `InstrumentsOff` and prints no timings. Timing a run is `ryo-profile`:
-#   it passes the adapter chosen once at its edge and its output prints that adapter's `lines()`, with no clock read of its own. The progress line's
-#   subscriber, which build 139's `Timings::Off` branch installed, is the private `output::progress::install`.
+#   `ValidateUseCaseImpl`). The compositions add `BindService::new(LowerService, PrepareService)` (to execute's `ScanUseCaseImpl::new`),
+#   `PrepareScreensUseCaseImpl::new()` (to execute's), `LocateService::new(kit.clone())` (to execute and cross-file: `Locate` is crossed per file)
+#   and `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers)` (to lint).
+# Measuring: no cargo feature but `fixtures`. The package ships two `[[bin]]`s: `ryo` (src/main.rs: passes `ryo_measure::InstrumentsOff::new()`
+#   to `resources::run`; never names ryo_profile, so no profile code is linked: G6) and `ryo-profile` (src/bin/ryo_profile/entry.rs, an edge
+#   `entry`: passes `ryo_profile::outbound::instruments::factory::on()`, or the one tool adapter
+#   `--tool <clock|allocations|counts|trace|instructions|samples|heap|hardware|run_counters>` names, chosen in its `main`, and prints that
+#   adapter's `lines()` after the run). idiomatic-sh-ryo-profile is a normal dependency of the package, used by the `ryo-profile` binary
+#   alone; the library names only `ryo_measure::instruments::interface::Instruments`, as the bound of `run` and of the services it composes,
+#   each handed a clone of the adapter through `new`.
+# The `ryo` binary has no `--timings`: `ryo_cli::timings`, its `TimingsView` adapters, `TimingsTree`, `EventName`, every `Instant` read
+#   and `tracing` span of timings are removed (below); `ryo` prints no timings. The progress line's subscriber is installed by the private
+#   `output::progress::install`, which reads no clock.
 
 # NO LONGER PUBLIC
-# DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `ryo operator list|describe` and `ryo relation list|describe` go, these private lines with them:
+# Dropped with the operator and relation commands (owner: "crate? delete both."); two commands remain, `query run|validate`:
 pub mod ryo_cli::resources::operator  -- dropped: "crate? delete both."
 pub mod ryo_cli::resources::operator::describe  -- dropped: "crate? delete both."
 pub mod ryo_cli::resources::operator::describe::command  -- dropped: "crate? delete both."
@@ -152,7 +125,7 @@ pub fn ryo_cli::resources::relation::describe::command::run(ryo_cli::resources::
 pub struct ryo_cli::resources::relation::list::command::ListArguments  -- dropped: "crate? delete both."
 pub fn ryo_cli::resources::relation::list::command::run(ryo_cli::resources::relation::list::command::ListArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- dropped: "crate? delete both."
 impl ryo_cli::outcome::remedy::Remedy for ryo_describe::{ListRelationsError, DescribeRelationError, ListOperatorsError, DescribeOperatorError}  -- dropped: "crate? delete both."
-# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+# Private, still in the crate (`pub(crate)`). Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 pub fn ryo_cli::resources::edge_at(ryo_language::RootPath, ryo_language::RootPath, ryo_scheduler::WorkerCount, ryo_cli::output::Format) -> ryo_cli::edge::Edge  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub mod ryo_cli::edge  -- SURFACE private: a module of private items only
 pub struct ryo_cli::edge::Edge { pub start: ryo_language::RootPath, pub here: ryo_language::RootPath, pub store: ryo_cache::CacheDirectory, pub skipped: ryo_corpus::SkippedDirectories, pub format: ryo_cli::output::Format, pub machine: ryo_scheduler::WorkerCount }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
@@ -187,7 +160,7 @@ pub fn ryo_cli::outcome::remedy::Remedy::next(&self) -> ryo_cli::outcome::remedy
 pub struct ryo_cli::outcome::remedy::RemedyText(pub String)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 impl ryo_cli::outcome::remedy::Remedy for ryo_lint::LintError  -- SURFACE private: an impl on a private type
 impl ryo_cli::outcome::remedy::Remedy for ryo_validate::ValidateError  -- SURFACE private: an impl on a private type
-impl ryo_cli::outcome::remedy::Remedy for tracing::subscriber::SetGlobalDefaultError  -- SURFACE private: an impl on a private type    : the progress line's subscriber could not be installed (`output::progress::install`); was `--timings`'s
+impl ryo_cli::outcome::remedy::Remedy for tracing::subscriber::SetGlobalDefaultError  -- SURFACE private: an impl on a private type: the progress line's subscriber could not be installed (`output::progress::install`)
 pub mod ryo_cli::output  -- SURFACE private: a module of private items only
 pub mod ryo_cli::output::dry_run  -- SURFACE private: a module of private items only
 pub mod ryo_cli::output::progress  -- SURFACE private: a module of private items only
@@ -222,7 +195,7 @@ pub fn ryo_cli::output::Encoded::json(&self, &mut dyn std::io::Write, ryo_cli::o
 pub fn ryo_cli::output::fail(&(impl std::error::Error + ryo_cli::outcome::remedy::Remedy), ryo_cli::outcome::Outcome) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub fn ryo_cli::output::panicked(&std::panic::PanicHookInfo<'_>)  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub fn ryo_cli::output::present(&dyn ryo_cli::output::render::interface::Render, &impl ryo_cli::output::Encoded, ryo_cli::outcome::Outcome) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
-pub fn ryo_cli::output::quiet(&[std::ffi::OsString])  -- removed: FLAGS 29 Nov (F8: the `QUIET` static and its setter go)
+pub fn ryo_cli::output::quiet(&[std::ffi::OsString])  -- removed: no `QUIET` static and no setter; the render is passed (flags-audit.md F8)
 pub fn ryo_cli::output::stream(&dyn ryo_cli::output::render::interface::Render, ryo_cli::outcome::Outcome, impl FnOnce(Box<dyn std::io::Write + Send>)) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub fn ryo_cli::output::unwritten(&std::io::Error) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub fn ryo_cli::output::written<E>(&dyn ryo_cli::output::render::interface::Render, Box<dyn std::io::Write + Send>, impl FnOnce(Box<dyn std::io::Write + Send>) -> Result<(), E>, impl FnOnce(&std::io::Error) -> E) -> Result<(), E>  -- SURFACE private: a helper: neither a use case, a port nor a factory
@@ -235,37 +208,37 @@ pub ryo_cli::output::dry_run::DryRun::Performed  -- SURFACE private: with its Dr
 pub enum ryo_cli::output::progress::ProgressLine<L>  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub ryo_cli::output::progress::ProgressLine::Drawn(L)  -- SURFACE private: with its ProgressLine
 pub ryo_cli::output::progress::ProgressLine::Silent  -- SURFACE private: with its ProgressLine
-pub fn ryo_cli::output::progress::layer<S>(&dyn ryo_cli::output::render::interface::Render) -> ryo_cli::output::progress::ProgressLine<impl tracing_subscriber::Layer<S>> where S: tracing::Subscriber + for<'span> tracing_subscriber::registry::LookupSpan<'span>  -- SURFACE private: a helper: neither a use case, a port nor a factory      : `output::progress::install` matches the two variants; `timings::install_with_events` is gone
+pub fn ryo_cli::output::progress::layer<S>(&dyn ryo_cli::output::render::interface::Render) -> ryo_cli::output::progress::ProgressLine<impl tracing_subscriber::Layer<S>> where S: tracing::Subscriber + for<'span> tracing_subscriber::registry::LookupSpan<'span>  -- SURFACE private: a helper: neither a use case, a port nor a factory: `output::progress::install` matches the two variants (`Drawn` installs the layer, `Silent` nothing)
 pub fn ryo_cli::output::progress::settle()  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub fn ryo_cli::output::progress::install(&dyn ryo_cli::output::render::interface::Render) -> Result<(), tracing::subscriber::SetGlobalDefaultError>  -- SURFACE private: a helper: neither a use case, a port nor a factory
-pub mod ryo_cli::timings  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-pub enum ryo_cli::timings::Timings  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-pub ryo_cli::timings::Timings::Chrome  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-pub ryo_cli::timings::Timings::Off  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-pub ryo_cli::timings::Timings::Phases  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-pub ryo_cli::timings::Timings::Tree  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-pub struct ryo_cli::timings::TimingsArgs { pub timings: ryo_cli::timings::Timings }  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-pub enum ryo_cli::timings::TimingsGuard  -- removed: FLAGS 29 Nov (F10: a timing view adapter, no guard enum)
-pub ryo_cli::timings::TimingsGuard::Chrome(Box<dyn std::any::Any + Send>)  -- removed: FLAGS 29 Nov (F10: a timing view adapter, no guard enum)
-pub ryo_cli::timings::TimingsGuard::Off  -- removed: FLAGS 29 Nov (F10: a timing view adapter, no guard enum)
-pub ryo_cli::timings::TimingsGuard::Phases(Box<dyn std::any::Any + Send>)  -- removed: FLAGS 29 Nov (F10: a timing view adapter, no guard enum)
-pub ryo_cli::timings::TimingsGuard::Tree(ryo_cli::timings::TimingsTree, std::time::Instant)  -- removed: FLAGS 29 Nov (F10: a timing view adapter, no guard enum)
-pub struct ryo_cli::timings::TimingsTree  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-pub trait ryo_cli::timings::interface::TimingsView: Send + Sync  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-pub fn ryo_cli::timings::interface::TimingsView::install(&self, std::time::Instant, &'static [ryo_cli::timings::EventName]) -> Result<Box<dyn std::any::Any + Send>, tracing::subscriber::SetGlobalDefaultError>  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-pub struct ryo_cli::timings::adapters::none::adapter::NoTimings  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-impl ryo_cli::timings::interface::TimingsView for ryo_cli::timings::adapters::none::adapter::NoTimings  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-pub struct ryo_cli::timings::adapters::tree::adapter::TreeTimings  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-impl ryo_cli::timings::interface::TimingsView for ryo_cli::timings::adapters::tree::adapter::TreeTimings  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-pub struct ryo_cli::timings::adapters::chrome::adapter::ChromeTrace  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-impl ryo_cli::timings::interface::TimingsView for ryo_cli::timings::adapters::chrome::adapter::ChromeTrace  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-pub struct ryo_cli::timings::adapters::phases::adapter::PhaseTable  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-impl ryo_cli::timings::interface::TimingsView for ryo_cli::timings::adapters::phases::adapter::PhaseTable  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-pub fn ryo_cli::timings::factory::view(ryo_cli::timings::Timings) -> Box<dyn ryo_cli::timings::interface::TimingsView>  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-pub fn ryo_cli::timings::TimingsTree::print(&self, std::time::Duration, &mut impl std::io::Write)  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
-pub fn ryo_cli::timings::install(ryo_cli::timings::Timings, std::time::Instant) -> Result<ryo_cli::timings::TimingsGuard, tracing::subscriber::SetGlobalDefaultError>  -- removed: FLAGS 29 Nov (F10: `TimingsView::install` on the view `factory::view` picked)
-pub fn ryo_cli::timings::install_with_events(ryo_cli::timings::Timings, std::time::Instant, &'static [ryo_cli::timings::EventName]) -> Result<ryo_cli::timings::TimingsGuard, tracing::subscriber::SetGlobalDefaultError>  -- removed: FLAGS 29 Nov (F10: `TimingsView::install` on the view `factory::view` picked)
-pub struct ryo_cli::timings::EventName(pub &'static str)  -- removed: NO-TIMINGS-FLAG 30 Nov (owner: "i dont want flags. i want different adapters": the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints; flags-audit.md F10)
+pub mod ryo_cli::timings  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub enum ryo_cli::timings::Timings  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub ryo_cli::timings::Timings::Chrome  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub ryo_cli::timings::Timings::Off  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub ryo_cli::timings::Timings::Phases  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub ryo_cli::timings::Timings::Tree  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub struct ryo_cli::timings::TimingsArgs { pub timings: ryo_cli::timings::Timings }  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub enum ryo_cli::timings::TimingsGuard  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub ryo_cli::timings::TimingsGuard::Chrome(Box<dyn std::any::Any + Send>)  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub ryo_cli::timings::TimingsGuard::Off  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub ryo_cli::timings::TimingsGuard::Phases(Box<dyn std::any::Any + Send>)  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub ryo_cli::timings::TimingsGuard::Tree(ryo_cli::timings::TimingsTree, std::time::Instant)  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub struct ryo_cli::timings::TimingsTree  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub trait ryo_cli::timings::interface::TimingsView: Send + Sync  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub fn ryo_cli::timings::interface::TimingsView::install(&self, std::time::Instant, &'static [ryo_cli::timings::EventName]) -> Result<Box<dyn std::any::Any + Send>, tracing::subscriber::SetGlobalDefaultError>  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub struct ryo_cli::timings::adapters::none::adapter::NoTimings  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+impl ryo_cli::timings::interface::TimingsView for ryo_cli::timings::adapters::none::adapter::NoTimings  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub struct ryo_cli::timings::adapters::tree::adapter::TreeTimings  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+impl ryo_cli::timings::interface::TimingsView for ryo_cli::timings::adapters::tree::adapter::TreeTimings  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub struct ryo_cli::timings::adapters::chrome::adapter::ChromeTrace  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+impl ryo_cli::timings::interface::TimingsView for ryo_cli::timings::adapters::chrome::adapter::ChromeTrace  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub struct ryo_cli::timings::adapters::phases::adapter::PhaseTable  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+impl ryo_cli::timings::interface::TimingsView for ryo_cli::timings::adapters::phases::adapter::PhaseTable  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub fn ryo_cli::timings::factory::view(ryo_cli::timings::Timings) -> Box<dyn ryo_cli::timings::interface::TimingsView>  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub fn ryo_cli::timings::TimingsTree::print(&self, std::time::Duration, &mut impl std::io::Write)  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub fn ryo_cli::timings::install(ryo_cli::timings::Timings, std::time::Instant) -> Result<ryo_cli::timings::TimingsGuard, tracing::subscriber::SetGlobalDefaultError>  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub fn ryo_cli::timings::install_with_events(ryo_cli::timings::Timings, std::time::Instant, &'static [ryo_cli::timings::EventName]) -> Result<ryo_cli::timings::TimingsGuard, tracing::subscriber::SetGlobalDefaultError>  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
+pub struct ryo_cli::timings::EventName(pub &'static str)  -- removed: the `ryo` binary has no `--timings`; timing a run is `ryo-profile` passing a `ryo_profile` adapter, whose lines its output prints (flags-audit.md F10)
 pub mod ryo_cli::cases  -- SURFACE private: a module of private items only
 pub enum ryo_cli::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub ryo_cli::cases::Expect::Error(E)  -- SURFACE private: with its Expect
@@ -280,12 +253,11 @@ pub ryo_cli::cases::Word::Succeeds  -- SURFACE private: with its Word
 pub struct ryo_cli::cases::Case<I, V, E> { pub name: ryo_cli::cases::CaseName, pub word: ryo_cli::cases::Word, pub input: fn() -> I, pub expect: ryo_cli::cases::Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub struct ryo_cli::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub fn ryo_cli::cases::run<I, V, E>(&[ryo_cli::cases::Case<I, V, E>], ryo_cli::cases::Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory
-# Before 28 Nov (surface): items that left the public interface earlier.
-# TM 28 Nov (bead .104): moved out of the public listing
-pub const fn ryo_cli::cases::selects(bool) -> ryo_cli::cases::Selection  -- TM 28 Nov no-bare-bool: dropped: a case table writes `Selection::Matches` or `Selection::Differs`
+# Left the public interface for a bare type or for the one language list:
+pub const fn ryo_cli::cases::selects(bool) -> ryo_cli::cases::Selection  -- dropped (no bare bool): a case table writes `Selection::Matches` or `Selection::Differs`
 pub fn ryo_cli::linked_connections() -> Vec<ryo_core::outbound::language::factory::LanguageConnection>  -- (main and tip, feature `fixtures`) replaced by `ryo_cli::linked`
 pub fn ryo_cli::linked_sdk() -> ryo_sdk::linter::Languages  -- (tip only, feature `fixtures`) replaced by `ryo_cli::linked`; the command line no longer names the SDK in its library
-# Not public today and staying private, listed because the draft changes them: `languages::{linked, skipped, connections}`
+# Not public today and staying private, listed because the build changes them: `languages::{linked, skipped, connections}`
 # (three lists -> one, decision 4); `output::schemas::RowsSchema`, which implements core's `RowSinkPort` at the tip, becomes
 # the command's private writer of a `ryo_lint::RunReport` (the port leaves core and is not lint's: lint sheet decision 5);
 # `resources::query::run::rendering::write` (the SDK report -> core's `LentCell` copy) goes; every `composition.rs`

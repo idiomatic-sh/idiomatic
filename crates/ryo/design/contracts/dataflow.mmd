@@ -430,13 +430,10 @@ flowchart LR
   n0 -.->|"implements"| n229
   n0 -.->|"implements"| n263
   n0 -.->|"implements"| n270
-  n0 -.->|"implements"| n277
   n0 -->|"passes Kept, CacheError"| n15
   n0 -->|"passes LintRequest, LintReport, LintError"| n141
   n0 -->|"passes RunRequest, RunReport, LintError"| n145
-  n0 -->|"passes PointName, RowsIn, RowsOut"| n174
   n0 -->|"passes JobNumber, JobCount, SchedulerError"| n273
-  n0 -->|"passes WorkersAsked, WorkerCount"| n277
   n0 -->|"passes ValidateRequest, ValidateReport, ValidateError"| n343
   n16 -.->|"implements"| n35
   n16 -.->|"implements"| n57
@@ -447,11 +444,9 @@ flowchart LR
   n16 -.->|"implements"| n229
   n16 -.->|"implements"| n263
   n16 -.->|"implements"| n270
-  n16 -.->|"implements"| n277
   n16 -->|"passes LanguageConnection, KindVocabularies, LinkedNames"| n83
   n16 -->|"passes LintRequest, LintReport, LintError"| n141
   n16 -->|"passes RunRequest, RunReport, LintError"| n145
-  n16 -->|"passes PointName, RowsIn, RowsOut"| n174
   n16 -->|"passes FileId, ChildOrdinal, NodeId"| n248
   n16 -->|"passes JobNumber, JobCount, SchedulerError"| n273
   n16 -->|"passes WorkersAsked, WorkerCount"| n277

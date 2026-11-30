@@ -1,45 +1,35 @@
 # idiomatic-sh-ryo-symbols  library ryo_symbols
 #
-# The drafted public interface of domain/symbols, one public item per line, sorted within each group.
-# Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
-# The quotes behind every tag are in sheet.md section 5, each with @<rev>:<path>:<line>.
-# Names: the sheet's decision 1 (c), taken by review.md B2 (28 Nov): the run's number is `ryo_symbols::TextId`, the layer
-# a worker adds to is `Dictionary`, the frozen shared form `FrozenDictionary`, the read calls `DictionaryUseCase`. The crate
-# keeps the name `symbols`, as the review writes it. `TextId` is NOT `ryo_relations::Symbol`, which is one file's name
-# number, is re-exported by the SDK to language authors, and stays in relations with `NO_SYMBOL` (review B2).
+# The public interface of domain/symbols: one public item per line, sorted within each group.
+# Machine tags: `[derives: ..]`, `[FILE ..]`, `[hand-written]`; a line under NO LONGER PUBLIC ends with `  -- ` and its reason.
+# The code each line comes from is quoted in sheet.md section 5 as @<rev>:<path>:<line>.
+# Names (decision 1 (c)): the run's number is `ryo_symbols::TextId`, the layer a worker adds to is `Dictionary`, the frozen
+# shared form `FrozenDictionary`. `TextId` is NOT `ryo_relations::Symbol`, which is one file's name number, is re-exported by
+# the SDK to language authors, and stays in relations with `NO_SYMBOL`.
 # No layout word appears in any signature: `Vec<Rc<[u8]>>`, `FxHashMap`, `hashbrown::HashTable`, `Arc`, `RwLock`,
 # byte offsets and the word `ids` are absent on purpose (sheet section 9).
-# Owns the text dictionary only: one dense number per distinct text, read both ways. Case folding, kind/field/link tables, the fixed
-# words a reader reserves, file paths and the answers' words are NOT here (sheet section 5, "What leaves").
-# [changed: REVIEW 29 Nov: H1, F1, A5, J3: the owner's MOVE (mechanisms.md M12, M13, M2) applied to the listing. Build 139 keeps
-# two kinds of dictionary of this one concept, and both are this crate's values: (1) a worker's run dictionary, its own, seeded
-# with the declared words (`Dictionary::seeded`, the tip's `declare_words` and `SharedWords::install`; the coordinator's words
-# copied out for closed workers by `Dictionary::share`, the tip's `share_words`), one table, no frozen base under it; (2) a file's
-# words, a `Dictionary` layered over its language's `FrozenDictionary` (`FrozenDictionary::layer`, the tip's `file_words` over
-# `BaseWords`), cleared per file. A lent Symbol column is translated into the run's numbers by the store through the word cache (PICKS 29 Nov, pick 6: execute builds the file's `ryo_table::WordMap` from these calls and hands it once per file to `Tables::write_filled`; was "by its caller"),
-# as build 139 does (`packet.rs:107-120`): that caller needs `Dictionary::base` and `FrozenDictionary::same` (the tip's
-# `base_count` and `base_changed`), so both, and `BodyMatch`, are public again. Answers keep build 139's `answer::Words` in the
-# store (M2): no answer dictionary here. "Owns" no longer says "and" (H1).]
-# STATUS: drafted, revised after review.md (28 Nov), not agreed. Not gated by the table spike: no line names a table type.
-# Adversarial review (28 Nov): TextId's scope stated per dictionary (not "never reused in a run"), `base` and `same` added
-# so `base_count`/`base_changed` keep a home, text of a foreign id panics, Dictionary no longer "not Sync"; changed lines
-# carry "adversarial 28 Nov" in their tag (adversarial-review.md beside this file).
-# TM 28 Nov (bead .104): `same` answers `BodyMatch` (no-bare-bool).
-# DOMAIN 28 Nov (bead .107, PATTERN.md, domain-interfaces.md section 3): two concepts, `lookup/` and `intern/`, each an
-# interface (`interface.rs`) and its service (`service.rs`); the read trait is `Lookup` (was `DictionaryUseCase`), the
-# adding trait `Intern` (was `InternUseCase`); the values `FrozenDictionary` (`lookup/frozen_dictionary/value.rs`) and
+# Owns the text dictionary: one dense number per distinct text, read both ways. Case folding, kind/field/link tables, the
+# fixed words a reader reserves, file paths and the answers' words are NOT here (sheet section 5, "What leaves").
+# Two kinds of dictionary of this one concept, both this crate's values (mechanisms.md M12, M13): (1) a worker's run
+# dictionary, its own, seeded with the declared words (`Dictionary::seeded`, build 139's `declare_words` and
+# `SharedWords::install`; the coordinator's words copied out for closed workers by `Dictionary::share`, build 139's
+# `share_words`), one table, no frozen base under it; (2) a file's words, a `Dictionary` layered over its language's
+# `FrozenDictionary` (`FrozenDictionary::layer`, build 139's `file_words` over `BaseWords`), cleared per file.
+# A lent Symbol column is translated into the run's numbers by the store through the word cache: execute builds the file's
+# `ryo_table::WordMap` from these calls and hands it once per file to `Tables::write_filled`, as build 139 does
+# (`packet.rs:107-120`); that needs `Dictionary::base` and `FrozenDictionary::same` (build 139's `base_count` and
+# `base_changed`), so both, and `BodyMatch`, are public. Answers keep build 139's `answer::Words` in the store (M2): no
+# answer dictionary here.
+# TextId's scope is stated per dictionary; `text` of a foreign id panics; `same` answers `BodyMatch` (no bare bool).
+# Two concepts, `lookup/` (the read trait `Lookup`) and `intern/` (the adding trait `Intern`), each an interface
+# (`interface.rs`) and its service (`service.rs`); the values `FrozenDictionary` (`lookup/frozen_dictionary/value.rs`) and
 # `Dictionary` (`intern/dictionary/value.rs`) implement them and keep their methods; the shared types sit in
-# `lookup/types.rs`. Each line's path shows its concept directory and primitive file; `src/lib.rs` re-exports every
-# item flat (the root section below), so `ryo_symbols::TextId` etc. stay the names callers write. Both traits are no
-# longer sealed: a fixture or a second backend implements the same trait (PATTERN.md rule 3).
-
+# `lookup/types.rs`. Each line's path shows its concept directory and primitive file; `src/lib.rs` re-exports each
+# item at the root (the root section below), so `ryo_symbols::TextId` etc. stay the names callers write. Neither trait is
+# sealed: a fixture or a second backend implements the same trait (PATTERN.md rule 3).
 # ---- the calls it offers (two interfaces; callers take them as generic parameters, never `dyn`) ----
-# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
-# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
-# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
-# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
-# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
-# under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
+# The sections: USE CASES holds the contract the crate offers; PORTS the contract it needs or implements, with everything an implementer
+# must build; FACTORIES the wiring an edge calls. Everything else is private, listed last with its reason.
 
 # USE CASES
 pub trait ryo_symbols::intern::interface::Intern: ryo_symbols::lookup::interface::Lookup
@@ -64,7 +54,7 @@ impl ryo_symbols::intern::interface::Intern for ryo_symbols::intern::dictionary:
 impl ryo_symbols::lookup::interface::Lookup for ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary
 impl ryo_symbols::lookup::interface::Lookup for ryo_symbols::intern::dictionary::value::Dictionary
 # FrozenDictionary is Send + Sync and its Clone shares, never copies; Dictionary is Send (Sync neither promised nor
-# forbidden: adversarial 28 Nov). Auto traits are not listed by the generator, so a compile-time assertion holds them
+# forbidden). Auto traits are not listed by the generator, so a compile-time assertion holds them
 # (sheet section 6, "missing").
 pub struct ryo_symbols::lookup::types::TextId(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub struct ryo_symbols::lookup::types::TextBytes<'a>(pub &'a [u8])
@@ -94,13 +84,13 @@ pub use ryo_symbols::lookup::types::TextLookup
 # None. `intern` and `reserve` give the next number; `find` answers `Found` or `Missing`; `text` and `count` are total for a TextId
 # this dictionary gave. Running out of u32 numbers is a panic documented under `# Panics`, as the tip's
 # `u32::try_from(..).expect("word id")` is today (sheet decision 2 states the width). `text` of an id this dictionary did
-# not give panics, documented under `# Panics` (adversarial 28 Nov: an empty text would hide a wrong-dictionary bug).
+# not give panics, documented under `# Panics` (an empty text would hide a wrong-dictionary bug).
 
 # NO LONGER PUBLIC
-# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
-# none: every item of the crate is public (REVIEW 29 Nov: A5: `FrozenDictionary::same`, `Dictionary::base` and `BodyMatch`, private
-# since SURFACE 28 Nov, have a caller outside again under MOVE, mechanisms.md M13; listed above)
-# Before 28 Nov (surface): items that left the public interface earlier.
+# Private, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+# none: every item of the crate is public (`FrozenDictionary::same`, `Dictionary::base` and `BodyMatch` have a caller outside,
+# mechanisms.md M13)
+# Items of main and build 139 that are not public here, and where each goes:
 # On main (f4ae3bd802) there is no run dictionary. Within a file a name is the file's own `Symbol`; across files it is
 # `Name { hash, place }`, compared by hash. Five public items serve "the text of a cell" and leave or go:
 pub fn ryo_operators::domain::physical_plan::types::Resources::intern(&mut self, CellText<'_>) -> Value  -- becomes `Intern::intern`; the tagged `Value` is the table's business
@@ -111,7 +101,7 @@ pub fn ryo_operators::domain::table_texts::service::symbol_text  -- becomes `Loo
 # (`Resources` itself, `Datum`, `datum`, `name_text`, `TextView`, `RegexPattern`, `DerivedTexts` are the operators sheet's.)
 # On the perf tip (2a207464c), 25 public items of the executor and 11 of the language are this concept. All stop being
 # public where they are; 9 map onto this crate's items, the other 16 leave the dictionary for the crate named
-# (REVIEW 29 Nov: J3: the MOVE fates, mechanisms.md M2, M12, M13, written on each line below):
+# (mechanisms.md M2, M12, M13, written on each line below):
 pub texts: Vec<Rc<[u8]>>  -- (field of `ryo_executor::finish::Run`) layout; inside `Dictionary`
 pub ids: FxHashMap<Rc<[u8]>, u32>  -- layout; inside `Dictionary`
 pub fn ryo_executor::finish::Run::sym(&mut self, &[u8]) -> u32  -- `Intern::intern`
@@ -138,8 +128,8 @@ pub struct ryo_executor::finish::answer::Words { pub symbols, pub paths, pub pat
 pub fn ryo_executor::finish::answer::Words::symbol(&mut self, &Run, u32) -> Result<&Arc<str>, Refusal>  -- moves with `Words` to the store (M2); its `run.text(id)` is `Lookup::text` on the worker's dictionary
 pub fn ryo_executor::finish::answer::Words::path(&mut self, &str) -> Result<u32, Refusal>  -- paths: not this dictionary
 # The language's eleven (ryo_language::domain::facts): a file's words are this crate's `Dictionary` layered over the
-# language's `FrozenDictionary`, as build 139's `FileWords` over `BaseWords` (REVIEW 29 Nov: J3: MOVE, mechanisms.md M13; was:
-# decision 3 (A)); the run's numbering stays apart (adversarial 28 Nov: never one instance with two numberings):
+# language's `FrozenDictionary`, as build 139's `FileWords` over `BaseWords` (mechanisms.md M13);
+# the run's numbering stays apart (never one instance with two numberings):
 pub struct ryo_language::domain::facts::types::BaseWords  -- `FrozenDictionary`
 pub struct ryo_language::domain::facts::types::FileWords  -- `Dictionary` (the SDK's `pub use ryo::languages::FileWords` follows)
 pub fn ryo_language::domain::facts::service::base_words(CheckedNames<'_>, &[NameText<'_>]) -> BaseWords  -- interning the fixed names then `freeze`; the fixed-name check stays in language
@@ -148,10 +138,10 @@ pub fn ryo_language::domain::facts::service::clear_words(&mut FileWords)  -- `Di
 pub fn ryo_language::domain::facts::service::intern(&mut FileWords, NameText<'_>) -> CellWord  -- `Intern::intern`
 pub fn ryo_language::domain::facts::service::text(&FileWords, CellWord) -> NameText<'_>  -- `Lookup::text`
 pub fn ryo_language::domain::facts::service::words_end(&FileWords) -> CellWord  -- `Lookup::count`
-pub fn ryo_language::domain::facts::service::base_count(&FileWords) -> CellWord  -- `Dictionary::base().count()`, public (REVIEW 29 Nov: A5: the translating caller reads it)
-pub fn ryo_language::domain::facts::service::base_changed  -- `FrozenDictionary::same`, public (REVIEW 29 Nov: A5; the caller keeps the previous base, a clone of `Dictionary::base()`)
-pub fn ryo_language::domain::facts::service::fixed(&FileWords, FixedWord) -> CellWord  -- stays in language: place + 1 in the file's own words over the language's base, as build 139 has it (REVIEW 29 Nov: MOVE, mechanisms.md M13; was: a per-language `` table under decision 3 (A); language sheet)
-# NOT touched, on purpose (review B2): the per-file name table `ryo_language::domain::symbols` (21 public items on main,
+pub fn ryo_language::domain::facts::service::base_count(&FileWords) -> CellWord  -- `Dictionary::base().count()`, public (the translating caller reads it)
+pub fn ryo_language::domain::facts::service::base_changed  -- `FrozenDictionary::same`, public (the caller keeps the previous base, a clone of `Dictionary::base()`)
+pub fn ryo_language::domain::facts::service::fixed(&FileWords, FixedWord) -> CellWord  -- stays in language: place + 1 in the file's own words over the language's base, as build 139 has it (mechanisms.md M13; language sheet)
+# NOT touched, on purpose: the per-file name table `ryo_language::domain::symbols` (21 public items on main,
 # 15 on the tip; `ryo_language::Symbols` on the language listing), `ryo_relations::Symbol` and `NO_SYMBOL` (one file's
 # name number, the relations listing), `NameText` (the table listing's) and `TextHash` with the cross-file name `Name`
 # (the relations listing's typed-cell group, decided with the table spike). They are one file's names (a place in the

@@ -8,8 +8,9 @@
 # re-exports; the fields and variants of a re-exported type are on its owner's listing and are not repeated here.
 # Machine tags: `[derives: ..]`, `[FILE ..]`, `[hand-written]`; `  -- ` marks an item that is not public.
 # COUNT (lines starting `pub`, `impl` or `#[non_exhaustive]` between USE CASES and NO LONGER PUBLIC): 117 public lines =
-# 95 re-exports + 22 of the SDK's own (Linter, new, instrumented, lint, Debug; Cache and its 2 variants; WorkerPool,
-# From<Workers>, over; Workers; query::run, query::validate; RunError and its 7 variants). 0 PORTS, 0 FACTORIES.
+# 94 re-exports + 23 of the SDK's own (Linter, new, instrumented, lint, Debug; WorkerPool, From<Workers>, over; Workers;
+# cache::off, cache::at; report::off, report::check_session_line; query::run, query::validate; RunError and its 7
+# variants). 0 PORTS, 0 FACTORIES. `RunError` keeps the 7 variants build 139 constructs (`Corpus` becomes `Io`).
 # Main had 675 named items (155 outside `languages`), build 139 739 (147 outside), counted by the method of sheet 5g.
 # The describe capability is dropped (owner: "crate? delete both."): `query::describe`, `operator::{list, describe}`,
 # `relation::{list, describe}`, the `ryo::operator` and `ryo::relation` resources and every type only they reached
@@ -116,7 +117,7 @@ pub use ryo::query::Heading = ryo_lint::Heading
 pub use ryo::query::Row = ryo_lint::Row
 pub use ryo::query::RunReport = ryo_lint::RunReport
 pub use ryo::query::RunRequest = ryo_lint::RunRequest
-#[non_exhaustive] pub enum ryo::query::RunError  [changed: the 7 variants the tip constructs; `Facts`, `Memory`, `Scheduler`, `Output` and `OutputClosed` are never built at the tip and go (the last two are the command line's writer); `Corpus` becomes `Io`]
+#[non_exhaustive] pub enum ryo::query::RunError
 pub ryo::query::RunError::Evaluate { reason: ryo::linter::Message }
 pub ryo::query::RunError::Io { what: ryo::linter::Port, reason: ryo::linter::ReadFailure }
 pub ryo::query::RunError::Language { reason: ryo::linter::Message }

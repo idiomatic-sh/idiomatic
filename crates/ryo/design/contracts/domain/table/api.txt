@@ -1,45 +1,28 @@
 # idiomatic-sh-ryo-table  library ryo_table
 #
-# The drafted public interface of domain/table, one public item per line, sorted within each group.
-# Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
-# A quoted-from-code line carries @<rev>:<path>:<line> in the sheet, section 5; this listing carries only the tag.
+# The public interface of domain/table: one public item per line, sorted within each group.
+# Machine tags: `[derives: ..]`, `[FILE ..]`, `[hand-written]`; a line under NO LONGER PUBLIC ends with `  -- ` and its reason.
+# The code each line comes from is quoted in sheet.md section 5 as @<rev>:<path>:<line>.
 # No layout word appears in any signature: `cols`, `cells`, `Vec<Vec<u64>>` and `Vec<Value>` are absent on purpose
-# (sheet section 9, "Layout words in signatures"; sheet decision 1).
-# STATUS: UNPROVEN until domain/table/spike.md records a pass (<= +0.2% instructions). Revised after review.md (28 Nov).
-# Adversarial review (28 Nov): the spike's failed variant B is taken (D1 cursor, D2 prepared shape) and the three costs
-# it left are removed in the contract: readers are `Copy` with no shape, `distinct` is one call per set, and `write`
-# takes the room; lines changed by it say "ADV" in their tag (adversarial-review.md). Variant C must prove them.
-# Not agreed by the owner. Typed cells (`Value`, `to_bits`, `from_bits`, `NodeId`, `FileId`) are NOT here: Made 28 Nov
-# (owner: make it now; sheet decision 4), they are the relations listing's, final.
-# System review (28 Nov): `TableFill::take` (pooled column), `TablePort::Packed` + `pack` + `lend` (sendable form), `TableRead::Cursor`; lines say "SYS 28 Nov" (system-review.md).
-# Made 28 Nov (owner: make it now; sheet decision 7, system review O1): the tree is its own crate. Every tree line that was
-# here (`TreeRead`, `TreeWrite`, their 32 calls, and the tree's words `TokenText`, `PropertyText`, `Diagnostic*`, `Embedded*`,
-# `Implied`, `KindsPresent`, `SyntaxAcceptance`, `TreeImpact`, `KindBits`, `FieldCode`, `PropertyId`) is on domain/tree/api.txt,
-# defined there only. This listing keeps the cell words both crates name: `Position`, `Offset`, `ByteSpan`, `Count`, `NameText`.
-# TM 28 Nov (bead .104): `Shape`'s tuple is the struct `ShapeColumn` (no-bare-tuples). Shape and layout otherwise unchanged: logic-only crate, pending the owner's primitive set (28 Nov).
-# DI 28 Nov (bead .114, PATTERN.md rule 3): a second contract concept, `store_factory/` (`StoreFactory`, its word `WorkerShare`): a service that opens
-# per-worker stores is handed the factory at `new` and makes each worker's store in that worker's scratch; no method of
-# another crate takes a store or is generic over one. The store implements it (outbound/store).
-# NOCOPY 28 Nov (bead ryo-fmx3.1.13.23.4.116; owner: hot data is never copied outside the store "bc we're DIing the store around";
-# "how can we promise this will actually be implemented like that"): the shapes the compiler holds. A reader borrows the table
+# (sheet section 9, "Layout words in signatures"; decision 1). Typed cells (`Value`, `to_bits`, `from_bits`, `NodeId`,
+# `FileId`) are the relations listing's (decision 4). The tree is its own crate (domain/tree, decision 7); this listing keeps
+# the cell words both crates name: `Position`, `Offset`, `ByteSpan`, `Count`, `NameText`.
+# Readers are `Copy` with no shape, `distinct` is one call per set, and `write` takes the room (adversarial-review.md).
+# Two contract concepts: `tables/` (`Tables`, the store's contract) and `store_factory/` (`StoreFactory`, its word
+# `WorkerShare`): a service that opens per-worker stores is handed the factory at `new` and makes each worker's store in that
+# worker's scratch; no method of another crate takes a store or is generic over one. outbound/store implements both.
+# Hot data is never copied outside the store; the compiler holds the shapes. A reader borrows the table
 # (`read<'t>(&self, &'t Table) -> Reader<'t>`, `Reader<'t>: TableRead + Copy`); a cursor is `Copy` (`ColumnRead: Copy`); a table
-# handle shares (`Table: Clone` is a handle, proved by the contract case `a_cloned_table_shares_its_cells`, since the compiler cannot
-# see depth); an owned list of cells crosses only on the fill path (`TableFill::take` then `TableFill::column`, the store's own
-# spare, lent and handed back) and never out of a table: `column_into` is gone. PATTERN.md section 8 has the other four layers.  [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M6): `column_into` was back for the keyed antijoin's probe keys, REMOVED again 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"): the keys are read by cursor, M6 REMOVED; M1, M3, M4: `Answers`/`answers` and `renumber` added, `lend` removed]
-
-# Domain pattern (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107, domain-interfaces.md section 1, PATTERN.md): one contract concept,
-# `tables/`. Each line's path shows its concept directory and primitive file (`ryo_table::tables::interface::Tables`,
+# handle shares (`Table: Clone` is a handle, proved by the contract case `a_cloned_table_shares_its_cells`); an owned list of
+# cells crosses only on the fill path (`TableFill::take` then `TableFill::column`, the store's own spare, lent and handed back)
+# and never out of a table. Keyed probes read their keys by cursor. `Answers`/`answers` and `renumber` are the contract's.
+# PATTERN.md section 8 has the other four layers.
+# Each line's path shows its concept directory and primitive file (`ryo_table::tables::interface::Tables`,
 # `ryo_table::tables::shape::value::Shape`); `src/lib.rs` re-exports every one flat, so callers keep `ryo_table::<Name>`.
-# `TablePort` is `Tables`; `Writer` gains `+ TableFill`; `column_number` is `Shape::column_number`; `Shape` is a value.
 # The fixture store and `fixtures/contract.rs` (the cases every store runs) sit under the `fixtures` feature, off this listing.
-
 # ---- the store's contract (tables/interface.rs, a contract concept: outbound/store implements it; no service.rs) ----
-# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
-# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
-# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
-# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
-# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
-# under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
+# The sections: USE CASES holds the contract the crate offers; PORTS the contract it needs or implements, with everything an implementer
+# must build; FACTORIES the wiring an edge calls. Everything else is private, listed last with its reason.
 
 # USE CASES
 pub struct ryo_table::tables::types::ByteSpan { pub start: ryo_table::Offset, pub end: ryo_table::Offset }
@@ -95,7 +78,7 @@ pub fn ryo_table::tables::interface::TableWrite::finish(self) -> Self::Table
 pub trait ryo_table::tables::interface::TableFill
 pub fn ryo_table::tables::interface::TableFill::column(&mut self, Vec<ryo_table::CellWord>)
 pub fn ryo_table::tables::interface::TableFill::take(&mut self) -> Vec<ryo_table::CellWord>
-# (`TableFill::row` dropped after review.md: held as `&mut dyn TableFill`, it was a `dyn` call per row; sheet 5c.)
+# No `TableFill::row`: held as `&mut dyn TableFill` it would be a `dyn` call per row (sheet 5c).
 pub trait ryo_table::store_factory::interface::StoreFactory: Sync
 pub type ryo_table::store_factory::interface::StoreFactory::Store: ryo_table::Tables
 pub fn ryo_table::store_factory::interface::StoreFactory::worker(&self, ryo_table::WorkerShare) -> Self::Store
@@ -142,31 +125,30 @@ pub use ryo_table::store_factory::types::WorkerShare
 # FACTORIES (not a contract)
 # none: an edge builds nothing here
 
-# Nothing but `Shape::from` and `Shape::column_number` (the shape's checked read, ADV 28 Nov; a value since DOMAIN 28 Nov).
+# Nothing but `Shape::from` and `Shape::column_number` (the shape's checked read; `Shape` is a value).
 # No service and no constructor: `tables/` is a contract concept; an edge builds the store
 # (`outbound/store`), which implements `Tables`, and hands it in. Callers are generic over
 # `S: Tables`, never `dyn` (`TableFill` alone is `&mut dyn`, once per filled column), so the store's type is fixed at compile time (sheet section 9,
 # "Crossing frequency"; sheet decision 1).
 
 # NO LONGER PUBLIC
-# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+# Private, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 pub fn ryo_table::tables::shape::value::Shape::column_number(&self, ryo_table::NameText<'_>) -> Result<ryo_table::ColumnNumber, ryo_table::TableError>  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it
 pub enum ryo_table::tables::errors::TableError  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub enum ryo_table::tables::errors::TableError::NoSuchColumn { name: ryo_table::ColumnName }  -- SURFACE private: with its TableError
 pub use ryo_table::tables::errors::TableError  -- SURFACE private: a re-export of a now private item
-# NOCOPY 28 Nov (bead ryo-fmx3.1.13.23.4.116): left the contract, not kept private (a trait method has no private form).
-# [changed: REVIEW 29 Nov: A5: `lend` and `column_into` moved here from the SURFACE-private group above: both are removed trait methods, not private items]
-pub fn ryo_table::tables::interface::Tables::lend(&mut self, &Self::Packed) -> Self::Table  -- MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M4): removed: build 139 never re-owns a packed table as a worker's table; cross-file kernels read packed blocks in place (`Population`) and the coordinator re-numbers each block once (`renumber`)
-pub fn ryo_table::tables::interface::TableRead::column_into(&self, ryo_table::ColumnNumber, &mut Vec<ryo_table::CellWord>)  -- REMOVED 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"; mechanisms.md M6 REMOVED): the keyed antijoin reads its left keys through the store's `Copy` cursor (`TableRead::column`, `ColumnRead::at`) inside the kernel and dedups through the store's `distinct`, the NOCOPY design; no cell list leaves the store, no exception in no-cell-copies; build 139's copy (finish/antijoin_kernel.rs:130-133) is priced against it by the narrowed spike (bead .121)
-# Before 28 Nov (surface): items that left the public interface earlier.
+# Not in the contract (a trait method has no private form):
+pub fn ryo_table::tables::interface::Tables::lend(&mut self, &Self::Packed) -> Self::Table  -- removed (mechanisms.md M4): build 139 never re-owns a packed table as a worker's table; cross-file kernels read packed blocks in place (`Population`) and the coordinator re-numbers each block once (`renumber`)
+pub fn ryo_table::tables::interface::TableRead::column_into(&self, ryo_table::ColumnNumber, &mut Vec<ryo_table::CellWord>)  -- removed (mechanisms.md M6): the keyed antijoin reads its left keys through the store's `Copy` cursor (`TableRead::column`, `ColumnRead::at`) inside the kernel and dedups through the store's `distinct`, so no cell list leaves the store and no-cell-copies holds; build 139's copy (finish/antijoin_kernel.rs:130-133) is priced against it by the narrowed spike (bead .121)
+# Items of main and build 139 that are not public here, and what replaces each:
 # On main (f4ae3bd802), values' `domain::rows` has 10 public items; 7 of them stop being public or move:
 pub struct ryo_values::domain::rows::types::Table { pub kinds, pub cells, pub count }  -- replaced by `Tables::Table`, opaque; `kinds`/`cells` are layout
-pub fn ryo_values::domain::rows::service::row_in  -- replaced by `TableRead::cell` and `column` (`column_into` REMOVED 29 Nov); it hands out a row-major slice
-pub fn ryo_values::domain::rows::service::reset(&mut Table, &[CellKind])  -- replaced by `Tables::prepare(&Shape)` then `write(&Prepared, RowCount)` (ADV 28 Nov)
+pub fn ryo_values::domain::rows::service::row_in  -- replaced by `TableRead::cell` and `column` (no `column_into`); it hands out a row-major slice
+pub fn ryo_values::domain::rows::service::reset(&mut Table, &[CellKind])  -- replaced by `Tables::prepare(&Shape)` then `write(&Prepared, RowCount)`
 pub fn ryo_values::domain::rows::service::positions(RowCount) -> impl Iterator<Item = RowIndex>  -- a caller counts to `TableRead::rows()`
 pub fn ryo_values::domain::rows::service::column_in  -- a generic slice helper, not a table call
 pub fn ryo_values::domain::rows::service::cell(&[Value], ColumnIndex) -> Result<Value, RowsError>  -- becomes `TableRead::cell`, without the `Result`
-pub enum ryo_relations::domain::relations::types::Value  -- SYS 28 Nov: stays public on the relations listing (relations decision 2); not a table type: a table's reader reads `CellWord` and the column's `CellKind`
+pub enum ryo_relations::domain::relations::types::Value  -- stays public on the relations listing (relations decision 2); not a table type: a table's reader reads `CellWord` and the column's `CellKind`
 # Also leaving the crate they are in today (plan Appendix A 3.3 says these move down to `table` when it lands):
 pub struct ryo_relations::domain::relations::types::FactColumn(pub Vec<u64>)  -- layout; `Vec<u64>` is the store's business
 pub struct ryo_relations::domain::relations::types::ColumnsView<'a> { pub kinds, pub columns }  -- replaced by `Tables::Reader<'t>`
@@ -187,6 +169,6 @@ pub const ryo_executor::finish::POOL_CELLS: usize  -- the pool's size, the store
 pub const ryo_executor::finish::CLASSES: usize  -- the pool's size classes, the store's
 pub fn ryo_executor::finish::take_col(&mut ([Vec<Vec<u64>>; CLASSES], usize), usize) -> Vec<u64>  -- the pool's own call
 pub struct ryo_executor::finish::PoolBudget(usize)  -- the per-worker share of the pool, the store's
-pub fn ryo_executor::finish::Table::with / with_rows / copy / push_const_col / col / row  -- six inherent calls folded into `Tables`/`TableRead`/`TableWrite`; `col` becomes `ryo_table::Shape::column_number` on the step's shape (ADV 28 Nov)
-pub fn ryo_executor::finish::distinct(Table) -> Table  -- becomes `Tables::distinct`, with ksel_one's inline dedup (select_kernel.rs:1138-1172) (ADV 28 Nov)
-pub fn ryo_operators::domain::distinct_rows::service::kept_once(&mut Table)  -- main's same concept; becomes `Tables::distinct` (ADV 28 Nov; decision 6)
+pub fn ryo_executor::finish::Table::with / with_rows / copy / push_const_col / col / row  -- six inherent calls folded into `Tables`/`TableRead`/`TableWrite`; `col` becomes `ryo_table::Shape::column_number` on the step's shape
+pub fn ryo_executor::finish::distinct(Table) -> Table  -- becomes `Tables::distinct`, with ksel_one's inline dedup (select_kernel.rs:1138-1172)
+pub fn ryo_operators::domain::distinct_rows::service::kept_once(&mut Table)  -- main's same concept; becomes `Tables::distinct` (decision 6)

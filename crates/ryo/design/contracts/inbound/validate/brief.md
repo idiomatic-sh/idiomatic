@@ -399,7 +399,7 @@ Verify every line before you say done.
 | lower, check or judge anything in this crate; keep state between calls |
 | change the `ValidateUseCase` trait |
 | import an application crate, another inbound crate, the store or a table type |
-| use `Option` in a public signature, a bare primitive, or any exemption (`#[allow]`, `#[expect]`, allowlist) |
+| use `Option` in a public signature, a bare primitive, an allow or expect attribute, or an allow list |
 | add a cargo feature other than `fixtures`, an environment read, a mode argument or a cfg switch |
 | skip, ignore or record as known a failing test |
 | edit any other crate, a workspace manifest or lock, Tastemaker code, CI, `main` or a contracts page (fixes go in build-notes.md) |

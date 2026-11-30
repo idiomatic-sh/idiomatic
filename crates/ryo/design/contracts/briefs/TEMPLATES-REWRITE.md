@@ -50,3 +50,10 @@ Final message, at most 8 lines: per crate, spec.md and brief.md written, summary
 Vale 3.28.1 is installed (`vale` on PATH). Rules in `C/.vale/styles/Ryo/`: NoHistory, NoDates, NoOpenChoice, NoExemption
 (errors), Plain and NoPastState (warnings). Run `python3 C/checks/prose.py` before finishing: it must print no line for your
 files. `python3 C/checks/prose.py --warnings` shows the warnings too; clear those where they are real.
+
+## ONE COMMAND (owner, 30 Nov: "you can also add markdownlint" / "run both via asymptote runner")
+markdownlint-cli2 0.24.1 is installed (config `C/.markdownlint-cli2.jsonc`: 120-character lines outside tables and code,
+blank lines around lists and fences, a language on every fence, consistent table columns). Finish by running, from C:
+`asymptote check --root . --groups docs,contracts`. Your crates must add no failure: vale (`checks/prose.py`), markdownlint,
+templates (`checks/templates.py --strict`) and every contract check. `markdownlint-cli2 --fix <file>` fixes the mechanical
+rules; fix the rest by hand.

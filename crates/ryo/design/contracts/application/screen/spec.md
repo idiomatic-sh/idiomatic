@@ -281,7 +281,7 @@ worker) is not carried: it is a later perf iteration.
 |---|---|
 | cargo feature `pair-diagnostics` | left behind; the phase clock becomes the `screen.prepare.*` points |
 | `VEC_PAIR_METER`, `VEC_PAIR_TRACE`, `VEC_PAIR_OMIT`, `VEC_PAIR_FULL`, `VEC_PAY_PREP`, `VEC_EXACT_DIAG` | left behind; counts through the kit's points |
-| a pass mode argument choosing contents or checks | two methods, `contents` and `checks` |
+| a pass-mode argument selecting contents or checks | two methods, `contents` and `checks` |
 | `Meter`, `Sample`, `phase(..)` clock, `const PROFILE` | dropped; points through the kit |
 
 | Measuring point | Where | Rows in / out |

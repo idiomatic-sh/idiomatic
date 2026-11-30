@@ -283,7 +283,7 @@ pub struct ScanUseCaseImpl<E: ScanEnv> { /* .. */ }
 | REQ-PAT-7 | A worker's store and dictionary layer MUST NOT be held by a service or passed as an argument; the service MUST hold a `Sync` factory (`ryo_table::StoreFactory`, injected at `new`) and make them on the worker's thread into the worker's scratch. The store asks no `Send`, so the compiler keeps it on that worker. | `checks/check-di.py`; stub compile |
 | REQ-PAT-8 | A method MUST take only what it acts on (the file, the hand-over, the run) and, on a per-worker path, the worker's scratch; never a store, a factory or a dictionary layer as an argument of its own, except a lend within one call (REQ-PAT-9). A method MUST NOT be generic over the store: the store type is fixed by the injected factory (`Self::Store`) or by a trait's own parameter (`Run<S>`, `ReceiveUseCase<S>`). | `checks/check-di.py` |
 | REQ-PAT-9 | Within one call, the worker's dictionary (`&mut Dictionary`, or `&mut impl Intern` in a domain call that interns) and its store writers (`&mut dyn TableFill`, one per filled relation) MAY be lent to a callee; the callee MUST NOT keep them (no field, no borrowing return value, no clone), and MUST NOT lend them on to a third call. | Tastemaker; review checklist C2 |
-| REQ-PAT-10 | The worker's store MUST NOT be lent: it enters operators only through the injected `StoreFactory` (`FileBuffers::open`); `FileBuffers::store` is `pub(crate)`, reached by `run` inside operators; everyone else uses the buffers' calls `prepare`, `write`, `read`, `answers`, `pack`, `population`, `release`. No exemption exists in review checklist C2 or `checks/check-di.py`. | `checks/check-di.py` |
+| REQ-PAT-10 | The worker's store MUST NOT be lent: it enters operators only through the injected `StoreFactory` (`FileBuffers::open`); `FileBuffers::store` is `pub(crate)`, reached by `run` inside operators; everyone else uses the buffers' calls `prepare`, `write`, `read`, `answers`, `pack`, `population`, `release`. Review checklist C2 and `checks/check-di.py` hold this for every crate. | `checks/check-di.py` |
 | REQ-PAT-11 | A scratch MUST lend its owner only its dictionary, shared (`ScanScratch::symbols`); it has no `store` or `parts` call. | `checks/check-di.py` |
 | REQ-PAT-12 | Only the SDK's and the command line's compositions MUST name `ryo_store::Stores`, the `Env` marker types and the services' concrete parameters; a library crate MUST NOT depend on an implementation of its own collaborators, not even as a dev-dependency. | Tastemaker; `checks/dataflow.py` |
 | REQ-PAT-13 | A collaborator called per file or per cell MUST be form A or B, never `dyn`: a `dyn TableRead` cost +0.28% on fastapi and +0.67% on dagster, over the gate's +0.2%. Tastemaker's `use-case-ports` in its generic form admits it; execute's and lint's decision 7 follow from this rule. | Tastemaker `use-case-ports` (tm-entries.md section 4) |
@@ -450,7 +450,7 @@ Feature: measurement is chosen at the edge
 
 | No flags: build 139 behaviour switch | Replaced by |
 |---|---|
-| A cargo feature or runtime tool list choosing what to measure | The `Instruments` adapter passed through `new` |
+| A cargo feature or runtime tool list that picks what to measure | The `Instruments` adapter passed through `new` |
 
 | Measuring point | Where | Rows in / out |
 |---|---|---|

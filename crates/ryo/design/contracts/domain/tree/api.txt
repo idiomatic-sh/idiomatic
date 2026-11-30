@@ -1,59 +1,42 @@
 # idiomatic-sh-ryo-tree  library ryo_tree
 #
-# The drafted public interface of domain/tree, one public item per line, sorted within each group.
-# Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
-# A quoted-from-code line carries @<rev>:<path>:<line> in the sheet, section 5; this listing carries only the tag.
-# Made 28 Nov (owner: make it now): the tree of one file is its own crate, split from domain/table (table decision 5,
-# system review O1). Every line below was on another listing and is defined only here now: the tree's contract
-# (`TreeRead`, `TreeWrite`) and its words from the table listing's tree half; the one tree (`FileTree`, `FileTreeWriter`,
-# `KindSet`) from the store listing; eleven tree words relations held "until the table's tree half lists them"
-# (relations decision 5) and `ChildOrdinal` from the relations listing. Signatures are unchanged except the three
-# lines tagged "no bool" / "no bare integer" below.
-# IMPORTS: table (`Position`, `Offset`, `ByteSpan`, `Count`, `NameText`: the cell words both crates name; nothing else). Outside: memchr (`locate/`'s line starts).
+# The public interface of domain/tree: one public item per line, sorted within each group.
+# Machine tags: `[derives: ..]`, `[FILE ..]`, `[hand-written]`; a line under NO LONGER PUBLIC ends with `  -- ` and its reason.
+# The code each line comes from is quoted in sheet.md section 5 as @<rev>:<path>:<line>; every line is a build 139 quote
+# (`node_table` does not exist on main).
+# The tree of one file is its own crate (decision 1). It holds the tree's contract (`TreeRead` with its supertrait
+# `TreeText`, `TreeWrite`), the one tree (`FileTree`, `FileTreeWriter`, `KindSet`), the tree words relations held
+# (`ChildOrdinal`, `NodeColumn` and eleven more) and `Locate`. Signatures are build 139's except the lines that name no
+# bool and no bare integer: `is_token -> bool` is `form_of -> ElementForm`, `kind_codes -> &[u16]` is `-> &[KindBits]`,
+# `KIND_LIMIT: usize` is `Count`.
+# IMPORTS: table (`Position`, `Offset`, `ByteSpan`, `Count`, `NameText`: the cell words both crates name; nothing else) and
+# measure (`LocateService<I>`'s kit). Outside: memchr (`locate/`'s line starts).
 # The tree sits second in the domain order, after table and before symbols and relations: relations imports it
-# (`ChildOrdinal` in `diagnostic_id`), so the relations words came down here, never the other way.
-# No `Option`, no bare `bool`, `str`, `String` or integer in a signature or field (owner rules): `is_token -> bool` is
-# `form_of -> ElementForm`, `kind_codes -> &[u16]` is `-> &[KindBits]`, `KIND_LIMIT: usize` is `Count`.
+# (`ChildOrdinal` in `diagnostic_id`).
+# No `Option`, no bare `bool`, `str`, `String` or integer in a signature or field.
 # Auto traits (held by compile-time assertions, sheet section 6): `FileTree` and `FileTreeWriter` are Send + Sync (plain
-# columns cleared between files, no `Rc` or `Cell`, as the tip's `NodeTable`), so a language's `Fillers::File<'f>: Send`
-# holding `&FileTree` and project's `FileProject: Sync` hold (languages A2, project V2).
-# STATUS: drafted 28 Nov; not agreed by the owner. Every line is a tip-only quote: `node_table` does not exist on main.
-# TM 28 Nov (bead .104): no change: no bare primitive, `Option` or `Arc` in a public line; the placement rows (V61, V84) wait for the owner's logic-crate primitive set (28 Nov).
-# DOMAIN 28 Nov (bead .107, PATTERN.md, domain-interfaces.md section 2): two concepts, `tree_read/` and `tree_write/`. Each
-# line's path now shows its concept directory and primitive file (`ryo_tree::tree_read::interface::TreeRead`,
-# `ryo_tree::tree_read::file_tree::value::FileTree`, `ryo_tree::tree_read::types::KindBits`); every changed line's tag says
-# `was <root path>` and keeps its earlier provenance after the `;`. No signature changed: the trait lines are the same, the
-# inherent calls of `FileTree`, `FileTreeWriter` stay inherent in their `value.rs` (V84), and the trait-method lines on both
-# are the impls in each concept's `service.rs` (V61). Signatures name the root names (`ryo_tree::KindBits`): `src/lib.rs`
-# re-exports every listed item flat (the last group), so no caller renames anything (domain-interfaces.md section 0 has no
-# tree row). `TreeWrite`'s words (`DiagnosticMetadata`, `EmbeddedText`, `EmbeddedRoot`) live in `tree_read/types.rs` beside
-# the rest of the tree's words, one home each; `tree_write` imports them from `tree_read`.
+# columns cleared between files, no `Rc` or `Cell`), so a language's `Fillers::File<'f>: Send` holding `&FileTree` and
+# project's `FileProject: Sync` hold.
+# Concepts: `tree_read/`, `tree_text/`, `tree_write/`, `locate/`, and the crate-private `numbering/` (the writer's helpers).
+# Each line's path shows its concept directory and primitive file (`ryo_tree::tree_read::interface::TreeRead`,
+# `ryo_tree::tree_read::file_tree::value::FileTree`, `ryo_tree::tree_read::types::KindBits`). The inherent calls of
+# `FileTree`, `FileTreeWriter` stay inherent in their `value.rs`; the trait-method lines on both are the impls in each
+# concept's `service.rs`. Signatures name the root names (`ryo_tree::KindBits`): `src/lib.rs` re-exports every listed item
+# flat (the last group), so no caller renames anything. `TreeWrite`'s words (`DiagnosticMetadata`, `EmbeddedText`,
+# `EmbeddedRoot`) live in `tree_read/types.rs` beside the rest of the tree's words; `tree_write` imports them.
 # Test support (not public API, under the `fixtures` feature): `tree_write/fixtures.rs`, a recording `TreeWrite` that
 # pushes each call into a list so a walk's test asserts the calls, not the columns.
-# ENUMS 28 Nov (bead ryo-fmx3.1.13.23.4.114): every enum this listing named with no variant now lists its variants,
-# taken from the code at 2a207464c (the source path and line are in each first variant's tag); payloads are named
-# (no bare primitive, no `Option`), each departure from the tip said in its tag.
-# REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.142, REVIEW-CHECKLIST.md; review.md beside the sheet): (A5) `kind_codes`, `ordinal_of`
-# and `classify_written_fields` are public again: SURFACE's reason ("no caller outside the crate") is false at 2a207464c
+# Every enum lists its variants, taken from the code at 2a207464c; payloads are named (no bare primitive, no `Option`).
+# `kind_codes`, `ordinal_of` and `classify_written_fields` are public: each has callers outside the crate at 2a207464c
 # (`kind_codes`: language walk/numbered.rs:151, :256 and three parse fixtures; `ordinal_of`: executor finish.rs:930 and
 # view_choice.rs:84, language numbered.rs:285, go walked/syntax.rs:165, typescript reading.rs:211, python and html tests;
-# `classify_written_fields`: go walk/contract.rs:80), and the language listing relies on the tree's inherent calls (its header,
-# lines 11-13); `ordinal_of` is a `TreeRead` read (23 reads), because operators read `NodeColumn::Ordinal` through
-# `PlanInputs::Tree: TreeRead`, as the tip's `(Native::Child(_), 2) => ordinal_of` (finish.rs:930). (A3) `NodeColumn` is a word,
-# not a port: it moved from PORTS to USE CASES beside the other words other crates name. (A6) `LocateService`, the one
-# implementation of `Locate`, is under FACTORIES with its `Default`, as relations' unit services are.
-# RECHECK-SHARED 29 Nov (bead ryo-fmx3.1.13.23.4.166): (N49) `LocateService<I>::new(I)` takes the kit (`Locate` is crossed per file;
-# its points `TreePoint::{NextFile, LineStarts}` in `locate/types.rs`); (D4) the six text and file-level reads moved from `TreeRead`
-# to its supertrait `TreeText` (concept `tree_text/`), each method's doc example on its trait declaration, and the writer's numbering
-# helpers in the crate-private concept `numbering/`, so no file needs a file-length ignore. IMPORTS gains measure.
-
+# `classify_written_fields`: go walk/contract.rs:80). `ordinal_of` is a `TreeRead` read, because operators read
+# `NodeColumn::Ordinal` through `PlanInputs::Tree: TreeRead` (finish.rs:930). `NodeColumn` is a word, beside the others.
+# `LocateService<I>::new(I)` takes the kit (`Locate` is crossed per file; its points `TreePoint::{NextFile, LineStarts}` in
+# `locate/types.rs`). Each trait method's doc example sits on its trait declaration, so no file needs a file-length ignore.
 # ---- reading a tree (concept `tree_read/`, `interface.rs`): per node, always static (callers are generic over `impl TreeRead` or name `FileTree`) ----
-# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
-# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
-# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
-# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
-# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
-# under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
+# The sections: USE CASES holds the contract the crate offers; PORTS the contract it needs or implements, with everything an implementer
+# must build; FACTORIES the wiring an edge calls. Everything else is private, listed last with its reason.
 
 # USE CASES
 pub trait ryo_tree::tree_read::interface::TreeRead: ryo_tree::tree_text::interface::TreeText
@@ -74,7 +57,7 @@ pub fn ryo_tree::tree_read::interface::TreeRead::kinds_present(&self) -> &ryo_tr
 pub fn ryo_tree::tree_read::interface::TreeRead::own_end(&self) -> ryo_table::Position
 pub fn ryo_tree::tree_read::interface::TreeRead::starting_at(&self, ryo_table::Offset) -> &[ryo_table::Position]
 pub fn ryo_tree::tree_read::interface::TreeRead::ordinal_of(&self, ryo_table::Position) -> ryo_tree::ChildOrdinal
-# ---- the tree's texts and file-level facts (concept `tree_text/`, `interface.rs`; RECHECK-SHARED 29 Nov: D4): per node or once per file, static ----
+# ---- the tree's texts and file-level facts (concept `tree_text/`, `interface.rs`): per node or once per file, static ----
 pub trait ryo_tree::tree_text::interface::TreeText
 pub fn ryo_tree::tree_text::interface::TreeText::acceptance_of(&self) -> ryo_tree::SyntaxAcceptance
 pub fn ryo_tree::tree_text::interface::TreeText::decoded_of(&self, ryo_table::Position) -> ryo_tree::TokenText<'_>
@@ -95,11 +78,11 @@ pub fn ryo_tree::tree_write::interface::TreeWrite::embed(&mut self, ryo_table::P
 pub fn ryo_tree::tree_write::interface::TreeWrite::enter_unlocated_node(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode)
 pub fn ryo_tree::tree_write::interface::TreeWrite::node_property_fmt(&mut self, ryo_tree::PropertyId, std::fmt::Arguments<'_>) -> std::fmt::Result
 pub fn ryo_tree::tree_write::interface::TreeWrite::set_syntax_acceptance(&mut self, ryo_tree::SyntaxAcceptance)
-# DOMAIN 28 Nov: `FileTree` is the value `tree_read/file_tree/value.rs` (its `Default` derive, `writer`, `structured_writer`,
-# `kind_codes` there; REVIEW 29 Nov: `ordinal_of` is a `TreeRead` read, in `service.rs`); `impl TreeRead for FileTree` is `tree_read/service.rs`. `FileTreeWriter` is the value
+# `FileTree` is the value `tree_read/file_tree/value.rs` (its `Default` derive, `writer`, `structured_writer`,
+# `kind_codes` there; `ordinal_of` is a `TreeRead` read, in `service.rs`); `impl TreeRead for FileTree` is `tree_read/service.rs`. `FileTreeWriter` is the value
 # `tree_write/file_tree_writer/value.rs` (`finished`, `classify_written_fields`); `impl TreeWrite for FileTreeWriter<'_>`
 # is `tree_write/service.rs`. `KindSet` is data, in `tree_read/types.rs`. The method lines under each impl are its generated form.
-# Made 28 Nov (owner: make it now): `FileTree` is this crate's, not the store's (store decision 1, table decision 4):
+# `FileTree` is this crate's, not the store's (store decision 1, table decision 4):
 # it has one layout, no pool and no second adapter, and every caller (the nine walkers, execute, the screen, a test)
 # names it or reads it through `TreeRead`; in domain, a language reaches it without importing outbound/store, which
 # leaves the language -> store edge and the store -> relations edge with nothing to carry. Opening and closing a tree are
@@ -243,7 +226,7 @@ pub enum ryo_tree::tree_read::types::NodeColumn  [derives: Clone, Copy, Debug, P
 pub enum ryo_tree::tree_read::types::NodeColumn::{Id, Kind, Parent, Field, Ordinal, Start, End, Span, File, Text}
 pub use ryo_tree::tree_read::types::NodeColumn
 
-# ---- locating a place (concept `locate/`, CONSIST 28 Nov): the line and character column of a byte offset in a file's bytes; one home for execute and project ----
+# ---- locating a place (concept `locate/`): the line and character column of a byte offset in a file's bytes; one home for execute and project ----
 pub trait ryo_tree::locate::interface::Locate
 pub fn ryo_tree::locate::interface::Locate::place_of(&mut self, ryo_tree::PlaceBytes<'_>, ryo_table::Offset) -> ryo_tree::Place
 pub fn ryo_tree::locate::interface::Locate::next_file(&mut self)
@@ -265,10 +248,10 @@ pub use ryo_tree::locate::types::PlaceBytes
 pub use ryo_tree::locate::interface::Locate
 
 # PORTS
-# none: the tree uses no other crate's contract and implements none (REVIEW 29 Nov: A3: `NodeColumn`, a word, moved to USE CASES)
+# none: the tree uses no other crate's contract and implements none (`NodeColumn` is a word, under USE CASES)
 
 # FACTORIES (not a contract)
-# REVIEW 29 Nov (A6): `LocateService`, the unit service implementing `Locate`; execute and project hold one each (dataflow.md D14, accepted 29 Nov). `FileTree` and `FileTreeWriter` are values, made by `FileTree::default`/`writer` (USE CASES), no factory.
+# `LocateService`, the unit service implementing `Locate`; execute and project hold one each (dataflow.md D14). `FileTree` and `FileTreeWriter` are values, made by `FileTree::default`/`writer` (USE CASES), no factory.
 pub struct ryo_tree::locate::service::LocateService<I>
 impl<I: ryo_measure::instruments::interface::Instruments> ryo_tree::locate::interface::Locate for ryo_tree::locate::service::LocateService<I>
 pub fn ryo_tree::locate::service::LocateService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
@@ -278,13 +261,12 @@ pub use ryo_tree::locate::service::LocateService
 # `FileTree::default()` once per worker; `writer(Count)` (or `structured_writer`) once per file; `finished` once per file.
 
 # NO LONGER PUBLIC
-impl core::default::Default for ryo_tree::locate::service::LocateService  -- RECHECK-SHARED 29 Nov: N49: replaced in place by `LocateService::new(I)` (the kit through `new`); was tagged [changed: REVIEW 29 Nov: A6: moved from USE CASES: the one implementation of `Locate`, made by its `Default` (as relations' unit services); new: CONSIST 28 Nov (bead .111 item e): the one home of loca
-# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
-# REVIEW 29 Nov (A5): `FileTree::kind_codes`, `FileTree::ordinal_of` and `FileTreeWriter::classify_written_fields` were listed here; each has callers outside the crate at 2a207464c, so each is public again (see the header).
+impl core::default::Default for ryo_tree::locate::service::LocateService  -- not built: `LocateService::new(I)` takes the kit through `new` in its place
+# Private, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 pub struct ryo_tree::tree_read::types::ElementSets  -- SURFACE private: carried private beside `KindSet` until a reader needs it
-# Before 28 Nov (surface): items that left the public interface earlier.
+# Items of build 139 that are not public here, and what each becomes:
 # On the perf tip (2a207464c), the language's `node_table` module has 54 public items (types.rs, service.rs, constants.rs);
-# the store listing used to carry their fates. Now this crate's:
+# their fates:
 pub struct ryo_language::domain::node_table::types::NodeTable / NodeTableBuilder  -- become `FileTree` / `FileTreeWriter`
 pub fn ryo_language::domain::node_table::service::* (42 functions)  -- 32 become `TreeRead` (20) and `TreeWrite` (12) methods, `is_token` as `form_of`; 5 stay inherent on `FileTree`/`FileTreeWriter` (`builder` as `writer`, `structured` as `structured_writer`, `finished`, `kind_codes`, `classify_written_fields`); 5 become private: `field_codes`, `parent_ids`, `starts`, `ends` hand out raw columns (`starts`/`ends` answered by the new `starting_at`/`ending_at`), `classify_fields` has no caller outside the module
 pub struct ryo_language::domain::node_table::types::PresenceWord(pub u64)  -- private field type of `KindsPresent`

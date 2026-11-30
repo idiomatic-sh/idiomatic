@@ -1,45 +1,27 @@
 # idiomatic-sh-ryo-plan  library ryo_plan
 #
-# The drafted public interface of domain/plan, one public item per line, grouped and sorted within each group.
-# Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
-# A quoted-from-code line carries @<rev>:<path>:<line> in the sheet, section 5; this listing carries only the tag.
-# Paths (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107): each definition line names its concept directory and primitive file
-# (ryo_plan::lower::types::Plan is `src/lower/types.rs`); `src/lib.rs` re-exports each flat (the `pub use` section at the end),
-# so other listings and the signatures here name ryo_plan::Item. A line whose only change is that path is not tagged again.
-# Owns: the plan: each pack's checked rule programs lowered once and split into one plan per rule, with what each rule's plan decides before the
-# first file (its marks, its file/cross-file cut, the kind words it asks). It does NOT parse (ryoql), does NOT
-# say what an operator means or reads (operators), does NOT bind a request's programs (programs).
-# [changed: REVIEW 29 Nov: H1: "Owns" is one thing, the plan, without "and"; M9 (mechanisms.md, REVERT): build 139 lowers each module
-# catalog's pack once and splits it into renumbered per-query plans (lower.rs:175-204), and merges the split plans per worker at execute's
-# `open` (check_session/shared.rs:42-63); the merge's hash-consing is this crate's `SharedSteps`, so `logical` merges the rules it is
-# given and answers the rule-step to node map (`StepNodes`, build 139's `Bound.slots`). REVIEW 29 Nov: B5: `ContextTable.rows`
-# (a grid of cells) is `entries: Vec<ContextEntry>`, `ContextCell` is `ContextValue`; `CrossingRows` is `CrossingBound`, `Crossing.rows` is `bound`.]
-# Types named from other sheets (never redefined here): ryo_operators::{OperatorCall, StepNumber, StepScope, ColumnSet, StepCount,
-# PlanConstant, LogicalProgram, Compare, OperatorCatalog, RuleOrdinal, SubjectScope, ParameterName} (domain/operators/api.txt; review B1 put StepNumber there); ryo_ryoql::{CheckedQuery, CheckError, QuerySourceId, RuleProgram,
-# ParsedModules, ObservationName} (domain/ryoql/api.txt); ryo_table::{ColumnName, ColumnNumber, Shape} (domain/table/api.txt,
-# UNPROVEN until domain/table/spike.md passes); ryo_relations::{Catalog, HostedRelation, Relation, RelationName, NodeExtent, KindVocabularies,
-# KindWord, LanguageName} (relations api.txt:178-185, all on its listing since the review round). ADV: header corrected.
-# No layout word appears in any signature (no rows, columns as storage, cells, Vec<Vec<..>>).
-# STATUS: drafted 28 Nov. Reviewed, not agreed. Lines naming ryo_table::{ColumnName, ColumnNumber, Shape} are UNPROVEN until the table spike passes
-# (it FAILED on 28 Nov); every table type here is load-time data, none is read per row or cell.
-# Adversarial review (28 Nov): lines marked ADV were changed by it (adversarial-review.md beside this file).
-# COUNT: 63 listing lines after the adversarial round (sheet section 5f); 58 after the review round. Main had 27 plus 1
-# method in the concept, the tip 49 plus 2 (and 158 more in values::finish_plans that are operators', not the plan's).
-# System review (28 Nov): `Crossing.subject` (row 23) added; `Plan` states that `RelationInput(n)` is `relations[n]` and step n is `PlanNodeId(n)`; `ParameterName` is operators' (lines say "SYS 28 Nov").
-# Owner, no Option (28 Nov): the five `Option` fields are named choices: `Crossing.rows: CrossingRows` (was `domain`,
-# `ancestor`, `reach`; `NodeDomain` folded into `CrossingRows::KeyedBy`), `Crossing.subject: ryo_operators::SubjectScope`
-# (reconcile 28 Nov: one type for one concept, operators', in place of this crate's `CrossingSubject`),
-# `PlannedRule.slice: RuleSlice`. 70 listing lines (63 - `NodeDomain` + 8). Lines say "OWNER 28 Nov no Option".
-# TM 28 Nov (bead .104): no bare primitive in a public line: `StepCount` is operators' now, `ContextTable` cells are `ContextCell`, parameters are keyed by `ParameterName` (no-bare-keys), `CrossingKey.text` is `KeyBytes`, `RuleId` is made from `WrittenText` and `AsRef<str>` goes. The use-case and placement rows wait for the owner's logic-crate primitive set (28 Nov).
-# DOMAIN 28 Nov (bead .107, phase B): domain-interfaces.md section 7 and design-ryoql-lowering.md applied: `LowerUseCase` is the concept interface `Lower` (`src/lower/interface.rs`), `LowerUseCaseImpl<C>` is `LowerService<C, R, O>`; `judge` answers `JudgedQuery`; `PlanError::Refused` carries ryoql's `CheckError` for a typed refusal (the private `typing` concept decides it); `PackRule` gains `source`. 72 listing lines (70 + `JudgedQuery` + `PlanError::Refused`), then 34 root re-exports (106 in all). Lines say "DOMAIN 28 Nov".
-
-# ---- the calls it offers: one concept interface, crossed once per request (or once per query) ----
-# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
-# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
-# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
-# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
-# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
-# under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
+# The public interface of domain/plan, one public item per line. The evidence behind each line is in sheet.md
+# (section 5, each quote with @<rev>:<path>:<line>); spec.md states the contract.
+# Paths name the concept directory and primitive file (ryo_plan::lower::types::Plan is `src/lower/types.rs`); src/lib.rs
+# re-exports each item flat (the `pub use` block after the public lines), so other listings name ryo_plan::Item.
+# Owns: the plan: each pack's checked rule programs lowered once and split into one plan per rule, with what each rule's
+# plan decides before the first file (its marks, its file/cross-file cut, the kind words it asks). It does not parse
+# (ryoql), does not say what an operator means or reads (operators), does not bind a request's programs (programs).
+# Build 139 lowers each module catalog's pack once and splits it into per-query plans (lower.rs:175-204) and merges the
+# split plans per worker at execute's `open` (check_session/shared.rs:42-63); that merge's hash-consing is this crate's
+# private `SharedSteps`, so `logical` merges the rules it is given and answers `StepNodes` (build 139's `Bound.slots`).
+# Types named from other listings, never redefined here: operators' OperatorCall, StepNumber, StepScope, ColumnSet,
+# StepCount, PlanConstant, LogicalProgram, Compare, OperatorCatalog, RuleOrdinal, SubjectScope, ParameterName;
+# ryoql's CheckedQuery, CheckError, QuerySourceId, RuleProgram, ParsedModules, ObservationName; table's ColumnName,
+# ColumnNumber, Shape (unproven until domain/table/spike.md passes); relations' Catalog, HostedRelation, Relation,
+# RelationName, NodeExtent, KindVocabularies, KindWord, LanguageName.
+# No layout word appears in any signature (no rows, columns as storage, cells, Vec<Vec<..>>); every table type here is
+# load-time data, none is read per row or cell. No public line holds an Option, an Arc or a bare primitive.
+#
+# Sections: USE CASES is the contract the crate offers (its interface trait and the request, report, error and value
+# types it reaches); PORTS is the contract it needs or implements; FACTORIES is the wiring an edge calls, not a contract.
+# Items that are not public are listed last, each with `  -- ` and its reason (`  -- SURFACE private:` for an item kept
+# in the crate as `pub(crate)`).
 
 # USE CASES
 pub trait ryo_plan::lower::interface::Lower: Send + Sync
@@ -158,7 +140,7 @@ pub use ryo_plan::partition::types::NodeDemand
 pub use ryo_plan::partition::types::RuleCut
 pub use ryo_plan::partition::types::RuleSlice
 
-# PROFILING 29 Nov (profiling-beads): the crate's point type and the parts it injects
+# The two injected seams, the values they name, and the crate's measuring points (spec.md section 9)
 pub trait ryo_plan::passes::interface::Passes: Send + Sync
 pub fn ryo_plan::passes::interface::Passes::mark(&self, &mut ryo_plan::expansion::steps::value::Steps)
 pub trait ryo_plan::partition::interface::Partition: Send + Sync
@@ -193,7 +175,7 @@ pub type ryo_plan::lower::service::LowerEnv::Compare: ryo_operators::Compare + S
 pub type ryo_plan::lower::service::LowerEnv::Catalog: ryo_relations::Catalog + Send + Sync
 pub type ryo_plan::lower::service::LowerEnv::Operators: ryo_operators::OperatorCatalog + Send + Sync
 
-# PROFILING 29 Nov (profiling-beads): the constructors that take the kit and the injected parts
+# The environment's seams and kit, and the two services that take the kit
 pub type ryo_plan::lower::service::LowerEnv::Passes: ryo_plan::passes::interface::Passes
 pub type ryo_plan::lower::service::LowerEnv::Partition: ryo_plan::partition::interface::Partition
 pub type ryo_plan::lower::service::LowerEnv::Instruments: ryo_measure::instruments::interface::Instruments
@@ -205,21 +187,19 @@ pub fn ryo_plan::partition::service::PartitionService::new(I) -> Self where I: r
 impl<I: ryo_measure::instruments::interface::Instruments> ryo_plan::partition::interface::Partition for ryo_plan::partition::service::PartitionService<I>
 
 # NO LONGER PUBLIC
-pub struct ryo_plan::lower::service::LowerService<E>  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/7); was tagged
-pub fn ryo_plan::lower::service::LowerService::new(E::Compare, E::Catalog, E::Operators) -> Self where E: ryo_plan::lower::service::LowerEnv  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/7); was tagged
-# REVIEW 29 Nov (A5): never public, so not listed line by line: the five crate-private concepts `expansion/`, `typing/`, `passes/`,
-# `kind_check/`, `partition/` (each a `pub(crate)` trait and its service, sheet 5t), and the value types they pass between them (`Steps`,
-# `SourceFrame`, `StepColumns`, `TypingError`, `ArgumentFault`, `LocatedFault`, `KindVerdict`, `PartitionedRule`, `SharedSteps`). Reason: each
-# is one stage of the one lowering behind `Lower`; no caller outside the crate names one (sheet 5g), and a test reaches them in the crate.
-# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
-# Before 28 Nov (surface): items that left the public interface earlier.
-# DOMAIN 28 Nov (bead .107): renamed by the domain pattern (domain-interfaces.md section 0)
-pub trait ryo_plan::LowerUseCase  -- DOMAIN 28 Nov: now `ryo_plan::lower::interface::Lower` (V19, V36)
-pub struct ryo_plan::LowerUseCaseImpl<C>  -- DOMAIN 28 Nov: now `ryo_plan::lower::service::LowerService<C, R, O>`, `new(C, R, O)` (V44)
-# TM 28 Nov (bead .104): moved out of the public listing
-pub struct ryo_plan::StepCount(pub u64)  -- TM 28 Nov no-bare-integers: defined by domain/operators as `ryo_operators::StepCount(pub u64)`, which `RunCounts` needs and operators may not import plan; one definition
-impl core::convert::AsRef<str> for ryo_plan::RuleId  -- TM 28 Nov no-bare-text: dropped: a rule id's text is read through its `Display`
-# On the perf tip (2a207464c): 49 public items (plus 2 methods) in the concept; 16 carry over as types above (9 of
+pub struct ryo_plan::lower::service::LowerService<E>  -- replaced by the line that takes the kit
+pub fn ryo_plan::lower::service::LowerService::new(E::Compare, E::Catalog, E::Operators) -> Self where E: ryo_plan::lower::service::LowerEnv  -- replaced by the line that takes the kit
+# Never public, so not listed line by line: the crate-private concepts `expansion/`, `typing/`, `kind_check/` (each a
+# `pub(crate)` trait and its service, sheet 5t), and the values they pass between them (`SourceFrame`, `StepColumns`,
+# `TypingError`, `ArgumentFault`, `LocatedFault`, `KindVerdict`, `SharedSteps`). Each is one stage of the one lowering
+# behind `Lower`; no caller outside the crate names one, and a test reaches them in the crate.
+# Renamed by the domain pattern (domain-interfaces.md section 0):
+pub trait ryo_plan::LowerUseCase  -- now `ryo_plan::lower::interface::Lower` (V19, V36)
+pub struct ryo_plan::LowerUseCaseImpl<C>  -- now `ryo_plan::lower::service::LowerService<E>` (V44)
+# Moved out of the public listing (no bare primitive):
+pub struct ryo_plan::StepCount(pub u64)  -- no-bare-integers: defined by domain/operators as `ryo_operators::StepCount(pub u64)`, which `RunCounts` needs and operators may not import plan; one definition
+impl core::convert::AsRef<str> for ryo_plan::RuleId  -- no-bare-text: dropped: a rule id's text is read through its `Display`
+# On build 139 (2a207464c): 49 public items (plus 2 methods) in the concept; 16 carry over as types above (9 of
 # plan_lowering, 6 of finish_plans, `Partition` as `Cut`), the rest go private, move, or are replaced:
 pub mod ryo_query_language::domain::plan_lowering  -- leaves query_language for this crate; its 15 public items: 9 carried or renamed above, the rest below
 pub fn ryo_query_language::domain::plan_lowering::service::lowered(&PackPrograms, PlanningStage) -> FinishPlan  -- becomes `Lower::lower`
@@ -229,8 +209,8 @@ pub fn ryo_query_language::domain::plan_lowering::service::passed(&mut FinishPla
 pub enum ryo_query_language::domain::plan_lowering::types::PlanningStage  -- private: the stage boundary of the Python prototype's chain, read by no caller but the three `Expanded`-then-`Axes` pairs `lower` replaces (lower.rs twice, keeper.rs once)
 pub enum ryo_query_language::domain::plan_lowering::types::RuleProgram  -- stays in ryoql (its api.txt), with `UnreadQuery`
 pub mod ryo_query_language::domain::kind_check  -- leaves query_language
-pub fn ryo_query_language::domain::kind_check::service::asked(&FinishPlan) -> Vec<(Test, String)>  -- private behind `lower` and `judge` (ADV)
-pub fn ryo_query_language::domain::kind_check::service::unknown_word  -- inside `lower` and `judge` (ADV)
+pub fn ryo_query_language::domain::kind_check::service::asked(&FinishPlan) -> Vec<(Test, String)>  -- private behind `lower` and `judge`
+pub fn ryo_query_language::domain::kind_check::service::unknown_word  -- inside `lower` and `judge`
 pub fn ryo_query_language::domain::kind_check::service::unknown_message(&str, &KindVocabularies) -> String  -- becomes `Display for UnknownKind`
 pub fn ryo_query_language::domain::kind_check::service::names_kind(Test, &str, &KindVocabularies) -> bool  -- to operators (`Compare::holds`, its sheet); the loop over languages stays private here
 pub fn ryo_query_language::domain::kind_check::location::located / pub type Placed  -- to ryoql (`Check::locate`, its api.txt)
@@ -240,18 +220,18 @@ pub fn ryo_values::domain::finish_plans::service::readers(&[FinishStep]) -> Vec<
 # FinishPlan renamed `Plan`); `readers` goes private; the other 158 (FinishStep, the 37 argument types, the expressions, the
 # 96 operator and argument name constants, `inputs`, `extend_inputs`, `direction_name`) are operators' (its api.txt).
 pub struct ryo_executor::finish::partition::Partition { domains, ancestor_domains, reach, inputs, columns, filters, local_emit, file_steps }  -- replaced by `Cut`
-pub fn ryo_executor::finish::partition::{with_file_slice, file_steps, local_steps, slice_readers_bind_file, file_steps_by, classify, partition, mark_columns}  -- private behind `lower` (8 functions over the executor's `Exec`/`Run`); ADV: `with_file_slice`'s answer is public as `PlannedRule.slice`
+pub fn ryo_executor::finish::partition::{with_file_slice, file_steps, local_steps, slice_readers_bind_file, file_steps_by, classify, partition, mark_columns}  -- private behind `lower` (8 functions over the executor's `Exec`/`Run`); `with_file_slice`'s answer is public as `PlannedRule.slice`
 pub struct ryo_executor::lower::PackTexts / pub fn parsed  -- to ryoql (`Parse::parse`, its api.txt)
 pub struct ryo_executor::lower::ReadPack  -- gone: it held the typed plan beside the executor's for the screen; `lower` returns the one plan
 pub struct ryo_executor::lower::{Producer, Observation}  -- a request's observation inputs: become `ContextObservation`/`ObservationProducer` where the request is read (programs)
 pub struct ryo_executor::lower::SharedPlanData / pub fn intern  -- private inside `lower`: literal rows, conditions and projections interned once per pack
 pub fn ryo_executor::lower::{query_parts, query_batch, finish_plan}  -- private inside `lower`: one lowering per pack, then each rule's split plan (`query_batch`'s loop, lower.rs:175-204) or the pack's whole plan (`finish_plan`) as `PlannedRule.steps`
 pub struct ryo_executor::check_session::shared::ReaderPlan (+ add, append, plan, finish)  -- split by M9: `append`'s merge (shared.rs:42-63) is `logical`'s, through the private `SharedSteps`; `add`'s host aliasing and `plan`/`finish` are the binding at execute's `open` (programs' and execute's listings)
-pub fn ryo_executor::check_session::kinds::unknown  -- inside `lower` (ADV: no `unknown_kind` method; each rule's first unknown word is its `UnplannedRule` with `PlanError::UnknownKind`, each word bound once per load)
+pub fn ryo_executor::check_session::kinds::unknown  -- inside `lower` (no `unknown_kind` method; each rule's first unknown word is its `UnplannedRule` with `PlanError::UnknownKind`, each word bound once per load)
 pub(super) fn ryo_query_language::inbound::use_cases::typecheck::keeper::lowered_plan  -- becomes `judge`
 # On main (f4ae3bd802): 27 public items (plus 1 method) in the concept; none is restored as is:
 pub trait ryo_query_language::inbound::use_cases::compile::interface::CompileUseCase (+ compile, CompileReport, CompileError, CompileUseCaseImpl, new)  -- main's planner; deleted at fd6122c42a; its role is `Lower::lower` (ryoql's api.txt lists it too)
 pub struct ryo_values::domain::plans::types::{Plan, Emit, RuleReads} / pub fn reads_of  -- main's plan type with per-step scope and frontier; deleted; replaced by `Plan` and `Cut`; the reads per rule are operators' `PhysicalPlan::demands`
 pub struct ryo_values::domain::plans::types::{PlanStep, Operation} / pub fn {inputs_of, named, each_input, kind_of, comparisons_of}  -- still at the tip, read only by ryoql's older lowering: ryoql's (its decision 1)
-pub fn ryo_execution_domain::domain::kind_check::service::{kinds_asked, first_unknown, unknown_message, refusal} / pub struct {AskedKind, RulePlace, UnknownKind, KindOrigin, KindMessage, KindRefusal}  -- main's kind check over main's plan; deleted at c46607e439; replaced by the kind check inside `lower`/`judge` and `UnknownKind` (ADV)
+pub fn ryo_execution_domain::domain::kind_check::service::{kinds_asked, first_unknown, unknown_message, refusal} / pub struct {AskedKind, RulePlace, UnknownKind, KindOrigin, KindMessage, KindRefusal}  -- main's kind check over main's plan; deleted at c46607e439; replaced by the kind check inside `lower`/`judge` and `UnknownKind`
 pub enum ryo_values::domain::plan_parts::types::StepScope  -- operators' (its api.txt, `StepScope`), read here by `Cut`
