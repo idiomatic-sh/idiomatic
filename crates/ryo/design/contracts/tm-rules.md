@@ -1,6 +1,19 @@
-# Tastemaker rules and specs applied to Ryo (trunk 2a207464c)
+# Tastemaker rules applied to Ryo: Technical Requirements
 
-Summary (bead ryo-fmx3.1.13.23.4.106, 28 Nov; read from git at 2a207464c in idiomatic-public-benchmark, nothing run):
+## 0. Beads
+
+| Bead | What it tracks | State |
+|---|---|---|
+| ryo-fmx3.1.13.23.4.106 | enumerate every Tastemaker rule and spec that applies to Ryo | closed |
+| ryo-fmx3.1.13.23.4.164 | apply every crate review's "Needs other crates", including the rules they drafted (section 5.9) | closed |
+
+## 1. Purpose
+
+Every drafted crate must pass the Tastemaker rules that reach Ryo. This page enumerates them as they stand on the trunk
+(2a207464c): every standalone rule entry, the nine languages' own entries, every spec placement, each spec's rules, where
+each spec is placed today, and which entries must be re-pointed or need a new version for the new tree.
+
+Summary:
 1. `crates/ryo/tastemaker.toml` holds 48 rule entries (28 distinct rules), 32 spec entries and 26 template entries; each of the nine `languages/<lang>/tastemaker.toml` adds 3 rule entries (27 in all, 3 distinct rules).
 2. The 32 spec entries place 11 specs directly (`crate` x13, `nu-hex` x10, `idiomatic-rust`, `idiomatic-project`, `cli`, `sdk`, `pipeline`, `distribution`, ryo `language`, `provider-imports`, `benchmark-collector`); those place 13 more (`use-case`, `port`, `adapter`, `concept`, `collection`, `item`, `application-service`, `command`, `entry`, ryo `contract`, `benchmark`, `benchmark-linter`, `collector-execution`): 24 specs, 404 rule rows.
 3. In all 252 distinct rule ids reach Ryo (a shared rule placed by several specs is counted once; spec-local rules such as `language/adapter-name` count on their own).
@@ -12,11 +25,49 @@ Summary (bead ryo-fmx3.1.13.23.4.106, 28 Nov; read from git at 2a207464c in idio
 9. RE-POINT: 43 of the 48 rule entries and 31 of the 32 spec entries name a path that will not exist in the new tree (`crates/{core,execution,execution_domain,executor,matching,values,query_language,language,relations,sdk,benchmark,benchmark_contracts}`, `cli/`, `languages/*`, `distribution`); on the new tree they match nothing and pass silently. The `internal-packages` variable lists 7 packages that go (core, execution, execution-domain, executor, matching, query_language, values) and none of the 17 new ones.
 10. NEW VERSION: 7 shared rule rows hard-code `cli/` or `languages/**` (`io-at-boundary`, `no-temp-in-use-cases`, `repeated-string-literals`, `pub-item-unreferenced-elsewhere` x2, `one-type-per-name`, `readme-blocks-executed`), and the ryo `language` spec hard-codes `ryo::languages::Parse`/`Project` and the SDK as a language's only dependency; all need new versions, never edits.
 
-Where the text lives. Shared (`idiomatic.arch`) definitions: `tastemaker/{rules,specs}/<name>/<version>/{rule,spec}.toml` at the repository root (the `../../tastemaker` dependency of `crates/ryo/tastemaker.toml`). Ryo's own (`idiomatic.ryo`): `crates/ryo/tastemaker/{rules,specs}/...`. Every query is also mirrored, by name and hash, under `crates/tastemaker/benchmarks/check/tests/fixtures/rules/<ns>-[<spec>-]<rule>-<hash>/query.ryoql` (cited in each row as `query:`). `/workspaces/idiomatic-internal` HEAD (1a2c626f7e, 19 Nov) holds only older versions: `crates/ryo/tastemaker/specs/contract/0.1.0` and `language/0.1.0` (the trunk has 0.7.1 and 0.4.18), and shared specs one to four minor versions behind; this file follows the trunk.
+Where the text lives. Shared (`idiomatic.arch`) definitions: `tastemaker/{rules,specs}/<name>/<version>/{rule,spec}.toml` at the repository root (the `../../tastemaker` dependency of `crates/ryo/tastemaker.toml`). Ryo's own (`idiomatic.ryo`): `crates/ryo/tastemaker/{rules,specs}/...`. Every query is also mirrored, by name and hash, under `crates/tastemaker/benchmarks/check/tests/fixtures/rules/<ns>-[<spec>-]<rule>-<hash>/query.ryoql` (cited in each row as `query:`). `/workspaces/idiomatic-internal` HEAD holds only older versions: `crates/ryo/tastemaker/specs/contract/0.1.0` and `language/0.1.0` (the trunk has 0.7.1 and 0.4.18), and shared specs one to four minor versions behind; this file follows the trunk.
 
 Flags: **RE-POINT** = the entry's include, params or variable names a crate or folder that will not exist in the new tree; **NEW VERSION** = a shared definition hard-codes such a path.
 
-## 1. Standalone rules in `crates/ryo/tastemaker.toml`
+## 2. Scope
+
+| In | Out |
+|---|---|
+| Every rule and spec entry of `crates/ryo/tastemaker.toml` and the nine languages' manifests at 2a207464c | The violations they find in the drafts (tm-violations.md) |
+| Which entries name paths the new tree removes (RE-POINT) and which shared definitions hard-code them (NEW VERSION) | The new lines themselves (tm-entries.md) |
+
+## 3. Definitions
+
+| Term | Meaning |
+|---|---|
+| Rule entry | A line of a `tastemaker.toml` placing one rule on paths. |
+| Spec entry | A line placing a spec, which places its own rules and further specs. |
+| Template entry | A line placing a file template. |
+| RE-POINT | The entry's include, params or variable names a crate or folder that will not exist in the new tree. |
+| NEW VERSION | A shared definition hard-codes such a path, so it needs a new version. |
+| `idiomatic.arch` / `idiomatic.ryo` | The shared rule namespace and Ryo's own. |
+
+## 4. Context
+
+| Imports (Ryo crates) | Outside crates | Called by | Crossed per |
+|---|---|---|---|
+| None | `tastemaker/{rules,specs}` at the repository root; `crates/ryo/tastemaker/` | tm-violations.md, tm-entries.md | rule |
+
+## 5. Contract
+
+### 5.1 Use cases (what the crate offers)
+
+None.
+
+### 5.2 Ports (what the crate needs or implements)
+
+None.
+
+### 5.3 Factories (how an edge builds it)
+
+None.
+
+### 5.4 Standalone rules in `crates/ryo/tastemaker.toml`
 
 | line | rule id (alias) | what it enforces | where it applies in Ryo today | params that matter | source path | flag |
 |---|---|---|---|---|---|---|
@@ -69,7 +120,7 @@ Flags: **RE-POINT** = the entry's include, params or variable names a crate or f
 | 73 | `idiomatic.arch/grammar-lists-every-parser` | Every parser function of a grammar's adapter has a row of the grammar table that names it, and every row names such a function: the parsers are the functions of `parsers` with a parameter annotated as one of `input`, a row is a ... Entry: Every parser function of the RyoQL winnow adapter has its `GRAMMAR` row, which `--help` and `explain` print, and every row names a parser; a row named by a ... | `crates/query_language/src/outbound/syntax/adapters/winnow/adapter.rs`, `crates/query_language/src/outbound/syntax/adapters/winnow/constants.rs`, `crates/values/src/domain/descriptions/constants.rs`, `crates/relations/src/domain/relations/constants.rs` | `{"parsers": ["crates/query_language/src/outbound/syntax/adapters/winnow/adapter.rs"], "grammar": ["crates/query_language/src/outbound/syntax/adapters/winnow/constants.rs"], "input": ["&mut Input* ...` | `tastemaker/rules/grammar-lists-every-parser/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-grammar-lists-every-parser-d853b7d7d2c3/query.ryoql` | RE-POINT |
 | 74 | `idiomatic.ryo/relation-columns-by-name` | A column index is not written as a number: a relation's column is named with `column_place(Column::…)`, and a step's own column with a named const. Entry: The planner, the derived views and the core name a relation's column by its relation, `column_place(Column::…)`, and a step's own column by a named const, ... | `crates/query_language/src/**`, `crates/core/src/**` excl. `**/*_test.rs`, `**/*_test/**`, `**/fixtures/**`, `**/fixtures.rs`, `**/tests/**`, `**/acceptance.rs` |  | `crates/ryo/tastemaker/rules/relation-columns-by-name/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-ryo-relation-columns-by-name-ae7fc2937c94/query.ryoql` | RE-POINT |
 
-## 2. The nine languages' own `tastemaker.toml` (`crates/ryo/languages/<lang>/tastemaker.toml`, `closed = false`)
+### 5.5 The nine languages' own `tastemaker.toml` (`crates/ryo/languages/<lang>/tastemaker.toml`, `closed = false`)
 
 Each holds the same three rules: `idiomatic.ryo/source-import-allowlist` over `tastemaker.toml` and `src/tastemaker.toml` (the `src/tastemaker.toml` `imports-allow` must list exactly the `libraries` and `domain-libraries`); `idiomatic.arch/client-at-adapter` over `**` minus tests and fixtures (the parser libraries only in the syntax adapter); `idiomatic.arch/no-library-types-at-boundary` over `src/**/*.rs` with `contracts = ["ryo::*"]` (no library type crosses a contract). **RE-POINT**: `contracts = ["ryo::*"]` names the SDK; the draft has languages import `ryo_language`.
 
@@ -85,7 +136,7 @@ Each holds the same three rules: `idiomatic.ryo/source-import-allowlist` over `t
 | toml | idiomatic.ryo/source-import-allowlist, idiomatic.arch/client-at-adapter, idiomatic.arch/no-library-types-at-boundary | `toml_parser::*, toml::*` | `` |
 | typescript | idiomatic.ryo/source-import-allowlist, idiomatic.arch/client-at-adapter, idiomatic.arch/no-library-types-at-boundary | `oxc_parser::*, oxc_allocator::*, oxc_ast::*, oxc_ast_visit::*, oxc_span::*, oxc_semantic::*, oxc_cfg::*, oxc_regular_expression::*, serde::*, serde_json::*, jsonc_parser::*, yaml_serde::*, globset::*, postcard::*` | `` |
 
-## 3. Spec placements in `crates/ryo/tastemaker.toml`
+### 5.6 Spec placements in `crates/ryo/tastemaker.toml`
 
 | line | alias | spec | include | params | flag | entry description |
 |---|---|---|---|---|---|---|
@@ -124,11 +175,11 @@ Each holds the same three rules: `idiomatic.ryo/source-import-allowlist` over `t
 
 Templates (26 entries, lines 77-102) are files, not rules; the ones that name old paths and must be re-pointed: `build-script` `cli/build.rs`; `compile-fail`, `ui-case`, `ui-stderr`, `ui-pass`, `allocation-test` under `crates/language/tests/`; the four `sdk-*` under `crates/sdk/tests/`; `lint-allocation-test` `crates/core/tests/allocation.rs`; `public-api` `crates/sdk/api.txt`; `benchmark-doc-page` `crates/benchmark/docs/`.
 
-## 4. One table per spec
+### 5.7 One table per spec
 
 Within a spec a rule placed twice is one row (its second include after "also"). Part rules repeat across the part specs (`hollow-artifacts`, `validation-at-edges`, `no-runtime-fixtures`, `factory-calls`, `test-shape`, `test-runners-match-rows`, `case-expectation`, `unit-cases`, `proof-beside`, `no-inherent-impls`, `hollow-types`, `public-fields`, `no-domain-aliases`, `error-name`): they are listed in every spec that places them, because the include differs.
 
-### `idiomatic.arch/crate` 0.13.2
+#### `idiomatic.arch/crate` 0.13.2
 
 Source: `tastemaker/specs/crate/0.13.2/spec.toml`. A crate: its package files, named for its product and folder, its library root, its README and its bench (split by workload when it grows, S2), and the test support its unit tests share.
 Templates: 18.
@@ -150,7 +201,7 @@ Templates: 18.
 | `idiomatic.arch/crate/fixtures-feature` | The crate's `fixtures` feature is switched on only from `[dev-dependencies]`, so its fakes never ship. | `Cargo.toml` |  | `tastemaker/specs/crate/0.13.2/rules/fixtures-feature/rule.toml` ; query: `fixtures/rules/idiomatic-arch-crate-fixtures-feature-30d24fb9b0ff/query.ryoql` |  |
 | `idiomatic.arch/test-group-namespace` | A test group's module file declares the group's modules only: its test, its fixtures and its nested groups. | `placed-by test-group-module`, `placed-by nested-test-group-module` | `{"case-table": "refused"}` | `tastemaker/rules/test-group-namespace/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-test-group-namespace-cf4021889810/query.ryoql` |  |
 
-### `idiomatic.arch/nu-hex` 0.3.7
+#### `idiomatic.arch/nu-hex` 0.3.7
 
 Source: `tastemaker/specs/nu-hex/0.3.7/spec.toml`. Domain owns core concepts, invariants, algorithms and data models, independent of I/O and workflow.
 Places: `idiomatic.arch/application-service@0.1.2` at `src/application/{application}`; `idiomatic.arch/use-case@0.1.3` at `src/inbound/use_cases/{use-case}`; `idiomatic.arch/port@0.3.4` at `src/outbound/{port}`; `idiomatic.arch/concept@0.1.3` at `src/domain/{concept}`. Templates: 9.
@@ -170,7 +221,7 @@ Places: `idiomatic.arch/application-service@0.1.2` at `src/application/{applicat
 | `idiomatic.arch/nu-hex/fixture-location` | A contract holds only the suite and its rows; it carries no test data of its own. | `src/outbound/*/fixtures/contract.rs`, `src/domain/*/collections/*/fixtures/contract.rs` |  | `tastemaker/specs/nu-hex/0.3.7/rules/fixture-location/rule.toml` ; query: `fixtures/rules/idiomatic-arch-nu-hex-fixture-location-d90c0f972d91/query.ryoql` |  |
 | `idiomatic.arch/hollow-artifacts` | No namespace file of the core is only comments and imports, and no type in it is an empty placeholder. | `src/*.rs`, `src/inbound/*.rs`, `src/inbound/use_cases/*.rs`, `src/inbound/contracts/*.rs`, `src/domain/*.rs`, `src/outbound/*.rs`, `src/application/*.rs` |  | `tastemaker/rules/hollow-artifacts/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-hollow-artifacts-759d6bcc4a88/query.ryoql` |  |
 
-### `idiomatic.arch/use-case` 0.1.3
+#### `idiomatic.arch/use-case` 0.1.3
 
 Source: `tastemaker/specs/use-case/0.1.3/spec.toml`. One use case of a core: the interface an edge calls, the body that holds its injected ports and explicitly owned invocation state, its test, and the plain types and errors it has.
 Templates: 17.
@@ -204,7 +255,7 @@ Templates: 17.
 | `idiomatic.arch/case-expectation` | A row of a part's table expects a value or an error variant, never any success. | `*_test.rs`, `placed-by group-test` |  | `tastemaker/rules/case-expectation/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-case-expectation-d0aa767a915e/query.ryoql` |  |
 | `idiomatic.arch/test-group-namespace` | A group's module file declares the group's modules only: its test, its fixtures and its nested groups. | `placed-by group-module`, `placed-by nested-group-module` ; also `service_test.rs` | `{"case-table": "refused"}` | `tastemaker/rules/test-group-namespace/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-test-group-namespace-cf4021889810/query.ryoql` |  |
 
-### `idiomatic.arch/port` 0.3.4
+#### `idiomatic.arch/port` 0.3.4
 
 Source: `tastemaker/specs/port/0.3.4/spec.toml`. One outbound port of a core: the trait the core's use cases call, its contract every implementation runs, and its plain types, errors and schemas.
 Places: `idiomatic.arch/adapter@0.4.0` at `adapters/{implementation}`. Templates: 16.
@@ -237,7 +288,7 @@ Places: `idiomatic.arch/adapter@0.4.0` at `adapters/{implementation}`. Templates
 | `idiomatic.arch/test-runners-match-rows` | A test file has a runner `run(CASES, Word::<word>, subject)` exactly for each case word its `CASES` table has rows of. | `*_test.rs` |  | `tastemaker/rules/test-runners-match-rows/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-test-runners-match-rows-4e5621332882/query.ryoql` |  |
 | `idiomatic.arch/case-expectation` | A row of a part's table expects a value or an error variant, never any success. | `*_test.rs` |  | `tastemaker/rules/case-expectation/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-case-expectation-d0aa767a915e/query.ryoql` |  |
 
-### `idiomatic.arch/adapter` 0.4.0
+#### `idiomatic.arch/adapter` 0.4.0
 
 Source: `tastemaker/specs/adapter/0.4.0/spec.toml`. One adapter: an implementation of one outbound port of a core, its test running the core's contract, and its settings, schemas, types and errors.
 Templates: 15.
@@ -273,7 +324,7 @@ Templates: 15.
 | `idiomatic.arch/test-runners-match-rows` | A test file has a runner `run(CASES, Word::<word>, subject)` exactly for each case word its `CASES` table has rows of. | `*_test.rs` |  | `tastemaker/rules/test-runners-match-rows/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-test-runners-match-rows-4e5621332882/query.ryoql` |  |
 | `idiomatic.arch/case-expectation` | A row of a part's table expects a value or an error variant, never any success. | `*_test.rs` |  | `tastemaker/rules/case-expectation/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-case-expectation-d0aa767a915e/query.ryoql` |  |
 
-### `idiomatic.arch/concept` 0.1.3
+#### `idiomatic.arch/concept` 0.1.3
 
 Source: `tastemaker/specs/concept/0.1.3/spec.toml`. One domain concept.
 Places: `idiomatic.arch/collection@0.1.1` at `collections/{collection}`. Templates: 30.
@@ -302,7 +353,7 @@ Places: `idiomatic.arch/collection@0.1.1` at `collections/{collection}`. Templat
 | `idiomatic.arch/case-expectation` | A row of a part's table expects a value or an error variant, never any success. | `*_test.rs`, `placed-by part-service-test`, `placed-by flat-group-test`, `placed-by group-test`, `placed-by part-group-test` |  | `tastemaker/rules/case-expectation/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-case-expectation-d0aa767a915e/query.ryoql` |  |
 | `idiomatic.arch/test-group-namespace` | A group's module file declares the group's modules only: its test, its fixtures and its nested groups. | `placed-by group-module`, `placed-by nested-group-module`, `placed-by part-group-module`, `placed-by nested-part-group-module` ; also `placed-by part-module`, `placed-by nested-part-module` ; also `service_test.rs`, `placed-by part-service-test` | `{"case-table": "refused"}` | `tastemaker/rules/test-group-namespace/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-test-group-namespace-cf4021889810/query.ryoql` |  |
 
-### `idiomatic.arch/collection` 0.1.1
+#### `idiomatic.arch/collection` 0.1.1
 
 Source: `tastemaker/specs/collection/0.1.1/spec.toml`. One collection.
 Places: `idiomatic.arch/item@0.1.1` at `{item}`. Templates: 6.
@@ -327,7 +378,7 @@ Places: `idiomatic.arch/item@0.1.1` at `{item}`. Templates: 6.
 | `idiomatic.arch/no-runtime-fixtures` | Nothing in a part but its tests and its fixtures reads a `fixtures` module. | `*.rs` excl. `*_test.rs`, `fixtures.rs` |  | `tastemaker/rules/no-runtime-fixtures/0.2.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-no-runtime-fixtures-3026c70f4acb/query.ryoql` |  |
 | `idiomatic.arch/factory-calls` | Only an edge's composition (and the part's fixtures and tests) names a `factory` module: only an edge builds an adapter. | `*.rs` excl. `composition.rs`, `fixtures.rs`, `*_test.rs` |  | `tastemaker/rules/factory-calls/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-factory-calls-6bd421048346/query.ryoql` |  |
 
-### `idiomatic.arch/item` 0.1.1
+#### `idiomatic.arch/item` 0.1.1
 
 Source: `tastemaker/specs/item/0.1.1/spec.toml`. One item of a collection.
 Places: `idiomatic.arch/collection@0.1.1` at `collections/{collection}`. Templates: 5.
@@ -344,7 +395,7 @@ Places: `idiomatic.arch/collection@0.1.1` at `collections/{collection}`. Templat
 | `idiomatic.arch/case-expectation` | A row of a part's table expects a value or an error variant, never any success. | `*_test.rs` |  | `tastemaker/rules/case-expectation/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-case-expectation-d0aa767a915e/query.ryoql` |  |
 | `idiomatic.arch/unit-cases` | A part's test has a `succeeds` row, and a `refuses` row where its errors.rs has a variant of its own. | `*_test.rs`, `*_test/**/*.rs` |  | `tastemaker/rules/unit-cases/0.2.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-unit-cases-a9a46cde7eef/query.ryoql` |  |
 
-### `idiomatic.arch/application-service` 0.1.2
+#### `idiomatic.arch/application-service` 0.1.2
 
 Source: `tastemaker/specs/application-service/0.1.2/spec.toml`. An optional cohesive application operation and its related structures, over injected outbound contracts and pure domain functions.
 Templates: 25.
@@ -369,7 +420,7 @@ Templates: 25.
 | `idiomatic.arch/test-group-namespace` | A group's module file declares the group's modules only: its test, its fixtures and its nested groups. | `placed-by group-module`, `placed-by nested-group-module`, `placed-by part-group-module`, `placed-by nested-part-group-module` ; also `placed-by part-module`, `placed-by nested-part-module` ; also `service_test.rs`, `placed-by part-service-test` | `{"case-table": "refused"}` | `tastemaker/rules/test-group-namespace/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-test-group-namespace-cf4021889810/query.ryoql` |  |
 | `idiomatic.arch/application-service/namespace-part-proof` | A namespace operation's proofs are its parts': each sub-concept (the topmost part with a service on its branch) has its `service_test.rs` beside its `service.rs`, and at least one part has a service; an operation that is not a ... | `*.rs`, `**/service.rs`, `**/service_test.rs` |  | `tastemaker/specs/application-service/0.1.2/rules/namespace-part-proof/rule.toml` ; query: `fixtures/rules/idiomatic-arch-application-service-namespace-part-proof-3227cd28cfaa/query.ryoql` |  |
 
-### `idiomatic.arch/idiomatic-rust` 0.1.16
+#### `idiomatic.arch/idiomatic-rust` 0.1.16
 
 Source: `tastemaker/specs/idiomatic-rust/0.1.16/spec.toml`. The Rust policy rules every product that writes Rust places once: how code is written, whatever its shape.
 Templates: 0.
@@ -475,7 +526,7 @@ Templates: 0.
 | `idiomatic.arch/cases-not-empty` | A test never turns a fixture directory it cannot read into no cases. | `**/*_test.rs`, `**/tests/**/*.rs`, `**/benches/**/*.rs`, `**/src/inbound/use_cases/*/acceptance.rs`, `**/src/inbound/contracts/*/acceptance.rs`, `**/fixtures.rs`, `**/fixtures/**/*.rs` excl. `**/tests/fixtures/corpus/**` |  | `tastemaker/rules/cases-not-empty/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-cases-not-empty-dd2805b75f98/query.ryoql` |  |
 | `idiomatic.arch/no-unwrap-or-on-lookup` | A lookup in an internal table by its own index fails loudly when it misses, never answers a default. | `**/*.rs` excl. `**/tests/**`, `**/benches/**`, `**/benchmarks/provider/**`, `**/*_test.rs`, `**/test.rs`, `**/*_test/**`, `**/src/inbound/use_cases/*/acceptance.rs`, `**/src/inbound/contracts/*/acceptance.rs`, `**/fixtures/**`, `**/fixtures.rs` |  | `tastemaker/rules/no-unwrap-or-on-lookup/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-no-unwrap-or-on-lookup-92da167255cf/query.ryoql` |  |
 
-### `idiomatic.arch/idiomatic-project` 0.3.5
+#### `idiomatic.arch/idiomatic-project` 0.3.5
 
 Source: `tastemaker/specs/idiomatic-project/0.3.5/spec.toml`. The rules every product of the monorepo is held to whatever language it is written in: the length of a file, the names of directories, the product's Cargo workspace, and the formats of its data.
 Templates: 0.
@@ -497,7 +548,7 @@ Templates: 0.
 | `idiomatic.arch/manifest-excludes` | A manifest excludes and allows files only by role: tests, fixtures, adapters, edges, generated files and test inputs, a heap-accounting owner by its `accounting` concept, and a test contract only on the product's public API. | `**/tastemaker.toml` excl. `**/tests/fixtures/**`, `examples/**` | `{"role-globs": [{"glob": "**/*_test.rs"}, {"glob": "**/*_test/**"}, {"glob": "**/test.rs"}, {"glob": "**/tests.rs"}, {"glob": "**/tests/**"}, {"glob": "**/tests/bdd.rs"}, {"glob": "**/tests/alloc ...` | `tastemaker/rules/manifest-excludes/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-manifest-excludes-fc022bdeb63e/query.ryoql` |  |
 | `idiomatic.arch/no-tracker-text-shipped` | No shipped text names the work that made it: no issue id of the tracker (`ryo-` and a short id with a digit or a child number, or any short id in parentheses or after "bead") no dated attribution (`(owner 2026-10-27)`) and no ... | `**` excl. `**/tests/fixtures/**`, `**/.asymptote/**`, `**/benchmarks/linters/*/results/*/tool-contract-proof/*/stage-manifest.json` | `{"patterns": ["*ryo-[a-z0-9][a-z0-9][a-z0-9].[0-9]*", "*ryo-[a-z0-9][a-z0-9][a-z0-9][a-z0-9].[0-9]*", "*ryo-[0-9][a-z0-9][a-z0-9][!a-z0-9]*", "*ryo-[a-z][0-9][a-z0-9][!a-z0-9]*", "*ryo-[a-z][a-z] ...` | `tastemaker/rules/no-tracker-text-shipped/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-no-tracker-text-shipped-3d901acd0c2d/query.ryoql` |  |
 
-### `idiomatic.arch/sdk` 0.1.3
+#### `idiomatic.arch/sdk` 0.1.3
 
 Source: `tastemaker/specs/sdk/0.1.3/spec.toml`. A product's SDK crate, applied beside its `crate` entry: the resources and verbs a user of the product calls, mirroring the command line.
 Places: `idiomatic.arch/entry@0.1.2` at `src/resources/{resource}/{entry}`. Templates: 11.
@@ -512,7 +563,7 @@ Places: `idiomatic.arch/entry@0.1.2` at `src/resources/{resource}/{entry}`. Temp
 | `idiomatic.arch/list-matches-source` | The `reexports` list and the resource modules' `pub use` lines of other crates' items are the same items. | `src/resources/*.rs` | `{"reexports": {param "reexports"}}` | `tastemaker/rules/list-matches-source/0.1.1/rule.toml` ; query: `fixtures/rules/idiomatic-arch-list-matches-source-8107bd72a065/query.ryoql` |  |
 | `idiomatic.arch/sdk/verb-resolves` | Every verb of a resource is a function a user can call at `<resource>::<verb>`. | `src/resources/**` |  | `tastemaker/specs/sdk/0.1.3/rules/verb-resolves/rule.toml` ; query: `fixtures/rules/idiomatic-arch-sdk-verb-resolves-356357fa7f2c/query.ryoql` |  |
 
-### `idiomatic.arch/entry` 0.1.2
+#### `idiomatic.arch/entry` 0.1.2
 
 Source: `tastemaker/specs/entry/0.1.2/spec.toml`. One entry of an SDK: the public function a user calls, its test, its composition and connections and its schemas.
 Templates: 11.
@@ -534,7 +585,7 @@ Templates: 11.
 | `idiomatic.arch/test-runners-match-rows` | A test file has a runner `run(CASES, Word::<word>, subject)` exactly for each case word its `CASES` table has rows of. | `*_test.rs` |  | `tastemaker/rules/test-runners-match-rows/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-test-runners-match-rows-4e5621332882/query.ryoql` |  |
 | `idiomatic.arch/case-expectation` | A row of a part's table expects a value or an error variant, never any success. | `*_test.rs` |  | `tastemaker/rules/case-expectation/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-case-expectation-d0aa767a915e/query.ryoql` |  |
 
-### `idiomatic.arch/cli` 0.12.3
+#### `idiomatic.arch/cli` 0.12.3
 
 Source: `tastemaker/specs/cli/0.12.3/spec.toml`. A command line crate, applied beside its `crate` entry: main on the allocator ruff and uv ship (jemalloc, mimalloc on Windows), the command tree (the root that lists the resources, a module file per resource and one per command), the `Outcome` every command returns, the `Edge` every command takes, ...
 Places: `idiomatic.arch/command@0.2.1` at `src/resources/{resource}/{command}`. Templates: 38.
@@ -548,7 +599,7 @@ Places: `idiomatic.arch/command@0.2.1` at `src/resources/{resource}/{command}`. 
 | `idiomatic.arch/no-runtime-fixtures` | No file of the command line's own outside its tests names a `fixtures` module. | `src/**` excl. `src/resources/*/*/**`, `**/*_test.rs` |  | `tastemaker/rules/no-runtime-fixtures/0.2.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-no-runtime-fixtures-3026c70f4acb/query.ryoql` |  |
 | `idiomatic.arch/hollow-artifacts` | No file of the command line's own is only comments and imports, and no type in it is an empty placeholder. | `src/**` excl. `src/resources/*/*/**`, `**/*_test.rs` |  | `tastemaker/rules/hollow-artifacts/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-hollow-artifacts-759d6bcc4a88/query.ryoql` |  |
 
-### `idiomatic.arch/command` 0.2.1
+#### `idiomatic.arch/command` 0.2.1
 
 Source: `tastemaker/specs/command/0.2.1/spec.toml`. One command of a command line: its arguments and thin run, its test, its composition and connections and its schemas.
 Templates: 8.
@@ -570,7 +621,7 @@ Templates: 8.
 | `idiomatic.arch/case-expectation` | A row of a part's table expects a value or an error variant, never any success. | `*_test.rs` |  | `tastemaker/rules/case-expectation/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-case-expectation-d0aa767a915e/query.ryoql` |  |
 | `idiomatic.arch/command/command-refuses` | A command that takes free input has a `refuses` row in its test table proving the input it refuses. | `command.rs`, `command_test.rs` |  | `tastemaker/specs/command/0.2.1/rules/command-refuses/rule.toml` ; query: `fixtures/rules/idiomatic-arch-command-command-refuses-b341b490146a/query.ryoql` |  |
 
-### `idiomatic.arch/pipeline` 0.1.0
+#### `idiomatic.arch/pipeline` 0.1.0
 
 Source: `tastemaker/specs/pipeline/0.1.0/spec.toml`. Structural test wiring beside a pipeline use case; executable product tests prove lifecycle behavior.
 Templates: 0.
@@ -580,7 +631,7 @@ Templates: 0.
 | `idiomatic.arch/test-shape` | Lifecycle evidence uses the existing case runners. | `use_case_test.rs` |  | `tastemaker/rules/test-shape/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-test-shape-45f9971bbe85/query.ryoql` |  |
 | `idiomatic.arch/case-expectation` | Cases expect specific values or error variants, rather than merely successful execution. | `use_case_test.rs` |  | `tastemaker/rules/case-expectation/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-case-expectation-d0aa767a915e/query.ryoql` |  |
 
-### `idiomatic.arch/distribution` 0.3.5
+#### `idiomatic.arch/distribution` 0.3.5
 
 Source: `tastemaker/specs/distribution/0.3.5/spec.toml`. A product's `distribution` directory, beside its command line crate: the root of the `distribution` test target that crate's manifest declares, the check that holds a build's findings on real projects to the expected ones, the `distribution` bench that runs those projects through that check as it ...
 Templates: 36.
@@ -591,7 +642,7 @@ Templates: 36.
 | `idiomatic.arch/whole-project-perf-targets` | Every target runs over its whole project: its pin's `directory` is `.`. | `registries/*/targets/*/pin.toml` |  | `tastemaker/rules/whole-project-perf-targets/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-whole-project-perf-targets-2f1a8592a607/query.ryoql` |  |
 | `idiomatic.arch/smoke-tests-run-no-targets` | No smoke test runs a target: the install is the smoke test's, the targets the bench's. | `smoke_test.rs`, `registries/*/smoke_test.rs` |  | `tastemaker/rules/smoke-tests-run-no-targets/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-smoke-tests-run-no-targets-1d1a243987b4/query.ryoql` |  |
 
-### `idiomatic.ryo/language` 0.4.18
+#### `idiomatic.ryo/language` 0.4.18
 
 Source: `crates/ryo/tastemaker/specs/language/0.4.18/spec.toml`. A language: the crate that fulfils ryo's concepts for one language, applied beside its `crate` and `nu-hex` entries.
 Places: `idiomatic.ryo/benchmark@0.2.7` at `benchmarks`; `idiomatic.ryo/contract@0.7.1` at `src/inbound/contracts/parse`; `idiomatic.ryo/contract@0.7.1` at `src/inbound/contracts/project`; `idiomatic.arch/concept@0.1.3` at `src/domain/{concept}`. Templates: 87.
@@ -656,7 +707,7 @@ Places: `idiomatic.ryo/benchmark@0.2.7` at `benchmarks`; `idiomatic.ryo/contract
 | `idiomatic.ryo/language-test-entries` | A language's manifest declares its closed tests, `conformance` and `allocation`, as targets without the libtest harness: a file Cargo never builds proves nothing. | `Cargo.toml` |  | `crates/ryo/tastemaker/rules/language-test-entries/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-ryo-language-test-entries-cba3394ff57f/query.ryoql` |  |
 | `idiomatic.arch/io-at-boundary` | A language reaches the file system, the network, the environment and processes only in the adapters of its outbound ports; the domain reads what it is given. | `src/**` excl. `**/outbound/*/adapters/**`, `**/tests/**`, `**/*_test.rs` |  | `tastemaker/rules/io-at-boundary/0.3.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-io-at-boundary-182f2043a341/query.ryoql` |  |
 
-### `idiomatic.ryo/contract` 0.7.1
+#### `idiomatic.ryo/contract` 0.7.1
 
 Source: `crates/ryo/tastemaker/specs/contract/0.7.1/spec.toml`. One contract a language fulfils: the struct implementing a trait the engine declares, and its test.
 Templates: 18.
@@ -676,7 +727,7 @@ Templates: 18.
 | `idiomatic.arch/no-vacuous-tests` | Proofs execute a real subject over nonempty cases. | `*_test.rs` |  | `tastemaker/rules/no-vacuous-tests/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-no-vacuous-tests-ce4ca1fdc7f5/query.ryoql` |  |
 | `idiomatic.arch/unit-cases` | A part's test has a `succeeds` row, and a `refuses` row where its errors.rs has a variant of its own. | `*.rs`, `*_test/**/*.rs` |  | `tastemaker/rules/unit-cases/0.2.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-unit-cases-a9a46cde7eef/query.ryoql` |  |
 
-### `idiomatic.ryo/provider-imports` 0.2.0
+#### `idiomatic.ryo/provider-imports` 0.2.0
 
 Source: `crates/ryo/tastemaker/specs/provider-imports/0.2.0/spec.toml`. The source boundary of a language provider.
 Templates: 0.
@@ -685,7 +736,7 @@ Templates: 0.
 |---|---|---|---|---|---|
 | `idiomatic.ryo/provider-imports/private-engine` | Provider implementation cannot reach private engine code. | `**/*.rs` |  | `crates/ryo/tastemaker/specs/provider-imports/0.2.0/rules/private-engine/rule.toml` ; query: `fixtures/rules/idiomatic-ryo-provider-imports-private-engine-e60f29bf62f5/query.ryoql` |  |
 
-### `idiomatic.ryo/benchmark` 0.2.7
+#### `idiomatic.ryo/benchmark` 0.2.7
 
 Source: `crates/ryo/tastemaker/specs/benchmark/0.2.7/spec.toml`. A language's comparative lint benchmark: shared project inputs and local linter integrations.
 Places: `idiomatic.ryo/benchmark-linter@0.2.5` at `linters/{linter}`; `idiomatic.arch/adapter@0.4.0` at `linters/{linter}`. Templates: 5.
@@ -694,7 +745,7 @@ Places: `idiomatic.ryo/benchmark-linter@0.2.5` at `linters/{linter}`; `idiomatic
 |---|---|---|---|---|---|
 | `idiomatic.ryo/benchmark/comparative-shared-inputs` | A comparative linter runner requires the shared project profile and at least two pinned edit patches; a provider-only workload does not invent them. | `benchmark.toml`, `patches/**`, `linters/*/bench.rs` |  | `crates/ryo/tastemaker/specs/benchmark/0.2.7/rules/comparative-shared-inputs/rule.toml` ; query: `fixtures/rules/idiomatic-ryo-benchmark-comparative-shared-inputs-bd9a04f8ab97/query.ryoql` |  |
 
-### `idiomatic.ryo/benchmark-linter` 0.2.5
+#### `idiomatic.ryo/benchmark-linter` 0.2.5
 
 Source: `crates/ryo/tastemaker/specs/benchmark-linter/0.2.5/spec.toml`. The language-local artifacts and entry points of one benchmark linter.
 Templates: 280.
@@ -706,7 +757,7 @@ Templates: 280.
 | `idiomatic.arch/orphan-rust-files` | Every companion is reachable from its Cargo target. | `*.rs` |  | `tastemaker/rules/orphan-rust-files/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-orphan-rust-files-d1ff19eef5c2/query.ryoql` |  |
 | `idiomatic.ryo/benchmark-linter/companions` | Canonical queries/cases are paired; thin entry/composition roles cannot implement execution capabilities or loops. | `benchmark.toml`, `bench.rs`, `tests.rs`, `composition.rs`, `composition/**/*.rs`, `adapter.rs`, `adapter_test.rs`, `schemas.rs`, `schemas_test.rs`, `settings.rs`, `rules/*/query.ryoql`, `rules/*/cases.toml` |  | `crates/ryo/tastemaker/specs/benchmark-linter/0.2.5/rules/companions/rule.toml` ; query: `fixtures/rules/idiomatic-ryo-benchmark-linter-companions-02a9918f7a40/query.ryoql` |  |
 
-### `idiomatic.ryo/benchmark-collector` 0.1.1
+#### `idiomatic.ryo/benchmark-collector` 0.1.1
 
 Source: `crates/ryo/tastemaker/specs/benchmark-collector/0.1.1/spec.toml`. An isolated resource collector binary and its built-process regression target.
 Places: `idiomatic.ryo/collector-execution@0.1.1` at `src/outbound/execution/adapters`. Templates: 1.
@@ -716,7 +767,7 @@ Places: `idiomatic.ryo/collector-execution@0.1.1` at `src/outbound/execution/ada
 | `idiomatic.ryo/benchmark-collector/targets` | Both process entry and resource proof are explicit Cargo targets. | `Cargo.toml`, `src/main.rs`, `src/outbound/execution/adapters/timed/adapter_test.rs` |  | `crates/ryo/tastemaker/specs/benchmark-collector/0.1.1/rules/targets/rule.toml` ; query: `fixtures/rules/idiomatic-ryo-benchmark-collector-targets-18e01ca1987b/query.ryoql` |  |
 | `idiomatic.arch/test-shape` | Resource regressions use the shared case-table runner. | `src/outbound/execution/adapters/timed/adapter_test.rs` |  | `tastemaker/rules/test-shape/0.1.0/rule.toml` ; query: `fixtures/rules/idiomatic-arch-test-shape-45f9971bbe85/query.ryoql` |  |
 
-### `idiomatic.ryo/collector-execution` 0.1.1
+#### `idiomatic.ryo/collector-execution` 0.1.1
 
 Source: `crates/ryo/tastemaker/specs/collector-execution/0.1.1/spec.toml`. The collector adapter's production module has an explicit Cargo-owned adjacent test root.
 Templates: 4.
@@ -724,7 +775,7 @@ Templates: 4.
 | rule id | what it enforces | where it applies (relative to the spec's placement) | params that matter | source path | flag |
 |---|---|---|---|---|---|
 
-## 5. Where each spec is placed in Ryo today
+### 5.8 Where each spec is placed in Ryo today
 
 - `crate`: `crates/{executor, matching, execution_domain, benchmark, core, query_language, language, relations, values, sdk, execution, benchmark_contracts}` and `cli` (13). **RE-POINT** all; none of the 22 drafted crates has an entry.
 - `nu-hex`: `crates/{execution_domain, matching, benchmark, core, query_language, language, relations, values, execution, benchmark_contracts}` (10). No `nu-hex` entry for `executor`, `sdk` or `cli`. **RE-POINT** all.
@@ -733,11 +784,50 @@ Templates: 4.
 - `cli` and `command`: `cli` (commands at `src/resources/{resource}/{command}`). `sdk` and `entry`: `crates/sdk` (entries at `src/resources/{resource}/{entry}`), with a 463-item `reexports` list naming `ryo_language::...` and `ryo_relations::...` paths. `pipeline`: `crates/core/src/inbound/use_cases/lint`. `distribution`: `distribution`.
 - ryo `language` (placing `contract` x2 at `src/inbound/contracts/{parse,project}`, `concept`, `benchmark`): `languages/{lang}`; ryo `provider-imports`: `languages/{lang}/{src,tests,benchmarks/provider}`; ryo `benchmark-collector` (placing `collector-execution`): `crates/benchmark`. **RE-POINT** all; the draft merges Parse into `WalkUseCase`, so the `contract/parse` placement and its `trait` param need a new `language` version.
 
-## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164): rules the re-reviews drafted, placed in tm-entries.md section 9d
+### 5.9 Rules the crate reviews drafted, placed in tm-entries.md section 9d
 
 | rule | intent | include | asked by |
 |---|---|---|---|
-| `lint-path-never-checks` (over `no-path-to`) | the lint path reads RyoQL through `Parse` only: no `ryo_ryoql` `Check`, `CheckService`, `check`, `check_parsed` on it (perf rows 1, 48) | lint, programs, application `src/**/*.rs` excl. tests and fixtures | domain/ryoql REVIEW 29 Nov item 3 |
-| `one-place-spreads-jobs` (over `client-at-adapter`) | only an adapter names rayon; jobs spread through the scheduler's port | engine crates' `src/**/*.rs` excl. fixtures and tests | outbound/scheduler REVIEW 29 Nov item 4 |
-| `the-sdk-picks-nothing-below` 0.1.0 (new, `tm-assets/tastemaker/rules/the-sdk-picks-nothing-below/0.1.0/`) | the SDK keeps no process-global state and picks no allocator (`static`, `thread_local!`, `OnceLock`/`LazyLock`/`OnceCell`, `#[global_allocator]`) | `crates/edges/idiomatic-sh-ryo-sdk/src/**/*.rs` excl. `*_test.rs` | edges/sdk REVIEW 29 Nov item 5 |
+| `lint-path-never-checks` (over `no-path-to`) | the lint path reads RyoQL through `Parse` only: no `ryo_ryoql` `Check`, `CheckService`, `check`, `check_parsed` on it (perf rows 1, 48) | lint, programs, application `src/**/*.rs` excl. tests and fixtures | the review |
+| `one-place-spreads-jobs` (over `client-at-adapter`) | only an adapter names rayon; jobs spread through the scheduler's port | engine crates' `src/**/*.rs` excl. fixtures and tests | the review |
+| `the-sdk-picks-nothing-below` 0.1.0 (new, `tm-assets/tastemaker/rules/the-sdk-picks-nothing-below/0.1.0/`) | the SDK keeps no process-global state and picks no allocator (`static`, `thread_local!`, `OnceLock`/`LazyLock`/`OnceCell`, `#[global_allocator]`) | `crates/edges/idiomatic-sh-ryo-sdk/src/**/*.rs` excl. `*_test.rs` | the review |
 
+## 6. Requirements
+
+| ID | Requirement | Verified by |
+|---|---|---|
+| REQ-TMR-01 | Every rule listed here MUST be applied to every drafted crate it reaches. | tm-violations.md |
+| REQ-TMR-02 | Every RE-POINT entry MUST have a new line for the new tree. | tm-entries.md section 5.6 |
+| REQ-TMR-03 | Every NEW VERSION definition MUST get a new version, never an edit. | tm-entries.md section 5.7 |
+
+## 7. Behaviour
+
+```gherkin
+Feature: An entry whose path the new tree removes
+
+  Scenario: A RE-POINT entry on the new tree
+    Given an entry whose include names crates/core
+    When tm runs over the new tree
+    Then the entry matches nothing and passes silently
+    And a re-pointed line in tm-entries.md is required
+```
+
+## 8. Performance
+
+None.
+
+## 9. Dependency injection and measurement
+
+None.
+
+## 10. Decisions
+
+| # | Decision | Outcome | State | Why |
+|---|---|---|---|---|
+| None. | | | | |
+
+## 11. Open items and not checked
+
+| Item | Owner | Why it is open |
+|---|---|---|
+| None. | | |

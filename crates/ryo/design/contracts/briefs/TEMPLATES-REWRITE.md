@@ -73,24 +73,19 @@ A global `markdownlint-cli2 --fix` renumbered every brief and turned BUILD.md's 
 on the files in your own scope, by name (`markdownlint-cli2 --no-globs --fix <folder>/<crate>/spec.md`: without `--no-globs` the config's globs are added and --fix rewrites every page). Tab-separated rows live in
 ```tsv fences (MD010 ignores them).
 
-## NO FACT LOST (owner, 30 Nov: "i didnt ask you to throw away your scoping, i asked to you to scrub useless commentary")
-Removing commentary must never remove a fact. `python3 C/checks/facts.py --crate <folder/crate>` lists every fact token
-(identifier, path, command, point name, number with a unit, mechanism id) that was on your crate's pages before the rewrite
-(git 18caa5154) and is on none of them now. For each line it prints, either:
-1. put the fact back where it belongs (spec.md, brief.md or sheet.md), stated as a current fact, or
-2. if it truly was history only (an old name, a superseded figure, a review's finding that is no longer true), add a row to
-   `C/rewrite-ledger/<folder>__<crate>.tsv`: `token<TAB>history<TAB>why it is no longer a fact`.
-Your crate is not done until `facts.py --crate` prints nothing. A reviewer will audit every ledger row; a fact marked
-history to make the check pass is a failure.
+## NO FACT LOST (owner, 30 Nov: "i didnt ask you to throw away your scoping, i asked to you to scrub useless commentary" / on a script check: "no. we dont have that many files just manually go through them")
+Before you finish a crate, read its old pages side by side with the new ones, by hand: `git -C /workspaces/ryo-poc-evidence/next
+show 18caa5154:build/ports/stage2/contracts/<folder>/<crate>/<file>` for summary.md, sheet.md, brief.md, api.txt and any
+other page. Every instruction, number, interface, path, command, point name, mechanism and reason a builder or reviewer
+needs must be on the new pages. Drop only history (see the table below). There is no script for this and no ledger.
 
 ## WHAT TO KEEP, WHAT TO DROP (owner, 30 Nov: "some facts we do wwant to get rid of. like i dont need to know how many crates existed what day to the next. the purpose of these is to tell us what to do it's not a history lesson.")
-The test for every token facts.py prints: **does a builder or reviewer need it to know what to do, what to hit, or why a
+The test for everything on the old pages: **does a builder or reviewer need it to know what to do, what to hit, or why a
 rule stands?**
-| Keep (put it on the page) | Drop (one ledger row, `history`) |
+| Keep (put it on the page) | Drop |
 |---|---|
 | an interface, type, file path, command, point name | how many crates or items existed at some point |
 | a number the build must hit or the gate compares (build 139 figures, floors, bars) | a figure from an earlier measurement the gate no longer uses |
 | a mechanism that must not change, and the gain it carries | which review or pass found or changed something |
 | the reason a decision or rule stands, in one line | an old name, an earlier draft's shape, a superseded plan |
 | a test name, a source path and line a move reads | counts before/after a recount; dates; bead ids of drafting work |
-Ledger rows may group: one row per kind of history with the tokens listed in the why column is fine.

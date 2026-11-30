@@ -133,8 +133,9 @@ impl<C: ryo_screen::domain::clauses::interface::Clauses, W: ryo_screen::domain::
 # screening is read from the plan when the screens are prepared (`PreparedProgram::{gate, summary}`, each node's
 # `PreparedProgram::call`/`inputs`; a `Crossing.step` n is `PlanNodeId(n)`, plan's numbering); the language-aware part
 # stays private here (decision 1).
-# The tree reads (`kinds_present`, `starting_at`/`ending_at` on `ryo_tree::TreeRead`; `decoded_of`, `embedded_segments`
-# on its supertrait `ryo_tree::TreeText`) all come through the one `TreeRead` bound.
+# The tree reads (`kinds_present`, `starting_at`/`ending_at` on `ryo_tree::TreeRead`; `decoded_of`, `property_of`,
+# `diagnostics`, `embedded_segments`, `acceptance_of`, `syntax_error_count` on its supertrait `ryo_tree::TreeText`) all
+# come through the one `TreeRead` bound. `ScreenUseCaseImpl` sends `contents` to `C::contents` and `checks` to `W::checks`.
 # The file port is a generic parameter of `contents` and `checks`, fixed at compile time; no `dyn`.
 # Screens is Send + Sync and ScreenScratch is Send; auto traits are not listed by the generator, so a compile-time
 # assertion holds them (sheet section 6).

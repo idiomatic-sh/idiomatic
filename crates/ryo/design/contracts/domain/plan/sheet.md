@@ -437,6 +437,28 @@ to ryoql (`PackTexts`, `parsed`), go private (`SharedPlanData`, `intern`) or are
 `query_batch`, `finish_plan`, `ReadPack`); `kinds::unknown` moves inside `lower`. The 158 other finish_plans items
 are operators'. Main's 27 are not restored as they are.
 
+Build 139 names this crate's moves read and what each becomes:
+
+| Build 139 | Becomes |
+|---|---|
+| `TypecheckUseCase::typecheck_kinds` | `Lower::judge` (the plan half); inbound/validate the rest |
+| `lowered(pack, PlanningStage::Expanded)` then `mark_through`, with `plan.rules.retain(..)` between | one `Lower::lower`, the retain as `RuleRole::Observed` |
+| `FinishPlan { steps: Vec<FinishStep>, rules, unplanned }`; each query's `FinishPlan { steps: shared.finish(), .. }` | `Plan { relations, rules, unplanned }`, each rule's `PlannedRule.steps` |
+| `{ rule, reason: UnplannedReason(Box<str>), ungiven: Option<Box<str>> }` | `UnplannedRule { rule, reason: PlanError }` |
+| `Refusal::UnknownKind { word, languages }` | `PlanError::UnknownKind(UnknownKind { word, languages })`, same text |
+| `pub fn ryo_query_language::domain::kind_check::service::unknown_word(&FinishPlan, &KindVocabularies) -> Option<String>` | inside `lower` and `judge` (`KindVerdict`) |
+| `Admission::{cut, closed}` | `PlannedRule.cut` (`RuleCut`); `closed` is `ProjectOnly` or `Split` |
+| `Admission.layout` | stays with programs, starting from `PlannedRule.slice` |
+| `Partition::{domains, ancestor_domains, reach}` | `Crossing.bound` (`KeyedBy`, `BelowAncestorDomain`, `Reachable`) |
+| `Partition::filters` | `Crossing.keys` |
+| `finish::session::demand::Nodes`, its `Column { step: usize, column: usize, tests: Vec<(usize, Vec<u8>)> }` | `NodeDemand`, `NodeDemand::Column { step, column, keys }` |
+| `rows: Vec<Vec<Box<str>>>` (context table), `std::collections::BTreeMap<Box<str>, ryo_operators::PlanConstant>` (parameters) | `entries: Vec<ContextEntry>`; `BTreeMap<ParameterName, PlanConstant>` |
+| `RuleId(pub Box<str>)` (values), `TryFrom<&str> for RuleId` (the SDK) | one `RuleId` with a private field, `TryFrom<WrittenText>`, `Display for RuleId` |
+
+Sources of the merge and the split: `@2a207464c:crates/ryo/crates/executor/src/check_session/shared.rs:42-63` (the
+merge `logical` takes), its append at `@2a207464c:crates/ryo/crates/executor/src/check_session/shared.rs:43`, and each
+query's program written at load at `@2a207464c:crates/ryo/crates/executor/src/lower.rs:202`.
+
 ### 5f. Public interfaces side by side
 | Side | Public items | Traits |
 |---|---|---|
@@ -577,6 +599,8 @@ Owner: "we also need to prove that language concepts and benchmark rules have no
   passes are cited by path in this sheet, not in the crate (row 37).
 
 ### 5T2. Tastemaker on the stubs
+
+The stubs' Tastemaker results are in tm-assets/proof/stubs-specs.tsv.
 
 - `RuleIdSchemaError` is one enum, `{ Blank }` ("a rule id is not blank"): `error-name` holds an errors.rs to one enum `<Name>Error`; the tip's was a unit struct.
 
@@ -797,6 +821,11 @@ CROSSED: per request
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; api.txt carries each change.
 
 - Its moves.tsv row 110 (check_session/shared.rs 1-41, 64-84) is programs' claim now (destination `bind/service.rs`, M8); plan keeps 42-63 (`logical`). The plan names the vocabulary ryoql lists (`WrittenProgram` .. `Linking`, `ParsedModules::fragments`, `From<QueryView> for QuerySourceId`, `QueryOrigin { source_id, span, trace: QueryTrace }`) where its moved plan_lowering reads them, and its `SourceFrame` makes the trace with `QueryTrace::from(Vec<QueryTraceSite>)` (ryoql's item 2). It builds each operators' argument struct by its listed fields, the expressions as `PlanExpression`/`ExpressionColumn`, the shared values by `From`, and binds and tests through `BoundComparison::holds` (operators' item 3). ryoql's DONE WHEN regenerates the validate oracle with this brief's command (plan's own item 6).
+
+Callers composing this crate: validate's judge adapter answers `JudgePort::judge -> JudgedQuery` (`PlanError::Refused` ->
+`Refused`); lint refuses a rule as `RuleRefusal::Plan(PlanError::Refused(..))`; the command line and the SDK build
+`LowerService::new(CompareService::new(), ryo_relations::CatalogService, OperatorCatalogService::new())` with the passes,
+the cut and the kit added.
 
 ## Profiling
 

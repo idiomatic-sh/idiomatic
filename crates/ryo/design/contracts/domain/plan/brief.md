@@ -41,7 +41,7 @@ crates/ryo/crates/values/src/domain, X = crates/ryo/crates/executor/src (all at 
 | sheet.md | the evidence: 5a `Lower`, 5b how it is built, 5c the cut, 5d types, 5g domain pattern, 5t Files, 7 perf gains, 8 benchmarks, 9 checks, 10 decisions 4 and 6, Profiling |
 | C/design-ryoql-lowering.md | the one lowering: typing, argument reading, the refusal texts |
 | C/mechanisms.md | M9, M11, M48 |
-| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| C/BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 
 Your dependencies are the generated stubs (BUILD.md step 3):
 
@@ -163,7 +163,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
    | partition/ | 15 | X/lower.rs 120-205; X/finish/partition.rs 1-35, 36-53, 54-525; X/finish/session/demand.rs 11-92, 93-139, 140-180, 181-190, 299-357, 358-407, 541-598 (the per-file reads 408-540 go to application/execute); X/check_session/replay/batch.rs 149-204; f4ae3bd802 query_language cutting and planning service_test.rs; new interface, service_test | 11 rewritten, 2 restored-main, 2 new | `query_batch`'s split (reach walk and renumbering, 175-204); with_file_slice -> `PlannedRule.slice`; Partition -> `Cut { steps, crossing (sorted by step), emit }`, `Crossing`; the node demand decided at load (`CrossingBound`, `NodeDemand`); the admission's three outcomes -> `RuleCut::{ProjectOnly, FileLocal, Split(Cut)}`; computed once per rule at load; main's 6 cut and 2 planning rows restated |
    | outside the crate | 2 | crates/ryo/tastemaker/rules/fact-reads-through-lookup/** (path-only, stays as it is); row 108 (new) -> crates/ryo/crates/domain/idiomatic-sh-ryo-programs/src/bind/ (programs owns the binding code, M8: programs' builder moves it) | 1 path-only, 1 new | nothing for you to write in programs |
 
-   Rows: 4 + 29 + 19 + 20 + 11 + 6 + 15 + 2 = 106 moved, 41 left behind = 147.
+   Rows: 4 + 29 + 19 + 20 + 11 + 6 + 15 + 2 = 106 moved, 41 rows left behind = 147.
 
    | Left behind | Rows | Why |
    |---|---|---|
@@ -350,6 +350,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
    | `no-cell-copies` | the rule as drafted (tm-entries.md 6a) |
    | `crate-layers` | plan above ryoql, below programs |
    | `test-only-features` | this crate's `fixtures` |
+| the domain spec's rules | `no-default-trait-methods`, `service-shape`, `part-module` (a `<concept>.rs` holds only `mod` lines), `root-declares`, `no-hex-folders`, `domain-dependencies`, `io-at-boundary`, `orphan-rust-files` |
    | `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` | tm-entries.md section 10c |
 
 ## 4. Checklist
@@ -488,7 +489,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
          `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/plan
          prints nothing
-   INTEGRATOR (bead .26 runs these when the crate joins; not yours: they need real dependencies, tm or images):
+   INTEGRATOR (bead .26 runs these when the crate joins; not yours: domain/operators/trial.md:885 says why):
       cargo test -p idiomatic-sh-ryo-plan --features fixtures
          the rows of tests.tsv whose destination is in this crate pass, by name; none ignored
       cargo tree -p idiomatic-sh-ryo-plan --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u
@@ -537,7 +538,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
 ## 6. If the work order is wrong
 
 1. Stop on that item only.
-2. Write the exact fix (file, line, replacement text) in `build-notes.md` beside this brief.
+2. Write the exact fix (file, line, replacement text) in C/domain/plan/build-notes.md.
 3. Carry on with the rest. The PM folds the fix into the contracts; never edit them yourself.
 
 ## 7. Do not

@@ -21,6 +21,34 @@
 # `ryo_scheduler::outbound::scheduler::factory::rayon_over(pool)` in its composition and hands it with `WorkerPool::over`.
 # `RunError`'s fields are typed (no exemption in errors). The SDK's direct dependencies on domain and application crates
 # are named by its allowlist entry (tm-entries.md). Files: sheet section 5t.
+# What a caller writes in place of build 139's SDK types (each re-export below replaces the SDK's own copy):
+#   `ValidateRequest` is validate's `{ observations, text, hosted: Vec<HostedRelation> }` (the SDK's
+#     `{ observations, query, hosted: Vec<HostDeclaration> }` goes); `ValidateError` is validate's
+#     `{ Refused, Uncompilable, UnknownKind }`; `Attribution::{Located(QueryOrigin), Unlocated}` replaces `Option<QueryOrigin>`.
+#   `HostRelation` is lint's `{ declaration: HostedRelation, rows }` (was `{ name, columns, rows }`); `HostedColumn`
+#     replaces `HostColumn { name, kind }` and is the item of `HostedRelation.columns`; `HostedRelation` replaces
+#     `HostDeclaration { name, columns }`.
+#   `CellKind` replaces `ObservationKind` (joined at build 139 by `From<ObservationKind> for CellKind`); `ColumnName`
+#     replaces `relation::types::ColumnName` and `relation::types::RelationName` is relations' `RelationName`.
+#   `RowLimit` is lint's `RowLimit(pub usize)` (`RowLimit::DEFAULT` is 20), replacing `run::types::RowLimit(pub u64)`;
+#     `RowCount` is table's `RowCount(pub u64)`, replacing `run::types::RowCount(pub u64)` and `RowCount(pub usize)`.
+#   `Glob`, `GlobSchema`, `PathGlobsError` are lint's (the path globs moved from corpus to lint; not `= ryo_corpus::Glob`,
+#     `= ryo_corpus::GlobSchema`, `= ryo_corpus::PathGlobsError`; `ryo::linter::GlobSchemaError = ryo_corpus::GlobSchemaError`
+#     is gone); `Glob`'s `TryFrom<&str>` moves with it. A user makes a `RuleId` through `TryFrom<WrittenText>`.
+#   `QueryModuleCatalog` keeps `try_new` and `content`. `ExecutablePermission` is corpus' (no `ryo_lint::ExecutablePermission`);
+#     `FilePath` replaces `ryo_lint::RelativePath`; `Corpus::Disk(CorpusListing::{Listed, Walked})` replaces `Listed`/`Walked`.
+#   `RunError` fields are typed: `MemoryBudgetExceeded` counts `MemoryBytes` (not `used: u64, budget: u64`) and keeps the
+#     rule ids, not their `to_string()`; `TooLarge` counts `FileSize` (not `size: u64, budget: u64`); `Io` keeps the port
+#     (`LintError::Io { what, .. }` is no longer read as the corpus's), its reason a `ReadFailure` (not `reason: String`).
+#   `LintReport` has no `rows_total`; `ryo::cases` (`#[cfg(test)]` support) is gone.
+#   `Linter` privately holds the one composed lint use case; the corpus factories and `refuse` are boxed `dyn Fn + Send + Sync`.
+#   `cache::at(path)` is lint's `kept_run::factory::cached(ryo_cache::factory::file(CacheLocation { directory, build }, ..))`,
+#     the build identity taken there once. The caller of `instrumented` keeps its own clone of the kit and prints its lines.
+#   The five language names (`LanguageConnection`, `LanguageName`, `Recognition`, `SourcePath`, `PrimaryFileRole`) are
+#     re-exported from `ryo::linter`, not as `pub use ryo::languages::LanguageConnection = ryo_language::LanguageConnection`,
+#     `pub use ryo::languages::LanguageName = ryo_relations::LanguageName`, `pub use ryo::languages::PrimaryFileRole = ryo_language::PrimaryFileRole`,
+#     `pub use ryo::languages::Recognition = ryo_language::Recognition` or `pub use ryo::languages::SourcePath = ryo_language::SourcePath`.
+#   The domain services follow the domain pattern's `<Dir>Service` names (`LoadService`, `CheckService`, `LowerService`).
 #
 # Sections: USE CASES is the contract the crate offers; PORTS the contract it needs; FACTORIES the wiring an edge calls.
 # Everything else is private, listed under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason.
@@ -157,7 +185,7 @@ pub use ryo::query::ValidateRequest = ryo_validate::ValidateRequest
 #   outbound::{load::factory::programs, population::factory::project, memory::factory::sysinfo}, MemoryPort,
 #   RowLimit, RunRequest, RunReport, Heading, Row, print_measurement and the 42 above}                         inbound/lint
 # ryo_lint::inbound::use_cases::rows::interface::RowsUseCase, with rows::use_case::{RowsUseCaseImpl, RowsPorts}: `query::run`
-#   builds `RowsUseCaseImpl::new(RowsPorts { lint, memory })` and calls `rows(request)` once                    inbound/lint
+#   (`ryo_lint::inbound::use_cases::rows::use_case::{RowsUseCaseImpl, RowsPorts}`) builds `RowsUseCaseImpl::new(RowsPorts { lint, memory })` and calls `rows(request)` once                    inbound/lint
 # ryo_lint::outbound::path_globs::factory::globset                                                            inbound/lint
 # ryo_validate::{inbound::use_cases::validate::{interface::ValidateUseCase, use_case::{ValidateUseCaseImpl, ValidatePorts}}, CheckPort, JudgePort,
 #   outbound::{check::factory::ryoql, judge::factory::plan}, ValidateRequest, ValidateReport, ValidateError}   inbound/validate

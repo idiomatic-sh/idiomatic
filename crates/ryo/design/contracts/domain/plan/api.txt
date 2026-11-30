@@ -10,7 +10,8 @@
 # Build 139 lowers each module catalog's pack once and splits it into per-query plans (lower.rs:175-204) and merges the
 # split plans per worker at execute's `open` (check_session/shared.rs:42-63); that merge's hash-consing is this crate's
 # private `SharedSteps`, so `logical` merges the rules it is given and answers `StepNodes` (build 139's `Bound.slots`).
-# Types named from other listings, never redefined here: operators' OperatorCall, StepNumber, StepScope, ColumnSet,
+# Types named from other listings (domain/operators/api.txt, domain/ryoql/api.txt, domain/table/api.txt,
+# domain/relations/api.txt), never redefined here: operators' OperatorCall, StepNumber, StepScope, ColumnSet,
 # StepCount, PlanConstant, LogicalProgram, Compare, OperatorCatalog, RuleOrdinal, SubjectScope, ParameterName;
 # ryoql's CheckedQuery, CheckError, QuerySourceId, RuleProgram, ParsedModules, ObservationName; table's ColumnName,
 # ColumnNumber, Shape (unproven until domain/table/spike.md passes); relations' Catalog, HostedRelation, Relation,

@@ -509,7 +509,9 @@ Every check of REVIEW-CHECKLIST.md, with what changed (the table and the reasons
   `AliasName` operators'). `QueryOrigin.trace` is the value `QueryTrace` (no `Arc` in a public line).
 - **Five items public again** (A2, A5): `ParameterDeclaration`, `DeclaredType`, `ParameterType`, `TypeName`, `WrittenParameter`
   (reachable from `WrittenProgram.parameters` and `PlanParameter.kind`, which plan's `judge` reads); `QueryModuleCatalog::content`
-  (the benchmark tool calls it, G1); `ParsedModules::fragments` (plan's expansion reads the parsed modules).
+  (the benchmark tool calls it, G1: `if modules.content() == ryo::query::CatalogContent::Empty` in
+  crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/schemas.rs); `ParsedModules::fragments` (plan's expansion
+  reads the parsed modules: crates/ryo/crates/query_language/src/domain/plan_lowering/expansion/service.rs).
 - **Added**: `From<QueryView> for QuerySourceId` (plan finds an imported module's fragment by its path), `Display` for
   `QuerySourceId` and `UnreadFragment` (today's "module {id}: {error}").
 - **Dropped**: `QueryModuleCatalog::identity`, `CatalogIdentity` (no reader left); `StepSpelling`'s text conversions (TM no-bare-text);

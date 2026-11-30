@@ -25,6 +25,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence
 | C/application/screen/sheet.md | the evidence: sections 5 (interface), 5u (domain pattern), 5t (Files), 5x (concepts), 5j (injection), 5n (hot data), 5r (M14, M15, M16), 7 to 10 |
 | C/BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 | C/mechanisms.md | M14, M15, M16, the mechanisms this build moves unchanged |
+| C/flags-audit.md | each build 139 switch in this code and what replaces it (item 4) |
 
 What the crate does: before a file's rules run, it decides for each rule whether it can find anything in that file
 (`Skip`, `Run`, `Absent`, `Answered`). application/execute calls `PrepareScreensUseCase::prepare_screens` when a worker
@@ -55,13 +56,13 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 |---|---|---|---|---|
 | S1 | compiles clean | 0 errors, 0 warnings; clippy clean | item 9 BUILDER lines 1 and 5 | Builder |
 | S2 | interface | the built listing equals api.txt (102 lines) | item 9 BUILDER line 2 | Builder |
-| S3 | tests exist and pass | the 29 tests of tests.tsv whose destination is in this crate exist and pass, none ignored (row 26 is the listing check) | item 9 BUILDER lines 3 and 4; INTEGRATOR line 2 | Builder (stub run), Integrator (full run) |
+| S3 | tests exist and pass | of the 30 tests in tests.tsv, the 29 of tests.tsv whose destination is in this crate exist and pass, none ignored (row 26 is the listing check) | item 9 BUILDER lines 3 and 4; INTEGRATOR line 2 | Builder (stub run), Integrator (full run) |
 | S4 | no flag, clock or meter left | the dropped diagnostics grep prints nothing | item 9 BUILDER line 6 | Builder |
 | S5 | `Screens` is Send + Sync, words not kept | the screens grep prints nothing | item 9 BUILDER line 7 | Builder |
 | S6 | checklist | every line of section 4 PASS, or n/a with its reason | section 4 | Builder, Integrator |
 | S7 | findings and parity identical to build 139 | parity 412/413 on three benches and 411/413 on dagster; cases 12,770, 2,644, 1,015, Tastemaker 294; 12 of 12 workloads equal | `landing-gate.sh`, `three-scores.py`, `short-check.sh` | Integrator |
 | S8 | pairs asked equal to build 139 | row 19 199,111; row 35 Django 111,944; row 28 hono 4,196 | `landing-gate.sh` step 4 | Integrator |
-| S9 | imports and Tastemaker | `cargo tree` lists exactly MAY IMPORT; `tm check` exits 0 | item 9 INTEGRATOR lines 1 and 3 | Integrator |
+| S9 | imports and Tastemaker (need real crates and the tree-built tm, domain/operators/trial.md:885) | `cargo tree` lists exactly MAY IMPORT; `tm check` exits 0 | item 9 INTEGRATOR lines 1 and 3 | Integrator |
 | S10 | G1 instructions, this crate | +0.2% or less against build 139 on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13, :70-73) | `PRICE_BY_CRATE=1 price-root-split.py`, row `CRATE ryo_screen` | Integrator |
 | S11 | G1 instructions, program total | +0.2% or less on the same five (gate-nocopy.md:13, :77-78) | the same run, row `TOTAL` | Integrator |
 | S12 | G3 allocator calls | no workload above build 139 +0.5% (gate-nocopy.md:15, :88-96) | `price-malloc-calls.py` | Integrator |
@@ -239,7 +240,7 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 6. PROFILE
    TAKES INSTRUMENTS: `PrepareScreensUseCaseImpl::new`, `ScreenUseCaseImpl::new`, `PriceService::new`,
       `ClausesService::new`, `WitnessRunService::new`: each `I: ryo_measure::instruments::interface::Instruments`
-      (generic, never dyn); the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate
+      (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate
       images)
    POINTS: `screen.prepare_screens` (`PrepareScreens`); `screen.prepare.live` (`PrepareLive`); `screen.prepare.proof`
       (`PrepareProof`); `screen.prepare.rows_and_skips` (`PrepareRowsAndSkips`); `screen.prepare.roots`

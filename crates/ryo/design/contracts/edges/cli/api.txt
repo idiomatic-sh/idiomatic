@@ -21,8 +21,8 @@
 # `QUIET` static, 3 dropped for a bare type or a second language list.
 # No bare primitive in any public line, the command line included: `run` takes the `RootPath` it was started in,
 # `Edge.store` is a `CacheDirectory`, an exit code is an `ExitStatus`, a remedy's text a `RemedyText`, dry runs a `DryRun`
-# enum; a case table writes `Selection` itself. The compositions name use-case structs and factories by their full paths.
-# Files: sheet section 5t.
+# enum (`DryRun { Planned, Performed }`: what `--dry-run` asks); a case table writes `Selection` itself. The compositions name use-case structs and factories by their full paths.
+# Factories sit at `<crate>::outbound::<port>::factory::<adapter>`. Files: sheet section 5t.
 
 # ---- the binary's entry and the command tree (spec templates `commands`, `cli-main`) ----
 # The public lines are in three sections. USE CASES is the contract the crate offers (owner: "the ONLY contracts that we
@@ -61,7 +61,7 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory
 #            outbound::{load::factory::programs, population::factory::project, memory::factory::sysinfo, path_globs::factory::globset},
 #            RunRequest, RunReport, Heading, Row, RowLimit, Slot, Cell, Unread, LintError, MemoryBudget}   inbound/lint
 #   with `ryo_lint::inbound::use_cases::rows::{interface::RowsUseCase, use_case::{RowsUseCaseImpl, RowsPorts}}`; `query run` builds
-#   `RowsUseCaseImpl::new(RowsPorts { lint: LintPorts<CliLint>, memory: Arc::new(sysinfo(budget)) })` and calls `rows(request)` once;
+#   `RowsUseCaseImpl::new(RowsPorts { lint: LintPorts<CliLint>, memory: Arc::new(sysinfo(budget)) })` and calls `RowsUseCase::rows(request)` once;
 #   no lint wrapper: cache's and corpus' factories return their own ports, held directly
 # ryo_validate::{inbound::use_cases::validate::{interface::ValidateUseCase, use_case::{ValidateUseCaseImpl, ValidatePorts}}, CheckPort, JudgePort,
 #               outbound::{check::factory::ryoql, judge::factory::plan}, ValidateRequest, ValidateReport, ValidateError}   inbound/validate

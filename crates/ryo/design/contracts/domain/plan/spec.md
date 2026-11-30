@@ -44,6 +44,7 @@ redesigning them (mechanisms.md M9, M11).
 | cut | which steps of a rule run per file, which only in the cross-file phase, and what crosses between them (`RuleCut`). |
 | crossing | one relation a cross-file reader reads: its columns, its key filters, its node bound, its subject scope (`Crossing`). |
 | kind word | a word a rule compares against node kinds; unknown when no linked language names it. |
+| typed refusal | a refusal that needs an input's columns, answered as ryoql's located `CheckError` through `From<LocatedFault> for CheckError`, so validate and `query run` print the same bytes. |
 | judge | the plan half of `query validate` and `query run`: lower one checked query and answer `JudgedQuery` or `PlanError`. |
 | `Observed` | `RuleRole::Observed`: a rule lowered only because another rule observes it; never reported, left out of the marks. |
 | the kit | the injected measuring adapter `I: ryo_measure::instruments::interface::Instruments`; `InstrumentsOff` in the product. |
@@ -80,6 +81,9 @@ pub trait Lower: Send + Sync {
 `logical` takes a continuation because a `LogicalProgram<'p>` borrows input lists that `Plan` does not own; the lists
 are built in `logical`'s frame and programs calls operators' `plan` inside `then`. Every caller holds the service as a
 generic, so the generic method costs no `dyn`.
+
+A typed refusal is always `CheckError::Located { origin, error: Type | Invalid }`, built by
+`From<LocatedFault> for CheckError`, so validate and `query run` print the bytes they print today.
 
 ### 5.2 Ports (what the crate needs or implements)
 
@@ -353,7 +357,7 @@ compile and case times).
 
 | # | Decision | Outcome | State | Why |
 |---|---|---|---|---|
-| 1 | Where the file and cross-file cut is decided | The plan decides it when rules load (`PlannedRule.cut`), with operators' `OperatorCatalog::shape` giving a step's output columns without running it | Accepted | rows 7 and 1 (the largest memory gain on record) are the cut; it is a static fact of the plan and has no test today |
+| 1 | Where the file and cross-file cut is decided | The plan decides it when rules load (`PlannedRule.cut`), with operators' `OperatorCatalog::shape` giving a step's output columns without running it | Accepted | rows 7 and 1 (the largest memory gain on record, dagster 1,245 -> 477 MiB) are the cut; it is a static fact of the plan and has no test today |
 | 2 | Who owns the step type, and the plan's name | Operators own `OperatorCall` and its arguments; plan owns `Plan`, `PlannedRule`, `Cut`, and reads a written call's arguments itself (design decision C) | Accepted | one definition per operator; `FinishPlan` becomes `Plan` |
 | 3 | Validate's plan half, and who builds the report | `judge` answers only steps, headings or the refusal; inbound/validate assembles the `query validate` report; the kind vocabularies live in relations | Accepted | relations read and operators used are ryoql's facts; the unknown word's place is ryoql's `locate` |
 | 4 | Plan shape downstream | Each pack lowered alone and split per rule at load (`PlannedRule.steps`), merged per worker at execute's `open` through `logical`, as build 139 does (M9); one pack plan is a later perf iteration | Settled | move build 139's mechanisms behind the contract, never redesigned |

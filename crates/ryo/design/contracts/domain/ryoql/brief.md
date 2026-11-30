@@ -29,6 +29,7 @@ Its callers: programs' load calls `Parse` (the lint path); validate and the SDK'
 | C/domain/ryoql/tests.tsv | every test that must pass (44 rows) |
 | C/domain/ryoql/sheet.md | the evidence: sections 5p (domain pattern), 5a (`Check`), 5b (`Parse`), 5h (review additions), 5t (Files, and the drafted rule `lint-path-never-checks`), 7 (perf gains), 8 (benchmarks), 9 (checks), Profiling, Reconciled with other crates |
 | C/design-ryoql-lowering.md | the one lowering: what ryoql keeps and what goes to plan |
+| C/domain/operators/trial.md | "Harness": what a builder meets against the stubs; why the INTEGRATOR lines need real dependencies, the tree-built tm and images |
 | C/BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 
 Your dependencies are the generated stubs (BUILD.md step 3):

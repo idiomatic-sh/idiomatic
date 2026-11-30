@@ -563,6 +563,8 @@ digraph dataflow {
   n72 -> n76 [label="implements", style=dashed];
   n72 -> n88 [label="implements", style=dashed];
   n72 -> n252 [label="implements", style=dashed];
+  n72 -> n331 [label="calls\npasses Position, Count, FieldCode, KindBits ..", style=solid];
+  n72 -> n334 [label="calls\npasses Offset, NameText, KindBits, FieldCode ..", style=solid];
   n134 -> n50 [label="implements", style=dashed];
   n134 -> n75 [label="implements", style=dashed];
   n134 -> n15 [label="calls\npasses Kept, CacheError", style=solid];

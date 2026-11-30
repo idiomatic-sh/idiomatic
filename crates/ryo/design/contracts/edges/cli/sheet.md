@@ -245,7 +245,7 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   the command finds the query by `id`, the query's place from 1 (as the tip numbers them), and asks its composed
   `ryo_validate::ValidateUseCaseImpl::new(ValidatePorts { check: Arc::new(ryoql(CheckService::new(SyntaxService::new(),
   ryo_relations::CatalogService))), judge: Arc::new(plan(LowerService::new(..))), language: Arc::new(languages) })` with `ValidateRequest { observations: [], text: that query, hosted: [] }`; only a `Refused { error }`
-  answer becomes `LintError::Rule { id, error }`; `Uncompilable` and `UnknownKind` leave `Unrunnable { id, reason }`
+  answer becomes `LintError::Rule { id, error }`; `Uncompilable` and `UnknownKind` (which carries no `RefusedQuery`) leave `Unrunnable { id, reason }`
   (lint api.txt `LintError::Rule`, as build 139's edge answers; validate decision 3; section 5r). So the command keeps a clone of the queries it moves into `RunRequest`.
   ```
   let id = (place + 1).to_string();  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:33
@@ -289,7 +289,8 @@ It becomes `layer<S>() -> ProgressLine<impl Layer<S>>`, an enum whose variants n
 `Silent`. The private `output::progress::install` matches them: `Drawn` installs the layer, `Silent` installs nothing. The absent case comes from a flag and the terminal, read once per process; it is the shell reading its own
 input, not a contract between crates (no crate imports `ryo_cli`), but it is named all the same. The shape is written
 by the cli spec's `output-progress` template, which Tastemaker's and Asymptote's command lines share, so it lands with
-the `idiomatic.arch/cli` 0.14.0 version of decision 9. Not in this listing but composed here: lint's two corpus factories
+the `idiomatic.arch/cli` 0.14.0 version of decision 9 (the 0.13.0 `output-progress` template is at `spec.toml:799`;
+Tastemaker's and Asymptote's `output/progress.rs:23` take `ProgressLine` only when they move to 0.14.0). Not in this listing but composed here: lint's two corpus factories
 `disk_corpus` and `given_corpus` (inbound/lint api.txt, in place of one `Cf` over an optional root); `query run` only
 ever walks a root, so only `disk_corpus` runs. At the build, outside this listing, the test `outcome/remedy_test.rs:52` writes
 `origin: Attribution::Unlocated` for `origin: None`.
@@ -654,7 +655,7 @@ Applied to this crate from the other crates' lists. Where a line above says othe
 
 ## Profiling
 
-Composes the kit (no point of its own); see the work order's PROFILE item.
+Composes the kit (no point of its own); see the work order's PROFILE item and the locked profiling spec profiling-beads/21-cli.md.
 
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
 - one cell rendered: none: per-cell

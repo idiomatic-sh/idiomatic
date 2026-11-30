@@ -276,7 +276,8 @@ definition; lint and the SDK re-export it under the same names (lint imports `tr
 `LocateService<I>` is listed under FACTORIES, the one implementation of `Locate`, made by `new(I)` (the kit): `Locate`
 is crossed per file, so the service takes the kit and enters `tree.locate.next_file` and `tree.locate.line_starts`
 (`TreePoint`, `locate/types.rs`). Execute (`ScanEnv::Locate`) and project's cross-file run hold one each, composed by
-the edges with their kit (dataflow.md D14). One outside crate, memchr (as core today), for the line starts.
+the edges with their kit, `LocateService::new(kit.clone())` (dataflow.md D14). Lint re-exports the place words as
+`ryo_lint::Place::At`, `ryo_lint::Place::Missing`, `ryo_lint::Line` and `ryo_lint::LineColumn`. One outside crate, memchr (as core today), for the line starts.
 
 ### 5t. Tastemaker
 

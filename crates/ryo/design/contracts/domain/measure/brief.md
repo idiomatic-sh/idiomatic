@@ -57,7 +57,7 @@ is one adapter of the one trait `Instruments`, picked by the edge; there is no k
 |---|---|---|---|---|
 | S1 | compiles clean | exit 0, 0 warnings | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-measure --all-targets --all-features --offline` | Builder |
 | S2 | public interface equals api.txt | prints nothing (84 public lines) | `cargo public-api` and `listing-diff.py ryo_measure` (section 5) | Builder |
-| S3 | every tests.tsv test passes | the 10 rows pass, none ignored | `cargo test -p idiomatic-sh-ryo-measure --features fixtures` | Builder, Integrator |
+| S3 | every tests.tsv test passes | the 10 rows pass, none ignored | `cargo test -p idiomatic-sh-ryo-measure --features fixtures` (in the crate: `cargo test --features fixtures`) | Builder, Integrator |
 | S4 | checklist A to N | every line PASS or `n/a` with its reason | section 4 | Builder, Integrator |
 | S5 | findings identical to build 139 | n/a: the crate makes no finding; with `InstrumentsOff` every caller runs build 139's code path | n/a | n/a |
 | S6 | G1 instructions in every crate, `InstrumentsOff` composed | no crate of at least 1% of build 139's total, and no program total, more than +0.2% against build 139 on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13; gate-outcome.md:30-31); this is the crate's whole purpose | `PRICE_BY_CRATE=1 price-root-split.py`, median of 3 passes (section 5) | Integrator |
@@ -76,7 +76,7 @@ is one adapter of the one trait `Instruments`, picked by the edge; there is no k
    - no `[dependencies]` at all (Tastemaker `measure-is-pure`);
    - `[dev-dependencies]`: divan =0.1.21, `idiomatic-sh-ryo-measure` with `features = ["fixtures"]`;
    - `[features]`: `fixtures = []` (test-only), nothing else;
-   - `[[bench]] name = "performance"`, `harness = false`.
+   - `[[bench]] name = "performance", harness = false`.
 
    Source tree:
 
@@ -153,9 +153,9 @@ is one adapter of the one trait `Instruments`, picked by the edge; there is no k
 
    | Group | Count | What |
    |---|---|---|
-   | USE CASES | 36 | the trait `Instruments` (`Start`, `enter`, `leave`, `outcome`); `PointName`, `RowsIn`, `RowsOut`, `OutcomeName`, `Unmeasured` with their derived impls |
-   | PORTS | 0 | none: `Instruments` is the one contract; `ryo_profile`'s adapters implement it |
-   | FACTORIES | 48 | `InstrumentsOff` (unit struct, `[derives: Clone, Copy, Debug, Default]`, `const fn new`, `impl Instruments` with `Start = Unmeasured`); `CountingAllocator<A>` (`new(A)` const where `A: Copy`, `counts`, `unsafe impl GlobalAlloc`) with `AllocationCounts`, `AllocationCalls`, `AllocationBytes`; behind `fixtures`: `RecordingInstruments` (`new`, `events`, `enters`, `impl Instruments` with `Start = PointName`), `RecordedEvents`, `RecordedEvent::{Entered, Left, Answered}`, `EnterCount`, `reports_every_point`, `tool_contract` |
+   | USE CASES | 36 lines | the trait `Instruments` (`Start`, `enter`, `leave`, `outcome`); `PointName`, `RowsIn`, `RowsOut`, `OutcomeName`, `Unmeasured` with their derived impls |
+   | PORTS | 0 lines | none: `Instruments` is the one contract; `ryo_profile`'s adapters implement it |
+   | FACTORIES | 48 lines | `InstrumentsOff` (unit struct, `[derives: Clone, Copy, Debug, Default]`, `const fn new`, `impl Instruments` with `Start = Unmeasured`); `CountingAllocator<A>` (`new(A)` const where `A: Copy`, `counts`, `unsafe impl GlobalAlloc`) with `AllocationCounts`, `AllocationCalls`, `AllocationBytes`; behind `fixtures`: `RecordingInstruments` (`new`, `events`, `enters`, `impl Instruments` with `Start = PointName`), `RecordedEvents`, `RecordedEvent::{Entered, Left, Answered}`, `EnterCount`, `reports_every_point`, `tool_contract` |
 
    `enter`, `leave`, `outcome` of `InstrumentsOff` are `#[inline]` and empty; `InstrumentsOff` has no field. Must not be
    public (api.txt `# NO LONGER PUBLIC`): the nine tool traits and their Offs, `Kit`, `KitStart`, `AllOff`, the
@@ -182,7 +182,7 @@ is one adapter of the one trait `Instruments`, picked by the edge; there is no k
    switch except `cfg(test)` module lines and `cfg(feature = "fixtures")` on the fixtures module. What is measured is
       the
    adapter an edge passes to `new`. Build 139 switches this replaces: the ledger's `configure` file switch
-   (`ryo_values::profile`, dormant), operators' `profile` cargo feature, a runtime tool list. flags-audit.md F1-F17
+   (`ryo_values::profile`, dormant), operators' `profile` cargo feature, the `RYO_INSTRUMENTS` tool list. flags-audit.md F1-F17
       touch
    no measure code (flags-audit.md section 3 keeps `fixtures`: a test double, no behaviour). Swappable parts it offers:
    every `Instruments` adapter (`InstrumentsOff`, `RecordingInstruments`, `ryo_profile`'s ten).
@@ -237,7 +237,7 @@ is one adapter of the one trait `Instruments`, picked by the edge; there is no k
    |---|---|---|---|
    | `benches/performance.rs` (divan; Asymptote `performance/measure`) | `off_probe`, `off_outcome` cost what `bare_probe` costs; `recording_probe` growth at N and 4N | `cargo bench -p idiomatic-sh-ryo-measure --bench performance -- --sample-count 3` (exits 0, prints the three growth measures) | Integrator |
    | price-line instructions by crate | `InstrumentsOff` adds no instruction in any crate | item 9's `price-line-run.py` and `price-root-split.py` lines (every `CRATE` line within +0.2%, no BREACH; gate-nocopy.md:13, :32-60) | Integrator |
-   | allocator calls | the Off allocates nothing | item 9's `price-malloc-calls.py` line (no BREACH; gate-nocopy.md:15, :94) | Integrator |
+   | allocator calls | the Off allocates nothing | `price-malloc-calls.py <tag> <project>` on the five workloads, item 9's line (no BREACH; gate-nocopy.md:15, :94) | Integrator |
    | allocation tests | the counting allocator counts | `cargo test -p idiomatic-sh-ryo-measure --features fixtures` (`counting_allocator_*` pass) | Builder |
    | bar-table windows (window-nine, quiet-nine, startup-nine, window-warm) | every cell holds with `InstrumentsOff` in every gate image | `gate-window.py`, `gate-compare.py` (gate-outcome.md:76-79; exit 0, gate-outcome.md:40-44) | Integrator (gate .27) |
    | linter parity benches, short-check.sh | n/a: the crate affects no finding | n/a | n/a |
@@ -256,7 +256,8 @@ is one adapter of the one trait `Instruments`, picked by the edge; there is no k
 
 ## 4. Checklist
 
-C = the contracts folder; "script" lines are run from C.
+C = the contracts folder; "script" lines are run from C. The reasons come from recheck/domain-measure.md, read with the
+one-trait design.
 
 | Line | This crate's pass condition | How to verify | Who |
 |---|---|---|---|

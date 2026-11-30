@@ -600,6 +600,7 @@ Decisions already made (spec.md section 10; build as written):
    | `static-domain-interfaces` | (5c). |
    | `no-cell-copies` | (6a: no `subjects.0.to_vec()`), `test-only-features` (6a). |
    | `crate-layers` | (execute < cross_file). |
+   | `env-beside-struct` | `CrossFileEnv` sits in `cross_file/use_case.rs` beside `CrossFileUseCaseImpl<E>`, its one type parameter; the edge names one marker type that implements it |
    | `use-case-ports` | 0.2.0 (`Arc<dyn LanguagePort>`; the scheduler held by `SpreadService`; the collaborators one `CrossFileEnv`, form B) and `no-public-options` 0.3.0 (section 4). |
    | `service-takes-instruments` | , `instruments-composed-at-edge`, `no-local-timing` (section 10b). |
 

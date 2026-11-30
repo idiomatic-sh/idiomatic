@@ -4,16 +4,16 @@ checks/dataflow.py reads COMPOSITIONS (the edges' wiring: entry -> the factories
 hand-off one row: from, to, call, type, once per, hand-off) into the DAG and into dataflow.md, and checks every row's call
 and type against the listings. checks/stub-workspace.py writes PROBE as the crate `idiomatic-sh-ryo-probe` in the stub
 workspace, so the same paths type-check end to end through the listed factories, use cases and ports (bodies are the
-stubs' `todo!()`). A row's call must appear in PROBE (dataflow.py checks it). Owner, 29 Nov: "we need to prove the data
+stubs' `todo!()`). A row's call must appear in PROBE (dataflow.py checks it). Owner: "we need to prove the data
 flow before we commit."
 """
 
 # ------------------------------------------------------------------ the edges' compositions (private in their sheets, 5a/5j)
 _LINT_PARTS = [
-    # RECHECK-SHARED 29 Nov (K1): the kit (`Kit::all_off`, SIMPLER 29 Nov: now `InstrumentsOff::new`; PRODUCT-ALLOFF 29 Nov: no `thread_cpu`, `GateKit` is withdrawn) and every
-    # part PROFILING 29 Nov injects through `new` (operators' kernels and stops, plan's passes and partition, screen's price, clauses
+    # (K1): the kit and every
+    # part injects through `new` (operators' kernels and stops, plan's passes and partition, screen's price, clauses
     # and witness run, execute's screening pass, project's spread), which the probe already composes
-    "ryo_measure::instruments::service::InstrumentsOff::new",  # SIMPLER 29 Nov (owner: "simplify it"): was `Kit::all_off`
+    "ryo_measure::instruments::service::InstrumentsOff::new",  # (owner: "simplify it"): was `Kit::all_off`
     "ryo_operators::kernels::service::KernelsService::new",
     "ryo_operators::stops::service::StopsService::new",
     "ryo_plan::passes::service::PassesService::new",
@@ -23,10 +23,10 @@ _LINT_PARTS = [
     "ryo_screen::domain::witness_run::service::WitnessRunService::new",
     "ryo_execute::domain::screening_pass::service::ScreeningPassService::new",
     "ryo_cross_file::domain::spread::service::SpreadService::new",
-    # RECHECK-SHARED 29 Nov: the store's injected column pool (N52) and tree's `LocateService<I>::new(I)` (N49)
+    # the store's injected column pool (N52) and tree's `LocateService<I>::new(I)` (N49)
     "ryo_store::domain::column_pool::service::ColumnPoolService::new",
     "ryo_tree::locate::service::LocateService::new",
-    # RECONCILE 29 Nov: the SDK takes `Languages` from its caller (SDK REVIEW 29 Nov item 2): `ryo_python::linked` is the command line's alone
+    # the SDK takes `Languages` from its caller: `ryo_python::linked` is the command line's alone
     "ryo_language::outbound::language::factory::linked",
     "ryo_store::Stores::new",
     "ryo_operators::compare::service::CompareService::new",
@@ -63,18 +63,18 @@ _ROWS_PARTS = ["ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl::n
                "ryo_lint::inbound::use_cases::rows::interface::RowsUseCase",
                "ryo_lint::outbound::memory::factory::sysinfo"]
 COMPOSITIONS = {
-    # the command line composes `query run` and `query validate` itself (cli decision 1, accepted 29 Nov); lint's refusal port
-    # is its `CliRefusal` over the composed validate use case (RECONCILE 29 Nov)
+    # the command line composes `query run` and `query validate` itself; lint's refusal port
+    # is its `CliRefusal` over the composed validate use case
     "ryo_cli::resources::run": _LINT_PARTS + _VALIDATE_PARTS + _ROWS_PARTS + [
         "ryo_python::linked",
         "ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl::new",
         "ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase",
         "ryo_scheduler::outbound::scheduler::factory::rayon",
         "ryo_cache::outbound::cache::factory::discard"],
-    # the SDK's `Linter::new`: its refusal port is `SdkRefusal` over its own validate use case (RECONCILE 29 Nov)
+    # the SDK's `Linter::new`: its refusal port is `SdkRefusal` over its own validate use case
     "ryo::linter::Linter::new": _LINT_PARTS + _VALIDATE_PARTS + [
         "ryo_cache::outbound::cache::factory::file", "ryo_cache::outbound::cache::factory::discard"],
-    # decision 2: the caller builds `rayon_over`; `over` wraps the handle it is given and builds nothing (SDK REVIEW 29 Nov item 2)
+    # decision 2: the caller builds `rayon_over`; `over` wraps the handle it is given and builds nothing
     "ryo::linter::WorkerPool::over": [],
     "ryo::linter::Linter::lint": ["ryo_lint::inbound::use_cases::lint::interface::LintUseCase"],
     "ryo::query::run": _LINT_PARTS + _VALIDATE_PARTS + _ROWS_PARTS + ["ryo_cache::outbound::cache::factory::discard"],
@@ -91,8 +91,8 @@ _COMPOSE = [
     _s("edge", "store", "Stores::new", "`Stores`", "run", "owned; one clone to scan, one to cross-file (a clone shares the budget)"),
     _s("edge", "programs", "LoadService::new", "`ParseService`, `LowerService`", "run", "owned (form B, `LoadEnv`)"),
     _s("edge", "programs", "BindService::new", "`LowerService`, `PrepareService`", "run", "owned (form B, `BindEnv`), held by execute"),
-    _s("edge", "execute", "ScanUseCaseImpl::new", "`ScreeningPassService`, `RunService`, `Stores`, `BindService`, `PrepareScreensUseCaseImpl`, `LocateService` (with the kit, RECHECK-SHARED 29 Nov), the kit (PROFILING 29 Nov)", "run", "owned (form B, `ScanEnv`)"),
-    _s("edge", "project", "CrossFileUseCaseImpl::new", "`Arc<dyn LanguagePort>`, `Stores`, `LocateService` (with the kit, RECHECK-SHARED 29 Nov), `SpreadService`, the kit (PROFILING 29 Nov)", "run", "handles + owned (form B, `CrossFileEnv`)"),
+    _s("edge", "execute", "ScanUseCaseImpl::new", "`ScreeningPassService`, `RunService`, `Stores`, `BindService`, `PrepareScreensUseCaseImpl`, `LocateService`, the kit", "run", "owned (form B, `ScanEnv`)"),
+    _s("edge", "project", "CrossFileUseCaseImpl::new", "`Arc<dyn LanguagePort>`, `Stores`, `LocateService`, `SpreadService`, the kit", "run", "handles + owned (form B, `CrossFileEnv`)"),
     _s("edge", "scheduler", "SpreadUseCaseImpl::new", "`Arc<dyn SchedulerPort>`, `WorkerCount`", "run", "owned, held by lint (`LintEnv::Spread`)"),
     _s("edge", "validate", "ValidateUseCaseImpl::new", "`ValidatePorts { check, judge, language }`", "run", "owned, behind the edge's `RefusalPort` adapter (`Arc<dyn RefusalPort>`)"),
     _s("edge", "lint", "LintUseCaseImpl::new", "`LintPorts<E>`", "run", "owned (form B, `LintEnv`; corpus factories boxed closures)"),
@@ -104,7 +104,7 @@ _LINT_BODY = [
     _s("lint", "language", "WalkEngine::vocabulary", "`WalkVocabulary` (each language's `ScreenLanguage` for `ScanLanguage.screen`)", "run (per language)", "owned"),
     _s("lint", "project", "ProjectPopulationUseCase::project_population", "`&Programs`, `ProjectInputs` -> `ProjectPopulation<S::Packed>` (packed blocks of the store, pick 4)", "run (per root)", "borrowed (`observe`: lint's `FileProject` over its corpus value)"),
     _s("lint", "lint (globset adapter)", "PathGlobsPort::select", "`&[FilePath]`, `&PathGlobs` -> `ListedNumber`", "run (per rule)", "borrowed in, out-list"),
-    _s("lint", "execute", "ScanWorkers::share", "`ScanInputs { programs, rules, languages, paths, hosted: &[&dyn HostTables] }` -> `Shared` (FIXES 29 Nov, levers.md L7: the inputs themselves at build 139)", "run", "borrowed inputs moved in; nothing bound or copied"),
+    _s("lint", "execute", "ScanWorkers::share", "`ScanInputs { programs, rules, languages, paths, hosted: &[&dyn HostTables] }` -> `Shared`", "run", "borrowed inputs moved in; nothing bound or copied"),
     _s("lint", "scheduler", "SchedulerPort::run", "`Box<dyn FnMut(JobNumber) + Send>`", "run", "jobs borrow the run's `Programs`, screen offers, host tables, population; each job owns a `Handover`"),
     _s("lint (job)", "execute", "ScanWorkers::open", "`&Shared`, `WorkerShare` -> `ScanScratch<Store>`", "worker", "borrowed inputs; the scratch owns the worker's store (from the injected `Stores`), dictionary, bound programs and screens"),
     _s("lint (job)", "corpus", "CorpusPort::read", "`&CorpusEntry` -> `FileVersion`", "file", "owned bytes, dropped after the file"),
@@ -132,12 +132,12 @@ _SCAN_BODY = [
 ]
 _CROSS = [
     _s("lint", "project", "CrossFileUseCase::cross_file", "`CrossFileRun`, `Handovers` -> `CrossFileAnswers`", "run", "hand-overs moved (packed tables only); answers packed"),
-    _s("project (job)", "store", "(inside CrossFileUseCase::cross_file) Tables::renumber", "`PackedTable` -> `PackedTable`", "worker (per carried block)", "re-numbered once at the coordinator, read in place (named point; MOVE 29 Nov, mechanisms.md M4: was `Tables::lend`)"),
+    _s("project (job)", "store", "(inside CrossFileUseCase::cross_file) Tables::renumber", "`PackedTable` -> `PackedTable`", "worker (per carried block)", "re-numbered once at the coordinator, read in place"),
     _s("lint", "store", "TableRead::column", "`ColumnNumber` -> a cursor of the packed table (then `ColumnRead::at` per cell)", "run (per answer; `at` per cell)", "read in place, no store needed; words through `CrossFileAnswers.words`"),
     _s("lint", "symbols", "Lookup::text", "`TextId` -> `TextBytes` (over `CrossFileAnswers.words`)", "run (per symbol cell)", "borrowed; copied once into the finding (decoded at the end)"),
 ]
 _CACHE_COLD = [
-    _s("edge", "lint", "factory::cached", "`impl CachePort` -> `impl KeptRunPort` (FLAGS 29 Nov: F4: the injected kept-run adapter replaces `CachePort::keeps`)", "run", "owned"),
+    _s("edge", "lint", "factory::cached", "`impl CachePort` -> `impl KeptRunPort`", "run", "owned"),
     _s("lint", "cache", "KeyWriter::key", "-> `KeptKey` (after `KeyWriter::field(KeyField)`)", "run (scope), file (content)", "owned key"),
     _s("lint", "cache", "RecordWriter::record", "-> `KeptRecord` (after `number` and `bytes`)", "file", "owned bytes (the findings, encoded)"),
     _s("lint", "cache", "Kept::put", "`KeptKey`, `KeptScope`", "run (per scope)", "owned"),
@@ -160,7 +160,7 @@ the file and decodes every row (`EveryRow`), and answers the finished `RunReport
 `l4_screen_offers`, `l5_population`, `l6_job`, `x_scan_body` and `l9_rows_report`.""",
         "steps": [_s("command line", "scheduler", "WorkersToStartUseCase::workers_to_start", "`WorkersAsked` -> `WorkerCount` (over `WorkersToStartUseCaseImpl::new(WorkerCount)`)", "run", "owned"),
                   _s("command line", "scheduler", "factory::rayon", "`WorkerCount` -> `impl SchedulerPort`", "run", "`Arc<dyn SchedulerPort>` (handle), shared with cross-file"),
-                  _s("command line", "cache", "factory::discard", "-> `impl CachePort` (the cache's own port, held by lint directly; PICKS 29 Nov, pick 5)", "run", "owned")]
+                  _s("command line", "cache", "factory::discard", "-> `impl CachePort`", "run", "owned")]
                  + [_s("command line", "language", "ryo_python::linked", "`LanguageConnection`", "run", "owned")] + _COMPOSE +
                  [_s("command line", "lint", "factory::sysinfo", "`MemoryBudget` -> `impl MemoryPort`", "run", "owned, `Arc<dyn MemoryPort>` into `RowsPorts.memory`"),
                   _s("command line", "lint", "RowsUseCaseImpl::new", "`RowsPorts { lint: LintPorts<E>, memory }`", "run", "owned, held as `Box<dyn RowsUseCase>`"),
@@ -179,7 +179,7 @@ rerun reads the kept snapshot, re-reads each file only to hash it, and replays e
 probe's functions are `b_bench`, `b_cold`, `b_warm`, the shared lint body (`l1_corpus` .. `l8_keep`) and `x_scan_body`.""",
         "steps": [_s("bench adapter", "scheduler", "factory::rayon_over", "the pool (10 threads) -> `impl SchedulerPort`", "run", "handle"),
                   _s("bench adapter", "SDK", "WorkerPool::over", "`Arc<dyn SchedulerPort>`, `WorkerCount(10)`", "run", "handle"),
-                  _s("bench adapter", "SDK", "Linter::new", "`Languages`, `WorkerPool`, `cache::at(dir)` (FLAGS 29 Nov: F5)", "run", "owned"),
+                  _s("bench adapter", "SDK", "Linter::new", "`Languages`, `WorkerPool`, `cache::at(dir)`", "run", "owned"),
                   _s("SDK", "cache", "factory::file", "`CacheLocation { directory, build }` -> `impl CachePort`", "run", "owned")]
                  + _COMPOSE +
                  [_s("bench adapter", "SDK", "Linter::lint", "`Vec<LintRequest>` -> `Vec<Result<LintReport, LintError>>`", "run (cold)", "requests moved; reports plain data"),
@@ -194,7 +194,7 @@ probe's functions are `b_bench`, `b_cold`, `b_warm`, the shared lint body (`l1_c
 with the SDK's own names only (`ryo::linter::..`, `ryo::query::..`), as Tastemaker would write it. Inside `lint` the run is
 path (b)'s, over the requests Tastemaker submits in rounds. The probe's functions are `c_tm_check` and `c_read_findings`.""",
         "steps": [_s("Tastemaker", "SDK", "WorkerPool::from", "`Workers(NonZeroUsize)` -> `WorkerPool`", "run", "owned"),
-                  _s("Tastemaker", "SDK", "Linter::new", "`Languages`, `WorkerPool`, `cache::at(dir)` (FLAGS 29 Nov: F5)", "run", "owned"),
+                  _s("Tastemaker", "SDK", "Linter::new", "`Languages`, `WorkerPool`, `cache::at(dir)`", "run", "owned"),
                   _s("Tastemaker", "SDK", "RuleId::try_from", "`WrittenText` -> `RuleId`", "run (per rule)", "owned"),
                   _s("Tastemaker", "SDK", "RyoQlQuery::try_from", "`QueryText` -> `RyoQlQuery`", "run (per rule)", "owned"),
                   _s("Tastemaker", "SDK", "Glob::try_from", "`GlobSchema` -> `Glob`", "run (per glob)", "owned"),
@@ -204,69 +204,78 @@ path (b)'s, over the requests Tastemaker submits in rounds. The probe's function
     },
 }
 
-MD_HEAD = """# Data flow: every interface, and three paths through them (bead ryo-fmx3.1.13.23.4.132)
+MD_HEAD = """# Data flow: every interface, and three paths through them
 
-STATUS: generated 29 Nov 2026 by `checks/dataflow.py`, passing (0 failures; the probe 0 errors, 0 warnings) (re-run after any sheet edit); the paths and the probe's source are
-`checks/dataflow_paths.py`. Owner, 29 Nov: "we're going to need to create a DAG of every single interface. we need to prove
-the data flow before we commit."
+## 0. Beads
 
-How it is proved, three ways, cheapest first:
+| Bead | What it tracks | State |
+|---|---|---|
+| ryo-fmx3.1.13.23.4.132 | the DAG of every crate's public interfaces and the three paths through them | closed |
+
+**Purpose.** Prove the data flow of the rebuilt engine before any code is written. Owner: "we need to prove the data flow
+before we commit." This page is generated by `checks/dataflow.py` (re-run after any sheet edit); the paths and the probe's
+source are `checks/dataflow_paths.py`.
+
+**How it is proved**, three ways, cheapest first:
+
 1. **The DAG** (section 1, `dataflow.dot`, `dataflow.mmd`): nodes and edges read from every api.txt. `dataflow.py` fails on
    a cycle, an interface no listing implements, a use case no edge reaches from the SDK or the command line, a type a call
    takes that no caller can make, and hot data (cells, columns, readers, the tree, a table handle) leaving the store outside
-   the named points of `gate-nocopy.md`: carried tables packed (`Tables::pack`, then `Tables::renumber` at the coordinator; M3, M4) for the cross-file phase, findings
-   decoded before they leave lint, the cache written to disk as bytes.
-2. **The paths** (sections 2 to 4): each hand-off one row. *Once per*: run (one call of the edge), worker (one scheduler
-   job), file, step (one rule step in one file). *Hand-off*: owned (moved), borrowed (lent for the call), handle (an
-   `Arc`, a table handle, a packed table). `dataflow.py` checks every row's call and type against the listings.
+   the named points of `gate-nocopy.md`: carried tables packed (`Tables::pack`, then `Tables::renumber` at the coordinator;
+   mechanisms.md M3, M4) for the cross-file phase, findings decoded before they leave lint, the cache written to disk as
+   bytes.
+2. **The paths** (sections 2 to 4): each hand-off one row. `dataflow.py` checks every row's call and type against the
+   listings.
 3. **The composition probe**: the crate `idiomatic-sh-ryo-probe` that `checks/stub-workspace.py` writes into the stub
-   workspace wires each path end to end through the listed factories, use cases and ports (lint's, execute's and the
-   SDK user's bodies written as their callers would write them, against public items only), type-checked cold with
-   `-D warnings`. A failure there is a contract defect, fixed in the sheets (`[changed: DATAFLOW 29 Nov: ..]`), never in
-   the probe."""
+   workspace wires each path end to end through the listed factories, use cases and ports (lint's, execute's and the SDK
+   user's bodies written as their callers would write them, against public items only), type-checked cold with
+   `-D warnings`. A failure there is a contract defect, fixed in the sheets, never in the probe.
 
-MD_TAIL = """## 5. Defects found and applied (DATAFLOW 29 Nov)
+| Term | Meaning |
+|---|---|
+| Once per | run (one call of the edge), worker (one scheduler job), file, step (one rule step in one file) |
+| Hand-off | owned (moved), borrowed (lent for the call), handle (an `Arc`, a table handle, a packed table) |
+| Hot data | cells, columns, readers, the tree, a table handle: it stays in the store (PATTERN.md section 8) |"""
+
+MD_TAIL = """## 5. Defects found and fixed
 
 "Found by": `dataflow.py` (its check) or the probe (the compiler's error on the generated `idiomatic-sh-ryo-probe`). D1 to
-D15 were found by the first run (19 probe errors, 52 failures) and applied with the PICKS of 29 Nov (bead
-ryo-fmx3.1.13.23.4.139; D2, D12, D14, D15 with the owner's "sure." to the recommended pick). The rerun after the mechanism
-audit, the describe drop, the PICKS and the leak fixes found 45 failures and 6 probe errors; D16 to D19 below are the
-contract defects among them, applied to the sheets (api.txt, section 5df, summary, work order; tag `[changed: DATAFLOW 29
-Nov: ..]`), and T1 to T4 the tool's own defects, fixed in `checks/` (each says why it was the tool, not a contract). This
-run: every check passes, and the probe type-checks cold with `-D warnings`, 0 errors, 0 warnings.
+D19 are contract defects, each fixed in the sheets (api.txt, section 5, summary, work order); T1 to T4 were the tool's own
+defects, fixed in `checks/` (each says why it was the tool, not a contract). Current state: every check passes, and the
+probe type-checks cold with `-D warnings`, 0 errors, 0 warnings.
 
-RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164, reconcile.md): the 22 re-reviews' "Needs other crates" applied to the paths and the
-probe: execute's `open` binds (`Bind::bind`), seeds the worker's dictionary (`Dictionary::seeded`) and prepares the screens per
-worker (`PrepareScreensUseCase`, M8, M12, M14), the screen runs twice per file (`ScreenPass`, M15), lint hands its host tables as
-`&dyn HostTables` (no `ScanScratch::store`/`parts`) and decodes through `ScanScratch::symbols`, `receive` takes the scratch shared,
-`query run` composes `RowsUseCaseImpl` over `WorkersToStartUseCaseImpl`, the edges inject `ProfileService`, `LocateService`,
-`BindService` and `SpreadUseCaseImpl` and implement lint's `RefusalPort` over their validate use case; the probe 0 errors, 0 warnings."""
+The paths and the probe carry the crate reviews' hand-overs: execute's `open` binds (`Bind::bind`), seeds the worker's
+dictionary (`Dictionary::seeded`) and prepares the screens per worker (`PrepareScreensUseCase`; mechanisms.md M8, M12,
+M14); the screen runs twice per file (M15); lint hands its host tables as `&dyn HostTables` and decodes through
+`ScanScratch::symbols`; `receive` takes the scratch shared; `query run` composes `RowsUseCaseImpl` over
+`WorkersToStartUseCaseImpl`; the edges inject `LocateService`, `BindService` and `SpreadUseCaseImpl` and implement lint's
+`RefusalPort` over their validate use case."""
 
 # each defect: where, what, found by, the fix (the lines to write); `open` marks one that needs an owner's or sheet owner's call
 DEFECTS = [
-    ("D1", "application/execute, application/project", "A table handle leaves its store. `CrossFileUseCase::cross_file` answers `CrossFileAnswers<S>` whose `RuleAnswer::Rows { table: S::Table }` belongs to a cross-file job's store, and takes `CrossFileRequest.hosted: &[S::Table]` made in a scan job's store; lint holds no store to read either (DI 28 Nov), and both stores are gone when the jobs end. The project sheet already says these hold packed tables.", "dataflow.py (hot data); probe E0599, E0271", "execute: `pub enum ryo_execute::RuleAnswer<T>` with `Rows { table: T, partial }`, `RuleOutcome<S>.answer: ryo_execute::RuleAnswer<S::Table>`; project: `CrossFileAnswer<S>.answer: ryo_execute::RuleAnswer<S::Packed>`, `CrossFileRequest.hosted: &'r [S::Packed]` (lint packs the host tables in the job that made them, as `receive` packs carried tables). Recheck after the audit: it changes this hand-over.", "applied 29 Nov (re-checked: the answer half settled by mechanisms.md M1; `hosted: &[S::Packed]` applied)"),
-    ("D2", "domain/operators, application/execute", "`Run::run(&self, &PreparedProgram, PlanNodeId, &mut FileBuffers<S>, &mut impl PlanInputs, &mut impl Resources)`: the file's facts are filled into the worker's store, which `FileBuffers` owns (`FileBuffers::store(&mut self)`), so execute cannot lend `PlanInputs::Input<'a>` readers of that store while it hands `&mut FileBuffers` to `run` (the same holds for the screen's `ScreenFile::facts` before `run`, which is fine, and for the operators' own writes during `run`, which is not).", "probe E0499", "Recommended: `PlanInputs` answers table handles, not readers (`FactRows<S::Table>`, `HeldRows<S::Table>`, `PlanInputs<S>`), and `run` makes each reader itself from the buffers' store between its writes (`Tables::read`, `Copy`, per step); one store, no alias, the per-cell read still static. Alternatives: (b) `FileBuffers` holds the fact tables and `PlanInputs` names them; (c) the run takes the store split from its buffers. Needs the operators and execute owners.", "Accepted 29 Nov (owner: sure.): applied (DECISIONS.md domain/operators 8)"),
-    ("D3", "domain/plan", "`RuleId` has no `Clone` and no order: lint copies the id into every `Finding`, and `LintRequest.rules: BTreeMap<RuleId, Rule>` needs `Ord` to be built.", "probe E0308 (clone of a reference), E0277", "`impl core::clone::Clone for ryo_plan::RuleId`, `impl core::cmp::PartialEq ..`, `Eq`, `PartialOrd`, `Ord` (the tip derives them).", "applied 29 Nov"),
-    ("D4", "outbound/cache", "`KeptKey`'s derives are stated only in a tag; `KeptScope.files: BTreeMap<KeptKey, KeptRecord>` cannot be filled or searched.", "probe E0277 (x3)", "impl lines for `Clone`, `PartialEq`, `Eq`, `PartialOrd`, `Ord` on `ryo_cache::KeptKey` (stub-compile class 8: stated only in a tag).", "applied 29 Nov"),
-    ("D5", "domain/relations", "`Relation` is neither `Copy` nor `Clone`: nothing can take one out of `WalkEngine::projections() -> &'static [Relation]` or `Screens::asked_first()` to build a `RelationOffer`, a `FilledRead` or a fill call.", "probe E0507 (x2)", "`impl core::clone::Clone for ryo_relations::Relation`, `impl core::marker::Copy for ryo_relations::Relation`.", "applied 29 Nov"),
-    ("D6", "outbound/language", "`FilePath` is opaque with no constructor and no reader: lint cannot make the `SourcePath` of a listed file, and Tastemaker cannot list a file (`CorpusListing::Listed(Vec<FilePath>)`).", "probe E0609, E0423", "`pub struct ryo_language::FilePath(pub Box<str>)` (the tip's, domain/files/types.rs:5).", "applied 29 Nov"),
-    ("D7", "outbound/language", "`Symbols` has no constructor: execute must hand `&mut Symbols` to `NumberedReader::visit` (and project to `LanguagePort::project`).", "probe E0277", "`impl core::default::Default for ryo_language::Symbols` (the tip derives it; executor check_session.rs:938 calls `Symbols::default()`).", "applied 29 Nov"),
-    ("D8", "outbound/language", "`GivenProjectInventory` has no constructor; the edges' `given_corpus` composes `memory(given, GivenProjectInventory::default())` (cli sheet 5).", "dataflow.py (no producer); probe E0277", "`impl core::default::Default for ryo_language::GivenProjectInventory` (the tip derives it).", "applied 29 Nov"),
-    ("D9", "domain/programs", "`PackSource.fragments: &[FragmentText]`: lint holds a query's `QueryModuleCatalog` (`RyoQlQuery::modules()`, opaque) and has no way to its fragment texts.", "probe E0560", "`pub struct ryo_programs::PackSource<'a> { pub modules: &'a ryo_ryoql::QueryModuleCatalog, pub rules: &'a [RuleSource<'a>] }`: the load parses it with `Parse::modules(&QueryModuleCatalog)`.", "applied 29 Nov"),
-    ("D10", "edges/sdk", "Tastemaker cannot make a `RuleId`, a `RyoQlQuery` or a `Glob` through the SDK: their `TryFrom` inputs (`WrittenText`, `QueryText`, `GlobSchema`) are not re-exported, and a pinned user depends on the SDK alone.", "probe E0425 (x3)", "`pub use ryo::linter::WrittenText = ryo_plan::WrittenText`, `pub use ryo::linter::GlobSchema = ryo_corpus::GlobSchema`, `pub use ryo::query::QueryText = ryo_ryoql::QueryText`.", "applied 29 Nov"),
-    ("D11", "outbound/language", "`link(name, build, W: WalkEngine, P: ProjectEngine)`: a language hands its `ProjectUseCase` value, but no listed impl makes it a `ProjectEngine`.", "probe E0277; dataflow.py (unimplemented, unreached `ProjectUseCase`)", "`impl<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase, I: ryo_measure::instruments::interface::Instruments> ryo_language::ProjectEngine for ryo_language::LinkedProject<P, I>` in FACTORIES, made by `LinkedProject::new(P, I)` (the language's project use case and the kit; profiling-beads/12-language.md); the probe links through `LinkedProject::new`. [RECHECK-SHARED 29 Nov: restated; was the blanket `impl<P: ProjectUseCase> ProjectEngine for P` (the tip's project/service.rs:118), now under NO LONGER PUBLIC]", "applied 29 Nov"),
-    ("D12", "outbound/language", "`ProjectToRead` is opaque: project's population cannot call `LanguagePort::project` or `project_entries` (path b's cross-file phase). `Repository` is listed as a struct but is the tip's two-case enum; `ManifestFile` has no fields.", "dataflow.py (no producer)", "the tip's fields (core outbound/language/types.rs:114) in the language's words: `{ root: &'a RootPath, repository: Repository, search_scope: &'a ProjectSearchScope, given_inventory: &'a GivenProjectInventory, observed_entries: &'a ObservedEntries, manifests: &'a [ManifestFile], files: &'a [FilePath], notes: &'a [Bytes], wanted: &'a [ryo_relations::Relation] }` (`files` was corpus' `CorpusInput`, which language may not import; `notes` one `Bytes` per file, empty when none, as `CrossFileSink::notes`); `pub enum ryo_language::Repository { Disk, Given }`; `ManifestFile { pub path: FilePath, pub text: ManifestText }`; `ObservedEntries(pub std::sync::Arc<[EntryObservation]>)`. Needs the language sheet owner.", "Accepted 29 Nov (owner: sure.): applied (DECISIONS.md outbound/language 10)"),
-    ("D13", "outbound/language, domain/relations, languages, inbound/lint", "Interfaces with no named implementation. Each is implemented privately; the listings do not say where, so the DAG cannot reach them.", "dataflow.py (unimplemented, 15)", "`# IMPLEMENTS` comment lines (execute's form): language: `ryo_language::FactSource`, `ryo_language::NumberedReader`, `ryo_language::FileVisit` (the numbered walk, tip walk/numbered.rs:113, :145; fillers/types.rs:329), `ryo_relations::Rows` (the fill's columns writer, fillers/types.rs:282); relations: `ryo_relations::RowWriter` (blanket over every writer of all the catalog's rows, relations/types.rs:266), `ryo_relations::Term` (each terms set), `ryo_relations::RelationsItem` (each `<Relation>` item); languages: `ryo_language::IdentifierTest`, `ryo_language::FillItem`, `ryo_language::KeyedFillItem`, `ryo_language::ManifestItem`, `ryo_language::declared::Manifest` (through `fills!`, `reads!`), `ryo_language::ExpectedRow` (fixtures); lint: `ryo_language::FileProject` (lint's repository view over its corpus value: lint builds both `ScanFile.observe` and `ProjectInputs.observe`; corpus sheet 5b hands the bridge to execute, which never holds the corpus value).", "applied 29 Nov"),
-    ("D14", "languages, application/execute, edges/cli, domain/relations", "Use cases reached by no edge: their callers call them privately and say so nowhere.", "dataflow.py (unreached, 28)", "`# CALLS` comment lines: languages: the language author library (`Builders` .. `Trees`) and `ryo_tree::TreeWrite`; execute: `ryo_relations::Terms` (per cell, as a held unit service) and `ryo_tree::Locate` (places found while the tree is lent), to confirm; cli: `ryo_relations::Cells` (`Cells::location`). `ryo_relations::Description` has had no caller since describe was dropped (29 Nov): an owner call (contracts are not dead code: flagged, not removed).", "Accepted 29 Nov (owner: sure.): applied (DECISIONS.md domain/relations 7; `# CALLS` lines); `Description`'s callers found by the rerun (D17)"),
-    ("D15", "application/execute, inbound/lint", "Host text cells: `ScanScratch::parts().symbols` is `&Dictionary`, so lint cannot intern a host row's text into the worker's layer when it makes the request's host tables in `scratch.store()` (the probe makes number cells only).", "probe (written around it)", "Either `ScratchParts.symbols: &mut Dictionary`, or lint interns every host word before the load so it is in `Programs::symbols()`. Needs the execute and lint owners.", "Accepted 29 Nov (owner: sure.): applied (DECISIONS.md application/execute 13)"),
-    ("D16", "outbound/language", "The language author library takes values no listed call makes: `Elements` (`ElementReads`, `Decoded`, `Shapes::prepare_shapes`, `Builders::table_builder`), `RetainedKeyIndex` (`Keys`), `ShapeIndex` (`Shapes`), `Lossless` (`Trees::lossless_*`, `fill_to`).", "dataflow.py (no producer, 28)", "build 139's producers: `impl Default for Elements` (domain/elements/types.rs:138; rust walk/contract.rs:82 calls it), `impl<Class, Word> Default for RetainedKeyIndex<Class, Word>` (keys/types.rs:160), `impl Default for ShapeIndex` (shapes/types.rs:20), `Trees::lossless(&mut TableBuilder, Offset) -> Lossless` (the public `trees::lossless`, trees/service.rs:15, was under NO LONGER PUBLIC).", "applied 29 Nov"),
-    ("D17", "domain/relations, application/screen, application/project", "`Description` reached by no edge: D14 flagged it as without a caller since describe was dropped, but build 139's executor calls it.", "dataflow.py (unreached)", "`# DATAFLOW` CALLS lines: screen (`class_of`, executor check_session/pairs.rs:87, moved to `prepare_screens`), project (`needs_notes`, check_session/project.rs:62, moved to `project_population`); relations' tag and decision 7 say it has callers.", "applied 29 Nov"),
-    ("D18", "domain/operators, application/execute, application/project, domain/programs, inbound/lint", "`Profile` (M46's ledger, made an interface by TM 29 Nov) reached by no edge: its callers call it privately and say so nowhere.", "dataflow.py (unreached)", "`# DATAFLOW` CALLS lines with build 139's call sites: execute `scope` (check_session.rs:1561), project `enter`/`leave`/`flush` (project.rs:423-569, replay/batch.rs:676-810, closed_workers.rs:308), programs `query` (replay/batch.rs:236), lint `flush` (sdk lint/session/entry.rs:407).", "applied 29 Nov"),
-    ("D19", "outbound/corpus, inbound/lint, edges/sdk, edges/cli", "The open Tastemaker finding: `plugin-schemas` flags corpus' `src/outbound/path_globs/schemas.rs`, which stands at no port of corpus since SURFACE 28 Nov moved `PathGlobsPort` to lint. The schema alone cannot move: `Glob`'s field is private, and `Glob` sits with the calls that compile it, which corpus cannot keep without naming lint (a cycle).", "Tastemaker (stubs-specs.tsv row 58)", "the path globs move whole to lint: `Glob`, `GlobSchema`, `GlobRefusal`, `PathGlobs`, `ListedNumber`, `PathGlobsError`, the `TryFrom` in lint's `src/outbound/path_globs/schemas.rs`, the globset adapter behind `ryo_lint::outbound::path_globs::factory::globset() -> impl PathGlobsPort` (build 139's `PathFilter`, unchanged; perf row 55 now lint's); corpus' `PathGlobsUseCase` folds into the port; 15 moves and 11 tests rows to lint's work order; the SDK re-exports from lint; `nu-hex-lint` lists `plugins = [\"path_globs\"]`.", "applied 29 Nov"),
-    ("T1", "checks/dataflow.py", "A `CALLS`/`IMPLEMENTS` comment read only its next line, so the languages' five-line CALLS paragraph lost three lines (the author library and `TreeWrite` unreached).", "the rerun (unreached, 16)", "read the next comment line and every indented (`#   `) line after it. A tool defect: the listing says it.", "fixed 29 Nov"),
-    ("T2", "checks/dataflow.py", "A crate's private body (`<lib> (private)`, its CALLS and IMPLEMENTS) was reached only through a listed adapter, so a crate with none (the command line, the nine languages) left its CALLS unreached (`Cells`, the author library).", "the rerun (unreached)", "a crate's factories and entries reach its body: a factory's value and an edge's entry run the crate's private code. A tool defect: the CALLS lines were on the listings.", "fixed 29 Nov"),
-    ("T3", "checks/dataflow.py", "The hot-data check failed `PlanInputs::{facts, frontier, hosted, observation}` for answering `S::Table` with no store beside it: D2's accepted design (owner: sure.), where the store is `Run::run`'s sibling parameter (`&mut FileBuffers<S>`), which a per-signature check cannot see from the trait's method.", "the rerun (hot data, 4)", "a named point: per-worker inputs whose handle belongs to the store `run` holds in the same call. A tool defect: D2 is accepted and the probe proves it type-checks without an alias.", "fixed 29 Nov"),
-    ("T4", "checks/dataflow_paths.py", "The probe was still written to the pre-D2 `PlanInputs` (`type Input<'a>`, readers lent beside `&mut FileBuffers`): 6 errors (E0107, E0220, E0437).", "probe", "the probe's execute body implements `PlanInputs<Store>` with handles (`FileInputs`) and lends the screen a reader before `run` takes the buffers; the compositions name lint's `globset()` (D19). A tool update to accepted listings, not a contract defect.", "fixed 29 Nov"),
+    ("D1", "application/execute, application/project", "A table handle leaves its store. `CrossFileUseCase::cross_file` answers `CrossFileAnswers<S>` whose `RuleAnswer::Rows { table: S::Table }` belongs to a cross-file job's store, and takes `CrossFileRequest.hosted: &[S::Table]` made in a scan job's store; lint holds no store to read either, and both stores are gone when the jobs end. The project sheet already says these hold packed tables.", "dataflow.py (hot data); probe E0599, E0271", "execute: `pub enum ryo_execute::RuleAnswer<T>` with `Rows { table: T, partial }`, `RuleOutcome<S>.answer: ryo_execute::RuleAnswer<S::Table>`; project: `CrossFileAnswer<S>.answer: ryo_execute::RuleAnswer<S::Packed>`, `CrossFileRequest.hosted: &'r [S::Packed]` (lint packs the host tables in the job that made them, as `receive` packs carried tables). Recheck after the audit: it changes this hand-over.", "applied (re-checked: the answer half settled by mechanisms.md M1; `hosted: &[S::Packed]` applied)"),
+    ("D2", "domain/operators, application/execute", "`Run::run(&self, &PreparedProgram, PlanNodeId, &mut FileBuffers<S>, &mut impl PlanInputs, &mut impl Resources)`: the file's facts are filled into the worker's store, which `FileBuffers` owns (`FileBuffers::store(&mut self)`), so execute cannot lend `PlanInputs::Input<'a>` readers of that store while it hands `&mut FileBuffers` to `run` (the same holds for the screen's `ScreenFile::facts` before `run`, which is fine, and for the operators' own writes during `run`, which is not).", "probe E0499", "Recommended: `PlanInputs` answers table handles, not readers (`FactRows<S::Table>`, `HeldRows<S::Table>`, `PlanInputs<S>`), and `run` makes each reader itself from the buffers' store between its writes (`Tables::read`, `Copy`, per step); one store, no alias, the per-cell read still static. Alternatives: (b) `FileBuffers` holds the fact tables and `PlanInputs` names them; (c) the run takes the store split from its buffers. Needs the operators and execute owners.", "Accepted (owner: sure.): applied (DECISIONS.md domain/operators 8)"),
+    ("D3", "domain/plan", "`RuleId` has no `Clone` and no order: lint copies the id into every `Finding`, and `LintRequest.rules: BTreeMap<RuleId, Rule>` needs `Ord` to be built.", "probe E0308 (clone of a reference), E0277", "`impl core::clone::Clone for ryo_plan::RuleId`, `impl core::cmp::PartialEq ..`, `Eq`, `PartialOrd`, `Ord` (the tip derives them).", "applied"),
+    ("D4", "outbound/cache", "`KeptKey`'s derives are stated only in a tag; `KeptScope.files: BTreeMap<KeptKey, KeptRecord>` cannot be filled or searched.", "probe E0277 (x3)", "impl lines for `Clone`, `PartialEq`, `Eq`, `PartialOrd`, `Ord` on `ryo_cache::KeptKey` (stub-compile class 8: stated only in a tag).", "applied"),
+    ("D5", "domain/relations", "`Relation` is neither `Copy` nor `Clone`: nothing can take one out of `WalkEngine::projections() -> &'static [Relation]` or `Screens::asked_first()` to build a `RelationOffer`, a `FilledRead` or a fill call.", "probe E0507 (x2)", "`impl core::clone::Clone for ryo_relations::Relation`, `impl core::marker::Copy for ryo_relations::Relation`.", "applied"),
+    ("D6", "outbound/language", "`FilePath` is opaque with no constructor and no reader: lint cannot make the `SourcePath` of a listed file, and Tastemaker cannot list a file (`CorpusListing::Listed(Vec<FilePath>)`).", "probe E0609, E0423", "`pub struct ryo_language::FilePath(pub Box<str>)` (the tip's, domain/files/types.rs:5).", "applied"),
+    ("D7", "outbound/language", "`Symbols` has no constructor: execute must hand `&mut Symbols` to `NumberedReader::visit` (and project to `LanguagePort::project`).", "probe E0277", "`impl core::default::Default for ryo_language::Symbols` (the tip derives it; executor check_session.rs:938 calls `Symbols::default()`).", "applied"),
+    ("D8", "outbound/language", "`GivenProjectInventory` has no constructor; the edges' `given_corpus` composes `memory(given, GivenProjectInventory::default())` (cli sheet 5).", "dataflow.py (no producer); probe E0277", "`impl core::default::Default for ryo_language::GivenProjectInventory` (the tip derives it).", "applied"),
+    ("D9", "domain/programs", "`PackSource.fragments: &[FragmentText]`: lint holds a query's `QueryModuleCatalog` (`RyoQlQuery::modules()`, opaque) and has no way to its fragment texts.", "probe E0560", "`pub struct ryo_programs::PackSource<'a> { pub modules: &'a ryo_ryoql::QueryModuleCatalog, pub rules: &'a [RuleSource<'a>] }`: the load parses it with `Parse::modules(&QueryModuleCatalog)`.", "applied"),
+    ("D10", "edges/sdk", "Tastemaker cannot make a `RuleId`, a `RyoQlQuery` or a `Glob` through the SDK: their `TryFrom` inputs (`WrittenText`, `QueryText`, `GlobSchema`) are not re-exported, and a pinned user depends on the SDK alone.", "probe E0425 (x3)", "`pub use ryo::linter::WrittenText = ryo_plan::WrittenText`, `pub use ryo::linter::GlobSchema = ryo_corpus::GlobSchema`, `pub use ryo::query::QueryText = ryo_ryoql::QueryText`.", "applied"),
+    ("D11", "outbound/language", "`link(name, build, W: WalkEngine, P: ProjectEngine)`: a language hands its `ProjectUseCase` value, but no listed impl makes it a `ProjectEngine`.", "probe E0277; dataflow.py (unimplemented, unreached `ProjectUseCase`)", "`impl<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase, I: ryo_measure::instruments::interface::Instruments> ryo_language::ProjectEngine for ryo_language::LinkedProject<P, I>` in FACTORIES, made by `LinkedProject::new(P, I)` (the language's project use case and the kit; profiling-beads/12-language.md); the probe links through `LinkedProject::new`. [restated; was the blanket `impl<P: ProjectUseCase> ProjectEngine for P` (the tip's project/service.rs:118), now under NO LONGER PUBLIC]", "applied"),
+    ("D12", "outbound/language", "`ProjectToRead` is opaque: project's population cannot call `LanguagePort::project` or `project_entries` (path b's cross-file phase). `Repository` is listed as a struct but is the tip's two-case enum; `ManifestFile` has no fields.", "dataflow.py (no producer)", "the tip's fields (core outbound/language/types.rs:114) in the language's words: `{ root: &'a RootPath, repository: Repository, search_scope: &'a ProjectSearchScope, given_inventory: &'a GivenProjectInventory, observed_entries: &'a ObservedEntries, manifests: &'a [ManifestFile], files: &'a [FilePath], notes: &'a [Bytes], wanted: &'a [ryo_relations::Relation] }` (`files` was corpus' `CorpusInput`, which language may not import; `notes` one `Bytes` per file, empty when none, as `CrossFileSink::notes`); `pub enum ryo_language::Repository { Disk, Given }`; `ManifestFile { pub path: FilePath, pub text: ManifestText }`; `ObservedEntries(pub std::sync::Arc<[EntryObservation]>)`. Needs the language sheet owner.", "Accepted (owner: sure.): applied (DECISIONS.md outbound/language 10)"),
+    ("D13", "outbound/language, domain/relations, languages, inbound/lint", "Interfaces with no named implementation. Each is implemented privately; the listings do not say where, so the DAG cannot reach them.", "dataflow.py (unimplemented, 15)", "`# IMPLEMENTS` comment lines (execute's form): language: `ryo_language::FactSource`, `ryo_language::NumberedReader`, `ryo_language::FileVisit` (the numbered walk, tip walk/numbered.rs:113, :145; fillers/types.rs:329), `ryo_relations::Rows` (the fill's columns writer, fillers/types.rs:282); relations: `ryo_relations::RowWriter` (blanket over every writer of all the catalog's rows, relations/types.rs:266), `ryo_relations::Term` (each terms set), `ryo_relations::RelationsItem` (each `<Relation>` item); languages: `ryo_language::IdentifierTest`, `ryo_language::FillItem`, `ryo_language::KeyedFillItem`, `ryo_language::ManifestItem`, `ryo_language::declared::Manifest` (through `fills!`, `reads!`), `ryo_language::ExpectedRow` (fixtures); lint: `ryo_language::FileProject` (lint's repository view over its corpus value: lint builds both `ScanFile.observe` and `ProjectInputs.observe`; corpus sheet 5b hands the bridge to execute, which never holds the corpus value).", "applied"),
+    ("D14", "languages, application/execute, edges/cli, domain/relations", "Use cases reached by no edge: their callers call them privately and say so nowhere.", "dataflow.py (unreached, 28)", "`# CALLS` comment lines: languages: the language author library (`Builders` .. `Trees`) and `ryo_tree::TreeWrite`; execute: `ryo_relations::Terms` (per cell, as a held unit service) and `ryo_tree::Locate` (places found while the tree is lent), to confirm; cli: `ryo_relations::Cells` (`Cells::location`). `ryo_relations::Description` has had no caller since describe was dropped: an owner call (contracts are not dead code: flagged, not removed).", "Accepted (owner: sure.): applied (DECISIONS.md domain/relations 7; `# CALLS` lines); `Description`'s callers found by the rerun (D17)"),
+    ("D15", "application/execute, inbound/lint", "Host text cells: `ScanScratch::parts().symbols` is `&Dictionary`, so lint cannot intern a host row's text into the worker's layer when it makes the request's host tables in `scratch.store()` (the probe makes number cells only).", "probe (written around it)", "Either `ScratchParts.symbols: &mut Dictionary`, or lint interns every host word before the load so it is in `Programs::symbols()`. Needs the execute and lint owners.", "Accepted (owner: sure.): applied (DECISIONS.md application/execute 13)"),
+    ("D16", "outbound/language", "The language author library takes values no listed call makes: `Elements` (`ElementReads`, `Decoded`, `Shapes::prepare_shapes`, `Builders::table_builder`), `RetainedKeyIndex` (`Keys`), `ShapeIndex` (`Shapes`), `Lossless` (`Trees::lossless_*`, `fill_to`).", "dataflow.py (no producer, 28)", "build 139's producers: `impl Default for Elements` (domain/elements/types.rs:138; rust walk/contract.rs:82 calls it), `impl<Class, Word> Default for RetainedKeyIndex<Class, Word>` (keys/types.rs:160), `impl Default for ShapeIndex` (shapes/types.rs:20), `Trees::lossless(&mut TableBuilder, Offset) -> Lossless` (the public `trees::lossless`, trees/service.rs:15, was under NO LONGER PUBLIC).", "applied"),
+    ("D17", "domain/relations, application/screen, application/project", "`Description` reached by no edge: D14 flagged it as without a caller since describe was dropped, but build 139's executor calls it.", "dataflow.py (unreached)", "`# DATAFLOW` CALLS lines: screen (`class_of`, executor check_session/pairs.rs:87, moved to `prepare_screens`), project (`needs_notes`, check_session/project.rs:62, moved to `project_population`); relations' tag and decision 7 say it has callers.", "applied"),
+    ("D18", "domain/operators, application/execute, application/project, domain/programs, inbound/lint", "`Profile` reached by no edge: its callers call it privately and say so nowhere.", "dataflow.py (unreached)", "`# DATAFLOW` CALLS lines with build 139's call sites: execute `scope` (check_session.rs:1561), project `enter`/`leave`/`flush` (project.rs:423-569, replay/batch.rs:676-810, closed_workers.rs:308), programs `query` (replay/batch.rs:236), lint `flush` (sdk lint/session/entry.rs:407).", "applied"),
+    ("D19", "outbound/corpus, inbound/lint, edges/sdk, edges/cli", "The open Tastemaker finding: `plugin-schemas` flags corpus' `src/outbound/path_globs/schemas.rs`, which stands at no port of corpus since moved `PathGlobsPort` to lint. The schema alone cannot move: `Glob`'s field is private, and `Glob` sits with the calls that compile it, which corpus cannot keep without naming lint (a cycle).", "Tastemaker (stubs-specs.tsv row 58)", "the path globs move whole to lint: `Glob`, `GlobSchema`, `GlobRefusal`, `PathGlobs`, `ListedNumber`, `PathGlobsError`, the `TryFrom` in lint's `src/outbound/path_globs/schemas.rs`, the globset adapter behind `ryo_lint::outbound::path_globs::factory::globset() -> impl PathGlobsPort` (build 139's `PathFilter`, unchanged; perf row 55 now lint's); corpus' `PathGlobsUseCase` folds into the port; 15 moves and 11 tests rows to lint's work order; the SDK re-exports from lint; `nu-hex-lint` lists `plugins = [\"path_globs\"]`.", "applied"),
+    ("T1", "checks/dataflow.py", "A `CALLS`/`IMPLEMENTS` comment read only its next line, so the languages' five-line CALLS paragraph lost three lines (the author library and `TreeWrite` unreached).", "the rerun (unreached, 16)", "read the next comment line and every indented (`#   `) line after it. A tool defect: the listing says it.", "fixed"),
+    ("T2", "checks/dataflow.py", "A crate's private body (`<lib> (private)`, its CALLS and IMPLEMENTS) was reached only through a listed adapter, so a crate with none (the command line, the nine languages) left its CALLS unreached (`Cells`, the author library).", "the rerun (unreached)", "a crate's factories and entries reach its body: a factory's value and an edge's entry run the crate's private code. A tool defect: the CALLS lines were on the listings.", "fixed"),
+    ("T3", "checks/dataflow.py", "The hot-data check failed `PlanInputs::{facts, frontier, hosted, observation}` for answering `S::Table` with no store beside it: D2's accepted design (owner: sure.), where the store is `Run::run`'s sibling parameter (`&mut FileBuffers<S>`), which a per-signature check cannot see from the trait's method.", "the rerun (hot data, 4)", "a named point: per-worker inputs whose handle belongs to the store `run` holds in the same call. A tool defect: D2 is accepted and the probe proves it type-checks without an alias.", "fixed"),
+    ("T4", "checks/dataflow_paths.py", "The probe was still written to the pre-D2 `PlanInputs` (`type Input<'a>`, readers lent beside `&mut FileBuffers`): 6 errors (E0107, E0220, E0437).", "probe", "the probe's execute body implements `PlanInputs<Store>` with handles (`FileInputs`) and lends the screen a reader before `run` takes the buffers; the compositions name lint's `globset()` (D19). A tool update to accepted listings, not a contract defect.", "fixed"),
 ]
 
 # ------------------------------------------------------------------ the probe crate's source

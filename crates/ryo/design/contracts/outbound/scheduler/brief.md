@@ -46,8 +46,8 @@ re-measured in the same quiet window, medians of three passes, NF from the build
 
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
-| S1 | compiles | 0 errors, 0 warnings | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-scheduler --all-targets --all-features --offline` | Builder |
-| S2 | interface | `listing-diff.py ryo_scheduler` prints nothing (43 public lines) | `cargo public-api ... --features fixtures -sss` then `listing-diff.py` (section 5) | Builder |
+| S1 | compiles (`cargo check --all-targets --all-features` with `-D warnings`) | 0 errors, 0 warnings | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-scheduler --all-targets --all-features --offline` | Builder |
+| S2 | interface (`cargo public-api -sss` with `--features fixtures`) | `listing-diff.py ryo_scheduler` prints nothing (43 public lines) | `cargo public-api ... --features fixtures -sss` then `listing-diff.py` (section 5) | Builder |
 | S3 | tests | the 35 tests.tsv rows whose destination is in this crate pass by name, none ignored; the listing, Tastemaker and ryo_profile rows pass by their own lines | `cargo test -p idiomatic-sh-ryo-scheduler --features fixtures` | Builder (stub-free), Integrator |
 | S4 | checklist | every applicable line A1 to N59 PASS | section 4 | Builder, Integrator |
 | S5 | same findings | 12 workloads of short-check.sh identical to build 139 | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh <rev> --images $OUTDIR` | Integrator, gate |
@@ -80,11 +80,11 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
 
    | Section | Content |
    |---|---|
-   | `[package]` / `[lib]` | `name = "idiomatic-sh-ryo-scheduler"` / `name = "ryo_scheduler"` |
+   | `[package]`, `[lib]` | `[package] name = "idiomatic-sh-ryo-scheduler"`, `[lib] name = "ryo_scheduler"` |
    | `[dependencies]` | idiomatic-sh-ryo-measure; `rayon =1.12.0`; `thiserror =2.0.20`; `dhat =0.3.3` (`optional = true`). No cpu-time. |
    | `[dev-dependencies]` | `divan =0.1.21`, dhat, idiomatic-sh-ryo-measure with `features = ["fixtures"]` (RecordingInstruments, CountingAllocator; leave the feature off against the stubs, which have none; bead .26 adds it), idiomatic-sh-ryo-scheduler with `features = ["fixtures"]` |
    | `[features]` | `fixtures = ["dep:dhat"]` (test-only: the fakes) |
-   | `[[bench]]` | `name = "performance"`, `harness = false` |
+   | `[[bench]]` | `[[bench]] name = "performance"`, `harness = false` |
 
    The `src` tree:
 
@@ -246,7 +246,7 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
    | spread: `spread_hands_run_the_active_worker_count`, `spread_answers_the_ports_refusal` (`FailingSchedulerFake`), `spread_allocates_once_per_set` (dhat, 10 and 1,000 jobs) | the active count; no panic; O(1) allocations per set | new |
    | workers_to_start: `succeeds` (3 rows) | sizing | carried |
    | points: `scheduler_enters_every_point` (tests/points.rs, `RecordingInstruments::new()`) | every point entered and left (N42) | new |
-   | bench: scheduler workload (divan: `run` over rayon, rayon_over, sequential with 64 jobs; `spread`; `workers_to_start`; `on_owner`) | builds and runs again; no `thread_cpu` bench (the crate reads no clock) | restated |
+   | bench: `scheduler workload (divan: run over rayon, rayon_over, sequential with 64 jobs; spread; workers_to_start; on_owner)` | builds and runs again; no `thread_cpu` bench (the crate reads no clock) | restated |
    | elsewhere: `listing: the port takes no settings` (checks, every gate); `tastemaker: one-place-spreads-jobs`; `spread_counts_only_the_cpu_of_jobs_off_the_calling_thread` (ryo_profile) | promises 5, 6; `worker_cpu` | new |
 
 6. PROFILE
@@ -295,6 +295,16 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
    Mechanisms not to change (mechanisms.md): M19 (`on_owner` on the pool's owner thread, as build 139 has it), M33
    (`spread`, `workers_to_start`, boxed closures: build 139's `jobs::run`, one definition), M37 (cross-file work spread
    only for a large cohort: project's rule, unchanged).
+
+   How each success criterion is measured (all Integrator):
+
+   | Criterion | Command (section 5) | Workload |
+   |---|---|---|
+   | G1 | `PRICE_BY_CRATE=1 MECH_PROJECT=<p> ... price-root-split.py scheduler-gate` (traces from price-line-run.py with `PRICE_COMPARE_TAG=scheduler-gate`) | fastapi dagster hono ripgrep root |
+   | G3 | `price-malloc-calls.py scheduler-gate <p>` | fastapi dagster hono ripgrep root |
+   | G4 | `nm --defined-only` over the four images | tm vec vec_ts vec_rust |
+   | ten-worker wall and heap | the gate's gate-window.py and gate-compare.py (gate-outcome.md:71-78) | the eight benches |
+   | growth | `cargo bench ... --sample-count 3` | the crate's bench at N and 4N |
 
    | Benchmark | Proves | Command | Who |
    |---|---|---|---|

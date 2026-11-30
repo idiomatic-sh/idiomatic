@@ -27,7 +27,13 @@ prints its `lines()`. The `ryo` binary has no `--timings` and prints no timings:
 (flags-audit.md F10). The command line also rewrites the workspace-level files of `crates/ryo` that moves.tsv names.
 
 Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts;
-$EVIDENCE = /workspaces/ryo-poc-evidence/next.
+$EVIDENCE = /workspaces/ryo-poc-evidence/next. The scripts the commands below run:
+
+| Script | Full path |
+|---|---|
+| `C/checks/listing-diff.py` | /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py |
+| `C/checks/profiling.py` | /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py |
+| `$EVIDENCE/build/one-engine/scripts/price-root-split.py` | /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py |
 
 | File | What it gives you |
 |---|---|

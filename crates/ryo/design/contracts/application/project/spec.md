@@ -57,7 +57,8 @@ caller without the other, and inbound/lint needs one seam for the whole phase.
 |---|---|---|---|
 | table, tree, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus, measure | rustc-hash =2.1.3 | inbound/lint (`project_population` per project, `receive` per file, `cross_file` per call); the edges compose it (edges/sdk, edges/cli) | file |
 
-`execute` is in the same layer; the import is allowed because there is no loop (decision 7). `plan` is imported only
+inbound/lint hands `Handover::file()` to execute's `scan` as its `CrossFileSink`, calls `receive` after each `scan`, and
+calls `cross_file(run, handovers)` once per call with no store and no opener. `execute` is in the same layer; the import is allowed because there is no loop (decision 7). `plan` is imported only
 where `Programs` hands plan types; `corpus` only for `FileVersion`; `tree` only for `Locate`.
 
 ## 5. Contract
@@ -311,7 +312,7 @@ Feature: the cross-file phase of a lint call
 | `cross_file.repeats.prior` | an equal rule over equal inputs answered once (counts 1 on a hit, 0 on a miss) | no |
 | `cross_file.evaluate.program`, `.bind_hosted`, `.setup`, `.frame`, `.publish` | one cross-file program evaluated | out where rows are made |
 | `cross_file.evaluate.memo_hit`, `cross_file.evaluate.memo_miss` | per plan node, each answer its own point | no |
-| `cross_file.locate`, `cross_file.locate.next_file` | a report's rows located; per carried file located | in: rows located |
+| `cross_file.locate`, `cross_file.locate.next_file` | a report's rows located; per carried file located (`Locate::next_file`, tree's locked spec profiling-beads/2-tree.md) | in: rows located |
 | `cross_file.spread`, `cross_file.spread.job` | `SpreadService`, per call and per job | out: answer rows |
 | `cross_file.share` | `Dictionary::share` once per cross-file phase | no |
 

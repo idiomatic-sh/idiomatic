@@ -17,7 +17,8 @@
 # each crossed once per query. Files: sheet section 5t.
 #
 # Sections: USE CASES is the contract the crate offers; PORTS the contract it needs, declared here because this crate uses
-# it; FACTORIES is the wiring an edge calls, not a contract. Everything else is private, listed under NO LONGER PUBLIC.
+# it; FACTORIES is the wiring an edge calls, not a contract. Everything else is private, listed under NO LONGER PUBLIC
+# (a private item still in the crate carries `-- SURFACE private:` and its reason).
 
 # USE CASES
 pub trait ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase: Send + Sync

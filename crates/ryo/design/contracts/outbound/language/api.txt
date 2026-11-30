@@ -1,33 +1,34 @@
 # idiomatic-sh-ryo-language  library ryo_language
 #
-# The drafted public interface of outbound/language, one public item per line, sorted within each group.
-# Each line ends with two spaces and one tag: , , , <what> or .
-# Quotes with @<rev>:<path>:<line> are in the sheet, sections 2 to 5; this listing carries only the tag.
-# Types named from other sheets (never redefined here): ryo_table::{CellWord, Count, Half, NameText, TableFill}
-# (measured at the gate with the table listing); ryo_symbols::{Dictionary, TextId} (the run's layer, symbols decisions 1  every `&mut ryo_symbols::Dictionary` a language is handed is the file's own words, as build 139's `FileWords` (reader_run/packet.rs:28-30), cleared per file; the store translates a lent Symbol column into the run's numbers once per column through the word cache (perf row 39), not the language interning into the run's layer  F1 (mechanisms.md M13): the file's own words are `NumberedFile.fact_words`, the reader's per-file `Dictionary` over its language's base of fixed names (build 139's `FileWords`: numbered.rs:61-63, :83-84, :128), cleared per file by the reader and lent to the caller, which hands it to `fill`, `named` and `render` (check_session.rs:1223); `WalkEngine::fixed_ids` and `FixedIds`, which held only under symbols decision 3 (A), go
-# and 3, Made: one dictionary, a language interns into the worker's layer); ryo_relations::{Relation, Column,
-# RelationsItem, Rows, RowWriter, FileId, AbsenceCause, Missing, OptionalCapability, UnknownName, Symbol,
-# KindVocabularies, LanguageName}; ryo_operators::{Demand, RenderRequests, RenderOutcomes} (they stay operators': review
-# section B, sheet decision 4); ryo_tree::{FileTree, FileTreeWriter, KindSet, TreeRead, TreeWrite} and the tree's words (domain/tree; Made:
-# sheet decision 2; no store import, sheet decision 7); every tree call the nine make is on `TreeRead`/`TreeWrite` or inherent on
-# `FileTree`/`FileTreeWriter` (language review L5, languages A1); `FileTree` is Send + Sync (tree listing).
-# The per-file names, settled by review B2: `Symbols` and `ByteSlice` here, `Symbol` and `NO_SYMBOL` in relations,
-# `NameText` the table's, `TextHash` in relations beside the cross-file name.
+# The public interface of outbound/language, one public item per line, sorted within each group.
+# Quotes with @<rev>:<path>:<line> are in the sheet, sections 2 to 5.
+# Types named from other sheets (never redefined here): ryo_table::{CellWord, Count, Half, NameText, TableFill};
+# ryo_symbols::{Dictionary, TextId}: every `&mut ryo_symbols::Dictionary` a language is handed is the file's own words
+# (`NumberedFile.fact_words`, build 139's `FileWords`, numbered.rs:61-63), cleared per file by the reader and lent to the
+# caller, which hands it to `fill`, `named` and `render`; the store translates a lent Symbol column into the run's
+# numbers once per column through the word cache (perf row 39; mechanisms.md M13). A fixed name is its place + 1 in the
+# file's own words (`Connection::fixed`). ryo_relations::{Relation, Column, RelationsItem, Rows, RowWriter, FileId,
+# AbsenceCause, Missing, OptionalCapability, UnknownName, Symbol, KindVocabularies, LanguageName};
+# ryo_operators::{Demand, RenderRequests, RenderOutcomes} (they stay operators', sheet decision 4);
+# ryo_tree::{FileTree, FileTreeWriter, KindSet, TreeRead, TreeWrite} and the tree's words (sheet decision 2; no store
+# import, sheet decision 7); every tree call the nine languages make is on `TreeRead`/`TreeWrite` or inherent on
+# `FileTree`/`FileTreeWriter`; `FileTree` is Send + Sync (tree listing).
+# The per-file names: `Symbols` and `ByteSlice` here, `Symbol` and `NO_SYMBOL` in relations, `NameText` the table's,
+# `TextHash` in relations beside the cross-file name.
 # No layout word in any signature: NodeTable, NodeTableBuilder, FilledColumns, FactColumn are absent on purpose.
-# `LanguagePort::{relations, supports}` and their answers (RelationList, Answers, RelationAnswer, Absence) go: describe's two relation use cases were their only callers (8 lines, under NO LONGER PUBLIC).
-# STATUS: drafted, revised after review.md (28 Nov). Not agreed by the owner.
-# Adversarial review (28 Nov, adversarial-review.md): lines changed by it say "ADV" in their tag. The fill hands each
-# column over by value (the table listing's `TableFill::column(Vec<CellWord>)`) and needs a pooled column from the sink
-# (Needs other sheets); the demand reaches every fill body; the language no longer owns a dictionary (`NumberedFile`
-# lends none), and its fixed names are a table of run ids (`FixedIds`) [stale since M13: a fixed name is its place + 1 in the file's own words (`Connection::fixed`), `FixedIds` and `fixed_ids` gone]; `syntax_error_rows`, `fixed`, `Noted` and the
+# `LanguagePort::{relations, supports}` and their answers are gone with the dropped describe crate (under NO LONGER PUBLIC).
+# The fill hands each column over by value (`TableFill::column(Vec<CellWord>)`) from a pooled column (`TableFill::take`);
+# the demand reaches every fill body; the language owns no dictionary; `syntax_error_rows`, `fixed`, `Noted` and the
 # names the nine languages write through this crate (section 4b) are listed; a named relation's rows go through a sink.
-# System review (28 Nov): the fill takes pooled columns (`TableFill::take`) and the row-3 rule is a doc line; `FileProject: Sync`; `Clone` for `Languages`/`LanguageConnection`; `Arc<L>`/`&L` forward `LanguagePort`; the store import is one way (lines say "").
-# Owner, no Option: the nine `Option<` of the public lines are named cases (`Coverage`, `SourceWords::Undeclared`,
-# a `&dyn FileProject` always handed, `FileRows::{Complete, Partial}`, `FileProject::search_scope -> &ProjectSearchScope`); lines say "no Option".
-# `WalkUseCase` and `ProjectUseCase` are named by their full paths (import-directions: no `*UseCase` at the root; both are SDK-facing contracts with a fixtures/contract.rs beside them, so several methods stay: use-case-methods), on every line; `LanguagePort` has its adapter in this crate, `linked` (extension-point-ports), and `Languages` is plain data the factory takes; every bool a two-variant enum (`Expansions`, `LanguageNaming`, `ProjectUse`, `FillCompleteness`, `TextCarriage`), `FileRelation` and `SourceWords::Declared` typed, the identifier test a value trait instead of a function pointer (no-callable-domain-fields), `link` takes the engines by value (no-sync-in-public-api); `LanguageConnection`, `NumberedWalk`, `Languages` behaviour values. The root re-export of the symbols use cases waits for the logic-crate pattern (V27 in part, V30). Files: sheet section 5t.
-# every enum this listing named with no variant now lists its variants,
-# taken from the code at 2a207464c (the source path and line are in each first variant's tag); payloads are named
-# (no bare primitive, no `Option`), each departure from the tip said in its tag.
+# `FileProject: Sync`; `Clone` for `Languages`/`LanguageConnection`; the store import is one way.
+# No `Option` in a public line: named cases (`Coverage`, `SourceWords::Undeclared`, a `&dyn FileProject` always handed,
+# `FileRows::{Complete, Partial}`, `FileProject::search_scope -> &ProjectSearchScope`).
+# `WalkUseCase` and `ProjectUseCase` are named by their full paths (SDK-facing contracts with a fixtures/contract.rs
+# beside them); `LanguagePort` has its adapter in this crate, `linked`, and `Languages` is plain data the factory takes;
+# every two-way answer is a two-variant enum (`Expansions`, `LanguageNaming`, `ProjectUse`, `FillCompleteness`,
+# `TextCarriage`); the identifier test is a value trait; `link` takes the engines by value; `LanguageConnection`,
+# `NumberedWalk`, `Languages` are behaviour values. Files: sheet section 5t.
+# Every enum lists its variants, taken from the code at 2a207464c; payloads are named (no bare primitive, no `Option`).
 
 # ---- 1. what a language implements: two traits, generic, never a trait object ----
 # (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
@@ -982,7 +983,7 @@ pub enum ryo_language::Absence::Reads  -- dropped: "crate? delete both."
 pub enum ryo_language::Absence::Because(ryo_relations::AbsenceCause)  -- dropped: "crate? delete both."
 # private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 pub fn ryo_language::file_source<'a, 'f, W: ryo_language::Fillers>(&'a mut W::File<'f>) -> impl ryo_language::FactSource + 'a  -- SURFACE private: a helper: neither a use case, a port nor a factory
-# Before 28 Nov (surface): items that left the public interface earlier.
+# Items that left the public interface earlier.
 # the root names of three author-library calls, now methods of their concepts (section 6)
 pub fn ryo_language::entry_state(..) -> ryo_language::ObservedEntryState  -- now `ProjectContext::state` (section 6)
 pub fn ryo_language::primary_role_from_manifests(..) -> ryo_language::PrimaryFileRole  -- now `Files::primary_role_from_manifests` (section 6)

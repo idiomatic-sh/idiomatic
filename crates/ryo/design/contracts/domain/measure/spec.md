@@ -34,7 +34,7 @@ layer because every crate imports it and it imports nothing, not even an outside
 |---|---|
 | point | a named place in a crate's code where a service calls `enter` and later `leave`: a public method, or a phase, stage, kernel or function inside one. |
 | `PointName` | the stable dotted name of a point, `<crate>.<concept>.<phase>` (for example `lint.lint.load`); never a language or rule name. |
-| `<Crate>Point` | a crate's own enum of its points, in its `types.rs`, mapped into `PointName` with `From`; the only place `PointName(` is written. |
+| `<Crate>Point` | a crate's own enum of its points, in its `types.rs`, mapped by `From<<Crate>Point> for PointName` (for example to `operators.kernel.select`); the only place `PointName(` is written. |
 | adapter | one implementation of `Instruments`. `InstrumentsOff` is the Off; the real tools are `ryo_profile`'s adapters. |
 | Off | an adapter whose methods are empty `#[inline]` functions and whose `Start` is zero-sized, so it vanishes after monomorphisation. |
 | outcome | a counted answer at a point (for example `refused`, `found`, `missing`), passed as `OutcomeName`. |
@@ -249,7 +249,7 @@ own). It is measured by its own bench and out of process by crate like every oth
 | 4 | Where the one counting allocator lives? | Here, in the crate proper (std only, the crate's one `unsafe impl`), for every engine crate's allocation tests and the `*_metered` images' `#[global_allocator]` | Settled | one definition for both; `test-only-features` needs no entry for the images |
 | 5 | A separate family of metered images, the bar images untouched? | Yes: `*_metered` images compose real tools; the bar images stay byte for byte `InstrumentsOff` | Made | the bar is measured with no tool in it |
 | 6 | Drop the dormant step ledger instead of moving it? | Yes: its columns come back as the clock's and the counts' METER rows | Made | its `configure` is called nowhere, so it never runs |
-| 7 | How build 139's printed run counters (the `CHECK_SESSION` phase clocks) survive? | `InstrumentsRunCountersAdapter` in `ryo_profile` reads thread CPU at the owners' points and prints the clock keys with build 139's names; it is Off in the product and every gate image | Accepted | owner: "we noop them when we dont want to measure"; no engine crate reads a clock |
+| 7 | How build 139's printed run counters (the `CHECK_SESSION` phase clocks) survive? | `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter` reads thread CPU at the owners' points and prints the clock keys with build 139's names; it is Off in the product and every gate image | Accepted | owner: "we noop them when we dont want to measure"; no engine crate reads a clock |
 | 8 | Nine tool contracts in one kit, or one trait with one Off? | One trait, `Instruments`, with one Off, `InstrumentsOff` | Accepted | owner: "yes you've amde it too comoplex simplify it" |
 | 9 | Pick the tools by a cargo feature and a runtime list, or by the adapter passed in? | The adapter an edge passes to `new` | Accepted | owner: "the "feature flags" should be different adapters passed in" |
 

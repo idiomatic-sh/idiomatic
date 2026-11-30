@@ -14,7 +14,8 @@ turns one command line (`ryo query run ...` or `ryo query validate ...`) into on
 answer in the format the line chose and exits with the code the outcome sets. It is its own crate because it is an edge:
 the agreed rule puts composition at the edges ("the worker pool, the memory probe, the file walker, the store and the
 cache are built in the SDK and again in the command line, and handed in", Appendix A section 2), and the two edges, this
-one and the SDK, share nothing. It composes; it computes nothing of its own, and no other crate may import it.
+one and the SDK, share nothing. It composes; it computes nothing of its own, and no other crate may import it. Its
+code at build 139 is `crates/ryo/cli`: 3,319 lines of Rust plus 2,272 lines of unit tests.
 
 ## 2. Scope
 
@@ -24,7 +25,7 @@ one and the SDK, share nothing. It composes; it computes nothing of its own, and
 | composing lint's `RowsUseCaseImpl`, validate's `ValidateUseCaseImpl` and scheduler's `WorkersToStartUseCaseImpl` in each command's `composition.rs` | shaping `query run`'s table (inbound/lint's `rows` answers the finished `RunReport`) |
 | the one language list of the nine languages this build links (`languages.rs`, written by `build.rs`) | knowing any language's kinds or relations (outbound/language and the language crates) |
 | printing: the four private renders (terminal, JSON, Markdown, quiet), the pager, the progress line, dry runs | any SDK type in the program (the SDK is a dev-dependency, for the replay suite only) |
-| exit codes and remedies (`Outcome`, `ExitStatus`, `Next`, `Remedy`) | timing a run inside `ryo`: there is no `--timings`; the `ryo-profile` binary prints its adapter's lines |
+| exit codes and remedies (`Outcome`, `ExitStatus`, `Next`, `Remedy`) | timing a run inside `ryo`: there is no `--timings` (its 14 tests are dropped); the `ryo-profile` binary prints its adapter's lines |
 | picking the measuring adapter in each binary's `main` and the global allocator (jemalloc) | building a measuring tool (outbound/profile owns the real tools) |
 | the crate's `performance` bench, its contract tests and the replay suite | the six distribution tests (kept in `crates/ryo/distribution`, decision 7) |
 
@@ -41,7 +42,7 @@ one and the SDK, share nothing. It composes; it computes nothing of its own, and
 | the 45 frozen answers | `src/resources/query/run/command_test/frozen/00.txt` to `44.txt` and `index.txt`: build 139's `query run` output, the byte gate. |
 | replay suite | the 61 integration tests in `tests/replay/` and `tests/fixtures/replay/spans.rs` that lint through the SDK (decision 5). |
 | the kit | the injected measuring adapter `I: ryo_measure::instruments::interface::Instruments`; `InstrumentsOff` in `ryo`. |
-| marker types | the six private `Cli*` types that fill the environment traits of the domain services (PATTERN.md section 7). |
+| marker types | the private `Cli*` types that fill the environment traits of the domain `*Service`s (PATTERN.md section 7). |
 | build 139 | the perf branch tip, commit 2a207464c, the reference the gate compares against. |
 | main | release 0.2.0, commit f4ae3bd802. |
 

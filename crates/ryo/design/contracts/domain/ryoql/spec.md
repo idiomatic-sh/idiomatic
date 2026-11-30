@@ -145,6 +145,8 @@ pub struct QuerySourceId;       // From<QueryView>, Display
 pub struct QueryTrace;          // sites() -> &[QueryTraceSite]
 // The written program, every field listed (api.txt): WrittenProgram, FragmentProgram, LetStep, Expression, Select,
 // Condition, Filter, Call, Argument, ... with QuerySpan { start: ByteOffset, end: ByteOffset } on each.
+// Plan reads its fields directly, e.g. `WrittenProgram.emit_origin`, `FragmentProgram.parameters`, `SignatureColumn.kind`.
+impl Display for RyoQlQuery;
 ```
 
 ## 6. Requirements

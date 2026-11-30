@@ -86,7 +86,7 @@ impl<I: Instruments> ValidateUseCaseImpl<I> {
     pub fn new(ports: ValidatePorts<I>) -> Self;
 }
 // ryo_validate::outbound::{check, judge}::factory
-pub fn ryoql<C: ryo_ryoql::Check + 'static>(check: C) -> impl CheckPort;   // private CheckRyoqlAdapter
+pub fn ryoql<C: ryo_ryoql::Check + 'static>(check: C) -> impl CheckPort;   // private CheckRyoqlAdapter: ryo_ryoql::Check::check, ryo_ryoql::Check::locate passed through
 pub fn plan<L: ryo_plan::Lower + 'static>(lower: L) -> impl JudgePort;     // private JudgePlanAdapter; generic: Lower is not object safe
 ```
 
@@ -109,6 +109,7 @@ pub enum ValidateError {
     UnknownKind { reason: ryo_ryoql::RefusalMessage, origin: ryo_ryoql::Attribution }, // a kind no linked language has
 }
 // impl std::error::Error, Debug, Display for ValidateError
+// impl<I> Debug for ValidateUseCaseImpl<I>: hand-written, no bound (finish_non_exhaustive)
 pub enum ValidatePoint { Validate, Kinds, Check, Judge, Locate }  // Clone, Copy, Debug, PartialEq, Eq; From<ValidatePoint> for PointName
 ```
 
@@ -241,3 +242,4 @@ is crossed once per query, so there is no per-step landing-gate line.
 |---|---|---|
 | The cost of one validate call, and of rebuilding the composition on every SDK call | edges/sdk | not measured; an edge can build one `ValidateUseCaseImpl` and reuse it, the SDK's call |
 | `QueryView(&word.0)` from plan's `KindWord(pub Box<str>)` | this crate | checked on the listings, not in code |
+| What this crate needs from ryoql's listing: `RyoQlQuery::root(&self) -> QueryView<'_>` (the borrow of the root text; `RyoQlQuery` has `TryFrom<QueryText>`, no `as_ref`), `QuerySpan { start, end }` with `ByteOffset`, `Check: Send + Sync`, and `RefusalMessage` as the type of `CheckError::Invalid.message` and `UnknownKind.reason` | domain/ryoql | listed there; validate builds `Uncompilable`'s whole-text span from them |

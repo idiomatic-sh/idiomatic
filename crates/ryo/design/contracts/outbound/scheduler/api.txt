@@ -3,6 +3,7 @@
 # The public interface of outbound/scheduler: running a set of numbered jobs on workers. One public item per line, in
 # the form of the SDK's listing, sorted within each group. Machine tags: `[derives: ..]` (written as `#[derive(..)]`).
 # Quotes with @rev:path:line for the lines carried from main or the perf branch are in sheet.md, section 5.
+# Compared with the built crate by `cargo public-api -sss` through listing-diff.py. No line carries `-- SURFACE private:`.
 # Names no table type. Decisions behind this listing: spec.md section 10 (1 on_owner kept, 2 spread, 3 pool sizing,
 # 4 boxed jobs, 7 the SDK holds `Arc<dyn SchedulerPort>`, no blanket impl).
 #

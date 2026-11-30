@@ -265,7 +265,7 @@ rows V65 and V67 (scheduler's part) FIXED.
 
 - **Factories named for their adapters, never flat** (V65, V67): `ryo_scheduler::outbound::scheduler::factory::rayon(WorkerCount)` builds `SchedulerRayonAdapter`,
   `ryo_scheduler::outbound::scheduler::factory::rayon_over(pool)` builds `SchedulerRayonOverAdapter` (its own adapter directory `adapters/rayon_over/`: a pool the caller
-  owns, which Tastemaker hands in its composition, SDK V69), `ryo_scheduler::outbound::scheduler::factory::sequential()`
+  owns, which Tastemaker hands in its composition now that the SDK's `From<Arc<ThreadPool>>` goes, SDK V69), `ryo_scheduler::outbound::scheduler::factory::sequential()`
   builds `SchedulerSequentialAdapter`. All three pub(crate) adapters; the factories return `impl SchedulerPort`.
 - No `impl SchedulerPort for Arc<P>` (`no-sync-in-public-api`): a holder of `Arc<dyn SchedulerPort>` calls through it by deref.
 - `SchedulerError::Unavailable.reason: SchedulerFailure` (errors too, owner).
@@ -283,7 +283,7 @@ rows V65 and V67 (scheduler's part) FIXED.
 - `src/inbound.rs` (`pub mod use_cases;`), `src/inbound/use_cases.rs` (`pub mod spread; pub mod workers_to_start;`).
 - `src/inbound/use_cases/spread.rs` (`mod` lines), `spread/interface.rs` (`SpreadUseCase`), `spread/types.rs` (`Spread`), `spread/use_case.rs`
   (`SpreadUseCaseImpl`, its `impl SpreadUseCase`; each job entered as `scheduler.job`, no CPU read), `spread/use_case_test.rs`.
-- `tests/points.rs` (`scheduler_enters_every_point`). The run_clock files (`InstrumentsRunCountersAdapter`, `thread_cpu()`) are outbound/profile's.
+- `tests/points.rs` (`scheduler_enters_every_point`). The `src/outbound/run_clock*` files (`InstrumentsRunCountersAdapter`, `thread_cpu()`) are outbound/profile's.
 - `src/inbound/use_cases/workers_to_start.rs` (`mod` lines), `workers_to_start/interface.rs` (`WorkersToStartUseCase`), `workers_to_start/types.rs` (`WorkersAsked`),
   `workers_to_start/use_case.rs` (`WorkersToStartUseCaseImpl`), `workers_to_start/use_case_test.rs`.
 - Tastemaker entries this crate relies on (placed in tm-entries.md):
@@ -305,7 +305,7 @@ rows V65 and V67 (scheduler's part) FIXED.
 | jobs off the calling thread are the only ones counted in `worker_cpu` | build 139 `jobs.rs:13-15` | **missing**: new row in ryo_profile's run_counters tests (the clock is the profiling adapter's) |
 | a worker stays on one thread for the whole run | none | **missing**: new contract row |
 | `workers_to_start` `succeeds` (3 rows: `none_asked_starts_the_machines`, `fewer_than_the_machine_starts_what_was_asked`, `more_than_the_machine_starts_the_machines`) | main and tip `values/src/domain/runs/service_test.rs` | carried, moves with the function (`MachineWorkers`/`StartedWorkers` read as `WorkerCount`) |
-| `Arc<dyn SchedulerPort>` runs every job once (the contract's 2 rows over `&*Arc<dyn SchedulerPort>`, called by deref) | none | **missing**: new contract case |
+| `Arc<dyn SchedulerPort>` runs every job once (the contract's 2 rows over `Arc::new(rayon(..))`, called by deref as `&*Arc<dyn SchedulerPort>`) | none | **missing**: new contract case |
 | no crate but this one names `rayon::` to spread jobs | none | **missing**: a check (section 9) |
 
 Planted bugs the rows catch: a job run twice or skipped (every_job_runs_once); more jobs at once than workers (peak);
@@ -421,7 +421,8 @@ CROSSED: per file
 7. **How the SDK names the scheduler it holds.** Example: the SDK's `Linter` holds lint's use case and one concrete
    scheduler, `rayon_over(..)`; `rayon_over` returns `impl SchedulerPort`, which a struct field cannot name on stable
    Rust. **Pick: hold it as `Arc<dyn SchedulerPort>`** (one indirect call per set) rather than making the rayon
-   adapter's type public; no blanket `impl SchedulerPort for Arc<P>` (`no-sync-in-public-api`): a holder calls by
+   adapter's type public (the rejected option: a named `pub struct ryo_scheduler::RayonScheduler` returned by `rayon` and
+   `rayon_over`, which bends the factory rule that factories return `impl Port`); no blanket `impl SchedulerPort for Arc<P>` (`no-sync-in-public-api`): a holder calls by
    deref, and `SpreadUseCaseImpl::new` takes the `Arc` itself, so no caller passes `&*pool` per call.
    Accepted (owner: accept all picks for now): the SDK holds the scheduler as `Arc<dyn SchedulerPort>`; no blanket `Arc<P>` impl.
 
@@ -430,7 +431,7 @@ CROSSED: per file
   type parameter) and the required `on_owner` are type-checked only by the stub compile; `tm check` was not run on a
   scratch skeleton for the nominal-type rule.
 - The thread-per-worker property for the rayon adapter is read from the code (one `scope.spawn` per worker that loops)
-  and from the locked rayon-core 1.13.0 (`registry.rs:496-563`): `in_worker` runs the scope inline on a worker of the
+  and from the locked rayon-core 1.13.0 (`ThreadPool::scope`) (`registry.rs:496-563`): `in_worker` runs the scope inline on a worker of the
   same pool (:507-511), injects it and blocks the calling thread on a `LockLatch` from outside any pool
   (`in_worker_cold`, :517-540), and from another pool's worker injects it and waits with `wait_until`, which runs that
   worker's own pool's jobs meanwhile (`in_worker_cross`, :543-563). The three on-owner contract rows (one, two and ten
@@ -439,7 +440,7 @@ CROSSED: per file
   hold.
 - That the `CountingSchedulerFake` has a caller after the build: on the tip its only caller (`lint/fixtures/measures.rs`)
   is gone; kept as main's designed proof, not verified as needed.
-- Build 139's `jobs::run` times each job that runs off the calling thread with `thread_cpu` and answers the sum beside
+- Build 139's `jobs::run` times each job that runs off the calling thread with `thread_cpu` (`executor/src/bench_support.rs:3-6`, over `cpu_time::ThreadTime`) and answers the sum beside
   the values (`@2a207464c:crates/ryo/crates/executor/src/check_session/jobs.rs:5` to :22), and the SDK prints it as
   `worker_cpu` (`lint/session/entry.rs:344`, `measure.rs:67`). In the rebuild the profiling adapter reads it at
   `scheduler.job` and prints it under the same name; that the printed figure is identical is checked only by the
@@ -482,7 +483,7 @@ Landing-gate lines (per-step points):
 The scheduler holds no real tool and reads no clock: `Instruments` has only `enter`, `leave` and `outcome`. Build 139's
 clock keys this crate fed (`ScanClocks`, `child_cpu`/`worker_cpu`, `workers_cpu`, the `CHECK_SESSION` clock keys) are
 `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`'s readings at this
-crate's points, printed by that adapter as one `CHECK_SESSION clocks` line under build 139's names. The product and every
+crate's points, printed by that adapter as one `CHECK_SESSION clocks` line under build 139's names; `worker_cpu` also feeds the `admission` key of `CHECK_SESSION live`, one of the phase keys the identity runs assert. The product and every
 gate image compose `InstrumentsOff`; `InstrumentsRunCountersAdapter` and `thread_cpu()` live in `ryo_profile`
 (outbound/profile), and there is no `GateKit`.
 

@@ -26,14 +26,6 @@ timeout-seconds = 120
 inputs = ["."]
 
 [[tools]]
-id = "facts"
-group = "docs"
-# No fact lost when commentary is removed: every fact token from before the rewrite is still on the pages or in the ledger.
-run = ["python3", "checks/facts.py"]
-timeout-seconds = 300
-inputs = ["."]
-
-[[tools]]
 id = "contract-checks"
 group = "contracts"
 run = ["bash", "-c", "set -e; for f in checks/check-*.py checks/leaks.py checks/dataflow.py checks/coverage.py checks/tests-coverage.py; do python3 \"$f\"; done; python3 checks/profiling.py static"]

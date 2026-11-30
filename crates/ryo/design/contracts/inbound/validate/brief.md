@@ -65,7 +65,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 18.1 to 18.6):
 
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
-| S1 | compiles clean | exit 0, 0 warnings | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-validate --all-targets --all-features --offline` | Builder (stubs), Integrator (.26) |
+| S1 | compiles clean (`cargo check --all-targets --all-features`, `-Dwarnings`) | exit 0, 0 warnings | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-validate --all-targets --all-features --offline` | Builder (stubs), Integrator (.26) |
 | S2 | public interface equals api.txt | prints nothing (35 public lines) | `cargo public-api` and `listing-diff.py ryo_validate` (section 5) | Builder |
 | S3 | every tests.tsv test passes | 10 in-crate tests by name, 2 oracle tests, the SDK's validate tests, 0 ignored | `cargo test -p idiomatic-sh-ryo-validate --features fixtures`; the oracle in tools/benchmark; the SDK seam | Builder (stub-free), Integrator |
 | S4 | checklist A to N | every line PASS or `n/a` with its reason | section 4 | Builder, Integrator |
