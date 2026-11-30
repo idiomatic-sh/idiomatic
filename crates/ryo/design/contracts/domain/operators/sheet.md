@@ -341,7 +341,7 @@ The owner's sentence that settles it: "the new paths were proofs of concept that
 contracts".
 
 ## 5. The drafted public interface
-The listing is `api.txt` beside this sheet: 260 listing lines (72 `[main]`, 65 `[perf]`, 86 `[changed]`, 37 `[new]`; after the adversarial review)
+The listing is `api.txt` beside this sheet: 396 public lines (320 USE CASES, 45 PORTS, 31 FACTORIES)
 and the `# NO LONGER PUBLIC` section. Counts: main 168 `pub` item lines; tip about 450 in the executor plus 189 in
 values (method in api.txt); draft 249 listing lines, of which about 40 are traits, use-case methods, structs or enums a
 caller names and the rest are variants, fields and argument types (review section C: about 115 of them are the
@@ -378,17 +378,19 @@ pub fn ryo_operators::Run::run<S: Tables>(&self, &PreparedProgram, PlanNodeId, &
   fact's reader borrows `&inputs` while `fill` needs `&mut inputs`, so a kernel holding a reader could not make a
   producer or fill a relation. (The table listing's revision, 28 Nov, makes a reader borrow only the table and the
   table a shared handle, which would allow node pulls inside a kernel again; relation fills still cannot.) One rule
-  for both: inputs are made before the kernel. The tip's in-kernel pulls become reads of inputs already made: a keyed read is an index over a made input
-  (kept per file in `FileBuffers`), a closure's made form is its adjacency (never its rows unless emitted), a view is
-  read in place. A relation input is filled (`PlanInputs::fill`, once per relation per file) before the first kernel
-  that reads it, which is why `inputs` is `&mut`. `S` is fixed at compile time; `PlanInputs` and `Resources` are
+  as build 139 does it (M7): `run` evaluates as `Exec::eval`: a kernel pulls a producer it reads (`self.eval`,
+  `Exec::lazy`), and the keyed antijoin probes the right side by the left's distinct keys (`Exec::probe`). A relation
+  input is filled (`PlanInputs::fill`, once per relation per file) the first time a kernel reads it, which is why
+  `inputs` is `&mut`. `S` is fixed at compile time; `PlanInputs` and `Resources` are
   `impl` (generics), never `dyn`; neither use case is object-safe, and every holder is generic.
 - What `run` returns: nothing but a fault. The rows are in `FileBuffers` and read with `rows(node) ->
   NodeRows<'_, S>`: `Materialized` is the store's reader (`S::Reader<'b>`), `Empty` is a node that answered nothing
   (no table made, the tip's `empty_rc`), `Absent` a node not run. That is main's shape with the layout taken out.
-  Rows stay until `ended()` (the tip's `File::memo`). The caller reaches the worker's store through
-  `FileBuffers::store()` (a reader borrows the table, not the store, in the table listing's revision) and takes it back with
-  `into_store()` (execute's `close`).
+  Rows stay until `ended()` (the tip's `File::memo`). `run` is `run(&self, &PreparedProgram, PlanNodeId,
+  &mut FileBuffers<S>, &mut impl PlanInputs<S>, &mut impl Resources)` on `Run<S>`; the store ends with the buffers;
+  `ended()` is public (execute ends each file). `store()` is `pub(crate)`: the fill's implementer writes through the
+  buffers' `prepare`/`write`, and the owner reads, packs and releases through `read`, `answers`, `pack`,
+  `population`, `release`.
 - Crossing: `plan` once per request; `run` once per emitted node per file (the driver's `exec.eval` per emit today).
   No kernel, cell or row crosses.
 
@@ -496,11 +498,11 @@ functions are a second collection, `FunctionsItem { const NAME: Function; const 
   `execution_domain/.../presence/types.rs:41`), so a screen never turns a refusal into an empty answer; `tests:
   [StepTest]` (input, column, `Function`, interned literal) is row 21's "bound predicate visible to the screen as a
   typed test", which a gate-and-lineage summary lost.
-- `FileBuffers<S>` owns the worker's store (`new(store)`); main already kept a table pool there
+- `FileBuffers<S>` owns the worker's store (opened by `open` from the injected factory); main already kept a table pool there
   (`pool: KeptPool<Table>`, `file_buffers/value.rs:45`). It is opaque (review section C: "one worker's internals"):
-  public are `new`, `rows(node)` (the emitted node's rows, which execute reads), `ended()` (the file is done),
-  `store()` (execute's `ScanScratch::store`: host tables, located answer tables) and `into_store()` (execute's
-  `close`); without the last two the store, once moved in, could never be used by execute or given back. Main's
+  public are `open`, `rows(node)` (the emitted node's rows, which execute reads), `ended()` (the file is done),
+  `seed`, `counts`, and the calls that do the store's work for their owner (`prepare`, `write`, `write_filled`, `read`,
+  `answers`, `pack`, `population`, `release`); `store()` is `pub(crate)`. Main's
   `fed`, `used`, `unread`, `release`, `retain`, `empty_as`, `count_nodes`, `take_counters` and the five counter types
   (`NodeCounters`, `NodeWork`, `CountedNode`, `Makings`, `NodeFed`) become crate-internal. Nodes stay until `ended()`,
   as the tip's `File::memo`: the plan alone cannot say a node's last reader in a file, because which rules run is the
@@ -544,8 +546,8 @@ no nu-hex folders. A domain crate is only concepts (`PATTERN.md`): `prepare/`, `
   (programs V4/V5); `subject_scope` and the admitted subjects (row 23's subject restriction, plan's
   `Crossing.subject`); `PlanInputs::phase` with `RunPhase` (project V6, the tip's `after_last_file`), whose
   `AfterLastFile` carries `AdmittedSubjects`; `FileBuffers::counts` with
-  `RunCounts` (execute B4); `OperatorCatalog::word`/`find` (describe, ryoql, sdk, Tastemaker; were `OperatorName` inherent calls). `FileBuffers::store` and
-  `into_store` were already listed (execute B1 is met).
+  `RunCounts` (execute B4); `OperatorCatalog::word`/`find` (describe, ryoql, sdk, Tastemaker; were `OperatorName` inherent calls). Execute B1 is met through the
+  buffers' store calls.
 - **`ParameterName`** is defined here once (`ryo_operators::ParameterName`); programs' copy goes.
 - **Rename.** `PlanInputs::Rows<'a>` is `PlanInputs::Input<'a>` (shared vocabulary B2).
 - Not taken: project P4 (`Reuse`, a seeded node result): the tip's `exec.run_memo[i] = Some(table)` (session.rs:217) has
@@ -833,7 +835,7 @@ named (12, 20, 25, 37, 38) and 47 (lost) for room. Figures are the TSV's.
 | 43 | live | two select kernels (17.30 -> 16.73 s, little) | `select_kernel.rs` | `Prepared` per node at `plan` |
 | 41 | live (crate column: execute, programs) | known-empty before the step bracket; per-node data flat at plan load (26.49 -> 18.14) | `known.rs`, `frame.rs`, `finish.rs:1735-1751` | `Gate` computed in `plan`, checked by `run` before any set-up; flat per-node data in `PreparedProgram` (built complete, no `OnceLock`) |
 | 12 | live (language, execute) | fill on first use (not measured) | `Provider::fill` | `PlanInputs::fill(relation, &Demand, &mut FileBuffers<S>)` is a pull: called by `run` the first time a kernel reads the relation in the file, told what is wanted, then read through `facts(relation)` |
-| 20 | live (plan, execute) | one shared plan; step results reused per file version (64.064 -> 52.952) | `check_session/shared.rs`, `File::memo` | with one pack plan (plan sheet, review B4) equal steps are one node, made once per file and read by every rule's emit; constant nodes kept across files in `FileBuffers` (the tip's `Exec::run_memo`) |
+| 20 | live (plan, execute) | one shared plan; step results reused per file version (64.064 -> 52.952) | `check_session/shared.rs`, `File::memo` | the merge is plan's `Lower::logical`, per worker at execute's `open` (M9); `OperatorCall::inputs` and the renumbering of a call's input steps stay, since `SharedSteps::append` and the split depend on them; constant nodes kept across files in `FileBuffers` (the tip's `Exec::run_memo`) |
 | 25 | live (programs, store) | bound from the typed plan, no JSON plan; provider columns lent (django start-up 166.1 -> 77.6 ms) | `plan_load.rs` `from_typed` | `plan` takes the typed `LogicalProgram` in process (no codec in any signature); filled columns read in place through `PlanInputs::facts` handles |
 | 37 | live (store, sdk, cli) | pools for columns, tables, per-file buffers; allocator in the binary (-14 to -17%) | `finish.rs:155-275` pools | the store is opened in `FileBuffers` from the injected factory and its tables are released on that worker (`ended()`); the allocator is the binary's. A first-draft `write(&Shape)` from `PreparedProgram::shape` per output table copied names and kinds each time (spike A: +1.2 B, 755,324 writes on dagster); the kernels write from each node's `S::Prepared`, made once per worker and kept in `FileBuffers`, with the room they expect (`write(&Prepared, RowCount)`, the table listing's revision) |
 | 38 | live (execute, screen) | empty-run propagation (django 16.28 -> 14.34) | `known.rs`, `frame.rs` | `Gate` per node, propagated by `run` over the plan per file, the gate input made first and re-checked after each input; a node known empty is not entered and makes no table (`NodeRows::Empty`, the tip's shared `empty_rc`) |
@@ -899,7 +901,7 @@ that comes back is measured against this base. `VEC_NO_FILL_LEN` was not run on 
 |---|---|---|
 | operators `kernels`, `graphs` (main only: `operators/benches/performance/{kernels,graphs}/bench.rs`) | `ryo_values::domain::rows::types::{RowCount, Table}`, `PrepareUseCaseImpl`, `RunUseCaseImpl` | restored; build inputs through a test store; call `plan` and `run` only. Today nothing at the tip benches a kernel (table sheet 8a) |
 | the lint images `vec`, `vec_ts`, `vec_rust` (`executor/benches/lint_image`) and the `tm` check | the SDK only | unchanged; the measure of "not lost" (the whole bar table against the kept build-139 images) |
-| per-operator CPU split (STEP-COSTS: select 64.8%, antijoin 13.0, union 7.9) | `pub use ryo_values::profile as operators;` and `profile::leave(start, kind: &str, ..)`, keyed by the text name | main's `NodeCounters` keyed by `OperatorName`, crate-internal (review C); exported only under the non-default `profile` cargo feature (`FileBuffers::take_counters`), so the split tool keeps working and no product build carries a clock per step (row 42) |
+| per-operator CPU split (STEP-COSTS: select 64.8%, antijoin 13.0, union 7.9) | `pub use ryo_values::profile as operators;` and `profile::leave(start, kind: &str, ..)`, keyed by the text name | the injected kit's `operators.kernel.<word>` rows (CPU, calls, rows per operator) in a metered run; `InstrumentsOff` in the product, so no product build carries a clock per step (row 42) |
 | Ruff, Clippy, Oxlint case suites and parity | the SDK | unchanged |
 ```
 pub use ryo_values::profile as operators;  @2a207464c:crates/ryo/crates/executor/src/finish.rs:15  //
@@ -987,7 +989,7 @@ CROSSED: per step
    of that store while it hands `&mut FileBuffers` to `run` (probe E0499). Options: (a) the inputs answer table handles and
    `run` makes each reader from the buffers' store between its writes; (b) `FileBuffers` holds the fact tables; (c) `run`
    takes the store split from its buffers. **Recommend: (a): one store, no alias, the per-cell read still static.**
-   Accepted (owner: sure.): (a): `PlanInputs<S>` answers `FactRows<S::Table>` and `HeldRows<S::Table>`, `fill` takes the store `run` lends (`&mut S`), `Input<'a>` goes; the cross-file run's inputs are the store's populations (`Tables::population`, table and store listings; application/project).
+   Accepted (owner: sure.): (a): `PlanInputs<S>` answers `FactRows<S::Table>` and `HeldRows<S::Table>`, `fill` takes the buffers that hold the store (`&mut FileBuffers<S>`), `Input<'a>` goes; the cross-file run's inputs are the store's populations (`Tables::population`, table and store listings; application/project).
 
 9. ** The step ledger writes a file from a domain crate.** Example: `Profile::configure(&self, &Path) ->
    Result<(), io::Error>` opens build 139's STEP-COSTS file and `flush` writes it (`values/src/profile.rs:83-135`, moved whole
@@ -997,7 +999,7 @@ CROSSED: per step
    writing the file it was told (`configure` becomes `open(&self)`, no path); (c) the ledger moves to an outbound crate.
    **Recommend: (b)**: no I/O in the domain, the ledger's clock and keys unchanged, one write at the edge as today's one
    flush; it changes the two edge calls (SDK `configure`, lint's round `flush`) only.
-   Accepted (owner: "sure whatever those look fine"): the step ledger hands its lines back: `Profile::open(&self)` with no path and `Profile::flush(&self) -> LedgerLines`; lint returns each round's lines (`LintRound.ledger`) and the SDK edge writes them to the ledger file; no I/O in the domain; the ledger otherwise as build 139's.
+   Moot: the step ledger is dropped (profiling.md section 7); the measuring kit's points replace it, so the crate does no I/O.
 10. ** `FileBuffers::store(&mut self) -> &mut S`.** Example: execute's `ScanScratch::store` (host tables,
    located answers, their release) and every `PlanInputs::fill` implementer write into the worker's store through it.
    checks/check-di.py fails it ("returns the worker's store"); PATTERN.md section 7 allows it ("A scratch may lend its own state
@@ -1008,20 +1010,17 @@ CROSSED: per step
    Accepted (owner: "sure whatever those look fine"; then "that should be DI'd in"): no exemption: the worker's store enters operators only through the injected `StoreFactory`; `FileBuffers` owns it privately (`store` is pub(crate), reached by `run` inside the crate), and the callers go through the buffers' calls that do the work (`prepare`, `write`, `read`, `answers`, `pack`, `population`, `release`); no public method takes or returns the store, and check-di.py passes with no exemption.
 
 ## 11. Not checked
-- The argument structs' fields: names only; the 37 tip types are said to move unchanged, not compared field by field
-  with main's `Operation` variants. The seven `[new]` argument structs (`CyclesArguments`, `GroupDigestArguments`,
-  `RankArguments`, `SetArguments`, `WordsArguments`, `WorklistArguments`, `OrderArguments`). Checked: they do, at build 139: `group-digest` takes `from`, `keys`, `distinct` and names both appended columns `digest` and `count`, and `rank` names its `output`, all required (`@2a207464c:crates/ryo/crates/execution_domain/src/domain/operator/constants.rs:184` to :257); `rank`'s `sets` reaches the run as the bound value (`ranked` reads `args["sets"]` as the list of sets, `finish/populations.rs:36-42`). The listing's `GroupDigestArguments` now has `distinct`, `digest`, `count` (was `over`), `RankArguments` has `output` and `sets: PlanConstant` (was `ParameterName`). The other five match build 139's written fields (`cycles`, `order`, `words`, `union`/`difference`; `worklist` is main's only). The 37 tip types move as build 139 has them (mechanisms.md: move, never redesign), so a field-by-field match with main's `Operation` decides nothing.
-- Whether dropping `LogicalNode.bindings` loses anything: I did not trace main's `ParameterBinding` users nor confirm
-  the tip resolves every parameter before the executor (it resolves `Rows` literals; others not read). Checked: nothing is lost: build 139 substitutes every parameter at lowering, its value a constant of the finish plan (`["lit", value]`, a parameter no caller gave `Absent`, `@2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs:22` to :24 and :199), an ungiven required one refused at expansion (`query_language/src/domain/plan_lowering/expansion/service.rs:99`), so no binding reaches the executor (`rank`'s sets included); main's `ParameterBinding` users are the old executor's `rule_compilation` and its tests (f4ae3bd802), deleted with it.
+- The argument structs' fields. The seven argument structs drafted from main (`CyclesArguments`, `GroupDigestArguments`,
+  `RankArguments`, `SetArguments`, `WordsArguments`, `WorklistArguments`, `OrderArguments`) match build 139: `group-digest` takes `from`, `keys`, `distinct` and names both appended columns `digest` and `count`, and `rank` names its `output`, all required (`@2a207464c:crates/ryo/crates/execution_domain/src/domain/operator/constants.rs:184` to :257); `rank`'s `sets` reaches the run as the bound value (`ranked` reads `args["sets"]` as the list of sets, `finish/populations.rs:36-42`). The listing's `GroupDigestArguments` now has `distinct`, `digest`, `count` (was `over`), `RankArguments` has `output` and `sets: PlanConstant` (was `ParameterName`). The other five match build 139's written fields (`cycles`, `order`, `words`, `union`/`difference`; `worklist` is main's only). The 37 tip types move as build 139 has them (mechanisms.md: move, never redesign), so a field-by-field match with main's `Operation` decides nothing.
+- Dropping `LogicalNode.bindings` loses nothing: build 139 substitutes every parameter at lowering, its value a constant of the finish plan (`["lit", value]`, a parameter no caller gave `Absent`, `@2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs:22` to :24 and :199), an ungiven required one refused at expansion (`query_language/src/domain/plan_lowering/expansion/service.rs:99`), so no binding reaches the executor (`rank`'s sets included); main's `ParameterBinding` users are the old executor's `rule_compilation` and its tests (f4ae3bd802), deleted with it.
 - `StepSummary` and `Gate`: drafted from reading `Builder::step`'s pass-through arms (`:1443`, `:1457`, `:1598-1599`)
-  and `frame.rs`; the Select, Axis and SourceMatches arms (`:1347-1388`, `:1498-1597`) were not read in full, so
-  whether lineage plus gate is all screening needs from an operator is not shown. Checked: read in full with the screen's U-screen-01 (`Builder::step`, `pair_summary.rs:1335-1622`): lineage plus gate is not all: `Select` (symbol literals, `glob_any` disjunctions), `Capture` (path pattern), `Axis` (direction and a native child base input), `SourceMatches` (pattern, span column), `GroupCount` (keys), `Rows` (empty) read the node's own call, and `Antijoin`/`Axis` their input steps, through `PreparedProgram::call`/`inputs`; `StepSummary` covers the pass-through arms. Screen decision 1 option (c) is that split.
+  and `frame.rs`, read in full with the screen's U-screen-01 (`Builder::step`, `pair_summary.rs:1335-1622`): lineage plus gate is not all: `Select` (symbol literals, `glob_any` disjunctions), `Capture` (path pattern), `Axis` (direction and a native child base input), `SourceMatches` (pattern, span column), `GroupCount` (keys), `Rows` (empty) read the node's own call, and `Antijoin`/`Axis` their input steps, through `PreparedProgram::call`/`inputs`; `StepSummary` covers the pass-through arms. Screen decision 1 option (c) is that split.
 - Line counts at the tip per operator: only `.cols` lines and helpers per arm; kernel bodies of band, keyed, view_*,
   cold_* were not read. Join's lowering into select at the tip was not traced.
 - Main's 168 and the tip's ~450 public item counts are grep counts of declaration lines, not reachable items.
 - Main's suite state: no main test baseline exists; whether main's operators tests pass is not checked.
-- `derived`'s views: traits counted, bodies not read; whether closure and cycles at main used them is not checked. Checked: they did not: at f4ae3bd802 `ryo_derived` is used in operators by `ordered_match` (`domain/ordered_match/service.rs:34-35`, `RowCells`; its kernel item) and `table_texts`' `DerivedTexts` (`ValueTexts`), and by `contract/types.rs` (the fault); closure and cycles name nothing of it; its views (`ViewUseCase`) served the old executor's `execution_domain/src/domain/derived_views`. So decision 4's fold lands in ordered_match (and the text compare); closure, cycles and ordered_dfs carry only the three promises as tests.
-- `NodeCounters`' own public methods on main were not listed (fields are `pub(crate)`). Checked: two public methods, `merge(&mut self, other: Self)` and `counts(&self) -> impl Iterator<Item = CountedNode>` (`@f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types/node_counters/value.rs:182` and :199); `made`, `opened`, `closed` are `pub(crate)` (:210-251), and `NodeWork::add` is public (:307).
+- `derived`'s views: closure and cycles at main did not use them: at f4ae3bd802 `ryo_derived` is used in operators by `ordered_match` (`domain/ordered_match/service.rs:34-35`, `RowCells`; its kernel item) and `table_texts`' `DerivedTexts` (`ValueTexts`), and by `contract/types.rs` (the fault); closure and cycles name nothing of it; its views (`ViewUseCase`) served the old executor's `execution_domain/src/domain/derived_views`. So decision 4's fold lands in ordered_match (and the text compare); closure, cycles and ordered_dfs carry only the three promises as tests.
+- `NodeCounters`' own public methods on main (fields are `pub(crate)`): two, `merge(&mut self, other: Self)` and `counts(&self) -> impl Iterator<Item = CountedNode>` (`@f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types/node_counters/value.rs:182` and :199); `made`, `opened`, `closed` are `pub(crate)` (:210-251), and `NodeWork::add` is public (:307).
 - The cost of moving the store into `FileBuffers` against the tip's thread-local pool, and of the generic `run`, is
   not measured; the table spike measures only select, antijoin and one text function.
 - Whether `symbols()` per kernel run (rather than a field) costs anything: not measured.
@@ -1032,20 +1031,12 @@ CROSSED: per step
   domain/symbols took option (c) in the same round (`TextId`, `TextBytes`, `InternUseCase` over `DictionaryUseCase`),
   which this listing names; needs inbound/describe: read `OperatorDescription`'s fields (now listed) and
   `ryo_operators::Purpose` (now defined); needs domain/table: the spike decides whether `write(&Shape)` keeps the row hint row 37 pools on.
-- `StepNumber` against `PlanNodeId`: whether the plan's `logical` gives one program node per plan step (then one
-  number is enough and `StepNumber` should be `PlanNodeId`, or the reverse) is not checked; the cut may add nodes. Checked: two numbers, with a map: build 139 numbers each rule's plan densely from 0 (`numbers[at] = shared.append(..)` over the steps reached from the emit, `@2a207464c:crates/ryo/crates/executor/src/lower.rs:186-196`), and each worker merges the rules into its reader plan with one slot per distinct step, keeping per binding `Bound.slots`, rule step to merged slot (`@2a207464c:crates/ryo/crates/executor/src/check_session/shared.rs:43-52`, `SharedSteps::append`). So `StepNumber` (a rule's plan, plan's `Crossing.step`) and `PlanNodeId` (the merged program) differ whenever two rules share a step; the map is made where the merge is, at execute's `open` (mechanisms.md M8, M9), and the screen and cross_file read a rule's cut through it.
-- `OperatorCatalog::shape` (added in this round for the plan's cut) has no caller yet but plan's draft; whether every
-  operator's shape is computable from its inputs' shapes alone (the tip's `Exec::schema` reads `run` for host and
-  observation schemas) is not checked arm by arm. Checked: read arm by arm (`@2a207464c:crates/ryo/crates/executor/src/finish.rs:1348-1586`, 27 arms): only `base` reads the run for a shape (`native_of(run, rel)`, else `run.catalog(rel)`: the native layout or a declared or host relation's names and kinds, :1361-1367); `select` hands the run to `sel`, which interns its literals and types its items from its sources' shapes (:1586-1610); every other arm reads only its inputs' shapes and its own arguments. So every operator's shape follows from its inputs' shapes, and a base's is its relation's, which `LogicalProgram::input(PlanInput, Shape)` already takes.
-- The the `ryo-profile` binary exports `take_counters`; whether the STEP-COSTS tool can be pointed at it without a second
-  clock path is not checked. Checked: it cannot: build 139's split is the operator ledger `ryo_values::profile`, a `ThreadTime` per step taken only once `configure` opened the ledger file (`@2a207464c:crates/ryo/crates/values/src/profile.rs:83` to :135), keyed by text name, and execute and cross_file time their stages through it too (`check_session/hosted.rs:163-166`, `check_session/project.rs:423-497`); `take_counters` would be a second clock path. The draft had replaced the ledger, a mechanism change: mechanisms.md M46 (REVERT, added 29 Nov) moves it as it is, `ryo_operators::profile` on the listing, moves.tsv's profile.rs row and the brief changed.
-- Making every producer before its kernel (5b) against the tip's in-kernel pulls: not measured. The tip's kernels
-  may stop before pulling a second source when the first is empty; the draft keeps that only where the `Gate` says so.
-  Moot: mechanisms.md M7 reverted it: `run` pulls producers inside the kernel as `Exec::eval` does, so the tip's early stop is kept as it is and there is nothing to measure against.
-- `StepTest` is drafted from row 21's wording and the files it names (`pair_summary/patterns.rs`,
-  `regexes.rs`), not from reading them; main's `AbsenceMask` (contributor rows of a difference,
-  `execution_domain/src/domain/contributor_rows/service.rs:27`) is not placed: the screen sheet decides whether it needs
-  it beside `Gate` and `RowFailure`. Checked: read: `patterns.rs` gathers an `Or` of `glob_any` calls on one column, each with one literal or a list, into one membership test, capped at 16 KiB of literals (`@2a207464c:crates/ryo/crates/executor/src/pair_summary/patterns.rs:9` to :58), and `regexes.rs` matches the file with the select's own glob semantics; so `StepTest` holds a list (`literals: Box<[TextId]>`, was one `literal`). Main's `AbsenceMask` lived in `execution_domain` (`contributor_rows`, `operator/contract`), deleted with the old executor; build 139's equivalent is the screen's own `rejected_filter` on the antijoin arm (`pair_summary.rs:1440`), read from the node's call, so nothing is placed beside `Gate`.
+- `StepNumber` against `PlanNodeId`: two numbers, with a map: build 139 numbers each rule's plan densely from 0 (`numbers[at] = shared.append(..)` over the steps reached from the emit, `@2a207464c:crates/ryo/crates/executor/src/lower.rs:186-196`), and each worker merges the rules into its reader plan with one slot per distinct step, keeping per binding `Bound.slots`, rule step to merged slot (`@2a207464c:crates/ryo/crates/executor/src/check_session/shared.rs:43-52`, `SharedSteps::append`). So `StepNumber` (a rule's plan, plan's `Crossing.step`) and `PlanNodeId` (the merged program) differ whenever two rules share a step; the map is made where the merge is, at execute's `open` (mechanisms.md M8, M9), and the screen and cross_file read a rule's cut through it.
+- `OperatorCatalog::shape` (for the plan's cut): every operator's shape is computable from its inputs' shapes alone,
+  read arm by arm (`@2a207464c:crates/ryo/crates/executor/src/finish.rs:1348-1586`, 27 arms): only `base` reads the run for a shape (`native_of(run, rel)`, else `run.catalog(rel)`: the native layout or a declared or host relation's names and kinds, :1361-1367); `select` hands the run to `sel`, which interns its literals and types its items from its sources' shapes (:1586-1610); every other arm reads only its inputs' shapes and its own arguments. So every operator's shape follows from its inputs' shapes, and a base's is its relation's, which `LogicalProgram::input(PlanInput, Shape)` already takes.
+- In-kernel pulls: mechanisms.md M7 keeps them: `run` pulls producers inside the kernel as `Exec::eval` does, so the tip's early stop is kept as it is and there is nothing to measure against.
+- `StepTest` and main's `AbsenceMask` (contributor rows of a difference,
+  `execution_domain/src/domain/contributor_rows/service.rs:27`): `patterns.rs` gathers an `Or` of `glob_any` calls on one column, each with one literal or a list, into one membership test, capped at 16 KiB of literals (`@2a207464c:crates/ryo/crates/executor/src/pair_summary/patterns.rs:9` to :58), and `regexes.rs` matches the file with the select's own glob semantics; so `StepTest` holds a list (`literals: Box<[TextId]>`, was one `literal`). Main's `AbsenceMask` lived in `execution_domain` (`contributor_rows`, `operator/contract`), deleted with the old executor; build 139's equivalent is the screen's own `rejected_filter` on the antijoin arm (`pair_summary.rs:1440`), read from the node's call, so nothing is placed beside `Gate`.
 
 ## Reconciled with other crates (reconcile.md)
 

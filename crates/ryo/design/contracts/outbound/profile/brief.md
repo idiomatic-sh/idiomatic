@@ -15,27 +15,27 @@ CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-profile  (library ryo_profile
 ## 1. Inputs
 
 A new, published crate that holds every real measuring tool, each as one adapter of the one trait
-`ryo_measure::Instruments`.
+   `ryo_measure::Instruments`.
 It is laid out as every outbound crate is (the scheduler is the model): one outbound port, `instruments`, whose trait
 `InstrumentsPort` is an `Instruments` that also answers its METER rows (`lines`), with nine adapters beneath it:
 `InstrumentsClockAdapter`, `InstrumentsAllocationsAdapter`, `InstrumentsCountsAdapter`, `InstrumentsTraceAdapter`,
 `InstrumentsInstructionsAdapter`, `InstrumentsSamplesAdapter`, `InstrumentsHeapSnapshotAdapter`,
-`InstrumentsHardwareAdapter`,
+   `InstrumentsHardwareAdapter`,
 `InstrumentsRunCountersAdapter`, and a tenth, `InstrumentsOnAdapter`, which runs all nine at once; each is built by one
 function of the port's `factory.rs` (`factory::on()` for the tenth). Each tool's measuring code is written once, in the
-port's
+   port's
 crate-private module `tools` (`tools/<tool>/service.rs`: `pub(crate)` functions over the tool's `pub(crate)` per-thread
 state); each single-tool adapter is a thin wrapper over its tool module and `InstrumentsOnAdapter` calls all nine. No
-adapter
+   adapter
 holds another, and there is no application layer. What is measured is decided only by which adapter an edge passes to a
 service's `new`: no tool feature, no runtime tool list. Its callers are the ones who opt in: an SDK user
 (`Linter::instrumented`), the command line package's second binary `ryo-profile`, and the `*_metered` images' mains. The
 `ryo` binary, the SDK, every engine crate and every gate image never name it. It has no points of its own: a point
-inside a
+   inside a
 tool would measure the measuring.
 
 Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (evidence repository). "Script"
-lines
+   lines
 are run from C.
 
 | File | What it gives you |
@@ -48,7 +48,7 @@ are run from C.
 | ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack; outbound/scheduler's crate is the model of a port with adapters and a factory |
 
 Your dependencies are the generated stubs (BUILD.md step 3); the crate is its own workspace root in your worktree (an
-empty
+   empty
 `[workspace]` table, build 139's lock beside it).
 
 | Dependency kind | Crates |
@@ -58,10 +58,10 @@ empty
 | Dev | idiomatic-sh-ryo-measure with `features = ["fixtures"]` (the stub has no `fixtures`, so leave it off in your worktree, BUILD.md step 3) |
 
 Decisions in force (spec.md section 10): the crate lives at `crates/ryo/crates/outbound/idiomatic-sh-ryo-profile`; tools
-are
+   are
 chosen by the adapter passed in; every tool at once is the tenth adapter, with no application service (profiling.md O9,
 O10: the product and every gate image pass `InstrumentsOff` and never link this crate; a caller who wants measuring opts
-in
+   in
 by passing one of these adapters).
 
 ## 2. Success criteria
@@ -135,11 +135,11 @@ by passing one of these adapters).
 2. MOVE THE CODE (moves.tsv, 53 rows)
 
    Every live row is `new`: no build 139 file moves here. The tools' bodies are the ones drafted for tools/profile_tools
-   and
+      and
    the scheduler's run-counters clock, written fresh in this crate's `tools/` modules. Count per kind: new 50, dropped 3
-   (the
+      (the
    `src/application/` files: write none of them); path-only 0, signature 0, rewritten 0, restored-main 0, from-branch 0
-   (sum
+      (sum
    53).
 
    | Source (rev:path:lines) | Destination (under src/ unless noted) | Change | What changes |
@@ -165,15 +165,15 @@ by passing one of these adapters).
    | - | adapters/on.rs, adapters/on/adapter.rs | new | `InstrumentsOnAdapter` (derives `Clone, Debug`): holds the nine tools' states (`ClockReadings` .. `RunCountersReadings`), never an adapter; `enter` calls `tools::<tool>::service::enter` in the order hardware, samples, instructions, heap snapshot, trace, counts, allocations, run counters, clock, `leave` the reverse, `outcome` `tools::counts::service::outcome`; `lines()` the nine tools' rows in tool order |
 
    Every adapter: `pub(crate) struct Instruments<Dir>Adapter`, one per `adapter.rs`, with `impl
-   ryo_measure::Instruments`
+      ryo_measure::Instruments`
    (`Start = Unmeasured`) and `impl InstrumentsPort` (imported as
-   `crate::outbound::instruments::interface::InstrumentsPort`).
+      `crate::outbound::instruments::interface::InstrumentsPort`).
    A single-tool adapter is a thin wrapper: one field, its tool's `<Tool>Readings`, and each method one call into
    `crate::outbound::instruments::tools::<tool>::service`; it names no outside crate. Its per-thread state is that
-   field,
+      field,
    never a `static` or a `thread_local!` declaration. Its `adapter_test.rs` calls
    `crate::outbound::instruments::fixtures::contract::check`. The test files are named by tests.tsv, not separate moves
-   rows.
+      rows.
 
    Left behind:
 
@@ -206,15 +206,15 @@ by passing one of these adapters).
 
    Never built or reached for inside the crate: a store, a scheduler, another Ryo crate's service, any engine crate, the
    SDK, a global switch or a static configuration. It never reads an environment variable or a tool list. Per-thread
-   tables
+      tables
    live inside each adapter instance, as a field (no `static`, no `thread_local!`, no process-global registry other than
-   the
+      the
    counting allocator the image installs).
 
    No flags: no cargo feature but the test-only `fixtures` (the port's fake); no environment read; no mode or boolean
    argument; no cfg switch other than `cfg(test)` and the port module's `cfg(any(test, feature = "fixtures"))` lines.
    `InstrumentsHardwareAdapter` answers `unsupported` where the PMU refuses, decided by the host's answer, never by a
-   flag.
+      flag.
    flags-audit.md F1-F17 touch no code of this crate.
 
    | Build 139 flag or switch | What replaces it |
@@ -224,7 +224,7 @@ by passing one of these adapters).
    | a runtime tool list (`RYO_INSTRUMENTS`) | `factory::on()` reads nothing; one factory per tool |
 
    Swappable parts it offers: each of the ten adapters. Measuring: this crate is the real adapters; it takes no
-   instruments
+      instruments
    and has no points (item 6).
 
 5. WRITE THE TESTS (tests.tsv, 12 rows: carried 0, restated 0, new 12; no build 139 test exists for this crate)
@@ -255,7 +255,7 @@ by passing one of these adapters).
       `benchmark-collector profile`).
    LANDING GATE: none (no per-step point).
    MAY IMPORT: measure (idiomatic-sh-ryo-measure). Outside: cpu-time, tracing, tikv-jemalloc-ctl, crabgrind,
-   perf-event2,
+      perf-event2,
       each in its tool module only. Dev: idiomatic-sh-ryo-measure with features ["fixtures"].
    DONE WHEN:
       cargo test -p idiomatic-sh-ryo-profile   passes the 12 rows of tests.tsv
@@ -395,29 +395,29 @@ N28-N29 (2), N30-N34 (5), N35-N36 (2), N38-N39 (2), N40-N47 (8), N50-N51 (2).
 9. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-profile --all-targets --all-features --offline   exits 0 with
-      no warning
+         no warning
       cargo public-api -p idiomatic-sh-ryo-profile --features fixtures -sss > /tmp/ryo_profile.api && python3
-      /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_profile
-      /tmp/ryo_profile.api /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/outbound/profile/api.txt
-      prints nothing
+         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_profile
+         /tmp/ryo_profile.api /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/outbound/profile/api.txt
+         prints nothing
       cargo test -p idiomatic-sh-ryo-profile --no-fail-fast   every test that reaches no generated stub body passes,
-      none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and
-      build-notes.md lists it by name as STUB-GAP
+         none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and
+         build-notes.md lists it by name as STUB-GAP
       cargo metadata --format-version 1 --no-deps --manifest-path
-      crates/ryo/crates/outbound/idiomatic-sh-ryo-profile/Cargo.toml | python3 -c 'import json,sys; print([p["features"]
-      for p in json.load(sys.stdin)["packages"] if p["name"]=="idiomatic-sh-ryo-profile"][0])'   prints {'fixtures': []}
-      (the test-only feature, nothing else)
+         crates/ryo/crates/outbound/idiomatic-sh-ryo-profile/Cargo.toml | python3 -c 'import json,sys;
+         print([p["features"] for p in json.load(sys.stdin)["packages"] if p["name"]=="idiomatic-sh-ryo-profile"][0])'
+         prints {'fixtures': []} (the test-only feature, nothing else)
    INTEGRATOR (bead .26 runs these when the crate joins; not yours):
       cargo test -p idiomatic-sh-ryo-profile   passes: the 12 rows of tests.tsv, none ignored
       cargo tree -p idiomatic-sh-ryo-profile --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo-' | grep -qx 1   exits
-      0 (measure is the one Ryo dependency)
+         0 (measure is the one Ryo dependency)
       nm --defined-only "$OUTDIR"/tm "$OUTDIR"/vec "$OUTDIR"/vec_ts "$OUTDIR"/vec_rust "$OUTDIR"/ryo | grep -cE
-      'ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsOnAdapter|InstrumentsPort|InstrumentsClockAdapter|InstrumentsRunCountersAdapter|RecordingInstruments'
-      prints 0 (G5, G6; OUTDIR is the image directory of `one-engine/scripts/build.sh REV OUTDIR`, gate-nocopy.md:26)
+         'ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsOnAdapter|InstrumentsPort|InstrumentsClockAdapter|InstrumentsRunCountersAdapter|RecordingInstruments'
+         prints 0 (G5, G6; OUTDIR is the image directory of `one-engine/scripts/build.sh REV OUTDIR`, gate-nocopy.md:26)
       tm check crates/ryo   passes crate-profile, nu-hex-profile (once the three spec changes of tm-entries.md 10d are
-      released), instruments-composed-at-edge, no-local-timing and test-only-features with no new violation
+         released), instruments-composed-at-edge, no-local-timing and test-only-features with no new violation
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/profile
-      prints nothing
+         prints nothing
 
 ## 6. If the work order is wrong
 

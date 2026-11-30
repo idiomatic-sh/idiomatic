@@ -5,7 +5,8 @@
      Rules for every section:
      - State what is true now, once, in plain words. No history, change tags or dates. Bead ids go only in section 0.
      - Contracts as Rust snippets taken from api.txt, EVERY trait, method, type, field and variant with a `///` line
-       saying what it does, what goes in and what comes out. Behaviour as Gherkin. Processes as numbered lists.
+       saying what it is or does AND WHY it exists (the coverage rustc's missing_docs and clippy's
+       missing_docs_in_private_items enforce in code; vale enforces it here). Behaviour as Gherkin. Processes as numbered lists.
        Enumerations as tables.
      - Keep every section heading below, in this order, even when a section is short ("None." is a valid body).
      - Leak rule: no language name and no benchmark rule code anywhere, code blocks included.

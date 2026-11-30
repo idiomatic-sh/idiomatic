@@ -104,3 +104,8 @@ Every `trait`, `fn`, `struct`, `enum` and `type` in a code block has a `///` lin
 `#[derive]` may sit between) saying what it does, what goes in and what comes out, and when it fails. Enum variants and
 struct fields get a `///` line too. See templates/spec.md section 5. Vale's `Ryo.AnnotatedCode` rule (in `checks/prose.py`)
 fails any unannotated declaration in spec.md, brief.md and the shared pages.
+
+Owner, 30 Nov: "there's a clippy rule that forces docstring ... i want that w our code snippts. every fuction, type,
+atribute, whatever. they all need a comment what and why". So: every declaration, field and variant in every snippet gets a
+`///` line saying WHAT it is or does and WHY it exists. Vale enforces declarations (`Ryo.AnnotatedCode`) and fields and
+variants (`Ryo.AnnotatedMembers`).

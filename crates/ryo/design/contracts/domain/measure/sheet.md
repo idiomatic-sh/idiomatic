@@ -11,7 +11,7 @@ we inject tools, we should have a data structure which holds all of our tools an
 necessarily including all of our tools in every single instance of it."; "Yes and then this needs to be enforced for
 Tastemaker".
 
-## 0. The design now (supersedes sections 1, 5, 6 and 9 where they speak of tools, slots or a kit)
+## 0. The design now
 
 Owner: "yes you've amde it too comoplex simplify it"; "the "feature flags" should be different adapters passed in".
 
@@ -41,13 +41,12 @@ Owner: "yes you've amde it too comoplex simplify it"; "the "feature flags" shoul
 
 ## 1. Owns
 
-The instruments: one injected kit, `Instruments`, that every measuring service is handed through its `new`, with one slot
-per measuring tool (clock, allocations, counts, trace, instructions, samples, heap, hardware, run counters); each tool's
-contract and its zero-sized `<Tool>Off`; the `Kit` value that holds one tool per slot (`InstrumentsOff`: every slot Off); the point,
-row and outcome values; the std-only counting allocator; under `fixtures`, the test double `RecordingInstruments`.
-One thing: the contracts of measuring at points. It does not own the real tools (adapters in `ryo_profile`, outbound/profile,
-the one home of every real tool, composed only by a caller who opts in), where the points are (each crate's own `<Crate>Point`),
-which kit an image composes (the edges), or anything measured out of process (the benchmarks' collector, by crate).
+The contract of measuring at points: the trait `Instruments` that every measuring service is handed through its `new`,
+its point, row and outcome values, the one Off `InstrumentsOff`, the std-only counting allocator, and under `fixtures`
+the test double `RecordingInstruments` and the contract checks. It does not own the real tools (adapters of the same
+trait in `ryo_profile`, outbound/profile, composed only by a caller who opts in), where the points are (each crate's own
+`<Crate>Point`), which adapter an image composes (the edges), or anything measured out of process (the benchmarks'
+collector, by crate).
 
 ## 2. On main (f4ae3bd802)
 
@@ -78,38 +77,26 @@ No crate. Two clocks, each private to the code that keeps it:
 Main's per-operator counters behind a feature became the tip's file ledger behind `configure`; the images stopped
 calling `configure`. Neither is a contract; neither reaches every crate.
 
-## 5. The drafted public interface        (the kit form; section 0 states the current one trait; aligned with profiling-beads/22-measure.md)
+## 5. The drafted public interface        (explains every line of api.txt; all new)
 
 ```rust
-// USE CASES: the kit every measuring service takes through `new` (generic `I: Instruments`, never `dyn`)
+// USE CASES: what every measuring service takes through `new` (generic `I: Instruments`, never `dyn`)
 pub trait Instruments: Clone + Send + Sync {
-    type Clock: Clock; type Allocations: Allocations; type Counts: Counts; type Trace: Trace;
-    type Instructions: Instructions; type Samples: Samples; type Heap: Heap; type Hardware: Hardware;
-    type RunCounters: RunCounters;                                                   // O8
     type Start;
-    fn clock(&self) -> &Self::Clock;   // .. one getter per slot
-    fn enter(&self, point: PointName) -> Self::Start;                                // starts every tool, clock last
-    fn leave(&self, start: Self::Start, rows_in: RowsIn, rows_out: RowsOut);         // stops them in reverse
-    fn outcome(&self, point: PointName, outcome: OutcomeName);                       // to the counts tool
-    fn lines(&self) -> MeterLines;                                                   // every tool's METER rows
+    fn enter(&self, point: PointName) -> Self::Start;
+    fn leave(&self, start: Self::Start, rows_in: RowsIn, rows_out: RowsOut);
+    fn outcome(&self, point: PointName, outcome: OutcomeName);
 }
 pub struct PointName(pub &'static str);   // `<crate>.<concept>.<point>`, made only by the crate's own `<Crate>Point` (`From`)
-pub struct RowsIn(pub u64);  pub struct RowsOut(pub u64);  pub struct OutcomeName(pub &'static str);   // named as `pub(crate) const` items of the concept's `constants.rs`, never a literal at a call site
-pub struct MeterLines(pub Vec<MeterLine>);  pub struct MeterLine(pub Box<str>);  pub struct Unmeasured;
-pub type InstrumentsOff = Kit<ClockOff, AllocationsOff, CountsOff, TraceOff, InstructionsOff, SamplesOff, HeapOff, HardwareOff, RunCountersOff>;
-// PORTS: one contract per tool, the same shape each
-pub trait Clock: Clone + Send + Sync { type Start; fn enter(&self, p: PointName) -> Self::Start;
-    fn leave(&self, s: Self::Start, i: RowsIn, o: RowsOut); fn lines(&self) -> MeterLines; }
-// .. Allocations, Counts (+ outcome), Trace, Instructions, Samples, Heap, Hardware,
-//    RunCounters (+ thread_cpu(&self) -> ThreadCpu: build 139's printed clocks, O8)
+pub struct RowsIn(pub u64);  pub struct RowsOut(pub u64);
+pub struct OutcomeName(pub &'static str); // named as `pub(crate) const` items of the concept's `constants.rs`, never a literal at a call site
+pub struct Unmeasured;                    // the Off's start
+// PORTS: none; `ryo_profile`'s adapters implement `Instruments`
 // FACTORIES
-ClockOff::new() -> Self;   // .. one zero-sized Off per tool: enter and leave #[inline] and empty, no lines
-pub struct Kit<C, A, N, T, I, S, H, W, R> { .. }     // implements Instruments over its nine slots
-InstrumentsOff::new() -> InstrumentsOff;                             // const
-Kit::with_clock(self, clock) -> Kit<C2, A, ..>;       // .. one per slot: an edge picks tools one by one
+InstrumentsOff::new() -> InstrumentsOff;  // const; zero-sized, `Start = Unmeasured`, every method an empty #[inline] fn
 CountingAllocator::new(System) -> CountingAllocator<System>;   // const; std only; `counts()` -> AllocationCounts
 // fixtures (feature "fixtures", test-only): RecordingInstruments::{new, events, enters}, RecordedEvents, RecordedEvent,
-// EnterCount, RecordingInstruments, contract::{reports_every_point, tool_contract}
+// EnterCount, contract::{reports_every_point, tool_contract}
 ```
 
 How a crate uses it (the pattern every crate follows; its own points come from profiling-beads/):
@@ -117,7 +104,7 @@ How a crate uses it (the pattern every crate follows; its own points come from p
 ```rust
 pub enum OperatorsPoint { Kernel(OperatorName), Run, /* one per point */ }      // the crate's types.rs
 impl From<OperatorsPoint> for PointName { fn from(p: OperatorsPoint) -> Self { /* a const match: "operators.kernel.<word>", .. */ } }
-pub struct RunService<K, T, I> { kernels: K, stops: T, instruments: I }         // the kit injected like any port
+pub struct RunService<K, T, I> { kernels: K, stops: T, instruments: I }         // the adapter injected like any port
 impl<K: Kernels, T, I: Instruments> RunService<K, T, I> { pub fn new(kernels: K, stops: T, instruments: I) -> Self { .. } }
 // inside `run`, at a point (never inside a per-cell, per-row, per-element or per-token loop):
 let start = self.instruments.enter(OperatorsPoint::Run.into());
@@ -125,40 +112,39 @@ let start = self.instruments.enter(OperatorsPoint::Run.into());
 self.instruments.leave(start, RowsIn(read), RowsOut(made));
 ```
 
-The edges: the product and every gate image compose `InstrumentsOff` (`InstrumentsOff::new()`: every slot Off, RunCounters included)
-and hand a clone to every service's `new`; a `*_metered` image, the command line's `profile` build (the `ryo-profile` binary) and an SDK user
-pass the real tools of `ryo_profile` (outbound/profile; `InstrumentsRunCountersAdapter` among them) through the SDK's
-`Linter::instrumented(.., kit)`; tests compose `InstrumentsOff::new()` or `RecordingInstruments`. The METER row (metered images only; an Off
-tool has no lines) is `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..` (profiling.md 1.4, as `checks/profiling.py outputs` reads it; `<crate>` is `ryo_` and the point name's first segment); the clock's keys `calls cpu_ns self_cpu_ns wall_ns off_cpu_ns
-p50_ns p90_ns p99_ns max_ns`, the allocations' `allocs alloc_bytes`, the counts' `calls rows_in rows_out` and outcomes. The counts'
-`calls`, `rows_in`, `rows_out` and the clock's `cpu_ns` are the old ledger's runs, input, output and CPU, so STEP-COSTS reports
-compare.
+The edges: the product and every gate image compose `InstrumentsOff::new()` and hand a clone to every service's `new`;
+a `*_metered` image, the command line's `profile` build (the `ryo-profile` binary) and an SDK user pass a real adapter of
+`ryo_profile` (outbound/profile; `InstrumentsRunCountersAdapter` among them) through the SDK's
+`Linter::instrumented(.., adapter)`; tests compose `InstrumentsOff::new()` or `RecordingInstruments`. The METER row
+(metered images only; the Off prints nothing) is `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..` (profiling.md 1.4,
+as `checks/profiling.py outputs` reads it; `<crate>` is `ryo_` and the point name's first segment); the clock's keys
+`calls cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns`, the allocations' `allocs alloc_bytes`, the
+counts' `calls rows_in rows_out` and outcomes. The counts' `calls`, `rows_in`, `rows_out` and the clock's `cpu_ns` are the
+old ledger's runs, input, output and CPU, so STEP-COSTS reports compare.
 
 Why each shape (PATTERN.md section 5's five tests):
-- One kit, not one port per tool: the owner's "we are necessarily including all of our tools in every single instance of it".
-  A service names one parameter; a new tool is a new slot, and every service has it.
-- Every slot is a real tool or a zero-sized Off: the product's and gate's kit, `InstrumentsOff`, is every slot Off, so it vanishes after
-  monomorphisation and a product or gate binary pays for no tool (G1, the new real-tool
-  gate row).
-- Generic `I: Instruments`, never `dyn`: the slots are associated types, so `dyn` cannot name the kit (PATTERN.md section 6).
+- One trait, one Off: owner: "yes you've amde it too comoplex simplify it". A service names one parameter; what is
+  measured is the adapter an edge passes ("the "feature flags" should be different adapters passed in").
+- The Off is zero-sized with empty `#[inline]` methods, so it vanishes after monomorphisation and a product or gate
+  binary pays for no tool (G1, G5).
+- Generic `I: Instruments`, never `dyn`: `Start` is an associated type, so `dyn Instruments` cannot be named (PATTERN.md
+  section 6).
 - `leave` takes the rows always: a point that makes none passes zero, a count, not a missing value (no `Option`).
 - `PointName` wraps a `&'static str` so a point costs no allocation; a crate never writes the literal at a call site, only its
   `<Crate>Point` through `From` (typed).
-- The crate is pure (Tastemaker `measure-is-pure`): no outside crate. The clocks, the profiler clients and the RunCounters
-  clock are adapters elsewhere (`ryo_profile`, `InstrumentsRunCountersAdapter` included). The one `unsafe` is the test-only
-  `CountingAllocator`'s `unsafe impl GlobalAlloc`: the language makes `GlobalAlloc` an unsafe trait (settlement 4).
+- The crate is pure (Tastemaker `measure-is-pure`): no outside crate. The clocks, the profiler clients and the run
+  counters are adapters in `ryo_profile`. The one `unsafe` is `CountingAllocator`'s `unsafe impl GlobalAlloc`: the
+  language makes `GlobalAlloc` an unsafe trait (settlement 4).
 
 **Files** (domain pattern, PATTERN.md sections 2 and 3): `src/lib.rs` (the `pub mod` lines and the flat `pub use` of every
 listed item); `src/instruments.rs` (mod lines); `src/instruments/interface.rs` (`Instruments`); `src/instruments/service.rs`
-(`Kit`'s `Instruments` impl); `src/instruments/types.rs` (the point, row, outcome and line values, `Unmeasured`, `KitStart`,
-`InstrumentsOff`); `src/instruments/kit.rs` (mod lines); `src/instruments/kit/value.rs` (`Kit`); per tool `src/<tool>.rs` (mod lines),
-`src/<tool>/interface.rs` (the tool's trait), `src/<tool>/service.rs` (its Off), for the nine tools `clock`, `allocations`,
-`counts`, `trace`, `instructions`, `samples`, `heap`, `hardware`, `run_counters` (and `src/run_counters/types.rs`, `ThreadCpu`);
-`src/fixtures.rs` (mod lines, behind `fixtures`); `src/fixtures/recording_instruments.rs`, `src/fixtures/recording_instruments/service.rs`,
-`src/fixtures/recording_instruments/types.rs`, `src/fixtures/ticking_run_counters.rs`, `src/fixtures/ticking_run_counters/service.rs`, `src/fixtures/contract.rs`; `src/allocations/types.rs` (`AllocationCounts`,
-`AllocationCalls`, `AllocationBytes`), `src/allocations/counting_allocator.rs` (mod lines),
+(`InstrumentsOff`); `src/instruments/types.rs` (`PointName`, `RowsIn`, `RowsOut`, `OutcomeName`, `Unmeasured`);
+`src/instruments/service_test.rs`; `src/allocations.rs` (mod lines); `src/allocations/types.rs` (`AllocationCounts`,
+`AllocationCalls`, `AllocationBytes`); `src/allocations/counting_allocator.rs` (mod lines);
 `src/allocations/counting_allocator/value.rs` (`CountingAllocator`), `src/allocations/counting_allocator/value_test.rs`;
-`src/instruments/kit/value_test.rs`; `benches/performance.rs`.
+`src/fixtures.rs` (mod lines, behind `fixtures`); `src/fixtures/recording_instruments.rs`,
+`src/fixtures/recording_instruments/service.rs`, `src/fixtures/recording_instruments/service_test.rs`,
+`src/fixtures/recording_instruments/types.rs`, `src/fixtures/contract.rs`; `benches/performance.rs`.
 
 ### 5t. Tastemaker (tm-entries.md section 10)
 
@@ -204,32 +190,30 @@ Outside crates: none (`measure-is-pure`). Dev: divan, the crate itself with `fix
 
 1. The tools reach a crate as ports injected through every service's `new` (design "B"), not as a wrapper at the edge
    (design "A") and not as attributes on traits. **B**: each crate sees inside itself (a kernel, a stage), and the Off
-   tools compile away. Decided by the owner: "B".
-2. One injected kit holding every tool, each slot real or Off, not one port per tool. **One kit**. Decided by the owner:
-   "we should have a data structure which holds all of our tools and we inject that".
-3. Its own crate at the bottom of the domain layer, imported by every crate, importing none, holding only contracts and
-   Off types; the real tools in tools/profile_tools (profiling.md O1). **Yes**; the real tools are in `ryo_profile` (outbound/profile, O10).
-4. One counting allocator (profiling.md O3). Settled by the coordinator (settlement 4), then moved out of `fixtures`:
-   **here, in the crate proper** (`ryo_measure::allocations::counting_allocator::value::CountingAllocator`, std only, the
-   crate's one `unsafe impl`); the engine crates' allocation tests take it as a dev-dependency and the `*_metered` images
-   install it as their `#[global_allocator]`, one definition for both; the allocations slot's real adapter in
-   tools/profile_tools reads its counts in the metered images (`ryo_profile`'s allocations adapter); `test-only-features`
-   needs no entry for the images.
-5. A fourth image family (`*_metered`) composing the real kit; the bar images stay byte-for-byte `InstrumentsOff` (profiling.md
-   O6). **Yes**.
-6. The dormant step ledger is dropped, not moved (profiling.md O2, revised): its columns come back as the clock's and the
+   compiles away. Decided by the owner: "B".
+2. One injected thing holding every tool, not one port per tool. **One injected adapter** (decision 8 makes it one
+   adapter of one trait). Decided by the owner: "we should have a data structure which holds all of our tools and we
+   inject that".
+3. Its own crate at the bottom of the domain layer, imported by every crate, importing none, holding only the contract
+   and the Off (profiling.md O1). **Yes**; the real tools are in `ryo_profile` (outbound/profile, O10).
+4. One counting allocator (profiling.md O3). Settled by the coordinator (settlement 4): **here, in the crate proper**
+   (`ryo_measure::allocations::counting_allocator::value::CountingAllocator`, std only, the crate's one `unsafe impl`);
+   the engine crates' allocation tests take it as a dev-dependency and the `*_metered` images install it as their
+   `#[global_allocator]`, one definition for both; `ryo_profile`'s allocations adapter reads its counts in the metered
+   images; `test-only-features` needs no entry for the images.
+5. A fourth image family (`*_metered`) composing real adapters; the bar images stay byte-for-byte `InstrumentsOff`
+   (profiling.md O6). **Yes**.
+6. The dormant step ledger is dropped, not moved (profiling.md O2): its columns come back as the clock's and the
    counts' METER rows. **Yes**.
-7. Build 139's printed run counters (O8): **a ninth tool, `RunCounters`**, the one real slot of the product's and every gate
-   image's kit (`ryo_scheduler::GateKit`), so `CHECK_SESSION` prints as build 139 and `no-local-timing` holds with no
-   exception. Decided by the coordinator (move, don't redesign: build 139 pays this cost already).
-   Superseded by the owner's "wrong". The ninth tool stays; it is Off in the product and every gate image
-   (`InstrumentsOff`), `GateKit` is withdrawn, its real adapter `InstrumentsRunCountersAdapter` lives in `ryo_profile`, and the clock keys carry a
-   reading only in the measuring images (profiling.md O9, 1.7). `TickingRunCounters` (fixtures) lets the off-thread CPU tests
-   run with no real clock.
+7. Build 139's printed run counters (O8). **`InstrumentsRunCountersAdapter` in `ryo_profile`**, Off in the product and
+   every gate image (`InstrumentsOff`); it reads thread CPU between enter and leave at the owners' points and prints the
+   clock keys with build 139's names, in the measuring images only (profiling.md O9, 1.7). Decided by the owner:
+   "wrong" on a run-counter tool the product turns on; "we noop them when we dont want to measure ... we're just not
+   paying the price to run the tooling".
 8. One trait with one Off instead of nine tool contracts in a kit. **One trait**. Decided by the owner: "yes you've
-   amde it too comoplex simplify it". Decision 2's kit is superseded (section 0).
-9. What is measured is chosen by the adapter an edge passes in, not by a cargo feature or a runtime tool list. **Adapters**.
-   Decided by the owner: "the "feature flags" should be different adapters passed in" (section 0).
+   amde it too comoplex simplify it".
+9. What is measured is the adapter an edge passes in, not a cargo feature or a runtime tool list. **Adapters**.
+   Decided by the owner: "the "feature flags" should be different adapters passed in".
 
 ## 11. Not checked
 

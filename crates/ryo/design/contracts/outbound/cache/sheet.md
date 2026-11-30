@@ -2,15 +2,15 @@
 STATUS: drafted (28 Nov; reviewed in review.md, not agreed)
 Revised after review.md (28 Nov): the full-scope-hit replay of the cross-file rules (decision 3) is part of the draft, not optional, and the warm and one-edit measurement before agreement is a new owner decision (B6).
 Adversarial review (28 Nov): the edge could not compose the port with lint's generic `Ca` (fixed by a `Box` forwarding impl), the scope key named a tree walk no port offers (replaced by the corpus's observed entries), and an unchanged rerun must write nothing (K's checksum skip, now in the contract); see adversarial-review.md. Changed lines start "ADV:".
-System review (28 Nov): the corpus-vs-cache contradiction is settled as corpus decision 3 says: corpus hands only `Stamp`, the content digest is this crate's (made only for a file whose stamp moved), and the whole-session store's stamp and observation types stay here (5e corrected); the SDK passes `Box<dyn CachePort>` to lint's generic `Ca`. [changed: REVIEW 29 Nov: I1: "only for a file whose stamp moved" is a stamp shortcut, which the findings-only store (mechanisms.md M26, KEEP) does not have: a keeping run feeds every listed file's bytes to `KeyWriter` for its key, as K does (`kept.rs:384-397`; section 11, FACT 29 Nov), and no corpus read hashes (M30)]
-REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.154, REVIEW-CHECKLIST.md A1..L4; review.md beside this sheet): the contract and the fake sit beside the use case (A2); 5t's Files list follows SURFACE 28 Nov (D2); counts corrected to the listing's 50 lines (A1, J3); the retention matrix's file and the gate's store reading stated (G1, G2); two decisions left for the owner (8: where the three calls are declared, against nu-hex's layers and A3; 9: whether the key and record codecs are reachable from the use case, A2).
+System review (28 Nov): the corpus-vs-cache contradiction is settled as corpus decision 3 says: corpus hands only `Stamp`, the content digest is this crate's (made only for a file whose stamp moved), and the whole-session store's stamp and observation types stay here (5e corrected); the SDK passes `Box<dyn CachePort>` to lint's generic `Ca`. "only for a file whose stamp moved" is a stamp shortcut, which the findings-only store (mechanisms.md M26, KEEP) does not have: a keeping run feeds every listed file's bytes to `KeyWriter` for its key, as K does (`kept.rs:384-397`; section 11, ), and no corpus read hashes (M30)
+the contract and the fake sit beside the use case (A2); 5t's Files list follows ; counts corrected to the listing's 50 lines (A1, J3); the retention matrix's file and the gate's store reading stated (G1, G2); two decisions left for the owner (8: where the three calls are declared, against nu-hex's layers and A3; 9: whether the key and record codecs are reachable from the use case, A2).
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139). K = ba657e79b (branch
 `claude/kept-cache-findings-only`, the third side the brief names: the small kept store, parked; merge base with the
 tip `043698327d`). Read only through `git -C /workspaces/idiomatic-public-benchmark show|grep|ls-tree|log`. Every
 quote is one line followed by `@rev:path:line`.
 
-FLAGS 29 Nov: F4: `CachePort::keeps`, `CacheKeeping` and the `keeps` point go: lint never asks whether the cache keeps; it calls the kept-run adapter it is handed (`kept_run::factory::off()` or `cached(C)`). `factory::discard` stays (the null `CachePort` of the crate's own tests). [changed: FLAGS 29 Nov: F4]
+F4: `CachePort::keeps`, `CacheKeeping` and the `keeps` point go: lint never asks whether the cache keeps; it calls the kept-run adapter it is handed (`kept_run::factory::off()` or `cached(C)`). `factory::discard` stays (the null `CachePort` of the crate's own tests). F4
 
 ## 1. Owns
 What a run keeps for the next run: kept records under kept keys, read once and kept once per lint call.
@@ -171,7 +171,7 @@ The public switch is unchanged from main:
 ```
 pub enum Cache {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/types.rs:77
 ```
-**Measured** (bead ryo-fmx3.1.11.14): the store is 53 MB on fastapi (frontier blocks 48.9 MB of it), 290 MB on Django,
+**Measured**: the store is 53 MB on fastapi (frontier blocks 48.9 MB of it), 290 MB on Django,
 518 MB on dagster; with `Cache::At` the Tastemaker check costs +27% engine CPU, +60% wall cold and a 291 MB store
 against the 2.48 MB bar; one edit on Django 1,542 ms against the 177 ms bar.
 
@@ -238,8 +238,8 @@ fn a_request_of_both_kinds_answers_as_a_cold_lint_after_an_edit() {  @ba657e79b:
 fn an_unchanged_rerun_evaluates_no_file_and_one_edit_evaluates_one() {  @ba657e79b:crates/ryo/crates/sdk/tests/lint_cache.rs:267
 fn a_record_is_current_only_while_the_files_the_project_read_observed_are_as_they_were() {  @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:736
 ```
-(K branched before `22b59bd30e`, so it lacks the tip's unread-file test.) Measured (bead ryo-fmx3.1.11.14, notes 20:39
-UTC 26 Nov; store, warm, one edit): fastapi 840 KB, 23 ms, 301 ms; Django 2.6 MB, 87 ms, 475 ms; pandas 2.7 MB, 51 ms,
+(K branched before `22b59bd30e`, so it lacks the tip's unread-file test.) Measured (notes 20:39
+; store, warm, one edit): fastapi 840 KB, 23 ms, 301 ms; Django 2.6 MB, 87 ms, 475 ms; pandas 2.7 MB, 51 ms,
 389 ms; dagster 3.7 MB, 111 ms, 397 ms; TypeScript and Rust 11 to 117 KB, 5 to 20 ms, 40 to 57 ms; cold equal to plain
 cold. Not file-local: 7 of 413 Ruff programs, 0 of 96 Oxlint, 0 of 70 Clippy.
 
@@ -267,7 +267,7 @@ let previous = fs::read(dir.join("session.postcard")).unwrap_or_default();  @2a2
 ```
 
 ## 5. The drafted public interface
-The listing is `api.txt` beside this sheet: 64 public lines (14 USE CASES: `CachePoint`; 45 PORTS; 5 FACTORIES; api.txt's COUNT) [changed: RECHECK 29 Nov: J3: was "34 public items, 40 lines"]; before PROFILING and PICKS: 34 public items, 40 lines (ADV: + the `Box` forwarding impl; OWNER 28 Nov: + `ScopeLookup` and `RecordTruncated`, no `Option` in any public line). This part explains each changed or new line.
+The listing is `api.txt` beside this sheet: 64 public lines (14 USE CASES: `CachePoint`; 45 PORTS; 5 FACTORIES; api.txt's COUNT) ; before PROFILING and PICKS: 34 public items, 40 lines (ADV: + the `Box` forwarding impl; + `ScopeLookup` and `RecordTruncated`, no `Option` in any public line). This part explains each changed or new line.
 
 **The claim it starts from** (PLAN.md Appendix A 3.13): `CachePort { keeps, answers(&AnswerKey) -> Option<KeptAnswers>,
 keep(AnswerKey, &KeptAnswers) }` with `AnswerKey { Request(Key), File(Key) }`, keyed "from the corpus's file identity,
@@ -279,7 +279,7 @@ scope, a file is a key under it; (4) `KeptAnswers` would have to name lint's `Fi
 (the directions: outbound imports domain only). So records are bytes and the keys are the cache's.
 
 ### 5a. The port
-[changed: REVIEW 29 Nov: since SURFACE 28 Nov these three calls are cache's use case `ryo_cache::inbound::use_cases::cache::interface::CacheUseCase` (api.txt USE CASES), and lint declares the same three as `ryo_lint::CachePort` over an adapter that calls it (lint api.txt:158-161, :198); `CachePort` below is the name the quotes were drafted with. The ADV reason for the `Box` impl (lint generic over `Ca`) is gone: lint holds `Arc<dyn ryo_lint::CachePort>` (lint api.txt:186); the impl stays (api.txt's REVIEW tag on it)]
+since these three calls are cache's use case `ryo_cache::inbound::use_cases::cache::interface::CacheUseCase` (api.txt USE CASES), and lint declares the same three as `ryo_lint::CachePort` over an adapter that calls it (lint api.txt:158-161, :198); `CachePort` below is the name the quotes were drafted with. The ADV reason for the `Box` impl (lint generic over `Ca`) is gone: lint holds `Arc<dyn ryo_lint::CachePort>` (lint api.txt:186); the impl stays (api.txt's REVIEW tag on it)
 ```
 pub trait CachePort: Send + Sync {  @new
 fn keeps(&self) -> CacheKeeping;  @new
@@ -315,7 +315,7 @@ scopes beyond its limit when it keeps (K: 8, `kept.rs:29, 185-186`), so the limi
 `KeptScope { whole, files }`: `files` is K's `BTreeMap<Key, Answer>` with the answer as a record; `whole` is the
 scope's own record: what K keeps per scope (`not_file_local`, `dependencies`) plus what K does not keep, the answers of
 the rules that read across files as of the last run over these exact file keys (decision 3).
-OWNER 28 Nov (no Option; was `Kept::scope(&KeptKey) -> Option<&KeptScope>`): K's look-up is a search of the
+K's look-up is a search of the
 most-recent list (`kept.rs:376-381`), and its two cases mean different work for lint, so `find` answers
 `ScopeLookup::Found(&KeptScope)` (the last run kept this scope; lint re-observes its project files, then replays) or
 `ScopeLookup::Missing` (a first run, another request, or evicted past the adapter's limit; lint runs the request whole
@@ -353,7 +353,7 @@ lint keeps in `whole` (path and stamp to the last digest), with the stamp decidi
 (`digest-not-stamp-alone`); no port line changes. Making the key here is what the programs sheet means by "the
 digest is the cache's" (its NO LONGER PUBLIC lines for `Modules.digest`, `PrepareRequest.digests`, `rule_digest`).
 `RecordWriter { new, number, bytes, record }` and `RecordReader { new, number, bytes }` are K's private `Writer` and
-`Reader` (`kept.rs:479-565`): the one form a record is written in. OWNER 28 Nov (no Option; was `-> Option<u64>` and
+`Reader` (`kept.rs:479-565`): the one form a record is written in. (no Option; was `-> Option<u64>` and
 `-> Option<&'r [u8]>`): K's reader answers `None` only when the record ends before the field (`split_at_checked`), which
 is a failed read, so `number` and `bytes` return `Result<_, RecordTruncated>`; lint's `?` carries it, and lint reads a
 scope holding such a record as missing, as K's `load` reads a store it cannot decode as empty. What lint writes with them (a finding's rule, slot,
@@ -367,14 +367,14 @@ switch: `Cache::None` -> `discard()`, `Cache::At(dir)` -> `file(..)`; the edge a
 skipped directories (main `cli/src/resources.rs:59-68`; the tip's `walk.rs:32`). ADV: lint is generic over
 `Ca: CachePort` (lint api.txt:39, not Appendix A 3.16's `Arc<dyn CachePort>`); the SDK hands it `Box<dyn CachePort>`
 through the forwarding impl (5a), because its `Cache` switch picks the adapter at run time. It is crossed once per lint
-call, so `dyn` costs nothing measurable here. `query run` keeps nothing: it composes `discard()`, not `memory()`. [changed: REVIEW 29 Nov: C5: lint holds `Arc<dyn ryo_lint::CachePort>` and wraps the adapter with its `factory::cache(..)` in each arm of the `Cache` switch (checks/dataflow_paths.py: `sdk_cache` wraps `file(location)`, the command line's composition wraps `discard()`), so the SDK needs no `Box<dyn ..>`; crossed once per lint call either way]
+call, so `dyn` costs nothing measurable here. `query run` keeps nothing: it composes `discard()`, not `memory()`. lint holds `Arc<dyn ryo_lint::CachePort>` and wraps the adapter with its `factory::cache(..)` in each arm of the `Cache` switch (checks/dataflow_paths.py: `sdk_cache` wraps `file(location)`, the command line's composition wraps `discard()`), so the SDK needs no `Box<dyn ..>`; crossed once per lint call either way
 
 ### 5e. Where each part of K and the tip goes
 | Code today | Goes to |
 |---|---|
 | K `load`, `publish`, `Writer`, `Reader`, `field`, the file form, `SCOPES` (about 220 lines) | here |
 | K `plan`, `remember`, `replay`, `execute`'s job split (about 400 lines) | inbound/lint |
-| K `dependencies_current` (file reads), the stamp and content digest | SYS 28 Nov: the stamp is outbound/corpus's (`Stamp`); the content digest is this crate's (`KeyWriter`), hashed only for a file whose stamp moved, the bytes dropped at once (corpus decision 3); `SavedStamp`, `FileObservation`, `Observations`, `InputScope`, `RequestInputs` stay here | [changed: REVIEW 29 Nov: I1: "only for a file whose stamp moved" is a stamp shortcut, which the findings-only store (mechanisms.md M26, KEEP) does not have: a keeping run feeds every listed file's bytes to `KeyWriter` for its key, as K does (`kept.rs:384-397`; section 11, FACT 29 Nov), and no corpus read hashes (M30)]
+| K `dependencies_current` (file reads), the stamp and content digest | the stamp is outbound/corpus's (`Stamp`); the content digest is this crate's (`KeyWriter`), hashed only for a file whose stamp moved, the bytes dropped at once (corpus decision 3); `SavedStamp`, `FileObservation`, `Observations`, `InputScope`, `RequestInputs` stay here | "only for a file whose stamp moved" is a stamp shortcut, which the findings-only store (mechanisms.md M26, KEEP) does not have: a keeping run feeds every listed file's bytes to `KeyWriter` for its key, as K does (`kept.rs:384-397`; section 11, ), and no corpus read hashes (M30)
 | K `tree` (a walk of the whole tree into the scope key) | ADV: dropped; lint records the corpus's `observed` entries in `whole` and re-observes them (5c) |
 | K `build_identity`; the tip's build-id read (`stored.rs:446-458`) | the edge (decision 2) |
 | K `take_not_file_local` (the session reports it) | domain/programs (`Programs::cut`: a rule with no cut is file-local) |
@@ -392,20 +392,20 @@ program is prepared. Crossed once per lint call (read, keep); scope and file loo
 | main `f4ae3bd802`, core `lint_store` | **21** (26 with variants), plus 24 in `values::domain::stores` | 10 gone (`ReadStore` and its 7 methods, `OldRowBatch` and its `read`), `stored` and `postcard` replaced; the rest renamed in |
 | tip `2a207464c`, the four store files | **160** declarations, no trait, plus the SDK's `Cache` (1 + 2 variants) | all 160 |
 | K `ba657e79b`, `kept.rs` | **1** (`files_evaluated`, bench-hooks) plus `Cache::Session` | the variant goes (decision 1) |
-| drafted | **64 lines** (RECHECK 29 Nov: J3: after DATAFLOW's 6 derive lines and PROFILING's 14 `CachePoint` lines; was 34 items, 40 lines; ADV: + the `Box` forwarding impl; OWNER 28 Nov: + `ScopeLookup`, `RecordTruncated`) | — |
+| drafted | **64 lines** (J3: after DATAFLOW's 6 derive lines and PROFILING's 14 `CachePoint` lines; was 34 items, 40 lines; ADV: + the `Box` forwarding impl; + `ScopeLookup`, `RecordTruncated`) | — |
 
-### 5u. Domain pattern (DOMAIN 28 Nov, bead ryo-fmx3.1.13.23.4.107 phase C)
+### 5u. Domain pattern (, phase C)
 - **Renames followed**: none reach this crate's lines (it names no domain interface).
-- **nu-hex 0.4.0** (PM 28 Nov, tm-entries.md 5b): `src/domain/records/` is a concept. Its interface `Records` (crate-internal) is
+- **nu-hex 0.4.0** (, tm-entries.md 5b): `src/domain/records/` is a concept. Its interface `Records` (crate-internal) is
   what the three adapters ask of the record format: `key` (a `KeptKey` written from its `KeyField`s through `KeyWriter`), `read`
   (a `KeptRecord` from `RecordBytes` through `RecordReader`, or `RecordTruncated`), `write` (a `KeptScope` into `RecordBytes`
   through `RecordWriter`). `RecordsService` is stateless; the adapters call it statically. Values move out of `types/`:
   `records/{kept,key_writer,record_reader,record_writer}/value.rs`. Five tests: callers = the file and memory adapters (discard
   keeps nothing); crossed once per key, record or scope, never per byte; fixture = the real service over a few bytes (pure);
   second backend = none: the record format stays private because every call on it is per row (brief.md:89, N52), so it is not a
-  part to swap [changed: VERIFY 29 Nov: was "second backend = a compressed record format", against the N52 decision]; no `Option`, no bare primitive.
+  part to swap ; no `Option`, no bare primitive.
 
-### 5t. Tastemaker (TM 28 Nov, bead ryo-fmx3.1.13.23.4.104)
+### 5t. Tastemaker
 
 Every line obeys the rules of tm-rules.md that reach this crate (`crate-cache`, `nu-hex-cache`, `idiomatic-rust`; tm-entries.md):
 rows V12, V67 (cache's part) and V85 FIXED.
@@ -419,19 +419,19 @@ rows V12, V67 (cache's part) and V85 FIXED.
   the call stays because lint skips every key computation when the edge composed `discard` (perf row 10: per-request hashing cost
   +600 M instructions).
 
-**Files (TM 28 Nov).**
-- `src/lib.rs`: `pub mod outbound; pub mod domain; #[cfg(test)] mod cases;` and the flat re-exports of the PORTS and FACTORIES types (moves.tsv row 4) [changed: PICKS 29 Nov: pick 5: the cache declares one port, `CachePort`, and lint uses it directly (cache 14.8): was `pub mod inbound; ..` and the USE CASES types]. [changed: REVIEW 29 Nov: D2: follows SURFACE 28 Nov, which moved the trait to the use case; was `pub mod outbound; pub mod domain;` with `cache/interface.rs` (`CachePort`) and `cache/fixtures/` under outbound]
-- [changed: PICKS 29 Nov: pick 5: the cache declares one port, `CachePort`, and lint uses it directly (cache 14.8): no `src/inbound/`; the trait, its forwarding impl and the contract sit at the port: was `src/inbound/use_cases/cache/{interface, use_case}.rs` and `cache/fixtures/`]
+**Files ().**
+- `src/lib.rs`: `pub mod outbound; pub mod domain; #[cfg(test)] mod cases;` and the flat re-exports of the PORTS and FACTORIES types (moves.tsv row 4) pick 5: the cache declares one port, `CachePort`, and lint uses it directly (cache 14.8): was `pub mod inbound; ..` and the USE CASES types. follows , which moved the trait to the use case; pub mod domain;` with `cache/interface.rs` (`CachePort`) and `cache/fixtures/` under outbound
+- pick 5: the cache declares one port, `CachePort`, and lint uses it directly (cache 14.8): no `src/inbound/`; the trait, its forwarding impl and the contract sit at the port: was `src/inbound/use_cases/cache/{interface, use_case}.rs` and `cache/fixtures/`
 - `src/outbound.rs` (`pub mod cache;`), `src/outbound/cache.rs` (`pub mod interface; pub mod types; pub mod errors; pub mod factory; pub(crate) mod adapters; #[cfg(test)] mod fixtures;`),
   `cache/interface.rs` (`CachePort` and the `Box<C>` forwarding impl), `cache/fixtures.rs`, `cache/fixtures/contract.rs` (`check`: the case table every adapter runs),
-  `cache/fixtures/fake.rs` + `cache/fixtures/fake_test.rs`, `cache/types.rs` (`CacheLocation`, [changed: GAPS 29 Nov: gap 5: `CacheKeeping` dropped, FLAGS 29 Nov F4] `CacheDirectory`, `BuildIdentity`, `CacheFailure`, `CachePoint` and its `From<CachePoint> for PointName` [changed: RECHECK 29 Nov: D2, N50: `CachePoint` was not in the Files list]), `cache/errors.rs` (`CacheError`),
+  `cache/fixtures/fake.rs` + `cache/fixtures/fake_test.rs`, `cache/types.rs` (`CacheLocation`, gap 5: `CacheKeeping` dropped, F4 `CacheDirectory`, `BuildIdentity`, `CacheFailure`, `CachePoint` and its `From<CachePoint> for PointName` `CachePoint` was not in the Files list), `cache/errors.rs` (`CacheError`),
   `cache/factory.rs` (`discard`, `file`, `memory`), `cache/adapters.rs`, `cache/adapters/{discard,file,memory}.rs` + `cache/adapters/{discard,file,memory}/adapter.rs` (`CacheDiscardAdapter`, `CacheFileAdapter`,
   `CacheMemoryAdapter`, pub(crate)) + `adapter_test.rs`, `cache/adapters/file/constants.rs`, `cache/adapters/file/schemas.rs` (+ `schemas_test.rs`: the on-disk form).
-- `src/domain/records.rs`, `records/interface.rs` (`Records`) (nu-hex 0.4.0, DOMAIN 28 Nov: concept 0.2.0, PATTERN.md), `records/service.rs` (+ `service_test.rs`: `RecordsService`,
+- `src/domain/records.rs`, `records/interface.rs` (`Records`) (nu-hex 0.4.0, concept 0.2.0, PATTERN.md), `records/service.rs` (+ `service_test.rs`: `RecordsService`,
   `impl Records for RecordsService`), `records/types.rs` (`KeptKey`, `KeptRecord`, `KeptScope`, `ScopeLookup`, `RecordTruncated`, `KeyField`,
   `RecordBytes`, `RecordNumber`); values `records/{kept,key_writer,record_reader,record_writer}.rs` + `records/<name>/value.rs` + `value_test.rs`.
 
-**Surface (SURFACE 28 Nov, bead ryo-fmx3.1.13.23.4.115).** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 44 before, 44 after (38 USE CASES, 0 PORTS, 6 FACTORIES). 0 lines are listed private, each with its reason. Moved: the port `CachePort` leaves this crate for its one user. Lint declares `ryo_lint::CachePort` (same three calls) and an adapter over this crate. This crate now offers the calls as its use case, `ryo_cache::inbound::use_cases::cache::interface::CacheUseCase` (was `ryo_cache::CachePort`). `discard()`, `memory()` and `file(..)` are FACTORIES that answer `impl CacheUseCase`. The kept values and the record codecs (`Kept`, `KeptKey`, `KeptScope`, `KeyWriter`, `RecordReader`, `RecordWriter`, ..) stay public: lint writes and reads its records with them. Nothing goes private. [changed: REVIEW 29 Nov: A1: the listing has 50 public lines now: 45 USE CASES, 0 PORTS, 5 FACTORIES (DATAFLOW 29 Nov added `KeptKey`'s six derive lines; `CacheDirectory` listed under USE CASES, which `CacheError` reaches); the contract and fake moved beside the use case (A2)]
+**Surface .** Owner: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 44 before, 44 after (38 USE CASES, 0 PORTS, 6 FACTORIES). 0 lines are listed private, each with its reason. Moved: the port `CachePort` leaves this crate for its one user. Lint declares `ryo_lint::CachePort` (same three calls) and an adapter over this crate. This crate now offers the calls as its use case, `ryo_cache::inbound::use_cases::cache::interface::CacheUseCase` (was `ryo_cache::CachePort`). `discard()`, `memory()` and `file(..)` are FACTORIES that answer `impl CacheUseCase`. The kept values and the record codecs (`Kept`, `KeptKey`, `KeptScope`, `KeyWriter`, `RecordReader`, `RecordWriter`, ..) stay public: lint writes and reads its records with them. Nothing goes private. the listing has 50 public lines now: 45 USE CASES, 0 PORTS, 5 FACTORIES (added `KeptKey`'s six derive lines; `CacheDirectory` listed under USE CASES, which `CacheError` reaches); the contract and fake moved beside the use case (A2)
 
 ## 6. Proof it brings
 **Carried as they are, restated against `CachePort`** (one case table, `fixtures/contract.rs`, run by `file`, `memory`
@@ -498,7 +498,7 @@ blocks: no home under the draft).
 | the `tm` image and Tastemaker's check | `ryo::linter::Cache::At(...join(RYO_STORE))`, `None` on a dry run (`tastemaker/.../adapters/ryo/schemas.rs:533-535`); `TM_CHECK_SESSION=retained` uses the whole-session store (bead) | unchanged for `At`; the `retained` mode has nothing to open if decision 1 is taken |
 | the benchmark crate's local engine adapter | `WorkerState::Retained(path)` -> `Cache::At(path.clone())` (`benchmark/.../local/adapter.rs:190-192`) | unchanged |
 | main's adapter bench `core/benches/performance/lint_store` | the three factories | **restore**, over `file`, `memory`, `discard`: `read` and `keep` of a store of N scopes and M file records |
-| the retention matrix `crates/ryo/benchmarks/retention/edit_matrix.py` | reads `.ryo_cache/findings.postcard` (stale on the tip and on K) | point it at the file `file()` writes; until then it measures nothing of the cache | [changed: REVIEW 29 Nov: G1: the file it must read is `.ryo_cache/findings.bin` (the file adapter's `FILE`, constants.rs from `kept.rs:25-29`); the script is benchmarks' (its moves.tsv row, path-only today), listed for the reconcile pass in review.md]
+| the retention matrix `crates/ryo/benchmarks/retention/edit_matrix.py` | reads `.ryo_cache/findings.postcard` (stale on the tip and on K) | point it at the file `file()` writes; until then it measures nothing of the cache | the file it must read is `.ryo_cache/findings.bin` (the file adapter's `FILE`, constants.rs from `kept.rs:25-29`); the script is benchmarks' (its moves.tsv row, path-only today), listed for the reconcile pass in review.md
 | Tastemaker `benchmarks/project/store_matrix.py` | a "closed-contribution" row of the kept store (project sheet) | changes meaning: no carried rows are kept |
 | Ruff, Oxlint, Clippy parity suites | `Cache::None` | unchanged |
 ```
@@ -507,21 +507,21 @@ Cache::At(path.clone())  @2a207464c:crates/ryo/crates/benchmark/src/outbound/eng
 ryo::linter::Cache::At(std::path::PathBuf::from(&*store.directory.0).join(RYO_STORE))  @2a207464c:crates/tastemaker/crates/core/src/outbound/analysis/adapters/ryo/schemas.rs:533
 ```
 
-G2 (REVIEW 29 Nov): the gate reads no stderr key or tracing event of this crate. `window-warm.py` reads the store's size as the bytes under `.ryo_cache` (`size(store)`) and whether each run's output equals the cold one; the file adapter writes only `findings.bin` (and its temp file, renamed) under `CacheLocation.directory`, which the SDK sets to the `Cache::At` directory, so the store cell measures this crate's file. K's `files_evaluated` counter stays with the SDK's hooks (5e).
+G2 (): the gate reads no stderr key or tracing event of this crate. `window-warm.py` reads the store's size as the bytes under `.ryo_cache` (`size(store)`) and whether each run's output equals the cold one; the file adapter writes only `findings.bin` (and its temp file, renamed) under `CacheLocation.directory`, which the SDK sets to the `Cache::At` directory, so the store cell measures this crate's file. K's `files_evaluated` counter stays with the SDK's hooks (5e).
 
 ## 9. Checks
 IMPORTS: measure
-[changed: PROFILING 29 Nov: IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)]
+IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments` (profiling-beads/; PATTERN.md section 9)
 CROSSED: per request
 
-- Imports: `measure` alone (the injected kit; RECHECK 29 Nov: J3: was "no Ryo crate", stale since the IMPORTS line above) (the draft names no other domain type: keys and records are the cache's own). Outside: `blake3` (K
+- Imports: `measure` alone (the injected kit; J3: was "no Ryo crate", stale since the IMPORTS line above) (the draft names no other domain type: keys and records are the cache's own). Outside: `blake3` (K
   and the tip both use it). `CacheLocation.directory` is a `Box<str>` as on main; reading and writing it is the only I/O.
 - Layout words: none. No `Vec<Vec<u64>>`, table, column, row or plan type in any signature.
 - Crossed: `read` and `keep` once per lint call; `keeps` once per lint call; `Kept::find` once per request and a map
   look-up per file, both on an owned value (no port call).
 - Generic or `dyn`: ADV: lint is generic over `Ca`; the SDK fixes `Ca = Box<dyn CachePort>` (forwarding impl), crossed
   once per lint call; not a hot path. `RecordReader`, `RecordWriter` and `KeyWriter::field` are concrete and `#[inline]`
-  (called per finding field from lint's crate). [changed: REVIEW 29 Nov: C5: lint holds `Arc<dyn ryo_lint::CachePort>` (lint api.txt:186), one `dyn` crossed once per lint call; no `Box<dyn CacheUseCase>` is needed]
+  (called per finding field from lint's crate). lint holds `Arc<dyn ryo_lint::CachePort>` (lint api.txt:186), one `dyn` crossed once per lint call; no `Box<dyn CacheUseCase>` is needed
 - Tastemaker: new `crate-cache` and `nu-hex-cache` entries; the two shared rules `one-cache-one-engine` and
   `digest-not-stamp-alone` apply as they are; the SDK spec's `ryo::linter::Cache` re-export stays.
 
@@ -570,14 +570,14 @@ CROSSED: per request
    plus section 5b', against build 139 (Django warm 68.8 ms, one edit 2,469 ms CPU, measured 28 Nov; stage-3 bars 32 ms and 177 ms; K 475 ms). Why: aim 1, every cell at
    build 139 or better, and 5b' is unmeasured; the project sheet's decision 3 depends on the same figure. What we get:
    this sheet and the project sheet agreed on figures. **Recommend (the review's): measure the warm and one-edit cells.**
-   Measured at the gate: Django warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md) beyond their measured noise floor, build 139 re-measured in the same window (gate-outcome.md), with 5b'; a check, not a choice (STUB 28 Nov: the stage-3 bars 32 ms and 177 ms are not the gate).
+   Measured at the gate: Django warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, measured 28 Nov with window-warm.py, stub-compile.md) beyond their measured noise floor, build 139 re-measured in the same window (gate-outcome.md), with 5b'; a check, not a choice (the stage-3 bars 32 ms and 177 ms are not the gate).
 7. **Tests of the dropped whole-session store (UNKNOWNS.md U11-03).** Example: ten dropped rows (`stored.rs` 3,
    `request_answers.rs` 2, `observations` 2, `validated_frontiers` 2, `stores` 1) rest on "Accept all picks for now is good"
    applied to decisions 14.1 (drop the whole-session store) and 14.4 (the store holds findings only). **Recommend: confirm;
    the code they test is not built.**
    Accepted 29 Nov (owner: sure.): confirmed: the ten rows stay dropped with the code they test.
-   [changed: REVIEW 29 Nov: I3: an eleventh row joins them, `both_timestamps_must_precede_the_snapshot_tick` (`request_answers.rs:606`): it was restated to "(its work order: the stamp rule)", which is no path and no rule any work order carries (section 11, FACT 29 Nov: no stamp rule is drafted); tests.tsv drops it on decision 14.1's and this decision's words]
-8. **Where the cache's three calls are declared (REVIEW 29 Nov: A3 against nu-hex's layers).** Example: SURFACE 28 Nov made
+   an eleventh row joins them, `both_timestamps_must_precede_the_snapshot_tick` (`request_answers.rs:606`): it was restated to "(its work order: the stamp rule)", which is no path and no rule any work order carries (section 11, no stamp rule is drafted); tests.tsv drops it on decision 14.1's and this decision's words
+8. **Where the cache's three calls are declared (A3 against nu-hex's layers).** Example: made
    them `ryo_cache::inbound::use_cases::cache::interface::CacheUseCase`, and lint declares the same three as `ryo_lint::CachePort`
    with an adapter that forwards to it (lint api.txt:158-161, :198). Inside this crate the three adapters
    (`src/outbound/cache/adapters/*`) implement that inbound trait and `factory.rs` returns it, but nu-hex 0.4.0 says "domain
@@ -595,7 +595,7 @@ CROSSED: per request
    SDK and command-line compositions, `checks/dataflow_paths.py` (`sdk_cache`, the command line's `cache`); corpus has the
    same shape (`CorpusUseCase`). **My pick: (a).**
    Accepted 29 Nov (owner: "sure whatever those look fine"): the cache declares one port, `ryo_cache::outbound::cache::interface::CachePort` (keeps, read, keep), under PORTS; lint holds it as `Arc<dyn CachePort>` directly, as it holds the scheduler's; lint's `CachePort` and its forwarding adapter go, and the edges compose cache's factories straight into `LintPorts.cache`.
-9. **Whether the key and record codecs count as reachable from the use case (REVIEW 29 Nov: A2).** Example: `KeyWriter`,
+9. **Whether the key and record codecs count as reachable from the use case (A2).** Example: `KeyWriter`,
    `RecordWriter`, `RecordReader` and their field types (`KeyField`, `RecordBytes`, `RecordNumber`, `RecordTruncated`) appear
    in no signature of `CacheUseCase` or of the types it reaches (`Kept`, `ScopeLookup`, `KeptScope`, `KeptKey`, `KeptRecord`);
    lint needs them to make the keys `Kept::find` and `put` take and to write and read its records (decision 4: bytes the cache
@@ -608,27 +608,27 @@ CROSSED: per request
    Accepted 29 Nov (owner: "sure whatever those look fine"): the key maker and the record writer and reader stay public: checklist A2 counts the one builder and reader of a reachable type as reachable, so `lint` neither hashes nor frames on its own.
 
 ## 11. Not checked
-- No figure here was re-measured; all come from bead ryo-fmx3.1.11.14 and `engine/STATE.md:8610-8613, 8865, 10975`.
+- No figure here was re-measured; all come from and `engine/STATE.md:8610-8613, 8865, 10975`.
   Section 5b''s warm figure is a claim, not a measurement (decision 6).
 - K's 762 lines were read in parts (`1-260, 320-480, 636-730`); lines 260-320 (`replay`'s merge) and 480-636 (the
-  encoders) were not read line by line. The split in 5e ("about 220" and "about 400" lines) is an estimate by function. FACT 29 Nov: read to the function boundaries (`kept.rs` at ba657e79b, 762 lines): this crate's part is `field` (:422-427), `Writer`, `Reader` and the answer codec (:479-639), `load` and `publish` (:640-728), 256 lines plus the file form's constants and types (:25-94); lint's part is `execute`, `remember`, `replay`, `plan`, `dependencies_current`, `file_of` (:95-421) and `tree`/`normalized` (:428-462), 362 lines; `build_identity` (:463-478) is made once at the edge (mechanisms.md M29); tests :729-762. [changed: FACT 29 Nov: was "about 220" / "about 400"]
+  encoders) were not read line by line. The split in 5e ("about 220" and "about 400" lines) is an estimate by function. read to the function boundaries (`kept.rs` at ba657e79b, 762 lines): this crate's part is `field` (:422-427), `Writer`, `Reader` and the answer codec (:479-639), `load` and `publish` (:640-728), 256 lines plus the file form's constants and types (:25-94); lint's part is `execute`, `remember`, `replay`, `plan`, `dependencies_current`, `file_of` (:95-421) and `tree`/`normalized` (:428-462), 362 lines; `build_identity` (:463-478) is made once at the edge (mechanisms.md M29); tests :729-762.
 - That the old image's `retained.rs` had no file-local guard rests on a grep of that file for `local`, `cross`, `guard`
-  (no such check) and on the bead's note; its 770 lines were not read. FACT 29 Nov: read: `check` (`@ab8b13b6cc:crates/ryo/crates/engine/benches/vec/retained.rs:626` on) reuses a file's kept answer whenever its key matches, the key being `file_key(scope, name, mode, version)` (:513), and asks nothing of whether a rule reads other files; `local` (:232) is a path test (relative, no `..`), not a guard. So it had no file-local guard. [changed: FACT 29 Nov: was "rests on a grep"]
+  (no such check) and on the bead's note; its 770 lines were not read. read: `check` (`@ab8b13b6cc:crates/ryo/crates/engine/benches/vec/retained.rs:626` on) reuses a file's kept answer whenever its key matches, the key being `file_key(scope, name, mode, version)` (:513), and asks nothing of whether a rule reads other files; `local` (:232) is a path test (relative, no `..`), not a guard. So it had no file-local guard.
 - Main's `ryo_values::domain::stores` items were counted (24), not read one by one; which of the tip's 27 are still read
   by anything (`core/src/inbound/use_cases/lint/types.rs` and `core/src/outbound/language` name the module) is not
   checked; their fate is the values split's.
 - The count of callers on main (core 12, sdk 4, cli 4) excludes tests and fixtures by file name; 19 cli files and 35
   core files name the port in all.
 - Whether `memory()` has a product caller after the regroup (main's SDK `query run` used it,
-  `sdk/src/resources/query/run/composition.rs:101`) is not checked. FACT 29 Nov: none at 2a207464c: the only `.memory()` calls under crates/ryo and crates/tastemaker are `process.memory()` in the two distribution benches (`distribution/benches/resources.rs:213`), a different method. [changed: FACT 29 Nov]
+  `sdk/src/resources/query/run/composition.rs:101`) is not checked. none at 2a207464c: the only `.memory()` calls under crates/ryo and crates/tastemaker are `process.memory()` in the two distribution benches (`distribution/benches/resources.rs:213`), a different method.
 - How the tip's `retained` Tastemaker mode is switched (`TM_CHECK_SESSION`, `--tm-batch-retained`) was taken from the
-  bead; no file at the tip was found by `git grep` in `crates/tastemaker/cli/src` or the analysis adapter. FACT 29 Nov: by the bench entry's flag: `crates/tastemaker/benchmarks/project/live/tm_main.rs:42` matches `--tm-batch-retained` (usage at :4: `--tm-batch-retained ROOT MANIFEST OUT`); `store_matrix.py` drives it. [changed: FACT 29 Nov]
+  bead; no file at the tip was found by `git grep` in `crates/tastemaker/cli/src` or the analysis adapter. by the bench entry's flag: `crates/tastemaker/benchmarks/project/live/tm_main.rs:42` matches `--tm-batch-retained` (usage at :4: `--tm-batch-retained ROOT MANIFEST OUT`); `store_matrix.py` drives it.
 - The stamp rules from `request_answers.rs` (`older_than`, both timestamps before the run's start) are named here, not
   drafted; the corpus sheet (now written) leaves them to this one as keeping policy. The draft keeps no stamp shortcut
   (section 5c), so no rule is needed yet; not agreed between the two sheets. If one is drafted, both times exist only
   for a file read from disk (corpus' `Stamp.origin` is `FileOrigin::Disk { identity, modified, changed }`; a `Given`
-  file has neither and is always hashed; OWNER 28 Nov no Option, reconcile), and a stat answers `PathStat::Found(StampedEntry)`
-  or `Missing`, not a `CorpusEntry`. FACT 29 Nov: settled: the findings-only store (mechanisms.md M26, KEEP) keys each file by the hash of its bytes with the scope, path and mode (`@ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:384` to :397), with no stamp shortcut, so no stamp rule is drafted or needed; `older_than` belongs to the whole-session store M26 replaces. [changed: FACT 29 Nov: was "not agreed"]
+  file has neither and is always hashed; no Option, reconcile), and a stat answers `PathStat::Found(StampedEntry)`
+  or `Missing`, not a `CorpusEntry`. settled: the findings-only store (mechanisms.md M26, KEEP) keys each file by the hash of its bytes with the scope, path and mode (`@ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:384` to :397), with no stamp shortcut, so no stamp rule is drafted or needed; `older_than` belongs to the whole-session store M26 replaces.
 - ADV: the adversarial review added three quotes (`kept.rs:714, 726`; none other) and re-checked them; it did not
   measure anything, and the "observed entries instead of the tree walk" fix (5c) rests on the corpus sheet's
   `observed` line, not on a trace of every existence check the project read makes.
@@ -639,15 +639,15 @@ CROSSED: per request
 - The corpus draft (`outbound/corpus/api.txt`, written while this sheet was) was read only for `FileVersion`, `Stamp`
   and its line on the tip's `Stamp`; the two sheets have not been reconciled line by line.
 
-## RECONCILE 29 Nov (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+##
 
-Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: RECONCILE 29 Nov: ..]` tag.
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `..` tag.
 
-- edges/sdk and inbound/lint now name `Arc<dyn ryo_lint::CachePort>` over this crate's `CacheUseCase` (lint's imports line restated; the SDK sheet's earlier `Box<dyn CachePort>` lines, 7, 11, 190, 211, 319, 684, are the pre-SURFACE record, superseded by its section 5r line 431). benchmarks' `edit_matrix.py` reads `.ryo_cache/findings.bin` (moves row: the builder writes it). DECIDED (PICKS 29 Nov, owner: "sure whatever those look fine"; was WAITING) 14.8, 14.9.
+- edges/sdk and inbound/lint now name `Arc<dyn ryo_lint::CachePort>` over this crate's `CacheUseCase` (lint's imports line restated; the SDK sheet's earlier `Box<dyn CachePort>` lines, 7, 11, 190, 211, 319, 684, are the pre-SURFACE record, superseded by its section 5r line 431). benchmarks' `edit_matrix.py` reads `.ryo_cache/findings.bin` (moves row: the builder writes it). DECIDED (, owner: "sure whatever those look fine"; was WAITING) 14.8, 14.9.
 
-## PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166.14; locked spec profiling-beads/14-cache.md; PATTERN.md section 9)
+##
 
-Takes the kit: `factory::discard`, `factory::file`, `factory::memory` (api.txt, each line tagged `[changed: PROFILING 29 Nov: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+Takes the kit: `factory::discard`, `factory::file`, `factory::memory` (api.txt, each line tagged `..`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
 - `cache.keeps` (`Keeps`)
 - `cache.read` (`Read`)
 - `cache.read.io` (`ReadIo`)
@@ -664,4 +664,4 @@ No point here (one line per place: per cell, per row, per element or per token; 
 
 Swappable parts injected through `new`: the store itself (file, memory, discard).
 
-The record format (`Records`) stays private, on one line: every call on it is per row or element (`key` per key, `read` per record, `write` per scope; K kept.rs:640-683, :684-728), so it is not a part worth injecting (PATTERN.md section 9 rule 5). [changed: RECHECK-SHARED 29 Nov: N52]
+The record format (`Records`) stays private, on one line: every call on it is per row or element (`key` per key, `read` per record, `write` per scope; K kept.rs:640-683, :684-728), so it is not a part worth injecting (PATTERN.md section 9 rule 5). N52
