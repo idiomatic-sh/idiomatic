@@ -374,46 +374,58 @@ one-trait design.
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-measure --all-targets --all-features --offline
-         exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-measure --features fixtures -sss > /tmp/ryo_measure.api && python3 \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_measure \
-         /tmp/ryo_measure.api
-         prints nothing
-      cargo test -p idiomatic-sh-ryo-measure --features fixtures --no-fail-fast
-         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
-         `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-   INTEGRATOR (bead .26 runs these when the crate joins; not yours):
-      cargo test -p idiomatic-sh-ryo-measure --features fixtures   passes: the 10 rows of tests.tsv, none ignored
-      cargo tree -p idiomatic-sh-ryo-measure --edges normal --depth 1 | grep -c -v '^idiomatic-sh-ryo-measure'
-         prints 0 (no dependency at all)
-      tm check crates/ryo   passes crate-measure, domain-measure, measure-is-pure with no new violation
-      nm --defined-only "$OUTDIR"/tm "$OUTDIR"/vec "$OUTDIR"/vec_ts "$OUTDIR"/vec_rust "$OUTDIR"/ryo | grep -cE \
-         'profile_tools|ryo_profile|InstrumentsRunCountersAdapter|RecordingInstruments|CountingAllocator'
-         prints 0 (G4, G5; OUTDIR is the image directory of `one-engine/scripts/build.sh REV OUTDIR`,
-         gate-nocopy.md:26)
-      env PRICE_COMPARE_TAG="$(git rev-parse --short=9 HEAD)" python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-line-run.py "$(git rev-parse --short=9 \
-         HEAD)" "$OUTDIR" cg fastapi dagster hono ripgrep root
-         exits 0 and writes one-engine/runs/price-line/<tag>/<project>/{old,entry}/trace.cg (gate-nocopy.md:32)
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 \
-         HEAD)" || echo "BREACH $p"; done
-         prints every `CRATE <lib>` line within +0.2% of build 139 (G1 with `InstrumentsOff` composed) and no BREACH
-         line
-      for p in fastapi dagster hono ripgrep root; do python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py "$(git rev-parse --short=9 \
-         HEAD)" $p || echo "BREACH $p"; done
-         prints no BREACH line (G3, allocator calls no more than +0.5%)
-      cargo bench -p idiomatic-sh-ryo-measure --bench performance -- --sample-count 3
-         exits 0 and prints the three growth measures
-      benchmark-collector profile crate:ryo_measure --by-crate --observers all --out /tmp/ryo_measure-profile
-         exits 0 and writes /tmp/ryo_measure-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
-         domain/measure && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py \
-         outputs /tmp/ryo_measure-profile --crate ryo_measure
-         prints nothing
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-measure --all-targets --all-features --offline` | exits 0 with no warning |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing |
+| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-measure --features fixtures --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace) and build-notes.md lists it by name as STUB-GAP |
+
+```bash
+# B2: list the built crate's public items (with the test-only fixtures feature) and compare them with api.txt.
+cargo public-api -p idiomatic-sh-ryo-measure --features fixtures -sss > /tmp/ryo_measure.api && \
+  python3 $C/checks/listing-diff.py ryo_measure /tmp/ryo_measure.api
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | every tests.tsv row passes | `cargo test -p idiomatic-sh-ryo-measure --features fixtures` | the 10 rows of tests.tsv pass, none ignored |
+| I2 | the crate depends on nothing | see I2 below | prints 0 |
+| I3 | Tastemaker passes on the crate | `tm check crates/ryo` | crate-measure, domain-measure, measure-is-pure pass with no new violation |
+| I4 | no test-only code and no real tool in a release image (G4, G5) | see I4 below | prints 0 |
+| I5 | the price-line traces exist for the gate workloads | see I5 below | exits 0 and writes one-engine/runs/price-line/<tag>/<project>/{old,entry}/trace.cg (gate-nocopy.md:32) |
+| I6 | instructions within +0.2% of build 139 with `InstrumentsOff` composed (G1) | see I6 below | every `CRATE <lib>` line within +0.2% of build 139 and no BREACH line |
+| I7 | allocator calls within +0.5% of build 139 (G3) | see I7 below | no BREACH line |
+| I8 | the crate bench runs at N and 4N; the Off costs what nothing costs | `cargo bench -p idiomatic-sh-ryo-measure --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures |
+| I9 | the crate appears in every per-crate measure | `benchmark-collector profile crate:ryo_measure --by-crate --observers all --out /tmp/ryo_measure-profile` | exits 0 and writes /tmp/ryo_measure-profile/by-crate.json |
+| I10 | the PROFILE item holds and no per-crate measure is missing | see I10 below | prints nothing |
+
+```bash
+# I2: count the crate's normal dependencies (measure-is-pure: none).
+cargo tree -p idiomatic-sh-ryo-measure --edges normal --depth 1 | grep -c -v '^idiomatic-sh-ryo-measure'
+# I4: no real tool or test-only type in the release images (OUTDIR is the image directory of
+# `one-engine/scripts/build.sh REV OUTDIR`, gate-nocopy.md:26).
+nm --defined-only "$OUTDIR"/tm "$OUTDIR"/vec "$OUTDIR"/vec_ts "$OUTDIR"/vec_rust "$OUTDIR"/ryo \
+  | grep -cE 'profile_tools|ryo_profile|InstrumentsRunCountersAdapter|RecordingInstruments|CountingAllocator'
+# I5: trace the five gate workloads for this tag.
+env PRICE_COMPARE_TAG="$(git rev-parse --short=9 HEAD)" python3 $S/price-line-run.py \
+  "$(git rev-parse --short=9 HEAD)" "$OUTDIR" cg fastapi dagster hono ripgrep root
+# I6: instruction counts by crate on each gate workload, compared with build 139.
+for p in fastapi dagster hono ripgrep root; do
+  PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"
+done
+# I7: allocator calls on each gate workload, compared with build 139.
+for p in fastapi dagster hono ripgrep root; do
+  python3 $S/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"
+done
+# I10: the static PROFILE check, then the crate's per-crate measures.
+python3 $C/checks/profiling.py static domain/measure && \
+  python3 $C/checks/profiling.py outputs /tmp/ryo_measure-profile --crate ryo_measure
+```
 
 ## 6. If the work order is wrong
 

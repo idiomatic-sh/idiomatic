@@ -718,77 +718,78 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 
 ## 5. Done when
 
-The price, nm and window lines of the INTEGRATOR half run at the gate from the crate's worktree against build 139's
-images (gate-nocopy.md).
+The price, nm and window checks of the Integrator table run at the gate from the crate's worktree against build 139's
+images (gate-nocopy.md). `IMG` is `/workspaces/idiomatic-target/operators-landing-images`.
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-operators --all-targets --all-features --offline
-         exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-operators -sss > /tmp/ryo_operators.api && python3 \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_operators \
-         /tmp/ryo_operators.api
-         prints nothing (rustdoc JSON of the crate may stand in for the text)
-      cargo test -p idiomatic-sh-ryo-operators --features fixtures --no-fail-fast
-         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
-         `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-      cargo clippy -p idiomatic-sh-ryo-operators --all-targets --features fixtures -- -D warnings   passes
-      find crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators -name \
-         item.rs | wc -l
-         prints 34
-      find crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions -name item.rs | wc -l
-         prints 14
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
-         domain/operators
-         prints nothing
-   INTEGRATOR (bead .26, when the crate joins; not yours: real dependencies, tm, images; gate-nocopy.md):
-      cargo test -p idiomatic-sh-ryo-operators --features fixtures
-         passes, every tests.tsv row whose destination is in the crate passes, by name (246 rows: 54 carried, 166
-         restated, 25 new, 1 dropped; the end-to-end row runs at the gate); none ignored; the 8 compile_fail doctests
-         fail to compile
-      cargo test -p idiomatic-sh-ryo-operators --test allocation --features fixtures    passes
-      cargo bench -p idiomatic-sh-ryo-operators --bench performance --no-run
-         exits 0 (the bench builds against the listing)
-      cargo tree -p idiomatic-sh-ryo-operators --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort \
-         -u
-         prints exactly measure, operators, symbols, table, tree
-      git grep -n -E 'VEC_OLD_|sw!\(|visit_slots|fn parameters\(|"operator \{other\} not in the step \
-         set"|unimplemented functions' -- crates/ryo
-         prints nothing
-      git grep -n -E 'dyn (PlanInputs|Resources|Prepare|Run|OperatorCatalog|Compare|Kernels|KernelPrepare|Stops)\b' -- \
-         crates/ryo
-         prints nothing
-      tm check crates/ryo    passes the step 8 entries with no new violation
-      bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD) \
-         /workspaces/idiomatic-target/operators-landing-images && PRICE_COMPARE_TAG=gate-operators python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-line-run.py $(git rev-parse HEAD) \
-         /workspaces/idiomatic-target/operators-landing-images cg fastapi dagster hono ripgrep root
-         exits 0: findings equal build 139's on every bench (Ruff 412/413 on three and 411/413 on dagster, Oxlint
-         2,644/2,687, Clippy 1,015/1,015 unchanged)
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py gate-operators || exit 1; done
-         exits 0: CRATE ryo_operators and TOTAL no more than +0.2% on each (G1)
-      for p in fastapi dagster hono ripgrep root; do python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py gate-operators $p || exit 1; \
-         done
-         exits 0: MALLOC no more than +0.5% on each (G3)
-      for i in tm vec vec_ts vec_rust; do nm --defined-only /workspaces/idiomatic-target/operators-landing-images/$i | \
-         grep -cE 'Crossings|CountingStore|CountingAllocator|profile_tools|RecordingInstruments'; done
-         prints 0 four times (G4, G5)
-      bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash \
-         /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh gate-operators \
-         "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/operators-landing-images@$(git \
-         rev-parse HEAD)" cold && python3 /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-table.py \
-         gate-operators-new
-         every peak, CPU, ten-worker wall, warm and one-edit cell at build 139 (gate-operators-b139, same window,
-         medians of three) or better beyond its nf139 noise floor (G2 and the bar table)
-      cargo bench -p idiomatic-sh-ryo-operators --bench performance -- --sample-count 3
-         exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_operators --by-crate --observers all --out /tmp/ryo_operators-profile
-         exits 0 and writes /tmp/ryo_operators-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-         /tmp/ryo_operators-profile --crate ryo_operators
-         prints nothing
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-operators --all-targets --all-features --offline` | exits 0 with no warning |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-operators --features fixtures --no-fail-fast` | none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
+| B4 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-operators --all-targets --features fixtures -- -D warnings` | passes |
+| B5 | one item directory per operator | `find crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators -name item.rs \| wc -l` | prints 34 |
+| B6 | one item directory per function | `find crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions -name item.rs \| wc -l` | prints 14 |
+| B7 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static domain/operators` | prints nothing |
+
+```bash
+# B2: list the built crate's public items and compare them with api.txt.
+cargo public-api -p idiomatic-sh-ryo-operators -sss > /tmp/ryo_operators.api && \
+  python3 $C/checks/listing-diff.py ryo_operators /tmp/ryo_operators.api
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | every tests.tsv row whose destination is in the crate passes against the real crates | `cargo test -p idiomatic-sh-ryo-operators --features fixtures` | passes: every row by name (246 rows: 54 carried, 166 restated, 25 new, 1 dropped; the end-to-end row runs at the gate); none ignored; the 8 compile_fail doctests fail to compile |
+| I2 | allocations do not grow with the cell count N | `cargo test -p idiomatic-sh-ryo-operators --test allocation --features fixtures` | passes |
+| I3 | the bench builds against the listing | `cargo bench -p idiomatic-sh-ryo-operators --bench performance --no-run` | exits 0 |
+| I4 | the crate imports exactly what its sheet says | `cargo tree -p idiomatic-sh-ryo-operators --edges normal --depth 1 \| grep -o 'idiomatic-sh-ryo-[a-z_-]*' \| sort -u` | prints exactly measure, operators, symbols, table, tree |
+| I5 | no switch, text dispatch or old fallback is left | see I5 below | prints nothing |
+| I6 | no domain trait is held as `dyn` | see I6 below | prints nothing |
+| I7 | Tastemaker passes on the crate | `tm check crates/ryo` | passes the step 8 entries with no new violation |
+| I8 | findings equal build 139's on every bench | see I8 below | exits 0: Ruff 412/413 on three and 411/413 on dagster, Oxlint 2,644/2,687, Clippy 1,015/1,015 unchanged |
+| I9 | instructions within +0.2% of build 139 (gate G1) | see I9 below | exits 0: CRATE ryo_operators and TOTAL no more than +0.2% on each |
+| I10 | allocator calls within +0.5% of build 139 (gate G3) | see I10 below | exits 0: MALLOC no more than +0.5% on each |
+| I11 | no test-only code or real tool in a release image (G4, G5) | see I11 below | prints 0 four times |
+| I12 | every bar cell holds build 139 (G2 and the bar table) | see I12 below | every peak, CPU, ten-worker wall, warm and one-edit cell at build 139 (gate-operators-b139, same window, medians of three) or better beyond its nf139 noise floor |
+| I13 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-operators --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I14 | the crate appears in every per-crate measure | `benchmark-collector profile crate:ryo_operators --by-crate --observers all --out /tmp/ryo_operators-profile` | exits 0 and writes /tmp/ryo_operators-profile/by-crate.json |
+| I15 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/ryo_operators-profile --crate ryo_operators` | prints nothing |
+
+```bash
+# I5: no VEC_* switch, sw! macro, text slot walk, parameter text pass or text dispatch fallback anywhere.
+git grep -n -E \
+  'VEC_OLD_|sw!\(|visit_slots|fn parameters\(|"operator \{other\} not in the step set"|unimplemented functions' -- crates/ryo
+# I6: no reader, store or domain trait held as dyn.
+git grep -n -E 'dyn (PlanInputs|Resources|Prepare|Run|OperatorCatalog|Compare|Kernels|KernelPrepare|Stops)\b' -- crates/ryo
+# I8: build the images and run the price line (findings and Callgrind by crate) on the five gate workloads.
+bash $P/images.sh $(git rev-parse HEAD) /workspaces/idiomatic-target/operators-landing-images && \
+  PRICE_COMPARE_TAG=gate-operators python3 $S/price-line-run.py $(git rev-parse HEAD) \
+    /workspaces/idiomatic-target/operators-landing-images cg fastapi dagster hono ripgrep root
+# I9: instruction counts by crate on each gate workload, compared with build 139.
+for p in fastapi dagster hono ripgrep root; do
+  PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py gate-operators || exit 1
+done
+# I10: allocator calls on each gate workload, compared with build 139.
+for p in fastapi dagster hono ripgrep root; do
+  python3 $S/price-malloc-calls.py gate-operators $p || exit 1
+done
+# I11: count test-only and tool symbols in each release image.
+for i in tm vec vec_ts vec_rust; do
+  nm --defined-only /workspaces/idiomatic-target/operators-landing-images/$i \
+    | grep -cE 'Crossings|CountingStore|CountingAllocator|profile_tools|RecordingInstruments'
+done
+# I12: the bar table: build 139 and the new images in one quiet window, then the comparison.
+bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash $G/window-nine.sh gate-operators \
+  "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/operators-landing-images@$(git rev-parse HEAD)" \
+  cold && \
+  python3 $G/window-table.py gate-operators-new
+```
 
 ## 6. If the work order is wrong
 

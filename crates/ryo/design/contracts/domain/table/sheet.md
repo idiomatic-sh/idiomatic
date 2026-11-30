@@ -382,7 +382,7 @@ crates/domain/idiomatic-sh-ryo-table/src/
 │   ├── interface.rs           # StoreFactory (`type Store: Tables`, `worker`)
 │   ├── types.rs               # WorkerShare
 │   ├── fixtures.rs            # `pub mod contract;` only
-│   └── fixtures/                 # the `fixtures` concept or value
+│   └── fixtures/                 # test support behind the `fixtures` feature
 │       └── contract.rs        # the case every factory runs: `each_worker_store_runs_the_table_cases` (section 6e)
 ├── tables.rs                  # `pub mod interface; pub mod types; mod errors; pub mod shape;` `#[cfg(feature = "fixtures")] pub mod fixtures;`
 └── tables/                    # contract concept: outbound/store's `Store` implements `Tables`; no service.rs
@@ -399,7 +399,7 @@ crates/domain/idiomatic-sh-ryo-table/src/
     │   ├── value.rs           # WordMap: `new`, `own` (the maps build 139's packet makes once per file, packet.rs:104-120)
     │   └── value_test.rs      # a map made from base and own words answers each word's run number
     ├── fixtures.rs            # `pub mod contract; pub mod crossings; pub mod store;` only
-    └── fixtures/                 # the `fixtures` concept or value
+    └── fixtures/                 # test support behind the `fixtures` feature
         ├── contract.rs        # the cases every store runs (sections 6d, 6e; tests.tsv rows naming contract.rs)
         ├── crossings.rs       # Crossings, the spike C counters renamed (section 6e)
         └── store.rs           # CountingStore: the one fixture store, one `Vec<CellWord>` per column, implements `Tables` and `StoreFactory`

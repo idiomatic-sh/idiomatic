@@ -298,15 +298,7 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
          with InstrumentsOff.
    MAY IMPORT: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"]
       (RecordingInstruments, CountingAllocator)
-   DONE WHEN: (INTEGRATOR, bead .26, once benchmarks (.25) has joined; repeated in section 5)
-   cargo bench -p idiomatic-sh-ryo-scheduler --bench performance -- --sample-count 3
-      exits 0 and prints the three growth measures for each bench
-   benchmark-collector profile crate:ryo_scheduler --by-crate --observers all --out /tmp/ryo_scheduler-profile
-      exits 0 and writes /tmp/ryo_scheduler-profile/by-crate.json
-   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
-      outbound/scheduler && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py \
-      outputs /tmp/ryo_scheduler-profile --crate ryo_scheduler
-      prints nothing
+   DONE WHEN: I10, I11, I12
 
 7. HOLD THE PERFORMANCE
 
@@ -480,52 +472,57 @@ the line's measure (Integrator). Lines marked n/a: profiling.md section 3 gives 
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the stubs; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-scheduler --all-targets --all-features --offline
-         exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-scheduler --features fixtures -sss > /tmp/ryo_scheduler.api && python3 \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_scheduler \
-         /tmp/ryo_scheduler.api
-         prints nothing (rustdoc JSON of the crate may stand in for the text)
-      cargo test -p idiomatic-sh-ryo-scheduler --features fixtures --no-fail-fast
-         every test that reaches no stub body passes, none ignored; each that panics at a stub's `todo!()` is listed by
-         name as STUB-GAP in build-notes.md
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
-         outbound/scheduler
-         prints nothing
-   INTEGRATOR (bead .26 runs these when the crate joins the integration branch; not yours):
-      cargo test -p idiomatic-sh-ryo-scheduler --features fixtures
-         exits 0: the tests.tsv rows whose destination is in this crate pass by name, none ignored
-      cargo bench -p idiomatic-sh-ryo-scheduler --bench performance --no-run   exits 0
-      cargo tree -p idiomatic-sh-ryo-scheduler --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo'
-         prints 2 (itself and idiomatic-sh-ryo-measure)
-      git grep -l -E '^rayon' -- 'crates/ryo/crates/*/*/Cargo.toml' | grep -v -E \
-         'idiomatic-sh-ryo-scheduler/|crates/languages/'
-         prints nothing
-         (one place spreads jobs; corpus drops main's par_iter with its listed stat; a language crate's private job port
-         runs on the caller's pool, decision 16.5)
-      git grep -n 'check_session::jobs' -- crates/ryo   prints nothing
-      tm check crates/ryo   passes crate-scheduler, nu-hex-scheduler and the allowlist with no new violation
-      PRICE_BY_CRATE=1 MECH_PROJECT=fastapi python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py scheduler-gate
-         prints ryo_scheduler and the total within +0.2% of build 139 (G1; traces from price-line-run.py with
-         PRICE_COMPARE_TAG=scheduler-gate)
-      for p in dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py scheduler-gate; done
-         prints ryo_scheduler and the total within +0.2% of build 139 on each (G1)
-      for p in fastapi dagster hono ripgrep root; do python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py scheduler-gate $p; done
-         prints allocator calls within +0.5% of build 139 on each (G3)
-      nm --defined-only "$OUTDIR"/tm "$OUTDIR"/vec "$OUTDIR"/vec_ts "$OUTDIR"/vec_rust | grep -cE \
-         'CountingSchedulerFake|Crossings|CountingStore|CountingAllocator'
-         prints 0 (G4)
-      cargo bench -p idiomatic-sh-ryo-scheduler --bench performance -- --sample-count 3
-         exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_scheduler --by-crate --observers all --out /tmp/ryo_scheduler-profile
-         exits 0 and writes /tmp/ryo_scheduler-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-         /tmp/ryo_scheduler-profile --crate ryo_scheduler
-         prints nothing
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-scheduler --all-targets --all-features --offline` | exits 0 with no warning |
+| B2 | the public interface equals api.txt (43 lines) | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-scheduler --features fixtures --no-fail-fast` | none ignored; each test that panics at a stub's `todo!()` is listed by name as STUB-GAP in build-notes.md |
+| B4 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static outbound/scheduler` | prints nothing |
+
+```bash
+# B2: list the built crate's public items (with the test-only fixtures feature) and compare them with api.txt.
+cargo public-api -p idiomatic-sh-ryo-scheduler --features fixtures -sss > /tmp/ryo_scheduler.api && \
+  python3 $C/checks/listing-diff.py ryo_scheduler /tmp/ryo_scheduler.api
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | every tests.tsv row in this crate passes against the real crates | `cargo test -p idiomatic-sh-ryo-scheduler --features fixtures` | exits 0; the rows pass by name, none ignored |
+| I2 | the restored bench builds | `cargo bench -p idiomatic-sh-ryo-scheduler --bench performance --no-run` | exits 0 |
+| I3 | the crate imports one Ryo crate, measure | `cargo tree -p idiomatic-sh-ryo-scheduler --edges normal --depth 1 \| grep -c 'idiomatic-sh-ryo'` | prints 2 (itself and idiomatic-sh-ryo-measure) |
+| I4 | one place spreads jobs: no other engine crate depends on rayon | see I4 below | prints nothing |
+| I5 | build 139's private job runner is gone | `git grep -n 'check_session::jobs' -- crates/ryo` | prints nothing |
+| I6 | Tastemaker passes on the crate | `tm check crates/ryo` | passes crate-scheduler, nu-hex-scheduler and the allowlist with no new violation |
+| I7 | instructions within +0.2% of build 139 (gate G1) | see I7 below | prints ryo_scheduler and the total within +0.2% on each workload |
+| I8 | allocator calls within +0.5% of build 139 (gate G3) | see I8 below | prints allocator calls within +0.5% on each workload |
+| I9 | no test fake in a release image (gate G4) | see I9 below | prints 0 |
+| I10 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-scheduler --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I11 | the crate appears in every per-crate measure | `benchmark-collector profile crate:ryo_scheduler --by-crate --observers all --out /tmp/ryo_scheduler-profile` | exits 0 and writes /tmp/ryo_scheduler-profile/by-crate.json |
+| I12 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/ryo_scheduler-profile --crate ryo_scheduler` | prints nothing |
+
+```bash
+# I4: only this crate (and the language crates, whose private job port runs on the caller's pool, decision 16.5)
+# names rayon in a manifest; corpus drops main's par_iter with its listed stat.
+git grep -l -E '^rayon' -- 'crates/ryo/crates/*/*/Cargo.toml' \
+  | grep -v -E 'idiomatic-sh-ryo-scheduler/|crates/languages/'
+# I7: instruction counts by crate on each gate workload (traces from price-line-run.py with
+# PRICE_COMPARE_TAG=scheduler-gate), compared with build 139.
+for p in fastapi dagster hono ripgrep root; do
+  PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py scheduler-gate
+done
+# I8: allocator calls on each gate workload, compared with build 139.
+for p in fastapi dagster hono ripgrep root; do
+  python3 $S/price-malloc-calls.py scheduler-gate $p
+done
+# I9: count test-only symbols in the four lint images.
+nm --defined-only "$OUTDIR"/tm "$OUTDIR"/vec "$OUTDIR"/vec_ts "$OUTDIR"/vec_rust \
+  | grep -cE 'CountingSchedulerFake|Crossings|CountingStore|CountingAllocator'
+```
 
 ## 6. If the work order is wrong
 

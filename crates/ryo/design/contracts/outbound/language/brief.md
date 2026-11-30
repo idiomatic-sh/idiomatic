@@ -777,7 +777,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 | B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
 | B3 | the crate's tests pass | see B3 below | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
 | B4 | clippy passes with warnings as errors | see B4 below | exits 0 |
-| B5 | no withdrawn name, disk read or second spreading is left | see B5 below | prints nothing |
+| B5 | no withdrawn per-file twin, layout or word name is left | see B5 below | prints nothing |
 | B6 | the profiling contract holds in the sources | see B6 below | prints nothing |
 
 ```bash
@@ -793,7 +793,7 @@ cargo test -p idiomatic-sh-ryo-language --features fixtures --no-fail-fast
 # B4: clippy passes with warnings as errors.
 cargo clippy -p idiomatic-sh-ryo-language --all-targets --all-features -- -D warnings
 
-# B5: no withdrawn name, disk read or second spreading is left.
+# B5: no withdrawn per-file twin, layout or word name is left.
 git grep -n -E 'ParseUseCase|NumberedVisit|NumberedFacts|FileRelations|ParseEngine|NodeTable|FilledColumns|FileWords|FixedIds|Wanted::|RYO_ROUTES' -- crates/ryo/crates/outbound/idiomatic-sh-ryo-language
 
 # B6: the profiling contract holds in the sources.
@@ -807,14 +807,14 @@ python3 $C/checks/profiling.py static outbound/language
 | I1 | the crate's tests pass | see I1 below | passes the 95 rows of tests.tsv, bdd and compile_fail included; none ignored |
 | I2 | the allocation and crossing tests pass, alone in their process | see I2 below | passes, alone in its process |
 | I3 | the crate depends only on its listed crates | see I3 below | prints itself, table, tree, symbols, relations, operators, measure only |
-| I4 | no withdrawn name, disk read or second spreading is left | see I4 below | prints nothing |
+| I4 | no withdrawn per-file twin, layout or word name is left | see I4 below | prints nothing |
 | I5 | Tastemaker passes on the crate | see I5 below | passes crate-language, nu-hex-language, the allowlist, no-default-trait-methods and the re-pointed entries with no new violation |
 | I6 | findings equal build 139's on the five price workloads | see I6 below | prints findings equal to build 139's on all five or it stops (<tag>, REV and OUTDIR are the gate's, gate-nocopy.md G1) |
 | I7 | instructions in the crate within +0.2% of build 139 (G1) | see I7 below | exits 0: CRATE ryo_language delta no more than +0.2% on each (G1) |
 | I8 | allocator calls within +0.5% of build 139 (G3) | see I8 below | exits 0: MALLOC delta no more than +0.5% on each (G3) |
 | I9 | no test-only or real-tool symbol in the images (G4, G5) | see I9 below | prints 0 five times (G4, G5) |
 | I10 | every bar-table cell holds against build 139 | see I10 below | prints every wall, cpu and peak cell of new at or below b139's median x (1 + that cell's NF from nf139) on Python, TypeScript and Rust |
-| I11 | warm rerun and one edit no worse than build 139 | see I11 below | exits 0 |
+| I11 | warm rerun and one edit no worse than build 139 | see I11 below | prints, over three repetitions with medians against build 139 re-measured in the same window, the warm and one-edit cells no worse beyond each cell's nf139 noise floor |
 | I12 | the bench runs and prints its growth measures | see I12 below | exits 0 and prints the three growth measures for each bench |
 | I13 | the crate's profile is written | see I13 below | exits 0 and writes /tmp/ryo_language-profile/by-crate.json |
 | I14 | the crate is in every per-crate measure | see I14 below | prints nothing |
@@ -829,7 +829,7 @@ cargo test -p idiomatic-sh-ryo-language --test allocation
 # I3: the crate depends only on its listed crates.
 cargo tree -p idiomatic-sh-ryo-language --edges normal --depth 1 | grep 'idiomatic-sh-ryo'
 
-# I4: no withdrawn name, disk read or second spreading is left.
+# I4: no withdrawn per-file twin, layout or word name is left.
 git grep -n -E 'ParseUseCase|NumberedVisit|NumberedFacts|FileRelations|ParseEngine|NodeTable|FilledColumns|FileWords|FixedIds|Wanted::' -- crates/ryo/crates
 
 # I5: Tastemaker passes on the crate.
@@ -851,7 +851,7 @@ for i in tm vec vec_ts vec_rust ryo; do nm --defined-only OUTDIR/$i | grep -cE '
 bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash $G/window-nine.sh <tag> "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=OUTDIR@REV" cold && python3 $G/window-table.py <tag>-new
 
 # I11: warm rerun and one edit no worse than build 139.
-bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh timing python3 $G/window-warm.py <tag>-new OUTDIR django pandas fastapi dagster hono vite ripgrep clap check prints, over three repetitions with medians against build 139 re-measured in the same window, the warm and one-edit cells no worse beyond each cell's nf139 noise floor
+bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh timing python3 $G/window-warm.py <tag>-new OUTDIR django pandas fastapi dagster hono vite ripgrep clap check
 
 # I12: the bench runs and prints its growth measures.
 cargo bench -p idiomatic-sh-ryo-language --bench performance -- --sample-count 3
