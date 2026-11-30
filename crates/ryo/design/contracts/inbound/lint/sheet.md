@@ -114,7 +114,7 @@ core: the SDK 12 files, the command line 8 files in `src` (its `query run` compo
 `service: LintUseCaseImpl::new(  @f4ae3bd802:crates/ryo/cli/src/resources/query/run/composition.rs:68`) and 10 in
 `tests`. `OpenUseCase`: the SDK only (`composition.rs:7`, `entry.rs:5`).
 
-**Public items** (counted by `^\s*pub (const fn|fn|struct|enum|trait|type|const|static|use|mod)` per file, tests and
+**Public items** (counted by `^\s*pub (const fn|fn|struct|enum|trait|type|const|static|use|mod)\s` per file, tests and
 fixtures excluded): core lint 21 (types 14, use_case 4, interface 1, errors 1, constants 1), open 6, memory 3,
 row_sink 11: **41**; the SDK's lint module **37** (types 26, entry 4, `pub mod` 3, errors 2, schemas 2).
 

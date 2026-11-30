@@ -691,7 +691,7 @@ No bare primitive, `Option` or `Arc` is left in a public line (owner: "no public
 crates/domain/idiomatic-sh-ryo-plan/src/
 ├── lib.rs                        # mod lines and the flat pub use of the listing
 ├── fixtures.rs                   # (feature `fixtures`) a Lower answering a fixed Plan, for programs' tests
-├── lower.rs                      # mod lines of `lower/`
+├── lower.rs                      # the concept's mod lines
 ├── lower/                        # the public concept: lowering, merging, judging
 │   ├── interface.rs              # pub trait Lower: Send + Sync { lower, logical, judge }
 │   ├── service.rs                # LowerService<E>, new; LowerEnv { Compare, Catalog, Operators, Passes, Partition, Instruments }; impl Lower: lower runs
@@ -703,16 +703,16 @@ crates/domain/idiomatic-sh-ryo-plan/src/
 │   │                             PlanEmit, EmitSubject, JudgedQuery, UnknownKind, WrittenText, PlanLoweringError
 │   ├── constants.rs              # the capture separator "/"
 │   ├── errors.rs                 # PlanError { MissingEmit, UnknownKind, Unplanned, Refused }
-│   ├── step_nodes.rs             # mod lines of `step_nodes/`
+│   ├── step_nodes.rs             # the concept's mod lines
 │   ├── step_nodes/               # the (rule, step) to node map logical hands over
 │   │   ├── value.rs              # StepNodes (private slot lists, one per rule given), node
 │   │   └── value_test.rs         # the tests of the file beside it
-│   ├── rule_id.rs                # mod lines of `rule_id/`
+│   ├── rule_id.rs                # the concept's mod lines
 │   └── rule_id/                  # the one rule id, checked when made
 │       ├── value.rs              # RuleId: TryFrom<WrittenText>, Display
 │       ├── value_test.rs         # the tests of the file beside it
 │       └── errors.rs             # RuleIdSchemaError
-├── expansion.rs                  # mod lines of `expansion/`
+├── expansion.rs                  # the concept's mod lines
 ├── expansion/                    # crate-private: numbered, hash-consed steps and argument reading
 │   ├── interface.rs              # pub(crate) trait Expansion { expand }: numbered, hash-consed steps; argument reading
 │   │                             (given, operators, filters) with its faults; the SourceFrame each fragment instance pushes
@@ -721,9 +721,9 @@ crates/domain/idiomatic-sh-ryo-plan/src/
 │   ├── types.rs                  # SourceFrame, SharedSteps (crate-private: append, finish; the one hash-consing, used by
 │   │                             each pack's numbering, each rule's split and logical's merge)
 │   ├── constants.rs              # MISSING_RETURNED_STEP (moved from ryoql's assembling)
-│   ├── steps.rs                  # mod lines of `steps/`
+│   ├── steps.rs                  # the concept's mod lines
 │   └── steps/{value.rs, value_test.rs}   # Steps: the expanded, typed steps of one pack, private fields; public so `Passes` and `Partition` can name it (api.txt:166)
-├── typing.rs                     # mod lines of `typing/`
+├── typing.rs                     # the concept's mod lines
 ├── typing/                       # crate-private: each step's typed columns and the refusals that need them
 │   ├── interface.rs              # pub(crate) trait Typing { typed, contracted, emitted }
 │   ├── service.rs                # TypingService<'c, O: OperatorCatalog>
@@ -731,15 +731,15 @@ crates/domain/idiomatic-sh-ryo-plan/src/
 │   ├── types.rs                  # StepColumns, TypedColumn, ColumnWords, StepLocality, WrittenStep, ContractSide,
 │   │                             ArgumentFault (25 reasons), LocatedFault { origin, error }
 │   └── errors.rs                 # TypingError (texts verbatim); impl From<LocatedFault> for ryo_ryoql::CheckError
-├── passes.rs                     # mod lines of `passes/`
+├── passes.rs                     # the concept's mod lines
 ├── passes/{interface.rs, service.rs, service_test.rs}             # pub trait Passes: Send + Sync { mark }; PassesService<I>, new(I): semijoins, counts, axes with pushdown, build 139's `mark_through`
-├── kind_check.rs                 # mod lines of `kind_check/`
+├── kind_check.rs                 # the concept's mod lines
 ├── kind_check/{interface.rs, service.rs, service_test.rs, types.rs}  # pub(crate) trait KindCheck { unknown }; KindVerdict
-├── partition.rs                  # mod lines of `partition/`
+├── partition.rs                  # the concept's mod lines
 ├── partition/{interface.rs, service.rs, service_test.rs, types.rs}   # pub trait Partition: Send + Sync { cut }; PartitionService<I>, new(I);
 │                                 types.rs: the public RuleCut, Cut, Crossing, CrossingBound, CrossingKey, KeyBytes,
 │                                 NodeDemand, RuleSlice, FileSlice
-├── partition/partitioned_rule.rs  # mod lines of `partition/partitioned_rule/`
+├── partition/partitioned_rule.rs  # the concept's mod lines
 └── partition/partitioned_rule/{value.rs, value_test.rs}   # PartitionedRule: one rule's RuleCut and RuleSlice as the cut answers them, private fields (api.txt:167)
 ```
 

@@ -544,19 +544,19 @@ No bare primitive, `Option` or `Arc` is left in a public line.
 ```text
 crates/domain/idiomatic-sh-ryo-programs/src/
 ├── lib.rs                        # mod load; mod bind; the flat pub use of the 27 listed items
-├── load.rs                       pub mod interface; pub mod service; pub mod types; pub mod programs; #[cfg(test)] mod service_test;
+├── load.rs                       # mod lines: `pub mod interface; pub mod service; pub mod types; pub mod programs; #[cfg(test)] mod service_test;`
 ├── load/                         # concept load: once per call, the call's rules lowered
 │   ├── interface.rs              # pub trait Load: Send + Sync { fn load(&self, LoadRequest<'_>) -> LoadedRules; }
 │   ├── service.rs                # pub struct LoadService<E>; pub trait LoadEnv { Parse, Lower, Instruments }; new; impl Load for it
 │   ├── service_test.rs           # the restated and missing load rows of section 6, the restated scenarios among them
 │   ├── types.rs                  # LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, RelationSupply, Supply,
 │   │                             DeclaredRelation, LoadedRules, RefusedRule, RuleRefusal
-│   ├── programs.rs               pub mod value; #[cfg(test)] mod value_test;
+│   ├── programs.rs               # mod lines: `pub mod value; #[cfg(test)] mod value_test;`
 │   └── programs/                 # the load's value, read by every worker
-│       ├── value.rs              # pub struct Programs (private fields): accepted, cut, emit, symbols; Clone (shares), Debug;
+│       ├── value.rs              # pub struct Programs (private fields): cut, emit, symbols; Clone (shares), Debug;
 │       │                         pub(crate) construction for load
 │       └── value_test.rs         # Send + Sync assertion; Clone shares; nothing changes after load
-├── bind.rs                       pub mod interface; pub mod service; pub mod types; pub mod bound_programs; #[cfg(test)] mod service_test;
+├── bind.rs                       # mod lines: `pub mod interface; pub mod service; pub mod types; pub mod bound_programs; #[cfg(test)] mod service_test;`
 └── bind/                         # concept bind: once per worker and language, the worker's rules bound
     ├── interface.rs              # pub trait Bind: Send + Sync { fn bind(&self, &Programs, BindRequest<'_>, &mut impl Intern) -> BoundPrograms; }
     ├── service.rs                # pub struct BindService<E>; pub trait BindEnv { Lower, Prepare, Instruments }; new; impl Bind for it; the
@@ -564,7 +564,7 @@ crates/domain/idiomatic-sh-ryo-programs/src/
     ├── service_test.rs           # the binding rows of section 6
     ├── types.rs                  # BindRequest, BindLanguage, RuleReads, FilledRead, TreeNeed, InputSource, BoundEmit,
     │                             BoundCrossing, BoundKey, CrossingOutput
-    ├── bound_programs.rs         pub mod value; #[cfg(test)] mod value_test;
+    ├── bound_programs.rs         # mod lines: `pub mod value; #[cfg(test)] mod value_test;`
     └── bound_programs/           # one worker's bound rules for one language
         ├── value.rs              # pub struct BoundPrograms (private fields): plan, emit, reads, input, crossings; Debug;
         │                         pub(crate) construction for bind

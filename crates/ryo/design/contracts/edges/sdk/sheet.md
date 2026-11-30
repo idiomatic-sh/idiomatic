@@ -450,12 +450,12 @@ mechanism.
 3. Six private marker types in `src/domain/wiring/types.rs` (Files, below), named by this edge and no library crate
    (PATTERN.md section 7): `SdkSyntax: SyntaxEnv { Operators = OperatorCatalogService }`; `SdkLower: LowerEnv { Compare
    = CompareService, Catalog = CatalogService, Operators = OperatorCatalogService }`; `SdkLoad: LoadEnv { Parse =
-   ParseService<SyntaxService<SdkSyntax>>, Lower = LowerService<SdkLower>, Prepare = PrepareService }`; 
-   `SdkCheck: CheckEnv { Syntax = SyntaxService<SdkSyntax>, Catalog = CatalogService }` (for validate, below); `SdkScan: ScanEnv {
-   Stores = ryo_store::Stores, Screen = ScreenUseCaseImpl, Run = RunService }`; `SdkLint: LintEnv { Scan =
-   ScanUseCaseImpl<SdkScan>, Receive = ReceiveUseCaseImpl, CrossFile = CrossFileUseCaseImpl<ryo_store::Stores>, Spread
-   = SpreadUseCaseImpl, Instruments = the kit }`; `SdkBind: BindEnv` and `SdkCrossFile: CrossFileEnv` (one marker type
-   each).
+   ParseService<SyntaxService<SdkSyntax>>, Lower = LowerService<SdkLower>, Prepare = PrepareService }`;
+   `SdkCheck: CheckEnv { Syntax = SyntaxService<SdkSyntax>, Catalog = CatalogService }` (for validate, below);
+   `SdkScan: ScanEnv { Stores = ryo_store::Stores, Screen = ScreenUseCaseImpl, Run = RunService }`;
+   `SdkLint: LintEnv { Scan = ScanUseCaseImpl<SdkScan>, Receive = ReceiveUseCaseImpl, CrossFile =
+   CrossFileUseCaseImpl<ryo_store::Stores>, Spread = SpreadUseCaseImpl, Instruments = the kit }`;
+   `SdkBind: BindEnv` and `SdkCrossFile: CrossFileEnv` (one marker type each).
 4. `LintPorts<SdkLint>`, each field built once:
    - `languages: Arc::clone(&port)`;
    - `load:
