@@ -269,15 +269,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    MAY IMPORT: nothing in [dependencies] (the crate takes no kit); dev only: idiomatic-sh-ryo-measure
       (`CountingAllocator`, no
          feature), divan
-   DONE WHEN:
-   cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3
-      exits 0 and prints the three growth measures for each bench
-   benchmark-collector profile crate:ryo_table --by-crate --observers all --out /tmp/ryo_table-profile
-      exits 0 and writes /tmp/ryo_table-profile/by-crate.json
-   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/table && \
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-      /tmp/ryo_table-profile --crate ryo_table
-      prints nothing
+   DONE WHEN: I10, I11, I12
 
 7. HOLD THE PERFORMANCE
    No code of this crate carries a gain; the listing is what these rows depend on (sheet.md section 7; perf-gains.tsv):
@@ -461,50 +453,65 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-table --all-targets --all-features --offline
-         exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-table -sss > /tmp/ryo_table.api && python3 \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_table \
-         /tmp/ryo_table.api
-         prints nothing (rustdoc JSON of the crate may stand in for the text)
-      cargo nextest run -p idiomatic-sh-ryo-table --features fixtures --no-fail-fast
-         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
-         `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-      cargo test --doc -p idiomatic-sh-ryo-table --features fixtures --no-fail-fast
-         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
-         `todo!()`, and build-notes.md lists it by name as STUB-GAP
-      tail -n +3 $SHEETS/domain/table/tests.tsv | awk -F'\t' '$4 ~ /idiomatic-sh-ryo-table/ {print $3}' | while read \
-         n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-table || echo "MISSING $n"; done
-         prints nothing
-      cargo clippy -p idiomatic-sh-ryo-table --all-targets --features fixtures -- -D warnings   passes
-   INTEGRATOR (bead .26 runs these when the crate joins; not yours):
-      cargo nextest run -p idiomatic-sh-ryo-table --features fixtures   passes
-      cargo test --doc -p idiomatic-sh-ryo-table --features fixtures   passes (the compile_fail doctests included)
-      cargo tree -p idiomatic-sh-ryo-table -e normal --depth 1   lists no dependency
-      (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-table
-      git grep -n -E 'pub struct (RowIndex|FactColumn|ColumnsView)\b|fn lend' -- crates/ryo/crates   prints nothing
-      for i in tm vec vec_ts vec_rust; do nm --defined-only "$OUTDIR/$i" | grep -cE \
-         'Crossings|CountingStore|CountingAllocator'; done
-         prints 0 four times (G4; OUTDIR is the image folder the gate's `price-line-run.py REV OUTDIR ..` built,
-         gate-nocopy.md step 1)
-      cd /workspaces/ryo-poc-evidence/next/build && for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 \
-         MECH_PROJECT=$p python3 one-engine/scripts/price-root-split.py "$PRICE_COMPARE_TAG" || echo "BREACH $p"; done
-         prints no BREACH line: every CRATE line at least 1% of build 139's total, ryo_table included, within +0.2% (G1;
-         PRICE_COMPARE_TAG is the gate's price-line run tag)
-      cd /workspaces/ryo-poc-evidence/next/build && for p in fastapi dagster hono ripgrep root; do python3 \
-         one-engine/scripts/price-malloc-calls.py "$PRICE_COMPARE_TAG" $p || echo "BREACH $p"; done
-         prints no BREACH line (G3: allocator calls no more than +0.5%)
-      bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh
-         prints findings identical to build 139 on all 12 workloads
-      cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3
-         exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_table --by-crate --observers all --out /tmp/ryo_table-profile
-         exits 0 and writes /tmp/ryo_table-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/table \
-         && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-         /tmp/ryo_table-profile --crate ryo_table
-         prints nothing
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | see B1 below | exits 0 with no warning |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B3 | every test that reaches no stub body passes | `cargo nextest run -p idiomatic-sh-ryo-table --features fixtures --no-fail-fast` | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
+| B4 | the doc tests pass | `cargo test --doc -p idiomatic-sh-ryo-table --features fixtures --no-fail-fast` | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()`, and build-notes.md lists it by name as STUB-GAP |
+| B5 | every tests.tsv test name is in the crate | see B5 below | prints nothing |
+| B6 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-table --all-targets --features fixtures -- -D warnings` | passes |
+
+```bash
+# B1: the crate compiles with every warning as an error.
+RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-table --all-targets --all-features --offline
+# B2: the public interface equals api.txt.
+cargo public-api -p idiomatic-sh-ryo-table -sss > /tmp/ryo_table.api \
+  && python3 $C/checks/listing-diff.py ryo_table /tmp/ryo_table.api
+# B5: every tests.tsv test name is in the crate.
+tail -n +3 $C/domain/table/tests.tsv | awk -F'\t' '$4 ~ /idiomatic-sh-ryo-table/ {print $3}' | while read n; \
+  do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-table || echo "MISSING $n"; done
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | every tests.tsv test passes against the real crates | `cargo nextest run -p idiomatic-sh-ryo-table --features fixtures` | passes |
+| I2 | the doc tests pass | `cargo test --doc -p idiomatic-sh-ryo-table --features fixtures` | passes (the compile_fail doctests included) |
+| I3 | the crate depends on exactly the listed crates | `cargo tree -p idiomatic-sh-ryo-table -e normal --depth 1` | lists no dependency |
+| I4 | Tastemaker passes on the crate | `(cd crates/ryo && tm check)` | with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-table |
+| I5 | no old name or forbidden word remains in the crate tree | see I5 below | prints nothing |
+| I6 | the command's check holds | see I6 below | prints 0 four times (G4; OUTDIR is the image folder the gate's `price-line-run.py REV OUTDIR ..` built, gate-nocopy.md step 1) |
+| I7 | instructions within +0.2% of build 139 (gate G1) | see I7 below | prints no BREACH line: every CRATE line at least 1% of build 139's total, ryo_table included, within +0.2% (G1; PRICE_COMPARE_TAG is the gate's price-line run tag) |
+| I8 | allocator calls within +0.5% of build 139 (gate G3) | see I8 below | prints no BREACH line (G3: allocator calls no more than +0.5%) |
+| I9 | findings identical to build 139 | `bash $P/short-check.sh` | prints findings identical to build 139 on all 12 workloads |
+| I10 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I11 | the crate appears in every per-crate measure | see I11 below | exits 0 and writes /tmp/ryo_table-profile/by-crate.json |
+| I12 | the PROFILE item holds and no per-crate measure is missing | see I12 below | prints nothing |
+
+```bash
+# I5: no old name or forbidden word remains in the crate tree.
+git grep -n -E 'pub struct (RowIndex|FactColumn|ColumnsView)\b|fn lend' -- crates/ryo/crates
+# I6: the command's check holds.
+for i in tm vec vec_ts vec_rust; do nm --defined-only "$OUTDIR/$i" \
+  | grep -cE 'Crossings|CountingStore|CountingAllocator'; done
+# I7: instructions within +0.2% of build 139 (gate G1).
+cd /workspaces/ryo-poc-evidence/next/build && for p in fastapi dagster hono ripgrep root; \
+  do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 one-engine/scripts/price-root-split.py "$PRICE_COMPARE_TAG" || echo "BREACH $p"; \
+  done
+# I8: allocator calls within +0.5% of build 139 (gate G3).
+cd /workspaces/ryo-poc-evidence/next/build && for p in fastapi dagster hono ripgrep root; \
+  do python3 one-engine/scripts/price-malloc-calls.py "$PRICE_COMPARE_TAG" $p || echo "BREACH $p"; done
+# I11: the crate appears in every per-crate measure.
+benchmark-collector profile crate:ryo_table --by-crate --observers all --out /tmp/ryo_table-profile
+# I12: the PROFILE item holds and no per-crate measure is missing.
+python3 $C/checks/profiling.py static domain/table \
+  && python3 $C/checks/profiling.py outputs /tmp/ryo_table-profile --crate ryo_table
+```
 
 ## 6. If the work order is wrong
 

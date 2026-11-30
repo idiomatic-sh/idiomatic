@@ -25,11 +25,10 @@ measuring adapter `I: ryo_language::Instruments` on to `link!`. A language depen
 and composes its own parser, manifest readers and notes codec inside `linked`. What each language fills does not change:
 the same facts and rows as build 139.
 
-Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts. E =
-   /workspaces/ryo-poc-evidence/next.
-TREE = a checkout of HEAD. IMAGES = the images build/ports/images.sh builds from HEAD. TAG = the integrator's
-price-line-run.py tag (gate-nocopy.md G1 step 1). Revisions: tip = 2a207464c (build 139), main = f4ae3bd802, B133 =
-   f0219b3b3.
+Paths used below: $C, $S, $G and $P as BUILD.md "Paths" defines them (C =
+/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts). E = /workspaces/ryo-poc-evidence/next. TREE = a
+checkout of HEAD. IMAGES = the images build/ports/images.sh builds from HEAD. TAG = the integrator's price-line-run.py tag
+(gate-nocopy.md G1 step 1). Revisions: tip = 2a207464c (build 139), main = f4ae3bd802, B133 = f0219b3b3.
 
 | File | What it gives you |
 |---|---|

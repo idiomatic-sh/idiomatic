@@ -152,7 +152,7 @@ Places with deliberately no point (per cell, row, element or token): list them.
 ## 10. Decisions
 
 <!-- One row per decision. checks/decisions.py reads the State word:
-     Accepted, Made, Settled, Measured or Precondition. -->
+     one of: Accepted, Made, Settled, Measured or Precondition. -->
 
 | # | Decision | Outcome | State | Why |
 |---|---|---|---|---|

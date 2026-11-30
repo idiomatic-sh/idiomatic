@@ -58,17 +58,17 @@ improvement that does not show is OWED.
 
 | Criterion | Measure | Pass | Checked by | When |
 |---|---|---|---|---|
-| Compiles clean | `cargo check --all-targets --all-features` with `-D warnings` | exits 0, no warning | Builder | item 9 BUILDER |
-| Public interface | `cargo public-api` against api.txt | `listing-diff.py ryo_cache` prints nothing (59 public lines) | Builder | item 9 BUILDER |
-| Tests | tests.tsv, 57 rows | the 28 in-crate rows pass, none ignored; the 18 rows held by other crates pass when they join | Builder (stub-free), Integrator | item 9 |
+| Compiles clean | `cargo check --all-targets --all-features` with `-D warnings` | exits 0, no warning | Builder | section 5 Builder checks |
+| Public interface | `cargo public-api` against api.txt | `listing-diff.py ryo_cache` prints nothing (59 public lines) | Builder | section 5 Builder checks |
+| Tests | tests.tsv, 57 rows | the 28 in-crate rows pass, none ignored; the 18 rows held by other crates pass when they join | Builder (stub-free), Integrator | section 5 |
 | Checklist | REVIEW-CHECKLIST.md A1-N59 | every applicable line PASS (section 4) | Builder, Integrator | section 4 |
 | Same findings | 12 workloads of short-check.sh; warm and one-edit outputs equal to the cold run | identical to build 139; window-warm.py's "equals cold" true on every run | Integrator, gate | per layer, gate |
-| G1 instructions, this crate | Callgrind exclusive Ir of `ryo_cache` (gate-nocopy.md:13) | +0.2% or less against build 139 (below 1% of the total it is judged inside the total) on fastapi, dagster | Integrator | item 9 |
-| G1 instructions, program total | total Ir, gate-nocopy.md:13 | +0.2% or less on fastapi, dagster, hono, ripgrep, root | Integrator, gate | item 9 |
-| G3 allocator calls | Callgrind malloc calls (gate-nocopy.md:15) | +0.5% or less on fastapi, dagster | Integrator | item 9 |
-| Bar cells: warm rerun, one edit, store size | window-warm.py, one worker, 8 benches: table below | each cell `<= b139 x (1 + NF)` | Integrator, gate | item 9 |
+| G1 instructions, this crate | Callgrind exclusive Ir of `ryo_cache` (gate-nocopy.md:13) | +0.2% or less against build 139 (below 1% of the total it is judged inside the total) on fastapi, dagster | Integrator | section 5 |
+| G1 instructions, program total | total Ir, gate-nocopy.md:13 | +0.2% or less on fastapi, dagster, hono, ripgrep, root | Integrator, gate | section 5 |
+| G3 allocator calls | Callgrind malloc calls (gate-nocopy.md:15) | +0.5% or less on fastapi, dagster | Integrator | section 5 |
+| Bar cells: warm rerun, one edit, store size | window-warm.py, one worker, 8 benches: table below | each cell `<= b139 x (1 + NF)` | Integrator, gate | section 5 |
 | Landing-gate line | per-step points | none: the crate has no per-step point | - | - |
-| Expected improvements | table below (gate-outcome.md:472, :476, :448-458) | each shows in its own cell; one that does not is OWED | Integrator, gate | item 9 |
+| Expected improvements | table below (gate-outcome.md:472, :476, :448-458) | each shows in its own cell; one that does not is OWED | Integrator, gate | section 5 |
 | Tastemaker kept store | 2,482,937 B (gate-outcome.md:233) | record only: no cell of this gate (gate-outcome.md:127-131; Tastemaker measures the old SDK until it moves) | - | - |
 
 Bar cells this crate answers for (gate-outcome.md:174-226; build 139 = nf139 median; NF = noise floor):
@@ -332,15 +332,7 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
    LANDING GATE: none (no per-step point)
    MAY IMPORT: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"]
       (RecordingInstruments, CountingAllocator)
-   DONE WHEN: (INTEGRATOR, bead .26, once benchmarks (.25) has joined; repeated in item 9)
-   cargo bench -p idiomatic-sh-ryo-cache --bench performance -- --sample-count 3
-      exits 0 and prints the three growth measures for each bench
-   benchmark-collector profile crate:ryo_cache --by-crate --observers all --out /tmp/ryo_cache-profile
-      exits 0 and writes /tmp/ryo_cache-profile/by-crate.json
-   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/cache && \
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-      /tmp/ryo_cache-profile --crate ryo_cache
-      prints nothing
+   DONE WHEN: I11, I12, I13
 
 7. HOLD THE PERFORMANCE
 
@@ -357,7 +349,7 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
    corpus read: only a keeping run's `KeyWriter` hashes every listed file's bytes, as K).
    How each Success perf criterion is measured (all Integrator):
 
-   | Criterion | Command (item 9) | Workload |
+   | Criterion | Command (section 5) | Workload |
    |---|---|---|
    | bar cells warm / one edit / store | window-warm.py cache-gate-new $OUTDIR, three repetitions, medians against build 139's op-stub110-b139-r{1,2,3}-warm.json | django pandas fastapi dagster hono vite ripgrep clap check |
    | G1 | price-line-run.py then price-root-split.py with `PRICE_BY_CRATE=1` | fastapi, dagster (and hono, ripgrep, root traces) |
@@ -373,8 +365,8 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
    | the gate window (warm, one edit and store size are part of every arm-pass) | the same cells judged at the gate | `bash -c "$W python3 -IB $E/build/tm-int/scripts/gate-window.py gate<rev> b139=$R new=<images>@<rev>"`, then `python3 -IB $E/build/tm-int/scripts/gate-compare.py gate<rev>` (gate-outcome.md:71-78) | exit 0: no cell FAILs | gate |
    | retention matrix `crates/ryo/benchmarks/retention/edit_matrix.py` | one-edit reruns over the file the `file` adapter writes (`.ryo_cache/findings.bin`, benchmarks' moves row) | run by the gate (benchmarks/sheet.md:112) | equals ordinary evaluation after each edit | gate |
    | 12-workload findings (short-check.sh) | replayed findings equal build 139's | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $REV --images $OUTDIR` | exits 0, every step PASS | Integrator per layer, gate |
-   | price-line instructions by crate | G1 for `ryo_cache` and the total | `PRICE_BY_CRATE=1 MECH_PROJECT=fastapi python3 .../price-root-split.py cache-gate` (item 9) | CRATE ryo_cache within +0.2% or below floor | Integrator |
-   | price-malloc-calls | G3 | item 9 | MALLOC delta +0.5% or less | Integrator |
+   | price-line instructions by crate | G1 for `ryo_cache` and the total | `PRICE_BY_CRATE=1 MECH_PROJECT=fastapi python3 .../price-root-split.py cache-gate` (section 5) | CRATE ryo_cache within +0.2% or below floor | Integrator |
+   | price-malloc-calls | G3 | section 5 | MALLOC delta +0.5% or less | Integrator |
    | allocation test | per-record allocation constant at N and 4N | `cargo test -p idiomatic-sh-ryo-cache a_read_and_a_keep_allocate_by_scope_not_by_finding_field` | passes | Integrator (needs measure's `fixtures`) |
    | Tastemaker `store_matrix.py`, `tm --tm-batch-retained` | no gate; meaning changes (no carried rows kept) | - | - | not run in this build |
    | Ruff, Oxlint, Clippy parity suites | do not reach this crate (they compose no cache) | - | - | - |
@@ -436,7 +428,7 @@ measure (Integrator). Lines marked n/a: profiling.md section 3 gives `n` for cac
 | I1 | no open choice; DONE WHEN lines are commands | `python3 $C/checks/check-workorders.py $C` prints nothing for cache | Builder |
 | I2 | moves.tsv covers every file | `python3 $C/checks/coverage.py` 0 failures | Builder |
 | I3 | tests.tsv carries every old test or says why | step 5 | Builder |
-| I4 | DONE WHEN commands run as written, results stated | item 9 | Builder |
+| I4 | DONE WHEN commands run as written, results stated | section 5 | Builder |
 | I5 | contracts compile together | stub workspace `cargo check` 0 errors 0 warnings | Builder |
 | J1 | quoted signatures match the code | `python3 $C/checks/check-quotes.py` | Builder |
 | J2 | no trait without a fate | `python3 $C/checks/check-ledger.py` | Builder |
@@ -457,14 +449,14 @@ measure (Integrator). Lines marked n/a: profiling.md section 3 gives `n` for cac
 | N2 | CPU time P2 | outputs `P2-cpu` | Integrator |
 | N3 | phase clocks P3 | n/a: cache produces no phase clock | - |
 | N4 | start-up P4 | n/a: cache owns no start-up | - |
-| N5 | warm and one edit P5 | window-warm.py cells (item 9) | Integrator |
+| N5 | warm and one edit P5 | window-warm.py cells (section 5) | Integrator |
 | N6 | CPU samples P6 | outputs `P6-samples` | Integrator |
 | N7 | off-CPU P7 | outputs: `off_cpu_ns` per point | Integrator |
 | N8 | call time P8 | outputs: clock row per point | Integrator |
 | N9 | latency P9 | outputs: p50/p90/p99/max per point | Integrator |
 | N10 | thread utilisation P11 | n/a: runs no workers | - |
 | N11 | start-up by crate P12 | n/a: no start-up work | - |
-| N12 | instructions P13, G1, `PRICE_BY_CRATE=1` command | price-root-split.py line of item 9 | Integrator |
+| N12 | instructions P13, G1, `PRICE_BY_CRATE=1` command | price-root-split.py line of section 5 | Integrator |
 | N13 | inclusive instructions P14 | outputs `P14-inclusive` | Integrator |
 | N14 | cache misses P15 | outputs `P15-cache-misses` | Integrator |
 | N15 | branch misses P16 | outputs `P16-branch-misses` | Integrator |
@@ -472,7 +464,7 @@ measure (Integrator). Lines marked n/a: profiling.md section 3 gives `n` for cac
 | N17 | peak RSS P18 | outputs `P18-peak-rss` | Integrator |
 | N18 | peak heap P19 | outputs `P19-peak-heap` | Integrator |
 | N19 | heap at peak P20 | outputs `P20-heap-at-peak` | Integrator |
-| N20 | allocator calls P21, G3 | outputs `P21-alloc-calls`; price-malloc-calls.py (item 9) | Integrator |
+| N20 | allocator calls P21, G3 | outputs `P21-alloc-calls`; price-malloc-calls.py (section 5) | Integrator |
 | N21 | allocated bytes P22 | outputs `P22-alloc-bytes` | Integrator |
 | N22 | allocations independent of N | tests.tsv `a_read_and_a_keep_allocate_by_scope_not_by_finding_field` (N and 4N) | Integrator |
 | N23 | cell crossings P24 | n/a: touches no cell | - |
@@ -505,8 +497,8 @@ measure (Integrator). Lines marked n/a: profiling.md section 3 gives `n` for cac
 | N50 | `CachePoint` enum and `From<CachePoint> for PointName` | api.txt USE CASES; POINTS line | Builder |
 | N51 | no point in a per-element loop | NOT MEASURED AT A POINT lines | Builder |
 | N52 | every part worth swapping is injected | SWAPPABLE PARTS lines (store injected, record format per row) | Builder |
-| N53 | no engine crate names a real tool or times itself | Cargo.toml has no ryo_profile; `cargo tree` prints 2 (item 9) | Integrator |
-| N54 | zero cost off: product and gate pass `InstrumentsOff` | G1 line of item 9; edges compose | Integrator |
+| N53 | no engine crate names a real tool or times itself | Cargo.toml has no ryo_profile; `cargo tree` prints 2 (section 5) | Integrator |
+| N54 | zero cost off: product and gate pass `InstrumentsOff` | G1 line of section 5; edges compose | Integrator |
 | N55 | per-step points have landing-gate lines | none: no per-step point | Builder |
 | N56 | PROFILE item complete | `python3 $C/checks/profiling.py static outbound/cache` prints nothing | Builder |
 | N57 | IMPORTS names measure | sheet IMPORTS `measure` = MAY IMPORT | Builder |
@@ -516,55 +508,59 @@ measure (Integrator). Lines marked n/a: profiling.md section 3 gives `n` for cac
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the stubs; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-cache --all-targets --all-features --offline
-         exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-cache -sss > /tmp/ryo_cache.api && python3 \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_cache \
-         /tmp/ryo_cache.api
-         prints nothing (rustdoc JSON of the crate may stand in for the text)
-      cargo test -p idiomatic-sh-ryo-cache --no-fail-fast
-         every test that reaches no stub body passes, none ignored; each that panics at a stub's `todo!()` is listed by
-         name as STUB-GAP in build-notes.md
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/cache
-         prints nothing
-   INTEGRATOR (bead .26 runs these when the crate joins; not yours):
-      cargo test -p idiomatic-sh-ryo-cache   the 28 in-crate rows of tests.tsv pass; none ignored
-      cargo test -p idiomatic-sh-ryo-sdk --test lint_cache   the 11 SDK rows pass
-      cargo bench -p idiomatic-sh-ryo-cache --bench performance --no-run
-         builds the restored bench over file, memory and discard; exits 0
-      cargo tree -p idiomatic-sh-ryo-cache --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo'
-         prints 2 (itself and idiomatic-sh-ryo-measure)
-      git grep -n -E 'check_session::replay::stored|stored_block|Cache::Session|LintStorePort|ReadStore' -- crates/ryo
-         prints nothing
-      bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh timing python3 \
-         /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-warm.py cache-gate-new $OUTDIR django pandas \
-         fastapi dagster hono vite ripgrep clap check
-         writes the warm rows
-         (three repetitions after the timing window opens, as stub-compile.md section 4; medians against build 139's
-         op-stub110-b139-r{1,2,3}-warm.json: every warm, one-edit and store cell within the bars of the Success table)
-      tm check crates/ryo   passes crate-cache, nu-hex-cache and the allowlist with no new violation
-      PRICE_COMPARE_TAG=cache-gate python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-line-run.py $REV $OUTDIR cg fastapi dagster \
-         hono ripgrep root
-         writes the old and entry traces, three passes each; exits 0 (findings equal)
-      PRICE_BY_CRATE=1 MECH_PROJECT=fastapi python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py cache-gate
-         prints CRATE ryo_cache within +0.2% or below floor; exits 0 (G1)
-      PRICE_BY_CRATE=1 MECH_PROJECT=dagster python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py cache-gate
-         prints CRATE ryo_cache within +0.2% or below floor; exits 0 (G1)
-      python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py cache-gate fastapi
-         prints MALLOC fastapi delta no more than +0.5%; exits 0 (G3)
-      python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py cache-gate dagster
-         prints MALLOC dagster delta no more than +0.5%; exits 0 (G3)
-      cargo bench -p idiomatic-sh-ryo-cache --bench performance -- --sample-count 3
-         exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_cache --by-crate --observers all --out /tmp/ryo_cache-profile
-         exits 0 and writes /tmp/ryo_cache-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-         /tmp/ryo_cache-profile --crate ryo_cache
-         prints nothing
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-cache --all-targets --all-features --offline` | exits 0 with no warning |
+| B2 | the public interface equals api.txt (59 lines) | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-cache --no-fail-fast` | none ignored; each test that panics at a stub's `todo!()` is listed by name as STUB-GAP in build-notes.md |
+| B4 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static outbound/cache` | prints nothing |
+
+```bash
+# B2: list the built crate's public items and compare them with api.txt.
+cargo public-api -p idiomatic-sh-ryo-cache -sss > /tmp/ryo_cache.api && \
+  python3 $C/checks/listing-diff.py ryo_cache /tmp/ryo_cache.api
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | the in-crate tests.tsv rows pass against the real crates | `cargo test -p idiomatic-sh-ryo-cache` | the 28 in-crate rows pass; none ignored |
+| I2 | the SDK's end-to-end cache tests pass | `cargo test -p idiomatic-sh-ryo-sdk --test lint_cache` | the 11 SDK rows pass |
+| I3 | the restored bench builds over file, memory and discard | `cargo bench -p idiomatic-sh-ryo-cache --bench performance --no-run` | exits 0 |
+| I4 | the crate imports one Ryo crate, measure | `cargo tree -p idiomatic-sh-ryo-cache --edges normal --depth 1 \| grep -c 'idiomatic-sh-ryo'` | prints 2 (itself and idiomatic-sh-ryo-measure) |
+| I5 | build 139's whole-session store and main's lint-store port are gone | see I5 below | prints nothing |
+| I6 | warm, one-edit and store cells at or below build 139 | see I6 below | writes the warm rows; medians against build 139's op-stub110-b139-r{1,2,3}-warm.json put every warm, one-edit and store cell within the bars of section 2 |
+| I7 | Tastemaker passes on the crate | `tm check crates/ryo` | passes crate-cache, nu-hex-cache and the allowlist with no new violation |
+| I8 | findings equal build 139's on the five gate workloads | see I8 below | writes the old and entry traces, three passes each; exits 0 (findings equal) |
+| I9 | instructions within +0.2% of build 139 (gate G1) | see I9 below | prints CRATE ryo_cache within +0.2% or below floor on each; exits 0 |
+| I10 | allocator calls within +0.5% of build 139 (gate G3) | see I10 below | prints MALLOC delta no more than +0.5% on each; exits 0 |
+| I11 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-cache --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I12 | the crate appears in every per-crate measure | `benchmark-collector profile crate:ryo_cache --by-crate --observers all --out /tmp/ryo_cache-profile` | exits 0 and writes /tmp/ryo_cache-profile/by-crate.json |
+| I13 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/ryo_cache-profile --crate ryo_cache` | prints nothing |
+
+```bash
+# I5: no caller still names the whole-session store or main's lint-store port.
+git grep -n -E 'check_session::replay::stored|stored_block|Cache::Session|LintStorePort|ReadStore' -- crates/ryo
+# I6: warm rerun, one edit and store size on eight benches and the check; three repetitions after the timing window
+# opens (stub-compile.md section 4).
+bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh timing \
+  python3 /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-warm.py cache-gate-new $OUTDIR \
+  django pandas fastapi dagster hono vite ripgrep clap check
+# I8: Callgrind traces of both arms on the five gate workloads.
+PRICE_COMPARE_TAG=cache-gate python3 $S/price-line-run.py $REV $OUTDIR cg fastapi dagster hono ripgrep root
+# I9: instruction counts by crate, compared with build 139.
+for p in fastapi dagster; do
+  PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py cache-gate
+done
+# I10: allocator calls, compared with build 139.
+for p in fastapi dagster; do
+  python3 $S/price-malloc-calls.py cache-gate $p
+done
+```
 
 ## 6. If the work order is wrong
 

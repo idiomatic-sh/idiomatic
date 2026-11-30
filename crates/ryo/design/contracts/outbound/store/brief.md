@@ -53,8 +53,8 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 
 | Criterion | Measure | Pass | Checked by | When |
 |---|---|---|---|---|
-| Compiles clean | `cargo check --all-targets --all-features`, clippy | 0 errors, 0 warnings | Builder (item 9) | in the worktree, against the stubs |
-| Public interface equals api.txt | `cargo public-api -sss` through `checks/listing-diff.py` | prints nothing (104 public lines) | Builder (item 9) | in the worktree |
+| Compiles clean | `cargo check --all-targets --all-features`, clippy | 0 errors, 0 warnings | Builder (section 5) | in the worktree, against the stubs |
+| Public interface equals api.txt | `cargo public-api -sss` through `checks/listing-diff.py` | prints nothing (104 public lines) | Builder (section 5) | in the worktree |
 | Every tests.tsv test passes | `cargo test` | every test row of tests.tsv (35 rows) passes, none ignored; the three NOCOPY binaries alone in their process; stub failures listed as STUB-GAP at the Builder step | Builder; Integrator for the full run | worktree; bead .26 |
 | Checklist A-N | section 4 | every line PASS or `n/a` with its reason | Builder and Integrator per row | before done |
 | Findings identical to build 139 | `price-line-run.py` on fastapi, dagster, hono, ripgrep, root; the twelve workloads (`short-check.sh`) | findings equal build 139's | Integrator, gate | after the layer joins |
@@ -62,7 +62,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 | Allocator calls (G3) | `price-malloc-calls.py` | MALLOC within +0.5% on each of the five (gate-nocopy.md:15) | Integrator | as above |
 | Peak memory (G2), one worker | window-nine cold, heap high water | `median(new) <= median(b139) x (1 + NF)`; dagster 419.3 MiB, Django 386.1, pandas 361.3, fastapi 240.0, each NF 0.00% (gate-outcome.md:173, :180; BUILD.md table) | Integrator, gate | quiet window |
 | Peak memory (G2), ten workers | window-nine, heap high water | as above; dagster 1,492.5 MiB NF 0.19% (gate-outcome.md:172); Django 1,411.6 NF 1.18% (:179); fastapi 704.8 NF 0.52% (:193) | Integrator, gate | quiet window |
-| Row 18 held | dagster | peak no more than 1,510.0 MiB; retained answer bytes no more than 58,324,039 (execute's P25 line measures it) | Integrator (execute's item 9) | after benchmarks joined |
+| Row 18 held | dagster | peak no more than 1,510.0 MiB; retained answer bytes no more than 58,324,039 (execute's P25 line measures it) | Integrator (execute's section 5) | after benchmarks joined |
 | Test-only and real-tool symbols (G4, G5) | `nm --defined-only` over tm, vec, vec_ts, vec_rust, ryo | 0 symbols matching `profile_tools`, `RecordingInstruments`, `Crossings`, `CountingStore`, `CountingAllocator` (gate-nocopy.md:16-17) | Integrator | images built |
 | Per-step seams' landing gate | Callgrind with `InstrumentsOff`, `PRICE_BY_CRATE=1`, `CRATE ryo_store` | `store.tables.prepare` (per step), and every other point of the locked spec (profiling-beads/13-store.md:110-125): each +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff | Integrator | with G1 |
 | Expected improvement: variant C's reads behind the store | G1 | -0.068% fastapi, -0.294% dagster instructions against build 139 (gate-outcome.md:473); inside the window's noise, so shown in G1 only | Integrator | with G1 |
@@ -409,15 +409,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
          filled column), `store.pool.take` (per column taken)
    MAY IMPORT: table, measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"]
       (RecordingInstruments, CountingAllocator)
-   DONE WHEN: (Integrator, after benchmarks (.25) has joined; repeated in section 5)
-   cargo bench -p idiomatic-sh-ryo-store --bench performance -- --sample-count 3
-      exits 0 and prints the three growth measures for each bench
-   benchmark-collector profile crate:ryo_store --by-crate --observers all --out /tmp/ryo_store-profile
-      exits 0 and writes /tmp/ryo_store-profile/by-crate.json
-   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/store && \
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-      /tmp/ryo_store-profile --crate ryo_store
-      prints nothing
+   DONE WHEN: I11, I12, I13
 
 7. HOLD THE PERFORMANCE
    Rows 18, 22, 25, 37, 54, and the store's part of 9, 23, 32, 39 (perf-gains.tsv; sheet.md section 7; 13 parked).
@@ -446,11 +438,11 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 
    | Criterion | Command and workload | Who |
    |---|---|---|
-   | findings on the five | the `price-line-run.py` line of item 9 | Integrator |
-   | G1 | the `PRICE_BY_CRATE=1` loop of item 9 over the five | Integrator |
-   | G3 | the `price-malloc-calls.py` loop of item 9 | Integrator |
-   | G2 peak cells | the `window-nine.sh ... cold` and `window-table.py` line of item 9 | Integrator |
-   | G4, G5 | the `nm` loop of item 9 | Integrator |
+   | findings on the five | the `price-line-run.py` line of section 5 | Integrator |
+   | G1 | the `PRICE_BY_CRATE=1` loop of section 5 over the five | Integrator |
+   | G3 | the `price-malloc-calls.py` loop of section 5 | Integrator |
+   | G2 peak cells | the `window-nine.sh ... cold` and `window-table.py` line of section 5 | Integrator |
+   | G4, G5 | the `nm` loop of section 5 | Integrator |
    | row 18 | execute's `benchmark-collector profile image:vec dagster --observers heap` line | Integrator |
    | landing-gate lines | the G1 traces with `InstrumentsOff`, fastapi and dagster | Integrator |
    | NOCOPY | `cargo test -p idiomatic-sh-ryo-store --test allocations --test crossings --test translation`, each alone in its process | Integrator |
@@ -462,8 +454,8 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
    | benches/performance.rs (divan): `facts` (`read_keep_and_finish`), `tables/*`, `store_factory/worker` | the store alone is no slower and grows no worse than linearly; held by the `performance/store` Asymptote lock | `cargo bench -p idiomatic-sh-ryo-store --bench performance --no-run` (builds), then `-- --sample-count 3` | exits 0; the run prints ns-per-element, ns-per-element-4n, growth-percent | Builder compiles it; Integrator runs it |
    | the crate's profile | every per-crate measure reports `ryo_store` | `benchmark-collector profile crate:ryo_store --by-crate --observers all --out /tmp/ryo_store-profile` then `profiling.py outputs` | no `MISSING` line | Integrator |
    | allocation, crossing, translation tests | no per-cell allocation; crossings equal the fixture's counts; a lent column translated at most once | `cargo test -p idiomatic-sh-ryo-store --test allocations --test crossings --test translation` | passes, each alone in its process | Integrator |
-   | price lines by crate (Callgrind) | exclusive Ir of `ryo_store` and the total; allocator calls | the `PRICE_BY_CRATE=1` and `price-malloc-calls.py` loops of item 9 | within +0.2% and +0.5% | Integrator |
-   | bar-table window (peak) | every peak cell, one and ten workers | the `window-nine.sh` line of item 9 | at or below b139's median x (1 + NF) | Integrator |
+   | price lines by crate (Callgrind) | exclusive Ir of `ryo_store` and the total; allocator calls | the `PRICE_BY_CRATE=1` and `price-malloc-calls.py` loops of section 5 | within +0.2% and +0.5% | Integrator |
+   | bar-table window (peak) | every peak cell, one and ten workers | the `window-nine.sh` line of section 5 | at or below b139's median x (1 + NF) | Integrator |
    | lint images `vec`, `vec_ts`, `vec_rust`, `tm` | everything here runs on every file; they reach it through the SDK only | built by the gate's images.sh | build unchanged | Integrator, gate |
    | python `fillers` provider bench | the fill into the store's writer (no Asymptote lock yet; the languages' work order registers it) | the languages' work order | as stated there | Integrator (languages) |
    | operators `kernels`, `graphs` | name no store: their inputs come through the table's reference store; the real layout is timed here and in the images | the operators' work order | as stated there | Integrator (operators) |
@@ -493,7 +485,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 | A4 | everything an implementer needs for a port is public | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
 | A5 | everything else private, with a reason under NO LONGER PUBLIC | api.txt:154-: each private item with its reason | Builder |
 | A6 | one factory per adapter; only edges call factories | one factory, `Stores::new`; only the two edges call it | Builder |
-| A7 | built public API equals api.txt line for line | item 9 BUILDER: `cargo public-api ... -sss` through `checks/listing-diff.py ryo_store` prints nothing | Builder |
+| A7 | built public API equals api.txt line for line | section 5 Builder checks: `cargo public-api ... -sss` through `checks/listing-diff.py ryo_store` prints nothing | Builder |
 | B1 | no `Option` public anywhere | `python3 C/checks/check-plain.py C` prints nothing for outbound/store | Builder |
 | B2 | no bare primitives in public signatures or fields | `python3 C/checks/check-plain.py C` prints nothing for outbound/store | Builder |
 | B3 | one definition per concept; every type in exactly one listing | `python3 C/checks/check-types.py C` prints nothing for outbound/store | Builder |
@@ -509,7 +501,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 | D1 | the crate's spec matches its namespace | nu-hex 0.4.0 (outbound): tm-entries.md `nu-hex-store` | Builder |
 | D2 | every destination path is a concept directory plus a primitive file name | `python3 C/checks/check-files.py C` prints nothing for outbound/store | Builder |
 | D3 | each concept's behaviour one trait in interface.rs, implemented in service.rs | contract concept `tables/` (interface is `ryo_table::Tables`), `column_pool/`, `kept_room/`, `poolable/` each one trait implemented in service.rs | Builder |
-| D4 | no file over the length rule; no catch-all names | every file under the 400-line rule (sheet 5t); item 9 INTEGRATOR `tm check` passes | Integrator |
+| D4 | no file over the length rule; no catch-all names | every file under the 400-line rule (sheet 5t); section 5 Integrator checks `tm check` passes | Integrator |
 | D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | `python3 C/checks/check-graph.py C` prints nothing for outbound/store | Builder |
 | E1 | no open row in tm-violations.md for the crate | tm-violations.md V66, V87 FIXED; the entries present at tm-entries.md:123-125 | Builder |
 | E2 | `crate-<name>` and its spec entry exist in tm-entries.md at the new path | tm-entries.md `crate-store`, `nu-hex-store`, the allowlist with `idiomatic-sh-ryo-measure` | Builder |
@@ -526,7 +518,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 | I1 | no open choice; every DONE WHEN line starts with a command | `python3 C/checks/check-workorders.py C` prints nothing for outbound/store | Builder |
 | I2 | moves.tsv covers every file of the concept, paths and ranges real | `python3 C/checks/coverage.py C` prints nothing for outbound/store | Builder |
 | I3 | tests.tsv carries every old test or says why; contract tests for each port | tests.tsv 35 rows carried or restated with reasons; the table's contract cases over `Stores` | Builder |
-| I4 | every DONE WHEN command runs as written, its result stated | run each item 9 line as written; each prints its stated result | Builder |
+| I4 | every DONE WHEN command runs as written, its result stated | run each section 5 line as written; each prints its stated result | Builder |
 | I5 | the contracts still compile together | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
 | J1 | every quoted signature matches the code at its revision | `python3 C/checks/check-quotes.py C` prints nothing for outbound/store | Builder |
 | J2 | the ledger has no trait without a fate | `python3 C/checks/check-ledger.py C` prints nothing for outbound/store | Builder |
@@ -543,119 +535,133 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 | M3 | repository-wide answers can reach the rules | `population` reads every file's packed pieces as one table | Builder |
 | M4 | a whole-program phase before the per-file one could be added | pack, renumber, population serve any phase order | Builder |
 | M5 | nothing semantic is folded or dropped | packed forms keep every word (test `every_packed_form_reads_back_the_word_written`) | Builder |
-| N1 | wall time P1 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N2 | CPU time P2 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N1 | wall time P1 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N2 | CPU time P2 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
 | N3 | phase clocks P3 under build 139's names | n/a: produces no phase clock (P3 `n`) | - |
 | N4 | start-up P4 | n/a: no start-up of its own (P4 `n`) | - |
 | N5 | warm and one edit P5 | n/a: no warm or edit figure (P5 `n`) | - |
-| N6 | CPU samples P6 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N7 | off-CPU P7 at every point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N8 | call time P8 at every point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N9 | latency distribution P9 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N6 | CPU samples P6 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N7 | off-CPU P7 at every point | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N8 | call time P8 at every point | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N9 | latency distribution P9 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
 | N10 | thread utilisation P11 | n/a: runs no workers (P11 `n`) | - |
-| N11 | start-up by crate P12 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N12 | instructions P13; +0.2% G1; `PRICE_BY_CRATE=1` in the brief | item 9 INTEGRATOR: the `PRICE_BY_CRATE=1` loop exits 0 with CRATE ryo_store and TOTAL within +0.2% | Integrator |
-| N13 | inclusive instructions and calls P14 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N14 | simulated cache misses P15 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N15 | branch mispredictions P16 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N16 | hardware counters P17 (or `unsupported`) | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N17 | peak RSS P18 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N18 | peak heap P19; G2 | item 9 INTEGRATOR: the window-nine line's peak cells (G2); `profiling.py outputs` shows `P19-peak-heap` | Integrator |
-| N19 | heap at peak by crate P20 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N20 | allocator calls P21; G3 +0.5% | item 9 INTEGRATOR: the `price-malloc-calls.py` loop (G3); `profiling.py outputs` shows `P21-alloc-calls` | Integrator |
-| N21 | allocated bytes P22 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N11 | start-up by crate P12 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N12 | instructions P13; +0.2% G1; `PRICE_BY_CRATE=1` in the brief | section 5 Integrator checks: the `PRICE_BY_CRATE=1` loop exits 0 with CRATE ryo_store and TOTAL within +0.2% | Integrator |
+| N13 | inclusive instructions and calls P14 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N14 | simulated cache misses P15 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N15 | branch mispredictions P16 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N16 | hardware counters P17 (or `unsupported`) | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N17 | peak RSS P18 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N18 | peak heap P19; G2 | section 5 Integrator checks: the window-nine line's peak cells (G2); `profiling.py outputs` shows `P19-peak-heap` | Integrator |
+| N19 | heap at peak by crate P20 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N20 | allocator calls P21; G3 +0.5% | section 5 Integrator checks: the `price-malloc-calls.py` loop (G3); `profiling.py outputs` shows `P21-alloc-calls` | Integrator |
+| N21 | allocated bytes P22 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
 | N22 | allocations independent of N P23: an allocation test | tests.tsv `allocations_do_not_grow_with_rows_or_the_graph`: the per-file count constant at N and 4N | Integrator |
 | N23 | cell crossings P24: a crossing test | tests.tsv `crossings_on_the_real_store_match_the_fixture`, `a_lent_column_is_translated_once_inside_the_store`: owned cells 0 | Integrator |
 | N24 | retained bytes P25 as a DONE WHEN line | n/a: P25 is execute's (store `n`); row 18's retained bar is held in item 6 and measured by execute | - |
-| N25 | page faults P26 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N26 | context switches P27 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N27 | CPU migrations P28 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N28 | system calls by crate P29 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N29 | file bytes by crate P30 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N25 | page faults P26 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N26 | context switches P27 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N27 | CPU migrations P28 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N28 | system calls by crate P29 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N29 | file bytes by crate P30 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
 | N30 | kept-store size P31 | n/a: keeps no records past the run (P31 `n`) | - |
 | N31 | session counters P32 keep build 139's names | n/a: feeds no session counter (P32 `n`) | - |
 | N32 | node counters P33 | n/a: counts no node runs (P33 `n`) | - |
-| N33 | rows in and out P34 at row-making points | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N33 | rows in and out P34 at row-making points | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
 | N34 | outcomes P35 counted at a point | the one answer, a pool hit or miss, is `store.pool.take`'s rows out (profiling-beads/13-store.md:39) | Integrator |
 | N35 | growth P36: N and 4N | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
 | N36 | micro-bench P37 over every public method | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
 | N37 | per-rule compile and case times P38 | n/a: compiles no rules (P38 `n`) | - |
-| N38 | binary size by crate P39 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N39 | compile time by crate P40 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N40 | tool: clock rows per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N41 | tool: allocations rows per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N38 | binary size by crate P39 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N39 | compile time by crate P40 | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N40 | tool: clock rows per point | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N41 | tool: allocations rows per point | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
 | N42 | tool: counts; tests.tsv has `<crate>_enters_every_point` | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
-| N43 | tool: trace span per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N44 | tool: instructions at the points | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N45 | tool: samples markers | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N46 | tool: heap row per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N47 | tool: hardware row per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N43 | tool: trace span per point | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N44 | tool: instructions at the points | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N45 | tool: samples markers | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N46 | tool: heap row per point | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N47 | tool: hardware row per point | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
 | N48 | run counters read only through the adapter; 0 under `InstrumentsOff` | n/a: reads none of build 139's run counters | - |
 | N49 | every crossed constructor takes `I: Instruments`, generic | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
 | N50 | typed points: `<Crate>Point` and its `From` | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
 | N51 | no point inside a per-cell/row/element/token loop | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
 | N52 | every part worth swapping injected through `new` | SWAPPABLE PARTS: the store as a whole (`StoreFactory`) and the column pool (`ColumnPool` through `Stores::new(P, I)`) | Builder |
 | N53 | only edges pick the tools; no clock, counter or span in the crate | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
-| N54 | zero cost off: G1, G4, G5 | item 9 INTEGRATOR: the `nm` loop prints 0 five times; the G1 loop within +0.2% | Integrator |
+| N54 | zero cost off: G1, G4, G5 | section 5 Integrator checks: the `nm` loop prints 0 five times; the G1 loop within +0.2% | Integrator |
 | N55 | each per-step point has its landing-gate line | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
 | N56 | the PROFILE block with its labels and DONE WHEN | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
 | N57 | IMPORTS and MAY IMPORT name `measure` | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
 | N58 | no withdrawn profiling design on the listing | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
-| N59 | the crate appears in every per-crate measure | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
+| N59 | the crate appears in every per-crate measure | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
 
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-store --all-targets --all-features --offline
-         exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-store -sss > /tmp/ryo_store.api && python3 \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_store \
-         /tmp/ryo_store.api
-         prints nothing
-      cargo test -p idiomatic-sh-ryo-store --no-fail-fast
-         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
-         `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-      cargo clippy -p idiomatic-sh-ryo-store --all-targets --all-features -- -D warnings   exits 0
-      git grep -n -E 'column_into|fn lend|feature = "crossings"|dyn [A-Z]|ryo_profile|Instant::now' -- \
-         crates/ryo/crates/outbound/idiomatic-sh-ryo-store/src
-         prints nothing
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/store
-         prints nothing
-   INTEGRATOR (bead .26, once this crate joins; not yours; <tag>, <REV>, <OUTDIR> as gate-nocopy.md names them):
-      cargo test -p idiomatic-sh-ryo-store   passes every test row of tests.tsv (35 rows), none ignored
-      cargo bench -p idiomatic-sh-ryo-store --bench performance --no-run   exits 0 (builds the restored bench)
-      cargo tree -p idiomatic-sh-ryo-store --edges normal --depth 1 | grep 'idiomatic-sh-ryo'
-         prints itself, idiomatic-sh-ryo-table and idiomatic-sh-ryo-measure only
-      git grep -n -E 'finish::(Table|PoolBudget|take_col)|recycle::|FilledColumns|FactsPort|KeptPool' -- crates/ryo
-         prints nothing
-      PRICE_COMPARE_TAG=<tag> python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-line-run.py \
-         <REV> <OUTDIR> cg fastapi dagster hono ripgrep root
-         writes both arms' traces, findings equal build 139's
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py <tag> || exit 1; done
-         exits 0: CRATE ryo_store and TOTAL within +0.2% (or ryo_store below the 1% floor)
-      for p in fastapi dagster hono ripgrep root; do python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py <tag> $p || exit 1; done
-         exits 0: MALLOC within +0.5% on each
-      bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash \
-         /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh <tag> \
-         "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=<OUTDIR>@<REV>" cold && python3 \
-         /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-table.py <tag>-new
-         prints every peak cell of new at or below b139's median x (1 + that cell's NF from nf139)
-      for i in tm vec vec_ts vec_rust ryo; do nm --defined-only <OUTDIR>/$i | grep -cE \
-         'profile_tools|RecordingInstruments|Crossings|CountingStore|CountingAllocator'; done
-         prints 0 five times
-      tm check crates/ryo
-         passes crate-store, nu-hex-store, the allowlist, no-cell-copies, test-only-features with no new violation
-      cargo bench -p idiomatic-sh-ryo-store --bench performance -- --sample-count 3
-         exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_store --by-crate --observers all --out /tmp/ryo_store-profile
-         exits 0 and writes /tmp/ryo_store-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/store \
-         && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-         /tmp/ryo_store-profile --crate ryo_store
-         prints nothing
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-store --all-targets --all-features --offline` | exits 0 with no warning |
+| B2 | the public interface equals api.txt (104 lines) | see B2 below | prints nothing |
+| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-store --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace) and build-notes.md lists it by name as STUB-GAP |
+| B4 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-store --all-targets --all-features -- -D warnings` | exits 0 |
+| B5 | no copying read, no `lend`, no feature, no `dyn`, no real tool, no clock in the crate | see B5 below | prints nothing |
+| B6 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static outbound/store` | prints nothing |
+
+```bash
+# B2: list the built crate's public items and compare them with api.txt.
+cargo public-api -p idiomatic-sh-ryo-store -sss > /tmp/ryo_store.api && \
+  python3 $C/checks/listing-diff.py ryo_store /tmp/ryo_store.api
+# B5: the crate names none of the withdrawn designs.
+git grep -n -E 'column_into|fn lend|feature = "crossings"|dyn [A-Z]|ryo_profile|Instant::now' \
+  -- crates/ryo/crates/outbound/idiomatic-sh-ryo-store/src
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+`<tag>`, `<REV>`, `<OUTDIR>` are the gate's run tag, revision and image folder (gate-nocopy.md).
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | every tests.tsv row passes against the real crates | `cargo test -p idiomatic-sh-ryo-store` | passes every test row of tests.tsv (35 rows), none ignored |
+| I2 | the restored bench builds | `cargo bench -p idiomatic-sh-ryo-store --bench performance --no-run` | exits 0 |
+| I3 | the crate imports table and measure only | `cargo tree -p idiomatic-sh-ryo-store --edges normal --depth 1 \| grep 'idiomatic-sh-ryo'` | prints itself, idiomatic-sh-ryo-table and idiomatic-sh-ryo-measure only |
+| I4 | build 139's table, pool and fill code is gone from the tree | see I4 below | prints nothing |
+| I5 | findings equal build 139's on the five gate workloads | see I5 below | writes both arms' traces, findings equal build 139's |
+| I6 | instructions within +0.2% of build 139 (gate G1) | see I6 below | exits 0: CRATE ryo_store and TOTAL within +0.2% (or ryo_store below the 1% floor) |
+| I7 | allocator calls within +0.5% of build 139 (gate G3) | see I7 below | exits 0: MALLOC within +0.5% on each |
+| I8 | peak memory at or below build 139 (gate G2) | see I8 below | prints every peak cell of new at or below b139's median x (1 + that cell's NF) |
+| I9 | no real tool or test-only code in a release image (G4, G5) | see I9 below | prints 0 five times |
+| I10 | Tastemaker passes on the crate | `tm check crates/ryo` | passes crate-store, nu-hex-store, the allowlist, no-cell-copies, test-only-features with no new violation |
+| I11 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-store --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I12 | the crate appears in every per-crate measure | `benchmark-collector profile crate:ryo_store --by-crate --observers all --out /tmp/ryo_store-profile` | exits 0 and writes /tmp/ryo_store-profile/by-crate.json |
+| I13 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` | prints nothing |
+
+```bash
+# I4: no caller still names build 139's table, pool, fill or main's facts port.
+git grep -n -E 'finish::(Table|PoolBudget|take_col)|recycle::|FilledColumns|FactsPort|KeptPool' -- crates/ryo
+# I5: Callgrind traces of both arms on the five gate workloads.
+PRICE_COMPARE_TAG=<tag> python3 $S/price-line-run.py <REV> <OUTDIR> cg fastapi dagster hono ripgrep root
+# I6: instruction counts by crate, compared with build 139.
+for p in fastapi dagster hono ripgrep root; do
+  PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py <tag> || exit 1
+done
+# I7: allocator calls, compared with build 139.
+for p in fastapi dagster hono ripgrep root; do
+  python3 $S/price-malloc-calls.py <tag> $p || exit 1
+done
+# I8: the peak-memory cells, cold, in a quiet window, against build 139 re-measured beside it.
+bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window \
+  bash /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh <tag> \
+  "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=<OUTDIR>@<REV>" cold && \
+  python3 /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-table.py <tag>-new
+# I9: count real-tool and test-only symbols in each release image.
+for i in tm vec vec_ts vec_rust ryo; do
+  nm --defined-only <OUTDIR>/$i | grep -cE 'profile_tools|RecordingInstruments|Crossings|CountingStore|CountingAllocator'
+done
+```
 
 ## 6. If the work order is wrong
 

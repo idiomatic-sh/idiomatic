@@ -318,16 +318,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
          and 4N words, each printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE: none (no per-step point)
    MAY IMPORT: nothing in [dependencies]; dev only: idiomatic-sh-ryo-measure (CountingAllocator, no feature)
-   DONE WHEN: (run by the integrator once benchmarks (.25) has joined; listed again in item 9's INTEGRATOR half)
-         cargo bench -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3
-            exits 0 and prints the three growth measures for each bench
-         benchmark-collector profile crate:ryo_symbols --by-crate --observers all --out /tmp/ryo_symbols-profile
-            exits 0 and writes /tmp/ryo_symbols-profile/by-crate.json
-         python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
-            domain/symbols && python3 \
-            /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-            /tmp/ryo_symbols-profile --crate ryo_symbols
-            prints nothing
+   DONE WHEN: I8, I9, I10
 
 7. HOLD THE PERFORMANCE
 
@@ -503,44 +494,56 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-symbols --all-targets --all-features --offline
-         exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-symbols -sss > /tmp/ryo_symbols.api && python3 \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_symbols \
-         /tmp/ryo_symbols.api
-         prints nothing (rustdoc JSON of the crate may stand in for the text)
-      cargo nextest run -p idiomatic-sh-ryo-symbols --no-fail-fast
-         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
-         `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-      cargo test --doc -p idiomatic-sh-ryo-symbols --no-fail-fast
-         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
-         `todo!()`, and build-notes.md lists it by name as STUB-GAP
-      tail -n +3 $SHEETS/domain/symbols/tests.tsv | cut -f3 | while read n; do grep -rqF "$n" \
-         crates/ryo/crates/domain/idiomatic-sh-ryo-symbols || echo "MISSING $n"; done
-         prints nothing
-      cargo clippy -p idiomatic-sh-ryo-symbols --all-targets -- -D warnings   passes
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/symbols
-         prints nothing
-   INTEGRATOR (bead .26 runs these when the crate joins; not yours: they need real dependencies, tm or images):
-      cargo nextest run -p idiomatic-sh-ryo-symbols   passes
-      cargo test --doc -p idiomatic-sh-ryo-symbols   passes
-      cargo tree -p idiomatic-sh-ryo-symbols -e normal --depth 1   lists hashbrown and rustc-hash only
-      (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-symbols
-      git grep -n -E '\b(BaseWords|FileWords|SharedWords)\b' -- crates/ryo   prints nothing
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 \
-         $E/build/one-engine/scripts/price-root-split.py $TAG || echo "BREACH $p"; done
-         prints a CRATE ryo_symbols line within +0.2% for each project and no BREACH line
-      for p in fastapi dagster hono ripgrep root; do python3 $E/build/one-engine/scripts/price-malloc-calls.py $TAG $p \
-         || echo "BREACH $p"; done
-         prints MALLOC delta no more than +0.5% on each and no BREACH line
-      cargo bench -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3
-         exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_symbols --by-crate --observers all --out /tmp/ryo_symbols-profile
-         exits 0 and writes /tmp/ryo_symbols-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-         /tmp/ryo_symbols-profile --crate ryo_symbols
-         prints nothing
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | see B1 below | exits 0 with no warning |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B3 | every test that reaches no stub body passes | `cargo nextest run -p idiomatic-sh-ryo-symbols --no-fail-fast` | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
+| B4 | the doc tests pass | `cargo test --doc -p idiomatic-sh-ryo-symbols --no-fail-fast` | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()`, and build-notes.md lists it by name as STUB-GAP |
+| B5 | every tests.tsv test name is in the crate | see B5 below | prints nothing |
+| B6 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-symbols --all-targets -- -D warnings` | passes |
+| B7 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static domain/symbols` | prints nothing |
+
+```bash
+# B1: the crate compiles with every warning as an error.
+RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-symbols --all-targets --all-features --offline
+# B2: the public interface equals api.txt.
+cargo public-api -p idiomatic-sh-ryo-symbols -sss > /tmp/ryo_symbols.api \
+  && python3 $C/checks/listing-diff.py ryo_symbols /tmp/ryo_symbols.api
+# B5: every tests.tsv test name is in the crate.
+tail -n +3 $C/domain/symbols/tests.tsv | cut -f3 | while read n; \
+  do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-symbols || echo "MISSING $n"; done
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | every tests.tsv test passes against the real crates | `cargo nextest run -p idiomatic-sh-ryo-symbols` | passes |
+| I2 | the doc tests pass | `cargo test --doc -p idiomatic-sh-ryo-symbols` | passes |
+| I3 | the crate depends on exactly the listed crates | `cargo tree -p idiomatic-sh-ryo-symbols -e normal --depth 1` | lists hashbrown and rustc-hash only |
+| I4 | Tastemaker passes on the crate | `(cd crates/ryo && tm check)` | with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-symbols |
+| I5 | no old name or forbidden word remains in the crate tree | see I5 below | prints nothing |
+| I6 | instructions within +0.2% of build 139 (gate G1) | see I6 below | prints a CRATE ryo_symbols line within +0.2% for each project and no BREACH line |
+| I7 | allocator calls within +0.5% of build 139 (gate G3) | see I7 below | prints MALLOC delta no more than +0.5% on each and no BREACH line |
+| I8 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I9 | the crate appears in every per-crate measure | see I9 below | exits 0 and writes /tmp/ryo_symbols-profile/by-crate.json |
+| I10 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/ryo_symbols-profile --crate ryo_symbols` | prints nothing |
+
+```bash
+# I5: no old name or forbidden word remains in the crate tree.
+git grep -n -E '\b(BaseWords|FileWords|SharedWords)\b' -- crates/ryo
+# I6: instructions within +0.2% of build 139 (gate G1).
+for p in fastapi dagster hono ripgrep root; \
+  do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py $TAG || echo "BREACH $p"; done
+# I7: allocator calls within +0.5% of build 139 (gate G3).
+for p in fastapi dagster hono ripgrep root; do python3 $S/price-malloc-calls.py $TAG $p || echo "BREACH $p"; done
+# I9: the crate appears in every per-crate measure.
+benchmark-collector profile crate:ryo_symbols --by-crate --observers all --out /tmp/ryo_symbols-profile
+```
 
 ## 6. If the work order is wrong
 

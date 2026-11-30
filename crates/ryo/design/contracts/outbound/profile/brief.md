@@ -34,9 +34,8 @@ service's `new`: no tool feature, no runtime tool list. Its callers are the ones
    inside a
 tool would measure the measuring.
 
-Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (evidence repository). "Script"
-   lines
-are run from C.
+Paths used below: $C as BUILD.md "Paths" defines it (/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts, the
+evidence repository). "Script" lines are run from $C.
 
 | File | What it gives you |
 |---|---|

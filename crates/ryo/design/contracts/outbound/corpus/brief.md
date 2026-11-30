@@ -24,7 +24,7 @@ also handed the measuring adapter `I: Instruments`. The code is main's corpus po
 main's memory adapter and fake restored; the disk reads build 139's executor makes itself move behind the port. Picking
 files by path glob is lint's, not this crate's.
 
-Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts. NEW_IMAGES = the new tree's
+Paths used below: $C, $S and $G as BUILD.md "Paths" defines them. NEW_IMAGES = the new tree's
 images.sh folder. TAG = the PRICE_COMPARE_TAG the integrator gave price-line-run.py. Revisions: main = f4ae3bd802, tip =
 2a207464c (build 139). CORE = crates/ryo/crates/core/src/outbound/corpus; VALUES =
    crates/ryo/crates/values/src/domain/files.

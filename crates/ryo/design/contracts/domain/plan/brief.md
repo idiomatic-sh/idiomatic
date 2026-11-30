@@ -312,14 +312,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
       `InstrumentsOff::new()` and its `fixtures`: `lower/*`, `passes/*`, `partition/*`, each at N and 4N printing
       ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE: none (no per-step point)
-   DONE WHEN: (INTEGRATOR: bead .26 runs these once benchmarks (.25) has joined; repeated in item 9)
-      cargo bench -p idiomatic-sh-ryo-plan --bench performance -- --sample-count 3
-         exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_plan --by-crate --observers all --out /tmp/ryo_plan-profile
-         exits 0 and writes /tmp/ryo_plan-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/plan && \
-         python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-         /tmp/ryo_plan-profile --crate ryo_plan   prints nothing
+   DONE WHEN: I11, I12, I13
 
 7. HOLD THE PERFORMANCE
 
@@ -507,64 +500,75 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-plan --all-targets --all-features --offline
-         exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-plan -sss > /tmp/ryo_plan.api && python3 \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_plan \
-         /tmp/ryo_plan.api
-         prints nothing (rustdoc JSON of the crate may stand in for the text; listing-diff.py normalises paths,
-         whitespace and notations)
-      cargo test -p idiomatic-sh-ryo-plan --features fixtures --no-fail-fast
-         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
-         `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/plan
-         prints nothing
-   INTEGRATOR (bead .26 runs these when the crate joins; not yours: domain/operators/trial.md:885 says why):
-      cargo test -p idiomatic-sh-ryo-plan --features fixtures
-         the rows of tests.tsv whose destination is in this crate pass, by name; none ignored
-      cargo tree -p idiomatic-sh-ryo-plan --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u
-         prints exactly measure, operators, plan, relations, ryoql, symbols, table
-      git grep -n -E \
-         'finish::partition|lower::query_parts|query_batch|from_typed|SharedSteps|kinds::unknown|MatchingUseCaseImpl' \
-         -- crates/ryo   prints nothing outside crates/ryo/crates/domain/idiomatic-sh-ryo-plan
-      cargo test -p idiomatic-sh-ryo resources::query::run::command_test
-         passes every case, the 45 frozen answers byte-identical (no case ignored)
-      cd /tmp && rm -rf ryo_plan_oracle && mkdir ryo_plan_oracle && cd - && cp \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/validate-oracle/oracle-span.tsv \
-         /tmp/ryo_plan_oracle/oracle-old.tsv && sed 's/ryo_sdk::/ryo::/g' \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/validate-oracle/zz_validate_oracle.rs > \
-         crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs && \
-         ORACLE_OUT=/tmp/ryo_plan_oracle/oracle-new.tsv cargo test -p idiomatic-sh-ryo-sdk --test zz_validate_oracle \
-         dump; rm crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs; cd /tmp/ryo_plan_oracle && \
-         python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/validate-oracle/classify.py
-         prints `same` for every row but at most 707 `(a) computed -> keeper/other refusal` (decision A's 694 mutant +
-         13 plan rows) and the 20 `unplanned query` rows of validate decision 2 (design-ryoql-lowering.md section 3);
-         the harness file is removed
-      tm check crates/ryo   passes the item 8 entries with no new violation
-      cd /workspaces/ryo-poc-evidence/next/build && for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 \
-         MECH_PROJECT=$p python3 one-engine/scripts/price-root-split.py "$PRICE_COMPARE_TAG" || echo "BREACH $p"; done
-         prints no BREACH line: CRATE ryo_plan (where at least 1% of build 139's total) and TOTAL within +0.2% (gate-
-         nocopy.md G1; after price-line-run.py wrote the tag)
-      cd /workspaces/ryo-poc-evidence/next/build && for p in fastapi dagster hono ripgrep root; do python3 \
-         one-engine/scripts/price-malloc-calls.py "$PRICE_COMPARE_TAG" $p || echo "BREACH $p"; done
-         prints MALLOC no more than +0.5% on each and no BREACH line (gate-nocopy.md G3)
-      bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD) \
-         /workspaces/idiomatic-target/plan-landing-images && for r in 1 2 3; do bash \
-         /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash \
-         /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh gate-plan-r$r \
-         "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/plan-landing-images@$(git \
-         rev-parse HEAD)"; done
-         records peak (G2), one-worker CPU and start-up for all three languages; each cell's median no worse than build
-         139's x (1 + NF) (gate-outcome.md, NF from nf139)
-      bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)
-         prints PASS for every step and exits 0 (the twelve workloads equal build 139's)
-      cargo bench -p idiomatic-sh-ryo-plan --bench performance -- --sample-count 3
-         exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_plan --by-crate --observers all --out /tmp/ryo_plan-profile
-         exits 0 and writes /tmp/ryo_plan-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-         /tmp/ryo_plan-profile --crate ryo_plan   prints nothing
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-plan --all-targets --all-features --offline` | exits 0 with no warning |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text; listing-diff.py normalises paths, whitespace and notations) |
+| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-plan --features fixtures --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace) and build-notes.md lists it by name as STUB-GAP |
+| B4 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static domain/plan` | prints nothing |
+
+```bash
+# B2: list the built crate's public items and compare them with api.txt.
+cargo public-api -p idiomatic-sh-ryo-plan -sss > /tmp/ryo_plan.api && \
+  python3 $C/checks/listing-diff.py ryo_plan /tmp/ryo_plan.api
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+These need real dependencies, the tree-built tm or images (domain/operators/trial.md:885 says why).
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | every tests.tsv row of this crate passes against the real crates | `cargo test -p idiomatic-sh-ryo-plan --features fixtures` | the rows whose destination is in this crate pass, by name; none ignored |
+| I2 | the crate imports exactly its six Ryo crates | see I2 below | prints exactly measure, operators, plan, relations, ryoql, symbols, table |
+| I3 | build 139's lowering, cut, merge and kind refusal live only in this crate | see I3 below | prints nothing outside crates/ryo/crates/domain/idiomatic-sh-ryo-plan |
+| I4 | `query run`'s 45 frozen answers are unchanged | `cargo test -p idiomatic-sh-ryo resources::query::run::command_test` | passes every case, the 45 answers byte-identical, no case ignored |
+| I5 | the validate oracle answers as build 139 but for the named classes | see I5 below | prints `same` for every row but at most 707 `(a) computed -> keeper/other refusal` (decision A's 694 mutant + 13 plan rows) and the 20 `unplanned query` rows of validate decision 2 (design-ryoql-lowering.md section 3); the harness file is removed |
+| I6 | Tastemaker passes on the item 8 entries | `tm check crates/ryo` | no new violation |
+| I7 | instructions within +0.2% of build 139 (gate G1) | see I7 below | no BREACH line: CRATE ryo_plan (where at least 1% of build 139's total) and TOTAL within +0.2% (after `price-line-run.py` wrote the tag) |
+| I8 | allocator calls within +0.5% of build 139 (gate G3) | see I8 below | MALLOC no more than +0.5% on each and no BREACH line |
+| I9 | peak (G2), one-worker CPU and start-up for all three languages hold | see I9 below | each cell's median no worse than build 139's x (1 + NF) (gate-outcome.md, NF from nf139) |
+| I10 | the twelve workloads' findings equal build 139's | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)` | prints PASS for every step and exits 0 |
+| I11 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-plan --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I12 | the crate's profile is written | `benchmark-collector profile crate:ryo_plan --by-crate --observers all --out /tmp/ryo_plan-profile` | exits 0 and writes /tmp/ryo_plan-profile/by-crate.json |
+| I13 | the crate appears in every per-crate measure | `python3 $C/checks/profiling.py outputs /tmp/ryo_plan-profile --crate ryo_plan` | prints nothing |
+
+```bash
+# I2: the crate's direct Ryo dependencies.
+cargo tree -p idiomatic-sh-ryo-plan --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u
+# I3: build 139's names of the moved code appear nowhere else.
+git grep -n -E \
+  'finish::partition|lower::query_parts|query_batch|from_typed|SharedSteps|kinds::unknown|MatchingUseCaseImpl' \
+  -- crates/ryo
+# I5: regenerate the validate oracle through the SDK and classify it against build 139's; remove the harness after.
+cd /tmp && rm -rf ryo_plan_oracle && mkdir ryo_plan_oracle && cd - && \
+  cp /workspaces/ryo-poc-evidence/next/build/ports/stage2/validate-oracle/oracle-span.tsv \
+    /tmp/ryo_plan_oracle/oracle-old.tsv && \
+  sed 's/ryo_sdk::/ryo::/g' /workspaces/ryo-poc-evidence/next/build/ports/stage2/validate-oracle/zz_validate_oracle.rs \
+    > crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs && \
+  ORACLE_OUT=/tmp/ryo_plan_oracle/oracle-new.tsv cargo test -p idiomatic-sh-ryo-sdk --test zz_validate_oracle dump; \
+  rm crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/tests/zz_validate_oracle.rs; \
+  cd /tmp/ryo_plan_oracle && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/validate-oracle/classify.py
+# I7: instruction counts by crate on each gate workload, compared with build 139.
+for p in fastapi dagster hono ripgrep root; do
+  PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py "$PRICE_COMPARE_TAG" || echo "BREACH $p"
+done
+# I8: allocator calls on each gate workload, compared with build 139.
+for p in fastapi dagster hono ripgrep root; do
+  python3 $S/price-malloc-calls.py "$PRICE_COMPARE_TAG" $p || echo "BREACH $p"
+done
+# I9: build the images, then three window-nine passes beside build 139.
+bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD) \
+  /workspaces/idiomatic-target/plan-landing-images && \
+for r in 1 2 3; do
+  bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash \
+    /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh gate-plan-r$r \
+    "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/plan-landing-images@$(git rev-parse HEAD)"
+done
+```
 
 ## 6. If the work order is wrong
 

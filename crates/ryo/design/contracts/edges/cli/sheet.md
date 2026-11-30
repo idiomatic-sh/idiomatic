@@ -335,8 +335,8 @@ src/
     └── schemas.rs                  # RowsSchema: writes lint's RunReport to the writer
 ```
 
-Each `.rs` above has its `*_test.rs` beside it where tests.tsv names one. There is no `src/timings.rs` or
-`src/timings/` (`ryo` has no `--timings`) and no `src/resources/{operator,relation}*` (describe dropped).
+Each file above has its test file beside it where tests.tsv names one. There is no timings module (`ryo` has no
+`--timings`) and no operator or relation resource (describe dropped).
 
 ### 5j. Injection (PATTERN.md rule 3)
 Owner: dependency injection "makes testing so much easier"; the store must be swappable without contract changes. PATTERN.md rule 3: long-lived collaborators go in at `new` as generic parameters (A), one environment trait once a service holds another crate's service or more than three (B), `dyn` only at a boundary crossed once per call or file (C); per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch; a method takes only the entity; only edges name concrete types.
