@@ -42,31 +42,31 @@ selection_pushing, walking, widths: 8,503 lines with tests, 4,814 without), behi
 The five traits, verbatim:
 
 ```text
-/// main's trait `CompileUseCase`, quoted as the evidence this section reads
+/// Main's compile use case: turned a query into main's old plan; its job is plan's now, so ryoql keeps none of it.
 pub trait CompileUseCase: Send + Sync {  @f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/compile/interface.rs:8
-/// main's function `compile`, quoted as the evidence this section reads
+/// Compiled one query request into a report or a compile error; the planner ryoql no longer is.
 fn compile(&self, request: QueryRequest) -> Result<CompileReport, CompileError>;  @f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/compile/interface.rs:14
-/// main's trait `TypecheckUseCase`, quoted as the evidence this section reads
+/// Main's validate entry: checked a query and reported its steps; ryoql keeps only the checking half, as `Check`.
 pub trait TypecheckUseCase: Send + Sync {  @f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/interface.rs:8
-/// main's function `typecheck`, quoted as the evidence this section reads
+/// Checked a query and answered a validate report (steps, headings); the report moves to plan, the checks stay here.
 fn typecheck(&self, request: QueryRequest) -> Result<ValidateReport, TypecheckError>;  @f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/interface.rs:15
-/// main's trait `DescribeUseCase`, quoted as the evidence this section reads
+/// Main's describe use case: answered the grammar description; dropped, so ryoql has no describe concept.
 pub trait DescribeUseCase: Send + Sync {  @f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/describe/interface.rs:7
-/// main's function `describe`, quoted as the evidence this section reads
+/// Answered the grammar as a report that could not fail; dropped with the describe capability.
 fn describe(&self) -> Result<DescribeReport, DescribeError>;  @f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/describe/interface.rs:13
-/// main's trait `SyntaxPort`, quoted as the evidence this section reads
+/// Main's parser port: RyoQL text to a written program; it becomes ryoql's `Syntax` port.
 pub trait SyntaxPort: Send + Sync {  @f4ae3bd802:crates/ryo/crates/query_language/src/outbound/syntax/interface.rs:9
-/// main's function `read`, quoted as the evidence this section reads
+/// Read one query text into a written program, or a placed syntax error; kept as `Syntax::read`.
 fn read(&self, text: QueryView<'_>) -> Result<WrittenProgram, SyntaxError>;  @f4ae3bd802:crates/ryo/crates/query_language/src/outbound/syntax/interface.rs:15
-/// main's function `read_bundle`, quoted as the evidence this section reads
+/// Read a query's root and its modules together; kept as `Syntax::read_bundle`.
 fn read_bundle(&self, bundle: &QueryBundle) -> Result<ParsedQueryBundle, SyntaxError>;  @f4ae3bd802:crates/ryo/crates/query_language/src/outbound/syntax/interface.rs:22
-/// main's function `read_root`, quoted as the evidence this section reads
+/// Read only a query's root when its modules were already parsed; kept as `Syntax::read_root` for `check_parsed`.
 fn read_root(&self, bundle: &QueryBundle) -> Result<WrittenProgram, SyntaxError>;  @f4ae3bd802:crates/ryo/crates/query_language/src/outbound/syntax/interface.rs:30
-/// main's function `grammar`, quoted as the evidence this section reads
+/// Answered the grammar description for describe; dropped, while the grammar rows stay crate-private.
 fn grammar(&self) -> Grammar;  @f4ae3bd802:crates/ryo/crates/query_language/src/outbound/syntax/interface.rs:33
-/// main's trait `CatalogPort`, quoted as the evidence this section reads
+/// Main's relation catalog port: listed the relations a query may read; removed, ryoql reads relations' `Catalog`.
 pub trait CatalogPort: Send + Sync {  @f4ae3bd802:crates/ryo/crates/query_language/src/outbound/catalog/interface.rs:7
-/// main's function `relations`, quoted as the evidence this section reads
+/// Answered every relation or a catalog error; relations' catalog cannot fail, so the error goes too.
 fn relations(&self) -> Result<Relations, CatalogError>;  @f4ae3bd802:crates/ryo/crates/query_language/src/outbound/catalog/interface.rs:13
 ```
 
@@ -127,21 +127,21 @@ filter). 51 `#[test]`, 3 scenarios (describe 1, typecheck 2), 180 case rows. The
 plan_lowering, 6 in kind_check). The four traits:
 
 ```text
-/// build 139's trait `TypecheckUseCase`, quoted as the evidence this section reads
+/// Build 139's validate entry: checks, then lowers through the running plan; ryoql keeps only the checks.
 pub trait TypecheckUseCase: Send + Sync {  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/interface.rs:9
-/// build 139's function `typecheck`, quoted as the evidence this section reads
+/// Checked and lowered a query to count its steps; the counting needs the plan, so it moves to plan.
 fn typecheck(&self, request: QueryRequest) -> Result<ValidateReport, TypecheckError>;  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/interface.rs:16
-/// build 139's function `typecheck_kinds`, quoted as the evidence this section reads
+/// The same report checked against the linked languages' kinds; the kind check moves to plan.
 fn typecheck_kinds(&self, request: QueryRequest, kinds: &KindVocabularies) -> Result<ValidateReport, TypecheckError>;  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/interface.rs:23
-/// build 139's function `check`, quoted as the evidence this section reads
+/// The front checks alone, answering `Checked`; it becomes `Check::check`, answering `CheckedQuery`.
 fn check(&self, request: QueryRequest) -> Result<Checked, TypecheckError>;  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/interface.rs:30
-/// build 139's trait `DescribeUseCase`, quoted as the evidence this section reads
+/// Build 139's describe use case; dropped, so it has no successor in ryoql.
 pub trait DescribeUseCase: Send + Sync {  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/describe/interface.rs:7
-/// build 139's trait `SyntaxPort`, quoted as the evidence this section reads
+/// Build 139's parser port, `read_fragment` added; it becomes ryoql's `Syntax`.
 pub trait SyntaxPort: Send + Sync {  @2a207464c:crates/ryo/crates/query_language/src/outbound/syntax/interface.rs:9
-/// build 139's function `read_fragment`, quoted as the evidence this section reads
+/// Read one module text named by its id; the lint path reads each module once through it (perf row 8).
 fn read_fragment(  @2a207464c:crates/ryo/crates/query_language/src/outbound/syntax/interface.rs:29
-/// build 139's trait `CatalogPort`, quoted as the evidence this section reads
+/// Build 139's catalog port with one adapter over relations; removed in favour of relations' `Catalog`.
 pub trait CatalogPort: Send + Sync {  @2a207464c:crates/ryo/crates/query_language/src/outbound/catalog/interface.rs:7
 ```
 
@@ -211,7 +211,7 @@ The catalog is read once per catalog per round (the cache is cleared by `finish_
 that does not read refuses every query of its catalog:
 
 ```text
-/// build 139's function `parse_modules`, quoted as the evidence this section reads
+/// The executor's own parse of a query's module catalog, failing the catalog on one bad module; becomes `Parse::modules`.
 pub fn parse_modules(&self) -> Result<ParsedModules, String> {  @2a207464c:crates/ryo/crates/executor/src/check_session/query.rs:83
 .map_err(|e| format!("module {name}: {e}"))?;  @2a207464c:crates/ryo/crates/executor/src/check_session/query.rs:93
 Some(sources) => self.module_catalogs.entry(sources).or_insert_with(|| group[0].0.parse_modules().map_err(Refusal::from)).clone(),  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:330
@@ -222,7 +222,7 @@ map's address, so its digest is computed once per catalog (row 10):
 
 ```text
 let modules = query.clone().into_bundle().modules;  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/modules.rs:21
-/// build 139's function `identity`, quoted as the evidence this section reads
+/// The SDK's per-round key for a catalog (its address); dropped with the call cache that read it.
 pub(super) fn identity(&self) -> usize { std::sync::Arc::as_ptr(&self.0) as usize }  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/modules.rs:12
 ```
 
@@ -327,13 +327,13 @@ with why:
 ### 5a. `Check` (changed)
 
 ```text
-/// the drafted trait `Check`; api.txt holds its exact form
+/// The front checks validate and `query run` call; read, link and check one query and hand on what was read.
 pub trait Check: Send + Sync {  @new
-/// the drafted function `check`; api.txt holds its exact form
+/// Checks one query, parsing its modules itself; answers the checked query or a placed refusal.
 fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError>;  @new
-/// the drafted function `check_parsed`; api.txt holds its exact form
+/// Checks one query whose modules are already parsed, reading only the root; equal to `check` for one bundle.
 fn check_parsed(&self, request: QueryRequest, modules: &ParsedModules) -> Result<CheckedQuery, CheckError>;  @new
-/// the drafted function `locate`; api.txt holds its exact form
+/// Finds the one place a query compares `kind` with a word, so an unknown-kind refusal can point at it.
 fn locate(&self, query: &CheckedQuery, word: QueryView<'_>) -> Attribution;  @new
 ```
 
@@ -349,7 +349,7 @@ The trait is the tip's `TypecheckUseCase` renamed for the one method it keeps.
   public `PlanParameter { name, kind }` with the kind the checks resolved; `observations` moves out of the request.
 
 ```text
-/// build 139's function `parameter_kind_named`, quoted as the evidence this section reads
+/// Build 139's private lookup from a written type to a parameter kind; it now feeds `DeclaredType` at parse.
 pub(crate) fn parameter_kind_named(declared: &str) -> Option<ParameterType> {  @2a207464c:crates/ryo/crates/query_language/src/domain/syntax/constants.rs:221
 let steps = if request.observations.is_empty() {  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:141
 ```
@@ -374,11 +374,11 @@ let steps = if request.observations.is_empty() {  @2a207464c:crates/ryo/crates/q
 ### 5b. `Parse` (new): two methods, as the code does it
 
 ```text
-/// the drafted trait `Parse`; api.txt holds its exact form
+/// The lint path's front end, handed to programs' load; parses without running the checks.
 pub trait Parse: Send + Sync {  @new
-/// the drafted function `modules`; api.txt holds its exact form
+/// Parses every module of one catalog once; one unreadable module refuses the whole catalog.
 fn modules(&self, catalog: &QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment>;  @new
-/// the drafted function `rules`; api.txt holds its exact form
+/// Parses every rule text of a load in order; an unreadable or missing text comes back as `Unread`.
 fn rules(&self, rules: &[&RuleText]) -> Vec<RuleProgram>;  @new
 ```
 

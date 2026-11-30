@@ -142,7 +142,7 @@ use ryo_executor::request_input as json_input;  @2a207464c:crates/ryo/languages/
 use ryo_executor::request_input as json_input;  @2a207464c:crates/ryo/languages/rust/benchmarks/linters/clippy/bench.rs:6
 use ryo_executor::request_input as json_input;  @2a207464c:crates/ryo/languages/typescript/benchmarks/linters/oxlint/bench.rs:6
 ryo_executor = { package = "idiomatic-sh-ryo-executor", path = "../../../../../crates/executor" }  @2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/Cargo.toml:16
-/// Evidence: the fn `decode` as written on build 139 (crates/ryo/crates/executor/src/request_input.rs:190), quoted for what this section states.
+/// Decodes a linter request from JSON; the linter benches call `serde_json` directly once the executor goes.
 pub fn decode<T: serde::de::DeserializeOwned>(input: &[u8]) -> Result<T, serde_json::Error> {  @2a207464c:crates/ryo/crates/executor/src/request_input.rs:190
 ```
 
@@ -154,20 +154,20 @@ use ryo_executor::check_session::linked::Linked;  @2a207464c:crates/tastemaker/b
 use ryo_executor::check_session::replay;  @2a207464c:crates/tastemaker/benchmarks/project/live/capture.rs:4
 replay::batch_mode_with_workers(&readers(linked), manifest, output, None, workers, completed);  @2a207464c:crates/tastemaker/benchmarks/project/live/capture.rs:23
 let req = ryo_executor::request_input::decode(&bytes).map_err(|e| e.to_string())?;  @2a207464c:crates/tastemaker/benchmarks/project/live/capture.rs:38
-/// Evidence: the fn `batch_mode` as written on build 139 (crates/ryo/crates/executor/src/check_session/replay.rs:141), quoted for what this section states.
+/// Replays captured Tastemaker calls through the executor; the replay image does this through the SDK (decision 1).
 pub fn batch_mode<L:session::source::Source>(readers:&[L],manifest:&str,output:&str,root:Option<&Path>){  @2a207464c:crates/ryo/crates/executor/src/check_session/replay.rs:141
-/// Evidence: the fn `one_source` as written on build 139 (crates/ryo/crates/executor/src/check_session/replay.rs:302), quoted for what this section states.
+/// Replays one capture source; replaced by SDK `lint` calls in the replay image.
 pub fn one_source<L: session::source::Source>(  @2a207464c:crates/ryo/crates/executor/src/check_session/replay.rs:302
 ```
 
 It builds the executor's `Linked` from SDK methods that exist only for tests and benches:
 
 ```text
-/// Evidence: the fn `parse_engine` as written on build 139 (crates/ryo/crates/sdk/src/domain/language/types.rs:142), quoted for what this section states.
+/// A language's parse engine under `bench-hooks`; no benchmark calls it after the build.
 pub fn parse_engine(&self) -> Arc<dyn ParseEngine> {  @2a207464c:crates/ryo/crates/sdk/src/domain/language/types.rs:142
-/// Evidence: the fn `walk_engine` as written on build 139 (crates/ryo/crates/sdk/src/domain/language/types.rs:162), quoted for what this section states.
+/// A language's walk engine under `bench-hooks`; no benchmark calls it after the build.
 pub fn walk_engine(&self) -> Arc<dyn WalkEngine> {  @2a207464c:crates/ryo/crates/sdk/src/domain/language/types.rs:162
-/// Evidence: the fn `project` as written on build 139 (crates/ryo/crates/sdk/src/domain/language/types.rs:169), quoted for what this section states.
+/// A language's project engine under `bench-hooks`; no benchmark calls it after the build.
 pub fn project(&self) -> Arc<dyn ProjectEngine> {  @2a207464c:crates/ryo/crates/sdk/src/domain/language/types.rs:169
 ```
 
@@ -206,13 +206,13 @@ if row.target != "ryo::node_counters" {  @2a207464c:crates/ryo/crates/benchmark/
 
 ```text
 ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../../sdk", features = ["bench-hooks"] }  @2a207464c:crates/ryo/crates/executor/benches/lint_image/Cargo.toml:28
-/// Evidence: the fn `run` as written on build 139 (crates/ryo/crates/executor/benches/lint_image/main.rs:39), quoted for what this section states.
+/// Runs one linter request end to end in the image; the gate times this call.
 pub fn run(  @2a207464c:crates/ryo/crates/executor/benches/lint_image/main.rs:39
 sdk::Cache::At(request.root.join(".ryo_cache"))  @2a207464c:crates/ryo/crates/executor/benches/lint_image/main.rs:122
 let engine = sdk::Linter::new(  @2a207464c:crates/ryo/crates/executor/benches/lint_image/main.rs:144
 eprintln!("HARNESS_STARTUP process_cpu={:.6} request={parsed:.6} provider={provider:.6}", clock());  @2a207464c:crates/ryo/crates/executor/benches/lint_image/main.rs:152
 sdk::print_measurement();  @2a207464c:crates/ryo/crates/executor/benches/lint_image/main.rs:157
-/// Evidence: the fn `print_measurement` as written on build 139 (crates/ryo/crates/sdk/src/resources/linter/lint/session.rs:42), quoted for what this section states.
+/// Prints the `CHECK_SESSION live` line the gate scripts read; the report adapter writes it after the build.
 pub fn print_measurement() {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session.rs:42
 ryo_sdk::linter::print_measurement();  @2a207464c:crates/tastemaker/benchmarks/project/live/tm_main.rs:72
 .find_map(|line| line.strip_prefix("CHECK_SESSION live "))  @2a207464c:crates/ryo/crates/benchmark/src/application/profile_evidence.rs:253
@@ -265,16 +265,16 @@ Removed, and what was lost that should not have been:
 - **Two designed contracts of the harness**, in 5e2517b3fb:
 
   ```text
-  /// Evidence: the trait `ProfileUseCase` as written on main (crates/ryo/crates/benchmark/src/inbound/use_cases/profile/interface.rs:5), quoted for what this section states.
+  /// The collector's profile use case on main, restored so no designed contract is dropped (decision 4).
   pub trait ProfileUseCase {  @f4ae3bd802:crates/ryo/crates/benchmark/src/inbound/use_cases/profile/interface.rs:5
-  /// Evidence: the trait `ProfileToolsPort` as written on main (crates/ryo/crates/benchmark/src/outbound/profile_tools/interface.rs:9), quoted for what this section states.
+  /// Main's port to the jemalloc-heap and perf tools, restored with its own linux adapter (decision 4).
   pub trait ProfileToolsPort {  @f4ae3bd802:crates/ryo/crates/benchmark/src/outbound/profile_tools/interface.rs:9
   ```
 
   replaced by free functions in `profile_tools`:
 
   ```text
-  /// Evidence: the enum `Observer` as written on build 139 (crates/ryo/crates/benchmark/profile_tools/src/lib.rs:39), quoted for what this section states.
+  /// Which observer a profile run uses; `profile_tools` keeps it, gaining CacheSim, Counters, Io and OffCpu.
   pub enum Observer {  @2a207464c:crates/ryo/crates/benchmark/profile_tools/src/lib.rs:39
   ```
 
@@ -340,16 +340,16 @@ The benchmarks offer nothing to Ryo; what is drafted is **what they may name in 
 
 ```text
 (a) the SDK, public
-/// The fn `ryo`, as this section describes it.
+/// Builds a linter over languages, a pool and a cache; the plain images and the harness's local adapter call it.
 pub fn ryo::linter::Linter::new(languages, pool, cache) -> Linter                     [main/perf: owner-fixed surface]
-/// The fn `ryo`, as this section describes it.
+/// Lints a batch of requests in order; the one call an image makes per request.
 pub fn ryo::linter::Linter::lint(&self, Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>
 the request/report types, Cache::{None, At}, Languages, WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount) and From<Workers>;
-/// The fn `ryo`, as this section describes it.
+/// Builds a linter that also takes a measuring adapter; only the metered images and the replay image call it.
 pub fn ryo::linter::Linter::instrumented(languages, pool, cache, kit) -> Linter         [the *_metered images and the replay image only; *_metered pass ryo_profile's factory::on()]
 each language's linked / linked_with_settings(..)                                   [unchanged]
 (b) the SDK, feature bench-hooks
-/// The fn `ryo`, as this section describes it.
+/// Prints the `CHECK_SESSION live` line under `bench-hooks`; replaced by the report adapter.
 pub fn ryo::linter::print_measurement()                                               [perf, unchanged]
 (c) process contracts, unchanged in name and meaning
 vec|vec_ts|vec_rust [--retain-findings] PACK REQUEST OUTPUT; findings JSONL out   price.py, quiet-nine.py, window-warm.py
@@ -381,7 +381,7 @@ session, and read by name by the gate's identity step, the `profile` ratchet and
 
 ```text
 [c.prepare, c.read_parse, c.screen, c.evaluate, c.project + c.project_workers_cpu, c.assemble + c.delivery_workers_cpu]  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:363
-/// Evidence: the struct `Clock` as written on build 139 (crates/ryo/crates/executor/src/check_session.rs:146), quoted for what this section states.
+/// The executor's phase timings behind the seven `CHECK_SESSION live` clocks the gate compares (decision 8).
 pub struct Clock {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:146
 const PHASES: [(&str, &str); 7] = [  @2a207464c:crates/ryo/crates/benchmark/src/application/profile_evidence.rs:11
 .ok_or_else(|| invalid(format!("invalid Ryo phase clock {key}")))  @2a207464c:crates/ryo/crates/benchmark/src/application/profile_evidence.rs:270
@@ -562,9 +562,9 @@ and the two Ruff `succeeds` below) are **not** carried as known (the owner's rul
 each is fixed before the build, or the owner rules on it (decision 6):
 
 ```text
-/// Evidence: the fn `succeeds` as written on build 139 (crates/ryo/languages/python/benchmarks/linters/ruff/engine_test.rs:223), quoted for what this section states.
+/// One of the Ruff bench tests failing at build 139; fixed before the build (decision 6).
 fn succeeds() {  @2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/engine_test.rs:223
-/// Evidence: the fn `succeeds` as written on build 139 (crates/ryo/languages/python/benchmarks/linters/ruff/schemas_test.rs:143), quoted for what this section states.
+/// The other failing Ruff bench test; fixed before the build (decision 6).
 fn succeeds() {  @2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/schemas_test.rs:143
 ```
 
@@ -584,7 +584,7 @@ ends without dropping its session", fastapi one core -141.4 M instructions, -0.7
 last act, held by the code that moves as is:
 
 ```text
-/// Evidence: the fn `exit_process` as written on build 139 (crates/ryo/crates/executor/benches/lint_image/main.rs:209), quoted for what this section states.
+/// Ends the image without dropping its session, the gain perf row 57 measures; moved as is.
 fn exit_process(outcome: Result<(), Box<dyn std::error::Error>>) -> ! {  @2a207464c:crates/ryo/crates/executor/benches/lint_image/main.rs:209
 ```
 
@@ -648,7 +648,7 @@ This is the inventory sheet; every other sheet's part 8 points here. Where a she
   unchanged:
 
   ```text
-  /// Evidence: the trait `SchedulerPort` as written on build 139 (crates/ryo/crates/benchmark/src/outbound/scheduler/interface.rs:4), quoted for what this section states.
+  /// The harness's own scheduler port (a thread per task), which the linter benches compose; carried unchanged.
   pub trait SchedulerPort: Send + Sync {  @2a207464c:crates/ryo/crates/benchmark/src/outbound/scheduler/interface.rs:4
   Arc::new(benchmark::outbound::scheduler::factory::threads()),  @2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/measure.rs:168
   ```
@@ -697,11 +697,11 @@ CROSSED: per request
    sorted bytewise, and a capture is the executor's `Input`, decoded by `request_input`:
 
    ```text
-   /// Evidence: the fn `digest` as written on build 139 (crates/ryo/crates/executor/src/check_session/replay.rs:122), quoted for what this section states.
+   /// Hashes the replay's answer rows into the receipt the gate compares byte for byte (decision 1).
    pub fn digest(rows: &[&finish::answer::Row]) -> String {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay.rs:122
-   /// Evidence: the fn `write_finding` as written on build 139 (crates/ryo/crates/executor/src/finish/json_output.rs:81), quoted for what this section states.
+   /// Writes one finding in the byte form the receipts hash; the replay image rebuilds it from the SDK's findings.
    pub fn write_finding(dst: &mut Vec<u8>, row: &Row) {  @2a207464c:crates/ryo/crates/executor/src/finish/json_output.rs:81
-   /// Evidence: the fn `batch_mode_with_workers` as written on build 139 (crates/ryo/crates/executor/src/check_session/replay.rs:144), quoted for what this section states.
+   /// Replays captured calls over a worker count; the replay image keeps its flags and output.
    pub fn batch_mode_with_workers<L:session::source::Source>(readers:&[L], manifest:&str, output:&str, root:Option<&Path>, workers:Option<std::num::NonZeroUsize>, completed: impl FnOnce()){  @2a207464c:crates/ryo/crates/executor/src/check_session/replay.rs:144
    ```
 
@@ -763,11 +763,11 @@ CROSSED: per request
    the SDK engine, the same on both sides, one method:
 
    ```text
-   /// Evidence: the trait `EnginePort` as written on main (crates/ryo/crates/benchmark/src/outbound/engine/interface.rs:17), quoted for what this section states.
+   /// The harness's one door to the SDK, on main; carried unchanged (decision 7).
    pub trait EnginePort {  @f4ae3bd802:crates/ryo/crates/benchmark/src/outbound/engine/interface.rs:17
-   /// Evidence: the trait `EnginePort` as written on build 139 (crates/ryo/crates/benchmark/src/outbound/engine/interface.rs:17), quoted for what this section states.
+   /// The same door at build 139, unchanged from main (decision 7).
    pub trait EnginePort {  @2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/interface.rs:17
-   /// Evidence: the fn `load` as written on build 139 (crates/ryo/crates/benchmark/src/outbound/engine/interface.rs:21), quoted for what this section states.
+   /// Loads one engine session for a worker's request; the local adapter implements it over the SDK.
    fn load<'a>(&'a self, request: &'a WorkerRequest) -> Result<LoadedEngineSession<'a>, Error>;  @2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/interface.rs:21
    ```
 

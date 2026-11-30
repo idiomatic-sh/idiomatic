@@ -443,12 +443,14 @@ def plant(root):
     check_static("domain/x", eng, out)
     if not any(" N58 " in l for l in out):
         missed.append("a `LintRound` line (N58)")
-    eng["sheet.md"] = "IMPORTS: table,\n  measure\n"
+    # a wrapped IMPORTS line (sheet_lines.py): `measure` on its second line is read; without it, N57 fires
     eng["api.txt"] = ""
-    out = []
-    check_static("domain/x", eng, out)
-    if any("measure" in l and "IMPORTS" in l for l in out):
-        missed.append("a wrapped IMPORTS line naming measure on its second line (read as not importing it)")
+    for imports, want in (("IMPORTS: table,\n  lint\n", True), ("IMPORTS: table,\n  measure\n", False)):
+        eng["sheet.md"] = imports
+        out = []
+        check_static("edges/cli", eng, out)
+        if any("sheet's IMPORTS line does not name `measure`" in l for l in out) != want:
+            missed.append("a wrapped IMPORTS line " + ("without `measure` (N57)" if want else "naming `measure` on its second line, read as absent (N57)"))
     return [f"plant not caught: {m}" for m in missed] + sheet_lines.plant()
 
 

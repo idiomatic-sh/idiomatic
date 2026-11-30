@@ -23,19 +23,19 @@ language port it is handed for the kinds, once per call).
 **The contract, word for word.**
 
 ```text
-/// the trait `ValidateUseCase:` at main (interface.rs:8): quoted as the evidence this section reads.
+/// Main's validate use case: one call per query; the trait this crate keeps word for word.
 pub trait ValidateUseCase: Send + Sync {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/validate/interface.rs:8
-/// the fn `validate` at main (interface.rs:17): quoted as the evidence this section reads.
+/// Main's one method: query in, report or refusal out; unchanged in the new crate.
 fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError>;  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/validate/interface.rs:17
-/// the struct `ValidateRequest` at main (types.rs:8): quoted as the evidence this section reads.
+/// Main's request: observations, the query text and the host's relations; its fields move with their owners.
 pub struct ValidateRequest {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/validate/types.rs:8
-/// the enum `ValidateError` at main (errors.rs:8): quoted as the evidence this section reads.
+/// Main's three refusals; the new crate keeps all three variants.
 pub enum ValidateError {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/validate/errors.rs:8
-/// the variant `Uncompilable` at main (errors.rs:17): quoted as the evidence this section reads.
+/// Main's refusal for a valid query the compiler cannot run; build 139 never builds it, decision 2 restores it.
 Uncompilable {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/validate/errors.rs:17
-/// the struct `ValidateReport` at main (types.rs:178): quoted as the evidence this section reads.
+/// Main's report (relations, operators, steps), in values; it moves into this crate.
 pub struct ValidateReport {  @f4ae3bd802:crates/ryo/crates/values/src/domain/descriptions/types.rs:178
-/// the struct `StepCount` at main (types.rs:174): quoted as the evidence this section reads.
+/// Main's step count, a usize in values; it becomes operators' `StepCount(pub u64)`.
 pub struct StepCount(pub usize);  @f4ae3bd802:crates/ryo/crates/values/src/domain/descriptions/types.rs:174
 ```
 
@@ -46,9 +46,9 @@ RefusedQuery }, Uncompilable { error: RefusedQuery }, UnknownKind { reason: Stri
 **Implementor.** One, `ValidateUseCaseImpl`, over two ports:
 
 ```text
-/// the struct `ValidateUseCaseImpl` at main (use_case.rs:17): quoted as the evidence this section reads.
+/// Main's implementor over two ports; replaced by `ValidateUseCaseImpl<I>` over `ValidatePorts`.
 pub struct ValidateUseCaseImpl {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:17
-/// the fn `new` at main (use_case.rs:34): quoted as the evidence this section reads.
+/// Main's constructor, taking the query-language port and the language port.
 pub fn new(  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:34
 ```
 
@@ -56,7 +56,7 @@ taking `Arc<dyn QueryLanguagePort>` (execution's port over ryoql's compile and t
 (core's language port, of which it calls one method):
 
 ```text
-/// the fn `kind_vocabularies` at main (interface.rs:29): quoted as the evidence this section reads.
+/// The one language-port method validate calls, once per query, to get the linked kinds.
 fn kind_vocabularies(&self) -> KindVocabularies;  @f4ae3bd802:crates/ryo/crates/core/src/outbound/language/interface.rs:29
 ```
 
@@ -72,7 +72,7 @@ QueryLanguageError::Refused { error } => ValidateError::Uncompilable { error }, 
 (`resources/query/validate/{entry,composition,schemas}.rs`), whose public free function is
 
 ```text
-/// the fn `validate` at main (entry.rs:17): quoted as the evidence this section reads.
+/// The SDK's free function every caller uses; it composes validate on each call.
 pub fn validate(  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/query/validate/entry.rs:17
 ```
 
@@ -85,7 +85,7 @@ linked, a hosted relation, and the example of each of 17 operators; 3 refuse: sy
 kind; 1 fails: a correct query the compiler refuses is `Uncompilable`), and 2 scenario outlines with 5 example rows:
 
 ```text
-/// the fn `succeeds` at main (use_case_test.rs:366): quoted as the evidence this section reads.
+/// Main's verdict test over 24 case rows; restated over fakes in this crate.
 fn succeeds() {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case_test.rs:366
 Feature: validate  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/validate/acceptance.feature:1
 ```
@@ -105,32 +105,32 @@ test file**: the three test files went in fd6122c42a. Report in values, `descrip
 main:
 
 ```text
-/// the trait `ValidateUseCase:` at build 139 (interface.rs:8): quoted as the evidence this section reads.
+/// Build 139's validate use case, byte-identical to main's; the trait stays.
 pub trait ValidateUseCase: Send + Sync {  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/interface.rs:8
-/// the fn `validate` at build 139 (interface.rs:17): quoted as the evidence this section reads.
+/// Build 139's one method, unchanged from main.
 fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError>;  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/interface.rs:17
-/// the struct `ValidateRequest` at build 139 (types.rs:8): quoted as the evidence this section reads.
+/// Build 139's request, unchanged from main.
 pub struct ValidateRequest {  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/types.rs:8
-/// the enum `ValidateError` at build 139 (errors.rs:8): quoted as the evidence this section reads.
+/// Build 139's three refusals, unchanged from main.
 pub enum ValidateError {  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/errors.rs:8
-/// the variant `Uncompilable` at build 139 (errors.rs:17): quoted as the evidence this section reads.
+/// Build 139's `Uncompilable`, kept in the type but built by nothing.
 Uncompilable {  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/errors.rs:17
-/// the struct `ValidateReport` at build 139 (types.rs:207): quoted as the evidence this section reads.
+/// Build 139's report in values, moving into this crate.
 pub struct ValidateReport {  @2a207464c:crates/ryo/crates/values/src/domain/descriptions/types.rs:207
-/// the struct `StepCount` at build 139 (types.rs:203): quoted as the evidence this section reads.
+/// Build 139's step count, the running plan's count; becomes operators' u64 type.
 pub struct StepCount(pub usize);  @2a207464c:crates/ryo/crates/values/src/domain/descriptions/types.rs:203
 ```
 
 **Implementor.** One, over ryoql's typecheck use case and the language port:
 
 ```text
-/// the struct `ValidateUseCaseImpl` at build 139 (use_case.rs:18): quoted as the evidence this section reads.
+/// Build 139's implementor, which hands everything to ryoql's `typecheck_kinds`.
 pub struct ValidateUseCaseImpl {  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:18
-/// the fn `new` at build 139 (use_case.rs:35): quoted as the evidence this section reads.
+/// Build 139's constructor over the typecheck use case and the language port; replaced by the two ports here.
 pub fn new(typecheck: Arc<dyn TypecheckUseCase>, language: Arc<dyn LanguagePort>) -> Self {  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:35
 .typecheck_kinds(asked, &self.language.kind_vocabularies())  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:51
 other => ValidateError::Refused { error: refused(other) },  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:54
-/// the fn `kind_vocabularies` at build 139 (interface.rs:27): quoted as the evidence this section reads.
+/// Build 139's language-port method for the kinds, asked once per query as in this crate.
 fn kind_vocabularies(&self) -> KindVocabularies;  @2a207464c:crates/ryo/crates/core/src/outbound/language/interface.rs:27
 ```
 
@@ -179,9 +179,9 @@ the Ruff benchmark's `authored_queries_test.rs` (2 calls), `cli/tests/replay/sdk
 steps), generated by `build/ports/stage2/validate-oracle/gen_contract_test.py` in the evidence repository:
 
 ```text
-/// the fn `query_validate_answers_the_contract_the_oracle_records` at build 139 (validate_contract.rs:142): quoted as the evidence this section reads.
+/// Build 139's oracle test over 31 recorded answers; it moves to the benchmark tool and gates this crate.
 fn query_validate_answers_the_contract_the_oracle_records() {  @2a207464c:crates/ryo/crates/sdk/tests/validate_contract.rs:142
-/// the fn `a_kind_no_linked_language_has_is_refused_where_the_comparison_is_written` at build 139 (validate_contract.rs:155): quoted as the evidence this section reads.
+/// Build 139's test that an unknown kind is refused where the comparison is written; moves with the oracle.
 fn a_kind_no_linked_language_has_is_refused_where_the_comparison_is_written() {  @2a207464c:crates/ryo/crates/sdk/tests/validate_contract.rs:155
 ```
 

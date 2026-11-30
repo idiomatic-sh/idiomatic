@@ -50,9 +50,9 @@ html 11, go 8, toml 8, typescript 8, rust 6). The tree's words are split between
 `Expanded`, ...). Tests: the tree's one `#[test]` over 11 case rows,
 
 ```rust
-        /// The member `name` at build 139, quoted with its type because the listing carries it.
+        /// A row of the tree's case table: the first ids go to nodes in pre-order, then tokens; carried as this crate's test.
         name: CaseName("nodes_take_the_first_ids_in_pre_order_then_tokens_in_source_order"),  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service_test.rs:91
-/// The fn `succeeds` at build 139, quoted as the source of the listing line this section explains.
+/// The runner over the tree's case rows; it moves here with them and runs against `FileTree`.
 fn succeeds() {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service_test.rs:331
 ```
 
@@ -82,45 +82,45 @@ The six text and file-level reads (`decoded_of`, `property_of`, `diagnostics`, `
 Every method is a live call of the tip, the `table: &NodeTable` first parameter becoming `&self`:
 
 ```rust
-/// The fn `kind_of` at build 139, quoted as the source of the listing line this section explains.
+/// The element's kind; becomes `TreeRead::kind_of`, the read every kernel makes per element.
 pub fn kind_of(table: &NodeTable, id: Position) -> KindBits {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:945
-/// The fn `parent_of` at build 139, quoted as the source of the listing line this section explains.
+/// The element's parent; becomes `TreeRead::parent_of`.
 pub fn parent_of(table: &NodeTable, id: Position) -> Position {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:965
-/// The fn `span_of` at build 139, quoted as the source of the listing line this section explains.
+/// The element's byte span; becomes `TreeRead::span_of`, the offsets `Locate` places.
 pub fn span_of(table: &NodeTable, id: Position) -> ByteSpan {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:989
-/// The fn `field_of` at build 139, quoted as the source of the listing line this section explains.
+/// The field an element fills in its parent; becomes `TreeRead::field_of`.
 pub fn field_of(table: &NodeTable, id: Position) -> FieldCode {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1021
-/// The fn `subtree_end_of` at build 139, quoted as the source of the listing line this section explains.
+/// The last position of an element's subtree; becomes `TreeRead::subtree_end_of`.
 pub fn subtree_end_of(table: &NodeTable, id: Position) -> Position {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1070
-/// The fn `children_of` at build 139, quoted as the source of the listing line this section explains.
+/// An element's children in source order; becomes `TreeRead::children_of`, handed out as a borrowed slice.
 pub fn children_of(table: &NodeTable, id: Position) -> &[Position] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1095
-/// The fn `ids_of_kind` at build 139, quoted as the source of the listing line this section explains.
+/// Every element of one kind; becomes `TreeRead::ids_of_kind`, the index a kind-keyed rule reads.
 pub fn ids_of_kind(table: &NodeTable, kind: KindBits) -> &[Position] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1125
-/// The fn `ids_of_field` at build 139, quoted as the source of the listing line this section explains.
+/// Every element filling one field; becomes `TreeRead::ids_of_field`.
 pub fn ids_of_field(table: &NodeTable, field: FieldCode) -> &[Position] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1155
-/// The fn `node_count` at build 139, quoted as the source of the listing line this section explains.
+/// How many nodes the tree holds; becomes `TreeRead::node_count`.
 pub fn node_count(table: &NodeTable) -> Count {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1306
-/// The fn `element_count` at build 139, quoted as the source of the listing line this section explains.
+/// How many elements the tree holds; becomes `TreeRead::element_count`, the one read main also had.
 pub fn element_count(table: &NodeTable) -> Count {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1327
-/// The fn `decoded_of` at build 139, quoted as the source of the listing line this section explains.
+/// A token's decoded text, an `Option` at build 139; becomes `TreeText::decoded_of -> TokenText`.
 pub fn decoded_of(table: &NodeTable, id: Position) -> Option<NameText<'_>> {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1360
-/// The fn `embedded_segments` at build 139, quoted as the source of the listing line this section explains.
+/// The embedded segments in order; becomes `TreeText::embedded_segments`.
 pub fn embedded_segments(table: &NodeTable) -> impl Iterator<Item = EmbeddedSpan> + '_ {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1550
-/// The fn `implied_of` at build 139, quoted as the source of the listing line this section explains.
+/// Whether an element is an implied node; becomes `TreeRead::implied_of`.
 pub fn implied_of(table: &NodeTable, id: Position) -> Implied {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1413
-/// The fn `is_token` at build 139, quoted as the source of the listing line this section explains.
+/// Node or token as a bool at build 139; becomes `TreeRead::form_of -> ElementForm`.
 pub fn is_token(table: &NodeTable, id: Position) -> bool {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1513
-/// The fn `kinds_present` at build 139, quoted as the source of the listing line this section explains.
+/// The set of kinds the tree holds; becomes `TreeRead::kinds_present`, which lets a screen skip a file.
 pub fn kinds_present(table: &NodeTable) -> &KindsPresent {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1285
-/// The fn `own_end` at build 139, quoted as the source of the listing line this section explains.
+/// The end of the file's own tree, before embedded segments; becomes `TreeRead::own_end`.
 pub fn own_end(table: &NodeTable) -> Position {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1481
-/// The fn `property_of` at build 139, quoted as the source of the listing line this section explains.
+/// A node's property, an `Option` at build 139; becomes `TreeText::property_of -> PropertyText`.
 pub fn property_of(table: &NodeTable, id: Position, property: PropertyId) -> Option<NameText<'_>> {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1384
-/// The fn `syntax_error_count` at build 139, quoted as the source of the listing line this section explains.
+/// How many syntax errors were recorded; becomes `TreeText::syntax_error_count`.
 pub fn syntax_error_count(table: &NodeTable) -> Count {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1451
-/// The fn `acceptance_of` at build 139, quoted as the source of the listing line this section explains.
+/// Whether the parser accepted the file; becomes `TreeText::acceptance_of`, which execute reads per file.
 pub fn acceptance_of(table: &NodeTable) -> SyntaxAcceptance {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1434
-/// The fn `ordinal_of` at build 139, quoted as the source of the listing line this section explains.
+/// An element's place among its siblings; becomes `TreeRead::ordinal_of`, which operators read as `NodeColumn::Ordinal`.
 pub fn ordinal_of(table: &NodeTable, id: Position) -> ChildOrdinal {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1045
 ```
 
@@ -132,9 +132,9 @@ facts/service.rs:323, as data), and `starting_at`/`ending_at(Offset) -> &[Positi
 `starts`/`ends`:
 
 ```rust
-/// The fn `starts` at build 139, quoted as the source of the listing line this section explains.
+/// The raw start column; private here, replaced by `starting_at` over a probe built once per file version.
 pub fn starts(table: &NodeTable) -> &[u32] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1245
-/// The fn `ends` at build 139, quoted as the source of the listing line this section explains.
+/// The raw end column; private here, replaced by `ending_at` over a probe built once per file version.
 pub fn ends(table: &NodeTable) -> &[u32] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1265
 ```
 
@@ -151,29 +151,29 @@ nine walkers over `FileTree`).
 Each a tip call, `builder: &mut NodeTableBuilder<'_>` becoming `&mut self`:
 
 ```rust
-/// The fn `enter_node` at build 139, quoted as the source of the listing line this section explains.
+/// Opens a node at an offset; becomes `TreeWrite::enter_node`, the one-pass write row 33 depends on.
 pub fn enter_node(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:295
-/// The fn `enter_implied_node` at build 139, quoted as the source of the listing line this section explains.
+/// Opens an implied node with no text; becomes `TreeWrite::enter_implied_node`, which the SDK re-exports to the languages.
 pub fn enter_implied_node(builder: &mut NodeTableBuilder<'_>, kind: KindBits, field: FieldCode) {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:344
-/// The fn `enter_unlocated_node` at build 139, quoted as the source of the listing line this section explains.
+/// Opens a node whose start comes from its children; becomes `TreeWrite::enter_unlocated_node`.
 pub fn enter_unlocated_node(builder: &mut NodeTableBuilder<'_>, kind: KindBits, field: FieldCode) {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:353
-/// The fn `leave_node` at build 139, quoted as the source of the listing line this section explains.
+/// Closes the open node; becomes `TreeWrite::leave_node`.
 pub fn leave_node(builder: &mut NodeTableBuilder<'_>, end: Offset) {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:381
-/// The fn `token` at build 139, quoted as the source of the listing line this section explains.
+/// Writes a token whose text is its bytes; becomes `TreeWrite::token`.
 pub fn token(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:496
-/// The fn `decoded_token` at build 139, quoted as the source of the listing line this section explains.
+/// Writes a token with its decoded text; becomes `TreeWrite::decoded_token`, the source of `TokenText::Decoded`.
 pub fn decoded_token(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:523
-/// The fn `node_property` at build 139, quoted as the source of the listing line this section explains.
+/// Records a property on the open node; becomes `TreeWrite::node_property`.
 pub fn node_property(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:619
-/// The fn `node_property_fmt` at build 139, quoted as the source of the listing line this section explains.
+/// Records a formatted property with no intermediate string; becomes `TreeWrite::node_property_fmt`.
 pub fn node_property_fmt(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:653
-/// The fn `diagnose` at build 139, quoted as the source of the listing line this section explains.
+/// Records a diagnostic over a span; becomes `TreeWrite::diagnose`.
 pub fn diagnose(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:705
-/// The fn `diagnose_with_metadata` at build 139, quoted as the source of the listing line this section explains.
+/// Records a diagnostic with phase, impact and code; becomes `TreeWrite::diagnose_with_metadata`.
 pub fn diagnose_with_metadata(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:743
-/// The fn `set_syntax_acceptance` at build 139, quoted as the source of the listing line this section explains.
+/// Records whether the parser accepted the file; becomes `TreeWrite::set_syntax_acceptance`.
 pub fn set_syntax_acceptance(builder: &mut NodeTableBuilder<'_>, acceptance: SyntaxAcceptance) {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:774
-/// The fn `embed` at build 139, quoted as the source of the listing line this section explains.
+/// Starts an embedded segment under a host; becomes `TreeWrite::embed`.
 pub fn embed(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:828
 ```
 
@@ -184,13 +184,13 @@ pub fn embed(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/servi
 generated listing's form). Opening and closing a build are inherent, the tip's
 
 ```rust
-/// The fn `builder` at build 139, quoted as the source of the listing line this section explains.
+/// Clears the table and opens its writer for one file; becomes `FileTree::writer`.
 pub fn builder(table: &mut NodeTable, kinds: Count) -> NodeTableBuilder<'_> {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:43
-/// The fn `finished` at build 139, quoted as the source of the listing line this section explains.
+/// Ends the pass and lends the finished table; becomes `FileTreeWriter::finished`.
 pub fn finished<'b>(builder: &'b mut NodeTableBuilder<'_>) -> &'b NodeTable {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:862
-/// The fn `structured` at build 139, quoted as the source of the listing line this section explains.
+/// Opens a writer that numbers a structured column per kind set; becomes `FileTree::structured_writer`.
 pub fn structured<'t>(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:97
-/// The struct `KindSet` at build 139, quoted as the source of the listing line this section explains.
+/// A set of kinds as four words of bits; kept as is, the configuration `structured_writer` takes.
 pub struct KindSet(pub [u64; 4]);  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:97
 ```
 
@@ -208,25 +208,25 @@ reuses it for every file; its columns are cleared, never reallocated.
 Moved from the language with the tree (system review S2), so no crate below the language names a language type:
 
 ```rust
-/// The enum `Implied` at build 139, quoted as the source of the listing line this section explains.
+/// Whether a node is implied; moves here with the tree so no crate below the language names a language type.
 pub enum Implied {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:192
-/// The struct `KindsPresent` at build 139, quoted as the source of the listing line this section explains.
+/// The kinds a tree holds, as presence words; moves here as the value `KindsPresent`, its field private.
 pub struct KindsPresent(pub Vec<PresenceWord>);  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:221
-/// The struct `EmbeddedRoot` at build 139, quoted as the source of the listing line this section explains.
+/// The root of an embedded segment, which `embed` answers; moves here.
 pub struct EmbeddedRoot(pub Position);  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:246
-/// The struct `EmbeddedText` at build 139, quoted as the source of the listing line this section explains.
+/// An embedded segment's text and how its offsets map to the host; moves here, its fields written out.
 pub struct EmbeddedText<'a> {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:262
-/// The struct `EmbeddedSpan` at build 139, quoted as the source of the listing line this section explains.
+/// An embedded segment's host, root and end; moves here, read through `embedded_segments`.
 pub struct EmbeddedSpan {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:384
-/// The struct `DiagnosticCode` at build 139, quoted as the source of the listing line this section explains.
+/// A diagnostic's code; moves here as a named string so no bare `str` crosses.
 pub struct DiagnosticCode(pub &'static str);  @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/types.rs:31
-/// The enum `DiagnosticPhase` at build 139, quoted as the source of the listing line this section explains.
+/// Whether a diagnostic came from parsing or validation; moves here.
 pub enum DiagnosticPhase {  @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/types.rs:35
-/// The enum `TreeImpact` at build 139, quoted as the source of the listing line this section explains.
+/// How much of the tree a diagnostic left intact; moves here.
 pub enum TreeImpact {  @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/types.rs:44
-/// The struct `DiagnosticMetadata` at build 139, quoted as the source of the listing line this section explains.
+/// A diagnostic's phase, impact and code together; moves here, its fields written out.
 pub struct DiagnosticMetadata {  @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/types.rs:58
-/// The enum `SyntaxAcceptance` at build 139, quoted as the source of the listing line this section explains.
+/// Whether the parser accepted the file; moves here from the language's element words.
 pub enum SyntaxAcceptance {  @2a207464c:crates/ryo/crates/language/src/domain/elements/types.rs:100
 ```
 
@@ -322,11 +322,11 @@ the bytes each file's visit read (project decision 8). Both need the same byte-t
 `FindingCoordinates` over `domain::finish::{fill_line_starts, place_in}`:
 
 ```rust
-/// The struct `FindingCoordinates` at build 139, quoted as the source of the listing line this section explains.
+/// Core's finding coordinates over line starts; becomes `LocateService`, the one locate code execute and project share.
 pub struct FindingCoordinates(LineStarts);  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/lint/coordinates.rs:11
-/// The fn `fill_line_starts` at build 139, quoted as the source of the listing line this section explains.
+/// Fills a file's line starts up to an offset; stays private inside `LocateService`, filled on a file's first `place_of`.
 pub(crate) fn fill_line_starts(source: SourceView<'_>, upto: Offset, starts: &mut LineStarts) {  @2a207464c:crates/ryo/crates/core/src/domain/finish/service.rs:24
-/// The fn `place_in` at build 139, quoted as the source of the listing line this section explains.
+/// Places an offset as a line and a character column; becomes `Locate::place_of`, its missing case `Place::Missing`.
 pub(crate) fn place_in(source: SourceView<'_>, starts: &LineStarts, offset: Offset) -> Point {  @2a207464c:crates/ryo/crates/core/src/domain/finish/service.rs:38
 ```
 

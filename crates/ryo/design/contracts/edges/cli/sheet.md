@@ -64,25 +64,25 @@ excluded): `cases` 7 (test support), `edge::Edge` 1, `linked_connections` 1 (fea
 the binary and the tests name:
 
 ```text
-/// Evidence: the fn `command` as written on main (crates/ryo/cli/src/resources.rs:43), quoted for what this section states.
+/// Builds the whole `ryo` command tree; the binary and the generated contract tests call it once per run.
 pub fn command() -> clap::Command {  @f4ae3bd802:crates/ryo/cli/src/resources.rs:43
-/// Evidence: the fn `edge_at` as written on main (crates/ryo/cli/src/resources.rs:73), quoted for what this section states.
+/// Builds the `Edge` (roots, store directory, skips, format, workers) every command takes.
 pub fn edge_at(  @f4ae3bd802:crates/ryo/cli/src/resources.rs:73
-/// Evidence: the fn `run` as written on main (crates/ryo/cli/src/resources.rs:96), quoted for what this section states.
+/// Parses one command line, runs its command and returns the exit code: the binary's one entry.
 pub fn run(  @f4ae3bd802:crates/ryo/cli/src/resources.rs:96
-/// Evidence: the struct `Edge` as written on main (crates/ryo/cli/src/edge.rs:7), quoted for what this section states.
+/// Where and how a command runs; main also carried the lint store's build identity here.
 pub struct Edge {  @f4ae3bd802:crates/ryo/cli/src/edge.rs:7
 pub build: ryo_core::outbound::lint_store::types::BuildIdentity,  @f4ae3bd802:crates/ryo/cli/src/edge.rs:17
-/// Evidence: the fn `linked_connections` as written on main (crates/ryo/cli/src/languages.rs:40), quoted for what this section states.
+/// Lists the linked languages' connections for the replay suite; one of the lists decision 4 folds into `linked`.
 pub fn linked_connections() -> Vec<LanguageConnection> {  @f4ae3bd802:crates/ryo/cli/src/languages.rs:40
 ```
 
 **Its two public traits** (both in the ledger's count; both implemented only inside the crate):
 
 ```text
-/// Evidence: the trait `Remedy` as written on main (crates/ryo/cli/src/outcome/remedy.rs:40), quoted for what this section states.
+/// Gives each error the next step it prints, so no error reaches the user without one.
 pub trait Remedy {  @f4ae3bd802:crates/ryo/cli/src/outcome/remedy.rs:40
-/// Evidence: the trait `Encoded` as written on main (crates/ryo/cli/src/output.rs:87), quoted for what this section states.
+/// Writes an answer as JSON as well as text, so every format prints the same answer.
 pub trait Encoded: std::fmt::Display {  @f4ae3bd802:crates/ryo/cli/src/output.rs:87
 ```
 
@@ -95,13 +95,13 @@ streams rows to a sink the command owns:
 ```text
 ryo_sdk = { package = "idiomatic-sh-ryo-sdk", path = "../crates/sdk" }  @f4ae3bd802:crates/ryo/cli/Cargo.toml:56
 use ryo_core::inbound::use_cases::lint::interface::LintUseCase as _;  @f4ae3bd802:crates/ryo/cli/src/resources/query/run/command.rs:3
-/// Evidence: the fn `build` as written on main (crates/ryo/cli/src/resources/query/run/composition.rs:23), quoted for what this section states.
+/// Main's `query run` composition: the shape this crate restores on the new crates (decision 1).
 pub(crate) fn build(  @f4ae3bd802:crates/ryo/cli/src/resources/query/run/composition.rs:23
 service: LintUseCaseImpl::new(  @f4ae3bd802:crates/ryo/cli/src/resources/query/run/composition.rs:68
 Arc::new(crate::output::schemas::rows(out, edge.format)),  @f4ae3bd802:crates/ryo/cli/src/resources/query/run/composition.rs:86
 impl TryFrom<RunArgumentsSchema> for LintRequest {  @f4ae3bd802:crates/ryo/cli/src/resources/query/run/schemas.rs:74
 answer: AnswerShape::Rows(RowTotal(schema.limit)),  @f4ae3bd802:crates/ryo/cli/src/resources/query/run/schemas.rs:108
-/// Evidence: the trait `LintUseCase` as written on main (crates/ryo/crates/core/src/inbound/use_cases/lint/interface.rs:7), quoted for what this section states.
+/// Core's lint use case, which main's command composed itself; lint's `RowsUseCase` replaces it.
 pub trait LintUseCase: Send + Sync {  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/interface.rs:7
 ```
 
@@ -132,7 +132,7 @@ for `cli/Cargo.toml` (20), `edges-apart` (39), `no-negated-feature-cfg` (45), `n
 **Its public items: 59, plus 24 public modules**: main's 58 and
 
 ```text
-/// Evidence: the fn `linked_sdk` as written on build 139 (crates/ryo/cli/src/languages.rs:72), quoted for what this section states.
+/// Lists the languages as SDK values for `query run`; a second list that decision 4 removes.
 pub fn linked_sdk() -> ryo_sdk::linter::Languages {  @2a207464c:crates/ryo/cli/src/languages.rs:72
 ```
 
@@ -140,11 +140,11 @@ The same two public traits, and no crate-internal trait. `Edge` lost `build` and
 values' type:
 
 ```text
-/// Evidence: the trait `Remedy` as written on build 139 (crates/ryo/cli/src/outcome/remedy.rs:40), quoted for what this section states.
+/// Gives each error the next step it prints; kept unchanged, with one catch-all arm for lint's open error.
 pub trait Remedy {  @2a207464c:crates/ryo/cli/src/outcome/remedy.rs:40
-/// Evidence: the trait `Encoded` as written on build 139 (crates/ryo/cli/src/output.rs:87), quoted for what this section states.
+/// Writes an answer as JSON as well as text; it becomes private, used only by the renders.
 pub trait Encoded: std::fmt::Display {  @2a207464c:crates/ryo/cli/src/output.rs:87
-/// Evidence: the struct `Edge` as written on build 139 (crates/ryo/cli/src/edge.rs:7), quoted for what this section states.
+/// Where and how a command runs; its types move to their owning crates (`RootPath`, `WorkerCount`, `CacheDirectory`).
 pub struct Edge {  @2a207464c:crates/ryo/cli/src/edge.rs:7
 pub machine: ryo_values::domain::runs::types::MachineWorkers,  @2a207464c:crates/ryo/cli/src/edge.rs:19
 ```
@@ -155,10 +155,10 @@ cases:
 ```text
 ryo_sdk = { package = "idiomatic-sh-ryo-sdk", path = "../crates/sdk" }  @2a207464c:crates/ryo/cli/Cargo.toml:22
 let report = ryo_sdk::query::run(  @2a207464c:crates/ryo/cli/src/resources/query/run/command.rs:50
-/// Evidence: the fn `write` as written on build 139 (crates/ryo/cli/src/resources/query/run/rendering.rs:33), quoted for what this section states.
+/// Copies the SDK's report into core's row sink to print it; the copy goes because lint answers the table.
 pub(super) fn write(report: &RunReport, sink: &dyn RowSinkPort) -> Result<(), RunSchemaError> {  @2a207464c:crates/ryo/cli/src/resources/query/run/rendering.rs:33
 impl RowSinkPort for RowsSchema {  @2a207464c:crates/ryo/cli/src/output/schemas.rs:202
-/// Evidence: the fn `build` as written on build 139 (crates/ryo/cli/src/resources/query/validate/composition.rs:22), quoted for what this section states.
+/// Composes `query validate`'s use case in the command line itself, as this crate keeps doing.
 pub(crate) fn build() -> impl ValidateUseCase {  @2a207464c:crates/ryo/cli/src/resources/query/validate/composition.rs:22
 service: ValidateUseCaseImpl::new(  @2a207464c:crates/ryo/cli/src/resources/query/validate/composition.rs:33
 service: ListOperatorsUseCaseImpl,  @2a207464c:crates/ryo/cli/src/resources/operator/list/composition.rs:24
@@ -171,7 +171,7 @@ The SDK's `query::run` does the shaping that main's command did: each text a rul
 through ryoql, a lint with no cache, the findings turned back into rows with `rule`, `line` and `column` columns:
 
 ```text
-/// Evidence: the fn `run` as written on build 139 (crates/ryo/crates/sdk/src/resources/query/run/entry.rs:20), quoted for what this section states.
+/// The SDK's `query run` that shaped the table at build 139; lint's `rows` takes that shaping over (decision 2).
 pub fn run(  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:20
 let linter = sdk::Linter::new(languages, pool.clone(), sdk::Cache::None);  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:69
 let report = sdk::lint::rows::answer(&linter, lint, usize::try_from(request.limit.0).unwrap_or(usize::MAX), memory)  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:70
@@ -189,11 +189,11 @@ impl Remedy for ryo_sdk::query::RunError {  @2a207464c:crates/ryo/cli/src/outcom
 **Three language lists** (generated by `build.rs` from the directories of `languages/`):
 
 ```text
-/// Evidence: the fn `linked` as written on build 139 (crates/ryo/cli/src/languages.rs:25), quoted for what this section states.
+/// The language port the commands compose from; decision 4 makes it the one list.
 pub(crate) fn linked() -> impl LanguagePort {  @2a207464c:crates/ryo/cli/src/languages.rs:25
-/// Evidence: the fn `linked_connections` as written on build 139 (crates/ryo/cli/src/languages.rs:40), quoted for what this section states.
+/// Lists the linked languages' connections for tests; folded into `linked` (decision 4).
 pub fn linked_connections() -> Vec<LanguageConnection> {  @2a207464c:crates/ryo/cli/src/languages.rs:40
-/// Evidence: the fn `skipped` as written on build 139 (crates/ryo/cli/src/languages.rs:97), quoted for what this section states.
+/// The directories the walk skips; read from each connection's walk engine instead (decision 4).
 pub(crate) fn skipped() -> SkippedDirectories {  @2a207464c:crates/ryo/cli/src/languages.rs:97
 ```
 
@@ -271,11 +271,11 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   unchanged:
 
   ```text
-  /// Evidence: the fn `edge_at` as written on build 139 (crates/ryo/cli/src/resources.rs:68), quoted for what this section states.
+  /// Builds the `Edge` every command takes; private after the build, its types from their owners.
   pub fn edge_at(  @2a207464c:crates/ryo/cli/src/resources.rs:68
-  /// Evidence: the fn `run` as written on build 139 (crates/ryo/cli/src/resources.rs:87), quoted for what this section states.
+  /// The binary's one entry: parse, run one command, return the exit code; it gains the instruments adapter.
   pub fn run(  @2a207464c:crates/ryo/cli/src/resources.rs:87
-  /// Evidence: the fn `run_from` as written on build 139 (crates/ryo/cli/src/resources.rs:100), quoted for what this section states.
+  /// The entry's body over given arguments; stays private, since nothing outside needs it.
   fn run_from(  @2a207464c:crates/ryo/cli/src/resources.rs:100
   ```
 
@@ -356,7 +356,7 @@ becomes private code, not a port, and the copy in `rendering.rs` goes. `UNLOCATE
 terminal and `--quiet` was not asked, absent when stderr is a file or a pipe or `--quiet` was asked:
 
 ```text
-/// Evidence: the fn `layer` as written on build 139 (crates/ryo/cli/src/output/progress.rs:23), quoted for what this section states.
+/// The progress line's layer as an `Option`; it becomes `ProgressLine { Drawn, Silent }` (no Option).
 pub fn layer<S>() -> Option<impl tracing_subscriber::Layer<S>>  @2a207464c:crates/ryo/cli/src/output/progress.rs:23
 if !targets.is_empty() || progress.is_some() {  @2a207464c:crates/ryo/cli/src/timings.rs:93
 ```
@@ -677,7 +677,8 @@ execute and cross-file (N49).
 
 ## 9. Checks
 
-IMPORTS: lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators, tree, screen, execute, project, relations, table, languages, measure, profile
+IMPORTS: lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators, tree, screen,
+  execute, project, relations, table, languages, measure, profile
 
 Profile is used only by the package's second binary `ryo-profile`, never by the library or the `ryo` binary. Measure: the
 edge composes `ryo_measure::InstrumentsOff` for the `ryo` binary and hands a clone to every service's `new`.
