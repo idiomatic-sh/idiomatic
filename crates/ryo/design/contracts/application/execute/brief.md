@@ -50,12 +50,12 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
-| S1 | compiles clean | 0 errors, 0 warnings; clippy clean; release build | item 9 BUILDER lines 1, 5, 6 | Builder (in the worktree, against the stubs) |
-| S2 | interface | the built listing equals api.txt (85 public lines) | item 9 BUILDER line 2: `cargo public-api -sss` through `checks/listing-diff.py` | Builder |
-| S3 | tests | every test that reaches no stub passes, none ignored; each stub failure listed as STUB-GAP in build-notes.md; no MISSING line; the full run passes | item 9 BUILDER lines 3 and 4; INTEGRATOR lines 2 and 3 | Builder; Integrator (bead .26) for the full run |
+| S1 | compiles clean | 0 errors, 0 warnings; clippy clean; release build | B1, B5, B6 | Builder (in the worktree, against the stubs) |
+| S2 | interface | the built listing equals api.txt (85 public lines) | B2 | Builder |
+| S3 | tests | every test that reaches no stub passes, none ignored; each stub failure listed as STUB-GAP in build-notes.md; no MISSING line; the full run passes | B3, B4; I2, I3 | Builder; Integrator (bead .26) for the full run |
 | S4 | checklist | every line of section 4 PASS, or n/a with its reason | section 4 | Builder and Integrator per row |
 | S5 | findings identical to build 139 | identical findings on all twelve workloads | `short-check.sh` | Integrator, gate (after the layer joins) |
-| S6 | instructions in this crate (G1) | Callgrind exclusive Ir of `ryo_execute::` no more than +0.2% against build 139 on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | `price-root-split.py` with `PRICE_BY_CRATE=1` (item 9), after gate-nocopy.md G1 step 1 traced HEAD | Integrator |
+| S6 | instructions in this crate (G1) | Callgrind exclusive Ir of `ryo_execute::` no more than +0.2% against build 139 on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | I5, after gate-nocopy.md G1 step 1 traced HEAD | Integrator |
 | S7 | program total instructions (G1) | total Ir no more than +0.2% on the same five (gate-nocopy.md:13) | the same traces | Integrator, gate |
 | S8 | allocator calls (G3) | no workload above build 139's count +0.5% (gate-nocopy.md:15) | `price-malloc-calls.py` over the same traces (gate-nocopy.md:88) | Integrator, gate |
 | S9 | peak memory (G2) | heap high water of the nine benches of `window-nine.sh` at build 139 or better beyond each bench's noise floor, median of three passes (gate-nocopy.md:14) | `window-nine.sh`, quiet window | gate |
@@ -65,7 +65,7 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 | S13 | ten-worker wall | as S11; dagster 4,385.3 ms NF 1.15% (:172); Django 1,898.9 ms NF 1.90% (:179); pandas 2,141.9 ms NF 2.58% (:186); fastapi 807.1 ms NF 3.95% (:193) | window-nine | gate |
 | S14 | start-up (row 6, held) | as S11; dagster 299.1 ms NF 2.21% (:176); Django 298.0 ms NF 2.69% (:183); fastapi 298.5 ms NF 6.51% (:197) | startup-nine | gate |
 | S15 | dagster peak, one worker (rows 7, 18 held) | as S11; b139 419.3 MiB, NF 0.00% (gate-outcome.md:173) | heap observer high water | gate |
-| S16 | row 18 bar (spec decision 5) | peak no more than 1,510.0 MiB; retained answer bytes at the end of the run (P25) no more than 58,324,039 | `benchmark-collector profile image:vec dagster --observers heap` (item 9) | Integrator (after benchmarks, bead .25, joined) |
+| S16 | row 18 bar (spec decision 5) | peak no more than 1,510.0 MiB; retained answer bytes at the end of the run (P25) no more than 58,324,039 | I9 | Integrator (after benchmarks, bead .25, joined) |
 | S17 | per-step landing gate | `execute.scan` and its eight `execute.scan.*` points, the `execute.rule.*` points, `execute.carry.gather`, and the injected `ScreeningPass::pass` seam: each +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff | the G1 traces with `InstrumentsOff` | Integrator |
 | S18 | expected improvement: no column copies | 119,471 `owned_column_into` calls and 2,007,200 copied cells on dagster go; not timed (gate-outcome.md:474) | G1 on dagster and G3 | Integrator, gate |
 | S19 | row 6, three-driver join | none of its own: execute admits nothing, so it adds no admission cost; one admission is a later perf iteration (mechanisms.md M48; gate-outcome.md:471); its cells held at build 139 within the floor | window-nine | gate |
@@ -524,19 +524,7 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool
       inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop; hand the adapter to a
       crate-private service
-   DONE WHEN: (Integrator, after benchmarks, bead .25, joins; also in item 9 INTEGRATOR)
-      cargo bench -p idiomatic-sh-ryo-execute --bench performance -- --sample-count 3
-         exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_execute --by-crate --observers all --out /tmp/ryo_execute-profile
-         exits 0 and writes /tmp/ryo_execute-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
-         application/execute && python3 \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-         /tmp/ryo_execute-profile --crate ryo_execute
-         prints nothing
-      benchmark-collector profile image:vec dagster --by-crate --observers heap --out /tmp/ryo_execute-dagster-heap
-         exits 0, writes /tmp/ryo_execute-dagster-heap/by-crate.json, and the heap live at the end of the run (P25,
-         retained answer bytes, row 18) is no more than 58,324,039 bytes and the peak no more than 1,510.0 MiB
+   DONE WHEN: I6, I7, I8, I9
 
 7. HOLD THE PERFORMANCE
    Live rows 6, 7, 9, 12, 18, 20, 22, 24, 37, 38, 39, 41, 49, 50, 51, 54; at risk 8, 13 (perf-gains.tsv; sheet.md
@@ -578,11 +566,11 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 
    | Criterion | Command and workload | Who |
    |---|---|---|
-   | G1 per crate and total | `for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $E/build/one-engine/scripts/price-root-split.py <rev> ...` (item 9), after gate-nocopy.md G1 step 1 traced HEAD | Integrator |
+   | G1 per crate and total | `for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $E/build/one-engine/scripts/price-root-split.py <rev> ...` (check I5), after gate-nocopy.md G1 step 1 traced HEAD | Integrator |
    | G3 allocator calls | `price-malloc-calls.py` over the same traces (gate-nocopy.md:88) | Integrator, gate |
    | G2 peak, bar cells | `window-nine.sh` three passes beside build 139 (gate-outcome.md "Commands") | gate |
    | G4 | `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust} \| grep -cE 'Crossings\|CountingStore\|CountingAllocator'` prints 0 (gate-nocopy.md:100) | Integrator, gate |
-   | Row 18 bar | `benchmark-collector profile image:vec dagster --by-crate --observers heap` (item 9) | Integrator |
+   | Row 18 bar | check I9 | Integrator |
    | Landing-gate lines | the G1 traces with `InstrumentsOff`, fastapi and dagster | Integrator |
    | Allocation and crossing tests | `cargo test -p idiomatic-sh-ryo-execute --test allocations --test crossings --test screen_file` | Integrator |
 
@@ -593,7 +581,7 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | benches/performance.rs (divan): `scan_workers/share`, `scan_workers/open`, `scan_use_case/scan`, `screening_pass/pass` | each public method alone is no slower and grows no worse than linearly; held by the `performance/execute` Asymptote lock | `cargo bench -p idiomatic-sh-ryo-execute --bench performance -- --sample-count 3`: exits 0, prints ns-per-element, ns-per-element-4n, growth-percent for each bench | Builder compiles it (`--all-targets`); Integrator runs it |
    | the crate's profile | every per-crate measure reports `ryo_execute` | `benchmark-collector profile crate:ryo_execute --by-crate --observers all --out /tmp/ryo_execute-profile` then `profiling.py outputs`: no `MISSING` line | Integrator |
    | allocation tests (`CountingAllocator`, N and 4N) | `scan` allocates nothing per cell; crossings equal the cells read; a filled relation is lent | `cargo test -p idiomatic-sh-ryo-execute --test allocations --test crossings --test screen_file`: passes | Integrator (Builder runs them in the full test run where no stub is reached) |
-   | price lines by crate (Callgrind) | exclusive Ir of `ryo_execute::` within +0.2% | the `PRICE_BY_CRATE=1` loop of item 9: a `CRATE ryo_execute` line within +0.2% per workload, no BREACH | Integrator |
+   | price lines by crate (Callgrind) | exclusive Ir of `ryo_execute::` within +0.2% | check I5: a `CRATE ryo_execute` line within +0.2% per workload, no BREACH | Integrator |
    | lint images `vec`, `vec_ts`, `vec_rust`, `tm` | the measure of "not lost" for every row of item 7; they reach this crate through the SDK only | built by the gate's images.sh: build against the listing unchanged | Integrator, gate |
    | twelve-workload findings | the engine gives build 139's findings | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh <rev>`: every step PASS, findings identical | Integrator after the layer, gate |
    | Ruff, Oxlint, Clippy parity | every rule gives the reference linter's answers (execute runs every rule) | `python3 $EVIDENCE/build/one-engine/scripts/three-scores.py gate<rev>` (benchmarks/brief.md DONE WHEN): prints SCORES ruff 12770 of 13167, oxlint 2644 of 2687, clippy 1015 of 1015 | gate |
@@ -626,30 +614,30 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 | A4 | everything an implementer needs for a port is public | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
 | A5 | everything else private, with a reason under NO LONGER PUBLIC | api.txt:180-: `ExecutePoint` and the removed items, each with its reason; build `ExecutePoint` `pub(crate)` | Builder |
 | A6 | one factory per adapter; only edges call factories | one `new` per impl (`ScanUseCaseImpl::new`, `ScreeningPassService::new`); you call neither; only edges compose them | Builder |
-| A7 | built public API equals api.txt line for line | item 9 BUILDER: `cargo public-api ... -sss` through `checks/listing-diff.py ryo_execute` prints nothing | Builder |
+| A7 | built public API equals api.txt line for line | B2 prints nothing | Builder |
 | B1 | no `Option` public anywhere | `python3 C/checks/check-plain.py C` prints nothing for application/execute | Builder |
 | B2 | no bare primitives in public signatures or fields | `python3 C/checks/check-plain.py C` prints nothing for application/execute | Builder |
 | B3 | one definition per concept; every type in exactly one listing | `python3 C/checks/check-types.py C` prints nothing for application/execute | Builder |
 | B4 | every enum lists its variants, every struct its fields | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
-| B5 | no layout word in a signature | no `Table`, `cols`, `Rc<Table>`, `Vec<u64>`, `Box<[u64]>`, slot, `World`, `Batch` in a signature (api.txt:13-14); the item 9 git grep | Builder |
+| B5 | no layout word in a signature | no `Table`, `cols`, `Rc<Table>`, `Vec<u64>`, `Box<[u64]>`, slot, `World`, `Batch` in a signature (api.txt:13-14); the B7 grep | Builder |
 | C1 | long-lived dependencies injected once, through `new` | every collaborator through `ScanEnv` and `ScanUseCaseImpl::new` (item 4) | Builder |
 | C2 | no use-case or port method takes or returns the worker's store | `python3 C/checks/check-di.py C` prints nothing for application/execute | Builder |
 | C3 | methods take only what they act on, plus lent dictionary and writers | `ProjectTables::file_tables` and `HostTables::fill` take the dictionary and writers lent within one call, never kept | Builder |
 | C4 | injected types generic; more than three dependencies means one environment trait | form B: one `ScanEnv` with seven collaborators beside the struct in scan/use_case.rs | Builder |
 | C5 | `dyn` only where crossed once per call or file, never on a domain trait | `dyn` only on `TableFill`, `FileProject`, `ProjectTables`, `HostTables` (once per call or file); `ScreeningPass` generic | Builder |
-| C6 | only edges name concrete implementations | item 9 INTEGRATOR `tm check` exits 0 (Tastemaker `factory-calls`) | Integrator |
+| C6 | only edges name concrete implementations | I4 exits 0 (Tastemaker `factory-calls`) | Integrator |
 | C7 | a fixture can implement each use case and port in a few lines; a test drives the crate through fakes | scan/fixtures/fake.rs implements each port in a few lines; tests `scan_calls_the_injected_screening_pass_once_per_file`, the three contract cases and `screening_pass_service_passes_the_screening_pass_contract` pass | Builder |
 | D1 | the crate's spec matches its namespace | nu-hex 0.4.0 (application): tm-entries.md `crate-execute`, `nu-hex-execute` | Builder |
 | D2 | every destination path is a concept directory plus a primitive file name | `python3 C/checks/check-files.py C` prints nothing for application/execute | Builder |
 | D3 | each concept's behaviour one trait in interface.rs, implemented in service.rs | each concept dir of item 1 has one trait in interface.rs implemented in its service.rs; no I/O | Builder |
-| D4 | no file over the length rule; no catch-all names | the five private concepts keep each moved file under the length rule; item 9 INTEGRATOR `tm check` exits 0 | Integrator |
+| D4 | no file over the length rule; no catch-all names | the five private concepts keep each moved file under the length rule; I4 exits 0 | Integrator |
 | D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | `python3 C/checks/check-graph.py C` prints nothing for application/execute | Builder |
 | E1 | no open row in tm-violations.md for the crate | tm-violations.md V1, V15, V31, V56, V57, V77 FIXED; V42 settled by PATTERN.md section 7 | Builder |
 | E2 | `crate-<name>` and its spec entry exist in tm-entries.md at the new path | tm-entries.md `crate-execute`, `nu-hex-execute`, and the allowlist with `idiomatic-sh-ryo-measure` | Builder |
 | E3 | any rule hard-coding an old path has its new version | tm-entries.md `fact-reads-through-lookup` names crates/application/idiomatic-sh-ryo-execute/src/** | Builder |
 | E4 | every new rule the crate relies on is drafted | the rules of item 8 are drafted in tm-entries.md 5c, 5d, 6a, 10b | Builder |
 | F1 | every live gain names an item on the listing that keeps it | each live row of item 7 names the listing item that keeps it | Builder |
-| F2 | hot data stays in the store: readers borrow, cursors Copy, no owned cell lists | no owned cell list: the item 9 git grep prints nothing; tests `scan_allocates_nothing_per_cell`, `scan_crossings_equal_the_cells_read` pass | Integrator |
+| F2 | hot data stays in the store: readers borrow, cursors Copy, no owned cell lists | no owned cell list: the B7 grep prints nothing; tests `scan_allocates_nothing_per_cell`, `scan_crossings_equal_the_cells_read` pass | Integrator |
 | F3 | allocation and crossing tests listed where the crate touches hot data | tests.tsv rows tests/allocations.rs, tests/crossings.rs, tests/screen_file.rs exist and pass | Integrator |
 | F4 | the work order names the gate cells, the bar-cell rule, G1 +0.2%, and every expected improvement | section 2: gate cells, the bar-cell rule, G1 +0.2%, gate-outcome.md:471 and :474 | Builder |
 | G1 | every benchmark that reaches the crate still builds and measures the same thing | the lint images reach execute through the SDK only; `benches/performance.rs` builds (`--all-targets`) | Builder |
@@ -659,7 +647,7 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 | I1 | no open choice; every DONE WHEN line starts with a command | `python3 C/checks/check-workorders.py C` prints nothing for application/execute | Builder |
 | I2 | moves.tsv covers every file of the concept, paths and ranges real | `python3 C/checks/coverage.py C` prints nothing for application/execute | Builder |
 | I3 | tests.tsv carries every old test or says why; contract tests for each port | tests.tsv 175 rows carried or restated with reasons; contract cases for each port (item 5) | Builder |
-| I4 | every DONE WHEN command runs as written, its result stated | run each item 9 line as written; each prints its stated result | Builder |
+| I4 | every DONE WHEN command runs as written, its result stated | run each section 5 check as written; each prints its stated result | Builder |
 | I5 | the contracts still compile together | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
 | J1 | every quoted signature matches the code at its revision | `python3 C/checks/check-quotes.py C` prints nothing for application/execute | Builder |
 | J2 | the ledger has no trait without a fate | `python3 C/checks/check-ledger.py C` prints nothing for application/execute | Builder |
@@ -676,119 +664,120 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 | M3 | repository-wide answers can reach the rules | `CrossFileSink` and `ProjectTables` carry repository-wide answers (api.txt:120-126) | Builder |
 | M4 | a whole-program phase before the per-file one could be added | `ScanWorkers::share` is the seam for a whole-program part before the per-file one | Builder |
 | M5 | nothing semantic is folded or dropped | partial reads travel with every answer (`PartialRead` in `RuleAnswer`, `CrossFileSink`) | Builder |
-| N1 | wall time P1 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N2 | CPU time P2 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
+| N1 | wall time P1 | I8 prints no MISSING line for it | Integrator |
+| N2 | CPU time P2 | I8 prints no MISSING line for it | Integrator |
 | N3 | phase clocks P3 under build 139's names | OWNS P3: `read_parse`, `first`, `second` printed by `InstrumentsRunCountersAdapter` at execute's points under build 139's names; check `CHECK_SESSION` of a `*_metered` image | Integrator |
 | N4 | start-up P4 | n/a: no start-up (profiling.md section 3 gives P4 `n`) | - |
 | N5 | warm and one edit P5 | n/a: no warm or edit figure (P5 `n`) | - |
-| N6 | CPU samples P6 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N7 | off-CPU P7 at every point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N8 | call time P8 at every point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N9 | latency distribution P9 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
+| N6 | CPU samples P6 | I8 prints no MISSING line for it | Integrator |
+| N7 | off-CPU P7 at every point | I8 prints no MISSING line for it | Integrator |
+| N8 | call time P8 at every point | I8 prints no MISSING line for it | Integrator |
+| N9 | latency distribution P9 | I8 prints no MISSING line for it | Integrator |
 | N10 | thread utilisation P11 | n/a: runs no workers of its own (P11 `n`) | - |
-| N11 | start-up by crate P12 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N12 | instructions P13; +0.2% G1; `PRICE_BY_CRATE=1` in the brief | item 9 INTEGRATOR: the `PRICE_BY_CRATE=1` loop prints `CRATE ryo_execute` within +0.2% per workload, no BREACH | Integrator |
-| N13 | inclusive instructions and calls P14 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N14 | simulated cache misses P15 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N15 | branch mispredictions P16 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N16 | hardware counters P17 (or `unsupported`) | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N17 | peak RSS P18 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N18 | peak heap P19; G2 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N19 | heap at peak by crate P20 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N20 | allocator calls P21; G3 +0.5% | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N21 | allocated bytes P22 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
+| N11 | start-up by crate P12 | I8 prints no MISSING line for it | Integrator |
+| N12 | instructions P13; +0.2% G1; `PRICE_BY_CRATE=1` in the brief | I5 prints `CRATE ryo_execute` within +0.2% per workload, no BREACH | Integrator |
+| N13 | inclusive instructions and calls P14 | I8 prints no MISSING line for it | Integrator |
+| N14 | simulated cache misses P15 | I8 prints no MISSING line for it | Integrator |
+| N15 | branch mispredictions P16 | I8 prints no MISSING line for it | Integrator |
+| N16 | hardware counters P17 (or `unsupported`) | I8 prints no MISSING line for it | Integrator |
+| N17 | peak RSS P18 | I8 prints no MISSING line for it | Integrator |
+| N18 | peak heap P19; G2 | I8 prints no MISSING line for it | Integrator |
+| N19 | heap at peak by crate P20 | I8 prints no MISSING line for it | Integrator |
+| N20 | allocator calls P21; G3 +0.5% | I8 prints no MISSING line for it | Integrator |
+| N21 | allocated bytes P22 | I8 prints no MISSING line for it | Integrator |
 | N22 | allocations independent of N P23: an allocation test | tests.tsv `scan_allocates_nothing_per_cell`: allocations of `scan` equal at N = 1,000 and N = 100,000 | Integrator |
 | N23 | cell crossings P24: a crossing test | tests.tsv `scan_crossings_equal_the_cells_read`: `owned_cell == 0`, reads in place | Integrator |
-| N24 | retained bytes P25 as a DONE WHEN line | item 9 INTEGRATOR heap line: retained answer bytes no more than 58,324,039, peak no more than 1,510.0 MiB | Integrator |
-| N25 | page faults P26 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N26 | context switches P27 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N27 | CPU migrations P28 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N28 | system calls by crate P29 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N29 | file bytes by crate P30 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
+| N24 | retained bytes P25 as a DONE WHEN line | I9: retained answer bytes no more than 58,324,039, peak no more than 1,510.0 MiB | Integrator |
+| N25 | page faults P26 | I8 prints no MISSING line for it | Integrator |
+| N26 | context switches P27 | I8 prints no MISSING line for it | Integrator |
+| N27 | CPU migrations P28 | I8 prints no MISSING line for it | Integrator |
+| N28 | system calls by crate P29 | I8 prints no MISSING line for it | Integrator |
+| N29 | file bytes by crate P30 | I8 prints no MISSING line for it | Integrator |
 | N30 | kept-store size P31 | n/a: keeps no records (P31 `n`) | - |
 | N31 | session counters P32 keep build 139's names | `ScanCounters` carries `skipped`..`visit_projects`, `open_counters` carries `requirement_bindings`, `requirement_programs` (api.txt); lint's `print_measurement_prints_every_check_session_key` passes | Integrator |
 | N32 | node counters P33 | `ScanCounters::{step_runs, nodes_made}` returned per file; lint emits `ryo::node_counters` with `runs`, `nodes` | Integrator |
-| N33 | rows in and out P34 at row-making points | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
+| N33 | rows in and out P34 at row-making points | I8 prints no MISSING line for it | Integrator |
 | N34 | outcomes P35 counted at a point | OUTCOMES at `execute.rule.evaluate`: `productive`, `empty`, `refused` as constants in scanning/constants.rs; `profiling.py outputs` shows their counts | Integrator |
 | N35 | growth P36: N and 4N | `python3 C/checks/profiling.py static application/execute` prints nothing | Builder |
 | N36 | micro-bench P37 over every public method | `python3 C/checks/profiling.py static application/execute` prints nothing | Builder |
 | N37 | per-rule compile and case times P38 | n/a: compiles no rules | - |
-| N38 | binary size by crate P39 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N39 | compile time by crate P40 | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N40 | tool: clock rows per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N41 | tool: allocations rows per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
+| N38 | binary size by crate P39 | I8 prints no MISSING line for it | Integrator |
+| N39 | compile time by crate P40 | I8 prints no MISSING line for it | Integrator |
+| N40 | tool: clock rows per point | I8 prints no MISSING line for it | Integrator |
+| N41 | tool: allocations rows per point | I8 prints no MISSING line for it | Integrator |
 | N42 | tool: counts; tests.tsv has `<crate>_enters_every_point` | `python3 C/checks/profiling.py static application/execute` prints nothing | Builder |
-| N43 | tool: trace span per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N44 | tool: instructions at the points | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N45 | tool: samples markers | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N46 | tool: heap row per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N47 | tool: hardware row per point | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
-| N48 | run counters read only through the adapter; 0 under `InstrumentsOff` | the item 9 BUILDER grep for `thread_cpu(`, `cpu_time`, `Instant::now` prints nothing; clock keys print 0 under `InstrumentsOff` | Builder |
+| N43 | tool: trace span per point | I8 prints no MISSING line for it | Integrator |
+| N44 | tool: instructions at the points | I8 prints no MISSING line for it | Integrator |
+| N45 | tool: samples markers | I8 prints no MISSING line for it | Integrator |
+| N46 | tool: heap row per point | I8 prints no MISSING line for it | Integrator |
+| N47 | tool: hardware row per point | I8 prints no MISSING line for it | Integrator |
+| N48 | run counters read only through the adapter; 0 under `InstrumentsOff` | the B7 grep for `thread_cpu(`, `cpu_time`, `Instant::now` prints nothing; clock keys print 0 under `InstrumentsOff` | Builder |
 | N49 | every crossed constructor takes `I: Instruments`, generic | `python3 C/checks/profiling.py static application/execute` prints nothing | Builder |
 | N50 | typed points: `<Crate>Point` and its `From` | `python3 C/checks/profiling.py static application/execute` prints nothing | Builder |
 | N51 | no point inside a per-cell/row/element/token loop | `python3 C/checks/profiling.py static application/execute` prints nothing | Builder |
 | N52 | every part worth swapping injected through `new` | SWAPPABLE PARTS `ScreeningPass` = profiling-beads/10-execute.md, injected through `ScanEnv::ScreeningPass` | Builder |
 | N53 | only edges pick the tools; no clock, counter or span in the crate | `python3 C/checks/profiling.py static application/execute` prints nothing | Builder |
-| N54 | zero cost off: G1, G4, G5 | item 9 INTEGRATOR: the `PRICE_BY_CRATE=1` loop prints `CRATE ryo_execute` within +0.2% per workload, no BREACH | Integrator |
+| N54 | zero cost off: G1, G4, G5 | I5 prints `CRATE ryo_execute` within +0.2% per workload, no BREACH | Integrator |
 | N55 | each per-step point has its landing-gate line | `python3 C/checks/profiling.py static application/execute` prints nothing | Builder |
 | N56 | the PROFILE block with its labels and DONE WHEN | `python3 C/checks/profiling.py static application/execute` prints nothing | Builder |
 | N57 | IMPORTS and MAY IMPORT name `measure` | `python3 C/checks/profiling.py static application/execute` prints nothing | Builder |
 | N58 | no withdrawn profiling design on the listing | `python3 C/checks/profiling.py static application/execute` prints nothing | Builder |
-| N59 | the crate appears in every per-crate measure | item 9 INTEGRATOR: `profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` prints no MISSING line for it | Integrator |
+| N59 | the crate appears in every per-crate measure | I8 prints no MISSING line for it | Integrator |
 
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-execute --all-targets --all-features --offline
-         exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-execute -sss > /tmp/ryo_execute.api && python3 \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_execute \
-         /tmp/ryo_execute.api
-         prints nothing (rustdoc JSON of the crate may stand in for the text)
-      cargo test -p idiomatic-sh-ryo-execute --no-fail-fast
-         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
-         `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-      cargo test -p idiomatic-sh-ryo-execute -- --list > /tmp/execute-tests.txt; awk -F'\t' \
-         'NR>2 && $4 ~ /(_test|_test\/[a-z_]+|\/tests\/[a-z_]+)\.rs$/ {print $3}' \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/application/execute/tests.tsv | sed 's/.*:://' \
-         | sort -u | while read t; do grep -q "$t: test" /tmp/execute-tests.txt || echo "MISSING $t"; done
-         prints nothing
-      cargo clippy -p idiomatic-sh-ryo-execute --all-targets --all-features -- -D warnings   exits 0
-      cargo build -p idiomatic-sh-ryo-execute --release   exits 0
-      git grep -n -E 'std::fs|std::thread|rayon|Rc<Table>|Vec<Vec<u64>>|Box<\[u64\]>' -- \
-         crates/ryo/crates/application/idiomatic-sh-ryo-execute/src
-         prints nothing
-      git grep -n -E 'thread_cpu\(|cpu_time|Instant::now|VEC_STEP_TIME|Profile\b|bench-hooks' -- \
-         crates/ryo/crates/application/idiomatic-sh-ryo-execute
-         prints nothing
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
-         application/execute
-         prints nothing
-   INTEGRATOR (bead .26 runs these when the crate joins; not yours: they need real crates, tm or images):
-      cargo tree -p idiomatic-sh-ryo-execute -e normal --depth 1 --prefix none | sort -u
-         lists the crate itself, exactly the 11 Ryo crates of item 1 and rustc-hash
-      cargo test -p idiomatic-sh-ryo-execute   passes, no test ignored
-      cargo test -p idiomatic-sh-ryo-execute --test allocations --test crossings --test screen_file   passes
-      (cd crates/ryo && tm check crates/application/idiomatic-sh-ryo-execute)   exits 0 with the tree-built tm
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py \
-         "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done
-         prints a `CRATE ryo_execute` line within +0.2% for each workload and no BREACH line (run from the worktree,
-         after gate-nocopy.md G1 step 1 traced this HEAD)
-      cargo bench -p idiomatic-sh-ryo-execute --bench performance -- --sample-count 3
-         exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_execute --by-crate --observers all --out /tmp/ryo_execute-profile
-         exits 0 and writes /tmp/ryo_execute-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
-         application/execute && python3 \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-         /tmp/ryo_execute-profile --crate ryo_execute
-         prints nothing
-      benchmark-collector profile image:vec dagster --by-crate --observers heap --out /tmp/ryo_execute-dagster-heap
-         exits 0, writes /tmp/ryo_execute-dagster-heap/by-crate.json, and the heap live at the end of the run (P25,
-         retained answer bytes, row 18) is no more than 58,324,039 bytes and the peak no more than 1,510.0 MiB (spec
-         decision 5)
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-execute --all-targets --all-features --offline` | exits 0 with no warning |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-execute --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace) and build-notes.md lists it by name as STUB-GAP |
+| B4 | every tests.tsv test whose destination is a test file of this crate exists | see B4 below | prints nothing |
+| B5 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-execute --all-targets --all-features -- -D warnings` | exits 0 |
+| B6 | the release build compiles | `cargo build -p idiomatic-sh-ryo-execute --release` | exits 0 |
+| B7 | no disk read, thread, layout word, clock, ledger or bench hook in the crate | see B7 below | prints nothing |
+| B8 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static application/execute` | prints nothing |
+
+```bash
+# B2: list the built crate's public items and compare them with api.txt.
+cargo public-api -p idiomatic-sh-ryo-execute -sss > /tmp/ryo_execute.api && \
+  python3 $C/checks/listing-diff.py ryo_execute /tmp/ryo_execute.api
+# B4: every tests.tsv test whose destination is a test file is in the built test list.
+cargo test -p idiomatic-sh-ryo-execute -- --list > /tmp/execute-tests.txt; \
+  awk -F'\t' 'NR>2 && $4 ~ /(_test|_test\/[a-z_]+|\/tests\/[a-z_]+)\.rs$/ {print $3}' $C/application/execute/tests.tsv \
+  | sed 's/.*:://' | sort -u | while read t; do grep -q "$t: test" /tmp/execute-tests.txt || echo "MISSING $t"; done
+# B7: no std::fs, threads, layout words, clocks, the step ledger or the bench-hooks feature.
+git grep -n -E 'std::fs|std::thread|rayon|Rc<Table>|Vec<Vec<u64>>|Box<\[u64\]>' \
+  -- crates/ryo/crates/application/idiomatic-sh-ryo-execute/src
+git grep -n -E 'thread_cpu\(|cpu_time|Instant::now|VEC_STEP_TIME|Profile\b|bench-hooks' \
+  -- crates/ryo/crates/application/idiomatic-sh-ryo-execute
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | the crate imports exactly MAY IMPORT | `cargo tree -p idiomatic-sh-ryo-execute -e normal --depth 1 --prefix none \| sort -u` | lists the crate itself, exactly the 11 Ryo crates of item 1 and rustc-hash |
+| I2 | every tests.tsv test passes against the real crates | `cargo test -p idiomatic-sh-ryo-execute` | passes, no test ignored |
+| I3 | the allocation and crossing tests pass | `cargo test -p idiomatic-sh-ryo-execute --test allocations --test crossings --test screen_file` | passes |
+| I4 | Tastemaker passes on the crate | `(cd crates/ryo && tm check crates/application/idiomatic-sh-ryo-execute)` | exits 0 with the tree-built tm |
+| I5 | instructions within +0.2% of build 139 (gate G1) | see I5 below | prints a `CRATE ryo_execute` line within +0.2% for each workload and no BREACH line (run from the worktree, after gate-nocopy.md G1 step 1 traced this HEAD) |
+| I6 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-execute --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I7 | the crate appears in every per-crate measure | `benchmark-collector profile crate:ryo_execute --by-crate --observers all --out /tmp/ryo_execute-profile` | exits 0 and writes /tmp/ryo_execute-profile/by-crate.json |
+| I8 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/ryo_execute-profile --crate ryo_execute` | prints nothing |
+| I9 | retained answer bytes and peak hold row 18 (spec decision 5) | see I9 below | exits 0, writes /tmp/ryo_execute-dagster-heap/by-crate.json, and the heap live at the end of the run (P25, retained answer bytes, row 18) is no more than 58,324,039 bytes and the peak no more than 1,510.0 MiB |
+
+```bash
+# I5: instruction counts by crate on each gate workload, compared with build 139 (gate-nocopy.md G1).
+for p in fastapi dagster hono ripgrep root; do
+  PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"
+done
+# I9: the heap observer over the dagster run of the vec image.
+benchmark-collector profile image:vec dagster --by-crate --observers heap --out /tmp/ryo_execute-dagster-heap
+```
 
 ## 6. If the work order is wrong
 

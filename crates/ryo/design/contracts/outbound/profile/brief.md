@@ -263,7 +263,7 @@ by passing one of these adapters).
    MAY IMPORT: measure (idiomatic-sh-ryo-measure). Outside: cpu-time, tracing, tikv-jemalloc-ctl, crabgrind,
       perf-event2,
       each in its tool module only. Dev: idiomatic-sh-ryo-measure with features ["fixtures"].
-   DONE WHEN: B3, B5 (section 5)
+   DONE WHEN: B3, B5
 
 7. HOLD THE PERFORMANCE
 

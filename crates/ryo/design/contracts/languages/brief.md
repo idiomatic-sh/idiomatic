@@ -384,7 +384,7 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
          provider benches: the bench at N and 4N no worse than build 139's).
    MAY IMPORT: language (ryo_language) only; the kit is `ryo_language::Instruments`, and `RecordingInstruments`,
       `CountingAllocator` are its re-exports
-   DONE WHEN: B6, I11, I12, I13 (section 5)
+   DONE WHEN: B6, I11, I12, I13
 
 7. HOLD THE PERFORMANCE
 
@@ -603,7 +603,7 @@ git grep -n -E 'ryo::languages|ryo::(fills|reads|link)!|ParseContract|NodeTableB
 git grep -n -E 'pub fn walk(_with_settings)?\(' -- 'crates/ryo/crates/languages/*/src/lib.rs'
 ```
 
-### Integrator checks (bead .26, when the crates join the integration branch; not yours)
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|

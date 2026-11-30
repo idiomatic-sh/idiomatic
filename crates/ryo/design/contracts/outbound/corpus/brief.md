@@ -316,7 +316,7 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
          with InstrumentsOff; the warm cells (P5) hold.
    MAY IMPORT: language (idiomatic-sh-ryo-language), measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure
       with features ["fixtures"] (RecordingInstruments, CountingAllocator)
-   DONE WHEN: B5, I10, I11, I12 (section 5)
+   DONE WHEN: B5, I10, I11, I12
 
 7. HOLD THE PERFORMANCE
 
