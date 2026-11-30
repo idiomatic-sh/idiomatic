@@ -3,13 +3,13 @@
 The evidence for the tree crate: what build 139 and main have, every quoted line the listing comes from, and why each
 line of `api.txt` has its shape. spec.md states what the crate is; this sheet is where each fact comes from.
 
-STATUS: drafted; not agreed by the owner. Bead ryo-fmx3.1.13.23.4.105.
-Domain pattern: four public concepts and one private, `tree_read/` (interface `TreeRead`, implemented by the value
-`FileTree` in its `service.rs`), `tree_text/` (`TreeText`, `TreeRead`'s supertrait), `tree_write/` (interface `TreeWrite`,
-implemented by the value `FileTreeWriter`), `locate/` (`Locate`, section 5x) and the crate-private `numbering/`; every
-file named by its primitive, with no signature and no caller changed (section 5g).
-The owner made the split ("just make the split now"): every line of this listing was on another sheet's listing and
-moved here unchanged in signature (prefix only), except the five lines section 5f names.
+STATUS: drafted; not agreed by the owner. Bead ryo-fmx3.1.13.23.4.105. Domain pattern: four public concepts and one
+private, `tree_read/` (interface `TreeRead`, implemented by the value `FileTree` in its `service.rs`), `tree_text/`
+(`TreeText`, `TreeRead`'s supertrait), `tree_write/` (interface `TreeWrite`, implemented by the value `FileTreeWriter`),
+`locate/` (`Locate`, section 5x) and the crate-private `numbering/`; every file named by its primitive, with no
+signature and no caller changed (section 5g). The owner made the split ("just make the split now"): every line of this
+listing was on another sheet's listing and moved here unchanged in signature (prefix only), except the five lines
+section 5f names.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139).
 Read-only: `git show <rev>:<path>`. No checkout. Quotes are `@rev:path:line`.
@@ -48,11 +48,15 @@ html 11, go 8, toml 8, typescript 8, rust 6). The tree's words are split between
 `KindsPresent`, `EmbeddedRoot`, `EmbeddedText`, `EmbeddedSpan`, `KindSet`, `FieldCode`, the diagnostics' types,
 `SyntaxAcceptance`) and relations (`KindBits`, `PropertyId`, `Flags`, `Extent`, `ChildOrdinal`, `EmbeddedMapping`,
 `Expanded`, ...). Tests: the tree's one `#[test]` over 11 case rows,
-```
+
+```rust
+        /// The member `name` at build 139, quoted with its type because the listing carries it.
         name: CaseName("nodes_take_the_first_ids_in_pre_order_then_tokens_in_source_order"),  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service_test.rs:91
+/// The fn `succeeds` at build 139, quoted as the source of the listing line this section explains.
 fn succeeds() {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service_test.rs:331
 ```
-and one tree-index test, `    fn parent_probe_includes_each_attached_root_and_concrete_child() {`
+
+and one tree-index test, `fn parent_probe_includes_each_attached_root_and_concrete_child() {`
 `@2a207464c:crates/ryo/crates/executor/src/finish/file_version.rs:132`. Tastemaker: the tree under `crate-language`
 (`crates/ryo/tastemaker.toml` line 120 at the tip).
 
@@ -77,26 +81,46 @@ The six text and file-level reads (`decoded_of`, `property_of`, `diagnostics`, `
 `TreeRead` keeps all 23 reads and a caller holding `FileTree` imports `TreeText` for those six (section 5t).
 Every method is a live call of the tip, the `table: &NodeTable` first parameter becoming `&self`:
 
-```
+```rust
+/// The fn `kind_of` at build 139, quoted as the source of the listing line this section explains.
 pub fn kind_of(table: &NodeTable, id: Position) -> KindBits {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:945
+/// The fn `parent_of` at build 139, quoted as the source of the listing line this section explains.
 pub fn parent_of(table: &NodeTable, id: Position) -> Position {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:965
+/// The fn `span_of` at build 139, quoted as the source of the listing line this section explains.
 pub fn span_of(table: &NodeTable, id: Position) -> ByteSpan {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:989
+/// The fn `field_of` at build 139, quoted as the source of the listing line this section explains.
 pub fn field_of(table: &NodeTable, id: Position) -> FieldCode {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1021
+/// The fn `subtree_end_of` at build 139, quoted as the source of the listing line this section explains.
 pub fn subtree_end_of(table: &NodeTable, id: Position) -> Position {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1070
+/// The fn `children_of` at build 139, quoted as the source of the listing line this section explains.
 pub fn children_of(table: &NodeTable, id: Position) -> &[Position] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1095
+/// The fn `ids_of_kind` at build 139, quoted as the source of the listing line this section explains.
 pub fn ids_of_kind(table: &NodeTable, kind: KindBits) -> &[Position] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1125
+/// The fn `ids_of_field` at build 139, quoted as the source of the listing line this section explains.
 pub fn ids_of_field(table: &NodeTable, field: FieldCode) -> &[Position] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1155
+/// The fn `node_count` at build 139, quoted as the source of the listing line this section explains.
 pub fn node_count(table: &NodeTable) -> Count {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1306
+/// The fn `element_count` at build 139, quoted as the source of the listing line this section explains.
 pub fn element_count(table: &NodeTable) -> Count {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1327
+/// The fn `decoded_of` at build 139, quoted as the source of the listing line this section explains.
 pub fn decoded_of(table: &NodeTable, id: Position) -> Option<NameText<'_>> {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1360
+/// The fn `embedded_segments` at build 139, quoted as the source of the listing line this section explains.
 pub fn embedded_segments(table: &NodeTable) -> impl Iterator<Item = EmbeddedSpan> + '_ {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1550
+/// The fn `implied_of` at build 139, quoted as the source of the listing line this section explains.
 pub fn implied_of(table: &NodeTable, id: Position) -> Implied {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1413
+/// The fn `is_token` at build 139, quoted as the source of the listing line this section explains.
 pub fn is_token(table: &NodeTable, id: Position) -> bool {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1513
+/// The fn `kinds_present` at build 139, quoted as the source of the listing line this section explains.
 pub fn kinds_present(table: &NodeTable) -> &KindsPresent {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1285
+/// The fn `own_end` at build 139, quoted as the source of the listing line this section explains.
 pub fn own_end(table: &NodeTable) -> Position {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1481
+/// The fn `property_of` at build 139, quoted as the source of the listing line this section explains.
 pub fn property_of(table: &NodeTable, id: Position, property: PropertyId) -> Option<NameText<'_>> {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1384
+/// The fn `syntax_error_count` at build 139, quoted as the source of the listing line this section explains.
 pub fn syntax_error_count(table: &NodeTable) -> Count {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1451
+/// The fn `acceptance_of` at build 139, quoted as the source of the listing line this section explains.
 pub fn acceptance_of(table: &NodeTable) -> SyntaxAcceptance {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1434
+/// The fn `ordinal_of` at build 139, quoted as the source of the listing line this section explains.
 pub fn ordinal_of(table: &NodeTable, id: Position) -> ChildOrdinal {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1045
 ```
 
@@ -106,14 +130,18 @@ pub fn ordinal_of(table: &NodeTable, id: Position) -> ChildOrdinal {  @2a207464c
 Three reads are new: `diagnostics` (what `syntax_error_rows` read from the tree's private `diagnostics` field, language
 facts/service.rs:323, as data), and `starting_at`/`ending_at(Offset) -> &[Position]`, which replace the raw columns
 `starts`/`ends`:
-```
+
+```rust
+/// The fn `starts` at build 139, quoted as the source of the listing line this section explains.
 pub fn starts(table: &NodeTable) -> &[u32] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1245
+/// The fn `ends` at build 139, quoted as the source of the listing line this section explains.
 pub fn ends(table: &NodeTable) -> &[u32] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1265
 ```
+
 They are execute's `FileVersion.by_start`/`by_end` probes, built inside the tree once per file version, so no raw
 `&[u32]` column crosses (store decision 4 (j), taken by the system review; row 22). The probe by line stays with
 execute's file version: it needs the source's line starts, which are execute's,
-`                    Index::build(src.len(), |p| u64::from(self.line(src[p]) as u32))  @2a207464c:crates/ryo/crates/executor/src/finish.rs:1074`.
+`Index::build(src.len(), |p| u64::from(self.line(src[p]) as u32))  @2a207464c:crates/ryo/crates/executor/src/finish.rs:1074`.
 `TreeRead` has generic methods (`embedded_segments`, `diagnostics`), so it is used statically only; every caller
 already is (operators' `PlanInputs::Tree: TreeRead`, the screen's `ScreenFile::Tree: TreeRead`, execute and the
 nine walkers over `FileTree`).
@@ -121,18 +149,31 @@ nine walkers over `FileTree`).
 ### 5b. Writing: `TreeWrite`
 
 Each a tip call, `builder: &mut NodeTableBuilder<'_>` becoming `&mut self`:
-```
+
+```rust
+/// The fn `enter_node` at build 139, quoted as the source of the listing line this section explains.
 pub fn enter_node(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:295
+/// The fn `enter_implied_node` at build 139, quoted as the source of the listing line this section explains.
 pub fn enter_implied_node(builder: &mut NodeTableBuilder<'_>, kind: KindBits, field: FieldCode) {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:344
+/// The fn `enter_unlocated_node` at build 139, quoted as the source of the listing line this section explains.
 pub fn enter_unlocated_node(builder: &mut NodeTableBuilder<'_>, kind: KindBits, field: FieldCode) {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:353
+/// The fn `leave_node` at build 139, quoted as the source of the listing line this section explains.
 pub fn leave_node(builder: &mut NodeTableBuilder<'_>, end: Offset) {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:381
+/// The fn `token` at build 139, quoted as the source of the listing line this section explains.
 pub fn token(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:496
+/// The fn `decoded_token` at build 139, quoted as the source of the listing line this section explains.
 pub fn decoded_token(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:523
+/// The fn `node_property` at build 139, quoted as the source of the listing line this section explains.
 pub fn node_property(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:619
+/// The fn `node_property_fmt` at build 139, quoted as the source of the listing line this section explains.
 pub fn node_property_fmt(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:653
+/// The fn `diagnose` at build 139, quoted as the source of the listing line this section explains.
 pub fn diagnose(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:705
+/// The fn `diagnose_with_metadata` at build 139, quoted as the source of the listing line this section explains.
 pub fn diagnose_with_metadata(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:743
+/// The fn `set_syntax_acceptance` at build 139, quoted as the source of the listing line this section explains.
 pub fn set_syntax_acceptance(builder: &mut NodeTableBuilder<'_>, acceptance: SyntaxAcceptance) {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:774
+/// The fn `embed` at build 139, quoted as the source of the listing line this section explains.
 pub fn embed(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:828
 ```
 
@@ -141,12 +182,18 @@ pub fn embed(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/servi
 `FileTree` and `FileTreeWriter` are the tip's `NodeTable` and `NodeTableBuilder`, moved; `FileTree` implements
 `TreeRead` and `TreeText`, `FileTreeWriter` implements `TreeWrite`, every method also listed on the concrete type (the
 generated listing's form). Opening and closing a build are inherent, the tip's
-```
+
+```rust
+/// The fn `builder` at build 139, quoted as the source of the listing line this section explains.
 pub fn builder(table: &mut NodeTable, kinds: Count) -> NodeTableBuilder<'_> {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:43
+/// The fn `finished` at build 139, quoted as the source of the listing line this section explains.
 pub fn finished<'b>(builder: &'b mut NodeTableBuilder<'_>) -> &'b NodeTable {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:862
+/// The fn `structured` at build 139, quoted as the source of the listing line this section explains.
 pub fn structured<'t>(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:97
+/// The struct `KindSet` at build 139, quoted as the source of the listing line this section explains.
 pub struct KindSet(pub [u64; 4]);  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:97
 ```
+
 as `FileTree::writer(Count)`, `FileTreeWriter::finished()` and `FileTree::structured_writer(Count, &[KindSet])` (its one
 caller python's walk fixture, `walked_structured`). Two calls stay inherent only, public, because their callers name the
 concrete tree: `classify_written_fields(impl Fn(&FileTree, Position) -> FieldCode)` (service.rs:914; go's walk,
@@ -159,18 +206,30 @@ reuses it for every file; its columns are cleared, never reallocated.
 ### 5d. The words
 
 Moved from the language with the tree (system review S2), so no crate below the language names a language type:
-```
+
+```rust
+/// The enum `Implied` at build 139, quoted as the source of the listing line this section explains.
 pub enum Implied {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:192
+/// The struct `KindsPresent` at build 139, quoted as the source of the listing line this section explains.
 pub struct KindsPresent(pub Vec<PresenceWord>);  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:221
+/// The struct `EmbeddedRoot` at build 139, quoted as the source of the listing line this section explains.
 pub struct EmbeddedRoot(pub Position);  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:246
+/// The struct `EmbeddedText` at build 139, quoted as the source of the listing line this section explains.
 pub struct EmbeddedText<'a> {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:262
+/// The struct `EmbeddedSpan` at build 139, quoted as the source of the listing line this section explains.
 pub struct EmbeddedSpan {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:384
+/// The struct `DiagnosticCode` at build 139, quoted as the source of the listing line this section explains.
 pub struct DiagnosticCode(pub &'static str);  @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/types.rs:31
+/// The enum `DiagnosticPhase` at build 139, quoted as the source of the listing line this section explains.
 pub enum DiagnosticPhase {  @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/types.rs:35
+/// The enum `TreeImpact` at build 139, quoted as the source of the listing line this section explains.
 pub enum TreeImpact {  @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/types.rs:44
+/// The struct `DiagnosticMetadata` at build 139, quoted as the source of the listing line this section explains.
 pub struct DiagnosticMetadata {  @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/types.rs:58
+/// The enum `SyntaxAcceptance` at build 139, quoted as the source of the listing line this section explains.
 pub enum SyntaxAcceptance {  @2a207464c:crates/ryo/crates/language/src/domain/elements/types.rs:100
 ```
+
 `Diagnostic<'a>` is new (one recorded diagnostic, read by `diagnostics`). `KindBits`, `PropertyId` (main's verbatim,
 `@f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:42,377`) and `FieldCode` (main's
 `pub struct FieldId(pub u16);` `@f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:372` renamed)
@@ -239,12 +298,12 @@ Owner: "optional is moronic". The two tree reads that answered `Option` (quoted 
 - **Test support** (not public API): `tree_write/fixtures.rs`, a recording `TreeWrite` (a dozen lines) that pushes each
   call into a list, so a walk's test asserts the calls, not the columns. Reads need no fixture: the real `FileTree`
   written by a few `TreeWrite` calls is pure and cheap.
-- **Why this shape** (the five interface tests, PATTERN.md section 5). `TreeRead`: callers are operators' kernels through
-  `PlanInputs::Tree`, execute, the screen and the languages' fillers; crossed per set for slice answers, per element only
-  by reads static dispatch inlines; fixture the real tree; second backend a tree read in place from a warm run's kept
-  bytes; no `Option` (`TokenText`, `PropertyText`), no bare primitive. `TreeWrite`: callers the nine walks, one pass a
-  file; crossed per element, statically (a walk is generic over its writer); fixture the recorder; second backend a
-  writer keeping only the kinds present, for a screen; only newtypes cross.
+- **Why this shape** (the five interface tests, PATTERN.md section 5). `TreeRead`: callers are operators' kernels
+  through `PlanInputs::Tree`, execute, the screen and the languages' fillers; crossed per set for slice answers, per
+  element only by reads static dispatch inlines; fixture the real tree; second backend a tree read in place from a warm
+  run's kept bytes; no `Option` (`TokenText`, `PropertyText`), no bare primitive. `TreeWrite`: callers the nine walks,
+  one pass a file; crossed per element, statically (a walk is generic over its writer); fixture the recorder; second
+  backend a writer keeping only the kinds present, for a screen; only newtypes cross.
 - **Files split by concept, no ignore** (owner: "No, no exception"): each trait method's doc comment and example sits
   on its declaration in `interface.rs` (the tip's 413 + 240 doc lines leave the two service files), and the writer's
   numbering helpers (node_table/service.rs:112-276) are the crate-private concept `numbering/`, as relations' `form/`.
@@ -261,23 +320,29 @@ Owner: "optional is moronic". The two tree reads that answered `Option` (quoted 
 Execute locates a finding's line and column while the tree is lent; project locates cross-file rows after the run from
 the bytes each file's visit read (project decision 8). Both need the same byte-to-line code, which at the tip is core's
 `FindingCoordinates` over `domain::finish::{fill_line_starts, place_in}`:
-```
+
+```rust
+/// The struct `FindingCoordinates` at build 139, quoted as the source of the listing line this section explains.
 pub struct FindingCoordinates(LineStarts);  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/lint/coordinates.rs:11
+/// The fn `fill_line_starts` at build 139, quoted as the source of the listing line this section explains.
 pub(crate) fn fill_line_starts(source: SourceView<'_>, upto: Offset, starts: &mut LineStarts) {  @2a207464c:crates/ryo/crates/core/src/domain/finish/service.rs:24
+/// The fn `place_in` at build 139, quoted as the source of the listing line this section explains.
 pub(crate) fn place_in(source: SourceView<'_>, starts: &LineStarts, offset: Offset) -> Point {  @2a207464c:crates/ryo/crates/core/src/domain/finish/service.rs:38
 ```
+
 It reads only bytes and an offset, so its home is the lowest crate both callers import: this one (the tree's spans are
 the offsets it places). One concept, `locate/`: `Locate::place_of(&mut self, PlaceBytes, Offset) -> Place` fills the
-line starts on a file's first call and places by binary search and a character count, as today; `next_file` clears
-them and keeps the allocation. `Option<(u32, u32)>` becomes `Place::{At { line, column }, Missing}` (no Option): the
+line starts on a file's first call and places by binary search and a character count, as today; `next_file` clears them
+and keeps the allocation. `Option<(u32, u32)>` becomes `Place::{At { line, column }, Missing}` (no Option): the
 finding's place lint defined (`ryo_lint::Place`, `Line`, `LineColumn`), which lives here so the concept has one
-definition; lint and the SDK re-export it under the same names (lint imports `tree`). Core's `FileLine`,
-`ColumnNumber`, `Point` are those three; `LineStarts` stays private.
-`LocateService<I>` is listed under FACTORIES, the one implementation of `Locate`, made by `new(I)` (the kit): `Locate`
-is crossed per file, so the service takes the kit and enters `tree.locate.next_file` and `tree.locate.line_starts`
-(`TreePoint`, `locate/types.rs`). Execute (`ScanEnv::Locate`) and project's cross-file run hold one each, composed by
-the edges with their kit, `LocateService::new(kit.clone())` (dataflow.md D14). Lint re-exports the place words as
-`ryo_lint::Place::At`, `ryo_lint::Place::Missing`, `ryo_lint::Line` and `ryo_lint::LineColumn`. One outside crate, memchr (as core today), for the line starts.
+definition; lint and the SDK re-export it under the same names (lint imports `tree`). Core's `FileLine`, `ColumnNumber`,
+`Point` are those three; `LineStarts` stays private. `LocateService<I>` is listed under FACTORIES, the one
+implementation of `Locate`, made by `new(I)` (the kit): `Locate` is crossed per file, so the service takes the kit and
+enters `tree.locate.next_file` and `tree.locate.line_starts` (`TreePoint`, `locate/types.rs`). Execute
+(`ScanEnv::Locate`) and project's cross-file run hold one each, composed by the edges with their kit,
+`LocateService::new(kit.clone())` (dataflow.md D14). Lint re-exports the place words as `ryo_lint::Place::At`,
+`ryo_lint::Place::Missing`, `ryo_lint::Line` and `ryo_lint::LineColumn`. One outside crate, memchr (as core today), for
+the line starts.
 
 ### 5t. Tastemaker
 
@@ -285,13 +350,14 @@ No bare primitive, `Option` or `Arc` is in a public line; no signature changed.
 
 - Nothing to type: `KindSet(pub [u64; 4])` is a newtype, the one place a primitive is named.
 - Rows V61 (`TreeRead`/`TreeWrite` as handed-in traits) and V84 (`FileTree`/`FileTreeWriter` inherent calls) of
-  tm-violations.md: resolved by the domain pattern (section 5g; domain-interfaces.md section 9): each trait the interface
-  of its concept, implemented in its `service.rs`; the inherent calls in each value's `value.rs`.
+  tm-violations.md: resolved by the domain pattern (section 5g; domain-interfaces.md section 9): each trait the
+  interface of its concept, implemented in its `service.rs`; the inherent calls in each value's `value.rs`.
 - tm-entries.md: `domain-tree` names the concepts and `test-only-features` lists `idiomatic-sh-ryo-tree/fixtures`;
   domain-interfaces.md section 2 has `locate/` and `TreeRead::ordinal_of`.
 
 **Files.** The concept tree; every file named only by its primitive (PATTERN.md section 2), the module file `<dir>.rs`
 beside each directory holding only `mod` lines:
+
 ```text
 crates/domain/idiomatic-sh-ryo-tree/src/
 ├── lib.rs                        # mod tree_read; mod tree_text; mod tree_write; mod numbering; mod locate; the flat `pub use` of the listing's 36 names and locate's 8
@@ -341,6 +407,7 @@ crates/domain/idiomatic-sh-ryo-tree/src/
         ├── value.rs              # FileTreeWriter: finished, classify_written_fields
         └── value_test.rs         # finished_answers_the_tree_it_wrote
 ```
+
 No `inbound/`, `outbound/`, `application/` or `domain/` folder (`no-hex-folders`); no `errors.rs` (nothing fails); no
 file-length ignore (owner: "No, no exception"): the files are split by concept. Every file is under 400 lines, counted
 from the tip's ranges: tree_read/interface.rs about 330, tree_read/service.rs about 140, tree_text/ about 120 and 110,
@@ -401,6 +468,7 @@ tree's indexes does not reopen the table contract variant C measured, which is w
 | `benches/performance.rs` (divan) | none | one bench per method of `TreeRead`, `TreeWrite` and `Locate`, plus `tree/write` and `tree/read`, at N and 4N elements |
 
 ## 9. Checks
+
 IMPORTS: table, measure
 CROSSED: per cell; `Locate` per file (`next_file`, the line-start fill)
 

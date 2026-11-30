@@ -98,6 +98,29 @@ pub fn ryo_corpus::outbound::corpus::factory::memory<I: ryo_measure::instruments
 pub struct ryo_corpus::outbound::corpus::fixtures::fake::CorpusFake
 impl ryo_corpus::outbound::corpus::interface::CorpusPort for ryo_corpus::outbound::corpus::fixtures::fake::CorpusFake
 
+# NOTES on the lines above:
+# - `CorpusPoint` lives in src/outbound/corpus/types.rs; its variants' stable names are `corpus.inventory`,
+#   `corpus.inventory.walk`, `corpus.read`, `corpus.stat`, `corpus.observe_entry`, `corpus.observed` (the trait is
+#   domain/measure's).
+# - `CorpusPort` sits where main had it (`core::outbound::corpus::interface::CorpusPort`); lint, the SDK, the command line
+#   and the probe hold it directly, as the cache's `CachePort` and the scheduler's port.
+# - `inventory`: the listing is the argument (moved into the entries, no copy), so one corpus value serves every request of
+#   a call over one root and given files; a walked entry carries the walk's `Stamp`, a listed entry none and no syscall is
+#   made for it (perf row 51); absence comes from `read`.
+# - `observe_entry`: borrowed in and `Copy` out, so a lookup through `FileProject::entry(&Path)` allocates nothing; a given
+#   path answers `File`, a prefix of one `Directory`, else one disk lookup per path for the life of the corpus value, in a
+#   `Mutex`ed map shared by the workers. `observed`: every entry `observe_entry` asked the disk about, for the kept store's proof.
+# - `read`: the bytes shared with the stamp of the read's one `fstat` (the only stamp a listed file gets).
+# - `CorpusError::Missing.reason` is the host's text, which a refusal prints; `FileIdentity` is the tip's
+#   `(meta.dev(), meta.ino(), ..)` key in `versions` and the store's `device`, `inode`, as one type; a given file carries
+#   `FileOrigin::Given`: the tip's cache hashes a given file's bytes itself and reads no stamp for it (`stored.rs:790`).
+# - `FileBytes`: a file's bytes, shared between requests and versions behind a private field (perf row 50: 23,076,649
+#   duplicate source bytes avoided), so no signature names `Arc`; `bytes` lends them, `From<Bytes>` takes a caller's given
+#   bytes once, `Clone` shares, never copies. `CorpusFile.bytes` is `FileBytes`, so a given file is handed out without a copy.
+# - The factories pass the kit into each adapter's `new` (service-takes-instruments); `memory` indexes its files by path.
+# - `impl CorpusPort for CorpusFake` is listed because the listing is built with `--features fixtures`; the fake's fields
+#   are private (moves.tsv row 39).
+
 # NO LONGER PUBLIC
 pub fn ryo_corpus::outbound::corpus::factory::ignore(ryo_language::RootPath, Vec<ryo_corpus::CorpusFile>, ryo_corpus::SkippedDirectories) -> impl ryo_corpus::outbound::corpus::interface::CorpusPort  -- replaced by the line above that takes the kit
 pub fn ryo_corpus::outbound::corpus::factory::memory(Vec<ryo_corpus::CorpusFile>, ryo_language::GivenProjectInventory) -> impl ryo_corpus::outbound::corpus::interface::CorpusPort  -- replaced by the line above that takes the kit

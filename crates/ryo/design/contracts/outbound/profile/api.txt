@@ -51,6 +51,29 @@ impl ryo_measure::instruments::interface::Instruments for ryo_profile::outbound:
 pub type ryo_profile::outbound::instruments::fixtures::fake::InstrumentsFake::Start = ryo_measure::instruments::types::Unmeasured
 impl ryo_profile::outbound::instruments::interface::InstrumentsPort for ryo_profile::outbound::instruments::fixtures::fake::InstrumentsFake
 
+# NOTES on the lines above:
+# - `InstrumentsPort`: one `Instruments` that answers its METER rows; every adapter and the fake implement it.
+# - `lines`: the METER rows so far, in point order (empty for trace and samples, whose readings are the viewer's).
+# - `MeterLine`: one `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..` row without its line end (profiling.md 1.4);
+#   `MeterLines` and `MeterLine` moved from `ryo_measure::instruments::types` (the trait has no `lines`).
+# - Each factory builds its `pub(crate)` adapter `ryo_profile::outbound::instruments::adapters::<dir>::adapter::Instruments<Dir>Adapter`
+#   (adapter-name, factory-name), a thin wrapper over `crate::outbound::instruments::tools::<dir>::service`:
+#   clock: thread CPU and wall at enter and leave, self time, a log2 latency histogram per point (cpu-time);
+#   allocations: allocator calls and bytes on the calling thread between enter and leave, from `ryo_measure`'s `CountingAllocator`;
+#   counts: calls, rows in, rows out and outcomes per point; trace: one `tracing` span per point;
+#   instructions: Callgrind toggle-collect at enter and leave, a no-op outside Valgrind;
+#   samples: perf `--control fifo:` enable and disable at enter and leave;
+#   heap_snapshot: jemalloc `stats.allocated` and `stats.resident` at leave (tikv-jemalloc-ctl);
+#   hardware: cycles, instructions, cache and branch misses through perf_event_open; `unsupported` where the PMU refuses (O5);
+#   run_counters: the calling thread's CPU (`cpu_time::ThreadTime`, build 139's `thread_cpu`, executor bench_support.rs:3)
+#   between enter and leave at the owners' points, summed under build 139's key names (`read_parse`, `first`, `second`,
+#   `project`, `prep`, `admission`, `bound_proofs`, `assembly`, `worker_cpu`).
+# - `on`: `InstrumentsOnAdapter` calls the same tool functions: enter in the order hardware, samples, instructions, heap
+#   snapshot, trace, counts, allocations, run counters, clock; leave in the reverse; `outcome` to counts; `lines` the nine
+#   tools' rows in tool order; derives Clone, Debug.
+# - `InstrumentsFake` (core-fakes), under `fixtures`: records each point entered and answers one METER row per leave; an
+#   edge's or an SDK user's test stands it in for a real tool.
+
 # NO LONGER PUBLIC
 # Not public: the application service of an earlier layout, each line replaced by the tenth adapter `InstrumentsOnAdapter` (`pub(crate)`), built by `ryo_profile::outbound::instruments::factory::on()`:
 impl<Clock: ryo_profile::outbound::instruments::interface::InstrumentsPort, Allocations: ryo_profile::outbound::instruments::interface::InstrumentsPort, Counts: ryo_profile::outbound::instruments::interface::InstrumentsPort, Trace: ryo_profile::outbound::instruments::interface::InstrumentsPort, Instructions: ryo_profile::outbound::instruments::interface::InstrumentsPort, Samples: ryo_profile::outbound::instruments::interface::InstrumentsPort, HeapSnapshot: ryo_profile::outbound::instruments::interface::InstrumentsPort, Hardware: ryo_profile::outbound::instruments::interface::InstrumentsPort, RunCounters: ryo_profile::outbound::instruments::interface::InstrumentsPort> ryo_measure::instruments::interface::Instruments for ryo_profile::application::instruments_on::service::InstrumentsOnService<Clock, Allocations, Counts, Trace, Instructions, Samples, HeapSnapshot, Hardware, RunCounters>  -- now the `pub(crate)` `ryo_profile::outbound::instruments::adapters::on::adapter::InstrumentsOnAdapter`, built by `ryo_profile::outbound::instruments::factory::on()`; its two impls are the adapter's, behind the factory's `impl InstrumentsPort`

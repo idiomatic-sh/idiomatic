@@ -1,4 +1,5 @@
 # domain/plan
+
 The evidence for the plan crate: where its code is on main and on build 139, the drafted interface line by line, the
 proof it brings, the perf gains it carries, and the decisions. spec.md states the contract; api.txt is the exact listing.
 The crate is one public concept `lower/` (interface `Lower`, `LowerService<E: LowerEnv>`), two public injected seams
@@ -13,6 +14,7 @@ Revisions: MAIN = f4ae3bd802, TIP = 2a207464c. Every quote is one line, two spac
 `crates/ryo/crates/query_language/src`; "V" is `crates/ryo/crates/values/src/domain`.
 
 ## 1. Owns
+
 The plan: each pack's checked rule programs lowered once and split into one plan per rule, with what each rule's plan
 decides before the first file is read (the passes' marks, its file/cross-file cut, the kind words it asks of the
 languages). One thing: the passes, the cut and the kind words are all facts of one value, the plan, computed once when
@@ -24,30 +26,48 @@ arguments of the calls they rewrite or cut (the tip's cut matches select, axis a
 that cross, partition.rs:373-433, and join keys for locality, `classify`); decision 6.
 
 ## 2. On main (f4ae3bd802)
+
 **Where.** Three crates. The planner was query_language's `compile` use case: the older lowering plus 13 optimizer
 passes, producing `values::plans::Plan`, a plan that carried its own file/cross-file cut. The kind check was
 execution_domain's. `execution`'s `compile_rules` called the planner per rule through a port (that use case is
 preparing rules: the programs sheet's).
-```
+
+```text
+/// main's `CompileUseCase` trait (interface.rs): main's planner and plan type, quoted as the design this crate restores (the cut decided by the planner)
 pub trait CompileUseCase: Send + Sync {  @f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/compile/interface.rs:8
+/// main's `compile` fn (interface.rs): main's planner and plan type, quoted as the design this crate restores (the cut decided by the planner)
 fn compile(&self, request: QueryRequest) -> Result<CompileReport, CompileError>;  @f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/compile/interface.rs:14
+/// main's `CompileReport` struct (types.rs): main's planner and plan type, quoted as the design this crate restores (the cut decided by the planner)
 pub struct CompileReport {  @f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/compile/types.rs:10
+/// main's `CompileError` enum (errors.rs): main's planner and plan type, quoted as the design this crate restores (the cut decided by the planner)
 pub enum CompileError {  @f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/compile/errors.rs:7
+/// main's `new` fn (use_case.rs): main's planner and plan type, quoted as the design this crate restores (the cut decided by the planner)
 pub fn new(syntax: Arc<dyn SyntaxPort>, catalog: Arc<dyn CatalogPort>) -> Self {  @f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/compile/use_case.rs:35
 let plan = lower_with_observations(  @f4ae3bd802:crates/ryo/crates/query_language/src/inbound/use_cases/compile/use_case.rs:96
+/// main's `Plan` struct (types.rs): main's planner and plan type, quoted as the design this crate restores (the cut decided by the planner)
 pub struct Plan {  @f4ae3bd802:crates/ryo/crates/values/src/domain/plans/types.rs:23
 pub frontier: Vec<Input>,  @f4ae3bd802:crates/ryo/crates/values/src/domain/plans/types.rs:38
+/// main's `PlanStep` struct (types.rs): main's planner and plan type, quoted as the design this crate restores (the cut decided by the planner)
 pub struct PlanStep {  @f4ae3bd802:crates/ryo/crates/values/src/domain/plans/types.rs:56
 pub scope: StepScope,  @f4ae3bd802:crates/ryo/crates/values/src/domain/plans/types.rs:60
+/// main's `StepScope` enum (types.rs): main's planner and plan type, quoted as the design this crate restores (the cut decided by the planner)
 pub enum StepScope {  @f4ae3bd802:crates/ryo/crates/values/src/domain/plan_parts/types.rs:313
+/// main's `scope_of` fn (service.rs): main's planner and plan type, quoted as the design this crate restores (the cut decided by the planner)
 pub(crate) fn scope_of(  @f4ae3bd802:crates/ryo/crates/query_language/src/domain/planning/service.rs:76
+/// main's `frontier_of` fn (service.rs): main's planner and plan type, quoted as the design this crate restores (the cut decided by the planner)
 pub(crate) fn frontier_of(steps: &[plans::PlanStep]) -> Vec<parts::Input> {  @f4ae3bd802:crates/ryo/crates/query_language/src/domain/planning/service.rs:184
+/// main's `cut_handover` fn (service.rs): main's planner and plan type, quoted as the design this crate restores (the cut decided by the planner)
 pub(crate) fn cut_handover(steps: Vec<PlanStep>, emitted: StepId) -> Planned {  @f4ae3bd802:crates/ryo/crates/query_language/src/domain/cutting/service.rs:28
+/// main's `first_unknown` fn (service.rs): main's planner and plan type, quoted as the design this crate restores (the cut decided by the planner)
 pub fn first_unknown<P: std::borrow::Borrow<Plan>>(  @f4ae3bd802:crates/ryo/crates/execution_domain/src/domain/kind_check/service.rs:200
+/// main's `UnknownKind` struct (types.rs): main's planner and plan type, quoted as the design this crate restores (the cut decided by the planner)
 pub struct UnknownKind {  @f4ae3bd802:crates/ryo/crates/execution_domain/src/domain/kind_check/types.rs:33
+/// main's `CompileRulesUseCase` trait (interface.rs): main's planner and plan type, quoted as the design this crate restores (the cut decided by the planner)
 pub trait CompileRulesUseCase {  @f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/compile_rules/interface.rs:10
+/// main's `QueryLanguagePort` trait (interface.rs): main's planner and plan type, quoted as the design this crate restores (the cut decided by the planner)
 pub trait QueryLanguagePort: Send + Sync {  @f4ae3bd802:crates/ryo/crates/execution/src/outbound/query_language/interface.rs:11
 ```
+
 So main had the design this sheet restores: each step's `scope` (per file or cross-file) and the plan's `frontier`
 (what per-file steps hand over) decided by the planner, and `cut_handover` cutting a handed-over relation to the
 columns later steps read. Main's kind check took the pattern matcher handed in (`first_unknown(plans, bindings,
@@ -75,90 +95,153 @@ execution_runtime 13, core 9, execution_domain 8, operators 6, query_language 6,
 `#[test]`, 78 rows (`selection_pushing` 19, `fusing` 11, `walking` 8, `cutting` 6, `distinctness` 6, `pushing` 6,
 `regrouping` 6, `widths` 5, `narrowing` 3, the other four 2 each). `values::plans` 1 test. kind_check 1 test over 20
 rows (`kind_check/service_test.rs`). For example the cut's own property, as a row:
-```
+
+```text
 name: CaseName("a_relation_asked_for_one_column_is_cut_to_it"),  @f4ae3bd802:crates/ryo/crates/query_language/src/domain/cutting/service_test.rs:42
 ```
+
 **Tastemaker.** `crate-query-language` and `nu-hex-query-language` (`crates/ryo/tastemaker.toml:129,190`), `crate-values`
 and `nu-hex-values` (`:132,193`); `entry-traits-witnessed` names `compile_rules/interface.rs` (`:76`). None names the
 planner's passes.
 
 ## 3. On the perf branch (2a207464c)
+
 **Where.** Spread over four places, none of them a crate of its own:
+
 - QL `domain/plan_lowering` (2,951 lines without tests; moved from build 133's `engine` crate at 04f8f4ec1b):
   the lowering (`expansion`), the passes (`semijoins`, `counts`, `axes`, `pushdown`), step numbering with hash-consing
   (`numbering`), column use (`readers`), and a fourth list of the operators (`operators/service.rs`, a `match` with 24
   operator-name arms building typed steps):
-  ```
+
+  ```text
+  /// build 139's `lowered` fn (service.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub fn lowered(pack: &PackPrograms, stage: PlanningStage) -> FinishPlan {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/service.rs:25
+  /// build 139's `mark_through` fn (service.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub fn mark_through(plan: &mut FinishPlan, stage: PlanningStage) {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/service.rs:32
+  /// build 139's `passed` fn (service.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub fn passed(plan: &mut FinishPlan, stage: PlanningStage) -> usize {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/service.rs:61
+  /// build 139's `SharedSteps` struct (shared.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub struct SharedSteps {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/shared.rs:11
+  /// build 139's `append` fn (shared.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub fn append(&mut self, mut step: FinishStep, inputs: &[usize]) -> usize {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/shared.rs:19
+  /// build 139's `finish` fn (shared.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub fn finish(self) -> Vec<FinishStep> {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/shared.rs:120
+  /// build 139's `PackPrograms` struct (types.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub struct PackPrograms {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/types.rs:23
+  /// build 139's `RuleContext` struct (types.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub struct RuleContext {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/types.rs:43
+  /// build 139's `ContextTable` struct (types.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub struct ContextTable {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/types.rs:64
+  /// build 139's `ContextObservation` struct (types.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub struct ContextObservation {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/types.rs:86
+  /// build 139's `ObservationProducer` struct (types.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub struct ObservationProducer {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/types.rs:108
+  /// build 139's `PackRule` struct (types.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub struct PackRule {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/types.rs:127
+  /// build 139's `RuleProgram` enum (types.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub enum RuleProgram {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/types.rs:144
+  /// build 139's `UnreadQuery` struct (types.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub struct UnreadQuery(pub Box<str>);  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/types.rs:161
+  /// build 139's `PlanningStage` enum (types.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub enum PlanningStage {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/types.rs:173
+  /// build 139's `WrittenText` struct (types.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub struct WrittenText(pub Box<str>);  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/types.rs:194
+  /// build 139's `PlanLoweringError` enum (errors.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub enum PlanLoweringError {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/errors.rs:17
+  /// build 139's `operator_step` fn (service.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub(crate) fn operator_step(  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/operators/service.rs:46
+  /// build 139's `interned` fn (service.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub(crate) fn interned(  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/numbering/service.rs:17
+  /// build 139's `mark` fn (pushdown.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub(super) fn mark(plan: &mut FinishPlan, uses: &Uses) {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/pushdown.rs:17
+  /// build 139's `used` fn (service.rs): build 139's lowering in query_language, quoted because it moves into this crate
   pub(crate) fn used(plan: &PlanReaders<'_>, memo: &mut [Worked], step: StepNumber, column: &str) -> bool {  @2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/readers/service.rs:166
   ```
+
   It is reached because main's closed `domain` was opened: `pub mod kind_check;  @2a207464c:crates/ryo/crates/query_language/src/domain.rs:15`
   and `pub mod plan_lowering;  @2a207464c:crates/ryo/crates/query_language/src/domain.rs:16`.
 - QL `domain/kind_check` (197 lines), which reads the plan and builds a matcher inside:
-  ```
+
+  ```text
+  /// build 139's `asked` fn (service.rs): build 139's kind check, quoted because it moves inside `lower` and `judge`
   pub fn asked(plan: &FinishPlan) -> Vec<(Test, String)> {  @2a207464c:crates/ryo/crates/query_language/src/domain/kind_check/service.rs:18
+  /// build 139's `names_kind` fn (service.rs): build 139's kind check, quoted because it moves inside `lower` and `judge`
   pub fn names_kind(test: Test, word: &str, vocabularies: &KindVocabularies) -> bool {  @2a207464c:crates/ryo/crates/query_language/src/domain/kind_check/service.rs:115
   let matching = MatchingUseCaseImpl::new();  @2a207464c:crates/ryo/crates/query_language/src/domain/kind_check/service.rs:116
+  /// build 139's `unknown_word` fn (service.rs): build 139's kind check, quoted because it moves inside `lower` and `judge`
   pub fn unknown_word(plan: &FinishPlan, vocabularies: &KindVocabularies) -> Option<String> {  @2a207464c:crates/ryo/crates/query_language/src/domain/kind_check/service.rs:137
+  /// build 139's `unknown_message` fn (service.rs): build 139's kind check, quoted because it moves inside `lower` and `judge`
   pub fn unknown_message(word: &str, vocabularies: &KindVocabularies) -> String {  @2a207464c:crates/ryo/crates/query_language/src/domain/kind_check/service.rs:143
+  /// build 139's `located` fn (location.rs): build 139's kind check, quoted because it moves inside `lower` and `judge`
   pub fn located(program: &WrittenProgram, word: &str) -> Option<(QuerySpan, Placed)> {  @2a207464c:crates/ryo/crates/query_language/src/domain/kind_check/location.rs:34
   ```
+
 - V `finish_plans` (1,901 lines, 166 public items: 96 const, 49 struct, 17 enum, 4 fn). Of these only 8 are the plan's
   own; the rest are the step enum, its argument types, the expressions and the operator and argument names
   (operators'):
-  ```
+
+  ```text
+  /// build 139's `FinishPlan` struct (types.rs): build 139's plan types in values, quoted because they become this crate's `Plan` types
   pub struct FinishPlan {  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:33
+  /// build 139's `PlannedRule` struct (types.rs): build 139's plan types in values, quoted because they become this crate's `Plan` types
   pub struct PlannedRule {  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:54
+  /// build 139's `RuleEmit` enum (types.rs): build 139's plan types in values, quoted because they become this crate's `Plan` types
   pub enum RuleEmit {  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:73
+  /// build 139's `PlanEmit` struct (types.rs): build 139's plan types in values, quoted because they become this crate's `Plan` types
   pub struct PlanEmit {  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:93
+  /// build 139's `EmitSubject` struct (types.rs): build 139's plan types in values, quoted because they become this crate's `Plan` types
   pub struct EmitSubject(pub Box<str>);  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:112
+  /// build 139's `UnplannedRule` struct (types.rs): build 139's plan types in values, quoted because they become this crate's `Plan` types
   pub struct UnplannedRule {  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:126
+  /// build 139's `ungiven` field (types.rs): build 139's plan types in values, quoted because they become this crate's `Plan` types
   pub ungiven: Option<Box<str>>,  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:132
+  /// build 139's `UnplannedReason` struct (types.rs): build 139's plan types in values, quoted because they become this crate's `Plan` types
   pub struct UnplannedReason(pub Box<str>);  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:145
+  /// build 139's `FinishStep` enum (types.rs): build 139's plan types in values, quoted because they become this crate's `Plan` types
   pub enum FinishStep {  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:160
+  /// build 139's `SelectStep` struct (types.rs): build 139's plan types in values, quoted because they become this crate's `Plan` types
   pub struct SelectStep {  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:231
+  /// build 139's `ProbeMark` enum (types.rs): build 139's plan types in values, quoted because they become this crate's `Plan` types
   pub enum ProbeMark {  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:329
+  /// build 139's `readers` fn (service.rs): build 139's plan types in values, quoted because they become this crate's `Plan` types
   pub fn readers(steps: &[FinishStep]) -> Vec<Vec<StepNumber>> {  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/service.rs:95
   use crate::domain::runs::types::RuleId;  @2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:20
   ```
+
 - The executor: its own driver of the lowering (X/`lower.rs`, 249 lines), the cut computed late over the executor's
   `Exec` and `Run` (X/`finish/partition.rs`, 525 lines, 0 tests, with its node demand in X/`finish/session/demand.rs`,
   598 lines), and the kind refusal (X/`check_session/kinds.rs`, 32 lines):
-  ```
+
+  ```text
+  /// build 139's `query_parts` fn (lower.rs): build 139's executor driver and cut, quoted because they move into `lower` and `partition`
   pub fn query_parts(rule: &str, text: &str, mut context: RuleContext, keep: bool, separator: Option<&str>, modules: ParsedModules, observations: &[Observation], literals: &mut SharedPlanData) -> Result<(super::finish::Plan, ReadPack), Refusal> {  @2a207464c:crates/ryo/crates/executor/src/lower.rs:90
+  /// build 139's `query_batch` fn (lower.rs): build 139's executor driver and cut, quoted because they move into `lower` and `partition`
   pub fn query_batch(  @2a207464c:crates/ryo/crates/executor/src/lower.rs:120
+  /// build 139's `finish_plan` fn (lower.rs): build 139's executor driver and cut, quoted because they move into `lower` and `partition`
   pub fn finish_plan(pack: &ReadPack, keep_for_first: bool, separator: Option<&str>, emit: Option<&str>, literals: Option<&mut SharedPlanData>) -> Result<super::finish::Plan, Refusal> {  @2a207464c:crates/ryo/crates/executor/src/lower.rs:207
+  /// build 139's `SharedPlanData` struct (lower.rs): build 139's executor driver and cut, quoted because they move into `lower` and `partition`
   pub struct SharedPlanData {  @2a207464c:crates/ryo/crates/executor/src/lower.rs:76
+  /// build 139's `Partition` struct (partition.rs): build 139's executor driver and cut, quoted because they move into `lower` and `partition`
   pub struct Partition {  @2a207464c:crates/ryo/crates/executor/src/finish/partition.rs:36
+  /// build 139's `columns` field (partition.rs): build 139's executor driver and cut, quoted because they move into `lower` and `partition`
   pub columns: BTreeMap<usize, Vec<bool>>,  @2a207464c:crates/ryo/crates/executor/src/finish/partition.rs:41
+  /// build 139's `filters` field (partition.rs): build 139's executor driver and cut, quoted because they move into `lower` and `partition`
   pub filters: BTreeMap<usize, Vec<(usize, Vec<u8>)>>,  @2a207464c:crates/ryo/crates/executor/src/finish/partition.rs:42
+  /// build 139's `file_steps` field (partition.rs): build 139's executor driver and cut, quoted because they move into `lower` and `partition`
   pub file_steps: Vec<bool>,  @2a207464c:crates/ryo/crates/executor/src/finish/partition.rs:44
+  /// build 139's `partition` fn (partition.rs): build 139's executor driver and cut, quoted because they move into `lower` and `partition`
   pub fn partition(  @2a207464c:crates/ryo/crates/executor/src/finish/partition.rs:328
   exec.schema(run, i)?;  @2a207464c:crates/ryo/crates/executor/src/finish/partition.rs:191
+  /// build 139's `unknown` fn (kinds.rs): build 139's executor driver and cut, quoted because they move into `lower` and `partition`
   pub fn unknown(plan: &FinishPlan, languages: impl FnOnce() -> Vec<(String, Vec<String>)>) -> Option<Refusal> {  @2a207464c:crates/ryo/crates/executor/src/check_session/kinds.rs:11
   ```
+
   The typecheck use case lowers through the same functions for `query validate` (QL `typecheck/keeper.rs`, 63 lines):
-  ```
+
+  ```text
+  /// build 139's `lowered_plan` fn (keeper.rs): build 139's validate path, quoted because it becomes `judge`
   pub(super) fn lowered_plan(root: WrittenProgram, modules: ParsedModules) -> Result<(FinishPlan, usize), String> {  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/keeper.rs:30
+  /// build 139's `typecheck_kinds` fn (interface.rs): build 139's validate path, quoted because it becomes `judge`
   fn typecheck_kinds(&self, request: QueryRequest, kinds: &KindVocabularies) -> Result<ValidateReport, TypecheckError>;  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/interface.rs:23
   ```
 
@@ -172,6 +255,7 @@ Of finish_plans, the plan's own types are about 125 lines (`types.rs:22-146`); t
 `Observation`, `SharedPlanData`, `intern`, `query_parts`, `query_batch`, `finish_plan`); kinds.rs 1.
 
 **Interface actually called, and by whom.** No trait: every call is a free function or a public field.
+
 - `lowered`/`mark_through`: X/`lower.rs` (twice, `Expanded` then `Axes`: lines 141/143 and 208/219) and QL
   `typecheck/keeper.rs` (lines 44/48). `passed` is imported by lower.rs (line 4) and never called.
 - `SharedSteps`: X/`lower.rs:194` (per-query subset) and X/`check_session/shared.rs:11` (one plan per reader, merged
@@ -200,6 +284,7 @@ kind_check, finish_plans, lower.rs, partition.rs, demand.rs, kinds.rs: **0 tests
 `nu-hex-values` (`:122,183`). Nothing names the executor's lowering or cut.
 
 ## 4. What changed between them
+
 - **Removed (main's planner):** the `compile` use case, the 13 optimizer passes, `compile_rules`, `rule_compilation`
   and the query-language port, at fd6122c42a ("query language: one front end: the checks, then the executor's
   plan lowering; the optimizer, the compile use case, compile_rules, rule_compilation and the query-language port are
@@ -221,12 +306,14 @@ kind_check, finish_plans, lower.rs, partition.rs, demand.rs, kinds.rs: **0 tests
   query_language (opened at the tip to export the lowering).
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
+
 `api.txt` beside this sheet: **73 listing lines** after the owner's no-Option pass (5c), 63 after the adversarial round, 58 after the review round (first draft:
 26 public items, 8 methods, 20 variants, 2 impl lines; the review round removed `rule_plan` and `SharedSteps` and added
 `RuleCut`, `RuleId`'s maker and error; the adversarial round removed `unknown_kind` and `RuleCut::Whole` and added
 the `Lower` impl line, `LowerRequest`, `DeclaredShape`, `FileSlice`, `NodeDomain`, `RuleCut::{FileLocal,
 ProjectOnly}`). Corrections to Appendix A
 §3.6 (`PLAN.md:1223-1237`):
+
 - `FinishPlan.needs: Vec<Demand>` is dropped: what a plan reads of each relation is operators'
   `PreparedProgram::demands()` (operators api.txt), computed in operators' `plan`; a second copy here would be two
   definitions of one concept. The plan's column use (`readers/service.rs:166`) stays private to the passes.
@@ -240,13 +327,20 @@ ProjectOnly}`). Corrections to Appendix A
   draft's per-rule subset, for `query_batch`) is not offered: review B4, one pack plan downstream (decision 4).
 
 ### 5a. The interface (`Lower`; was the use case `LowerUseCase`, 5g)
-```
+
+```text
+/// the drafted `Lower` trait: the drafted interface line, explained in this section
 pub trait Lower: Send + Sync {  @new
+/// the drafted `lower` fn: the drafted interface line, explained in this section
 fn lower(&self, request: LowerRequest<'_>) -> Plan;  @new
+/// the drafted `logical` fn: the drafted interface line, explained in this section
 fn logical<T>(&self, plan: &Plan, rules: &[RuleOrdinal], then: impl FnOnce(&LogicalProgram<'_>, &StepNodes) -> T) -> T;  @new
+/// the drafted `judge` fn: the drafted interface line, explained in this section
 fn judge(&self, query: &CheckedQuery, kinds: &KindVocabularies) -> Result<JudgedQuery, PlanError>;  @new
+/// the drafted `LowerRequest` struct: the drafted interface line, explained in this section
 pub struct LowerRequest<'a> { pub packs: &'a [PackPrograms], pub hosted: &'a [HostedRelation], pub declared: &'a [DeclaredShape], pub kinds: &'a KindVocabularies }  @new
 ```
+
 - `lower` takes **every pack of the load in one call** (programs sheet 5b; ordinals "run across packs in order").
   Under M9 (mechanisms.md) **each pack is lowered alone**, as build 139 lowers each module catalog's queries together
   (`query_batch`, `@2a207464c:crates/ryo/crates/executor/src/lower.rs:120`, called once per catalog group by
@@ -281,8 +375,8 @@ pub struct LowerRequest<'a> { pub packs: &'a [PackPrograms], pub hosted: &'a [Ho
   once per worker, with the worker's rules (M8, M9), or with one rule for that rule's program alone (build 139 also
   writes each query's program at load, `from_typed`, lower.rs:202-203). `ReaderPlan::add`'s host aliasing (one `Base`
   per host table, shared.rs:17-40) is binding, not merging: it stays with the binding at `open` (section 11).
-- `logical` hands operators' `LogicalProgram` to `then` and returns what `then` returns. The continuation form is
-  forced: a `LogicalNode<'p>` borrows its input list (`PlanInputList<'p>(&'p [PlanInput<'p>])`) and a `TreeInput<'p>`
+- `logical` hands operators' `LogicalProgram` to `then` and returns what `then` returns. The continuation form
+  is forced: a `LogicalNode<'p>` borrows its input list (`PlanInputList<'p>(&'p [PlanInput<'p>])`) and a `TreeInput<'p>`
   its columns (operators api.txt:63,66,70), and `Plan` owns neither, so a `LogicalProgram<'p>` returned from
   `&'p Plan` would borrow nothing that lives. The lists are built in `logical`'s frame and programs calls operators'
   `plan` inside `then`. Every caller holds the use case as a generic `L`, so the generic method costs no `dyn`. It
@@ -311,27 +405,38 @@ pub struct LowerRequest<'a> { pub packs: &'a [PackPrograms], pub hosted: &'a [Ho
   placed there with ryoql's `locate` (decision 3).
 
 ### 5b. How it is built
-`LowerService<E: LowerEnv>::new(compare: E::Compare, catalog: E::Catalog, operators: E::Operators)`  `@new` (was
-`LowerUseCaseImpl<C: CompareUseCase>::new(compare: C)`). Handed in: the comparisons the kind check needs, relations'
-`Catalog` and operators' `OperatorCatalog` (the `shape` the typing and the cut read). The first draft called the catalog
-and the operators' shapes directly as free functions; they are now those crates' interfaces (domain-interfaces.md
-sections 4 and 5), so the service holds them as type parameters (concept 0.2.0 `service-shape`). The
-type parameter keeps the call static (no `dyn`); every method is crossed once per request.
-The listing carries the impl line (`impl<E: LowerEnv> Lower for LowerService<E>`, each associated type of `LowerEnv`
-bound `Send + Sync` for the trait's supertraits; was `impl<C, R, O> Lower for LowerService<C, R, O>`, J3):
+
+`LowerService<E: LowerEnv>::new(compare: E::Compare, catalog: E::Catalog, operators: E::Operators, passes: E::Passes,
+partition: E::Partition, instruments: E::Instruments)`. Handed in: the comparisons the kind check needs, relations'
+`Catalog` and operators' `OperatorCatalog` (the `shape` the typing and the cut read), the marking passes and the cut
+(swappable seams, build 139's are `PassesService` and `PartitionService`) and the measuring adapter. Relations' catalog
+and operators' shapes are those crates' interfaces (domain-interfaces.md sections 4 and 5), so the service holds them
+as type parameters through one environment (form B; concept 0.2.0 `service-shape`). The type parameters keep the call
+static (no `dyn`); every method is crossed once per load, per worker or per query. The listing carries the impl line
+(`impl<E: LowerEnv> Lower for LowerService<E>`, each collaborator bound `Send + Sync` for the trait's supertraits):
 programs, the command line and the SDK name the impl.
 
 ### 5c. The cut
-```
+
+```text
+/// the drafted `RuleCut` enum: the drafted cut type, explained in this section
 pub enum RuleCut { FileLocal, ProjectOnly, Split(Cut) }  @new
+/// the drafted `Cut` struct: the drafted cut type, explained in this section
 pub struct Cut { pub steps: Vec<StepScope>, pub crossing: Vec<Crossing>, pub emit: StepScope }  @new
+/// the drafted `Crossing` struct: the drafted cut type, explained in this section
 pub struct Crossing { pub step: StepNumber, pub columns: ColumnSet, pub keys: Vec<CrossingKey>, pub bound: CrossingBound, pub subject: SubjectScope }  @new
+/// the drafted `CrossingBound` enum: the drafted cut type, explained in this section
 pub enum CrossingBound { All, KeyedBy { column: ColumnNumber, nodes: NodeDemand }, Reachable(NodeDemand), BelowAncestorDomain(StepNumber) }  @new
+/// the drafted `CrossingKey` struct: the drafted cut type, explained in this section
 pub struct CrossingKey { pub column: ColumnNumber, pub text: KeyBytes }  @new
+/// the drafted `FileSlice` struct: the drafted cut type, explained in this section
 pub struct FileSlice { pub relations: Vec<Relation>, pub steps: Vec<StepScope> }  @new
+/// the drafted `RuleSlice` enum: the drafted cut type, explained in this section
 pub enum RuleSlice { Sliced(FileSlice), Unsliced }  @new
 ```
+
  The draft's five `Option` fields are named choices:
+
 - `Crossing.bound: CrossingBound` replaces `domain: Option<NodeDomain>`, `ancestor: Option<StepNumber>` and
   `reach: Option<NodeDemand>`. Each of the tip's three maps holds an input only when every cross-file reader of it is
   one operator form: selects with a key equality or descendant walks over it (`domains`, `walk_domains`), axes reading
@@ -383,6 +488,7 @@ can answer). `closed` is no longer a separate flag: it is `RuleCut::ProjectOnly`
 starts from is `PlannedRule.slice`.
 
 ### 5d. The types
+
 - `Plan` is `FinishPlan` renamed (decision 2): `relations`, `rules`, `unplanned`; each `PlannedRule` holds its own
   `steps: Vec<OperatorCall>` (operators' one list, replacing `FinishStep`), the per-query `FinishPlan` build 139 splits
   out (lower.rs:202). The marks the passes write (`ProbeMark`, `CountMark`, `ExistsMark`, the pushed filter) live
@@ -408,14 +514,18 @@ starts from is `PlannedRule.slice`.
   `RuleContext.parameters` keyed by `RuleId`. `PackRule` gains `role`. `RuleProgram` stays ryoql's (its api.txt).
 - `RuleId` moves from `values::runs` (that module imports `ryo_language`, outbound, so it cannot be in domain).
 - `StepCount` moves from `values::descriptions`, one type for plan's validate count and execute's step count (review
-  B3), at execute's width `u64` (`values` had `usize`). `UnknownKind { word, languages }` is the executor's refusal fields
-  (`Self::UnknownKind { word, languages } => write!(f, "kind `{word}` names no kind of {languages}"),  @2a207464c:crates/ryo/crates/executor/src/check_session/refusal.rs:42`);
-  its `Display` keeps that text, which is also `unknown_message`'s.
+  B3), at execute's width `u64` (`values` had `usize`). `UnknownKind { word, languages }` is the executor's refusal
+  fields, and its `Display` keeps the executor's text, which is also `unknown_message`'s:
+
+  ```text
+  Self::UnknownKind { word, languages } => write!(f, "kind `{word}` names no kind of {languages}"),  @2a207464c:crates/ryo/crates/executor/src/check_session/refusal.rs:42
+  ```
+
 - `PlanError` replaces the executor's string refusals for the lowering ("unplanned query {reason}", "missing query
   emit", `MissingParameter`) and keeper's `String`, with the same texts (review criterion 7: byte identity).
-- `SharedSteps` stays private inside `lower` (review B4): equal steps are hash-consed once there (`numbering::interned`)
-  and no caller merges plans again; the tip's second use, the per-reader re-merge (`check_session/shared.rs:52`), goes
-  with programs' one `PreparedProgram`.
+- `SharedSteps` stays private: it hash-conses each pack's steps once (`numbering::interned`), renumbers each rule's
+  split plan (lower.rs:194-202), and is the merge inside `logical` (the tip's per-reader `ReaderPlan::append`,
+  `check_session/shared.rs:52`, M9).
 - `RuleCut` (review B1: programs names it) replaces `Option<Cut>` on `PlannedRule`. Its cases are `FileLocal`,
   `ProjectOnly` and `Split(Cut)` (5c), replacing the first draft's `Whole`. It is a named choice instead of an `Option`
   (and it answers the nominal-type worry of section 11).
@@ -429,6 +539,7 @@ starts from is `PlannedRule.slice`.
   `ryo_relations::KindVocabulary` (needs relations: section 11).
 
 ### 5e. What stops being public
+
 Listed by item in api.txt `# NO LONGER PUBLIC`: of the tip's 49, 16 carry over as types (9 of plan_lowering, 6 of
 finish_plans, `Partition` as `Cut`); `lowered`/`mark_through`/`passed`/`PlanningStage` fold into `lower`; kind_check's
 four functions go private (`names_kind` to operators, `located` to ryoql); `UnplannedReason` goes; `readers` goes
@@ -460,6 +571,7 @@ merge `logical` takes), its append at `@2a207464c:crates/ryo/crates/executor/src
 query's program written at load at `@2a207464c:crates/ryo/crates/executor/src/lower.rs:202`.
 
 ### 5f. Public interfaces side by side
+
 | Side | Public items | Traits |
 |---|---|---|
 | main `f4ae3bd802` | 27 (+1 method): compile 5, values::plans 11, kind_check 10, `StepScope` | 1 (`CompileUseCase`); `CompileRulesUseCase` and `QueryLanguagePort` are programs' |
@@ -467,9 +579,11 @@ query's program written at load at `@2a207464c:crates/ryo/crates/executor/src/lo
 | drafted | 26 (+8 methods, 20 variants) first; 58 listing lines after the review round; 63 after the adversarial round (3 methods); 73 after the owner's no-Option pass (`CrossingRows`, `CrossingSubject`, `RuleSlice` with their variants; `NodeDomain` gone); 70 after the reconcile (`CrossingSubject` gone: operators' `SubjectScope`) | 1 (`LowerUseCase`) |
 
 ### 5g. Domain pattern
+
 Applied from `PATTERN.md`, `domain-interfaces.md` section 7 and the plan half of `design-ryoql-lowering.md`. Every
 listing line now names its concept directory and primitive file (`ryo_plan::lower::types::Plan` is
 `src/lower/types.rs`) and `src/lib.rs` re-exports each item flat, so callers keep `ryo_plan::Plan`. Each change:
+
 - **`LowerUseCase` -> `Lower`** (`src/lower/interface.rs`; V19, V36). A domain crate holds no `*UseCase` (import-directions,
   V28); a concept's interface is named for its directory with no kind suffix (kind-suffix 0.2.0) and may declare several
   methods (use-case-methods reaches use cases only). `lower`, `logical`, `judge` keep their names.
@@ -512,6 +626,7 @@ Types kept: every type of the listing; none renamed but the two above. Listing: 
 `PlanError::Refused`) and 34 root re-exports.
 
 ### 5s. System review
+
 - `Crossing.subject: SubjectScope` (operators'; was `Option<ColumnNumber>`): the file-subject column of
   each cut input, at load (project P3, row 23).
 - Numbering promised on `Plan`: `RelationInput(n)` reads `Plan.relations[n]`, across the request. Programs resolves each
@@ -532,68 +647,75 @@ No bare primitive, `Option` or `Arc` is left in a public line (owner: "no public
 - Rows V19, V36, V44 and V73 of tm-violations.md are resolved by the domain pattern (5g): `Lower` re-exported at the root, its three methods kept, `LowerService<E: LowerEnv>` (form B), `TryFrom` in `lower/rule_id/value.rs`.
 
 **Files.** The concept tree (PATTERN.md; files named only by primitive; `idiomatic.arch/domain@0.1.0`):
-```
+
+```text
 crates/domain/idiomatic-sh-ryo-plan/src/
-├── lib.rs                        mod lines and the flat pub use of the listing
-├── fixtures.rs                   (feature `fixtures`) a Lower answering a fixed Plan, for programs' tests
-├── lower.rs
-├── lower/
-│   ├── interface.rs              pub trait Lower: Send + Sync { lower, logical, judge }
-│   ├── service.rs                LowerService<E>, new; LowerEnv { Compare, Catalog, Operators, Passes, Partition, Instruments }; impl Lower: lower runs
+├── lib.rs                        # mod lines and the flat pub use of the listing
+├── fixtures.rs                   # (feature `fixtures`) a Lower answering a fixed Plan, for programs' tests
+├── lower.rs                      # mod lines of `lower/`
+├── lower/                        # the `lower` folder
+│   ├── interface.rs              # pub trait Lower: Send + Sync { lower, logical, judge }
+│   ├── service.rs                # LowerService<E>, new; LowerEnv { Compare, Catalog, Operators, Passes, Partition, Instruments }; impl Lower: lower runs
 │   │                             expansion, typing, passes, kind check, partition per pack, in that order, then splits each
 │   │                             rule's plan; logical merges the given rules through SharedSteps
-│   ├── service_test.rs
-│   ├── types.rs                  LowerRequest, PackPrograms, PackRule, RuleContext, ContextObservation, ContextTable, ContextEntry, ContextValue,
+│   ├── service_test.rs           # the tests of the file beside it
+│   ├── types.rs                  # LowerRequest, PackPrograms, PackRule, RuleContext, ContextObservation, ContextTable, ContextEntry, ContextValue,
 │   │                             DeclaredShape, ObservationProducer, RuleRole, Plan, PlannedRule, UnplannedRule, RuleEmit,
 │   │                             PlanEmit, EmitSubject, JudgedQuery, UnknownKind, WrittenText, PlanLoweringError
-│   ├── constants.rs              the capture separator "/"
-│   ├── errors.rs                 PlanError { MissingEmit, UnknownKind, Unplanned, Refused }
-│   ├── step_nodes.rs
-│   ├── step_nodes/
-│   │   ├── value.rs              StepNodes (private slot lists, one per rule given), node
-│   │   └── value_test.rs
-│   ├── rule_id.rs
-│   └── rule_id/
-│       ├── value.rs              RuleId: TryFrom<WrittenText>, Display
-│       ├── value_test.rs
-│       └── errors.rs             RuleIdSchemaError
-├── expansion.rs
-├── expansion/
-│   ├── interface.rs              pub(crate) trait Expansion { expand }: numbered, hash-consed steps; argument reading
+│   ├── constants.rs              # the capture separator "/"
+│   ├── errors.rs                 # PlanError { MissingEmit, UnknownKind, Unplanned, Refused }
+│   ├── step_nodes.rs             # mod lines of `step_nodes/`
+│   ├── step_nodes/               # the `step_nodes` folder
+│   │   ├── value.rs              # StepNodes (private slot lists, one per rule given), node
+│   │   └── value_test.rs         # the tests of the file beside it
+│   ├── rule_id.rs                # mod lines of `rule_id/`
+│   └── rule_id/                  # the `rule_id` folder
+│       ├── value.rs              # RuleId: TryFrom<WrittenText>, Display
+│       ├── value_test.rs         # the tests of the file beside it
+│       └── errors.rs             # RuleIdSchemaError
+├── expansion.rs                  # mod lines of `expansion/`
+├── expansion/                    # the `expansion` folder
+│   ├── interface.rs              # pub(crate) trait Expansion { expand }: numbered, hash-consed steps; argument reading
 │   │                             (given, operators, filters) with its faults; the SourceFrame each fragment instance pushes
-│   ├── service.rs
-│   ├── service_test.rs
-│   ├── types.rs                  SourceFrame, SharedSteps (crate-private: append, finish; the one hash-consing, used by
+│   ├── service.rs                # as named
+│   ├── service_test.rs           # the tests of the file beside it
+│   ├── types.rs                  # SourceFrame, SharedSteps (crate-private: append, finish; the one hash-consing, used by
 │   │                             each pack's numbering, each rule's split and logical's merge)
-│   ├── constants.rs              MISSING_RETURNED_STEP (moved from ryoql's assembling)
-│   ├── steps.rs
-│   └── steps/{value.rs, value_test.rs}   Steps: the expanded, typed steps of one pack, private fields; public so `Passes` and `Partition` can name it (api.txt:166)
-├── typing.rs
-├── typing/
-│   ├── interface.rs              pub(crate) trait Typing { typed, contracted, emitted }
-│   ├── service.rs                TypingService<'c, O: OperatorCatalog>
-│   ├── service_test.rs
-│   ├── types.rs                  StepColumns, TypedColumn, ColumnWords, StepLocality, WrittenStep, ContractSide,
+│   ├── constants.rs              # MISSING_RETURNED_STEP (moved from ryoql's assembling)
+│   ├── steps.rs                  # mod lines of `steps/`
+│   └── steps/{value.rs, value_test.rs}   # Steps: the expanded, typed steps of one pack, private fields; public so `Passes` and `Partition` can name it (api.txt:166)
+├── typing.rs                     # mod lines of `typing/`
+├── typing/                       # the `typing` folder
+│   ├── interface.rs              # pub(crate) trait Typing { typed, contracted, emitted }
+│   ├── service.rs                # TypingService<'c, O: OperatorCatalog>
+│   ├── service_test.rs           # the tests of the file beside it
+│   ├── types.rs                  # StepColumns, TypedColumn, ColumnWords, StepLocality, WrittenStep, ContractSide,
 │   │                             ArgumentFault (25 reasons), LocatedFault { origin, error }
-│   └── errors.rs                 TypingError (texts verbatim); impl From<LocatedFault> for ryo_ryoql::CheckError
-├── passes.rs
-├── passes/{interface.rs, service.rs, service_test.rs}             pub trait Passes: Send + Sync { mark }; PassesService<I>, new(I): semijoins, counts, axes with pushdown, build 139's `mark_through`
-├── kind_check.rs
-├── kind_check/{interface.rs, service.rs, service_test.rs, types.rs}  pub(crate) trait KindCheck { unknown }; KindVerdict
-├── partition.rs
-├── partition/{interface.rs, service.rs, service_test.rs, types.rs}   pub trait Partition: Send + Sync { cut }; PartitionService<I>, new(I);
+│   └── errors.rs                 # TypingError (texts verbatim); impl From<LocatedFault> for ryo_ryoql::CheckError
+├── passes.rs                     # mod lines of `passes/`
+├── passes/{interface.rs, service.rs, service_test.rs}             # pub trait Passes: Send + Sync { mark }; PassesService<I>, new(I): semijoins, counts, axes with pushdown, build 139's `mark_through`
+├── kind_check.rs                 # mod lines of `kind_check/`
+├── kind_check/{interface.rs, service.rs, service_test.rs, types.rs}  # pub(crate) trait KindCheck { unknown }; KindVerdict
+├── partition.rs                  # mod lines of `partition/`
+├── partition/{interface.rs, service.rs, service_test.rs, types.rs}   # pub trait Partition: Send + Sync { cut }; PartitionService<I>, new(I);
 │                                 types.rs: the public RuleCut, Cut, Crossing, CrossingBound, CrossingKey, KeyBytes,
 │                                 NodeDemand, RuleSlice, FileSlice
-├── partition/partitioned_rule.rs
-└── partition/partitioned_rule/{value.rs, value_test.rs}   PartitionedRule: one rule's RuleCut and RuleSlice as the cut answers them, private fields (api.txt:167)
+├── partition/partitioned_rule.rs  # mod lines of `partition/partitioned_rule/`
+└── partition/partitioned_rule/{value.rs, value_test.rs}   # PartitionedRule: one rule's RuleCut and RuleSlice as the cut answers them, private fields (api.txt:167)
 ```
+
 No nu-hex folder (`no-hex-folders`); no `dyn` (`static-domain-interfaces`); every interface without default bodies.
 
-**Surface.** Owner: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 107 before, 111 after (103 USE CASES, 0 PORTS, 8 FACTORIES). 0 lines are listed private, each with its reason. USE CASES: `Lower` and everything it reaches; nothing goes private. Form B (PATTERN.md section 7): `LowerService` holds three other crates' services (operators' compare and catalog, relations' catalog), so it is `LowerService<E: LowerEnv>` with `Compare`, `Catalog`, `Operators`; `new(E::Compare, E::Catalog, E::Operators)`. `LowerEnv` is wiring, under FACTORIES.
+**Surface.** Owner: "the ONLY contracts that we should see are the use cases". api.txt has three sections: USE CASES
+(`Lower`, everything it reaches, the two seams `Passes` and `Partition` with the values they name, and `PlanPoint`),
+PORTS (none) and FACTORIES (`LowerService<E: LowerEnv>` with its six members, `PassesService`, `PartitionService`).
+Nothing is listed private. Form B (PATTERN.md section 7): `LowerService` holds other crates' services, so it takes one
+environment, `LowerEnv`, which is wiring, under FACTORIES.
 
 ### 5L. Leaks
 
 Owner: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and `L<n> drop`).
+
 - The kinded relations are the catalog's (`Catalog::kind_column` answers `Kinded(column)`), not a list of two names (row 61).
 - Neutral fake languages and kinds in the kind tests (row 111); neutral rule ids in the doc examples (row 86); the prototype
   passes are cited by path in this sheet, not in the crate (row 37).
@@ -605,6 +727,7 @@ The stubs' Tastemaker results are in tm-assets/proof/stubs-specs.tsv.
 - `RuleIdSchemaError` is one enum, `{ Blank }` ("a rule id is not blank"): `error-name` holds an errors.rs to one enum `<Name>Error`; the tip's was a unit struct.
 
 ## 6. Proof it brings
+
 | Proof | Source | Fate |
 |---|---|---|
 | `axes`, `counts`, `semijoins` (1 row each), `joins` (4 rows) | tip QL `plan_lowering/*/service_test.rs` | **carried**: they call the private passes, which stay in this crate |
@@ -622,6 +745,7 @@ The stubs' Tastemaker results are in tm-assets/proof/stubs-specs.tsv.
 | `RuleRole::Observed` gives the same marks as today's retain | none | **MISSING**: one case per pass with a producer |
 
 ## 7. Perf gains it carries
+
 From `contracts/perf-gains.tsv`, the rows whose crate column names `domain/plan`. Figures are the TSV's.
 
 | Row | Gain (measured) | What in the draft keeps it |
@@ -654,6 +778,7 @@ lowering, programs' load); row 35 (step identity here, `StepSummary` in operator
 and this crate's cut); the RUF100 room (ryoql's `Arc`, `RuleRole::Observed` here, programs' producer ordinals).
 
 ## 8. Benchmarks that cover it
+
 - No benchmark names a plan item. `git grep` of `plan_lowering|finish_plans|kind_check|ryo_executor::lower` over the
   benchmark crates, the lint images, Tastemaker's benchmarks, the SDK and the command line finds only the SDK's
   `PlanConstant` import (operators'). The draft cannot break a benchmark by name.
@@ -670,9 +795,11 @@ and this crate's cut); the RUF100 room (ryoql's `Arc`, `RuleRole::Observed` here
   harness's; the start-up split reads symbol names (`price-root-split.py`'s "lower" bucket, above).
 
 ## 9. Checks
+
 IMPORTS: table, symbols, relations, operators, ryoql, measure
 
 CROSSED: per request
+
 - symbols is imported because operators' `Compare::holds` takes `ryo_symbols::TextBytes`, the type the
   kind check hands it.
 - Directions: all four are below `plan` in the agreed order. Today's wrong-way edges and their fix: ryoql -> plan
@@ -692,6 +819,7 @@ CROSSED: per request
   (`idiomatic.arch/domain@0.1.0`, tm-entries.md) entries are new; the `layer-order` sets name `idiomatic-sh-ryo-plan`.
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
+
 1. **Where the file/cross-file cut is decided.** Example: the tip computes it per program at admission over the
    executor's own numbering, evaluating each step's schema (`partition.rs:191`, `batch.rs:173, 203`); main's planner
    decided it and stored it in the plan (`plans/types.rs:38, 60`, `planning/service.rs:76, 184`). Why: gains 7 and 1
@@ -717,8 +845,8 @@ CROSSED: per request
    operators come from the program, not the plan. Why: ryoql's decision 2 sends both methods here; but relations read
    and operators used are ryoql's facts (`CheckedQuery.reads`, `.operators`), and the unknown word's place is ryoql's
    `locate`. What we get: plan answers only what the plan knows (`judge -> StepCount`, `UnknownKind`); inbound/validate
-   composes ryoql's check, plan's judge and ryoql's locate. The kind vocabularies (`values::descriptions`) need a domain
-   home: proposed `relations` (a column's vocabulary is already the catalog's, `vocabulary_of`). **Recommend: `judge`
+   composes ryoql's check, plan's judge and ryoql's locate. The kind vocabularies (`values::descriptions`) need a
+   domain home: proposed `relations` (a column's vocabulary is already the catalog's, `vocabulary_of`). **Recommend: `judge`
    as drafted; `ValidateReport` to inbound/validate; `KindVocabularies`, `KindWord`, `LanguageName`, `RelationName`,
    `HostedRelation` to relations.**
    Accepted (owner: accept all picks for now): plan answers only steps, headings or the refusal; inbound/validate assembles the `query validate` report.
@@ -764,6 +892,7 @@ CROSSED: per request
    Accepted (owner: "sure whatever those look fine"): checklist A2 now reads, for a domain crate, "one trait per concept, named for its directory, its methods the ones its callers ask for"; `Lower` keeps its three methods (`lower`, `logical`, `judge`).
 
 ## 11. Not checked
+
 - Needs other sheets (adversarial-review.md, "Needs other sheets"). **operators:** `OperatorCall::inputs` and a
   renumbering of a call's input steps. Without them, the plan's hash-consing, reach, cut and kind check (today
   `finish_plans::service::{inputs, extend_inputs}` and `SharedSteps::append`'s match over every variant) need a sixth
@@ -830,6 +959,7 @@ the cut and the kit added.
 The locked spec is profiling-beads/7-plan.md (PATTERN.md section 9).
 
 Takes the kit: `LowerService::new`, `PassesService::new`, `PartitionService::new`; the passes and the cut are injected into `LowerService` through `LowerEnv::Passes`, `LowerEnv::Partition` (N52) (api.txt). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+
 - `plan.lower` (`Lower`)
 - `plan.lower.pack` (`LowerPack`)
 - `plan.expansion` (`Expansion`)
@@ -844,6 +974,7 @@ Takes the kit: `LowerService::new`, `PassesService::new`, `PartitionService::new
 - `plan.judge` (`Judge`)
 
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+
 - Step numbering (hash-consing one step): none: per-element
 - A column's use, asked per step and column: none: per-element
 - One word against the vocabularies: none: per-element

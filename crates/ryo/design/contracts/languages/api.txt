@@ -112,6 +112,22 @@ pub fn ryo_rust::fixtures::contracts::project<I: ryo_language::Instruments>(I) -
 #   `.fixed(..)` with `use ryo_language::Connection`; `fixed_names::checked(..)` is `CheckedNames::try_from(..)`; the author library's services are made by `Default`.
 
 
+# NOTES on the lines above:
+# - Each `linked` builds its connection with `link!(name, walk: .., project: .., instruments: instruments)` (no `parse:`
+#   argument), its walk's `WalkPorts` holding a clone of the kit; python's and rust's project contracts hold a clone too
+#   (python's manifest and context points, rust's spread point). `linked_with_settings` is the same with the parser setting
+#   the Ruff benchmark sets.
+# - `PythonTargetVersion` keeps build 139's derives (settings.rs:13); its `#[default]` is `Latest`.
+# - `fixtures::expected` answers the conformance kit's `Fixtures` (ryo_language::contract).
+# - The private python fixtures: `walk_words` reserves the language's checked fixed names in order in a fresh layer
+#   (`FrozenDictionary::default().layer()`), as today's `base_words`; `walked` takes the per-file `Dictionary` and writes
+#   `FileTree::writer(W::KIND_COUNT)`; `walked_structured` always takes the enclosing kind sets and writes
+#   `FileTree::structured_writer`; `walked_rows` asks `fill` with `Demand::Columns` of every catalog column into the kit's
+#   `Collect`; `configuration::select` answers the default settings when a fixture declares no target version.
+# - `Seen`'s variants are the tip's (2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:28) with named payloads;
+#   each `cases::Word` and `cases::Selection` lists main's variants (`cases.rs:7`, `:20`); `cases::Expect` is the case
+#   table's two answers, as the command line's `ryo_cli::cases::Expect` lists them.
+
 # NO LONGER PUBLIC
 pub fn ryo_css::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
 pub fn ryo_go::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit

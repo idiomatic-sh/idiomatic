@@ -89,6 +89,7 @@ or profiler client is named only beneath a port (`client-at-adapter`).
 ### 5t. Tastemaker (tm-entries.md section 10)
 
 **Files (nu-hex 0.4.0, tm-entries.md 10d; PATTERN.md section 2, nu-hex 0.4.0's port and adapter parts).**
+
 ```text
 crates/ryo/crates/outbound/idiomatic-sh-ryo-profile/src/
 ├── lib.rs                      # `pub mod outbound;` only, no re-export
@@ -150,8 +151,10 @@ None. It is never linked into a default build, so it costs the product nothing (
 
 ## 8. Benchmarks that cover it
 
-`benches/performance.rs` (divan): each adapter's enter and leave over N and 4N points through the public factories, so the
-cost of each real tool at a point (what a `ryo-profile` run adds) is measured where the crate is measured alone; the crate's
+`benches/performance.rs` (divan): each adapter's enter and leave over N and 4N points through the public factories, so
+the
+cost of each real tool at a point (what a `ryo-profile` run adds) is measured where the crate is measured alone; the
+crate's
 run profile comes from `benchmark-collector profile crate:ryo_profile` over that bench. The `*_metered` images also
 exercise the adapters. The cost is not a gate cell: it changes only the measuring images (profiling.md section 9).
 
@@ -159,6 +162,7 @@ Profiling: composes nothing and takes no kit; it is the kit's real tools. No poi
 the measuring).
 
 ## 9. Checks
+
 IMPORTS: measure (the one trait `Instruments` its ten adapters implement, and `Unmeasured`)
 CROSSED: per point (each adapter's `enter`/`leave`, in a measuring composition only)
 

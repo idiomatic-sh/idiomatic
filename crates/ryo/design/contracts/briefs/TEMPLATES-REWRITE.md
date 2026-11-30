@@ -132,3 +132,9 @@ sheet.md is now in vale's and markdownlint's scope (checks/prose.py, .markdownli
 no history tags or dates (commit ids stay; their dates go), every snippet and quoted signature annotated with a `///` line
 (what and why) above it, every file list in tree form with a comment per entry, lines wrapped at 120 outside tables and
 code. A `@rev:path:line` quote stays on its own line exactly as check-quotes.py reads it; the `///` line goes above it.
+
+## ANNOTATIONS ARE REAL (no boilerplate)
+A `///` line says what the item does and why it matters to this crate, in your own words for that item. Generated lines such
+as "main's trait `X`, quoted as the evidence this section reads" or "quoted as the code section 2 describes" are not
+annotations; vale's `Ryo.RealAnnotation` fails them. Example: `/// Answers which project roots a file belongs to; project
+needs it to group cross-file rows.`

@@ -31,9 +31,13 @@ not counted).
   and python's `linked_with_settings` and `settings::{PythonTargetVersion, PythonParserSettings, new, target_version}`.
 
   ```text
+  /// Quoted from main as the evidence this section cites; not a contract line.
   pub fn linked() -> ryo::languages::Language {  @f4ae3bd802:crates/ryo/languages/go/src/lib.rs:25
+  /// Quoted from main as the evidence this section cites; not a contract line.
   pub fn linked_with_settings(settings: settings::PythonParserSettings) -> ryo::languages::Language {  @f4ae3bd802:crates/ryo/languages/python/src/lib.rs:34
+  /// Quoted from main as the evidence this section cites; not a contract line.
   pub enum PythonTargetVersion {  @f4ae3bd802:crates/ryo/languages/python/src/settings.rs:14
+  /// Quoted from main as the evidence this section cites; not a contract line.
   pub struct PythonParserSettings {  @f4ae3bd802:crates/ryo/languages/python/src/settings.rs:85
   ```
 
@@ -93,10 +97,15 @@ not counted).
   `walk_with_settings`:
 
   ```text
+  /// Quoted from build 139 as the evidence this section cites; not a contract line.
   pub fn walk() -> impl ryo::languages::Walk {  @2a207464c:crates/ryo/languages/python/src/lib.rs:81
+  /// Quoted from build 139 as the evidence this section cites; not a contract line.
   pub fn walk_with_settings(settings: settings::PythonParserSettings) -> impl ryo::languages::Walk {  @2a207464c:crates/ryo/languages/python/src/lib.rs:95
+  /// Quoted from build 139 as the evidence this section cites; not a contract line.
   pub fn walk() -> impl ryo::languages::Walk {  @2a207464c:crates/ryo/languages/typescript/src/lib.rs:71
+  /// Quoted from build 139 as the evidence this section cites; not a contract line.
   pub fn walk() -> impl ryo::languages::Walk {  @2a207464c:crates/ryo/languages/rust/src/lib.rs:76
+  /// Quoted from build 139 as the evidence this section cites; not a contract line.
   pub fn linked() -> ryo::languages::Language {  @2a207464c:crates/ryo/languages/html/src/lib.rs:18
   ```
 
@@ -111,12 +120,14 @@ not counted).
   engine:
 
   ```text
+      /// Quoted from build 139 as the evidence this section cites; not a contract line.
       numbered: languages::NumberedWalk<crate::domain::file_view::types::GoWalk<crate::inbound::contracts::walk::contract::WalkPorts>>,  @2a207464c:crates/ryo/languages/go/src/inbound/contracts/parse/contract.rs:20
   ```
 
   and `link!` gets the walk a second time:
 
   ```text
+          /// Quoted from build 139 as the evidence this section cites; not a contract line.
           walk: Arc::new(GoWalk { ports: WalkPorts { syntax: Arc::new(tree_sitter_go()) } }),  @2a207464c:crates/ryo/languages/go/src/lib.rs:40
   ```
 
@@ -166,6 +177,7 @@ not counted).
 ## 4. What changed between them
 
 The brief's figures reproduce: lines with tests 208,437 (main) -> 248,107 (B133) -> 165,495 (tip); tests 778 -> 840 ->
+
 500. Split by kind (B133 -> tip): production 101,627 -> 76,531; unit and integration tests 110,277 -> 63,285; fixtures
 and `cases.rs` 23,774 -> 15,774; benchmarks 12,429 -> 9,905. **Production at the tip is 5% above main (72,622)**: the
 walk replaced the old reader at about the old reader's size; what went in the net is tests.
@@ -174,7 +186,7 @@ walk replaced the old reader at about the old reader's size; what went in the ne
 `file_view`, python's `*_facts` and `model`, go's `walked`, the `walked_*` modules of html, json, markdown, toml),
 `tests/routes.rs` and `tests/numbered.rs`. Two contracts side by side: what the owner allowed for a prototype only ("we
 must have a single contract, never two. it' fine now for prototyping but this is never something we'd check in",
-engine/STATE.md:1706, 22 Nov).
+engine/STATE.md:1706).
 
 **B133 -> tip (31 commits on `LG/`; -82,612 lines, -340 tests):**
 
@@ -213,12 +225,12 @@ order, keep the latest event of each (namespace, name),`
   allocation test, provider bench, 18 adapter scenarios and 2 of 4 adapter tests. bdb7371617 records rust's conformance
   as open (the walk's tree holds `Comment` and `Ident` as nodes where the fixtures say tokens); whether it passes now:
   not checked.
-- **go** 28,696 -> 19,016; 69 -> 27. Old reader of 20 relations: yes. Kept its provider bench (re-pointed). Lost
-  wrongly: allocation test; the walk's 2,344-line `domain/walked` has no unit test (its relations are held by
+- **go** 28,696 -> 19,016; 69 -> 27. Old reader of 20 relations: yes. Kept its provider bench (re-pointed).
+  Lost wrongly: allocation test; the walk's 2,344-line `domain/walked` has no unit test (its relations are held by
   conformance only).
 - **html** 9,201 -> 7,038; 26 -> 12. **css** 8,021 -> 5,095; 21 -> 12. **markdown** 9,266 -> 6,200; 25 -> 12. **json**
-  8,497 -> 5,377; 21 -> 11. **toml** 10,587 -> 5,324; 26 -> 7. Old reader (6 to 8 relations each): yes. Lost wrongly in
-  each: allocation test, provider bench; toml also 4 of 5 adapter tests.
+  8,497 -> 5,377; 21 -> 11. **toml** 10,587 -> 5,324; 26 -> 7. Old reader (6 to 8 relations each): yes. Lost wrongly
+  in each: allocation test, provider bench; toml also 4 of 5 adapter tests.
 
 ## 5. The drafted public interface
 
@@ -258,7 +270,9 @@ for a non-explicit path and never its `capabilities`, and the conformance kit wa
 answers are the ones kept:
 
 ```text
+    /// Quoted from build 139 as the evidence this section cites; not a contract line.
     fn recognizes(&self, path: languages::SourcePath<'_>, _explicit: bool) -> languages::Recognition {  @2a207464c:crates/ryo/languages/css/src/inbound/contracts/walk/contract.rs:66
+    /// Quoted from build 139 as the evidence this section cites; not a contract line.
     fn recognizes_explicit(&self, _: &ParseRequest<'_>) -> Recognition {  @2a207464c:crates/ryo/languages/css/src/inbound/contracts/parse/contract.rs:35
     let request = WalkRequest { path: SourcePath(path), file: FileId(0), source: ByteSlice(&bytes), explicit: true };  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/walked.rs:91
 ```
@@ -282,7 +296,9 @@ fate: carried).
   the same landing:
 
   ```text
+                  /// Quoted from build 139 as the evidence this section cites; not a contract line.
                   rows: &mut dyn Rows<<languages::$relation as CatalogRelation>::Row>,  @2a207464c:crates/ryo/languages/go/src/inbound/contracts/walk/fillers.rs:24
+      /// Quoted from build 139 as the evidence this section cites; not a contract line.
       rows: &mut dyn Rows<Row>,  @2a207464c:crates/ryo/languages/python/src/domain/binding_facts/service.rs:68
   ```
 
@@ -305,7 +321,9 @@ fate: carried).
   of `Sync`; the tip's `NodeTable` has no `Rc` or `Cell` and is both (Needs other sheets):
 
   ```text
+      /// Quoted from build 139 as the evidence this section cites; not a contract line.
       type File<'f>: Send  @2a207464c:crates/ryo/crates/language/src/domain/fillers/types.rs:159
+      /// Quoted from build 139 as the evidence this section cites; not a contract line.
       pub(crate) table: &'f NodeTable,  @2a207464c:crates/ryo/languages/python/src/domain/node/types.rs:51
   ```
 
@@ -316,6 +334,7 @@ fate: carried).
   `from_utf8` per name would be a per-cell cost today's code does not pay:
 
   ```text
+          /// Quoted from build 139 as the evidence this section cites; not a contract line.
           Some(languages::facts::text(self.words, languages::CellWord(u64::from(symbol.0))))  @2a207464c:crates/ryo/languages/typescript/src/domain/syntax/reading.rs:107
           && facts::text(words, CellWord(u64::from(found.0))) == text  @2a207464c:crates/ryo/languages/python/src/domain/model/names/service.rs:183
   ```
@@ -329,12 +348,14 @@ only by `FrozenDictionary::layer`: `walk_words` answers `WalkWords { words: Dict
 checked fixed names in a fresh layer as `base_words` does today; `walked` and `walked_structured` take the per-file
 `&mut Dictionary`; `walked_rows` asks with `Demand::Columns` of every catalog column (there is no `Whole`) into the
 kit's `contract::Collect` (`Collect::fill(relation)`, its `CountingStore` writer lent as `&mut dyn TableFill`), read
-back through `Collect::read` (`TableRead::cell`) and decoded into `Seen` (no-cell-copies has no fixture exemption;
+back through `Collect::read` (`TableRead::cell`) and decoded into `Seen` (no-cell-copies excuses no fixture;
 owner: "No, no exception"). They need three re-exports and the tree's `ordinal_of`, `own_end`, `kinds_present` (Needs
 other sheets):
 
 ```text
+/// Quoted from build 139 as the evidence this section cites; not a contract line.
 pub fn walk_words<W: Walk>(_walk: &W) -> Result<languages::FileWords, languages::FixedNamesError> {  @2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:354
+            /// Quoted from build 139 as the evidence this section cites; not a contract line.
             explicit: false,  @2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:414
 ```
 
@@ -349,6 +370,7 @@ its callback answering `Result<ConfiguredFixture, FixtureRefusal>`). (2) `walked
 `FileTree::structured_writer`, and `walked` writes `FileTree::writer`:
 
 ```text
+/// Quoted from build 139 as the evidence this section cites; not a contract line.
 pub fn select(text: &str) -> Result<Option<ConfiguredFixture>, String> {  @2a207464c:crates/ryo/languages/python/src/fixtures/configuration.rs:60
     walked_structured(walk, path, bytes, needs, table, scratch, None, visit)  @2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:385
 ```
@@ -385,12 +407,12 @@ crate, `provider-imports`, `idiomatic-rust`; the new lines are in tm-entries.md)
   (tm-entries.md).
 - **The contracts by their full paths**: `ryo_language::inbound::use_cases::walk::interface::WalkUseCase` and
   `...::project::interface::ProjectUseCase` (the language crate's root no longer re-exports them).
-- **No bare primitive in a fixture** (owner: no exemption): `select(FixtureText) -> Result<ConfiguredFixture,
+- **No bare primitive in a fixture** (owner: no exception): `select(FixtureText) -> Result<ConfiguredFixture,
   FixtureRefusal>`; `grown_source -> GrownSource`; `declared_keys -> Vec<DeclaredKey>`; `walk_words -> Result<WalkWords,
   _>`; `walked`/`walked_structured` take `SourcePath` and `ByteSlice`; `walked_own_count -> Count`; `walked_rows ->
   WalkedRows`; rust's `cases::Matched { Matches, Misses }`.
-- **Identifier tests** (language V71): python, rust and typescript implement `ryo_language::IdentifierTest` on a unit
-  type in their walk adapter, over the same library calls as today; the other six declare no source words.
+- **Identifier tests** (language V71): python, rust and typescript implement `ryo_language::IdentifierTest` on a
+  unit type in their walk adapter, over the same library calls as today; the other six declare no source words.
 
 **Files, per language crate (`crates/languages/<lang>`; the new `language`/`contract` spec versions place them):**
 
@@ -451,12 +473,12 @@ changes):
 - `name("x")` -> `name(ExpectedName("x"))`; `unknown("r")` -> `unknown(ExpectedReason("r"))`; `want_name`/`want_unknown`
   likewise.
 - `file("p")` -> `file(ExpectedPath("p"))`; `want_file` likewise.
-- `span((a, b), (c, d))` -> `span(ExpectedSpan { from: ExpectedPoint { line: Line(a), column: LineColumn(b) }, to:
-  ExpectedPoint { line: Line(c), column: LineColumn(d) } })`; `want_span` likewise.
+- `span((a, b), (c, d))` -> `span(ExpectedSpan { from: ExpectedPoint { line: Line(a), column: LineColumn(b)
+  }, to: ExpectedPoint { line: Line(c), column: LineColumn(d) } })`; `want_span` likewise.
 - `number(n)` -> `number(Integer(n))`; `want_number(n)` -> `want_number(Integer(n))`; `want_flag(b)` ->
   `want_flag(ExpectedFlag(b))`.
-- `Fixtures { shape: Some(s), .. }` -> `shape: FixtureShape::Walked(s)`, `None` -> `FixtureShape::Unwalked`; `oracle:
-  Some(o)` -> `FixtureOracle::Checked(o)`, `None` -> `FixtureOracle::Unchecked`.
+- `Fixtures { shape: Some(s), .. }` -> `shape: FixtureShape::Walked(s)`, `None` -> `FixtureShape::Unwalked`;
+  `oracle: Some(o)` -> `FixtureOracle::Checked(o)`, `None` -> `FixtureOracle::Unchecked`.
 - `Shape::{Walk, Standard, Reference}` -> `ExpectedShape::{..}`; a `LibraryWalk` or `Oracle` function takes
   `WalkSource<'_>` (was `&str`) and an oracle answers `Vec<OracleFinding>` (was `Vec<String>`).
 - `Cell` -> `ExpectedCell` (its `Name`/`Unknown`/`File` hold `CellText`, `Node` a `Position`, `Flag` an `ExpectedFlag`);
@@ -585,7 +607,7 @@ under this draft: making the per-node `&mut dyn Output` of the go, rust and type
 | lint images `vec`, `vec_ts`, `vec_rust` | `provider::linked()` | unchanged |
 | Tastemaker benchmark project and `tm` | `ryo_<language>::linked()` | unchanged |
 | go provider bench | `linked.parse_engine()` then the numbered visit | `linked.walk().open()` (`WalkEngine::open`); the visit also takes a `FileTree`, and its request the per-file `Dictionary` the bench makes from `FrozenDictionary` (a re-export of the language listing) |
-| python `fillers` and `manifest_reading` (not built at the tip) | `ryo_python::walk()`, `NodeTable`, `FilledColumns`, `Wanted` | built again under a `[[bench]]`, through `fixtures::walk()`; `NodeTable` -> the tree (`ryo_tree::FileTree`), `FilledColumns` -> the kit (`ryo_language::contract::Collect::fill(relation)`, its `CountingStore` writer lent as `&mut dyn TableFill`), the rows read back through `Collect::read` (`TableRead::cell`, `column`), `Wanted` -> `Demand` (outbound/language 8); no-cell-copies has no fixture or test exemption (owner: "No, no exception"); a language depends on `ryo_language` alone |
+| python `fillers` and `manifest_reading` (not built at the tip) | `ryo_python::walk()`, `NodeTable`, `FilledColumns`, `Wanted` | built again under a `[[bench]]`, through `fixtures::walk()`; `NodeTable` -> the tree (`ryo_tree::FileTree`), `FilledColumns` -> the kit (`ryo_language::contract::Collect::fill(relation)`, its `CountingStore` writer lent as `&mut dyn TableFill`), the rows read back through `Collect::read` (`TableRead::cell`, `column`), `Wanted` -> `Demand` (outbound/language 8); no-cell-copies excuses no fixture or test (owner: "No, no exception"); a language depends on `ryo_language` alone |
 | the provider bench of the other eight (deleted) | (main: `linked().parse_engine()`) | restored as go's is, one per language through `linked().walk()` (decision 3) |
 
 The rule packs and case suites of the three linter benchmarks live in the language folders and move with them unchanged.
@@ -771,5 +793,5 @@ Landing-gate lines (per-step points):
 - rust `language.walk.syntax`, `language.walk.tree` (per file): +0.2% instructions or less against build 139 on fastapi
   and dagster, with InstrumentsOff (no rust there: also on ripgrep, `vec_rust`).
 - go, html, css, markdown, json, toml `language.walk.syntax`, go `language.walk.tree` (per file): +0.2% instructions or
-  less against build 139 on fastapi and dagster, with InstrumentsOff (their own files run only in their provider
-  benches: the bench at N and 4N no worse than build 139's).
+  less against build 139 on fastapi and dagster, with InstrumentsOff (their own files run only in their
+  provider benches: the bench at N and 4N no worse than build 139's).

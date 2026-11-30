@@ -1,4 +1,5 @@
 # benchmarks
+
 Every benchmark and measuring tool we wrote, on main and on the perf tip, with what it measures, the bar it serves,
 the internal names it reaches, its home in the agreed tree and how it keeps measuring the same thing through the
 rebuild. No line names a `ryo_table` type. There is no `api.txt`; part 5 lists what the benchmarks may name.
@@ -16,11 +17,21 @@ Revisions: MAIN `f4ae3bd802`, TIP `2a207464c`. Product code is quoted `text  @re
 repository (`/workspaces/ryo-poc-evidence/next`) are cited as `path:line` with no `@`, because the quote checker reads
 only the product repository.
 
-`Instruments` has no clock read (`enter`, `leave`, `outcome` only), so this crate reads no thread CPU: build 139's clock keys it fed (`ScanClocks`, `child_cpu`/`worker_cpu`, `workers_cpu`, the `CHECK_SESSION` clock keys) are `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`' readings at this crate's points, printed by that adapter as one `CHECK_SESSION clocks` line under build 139's names; the fields that carried them are removed from the listings (owner: "simplify it").
+`Instruments` has no clock read (`enter`, `leave`, `outcome` only), so this crate reads no thread CPU: build 139's clock
+keys it fed (`ScanClocks`, `child_cpu`/`worker_cpu`, `workers_cpu`, the `CHECK_SESSION` clock keys) are
+`ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`' readings at this
+crate's points, printed by that adapter as one `CHECK_SESSION clocks` line under build 139's names; the fields that
+carried them are removed from the listings (owner: "simplify it").
 
-F13: the collector's `heap-profile` cargo feature goes: `benchmark-collector` (shipping allocator) and a second binary `benchmark-collector-heap` (`src/bin/benchmark-collector-heap.rs`, system allocator); the cargo adapter builds the second by `--bin`, never `--features benchmark/heap-profile`. F16: the harness drops `fixtures = ["ryo/fixtures"]` and the SDK dev-dependency's `features = ["fixtures"]` (the SDK has no such feature); it keeps its own `fixtures = []` for its self dev-dependency. F1: the lint images pass `report::check_session_line()` and write it where build 139 called `print_measurement`. No `metered` feature: each image is its own `[[bin]]` passing its adapter.
+F13: the collector's `heap-profile` cargo feature goes: `benchmark-collector` (shipping allocator) and a second binary
+`benchmark-collector-heap` (`src/bin/benchmark-collector-heap.rs`, system allocator); the cargo adapter builds the
+second by `--bin`, never `--features benchmark/heap-profile`. F16: the harness drops `fixtures = ["ryo/fixtures"]` and
+the SDK dev-dependency's `features = ["fixtures"]` (the SDK has no such feature); it keeps its own `fixtures = []` for
+its self dev-dependency. F1: the lint images pass `report::check_session_line()` and write it where build 139 called
+`print_measurement`. No `metered` feature: each image is its own `[[bin]]` passing its adapter.
 
 ## 1. Owns
+
 The measurement of Ryo: the linter benchmarks (Python Ruff, TypeScript Oxlint, Rust Clippy) with their rule packs and
 case suites, the shared harness that runs them (`benchmark`, `benchmark-collector`, `benchmark_contracts`,
 `profile_tools`), the whole-run images, the per-crate micro-benches, the Asymptote ratchets that hold their numbers, and
@@ -31,18 +42,21 @@ lets the rebuild move every engine file without breaking a single measurement. O
 directions: a language's provider benches name their own crate and `ryo_language`, the contract that crate implements
 (today they reach it through `ryo::languages::*`, which the draft moves to `ryo_language`).
 
-Owner, on describe: "crate? delete both.", then "tm explain and tm list can disappear
-later when we move tm onto the latest ryo release". Tastemaker stays on its pinned Ryo release; when Tastemaker moves to
-the new Ryo release, its adapter's relations/relation/operators/operator/grammar calls
-(`crates/tastemaker/crates/core/src/outbound/analysis/adapters/ryo/adapter.rs` at 2a207464c) and `tm explain` / `tm list`
-are removed then. No work order of this rebuild edits the Tastemaker product; bead .1 pins its Ryo dependencies to git rev
-2a207464c (build 139), so the product and its check bench build on build 139's Ryo until that move, a later step after the
-gate. The `tm` image of the gate is this work order's replay image: `crates/tastemaker/benchmarks/project/live` rebuilt to
-link only the new SDK and the nine languages, replaying Tastemaker's captured calls as SDK `lint` calls (decision 1); it links
-no Tastemaker product code, so the image's own `tm check` is not run in this build (gate-outcome.md, the Tastemaker row). (owner: "huh? tm needs to be on old ryo no?"). The command line's
-`benches/performance/{operator,relation}` (list and describe) go with the commands (edges/cli moves.tsv).
+Owner, on describe: "crate? delete both.", then "tm explain and tm list can disappear later when we move tm onto the
+latest ryo release". Tastemaker stays on its pinned Ryo release; when Tastemaker moves to the new Ryo release, its
+adapter's relations/relation/operators/operator/grammar calls
+(`crates/tastemaker/crates/core/src/outbound/analysis/adapters/ryo/adapter.rs` at 2a207464c) and `tm explain` / `tm
+list` are removed then. No work order of this rebuild edits the Tastemaker product; bead .1 pins its Ryo dependencies to
+git rev 2a207464c (build 139), so the product and its check bench build on build 139's Ryo until that move, a later step
+after the gate. The `tm` image of the gate is this work order's replay image:
+`crates/tastemaker/benchmarks/project/live` rebuilt to link only the new SDK and the nine languages, replaying
+Tastemaker's captured calls as SDK `lint` calls (decision 1); it links no Tastemaker product code, so the image's own
+`tm check` is not run in this build (gate-outcome.md, the Tastemaker row). (owner: "huh? tm needs to be on old ryo
+no?"). The command line's `benches/performance/{operator,relation}` (list and describe) go with the commands (edges/cli
+moves.tsv).
 
 ## 2. On main (f4ae3bd802)
+
 What exists, by group. Lines are Rust lines with tests (`git grep -c ''` over `.rs`); tests are `#[test]` lines;
 scenarios are `Scenario:` lines.
 
@@ -64,26 +78,34 @@ branch).
 
 The internal names main's benchmarks reach (everything else they name is the SDK, `ryo_<lang>::linked*`, or the
 harness itself): three constants of `values`, in the harness only.
-```
+
+```text
 ryo_values = { package = "idiomatic-sh-ryo-values", path = "../values", version = "0.2.0" }  @f4ae3bd802:crates/ryo/crates/benchmark/Cargo.toml:19
 ryo_values::domain::table_words::constants::EXECUTION_TARGET;  @f4ae3bd802:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/writer.rs:23
 ryo_values::domain::table_words::constants::RESOURCE_ROUTES_TARGET;  @f4ae3bd802:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/writer.rs:38
 ryo_values::domain::runs::constants::SYNTAX_REJECTED  @f4ae3bd802:crates/ryo/crates/benchmark/src/domain/corpus_discrepancy/service.rs:285
 ```
+
 On main those targets had emitters, so the subscriptions measured something:
-```
+
+```text
 ryo_values::domain::table_words::constants::EXECUTION_TARGET;  @f4ae3bd802:crates/ryo/crates/core/src/application/file_analysis/constants.rs:37
 pub(crate) const NODE_COUNTERS_TARGET: &str = "ryo::node_counters";  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/file_pass/constants.rs:10
 ```
+
 The linter benches reach the harness by its use cases, for example
-```
+
+```text
 use ryo_benchmark::inbound::use_cases::run_ryo::{  @f4ae3bd802:crates/ryo/languages/python/benchmarks/linters/ruff/composition/commands.rs:20
 ```
+
 and the collector was run through Cargo:
-```
+
+```text
 name = "ryo-benchmark-collector"  @f4ae3bd802:crates/ryo/crates/benchmark/Cargo.toml:72
 run = ["cargo", "test", "--locked", "--package", "idiomatic-sh-ryo-core", "--all-features", "--test", "allocation", "--", "--bmf"]  @f4ae3bd802:crates/ryo/asymptote.toml:237
 ```
+
 Tastemaker entries on main: `crate-benchmark`, `nu-hex-benchmark`, `idiomatic.ryo/benchmark-collector`,
 `crate-benchmark-contracts`, `nu-hex-benchmark-contracts`, `benchmark-doc-page`, the `crate-layers` order (`cli` >
 `benchmark` > `benchmark_contracts` > languages > `sdk`), the allowlist that limits the harness to the SDK, its
@@ -105,44 +127,57 @@ contracts and `values` (`crates/ryo/tastemaker.toml:21` at main), and `idiomatic
 | retention matrix | `crates/ryo/benchmarks/retention/edit_matrix.py` | Python | a retaining run against ordinary evaluation on corpus copies, after edits | warm and one-edit | **no**: reads a store file nobody writes (cache sheet) |
 | provider benches | `crates/ryo/languages/go/benchmarks/provider/bench.rs` registered; python `provider/performance/{fillers,manifest_reading}/bench.rs` present but **not registered** | 1 registered | go reading growth; python fill cost per element (unrun) | the fill share; no bar cell | go yes; python **no** |
 | crate micro-benches | `core/benches/performance/{corpus,scheduler}`; `benchmark/benches/performance/{engine,evidence,execution,linter}`; empty mains in `query_language`, `sdk`; `cli/benches/performance` (`commands`); `distribution/benches` | 2 + 14 divan; `commands` prints BMF | corpus and scheduler ports; the harness ports; each CLI command's CPU | `performance` ratchet (CLI) | core bench does **not build** (`sequential` gone at the TIP; the scheduler draft lists it again, so the bench builds there) |
-| Asymptote ratchets | `crates/ryo/asymptote.toml`; 61 lock files | perf entries keyed by tool and benchmark name; 1,121 lines with `path = ` in 31 files (2,115 in 32 on main) | each measure's best | holds the in-repo numbers | three operations point at tests that no longer exist (row G10) |
+| Asymptote ratchets | `crates/ryo/asymptote.toml`; 61 lock files | perf entries keyed by tool and benchmark name; 1,121 lines with `path =` in 31 files (2,115 in 32 on main) | each measure's best | holds the in-repo numbers | three operations point at tests that no longer exist (row G10) |
 | evidence gate tools | `build/ports/short-check.sh`, `build/ports/landing/landing-gate.sh`, `build/tm-int/scripts/window-nine.sh` (with `quiet-nine.py`, `startup-nine.py`, `window-warm.py`, `keeper-live.py`), `build/one-engine/scripts/{price.py, three-scores.py, price-line-run.py, price-line-report.py, price-root-split.py}`, `build/tm-int/scripts/{switch-reference.sh, full.py, tip-pack.sh}`, `build/ports/stage2/gates.tsv` | scripts | findings equal on twelve workloads; three scores; identity receipts; the whole bar table; instruction counts by bucket | **every bar cell** (the bar table of PLAN.md section 2 is measured only here) | yes, with the defects of section 4 |
-| references | pinned bar binaries `/workspaces/ryo-reference-images/5e10c3cbd/{tm,vec,vec_ts,vec_rust}` (SHA256SUMS checked, `build/tm-int/scripts/window-nine.sh:18`); frozen pack `build/redo-binding/packs/c63` (digest checked, `build/tm-int/scripts/linter.py:5`); oracles `build/redo-int/runs/g59latest63-*`, `build/redo-ts/runs/project-final-*`, `build/tm-int/runs/python-cases-reference-build121.findings.jsonl`, `build/redo-honest/runs/cases/cases.json`; receipts reference `9a0c99610`; the build-139 images `/workspaces/idiomatic-target/ryo-redo-ts/landing-139/` and their copy `/workspaces/ryo-reference-images/2a207464c/` (same SHA256SUMS); the four Python corpora at `build/corpora/<c>/root/` (restored 28 Nov by `build/corpora/scripts/restore-corpora.sh`, **unpatched**: the harness applies `patches/<c>.patch` for the edited trial only, never for a reference run; `g59latest63-<c>.root` points there) | files | the fixed points every gate compares against | all | present (checked 28 Nov). Build 139's `vec` (2a207464c references) on the restored fastapi, django, pandas, request built as `price.py` builds it: byte-equal to `g59latest63-<c>.findings.jsonl`, 0 missing, 0 extra each; dagster, TypeScript, Rust not re-run |
+| references | pinned bar binaries `/workspaces/ryo-reference-images/5e10c3cbd/{tm,vec,vec_ts,vec_rust}` (SHA256SUMS checked, `build/tm-int/scripts/window-nine.sh:18`); frozen pack `build/redo-binding/packs/c63` (digest checked, `build/tm-int/scripts/linter.py:5`); oracles `build/redo-int/runs/g59latest63-*`, `build/redo-ts/runs/project-final-*`, `build/tm-int/runs/python-cases-reference-build121.findings.jsonl`, `build/redo-honest/runs/cases/cases.json`; receipts reference `9a0c99610`; the build-139 images `/workspaces/idiomatic-target/ryo-redo-ts/landing-139/` and their copy `/workspaces/ryo-reference-images/2a207464c/` (same SHA256SUMS); the four Python corpora at `build/corpora/<c>/root/` (restored by `build/corpora/scripts/restore-corpora.sh`, **unpatched**: the harness applies `patches/<c>.patch` for the edited trial only, never for a reference run; `g59latest63-<c>.root` points there) | files | the fixed points every gate compares against | all | present (checked). Build 139's `vec` (2a207464c references) on the restored fastapi, django, pandas, request built as `price.py` builds it: byte-equal to `g59latest63-<c>.findings.jsonl`, 0 missing, 0 extra each; dagster, TypeScript, Rust not re-run |
 
 **The internal names the TIP's benchmarks reach**, beyond the SDK, the languages' `linked()` and the harness: eight,
 in three places.
 
 (1) Every linter bench reads JSON through the proof of concept, for what is `serde_json::from_slice`:
-```
+
+```text
 use ryo_executor::request_input as json_input;  @2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/bench.rs:6
 use ryo_executor::request_input as json_input;  @2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/tests.rs:8
 use ryo_executor::request_input as json_input;  @2a207464c:crates/ryo/languages/rust/benchmarks/linters/clippy/bench.rs:6
 use ryo_executor::request_input as json_input;  @2a207464c:crates/ryo/languages/typescript/benchmarks/linters/oxlint/bench.rs:6
 ryo_executor = { package = "idiomatic-sh-ryo-executor", path = "../../../../../crates/executor" }  @2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/Cargo.toml:16
+/// Evidence: the fn `decode` as written on build 139 (crates/ryo/crates/executor/src/request_input.rs:190), quoted for what this section states.
 pub fn decode<T: serde::de::DeserializeOwned>(input: &[u8]) -> Result<T, serde_json::Error> {  @2a207464c:crates/ryo/crates/executor/src/request_input.rs:190
 ```
+
 (2) The `tm` image replays captures through the proof of concept's own driver, bypassing the SDK, and decodes with it:
-```
+
+```text
 ryo_executor = { package = "idiomatic-sh-ryo-executor", path = "../../../../ryo/crates/executor" }  @2a207464c:crates/tastemaker/benchmarks/project/live/Cargo.toml:21
 use ryo_executor::check_session::linked::Linked;  @2a207464c:crates/tastemaker/benchmarks/project/live/capture.rs:3
 use ryo_executor::check_session::replay;  @2a207464c:crates/tastemaker/benchmarks/project/live/capture.rs:4
 replay::batch_mode_with_workers(&readers(linked), manifest, output, None, workers, completed);  @2a207464c:crates/tastemaker/benchmarks/project/live/capture.rs:23
 let req = ryo_executor::request_input::decode(&bytes).map_err(|e| e.to_string())?;  @2a207464c:crates/tastemaker/benchmarks/project/live/capture.rs:38
+/// Evidence: the fn `batch_mode` as written on build 139 (crates/ryo/crates/executor/src/check_session/replay.rs:141), quoted for what this section states.
 pub fn batch_mode<L:session::source::Source>(readers:&[L],manifest:&str,output:&str,root:Option<&Path>){  @2a207464c:crates/ryo/crates/executor/src/check_session/replay.rs:141
+/// Evidence: the fn `one_source` as written on build 139 (crates/ryo/crates/executor/src/check_session/replay.rs:302), quoted for what this section states.
 pub fn one_source<L: session::source::Source>(  @2a207464c:crates/ryo/crates/executor/src/check_session/replay.rs:302
 ```
+
 It builds the executor's `Linked` from SDK methods that exist only for tests and benches:
-```
+
+```text
+/// Evidence: the fn `parse_engine` as written on build 139 (crates/ryo/crates/sdk/src/domain/language/types.rs:142), quoted for what this section states.
 pub fn parse_engine(&self) -> Arc<dyn ParseEngine> {  @2a207464c:crates/ryo/crates/sdk/src/domain/language/types.rs:142
+/// Evidence: the fn `walk_engine` as written on build 139 (crates/ryo/crates/sdk/src/domain/language/types.rs:162), quoted for what this section states.
 pub fn walk_engine(&self) -> Arc<dyn WalkEngine> {  @2a207464c:crates/ryo/crates/sdk/src/domain/language/types.rs:162
+/// Evidence: the fn `project` as written on build 139 (crates/ryo/crates/sdk/src/domain/language/types.rs:169), quoted for what this section states.
 pub fn project(&self) -> Arc<dyn ProjectEngine> {  @2a207464c:crates/ryo/crates/sdk/src/domain/language/types.rs:169
 ```
+
 This `--tm-batch` path is what the gate's identity step (`build/tm-int/scripts/full.py:14`, `switch-reference.py`) and
-the start-up of the check (`build/tm-int/scripts/startup-nine.py:54`) run. The CPU, peak, ten-worker, warm and
-one-edit cells of the check run the product's `tm check --format sarif` instead (`build/tm-int/scripts/keeper-live.py:46`).
+the start-up of the check (`build/tm-int/scripts/startup-nine.py:54`) run. The CPU, peak, ten-worker, warm and one-edit
+cells of the check run the product's `tm check --format sarif` instead (`build/tm-int/scripts/keeper-live.py:46`).
 
 (3) The harness still takes `values` for three strings, two of which no code emits at the TIP:
-```
+
+```text
 ryo_values = { package = "idiomatic-sh-ryo-values", path = "../values", version = "0.2.0" }  @2a207464c:crates/ryo/crates/benchmark/Cargo.toml:20
 ryo_values::domain::table_words::constants::EXECUTION_TARGET;  @2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/writer.rs:23
 ryo_values::domain::table_words::constants::RESOURCE_ROUTES_TARGET;  @2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/writer.rs:39
@@ -150,27 +185,34 @@ ryo_values::domain::runs::constants::SYNTAX_REJECTED  @2a207464c:crates/ryo/crat
 pub const EXECUTION_TARGET: &str = "ryo::diagnostic::execution";  @2a207464c:crates/ryo/crates/values/src/domain/table_words/constants.rs:4
 pub const SYNTAX_REJECTED: &str = "syntax-rejected";  @2a207464c:crates/ryo/crates/values/src/domain/runs/constants.rs:4
 ```
+
 `git grep` for `ryo::diagnostic` and for `target: EXECUTION_TARGET`/`RESOURCE_ROUTES_TARGET` at the TIP finds only the
 harness and `values`: the harness listens for the execution and resource-route events, and for its own ten
 `ryo::diagnostic::*` targets, for example
-```
+
+```text
 pub(super) const RYO_DIAGNOSTIC_RULE_FILE: &str = "ryo::diagnostic::rule_file";  @2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/constants.rs:41
 ```
+
 and nothing sends them. The node counters are the one engine event that still arrives, now from the SDK:
-```
+
+```text
 tracing::event!(name: "run", target: "ryo::node_counters", tracing::Level::INFO, runs = runs, nodes = nodes);  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:405
 const NODE_COUNTERS_TARGET: &str = "ryo::node_counters";  @2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/writer.rs:24
 if row.target != "ryo::node_counters" {  @2a207464c:crates/ryo/crates/benchmark/src/application/profile_evidence.rs:325
 ```
 
 **What everything else reaches, the process-level contracts** (these are what must not change):
-```
+
+```text
 ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../../sdk", features = ["bench-hooks"] }  @2a207464c:crates/ryo/crates/executor/benches/lint_image/Cargo.toml:28
+/// Evidence: the fn `run` as written on build 139 (crates/ryo/crates/executor/benches/lint_image/main.rs:39), quoted for what this section states.
 pub fn run(  @2a207464c:crates/ryo/crates/executor/benches/lint_image/main.rs:39
 sdk::Cache::At(request.root.join(".ryo_cache"))  @2a207464c:crates/ryo/crates/executor/benches/lint_image/main.rs:122
 let engine = sdk::Linter::new(  @2a207464c:crates/ryo/crates/executor/benches/lint_image/main.rs:144
 eprintln!("HARNESS_STARTUP process_cpu={:.6} request={parsed:.6} provider={provider:.6}", clock());  @2a207464c:crates/ryo/crates/executor/benches/lint_image/main.rs:152
 sdk::print_measurement();  @2a207464c:crates/ryo/crates/executor/benches/lint_image/main.rs:157
+/// Evidence: the fn `print_measurement` as written on build 139 (crates/ryo/crates/sdk/src/resources/linter/lint/session.rs:42), quoted for what this section states.
 pub fn print_measurement() {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session.rs:42
 ryo_sdk::linter::print_measurement();  @2a207464c:crates/tastemaker/benchmarks/project/live/tm_main.rs:72
 .find_map(|line| line.strip_prefix("CHECK_SESSION live "))  @2a207464c:crates/ryo/crates/benchmark/src/application/profile_evidence.rs:253
@@ -178,29 +220,35 @@ if raw.startswith(b"CHECK_SESSION "):  @2a207464c:crates/tastemaker/benchmarks/c
 let built = linter::Linter::new(  @2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/adapter.rs:63
 let report = engine.lint(vec![LintRequest {  @2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/adapter.rs:206
 ```
+
 `print_measurement` writes the stderr lines `UNANSWERED`, `ADMISSION_EPOCH`, `TM_ROUND_COUNTS` and `CHECK_SESSION live
 calls=... prep=... read_parse=... first=... second=... project=... assembly=...`
 (`crates/ryo/crates/sdk/src/resources/linter/lint/session/measure.rs:47-75` at TIP); the evidence scripts and the
 Tastemaker check parse them by name.
 
 The harness is shared by three products through the installed collector:
-```
+
+```text
 name = "benchmark-collector"  @2a207464c:crates/ryo/crates/benchmark/Cargo.toml:73
 run = ["benchmark-collector", "profile", "distribution/benches/profile"]  @2a207464c:crates/asymptote/asymptote.toml:195
 run = ["benchmark-collector", "profile", "benchmarks"]  @2a207464c:crates/tastemaker/asymptote.toml:210
 run = ["taskset", "-c", "0-3", "env", "RAYON_NUM_THREADS=4", "benchmark-collector", "bench", "languages/{lang}/benchmarks/linters/{linter}"]  @2a207464c:crates/ryo/asymptote.toml:284
 run = ["benchmark-collector", "profile", "languages/{lang}/benchmarks/linters/{linter}"]  @2a207464c:crates/ryo/asymptote.toml:228
 ```
+
 The images are built from source at a revision by one script, which knows the image package's path:
-```
+
+```text
 vec=$src/crates/ryo/crates/executor/benches/lint_image  @2a207464c:crates/tastemaker/benchmarks/project/live/images.sh:25
 const IMAGES: [&str; 4] = ["tm", "vec", "vec_ts", "vec_rust"];  @2a207464c:crates/ryo/crates/executor/tests/image_sources.rs:5
 ```
+
 Tastemaker entries at TIP: as on main with the new names (`crates/ryo/tastemaker.toml:110-112, 190-191`), the
 allowlist still granting `idiomatic-sh-ryo-values` (`crates/ryo/tastemaker.toml:19`), `crate-layers` with `executor`
 between `sdk` and `core` (`:35`), and `provider-imports` allowing `benchmark::*` (`:185`).
 
 ## 4. What changed between them
+
 Added on the TIP: the four images and `images.sh`; the Tastemaker benchmark project and check bench; the retention
 matrix; `profile_tools` and the collector's `profile` command (5e2517b3fb "Profile registered benchmarks with the shared
 collector"); the collector renamed and installed (dace9d9ada "Rename the shared benchmark collector and contracts",
@@ -213,24 +261,34 @@ the executor's request_input; the executor is their dev-dependency"); Clippy and
 (`git diff` of their `Cargo.toml`); the per-linter `composition/profile.rs` went (the collector profiles instead).
 
 Removed, and what was lost that should not have been:
+
 - **Two designed contracts of the harness**, in 5e2517b3fb:
-  ```
+
+  ```text
+  /// Evidence: the trait `ProfileUseCase` as written on main (crates/ryo/crates/benchmark/src/inbound/use_cases/profile/interface.rs:5), quoted for what this section states.
   pub trait ProfileUseCase {  @f4ae3bd802:crates/ryo/crates/benchmark/src/inbound/use_cases/profile/interface.rs:5
+  /// Evidence: the trait `ProfileToolsPort` as written on main (crates/ryo/crates/benchmark/src/outbound/profile_tools/interface.rs:9), quoted for what this section states.
   pub trait ProfileToolsPort {  @f4ae3bd802:crates/ryo/crates/benchmark/src/outbound/profile_tools/interface.rs:9
   ```
+
   replaced by free functions in `profile_tools`:
-  ```
+
+  ```text
+  /// Evidence: the enum `Observer` as written on build 139 (crates/ryo/crates/benchmark/profile_tools/src/lib.rs:39), quoted for what this section states.
   pub enum Observer {  @2a207464c:crates/ryo/crates/benchmark/profile_tools/src/lib.rs:39
   ```
+
   Decision 4.
 - **Eight of the nine provider benches** (python 7dac50ba0e, rust 55edecb98a, html 00d0d00c0a, typescript ed1e28238a
   "the old reader is deleted"; css, json, markdown, toml not traced), and typescript `embedded`/`manifest_reading`.
   Python's two remaining files are no longer registered. Main had the first line below; the TIP's manifest has no
   `[[bench]]` and the second, so `fillers` never compiles:
-  ```
+
+  ```text
   path = "benchmarks/provider/bench.rs"  @f4ae3bd802:crates/ryo/languages/python/Cargo.toml:54
   autobenches = false  @2a207464c:crates/ryo/languages/python/Cargo.toml:12
   ```
+
   **No Asymptote lock at either revision holds `ns-per-element` or `growth-percent`** (`grep` over all 62 and 61 lock
   files): the table, relations, language and store sheets say these measures are "held by Asymptote"; that is not so.
   Review B9: those four sheets drop the claim and name the lock to add (G11 names it).
@@ -248,23 +306,24 @@ re-checked here):
 |---|---|---|---|---|
 | G1 | `build/one-engine/scripts/build.sh` | builds whatever tree its stage was first linked from, not `INTEGRATOR_TREE`; also runs `link-release.py` and compiles `crates/ryo/crates/engine/tests/image_sources.rs`, neither of which exists at the TIP (the test is in `executor/tests/`; `engine/` holds only `benches/lint_image/Cargo.lock`) | `build/one-engine/scripts/build.sh:4-11, 18`; `discovery-inputs/code-review-gate-scripts.md:14-18` | retire it: `images.sh` is the one builder |
 | G2 | `build/tm-int/scripts/full.py` | the `ryo` workspace's answers are checked by row count (46,831) unless the image's sha is one pinned value | `build/tm-int/scripts/full.py:36-39` | compare against the current reference for every sha, read from `check-session/current-reference.txt` |
-| G3 | `host3/scripts/warm-check` | `findings_same=$?` reads `cat`'s status, so it always prints 0 | `host3/scripts/warm-check:21` | retire (not in any gate since 20 Nov); `window-warm.py` replaced it |
+| G3 | `host3/scripts/warm-check` | `findings_same=$?` reads `cat`'s status, so it always prints 0 | `host3/scripts/warm-check:21` | retire (not in any gate); `window-warm.py` replaced it |
 | G4 | `build/ports/landing/landing-gate.sh` | runs no package tests; and every step ends `; echo "step N exit $?"`, so the script always exits 0 | `build/ports/landing/landing-gate.sh:12-19` | add the test step; exit non-zero when any step fails |
-| G5 | `build/ports/short-check.sh` | the identity step compares against the newest pre-switch image, which is `build133` (the folder holds `build129`, `build133`); the two `git archive | tar` lines run outside `step`, their status unchecked | `build/ports/short-check.sh:51, 53, 56` | pin the pre-switch image by path and digest; check the archives |
+| G5 | `build/ports/short-check.sh` | the identity step compares against the newest pre-switch image, which is `build133` (the folder holds `build129`, `build133`); the two `git archive \| tar` lines run outside `step`, their status unchecked | `build/ports/short-check.sh:51, 53, 56` | pin the pre-switch image by path and digest; check the archives |
 | G6 | five scripts | hard-code today's paths: the three pack folders `crates/ryo/languages/<lang>/benchmarks/linters`, the repository `/workspaces/ryo-redo-empty`, the images package `crates/ryo/crates/executor/benches/lint_image`, the evidence wait script | `build/ports/short-check.sh:22, 53-55`; `build/tm-int/scripts/tip-pack.sh:5-11`; `build/one-engine/scripts/price.py:16, 70`; `build/one-engine/scripts/three-scores.py:16, 41`; `images.sh:18, 25` (TIP, quoted above) | one place for the pack paths: `tip-pack.sh` prints them and the other four read its exports only; `images.sh` reads the images package path from one variable |
-| G7 | instruction counts by bucket | `price-root-split.py`'s rows match module names (`ryo_query_language|plan_lowering`, `check_session::`, `pair_summary`, `finish::`), `price-line-report.py`'s `own()` buckets by file basenames (`check_session.rs`, `pair_summary.rs`, `reader_run.rs`), and `price-library-callers.py` names paths gone even at the TIP (`python/benchmarks/vec/bench.rs`, `/crates/engine/benches/vec/`) | `build/one-engine/scripts/price-root-split.py:10-22`; `build/one-engine/scripts/price-line-report.py:50-80`; `build/one-engine/scripts/price-library-callers.py:83, 90` | after the rebuild a bucket is a crate: match `ryo_<crate>::` (one row per crate of the tree), and keep one translation table from build 139's buckets to crates so the two sides can be compared |
+| G7 | instruction counts by bucket | `price-root-split.py`'s rows match module names (`ryo_query_language\|plan_lowering`, `check_session::`, `pair_summary`, `finish::`), `price-line-report.py`'s `own()` buckets by file basenames (`check_session.rs`, `pair_summary.rs`, `reader_run.rs`), and `price-library-callers.py` names paths gone even at the TIP (`python/benchmarks/vec/bench.rs`, `/crates/engine/benches/vec/`) | `build/one-engine/scripts/price-root-split.py:10-22`; `build/one-engine/scripts/price-line-report.py:50-80`; `build/one-engine/scripts/price-library-callers.py:83, 90` | after the rebuild a bucket is a crate: match `ryo_<crate>::` (one row per crate of the tree), and keep one translation table from build 139's buckets to crates so the two sides can be compared |
 | G8 | the plan | PLAN.md section 7 step 0 and section 9 say instruction counts come from `price.py`; `price.py` measures findings equality, CPU and peak (`wait4`), no instructions; the instructions come from Callgrind in `price-line-run.py` | `build/one-engine/scripts/price.py:91-99`; `build/one-engine/scripts/price-line-run.py:71-73` | correct the plan; the spike's "+0.2% instructions" is measured with `price-line-run.py` |
 | G9 | Tastemaker check bench | its candidate build asks for `--bench vec-readers` of the command line, which has only `commands` and `distribution` at the TIP; the project README names `link-release.py` and `vec-readers`, absent too | quoted below the table | build the candidate from `images.sh tm` (the same binary the gate measures) |
 | G10 | Asymptote | three operations name tests deleted on the branch: `memory-allocation` (`core/tests/allocation.rs`), `test-boundary-contract`, `test-execution-use-case` (`execution/tests/boundary_contract`, `inbound::use_cases::execution`); the last two are `--no-tests=fail` | quoted below the table | point each at the restored test of its new crate, never delete the operation. `memory-allocation` runs core's whole-per-file allocation test (`lint` over a fixture corpus and the fake language, measure `fake/blocks-per-file-beyond-parser`), which no drafted sheet restores (the store sheet carries operators' and language's, not this): its home is inbound/lint (`--package idiomatic-sh-ryo-lint --test allocation`), needs lint. `test-boundary-contract` points at execute's and project's restated `boundary_contract` binaries (execute sheet 6, project sheet 6); `test-execution-use-case` at execute's unit tests |
 | G11 | python `fillers` | unregistered; no lock holds its measures | section 4 above | register it as `[[bench]]` of the python crate and seed its lock: one Asymptote operation `performance` entry per measure, keyed like the existing perf entries (`{ tool = "performance", benchmark = "<registered bench name>", measure = "ns-per-element", best = .. }` and the same with `measure = "ns-per-element-4n"` and `measure = "growth-percent"`, the three the bench prints, `fillers/bench.rs:178-180` at TIP), in `crates/ryo/.asymptote/operations/`; these entries are the lock the table, relations, language and store sheets name in place of "held by Asymptote" (review B9). The bench name is fixed when it is registered; the entries are seeded from build 139's run (registered on a measurement branch off build 139). The bench names `NodeTable`, `FilledColumns`, `Wanted`, which the language draft removes: it is ported with the languages sheet (section 8) and must write through the store's real column writer, never a bench-only counting sink, or `ns-per-element` measures a different write |
-| G12 | the reference images | the build-139 images live in a cargo target folder (`/workspaces/idiomatic-target/ryo-redo-ts/landing-139/`); PLAN.md section 3 calls the folder `landing-13x/`, which does not exist | `ls` on 28 Nov | done before this sheet: `/workspaces/ryo-reference-images/2a207464c/` exists (27 Nov 10:24) with `SHA256SUMS` equal to landing-139's (vec `e7917459...`, tm `19a64d6f...`); what remains is G13 (the gate reads it and checks the digest) and PLAN.md section 3's folder name |
+| G12 | the reference images | the build-139 images live in a cargo target folder (`/workspaces/idiomatic-target/ryo-redo-ts/landing-139/`); PLAN.md section 3 calls the folder `landing-13x/`, which does not exist | `ls` | done before this sheet: `/workspaces/ryo-reference-images/2a207464c/` exists with `SHA256SUMS` equal to landing-139's (vec `e7917459...`, tm `19a64d6f...`); what remains is G13 (the gate reads it and checks the digest) and PLAN.md section 3's folder name |
 | G13 | `window-nine.sh` | its bar is the pinned `5e10c3cbd` binaries, not build 139; nothing computes "new tree against build 139, a cell worse beyond its noise floor fails" (gate-outcome.md) | `build/tm-int/scripts/window-nine.sh:9, 18` | run both image sets in one window (`b139=landing-139@2a207464c,new=DIR@REV`, the script's list form, `:5`) and add the one comparison that fails a cell |
 | G14 | dagster | the goal bench is not in the in-repo suite: `benchmark.toml` lists django, pandas, fastapi; dagster exists only in the evidence scripts | `crates/ryo/languages/python/benchmarks/benchmark.toml` at both revisions | none for the rebuild (the gate is the evidence scripts); recorded so nobody reads the in-repo ratchet as covering the goal |
 | G15 | Ruff score | `three-scores.py` scores Ruff from the frozen `redo-honest/runs/cases/cases.json` (13,167), not from the pack's own 13,186 cases; Oxlint and Clippy are scored from the pack's `cases.toml` | `build/one-engine/scripts/three-scores.py:28-37, 40-54` | keep it (it is a fixed yardstick); state it beside the score |
 | G16 | `gates.tsv` | the build-139 row was not taken quiet ("NO except tm ten workers and start-up") | `build/ports/stage2/gates.tsv:3` | take build 139's cells again in the same quiet window as the new tree (G13) |
 
 G9 and G10, quoted:
-```
+
+```text
 "--features", "idiomatic-sh-ryo-python/fixtures", "--bench", "vec-readers"],  @2a207464c:crates/tastemaker/benchmarks/check/build.py:100
 name = "commands"  @2a207464c:crates/ryo/cli/Cargo.toml:75
 run = ["cargo", "test", "--locked", "--package", "idiomatic-sh-ryo-core", "--all-features", "--test", "allocation", "--", "--bmf"]  @2a207464c:crates/ryo/asymptote.toml:260
@@ -272,19 +331,25 @@ run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "
 run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "--run-ignored", "all", "-E", "package(=idiomatic-sh-ryo-execution) & kind(lib) & test(/^inbound::use_cases::execution::/)"]  @2a207464c:crates/ryo/asymptote.toml:109
 use ryo_core::inbound::use_cases::lint::fixtures::{corpus, measures};  @f4ae3bd802:crates/ryo/crates/core/tests/allocation.rs:11
 ```
+
  The last line: the test `memory-allocation` runs is lint's whole path, not a store's (G10).
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
+
 The benchmarks offer nothing to Ryo; what is drafted is **what they may name in Ryo**. After the draft:
 
-```
+```text
 (a) the SDK, public
+/// The fn `ryo`, as this section describes it.
 pub fn ryo::linter::Linter::new(languages, pool, cache) -> Linter                     [main/perf: owner-fixed surface]
+/// The fn `ryo`, as this section describes it.
 pub fn ryo::linter::Linter::lint(&self, Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>
 the request/report types, Cache::{None, At}, Languages, WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount) and From<Workers>;
+/// The fn `ryo`, as this section describes it.
 pub fn ryo::linter::Linter::instrumented(languages, pool, cache, kit) -> Linter         [the *_metered images and the replay image only; *_metered pass ryo_profile's factory::on()]
 each language's linked / linked_with_settings(..)                                   [unchanged]
 (b) the SDK, feature bench-hooks
+/// The fn `ryo`, as this section describes it.
 pub fn ryo::linter::print_measurement()                                               [perf, unchanged]
 (c) process contracts, unchanged in name and meaning
 vec|vec_ts|vec_rust [--retain-findings] PACK REQUEST OUTPUT; findings JSONL out   price.py, quiet-nine.py, window-warm.py
@@ -313,13 +378,16 @@ the TIP, 39 drafted if decision 4 restores the two.
 
 **The seven phase clocks have no drafted source.** They are the executor's `Clock` timings, summed by the SDK's
 session, and read by name by the gate's identity step, the `profile` ratchet and the Tastemaker check bench:
-```
+
+```text
 [c.prepare, c.read_parse, c.screen, c.evaluate, c.project + c.project_workers_cpu, c.assemble + c.delivery_workers_cpu]  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:363
+/// Evidence: the struct `Clock` as written on build 139 (crates/ryo/crates/executor/src/check_session.rs:146), quoted for what this section states.
 pub struct Clock {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:146
 const PHASES: [(&str, &str); 7] = [  @2a207464c:crates/ryo/crates/benchmark/src/application/profile_evidence.rs:11
 .ok_or_else(|| invalid(format!("invalid Ryo phase clock {key}")))  @2a207464c:crates/ryo/crates/benchmark/src/application/profile_evidence.rs:270
 SESSION_PARTS = {  @2a207464c:crates/tastemaker/benchmarks/check/measure.py:46
 ```
+
 and `build/tm-int/scripts/full.py:43-44` (`assert len(row['stages'])==7`). The execute draft drops `Clock`'s timings
 (execute sheet.md:700-702, "other readers ... not searched"); the lint draft prints "load, scan, cross-file and decode
 clocks" (lint api.txt:159), and `read_parse`, `first` (screen) and `second` (evaluate) happen inside one `scan` call per
@@ -328,8 +396,9 @@ tip takes them (per file; the tip calls `thread_cpu()` at 68 sites unconditional
 these reads); needs lint: the `CHECK_SESSION live` line with the keys of (c). Decision 8.
 
 **(e) Every Ryo item a benchmark reaches at the TIP, and the drafted listing that offers it.** Found by parsing every
-`ryo*::` path in the 1,096 benchmark files (harness, contracts, the three linter benches, images, `tm` image, provider and
-micro benches); a name used only inside the harness is not listed. "rename" means a mechanical edit in the benchmark.
+`ryo*::` path in the 1,096 benchmark files (harness, contracts, the three linter benches, images, `tm` image, provider
+and micro benches); a name used only inside the harness is not listed. "rename" means a mechanical edit in the
+benchmark.
 
 | Reached today (sites) | Who | After the draft | Offered by |
 |---|---|---|---|
@@ -377,92 +446,154 @@ crate folder carries its package name):
 | evidence gate tools and references | the evidence repository, unchanged | outside the product |
 
  The lock key and the owner's removal of the `commands` bench, quoted:
-```
+
+```text
 { tool = "bench/python/ruff", benchmark = "python/django", measure = "peak-rss-bytes", best = 2119008256.0 },  @2a207464c:crates/ryo/.asymptote/operations/1b70f0d0ddf7e451f266aabcbf976b32b33761e0fae87ca717d92f06965769cb.lock:8
 ```
+
 `tastemaker/specs/cli/0.13.0/CHANGELOG.md:5` at main: "The never-run `commands` bench is gone ... (owner, option 1)".
 
 ### 5L. Leaks (leaks.md)
 
-Owner: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and `L<n> drop`).
+Owner: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we
+dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's
+listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and
+`L<n> drop`).
+
 - This crate receives the Ryo tests that read benchmark packs or Tastemaker rules: the SDK's validate oracle
   (`tools/benchmark/tests/validate_contract.rs`) and the command line's four replay files that run Tastemaker's rules
   (`tools/benchmark/tests/replay/`), each through the SDK's front door (moves.tsv and tests.tsv, the LEAK rows).
-- A1, I2, I3, I4: what the LEAK rows left out, from the code at 2a207464c The four replay files
-  named `ryo_core`, `ryo_values` and the cli's test support (`crate::base`, `crate::tools`, `crate::beside`), which calls
-  `ryo_cli::linked_sdk` and `ryo_cli::resources::edge_at`; none of it exists in tools/benchmark, so as drafted they could not
-  build. And `rule_fixtures.rs` has one caller, the cli's `scenarios.rs` (18 tests, `rule_fixtures::check`), which the cli
-  kept, so the cli could not build either. Now, by row: `rules.rs`, `rule_fixtures.rs` and `scenarios.rs` move whole, with
-  the one replay rule they read (`tests/fixtures/replay-rules/error-variant-never-constructed/`); from `governing.rs`
-  (lines 1-34) and `manifests.rs` (1-5, 12-32, 56-107) only the three tests that read `workspace-completeness` move, and the
-  three inline-query tests stay the command line's own (they test the engine, not a rule: Needs edges/cli); the support
-  is `tests/fixtures/replay/base.rs`, the cli's base.rs lines over the SDK's own types with the nine languages' `linked()`;
-  the runner is `tests/replay/main.rs`. The validate oracle reads the packs at their new home
-  (`crates/ryo/crates/languages/idiomatic-sh-ryo-<lang>/benchmarks/`) from a root two levels up. Every name these files
-  reach is in part 5 (e)'s last two rows.
+- A1, I2, I3, I4: what the LEAK rows left out, from the code at 2a207464c The four replay files named `ryo_core`,
+  `ryo_values` and the cli's test support (`crate::base`, `crate::tools`, `crate::beside`), which calls
+  `ryo_cli::linked_sdk` and `ryo_cli::resources::edge_at`; none of it exists in tools/benchmark, so as drafted they
+  could not build. And `rule_fixtures.rs` has one caller, the cli's `scenarios.rs` (18 tests, `rule_fixtures::check`),
+  which the cli kept, so the cli could not build either. Now, by row: `rules.rs`, `rule_fixtures.rs` and `scenarios.rs`
+  move whole, with the one replay rule they read (`tests/fixtures/replay-rules/error-variant-never-constructed/`); from
+  `governing.rs` (lines 1-34) and `manifests.rs` (1-5, 12-32, 56-107) only the three tests that read
+  `workspace-completeness` move, and the three inline-query tests stay the command line's own (they test the engine, not
+  a rule: Needs edges/cli); the support is `tests/fixtures/replay/base.rs`, the cli's base.rs lines over the SDK's own
+  types with the nine languages' `linked()`; the runner is `tests/replay/main.rs`. The validate oracle reads the packs
+  at their new home (`crates/ryo/crates/languages/idiomatic-sh-ryo-<lang>/benchmarks/`) from a root two levels up. Every
+  name these files reach is in part 5 (e)'s last two rows.
 
 ### 5t. Files (D2)
 
-There is no api.txt, so this list shows the layout, not a surface. Every file of a moves.tsv `path-only` row keeps its tip
-path under its new root (`crates/ryo/crates/benchmark/` -> `tools/benchmark/`, `.../benchmark/profile_tools/` ->
+There is no api.txt, so this list shows the layout, not a surface. Every file of a moves.tsv `path-only` row keeps its
+tip path under its new root (`crates/ryo/crates/benchmark/` -> `tools/benchmark/`, `.../benchmark/profile_tools/` ->
 `tools/profile_tools/`, `crates/ryo/crates/benchmark_contracts/` -> `tools/benchmark_contracts/`,
 `crates/ryo/crates/executor/benches/lint_image/` -> `crates/ryo/benchmarks/lint_images/`,
 `crates/ryo/languages/<lang>/benchmarks/` -> `crates/ryo/crates/languages/idiomatic-sh-ryo-<lang>/benchmarks/`). The
-harness keeps nu-hex 0.4.0's roles; inside an adapter the adapter 0.4.0 spec also places `writer.rs`, `connection.rs` and
-`settings.rs` (2a207464c:tastemaker/specs/adapter/0.4.0/spec.toml:4-5, 12), which the harness's nine such files are. The
-files whose place changes:
+harness keeps nu-hex 0.4.0's roles; inside an adapter the adapter 0.4.0 spec also places `writer.rs`, `connection.rs`
+and `settings.rs` (2a207464c:tastemaker/specs/adapter/0.4.0/spec.toml:4-5, 12), which the harness's nine such files are.
+The files whose place changes:
 
-**Files**
-- `tools/Cargo.toml` (new: the workspace of the three tools, `tools/lints` excluded), `tools/Cargo.lock` (new).
-- `tools/profile_tools/src/lib.rs` (`mod heap; mod report;`, `pub use report::service::{compare, report, run_table};` and the library's functions, as at the tip).
-- `tools/profile_tools/src/heap.rs`: `pub(crate) mod service;`, `tools/profile_tools/src/heap/service.rs` (the tip's heap.rs).
-- `tools/profile_tools/src/report.rs`: `pub(crate) mod service;`, `tools/profile_tools/src/report/service.rs` (the tip's report.rs, its test inside).
-- `tools/benchmark/src/application/check_profile.rs`: `pub mod service;`, `tools/benchmark/src/application/check_profile/service.rs`.
-- `tools/benchmark/src/application/corpus_profile.rs`: `pub(crate) mod service;`, `tools/benchmark/src/application/corpus_profile/service.rs`.
-- `tools/benchmark/src/application/image_profile.rs`: `pub mod service;`, `tools/benchmark/src/application/image_profile/service.rs`.
-- `tools/benchmark/src/application/profile_evidence.rs`: `pub mod service;`, `tools/benchmark/src/application/profile_evidence/service.rs`.
-- `tools/benchmark/src/application/profile_images.rs`: `pub(crate) mod service;`, `tools/benchmark/src/application/profile_images/service.rs`.
-- `tools/benchmark/src/application/profile_workload.rs`: `pub(crate) mod service;`, `tools/benchmark/src/application/profile_workload/service.rs`.
-- `tools/benchmark/src/application/measurement/phases.rs`: `pub(crate) mod service;`, `tools/benchmark/src/application/measurement/phases/service.rs`.
-- the restored profile contracts at main's paths: `tools/benchmark/src/inbound/use_cases/profile.rs` and `profile/{interface,types,constants,service,use_case}.rs`
-  with `use_case_test.rs`, `service_test.rs`, `fixtures.rs`, `acceptance.rs`, `acceptance.feature`; `tools/benchmark/src/outbound/profile_tools.rs`,
-  `profile_tools/{interface,types,factory}.rs`, `profile_tools/fixtures/{contract,fake}.rs`, `profile_tools/adapters/linux/{adapter,constants,schemas}.rs` with their tests.
-- the moved Ryo tests sit outside `src/`, under `tools/benchmark/tests/` (out of D2's scope): validate_contract; replay/ main, governing,
-  manifests, rule_fixtures, scenarios; fixtures/replay/ base, rules; fixtures/replay-rules/error-variant-never-constructed/rule.toml.
+**Files** whose place changes (every other file keeps its tip path under its new root):
+
+```text
+tools/
+├── Cargo.toml                          # new: the workspace of the three tools, tools/lints excluded
+├── Cargo.lock                          # new: resolved offline at build 139's versions
+├── profile_tools/                      # the profile tools' library
+│   └── src/                            # its code
+│       ├── lib.rs                      # mod heap; mod report; pub use report::service::{compare, report, run_table}
+│       ├── heap.rs                     # pub(crate) mod service;
+│       ├── heap/                       # the heap reader
+│       │   └── service.rs              # the tip's heap.rs
+│       ├── report.rs                   # pub(crate) mod service;
+│       └── report/                     # the report writer
+│           └── service.rs              # the tip's report.rs, its test inside
+└── benchmark/                          # the harness
+    ├── src/                            # its code
+    │   ├── application/                # the harness's application services; each concept file becomes a module file
+    │   │   ├── check_profile.rs        # pub mod service;
+    │   │   ├── check_profile/          # the check profile
+    │   │   │   └── service.rs          # the tip's check_profile.rs
+    │   │   ├── corpus_profile.rs       # pub(crate) mod service;
+    │   │   ├── corpus_profile/         # the corpus profile
+    │   │   │   └── service.rs          # the tip's corpus_profile.rs
+    │   │   ├── image_profile.rs        # pub mod service;
+    │   │   ├── image_profile/          # the image profile
+    │   │   │   └── service.rs          # the tip's image_profile.rs
+    │   │   ├── profile_evidence.rs     # pub mod service;
+    │   │   ├── profile_evidence/       # the profile evidence and its phase-clock check
+    │   │   │   └── service.rs          # the tip's profile_evidence.rs
+    │   │   ├── profile_images.rs       # pub(crate) mod service;
+    │   │   ├── profile_images/         # the image builds for profiling
+    │   │   │   └── service.rs          # the tip's profile_images.rs
+    │   │   ├── profile_workload.rs     # pub(crate) mod service;
+    │   │   ├── profile_workload/       # the workload profile
+    │   │   │   └── service.rs          # the tip's profile_workload.rs
+    │   │   └── measurement/            # the measurement concepts
+    │   │       ├── phases.rs           # pub(crate) mod service;
+    │   │       └── phases/             # the seven phase clocks
+    │   │           └── service.rs      # the tip's phases.rs
+    │   ├── inbound/use_cases/          # main's ProfileUseCase, restored (decision 4)
+    │   │   ├── profile.rs              # the module file
+    │   │   └── profile/                # the use case
+    │   │       ├── {interface,types,constants,service,use_case}.rs  # main's files, as they were
+    │   │       ├── use_case_test.rs    # main's test
+    │   │       ├── service_test.rs     # main's test
+    │   │       ├── fixtures.rs         # main's fixtures
+    │   │       └── acceptance.rs       # main's acceptance runner, with acceptance.feature beside it
+    │   └── outbound/                   # main's ProfileToolsPort, restored (decision 4)
+    │       ├── profile_tools.rs        # the module file
+    │       └── profile_tools/          # the port
+    │           ├── {interface,types,factory}.rs  # main's files, as they were
+    │           ├── fixtures/{contract,fake}.rs   # the port's contract and fake, with their tests
+    │           └── adapters/linux/{adapter,constants,schemas}.rs  # main's linux adapter (jeprof, perf), with its tests
+    └── tests/                          # the moved Ryo tests (out of D2's scope): the validate oracle, the replay tests that read Tastemaker rules, their support and rule data
+```
 
 ## 6. Proof it brings
+
 Carried as they are: the harness's 292 tests and 256 scenarios, `benchmark_contracts`' 32 and 26, the linter benches'
-9 + 4 + 4 tests and their 13,186 + 1,015 + 2,687 cases, the 294 frozen Tastemaker cases, `image_sources`.
-Restated: no benchmark test names an engine type once part 5 (d) is done, but the
-harness's tests, `benchmark_contracts`, the three linter benches' tests and the images are edited for the SDK's renames
-of part 5 (e) (`FilePath` 319 lines in 108 files, `ProducerSelection` 34, `CellKind` 40, `ColumnName` 16,
-`HostedRelation`/`HostedColumn` 12, `LanguageConnection` 4, `ValidateRequest.text` 2): mechanical, the assertions
-unchanged; the Ruff bench's `authored_queries_test` names the observation input's fields, which ryoql's listing now writes out
-(`BoundObservationInput`; part 5 (e)).
-Received from Ryo (section 5L): the validate oracle's two tests (restated: the pack paths at the languages' new home, `ValidateRequest.text`); the 18 Tastemaker-rule scenarios (carried); the four replay tests that read a Tastemaker rule (`a_rule_whose_include_matches_no_file_..`, the two `workspace-completeness` tests, `no_language_names_..`: restated over the SDK's types, assertions unchanged). The three replay tests with an inline query stay the command line's (Needs edges/cli). New: the image's `exit_process` ending (row 57).
-The three named failures (the harness's `measure_corpus` and the two Ruff `succeeds` below) are **not** carried as
-known (the owner's rule: no record-as-known; fix the code): each is fixed before the build, or the owner rules on it (decision 6):
-```
+9 + 4 + 4 tests and their 13,186 + 1,015 + 2,687 cases, the 294 frozen Tastemaker cases, `image_sources`. Restated: no
+benchmark test names an engine type once part 5 (d) is done, but the harness's tests, `benchmark_contracts`, the three
+linter benches' tests and the images are edited for the SDK's renames of part 5 (e) (`FilePath` 319 lines in 108 files,
+`ProducerSelection` 34, `CellKind` 40, `ColumnName` 16, `HostedRelation`/`HostedColumn` 12, `LanguageConnection` 4,
+`ValidateRequest.text` 2): mechanical, the assertions unchanged; the Ruff bench's `authored_queries_test` names the
+observation input's fields, which ryoql's listing now writes out (`BoundObservationInput`; part 5 (e)). Received from
+Ryo (section 5L): the validate oracle's two tests (restated: the pack paths at the languages' new home,
+`ValidateRequest.text`); the 18 Tastemaker-rule scenarios (carried); the four replay tests that read a Tastemaker rule
+(`a_rule_whose_include_matches_no_file_..`, the two `workspace-completeness` tests, `no_language_names_..`: restated
+over the SDK's types, assertions unchanged). The three replay tests with an inline query stay the command line's (Needs
+edges/cli). New: the image's `exit_process` ending (row 57). The three named failures (the harness's `measure_corpus`
+and the two Ruff `succeeds` below) are **not** carried as known (the owner's rule: no record-as-known; fix the code):
+each is fixed before the build, or the owner rules on it (decision 6):
+
+```text
+/// Evidence: the fn `succeeds` as written on build 139 (crates/ryo/languages/python/benchmarks/linters/ruff/engine_test.rs:223), quoted for what this section states.
 fn succeeds() {  @2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/engine_test.rs:223
+/// Evidence: the fn `succeeds` as written on build 139 (crates/ryo/languages/python/benchmarks/linters/ruff/schemas_test.rs:143), quoted for what this section states.
 fn succeeds() {  @2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/schemas_test.rs:143
 ```
-Missing: (1) any test of the process contracts in part 5 (c), which the evidence scripts, the harness and the Tastemaker check parse by name: one smoke
-test in the lint images package that runs `vec` on a two-file corpus and checks every `CHECK_SESSION live` key of
-part 5 (c), each a number, the seven clocks present, would hold them (full.py's own assertion, made a test); (1b)
-the capture-equivalence probe of decision 1, run once on build 139 before the executor is deleted; (2) a test that the gate fails: each of G2, G4, G5, G13 gets one planted failure (a changed
-answer, a failing step, a wrong pre-switch image, a cell 1% worse) that must turn the gate red; (3) the lost Ruff bench
-tests (section 4): restore from main where the behaviour still exists (the observation and rejected-syntax consumer
-cases), else record why not.
+
+Missing: (1) any test of the process contracts in part 5 (c), which the evidence scripts, the harness and the Tastemaker
+check parse by name: one smoke test in the lint images package that runs `vec` on a two-file corpus and checks every
+`CHECK_SESSION live` key of part 5 (c), each a number, the seven clocks present, would hold them (full.py's own
+assertion, made a test); (1b) the capture-equivalence probe of decision 1, run once on build 139 before the executor is
+deleted; (2) a test that the gate fails: each of G2, G4, G5, G13 gets one planted failure (a changed answer, a failing
+step, a wrong pre-switch image, a cell 1% worse) that must turn the gate red; (3) the lost Ruff bench tests (section 4):
+restore from main where the behaviour still exists (the observation and rejected-syntax consumer cases), else record why
+not.
 
 ## 7. Perf gains it carries
-F1, H2: row 57 was missing Code of its own: row 57 (perf-gains.tsv, crate "benchmarks; inbound/lint": "each linter image ends without dropping its session", fastapi one core -141.4 M instructions, -0.74%). Its benchmarks half is the image's last act, held by the code that moves as is:
-```
+
+F1, H2: row 57 was missing Code of its own: row 57 (perf-gains.tsv, crate "benchmarks; inbound/lint": "each linter image
+ends without dropping its session", fastapi one core -141.4 M instructions, -0.74%). Its benchmarks half is the image's
+last act, held by the code that moves as is:
+
+```text
+/// Evidence: the fn `exit_process` as written on build 139 (crates/ryo/crates/executor/benches/lint_image/main.rs:209), quoted for what this section states.
 fn exit_process(outcome: Result<(), Box<dyn std::error::Error>>) -> ! {  @2a207464c:crates/ryo/crates/executor/benches/lint_image/main.rs:209
 ```
-Its lint half is lint's promise that every kept record is on disk before `lint` returns, so no end-of-run call is needed (lint's sheet). The lever changes inside the image alone (H2); the Callgrind cell (fastapi one core) holds it, and the new process_contract test `vec_exits_through_exit_process_with_its_outputs_complete` keeps the teardown from coming back. Also partly: Row 42's second half ("the step clock stops calling the system", Django 32.68 to
-24.82 with the union and antijoin kernels) is the thread-CPU clock the session reads
-(`crates/ryo/crates/executor/src/bench_support.rs` at TIP, named by the SDK's `session.rs`); it goes with execute's
-clock (execute sheet), not with a benchmark.
+
+Its lint half is lint's promise that every kept record is on disk before `lint` returns, so no end-of-run call is needed
+(lint's sheet). The lever changes inside the image alone (H2); the Callgrind cell (fastapi one core) holds it, and the
+new process_contract test `vec_exits_through_exit_process_with_its_outputs_complete` keeps the teardown from coming
+back. Also partly: Row 42's second half ("the step clock stops calling the system", Django 32.68 to 24.82 with the union
+and antijoin kernels) is the thread-CPU clock the session reads (`crates/ryo/crates/executor/src/bench_support.rs` at
+TIP, named by the SDK's `session.rs`); it goes with execute's clock (execute sheet), not with a benchmark.
 
 What it owes aim 1 is the measurement of every live row. Each live row of `perf-gains.tsv`, by the tool that holds it
 (grouped from the row's measured effect; not re-derived from sources):
@@ -477,6 +608,7 @@ What it owes aim 1 is the measurement of every live row. Each live row of `perf-
 | warm, one edit, store size | `window-warm.py` (`vec --retain-findings`, `tm check` warm and edited) | 2, 14, 52; parked 53 |
 | counters only (no CPU cell) | `CHECK_SESSION` via `print_measurement` | 11, 12, 19, 20, 22, 49, 50, 55 (the Tastemaker check's admission counter) |
 | instructions | Callgrind, `price-line-run.py` | 8, 10, 30, 57  |
+
 Every row's measurement goes through an image that names only the SDK after part 5 (d). Row 51's stat-family syscall
 count has no script I could find (its CPU share is the check's row).
  What measurement may cost on the timed path: the images are built with `bench-hooks`, so whatever the hooks do is
@@ -493,30 +625,36 @@ borrowed" touched `request_input` that the linter benches then imported, 3b089fe
 engine move cannot touch a benchmark.
 
 ## 8. Benchmarks that cover it
+
 This is the inventory sheet; every other sheet's part 8 points here. Where a sheet's part 8 and this sheet differ:
+
 - table, relations, language, store sheets: "python `fillers` ... held by Asymptote": the bench is unregistered and no
   lock holds its measures (G11). Needs table, relations, language, store (review B9): drop "held by Asymptote" and name
   G11's two lock entries as the lock to add.
 - table sheet 8b and others: the images are "`executor/benches/lint_image`": they move (decision 2).
-- programs sheet: the Tastemaker benchmark project's replay reaches the TIP's preparation by name (`capture.rs`); that is
-  decision 1 here.
+- programs sheet: the Tastemaker benchmark project's replay reaches the TIP's preparation by name (`capture.rs`); that
+  is decision 1 here.
 - execute sheet 11 ("the tip's `Clock` timings ... other readers ... not searched") and lint api.txt:159: the
   readers exist (part 5 (c)); needs execute (three `bench-hooks` timings in `ScanCounters`) and lint (the seven keys).
 - sdk api.txt:236 ("`ObservationScope` has no reader outside the SDK"): the Ruff bench reads it
   (`authored_queries_test.rs:88` at TIP); needs sdk, ryoql, lint (part 5 (e)). The SDK also re-exports neither
   `SourcePath` nor `PrimaryFileRole`, which the harness's `configuration_files` names; needs sdk.
 - store sheet and inbound/lint: core's allocation test (G10) has no home on either; needs lint.
-- N37 (recheck/domain-programs.md shared change 2) ryoql, plan and programs (the crates that compile rules, P38): the per-rule times still run as build 139 runs them:
-  `bench/<lang>/<linter>` `python/verify/<rule>` `compile-ms`, `max-case-ms`, `total-ms` (Asymptote 1,742, 1,745 and 1,744
-  entries), through `verify_cases`, moved path-only (moves.tsv:428-432), whose calls reach the three crates only through the SDK.
+- N37 (recheck/domain-programs.md shared change 2) ryoql, plan and programs (the crates that compile rules, P38): the
+  per-rule times still run as build 139 runs them: `bench/<lang>/<linter>` `python/verify/<rule>` `compile-ms`,
+  `max-case-ms`, `total-ms` (Asymptote 1,742, 1,745 and 1,744 entries), through `verify_cases`, moved path-only
+  (moves.tsv:428-432), whose calls reach the three crates only through the SDK.
 - scheduler sheet decision 5: the harness's own `SchedulerPort` (a thread per task) stays in `tools/benchmark`,
   unchanged:
-  ```
+
+  ```text
+  /// Evidence: the trait `SchedulerPort` as written on build 139 (crates/ryo/crates/benchmark/src/outbound/scheduler/interface.rs:4), quoted for what this section states.
   pub trait SchedulerPort: Send + Sync {  @2a207464c:crates/ryo/crates/benchmark/src/outbound/scheduler/interface.rs:4
   Arc::new(benchmark::outbound::scheduler::factory::threads()),  @2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/measure.rs:168
   ```
 
 ### System review
+
 - A1: `ScanCounters.clocks { read_parse, screen, evaluate }` (execute, filled under `bench-hooks`) and lint's
   `print_measurement` keys `calls requests failed_calls prep admission read_parse first second project assembly`.
 - A3: `ryo::linter::{SourcePath, PrimaryFileRole}` , `ryo::query::{ObservationBindingName, ObservationColumn}`
@@ -529,8 +667,17 @@ This is the inventory sheet; every other sheet's part 8 points here. Where a she
   re-taken once, as one recorded change.
 
 ## 9. Checks
-IMPORTS: sdk, python, typescript, rust, measure, profile (measure: the `*_metered` images install its `CountingAllocator`; profile: the `*_metered` images' real kit, each its own `[[bin]]`, no feature; the linter benches and the images; the `tm` image also the other six languages and Tastemaker; tools/benchmark's moved Ryo tests also the other six languages, as dev-dependencies); `tools/` sits outside the tree's directions; a language's provider benches also language (its own contract), and the micro-benches their own crate
+
+IMPORTS: sdk, python, typescript, rust, measure, profile
+
+Notes on the line above. Measure: the `*_metered` images install its `CountingAllocator`; profile: the `*_metered`
+images' real kit, each its own `[[bin]]`, no feature; the linter benches and the images; the `tm` image also the other
+six languages and Tastemaker; tools/benchmark's moved Ryo tests also the other six languages, as dev-dependencies;
+`tools/` sits outside the tree's directions; a language's provider benches also language (its own contract), and the
+micro-benches their own crate
+
 CROSSED: per request
+
 - No layout word: no benchmark names a table, a column or a row type after part 5 (d).
 - How often: a benchmark crosses into Ryo once per `lint` call (per request); the images once per process.
 - Held by: Cargo (no manifest of a benchmark lists an engine crate: the executor lines in four `Cargo.toml` go); the
@@ -538,6 +685,7 @@ CROSSED: per request
   `provider-imports` stays; a new rule is not needed.
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
+
 1. **The `tm` image's replay.** Example: `capture.rs:3-4, 23` calls `ryo_executor::check_session::replay` directly, and
    the identity step of the gate (receipts in both orders, the 294 cases, `full.py:14`) and the start-up of the check
    (`startup-nine.py:54`) run that path, not the SDK. Why: the executor goes away; a benchmark that drives an engine
@@ -547,34 +695,42 @@ CROSSED: per request
    with an empty manifest admits nothing, so the build-139 figure stays comparable.
    What that takes, from the code: a receipt is a sha256 over the executor's own JSON line per answer row, lines
    sorted bytewise, and a capture is the executor's `Input`, decoded by `request_input`:
-   ```
+
+   ```text
+   /// Evidence: the fn `digest` as written on build 139 (crates/ryo/crates/executor/src/check_session/replay.rs:122), quoted for what this section states.
    pub fn digest(rows: &[&finish::answer::Row]) -> String {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay.rs:122
+   /// Evidence: the fn `write_finding` as written on build 139 (crates/ryo/crates/executor/src/finish/json_output.rs:81), quoted for what this section states.
    pub fn write_finding(dst: &mut Vec<u8>, row: &Row) {  @2a207464c:crates/ryo/crates/executor/src/finish/json_output.rs:81
+   /// Evidence: the fn `batch_mode_with_workers` as written on build 139 (crates/ryo/crates/executor/src/check_session/replay.rs:144), quoted for what this section states.
    pub fn batch_mode_with_workers<L:session::source::Source>(readers:&[L], manifest:&str, output:&str, root:Option<&Path>, workers:Option<std::num::NonZeroUsize>, completed: impl FnOnce()){  @2a207464c:crates/ryo/crates/executor/src/check_session/replay.rs:144
    ```
+
    So the bench package owns (a) the capture decoder (serde structs of the capture format: pack, rule text, hosted rows,
    parameters, the `TM_CORPUS_*` inventories; no engine type) and (b) `write_finding`'s byte form, `{columns:[[name,
    cell]..], key, rule, subject}`, rebuilt from `ryo::linter::Finding` (rule, subject, key and named columns, lint
-   api.txt:107-109). **Before the executor is deleted, a probe on build 139 runs every manifest of the identity step both
-   ways (executor replay, SDK path) and must be byte-equal**; any difference goes to the owner with the differing
+   api.txt:107-109). **Before the executor is deleted, a probe on build 139 runs every manifest of the identity step
+   both ways (executor replay, SDK path) and must be byte-equal**; any difference goes to the owner with the differing
    receipts, and the receipts are never re-pinned silently. Start-up: build 139's figure is the executor replay's
    start-up (it builds `Catalog::from_readers` before reading the manifest, replay.rs:146), the new one is the SDK's;
    the cell measures the same process (zero requests) through the path the product uses. `--tm-batch-retained` (read
    only by `store_matrix.py`, no gate) moves to `Cache::At`, and its meaning changes with the cache (cache sheet 8).
-   Accepted (owner: accept all picks for now): the Tastemaker image replays each capture as SDK `lint` calls, keeping the `--tm-batch` flags and output; both paths run on build 139 first with byte-equal receipts; the byte form is rebuilt from the SDK's findings, else the receipts are re-taken once as one recorded change.
-2. **Where the lint images go.** Example: `images.sh:25` builds `crates/ryo/crates/executor/benches/lint_image`. Why: the
-   folder's crate is deleted, and the images name only the SDK and three languages. My pick:
-   `crates/ryo/benchmarks/lint_images`, its own workspace as today, beside `retention`; `images.sh` reads the path
-   from one variable (G6). Alternative: `tools/`; rejected because the images measure Ryo only.
-   Accepted (owner: accept all picks for now): the three lint images go to `crates/ryo/benchmarks/lint_images`, its own workspace beside `retention`.
+   Accepted (owner: accept all picks for now): the Tastemaker image replays each capture as SDK `lint` calls, keeping
+   the `--tm-batch` flags and output; both paths run on build 139 first with byte-equal receipts; the byte form is
+   rebuilt from the SDK's findings, else the receipts are re-taken once as one recorded change.
+2. **Where the lint images go.** Example: `images.sh:25` builds `crates/ryo/crates/executor/benches/lint_image`. Why:
+   the folder's crate is deleted, and the images name only the SDK and three languages. My pick:
+   `crates/ryo/benchmarks/lint_images`, its own workspace as today, beside `retention`; `images.sh` reads the path from
+   one variable (G6). Alternative: `tools/`; rejected because the images measure Ryo only. Accepted (owner: accept all
+   picks for now): the three lint images go to `crates/ryo/benchmarks/lint_images`, its own workspace beside
+   `retention`.
 3. **The harness's three `values` strings.** Example: `writer.rs:23, 39`, `corpus_discrepancy/service.rs:284` at TIP.
    Why: `values` is split by the rebuild, and two of the three name events nobody emits. My pick: the harness holds
    the three strings itself, as it already holds its ten `RYO_DIAGNOSTIC_*` targets; whether a new crate emits the
    execution and resource-route events again is for the execute and lint sheets. Nothing is deleted.
    Accepted (owner: accept all picks for now): the harness holds the three strings itself.
-4. **`ProfileUseCase` and `ProfileToolsPort`, removed in 5e2517b3fb.** Why: a designed contract is never dropped
-   without the owner. Main's port is a jemalloc-heap and perf contract (`ProfileToolsPort::{threads, prepare, dumps,
-   heap_total, heap_report, cpu_invocation, cpu_report, receipt, write}`, its `linux` adapter running jeprof and perf,
+4. **`ProfileUseCase` and `ProfileToolsPort`, removed in 5e2517b3fb.** Why: a designed contract is never dropped without
+   the owner. Main's port is a jemalloc-heap and perf contract (`ProfileToolsPort::{threads, prepare, dumps, heap_total,
+   heap_report, cpu_invocation, cpu_report, receipt, write}`, its `linux` adapter running jeprof and perf,
    f4ae3bd802:crates/ryo/crates/benchmark/src/outbound/profile_tools/adapters/linux/constants.rs:3-5); `profile_tools`
    observes with heaptrack, perf and Callgrind (`Observer::{Native, Samples, Heap, Instructions}`, lib.rs:39-47 at
    2a207464c) and has no jeprof dump reader, so an adapter over it would change what the port measures. The moves
@@ -582,13 +738,15 @@ CROSSED: per request
    `src/outbound/profile_tools/**`), called by the three linters' restored `composition/profile.rs` as on main;
    `profile_tools` stays the collector's `profile` command's library (application `*_profile/service.rs`), implementing
    no port. Restoring `composition/profile.rs` needs `idiomatic.ryo/benchmark-linter@0.2.6`, 0.2.5 plus main's
-   `composition-profile` entry (tm-entries.md section 4, item h).
-   Accepted (owner: "sure whatever those look fine"): as main had it: main's `ProfileToolsPort`, its `ProfileUseCase` and its own `linux` adapter (jeprof, perf) come back as they were, called by the three linters' `composition/profile.rs`; `profile_tools` stays the collector's `profile` library (tools/profile_tools, crate `crate-profile-tools`) and implements no port.
+   `composition-profile` entry (tm-entries.md section 4, item h). Accepted (owner: "sure whatever those look fine"): as
+   main had it: main's `ProfileToolsPort`, its `ProfileUseCase` and its own `linux` adapter (jeprof, perf) come back as
+   they were, called by the three linters' `composition/profile.rs`; `profile_tools` stays the collector's `profile`
+   library (tools/profile_tools, crate `crate-profile-tools`) and implements no port.
 5. **Repair the gate before the build, as one batch: a precondition, not a pick (review B9).** Example:
    `landing-gate.sh` always exits 0 (G4); the build-139 images sit in a target folder (G12); the instruction buckets
    name file basenames (G7); no lock holds `ns-per-element` or `growth-percent` (G11). Why: aims 1 and 2 are judged by
-   this gate, and today it can pass a broken tree. What the build waits on: retire G1 and G3; fix G2, G4, G5, G6, G7,
-   G10, G11, G13 with one planted failure each (part 6); copy the build-139 images to
+   this gate, and today it can pass a broken tree. What the build waits on: retire G1 and G3; fix
+   the gates G2, G4, G5, G6, G7, G10, G11, G13 with one planted failure each (part 6); copy the build-139 images to
    `/workspaces/ryo-reference-images/2a207464c/`; then re-take build 139's cells in a quiet window (G16). No sheet is
    built against the gate before this lands.
 6. **The three failing tests (review B9; the owner decides).** Example: the harness's `measure_corpus`
@@ -598,41 +756,47 @@ CROSSED: per request
    cannot tell a fourth from noise in the same test. What we get by fixing: a green suite at build 139 to hold the new
    tree against. **Review's recommendation, which this draft follows: fix all three before the build; if one cannot be
    fixed (its behaviour is gone on purpose), you rule on it by name and the test is changed to the new behaviour, not
-   skipped.** Not traced here: why each fails.
-   Accepted (owner: accept all picks for now): the three failing tests are fixed before the build; one whose behaviour is gone on purpose is ruled on by name and the test changes, never skipped.
+   skipped.** Not traced here: why each fails. Accepted (owner: accept all picks for now): the three failing tests are
+   fixed before the build; one whose behaviour is gone on purpose is ruled on by name and the test changes, never
+   skipped.
 7. **The harness's `EnginePort` is this sheet's (review D, ledger rows 27 and 187).** Example: the harness's port to
    the SDK engine, the same on both sides, one method:
-   ```
+
+   ```text
+   /// Evidence: the trait `EnginePort` as written on main (crates/ryo/crates/benchmark/src/outbound/engine/interface.rs:17), quoted for what this section states.
    pub trait EnginePort {  @f4ae3bd802:crates/ryo/crates/benchmark/src/outbound/engine/interface.rs:17
+   /// Evidence: the trait `EnginePort` as written on build 139 (crates/ryo/crates/benchmark/src/outbound/engine/interface.rs:17), quoted for what this section states.
    pub trait EnginePort {  @2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/interface.rs:17
+   /// Evidence: the fn `load` as written on build 139 (crates/ryo/crates/benchmark/src/outbound/engine/interface.rs:21), quoted for what this section states.
    fn load<'a>(&'a self, request: &'a WorkerRequest) -> Result<LoadedEngineSession<'a>, Error>;  @2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/interface.rs:21
    ```
+
    implemented by the local adapter over the SDK's `Linter` (`adapters/local/adapter.rs:123`), a fake and two test
    forwarders. The ledger placed it on the programs sheet by name; it is the harness's own contract, not an engine
    one. **Fate: carried unchanged in `tools/benchmark`** with its implementors and tests; the local adapter keeps
    calling only the SDK (part 5 (a)).
    Accepted (owner: accept all picks for now): `EnginePort` is carried unchanged in `tools/benchmark`.
-8. **The seven phase clocks of `CHECK_SESSION live`.** Example: `full.py:43-44` asserts `prep admission read_parse
-   first second project assembly` on every identity run; `profile_evidence.rs:270` fails the `profile` ratchet on a
-   missing one; `measure.py:68` drops the parts. Today they are the executor's `Clock` timings (entry.rs:363); the
-   execute draft drops them and the lint draft prints other clocks (part 5 (c)). Why: the gate and the profile compare
-   each phase against build 139; a renamed or merged phase cannot be compared. What we get by keeping them: the identity
-   step and the profile run unchanged, phase by phase against build 139. Cost: execute times three phases per file under
+8. **The seven phase clocks of `CHECK_SESSION live`.** Example: `full.py:43-44` asserts `prep admission read_parse first
+   second project assembly` on every identity run; `profile_evidence.rs:270` fails the `profile` ratchet on a missing
+   one; `measure.py:68` drops the parts. Today they are the executor's `Clock` timings (entry.rs:363); the execute draft
+   drops them and the lint draft prints other clocks (part 5 (c)). Why: the gate and the profile compare each phase
+   against build 139; a renamed or merged phase cannot be compared. What we get by keeping them: the identity step and
+   the profile run unchanged, phase by phase against build 139. Cost: execute times three phases per file under
    `bench-hooks`, as the tip does today unconditionally; no product build pays. **My recommendation: keep the seven keys
-   with today's meaning (prep = programs load, read_parse/first/second = execute's three timings summed, project =
-   the cross-file phase, assembly = decode and delivery, admission = worker CPU less the rest).** Alternative: new phase
+   with today's meaning (prep = programs load, read_parse/first/second = execute's three timings summed, project = the
+   cross-file phase, assembly = decode and delivery, admission = worker CPU less the rest).** Alternative: new phase
    names; then `full.py`, `profile_evidence.rs` and `measure.py` change in one batch and the per-phase comparison with
-   build 139 is given up (the totals stay comparable).
-   Accepted (owner: accept all picks for now): the seven phase-clock names are kept, each mapped to the new phases.
-   The names and meanings stay; the readings move. The product and every gate image compose `InstrumentsOff`, so in
-   `tm`, `vec`, `vec_ts` and `vec_rust` every clock key (`prep read_parse first second project assembly admission bound_proofs`,
-   `worker_cpu`) prints `0`: the line keeps build 139's shape and every key, so `full.py:43-44`'s presence check and the parsers
-   hold. The per-phase comparison against build 139 (the `profile` ratchet, `profile_evidence.rs:270`, and any phase check of
-   `gate-compare.py`) reads the measuring images: `vec_metered`, `vec_ts_metered`, `vec_rust_metered` pass
-   `InstrumentsOnAdapter`, whose `InstrumentsRunCountersAdapter` prints the `CHECK_SESSION clocks` line (no
-   `RYO_INSTRUMENTS`). `tm` (the replay image) replays through the new SDK with `InstrumentsOff`; there is no `tm_metered`
-   in this build: the Tastemaker product stays on build 139's Ryo, which prints the clocks itself, until Tastemaker moves.
-   Which image each reading comes from:
+   build 139 is given up (the totals stay comparable). Accepted (owner: accept all picks for now): the seven phase-clock
+   names are kept, each mapped to the new phases. The names and meanings stay; the readings move. The product and every
+   gate image compose `InstrumentsOff`, so in `tm`, `vec`, `vec_ts` and `vec_rust` every clock key (`prep read_parse
+   first second project assembly admission bound_proofs`, `worker_cpu`) prints `0`: the line keeps build 139's shape and
+   every key, so `full.py:43-44`'s presence check and the parsers hold. The per-phase comparison against build 139 (the
+   `profile` ratchet, `profile_evidence.rs:270`, and any phase check of `gate-compare.py`) reads the measuring images:
+   `vec_metered`, `vec_ts_metered`, `vec_rust_metered` pass `InstrumentsOnAdapter`, whose
+   `InstrumentsRunCountersAdapter` prints the `CHECK_SESSION clocks` line (no `RYO_INSTRUMENTS`). `tm` (the replay
+   image) replays through the new SDK with `InstrumentsOff`; there is no `tm_metered` in this build: the Tastemaker
+   product stays on build 139's Ryo, which prints the clocks itself, until Tastemaker moves. Which image each reading
+   comes from:
 
    | Reading | Image |
    |---|---|
@@ -640,26 +804,41 @@ CROSSED: per request
    | `CHECK_SESSION live` counter keys, `UNANSWERED`, `ADMISSION_EPOCH`, `TM_ROUND_COUNTS`, `HARNESS_STARTUP` | the plain images, as today |
    | the clock keys and `worker_cpu`; the per-phase comparison against build 139 | `*_metered` (its `CHECK_SESSION clocks` line; diagnosis, never a judged cell) |
    | METER rows | `*_metered` (every tool, `InstrumentsOnAdapter`) |
-9. **Costs only the built crates can show (UNKNOWNS.md U-OWN-08).** Example: fourteen costs of UNKNOWNS.md section 2 S6 (plan
-   size per rule, the load's plan at start-up, per-file probes and interning, ..). Options: named lines of each crate's
-   landing-gate report, or a throwaway spike each before the build. Why: each is bounded by the bar table, the gate fails a
-   landing whose cell is worse than build 139, and a spike per item would rebuild most of the crate it measures.
-   **Recommend: at the landing gate.**
-   Accepted (owner: sure.): measured at each crate's landing gate as named lines of the per-crate report (gate-outcome.md).
+
+9. **Costs only the built crates can show (UNKNOWNS.md U-OWN-08).** Example: fourteen costs of UNKNOWNS.md section 2 S6
+   (plan size per rule, the load's plan at start-up, per-file probes and interning, ..). Options: named lines of each
+   crate's landing-gate report, or a throwaway spike each before the build. Why: each is bounded by the bar table, the
+   gate fails a landing whose cell is worse than build 139, and a spike per item would rebuild most of the crate it
+   measures. **Recommend: at the landing gate.** Accepted (owner: sure.): measured at each crate's landing gate as named
+   lines of the per-crate report (gate-outcome.md).
 
 ## 11. Not checked
+
 - Needs table, relations, language, store: the "held by Asymptote" claim replaced by G11's lock entries (review B9).
   Needs programs: the ledger rows 27 and 187 (`EnginePort`) point here, not at programs (decision 7).
 - Why each of the three failing tests fails (decision 6): not traced; the fix is not designed here.
 - Whether the in-repo `bench` and `bench-timing` operations pass at the TIP today, and whether their lock entries were
   seeded on this machine or a CI runner: not run (no Cargo).
-- The 1,073 path-keyed entries in 30 files of PLAN.md section 8.2: not reproduced; counting lines with `path = ` gives
-  2,115 in 32 files on main and 1,121 in 31 at TIP, which also counts removals. Computed (a script over the 61 lock files of `crates/ryo/.asymptote/operations/` at 2a207464c, one chain from one root to one head by `parents`, adding `suppressed` entries and `accepted` records and dropping on `suppressed-removed`/`removed`): 1,121 path-keyed entries in 31 files leave 6 live, all `suppressed`, on 5 paths (3 under `crates/execution_domain`, 3 under `crates/benchmark`); so the re-key is 6 entries.
+- The 1,073 path-keyed entries in 30 files of PLAN.md section 8.2: not reproduced; counting lines with `path =` gives
+  2,115 in 32 files on main and 1,121 in 31 at TIP, which also counts removals. Computed (a script over the 61 lock
+  files of `crates/ryo/.asymptote/operations/` at 2a207464c, one chain from one root to one head by `parents`, adding
+  `suppressed` entries and `accepted` records and dropping on `suppressed-removed`/`removed`): 1,121 path-keyed entries
+  in 31 files leave 6 live, all `suppressed`, on 5 paths (3 under `crates/execution_domain`, 3 under
+  `crates/benchmark`); so the re-key is 6 entries.
 - Which of the eight lost provider benches should come back: left to the languages sheet. The commits that removed
   css, json, markdown and toml were not traced.
-- The Tastemaker memory bench on main and Tastemaker's own `benches/performance` at TIP: Tastemaker's. Main's memory bench (`crates/tastemaker/cli/benches/memory/`, gone at the tip) installs the `tm` command line and takes the peak memory of a cold `check` and of `validate` over the Ruff target, five rounds on four CPUs; the tip's `benches/performance/` times each command's workload in process CPU ms for Asymptote's `perf` ratchet. Neither names a Ryo crate (`git grep 'ryo(_[a-z]+)?::'`: none); they reach Ryo only through `tm`, so the rebuild changes them only through the SDK.
-- The gain-to-tool table in part 7 is grouped from each row's measured-effect text, not from the row's source; row
-  30's "fitted fixed cost" and row 51's syscall counts, read at the rows' sources: row 30's fitted fixed cost is the column-kernels pass-2 experiment (engine/STATE.md:4066-4071, `build/column-kernels/pass2/`), not a standing tool; its standing measure is the Callgrind row of the table above. Row 51's counts are `strace -f -c -e trace=%stat,statx,newfstatat,fstat` over the `tm` image, which the corpus work order now names as a gate line (outbound/corpus/brief.md:49; the integrator ran it for builds 134 to 136, `build/codex/typescript/INBOX.md:4972`).
+- The Tastemaker memory bench on main and Tastemaker's own `benches/performance` at TIP: Tastemaker's. Main's memory
+  bench (`crates/tastemaker/cli/benches/memory/`, gone at the tip) installs the `tm` command line and takes the peak
+  memory of a cold `check` and of `validate` over the Ruff target, five rounds on four CPUs; the tip's
+  `benches/performance/` times each command's workload in process CPU ms for Asymptote's `perf` ratchet. Neither names a
+  Ryo crate (`git grep 'ryo(_[a-z]+)?::'`: none); they reach Ryo only through `tm`, so the rebuild changes them only
+  through the SDK.
+- The gain-to-tool table in part 7 is grouped from each row's measured-effect text, not from the row's source; row 30's
+  "fitted fixed cost" and row 51's syscall counts, read at the rows' sources: row 30's fitted fixed cost is the
+  column-kernels pass-2 experiment (engine/STATE.md:4066-4071, `build/column-kernels/pass2/`), not a standing tool; its
+  standing measure is the Callgrind row of the table above. Row 51's counts are `strace -f -c -e
+  trace=%stat,statx,newfstatat,fstat` over the `tm` image, which the corpus work order now names as a gate line
+  (outbound/corpus/brief.md:49; the integrator ran it for builds 134 to 136, `build/codex/typescript/INBOX.md:4972`).
 - `price-line-run.py` and `price-line-report.py` were read only around the Callgrind call and `own()`; how
   `price-root-split.py` assigns library instructions to callers was not checked.
 - `replay.py` and the rest of `crates/tastemaker/benchmarks/project`: only `live/`, `check_scope.py` and
@@ -673,7 +852,10 @@ CROSSED: per request
   and pandas (part 3, references row).
 - Derives: no listing states them; the harness needs `Languages: Clone + Default` and `LanguageConnection: Clone`,
   `benchmark_contracts` needs `Clone + Debug + PartialEq + Eq` on `Skipped`, `FilePath`, `RuleId` (as at TIP). Checked:
-  the language listing had `Clone` for `Languages` and `LanguageConnection` (api.txt:94-95) but not `Default`, and no listing had the four on `Skipped`, `FilePath`, `RuleId`; added as `impl` lines, as build 139 derives them (`Languages` Clone, Debug, Default, sdk domain/language/types.rs:175; `FilePath` language domain/files/types.rs:4; `Skipped` and `RuleId` sdk lint/types.rs:296, :20).
+  the language listing had `Clone` for `Languages` and `LanguageConnection` (api.txt:94-95) but not `Default`, and no
+  listing had the four on `Skipped`, `FilePath`, `RuleId`; added as `impl` lines, as build 139 derives them
+  (`Languages`: Clone, Debug, Default, sdk domain/language/types.rs:175; `FilePath` language
+  domain/files/types.rs:4; `Skipped` and `RuleId` sdk lint/types.rs:296, :20).
 - The gate tools were grepped for the stderr keys (15 tools named in part 3); older experiment scripts under
   `build/redo-lowering/`, `build/leaf-scan/` read more keys and are not gates.
 
@@ -681,13 +863,26 @@ CROSSED: per request
 
 Parts that come from the other crates' listings:
 
-- edges/cli's rows hand scenarios.rs and the replay rule here (coverage and tests-coverage clean); ledger.tsv rows 10, 38, 171, 197 give the harness's `CompareUseCase` and `SchedulerPort` to this sheet; tm-entries.md: `domain-libraries = []` on both nu-hex entries, the tools/benchmark allowlist gains the nine languages, new allowlists for `lint_images` and the three linter benches; the cli workspace members list the linter benches; check-files.py admits the adapter roles `writer.rs`, `connection.rs`, `settings.rs`. The Ruff bench names python's D2 settings paths (sheet table above). `edit_matrix.py` reads `findings.bin`. The corpus bench row reads `ignore(root, beside, skipped)`, `FileVersion.bytes: FileBytes`. Decision 4 is decided (owner: "sure whatever those look fine"): profile_tools is the crate `crate-profile-tools`.
+- edges/cli's rows hand scenarios.rs and the replay rule here (coverage and tests-coverage clean); ledger.tsv rows 10,
+  38, 171, 197 give the harness's `CompareUseCase` and `SchedulerPort` to this sheet; tm-entries.md: `domain-libraries =
+  []` on both nu-hex entries, the tools/benchmark allowlist gains the nine languages, new allowlists for `lint_images`
+  and the three linter benches; the cli workspace members list the linter benches; check-files.py admits the adapter
+  roles `writer.rs`, `connection.rs`, `settings.rs`. The Ruff bench names python's D2 settings paths (sheet table
+  above). `edit_matrix.py` reads `findings.bin`. The corpus bench row reads `ignore(root, beside, skipped)`,
+  `FileVersion.bytes: FileBytes`. Decision 4 is decided (owner: "sure whatever those look fine"): profile_tools is the
+  crate `crate-profile-tools`.
 
 ## Profiling
 
-Composes the kit (no point of its own); see the work order's PROFILE item and the locked spec profiling-beads/23-benchmarks.md. The by-crate attribution, the metered images and the build profile are new files (moves.tsv), proved by the profile_tools rows of tests.tsv and the PROFILE item's DONE WHEN (N52, N54).
+Composes the kit (no point of its own); see the work order's PROFILE item and the locked spec
+profiling-beads/23-benchmarks.md. The by-crate attribution, the metered images and the build profile are new files
+(moves.tsv), proved by the profile_tools rows of tests.tsv and the PROFILE item's DONE WHEN (N52, N54).
 
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
+
 - one instruction, sample, heap site or allocator call attributed to a crate: none: per-element
 
-Swappable parts injected through `new`: which kit an image links (InstrumentsOff or the real kit); the image's global allocator; the image's linter (composed by the SDK); the image's measurement print; the image build; the observer set; simulated cache and branch misses; the collector's image profile; the workload profile (native, samples, heap, instructions); the start-up clock the image prints (`HARNESS_STARTUP`).
+Swappable parts injected through `new`: which kit an image links (InstrumentsOff or the real kit); the image's global
+allocator; the image's linter (composed by the SDK); the image's measurement print; the image build; the observer set;
+simulated cache and branch misses; the collector's image profile; the workload profile (native, samples, heap,
+instructions); the start-up clock the image prints (`HARNESS_STARTUP`).
